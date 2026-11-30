@@ -2,7 +2,7 @@
 
 This page lists common file formats and says how well each one works with delta compression. Type an extension (`gz`) or a format name (`Debian`) in the filter box above the table to find a row, or pick an industry or a kind of file to see only those rows.
 
-The proxy stores a new version of a file as a delta: the bytes that changed since an earlier version of a similar file in the same folder. A delta is small only when the two versions share long runs of identical bytes. Most formats that compress the whole file as one stream break this. A change near the start of the input changes the state of the compressor, so every compressed byte after the change is different, and the delta is about as large as the file. [How delta compression works](../explanation/delta-compression.md) explains the mechanism.
+The proxy stores a new version of a file as a delta: the bytes that changed since an earlier version of a similar file in the same folder. A delta is small only when the two versions share long runs of identical bytes. Most formats that compress the whole file as one stream break this. A change near the start of the input changes the state of the compressor, so every compressed byte after the change is different, and the delta is about as large as the file. The rsyncable mode of gzip avoids this, as [Make a poor format delta well](#make-a-poor-format-delta-well) explains. [How delta compression works](../explanation/delta-compression.md) explains the mechanism.
 
 Many formats are ZIP archives under the hood: Java and Android packages, Python wheels, browser extensions, Office documents, EPUB books and PyTorch models. ZIP compresses each member file on its own, so the members that did not change keep the same compressed bytes, and these formats delta well. The proxy tries a delta for all of them by default, except Apple Keynote (`.key`).
 
@@ -22,7 +22,7 @@ The **Industry** column names the fields where the format is common. A format th
 
 A file type on the built-in list is only a candidate. The proxy keeps a delta only when it is smaller than `max_delta_ratio` of the file, so a poor delta is stored whole and costs only the time of the attempt. To add or remove a type for one bucket, see [Delta-eligible file types](configuration.md#delta-eligible-file-types). For a format marked **Depends**, upload two versions to a test bucket and compare the stored size that the proxy reports in the `x-deltaglider-stored-size` response header.
 
-The file browser shows a notice in a folder that holds three or more files of the kind **Compressed archive** or **Compressed package**, because the proxy cannot make these files smaller.
+The file browser shows a notice in a folder where the proxy stored three or more files of the kind **Compressed archive** or **Compressed package** whole. These are plain gzip files whose delta was too large to keep, and files of the types that the proxy never tries as a delta, such as bzip2, XZ, Zstandard and Debian packages. A gzip file that the proxy stored as a delta does not count.
 
 ## Formats
 
@@ -123,7 +123,7 @@ The file browser shows a notice in a folder that holds three or more files of th
 | `.vcf` | Variant Call Format | Good — add it | Data | Science and health | Text |
 | `.bam`, `.cram` | Aligned sequencing reads | Poor | Data | Science and health | BGZF (blocked gzip) or CRAM compression |
 | `.dcm` | DICOM medical image | Depends — add it | Image | Science and health | Pixel data uncompressed, or compressed with JPEG or JPEG 2000 |
-| `.nii` | NIfTI brain image | Good — add it | Image | Science and health | An uncompressed volume. A `.nii.gz` is gzip and deltas poorly |
+| `.nii` | NIfTI brain image | Good — add it | Image | Science and health | An uncompressed volume. A `.nii.gz` is gzip and deltas well only when it is made with `gzip --rsyncable` |
 | `.sha1`, `.sha256`, `.sha512` | Checksum file | Poor | Data | Software | Text. The proxy always stores checksum files as they are; a bucket cannot add them |
 | `.pak` | Game asset package (Unreal Engine, id Tech) | Depends — add it | Game asset | Games | Asset files stored one after another. Unreal can compress each file on its own (Oodle or zlib) |
 | `.utoc`, `.ucas` | Unreal Engine IoStore container | Depends — add it | Game asset | Games | Asset chunks, each compressed on its own block by block |
@@ -180,15 +180,15 @@ The file browser shows a notice in a folder that holds three or more files of th
 | `.gpkg` | GeoPackage | Good — add it | Database | Geospatial | A SQLite database |
 | `.kml` | Keyhole Markup Language | Good — add it | Data | Geospatial | XML text |
 | `.kmz` | Compressed KML | Depends | Data | Geospatial | ZIP of a KML file and images |
-| `.gz` | gzip | Poor | Compressed archive | General | One Deflate stream over the whole file |
-| `.tar.gz`, `.tgz` | gzipped tar, also npm packages, Helm charts and Python sdists | Poor | Compressed archive | General, Software | A tar inside one Deflate stream |
+| `.gz` | gzip | Depends | Compressed archive | General | One Deflate stream over the whole file. A plain gzip file deltas poorly, and a file made with `gzip --rsyncable` or `pigz --rsyncable` deltas well |
+| `.tar.gz`, `.tgz` | gzipped tar, also npm packages, Helm charts and Python sdists | Depends | Compressed archive | General, Software | A tar inside one Deflate stream. It deltas well only when it is made with `gzip --rsyncable` or `pigz --rsyncable` |
 | `.bz2` | bzip2 | Poor | Compressed archive | General | bzip2 blocks over the whole file |
 | `.tar.bz2`, `.tbz2`, `.tbz` | bzip2-compressed tar | Poor | Compressed archive | General | A tar inside bzip2 blocks |
 | `.xz` | XZ | Poor | Compressed archive | General | One LZMA2 stream over the whole file |
 | `.tar.xz`, `.txz` | XZ-compressed tar | Poor | Compressed archive | General | A tar inside one LZMA2 stream |
 | `.lzma`, `.tlz` | LZMA | Poor | Compressed archive | General | One LZMA stream over the whole file |
 | `.lz` | lzip | Poor | Compressed archive | General | One LZMA stream over the whole file |
-| `.zst`, `.zstd` | Zstandard | Poor | Compressed archive | General | One zstd stream over the whole file |
+| `.zst`, `.zstd` | Zstandard | Poor | Compressed archive | General | One zstd stream over the whole file. `zstd --rsyncable` helps much less than the rsyncable mode of gzip |
 | `.tar.zst`, `.tzst` | Zstandard-compressed tar | Poor | Compressed archive | General | A tar inside one zstd stream |
 | `.lz4` | LZ4 | Poor | Compressed archive | General | LZ4 frames over the whole file |
 | `.lzo` | LZO | Poor | Compressed archive | General | LZO blocks over the whole file |
@@ -253,10 +253,23 @@ The file browser shows a notice in a folder that holds three or more files of th
 
 You can often change the build, export or backup step so that it writes a format that deltas well:
 
-- Write `.tar` instead of `.tar.gz`, `.tar.xz` or `.tar.zst`. The proxy stores only the changed bytes, so the uncompressed tar usually takes less space in the bucket than the compressed one.
-- If a compressed file is required, use the rsyncable mode of the compressor (`gzip --rsyncable`, `zstd --rsyncable`). This mode resets the compressor at points that depend on the content, so a change affects only the nearby compressed bytes. Then add the extension to the bucket's `delta_extensions`.
+- Compress with `gzip --rsyncable` or `pigz --rsyncable` instead of plain gzip, XZ or Zstandard. In this mode, the compressor starts a new block at points that depend on the content, so a change alters only the compressed bytes near it. The proxy tries a delta for `.gz` and `.tgz` files by default.
+- Use ZIP when the tools that read the file accept it. ZIP compresses each member file on its own, so the members that did not change keep their compressed bytes.
+- An uncompressed `.tar` also deltas well. However, the proxy stores the first version in each folder (the baseline) and the new bytes in each delta without compression, so a `.tar` usually takes more space in the bucket than a `.tar.gz` made with `gzip --rsyncable`.
 - Turn off the compression option of the tool that writes the file, when it has one: an uncompressed Blender file, a glTF without Draco, a Unity bundle with LZ4 instead of LZMA, an uncompressed OpenEXR, a NumPy archive from `numpy.savez`, a plain `pg_dump`.
 - Encrypt with the proxy instead of before the upload. The proxy computes the delta first and then encrypts what it stores ([How to encrypt data at rest](../how-to/encrypt-data-at-rest.md)).
+
+The table below shows what the proxy stores for two versions of a source tree. The tree is 37 MB as a `.tar` and 18 MB as a `.tar.gz`. Each value is the baseline (the first version, stored whole) plus what the proxy stores for the second version. A delta that is larger than `max_delta_ratio` (75%) of the file is not kept, so that version is stored whole.
+
+| Format | Small change (one commit) | Larger change (15 commits) |
+|---|---|---|
+| `.tar` | 36.6 MB | 45.2 MB |
+| `.tar.gz`, plain gzip | 35.9 MB (second version stored whole) | 36.1 MB (second version stored whole) |
+| `.tar.gz`, `gzip --rsyncable` | 18.3 MB | 27.9 MB |
+| `.tar.zst`, `zstd --rsyncable` | 20.6 MB | 36.0 MB (second version stored whole) |
+| `.zip` | 18.8 MB | 28.0 MB |
+
+Each delta of the `.tar` is smaller than the delta of the rsyncable `.tar.gz`. A change in the `.tar` alters only the changed bytes, but a change in the `.tar.gz` alters the whole compressed block around it. Over many versions, the larger baseline of the `.tar` therefore matters less.
 
 ## Related
 

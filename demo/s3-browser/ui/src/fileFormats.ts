@@ -1,6 +1,6 @@
-// Pure: which file names are compressed archives or packages, the formats that
-// a delta cannot shrink. Mirrors the "Compressed archive" and "Compressed package"
-// rows of docs/product/reference/file-formats.md (parity: fileFormats.test.ts).
+// Pure: which listed files are compressed archives or packages that the proxy
+// stored whole. Mirrors the "Compressed archive" and "Compressed package" rows
+// of docs/product/reference/file-formats.md (parity: fileFormats.test.ts).
 
 /** Extensions without the dot, lowercase. Multi-part ones (`tar.gz`) are listed for parity with the docs. */
 export const COMPRESSED_EXTENSIONS: readonly string[] = [
@@ -13,7 +13,10 @@ export const COMPRESSED_EXTENSIONS: readonly string[] = [
   'snap', 'appimage', 'flatpak', 'msi', 'pkg',
 ];
 
-/** A folder with this many compressed files shows the notice. */
+/** The compressed types that the proxy tries as a delta by default (`gzip --rsyncable` deltas well). */
+export const DELTA_TRIED_COMPRESSED: readonly string[] = ['gz', 'tgz'];
+
+/** A folder with this many compressed files stored whole shows the notice. */
 export const COMPRESSED_NOTICE_MIN_FILES = 3;
 
 /** The public docs page with the full table (rewritten to the in-app viewer by callers). */
@@ -31,19 +34,37 @@ export function compressedExtension(key: string): string | null {
   return LAST_SEGMENT.has(ext) ? ext : null;
 }
 
+/** A listed object: its key and, when the listing has the facts, how the proxy stored it. */
+export interface ListedObject {
+  key: string;
+  storageType?: string;
+}
+
+/**
+ * A compressed file the proxy stored whole: listed as `passthrough`, or with no
+ * listed facts and a type the proxy never tries as a delta. A `.gz` stored as a
+ * delta is rsyncable (or the folder's baseline) and does not count.
+ */
+function storedWholeCompressed(o: ListedObject): string | null {
+  const ext = compressedExtension(o.key);
+  if (!ext) return null;
+  if (o.storageType === 'passthrough') return ext;
+  return o.storageType === undefined && !DELTA_TRIED_COMPRESSED.includes(ext) ? ext : null;
+}
+
 export interface CompressedSummary {
-  /** How many keys are compressed archives or packages. */
+  /** How many objects are compressed archives or packages stored whole. */
   count: number;
   /** Their distinct extensions (`gz`, not `tar.gz`), most frequent first. */
   extensions: string[];
 }
 
-/** Count the compressed files among `keys` and name their extensions. */
-export function summarizeCompressed(keys: readonly string[]): CompressedSummary {
+/** Count the compressed files stored whole among `objects` and name their extensions. */
+export function summarizeCompressed(objects: readonly ListedObject[]): CompressedSummary {
   const byExt = new Map<string, number>();
   let count = 0;
-  for (const key of keys) {
-    const ext = compressedExtension(key);
+  for (const o of objects) {
+    const ext = storedWholeCompressed(o);
     if (!ext) continue;
     count++;
     byExt.set(ext, (byExt.get(ext) ?? 0) + 1);

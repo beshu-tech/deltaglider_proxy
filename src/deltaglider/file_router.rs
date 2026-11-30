@@ -14,8 +14,9 @@ pub enum CompressionStrategy {
 /// File extensions (without the dot) that the proxy tries to store as a
 /// delta. A file type belongs here when two versions of it share most of
 /// their bytes, which is true of uncompressed binaries and of stored-mode
-/// archives. Already-compressed formats (`.tar.gz`, `.7z`, media) stay out:
-/// a delta of them is about as large as the file. The ratio gate
+/// archives. Already-compressed formats (`.7z`, `.xz`, media) stay out: a
+/// delta of them is about as large as the file. gzip is in, because a
+/// `gzip --rsyncable` file deltas well. The ratio gate
 /// (`max_delta_ratio`) still stores a poor delta whole, so a wrong guess
 /// costs codec time, never bytes. A bucket adds or removes types with
 /// `delta_extensions` (see [`normalize_extension`]).
@@ -47,6 +48,10 @@ pub const DEFAULT_DELTA_EXTENSIONS: &[&str] = &[
     "msixbundle",
     "llamafile",
     "keras",
+    // gzip: a plain file deltas poorly (stored whole by the ratio gate), a
+    // `gzip --rsyncable` one deltas well.
+    "gz",
+    "tgz",
     // ZIP-based documents (Office, OpenDocument, iWork, EPUB, 3D, design, maps).
     // Keynote's `key` stays out: it also names TLS and SSH private keys.
     "docx",
@@ -212,6 +217,8 @@ mod tests {
         assert!(router.is_delta_eligible("backup.tar"));
         assert!(router.is_delta_eligible("alpine.iso"));
         assert!(router.is_delta_eligible("data.sql"));
+        assert!(router.is_delta_eligible("backup.tar.gz"));
+        assert!(router.is_delta_eligible("archive.TGZ"));
     }
 
     #[test]
@@ -222,9 +229,7 @@ mod tests {
         assert!(!router.is_delta_eligible("video.mp4"));
         assert!(!router.is_delta_eligible("document.pdf"));
         assert!(!router.is_delta_eligible("data.json"));
-        assert!(!router.is_delta_eligible("backup.tar.gz"));
         assert!(!router.is_delta_eligible("release.tar.xz"));
-        assert!(!router.is_delta_eligible("archive.tgz"));
         assert!(!router.is_delta_eligible("bundle.tar.bz2"));
         assert!(!router.is_delta_eligible("backup.rar"));
         assert!(!router.is_delta_eligible("snapshot.7z"));
@@ -422,14 +427,16 @@ mod tests {
                 .contains(&fit.as_str()),
                 "unknown Delta fit {fit:?} for {exts:?}"
             );
+            let eligible = fit == "Good" || fit == "Depends";
             for ext in exts {
                 assert!(seen.insert(ext.clone()), "`.{ext}` has two rows");
-                if fit == "Good" || fit == "Depends" {
+                // `tar.gz` is eligible through `gz`: only one-part entries are on the list.
+                if eligible && !ext.contains('.') {
                     built_in.insert(ext.clone());
                 }
                 assert_eq!(
                     router.is_delta_eligible(&format!("x.{ext}")),
-                    built_in.contains(ext),
+                    eligible,
                     "`.{ext}` is {fit:?} on the page but the router disagrees"
                 );
             }

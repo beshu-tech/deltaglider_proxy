@@ -1,15 +1,15 @@
 import { useMemo, useState } from 'react';
 import { Button } from 'antd';
 import { CloseOutlined, FileZipOutlined } from '@ant-design/icons';
-import { COMPRESSED_NOTICE_MIN_FILES, FILE_FORMATS_DOC_URL, summarizeCompressed } from '../fileFormats';
+import { COMPRESSED_NOTICE_MIN_FILES, FILE_FORMATS_DOC_URL, type ListedObject, summarizeCompressed } from '../fileFormats';
 import { docsUrlToInAppHref } from '../linkifyDocUrl';
 import { useNavigation } from '../NavigationContext';
 import { cssVar, noticeBand } from '../themeVars';
 import { SPACE, TYPE } from './shared-styles';
 
 interface Props {
-  /** The listed object keys of the folder on screen. */
-  keys: readonly string[];
+  /** The listed objects of the folder on screen, with their storage type when listed. */
+  objects: readonly ListedObject[];
   /** Bucket + prefix: a dismissal holds for this folder until the page reloads. */
   location: string;
 }
@@ -18,13 +18,13 @@ interface Props {
 const dismissedFolders = new Set<string>();
 
 /**
- * A quiet band over a folder that holds compressed archives or packages:
- * the proxy stores them whole, so they gain nothing from delta compression.
+ * A quiet band over a folder whose compressed archives or packages the proxy
+ * stored whole: plain gzip, xz, zstd and the like, whose deltas are too large.
  */
-export default function CompressedFilesNotice({ keys, location }: Props) {
+export default function CompressedFilesNotice({ objects, location }: Props) {
   const { navigate } = useNavigation();
   const [, setClosed] = useState(0);
-  const { count, extensions } = useMemo(() => summarizeCompressed(keys), [keys]);
+  const { count, extensions } = useMemo(() => summarizeCompressed(objects), [objects]);
   if (count < COMPRESSED_NOTICE_MIN_FILES || dismissedFolders.has(location)) return null;
   const href = docsUrlToInAppHref(FILE_FORMATS_DOC_URL) ?? FILE_FORMATS_DOC_URL;
   const shown = extensions.slice(0, 3).map((e) => `.${e}`).join(', ') + (extensions.length > 3 ? ', …' : '');
@@ -45,10 +45,10 @@ export default function CompressedFilesNotice({ keys, location }: Props) {
       <FileZipOutlined aria-hidden style={{ color: cssVar('ACCENT_AMBER') }} />
       <span style={{ flex: 1, minWidth: 0 }}>
         <strong>
-          {count} files here are already compressed ({shown}).
+          {count} compressed files here are stored whole ({shown}).
         </strong>{' '}
-        Delta compression cannot make them smaller, so the proxy stores them whole. Upload them uncompressed (for
-        example <code>.tar</code> instead of <code>.tar.gz</code>) to store only what changes between versions.{' '}
+        A small change inside a plain gzip, xz or zstd file changes every byte after it, so its delta is as large as
+        the file. Compress with <code>gzip --rsyncable</code> or use ZIP to store only what changes.{' '}
         <a
           href={href}
           onClick={(e) => {

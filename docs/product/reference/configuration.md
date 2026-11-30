@@ -885,7 +885,7 @@ To look up how well a format works with deltas, including formats that are not o
 
 | Group | Extensions |
 |---|---|
-| Archives and ZIP-based packages | `zip` `tar` `jar` `war` `ear` `apk` `aab` `ipa` `whl` `nupkg` `vsix` `xpi` `aar` `xapk` `apks` `egg` `snupkg` `crx` `hpi` `jpi` `appx` `msix` `appxbundle` `msixbundle` `llamafile` `keras` |
+| Archives and ZIP-based packages | `zip` `tar` `jar` `war` `ear` `apk` `aab` `ipa` `whl` `nupkg` `vsix` `xpi` `aar` `xapk` `apks` `egg` `snupkg` `crx` `hpi` `jpi` `appx` `msix` `appxbundle` `msixbundle` `llamafile` `keras` `gz` `tgz` |
 | ZIP-based documents | `docx` `docm` `dotx` `xlsx` `xlsm` `xltx` `pptx` `pptm` `potx` `vsdx` `odt` `ods` `odp` `odg` `pages` `numbers` `epub` `usdz` `3mf` `sketch` `kmz` |
 | Disk and firmware images | `dmg` `iso` `img` `bin` `raw` `fw` `rom` `vhd` `vhdx` `vmdk` `vdi` `qcow2` |
 | Executables and libraries | `exe` `dll` `so` `dylib` `wasm` |

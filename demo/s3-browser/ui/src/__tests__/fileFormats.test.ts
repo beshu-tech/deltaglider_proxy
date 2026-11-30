@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { COMPRESSED_EXTENSIONS, compressedExtension, summarizeCompressed } from '../fileFormats';
+import { COMPRESSED_EXTENSIONS, DELTA_TRIED_COMPRESSED, compressedExtension, summarizeCompressed } from '../fileFormats';
 import { rowMatchesFilter } from '../docTables';
 
 const DOC = join(__dirname, '..', '..', '..', '..', '..', 'docs', 'product', 'reference', 'file-formats.md');
@@ -48,8 +48,11 @@ describe('the compressed formats list', () => {
     const rows = formatRows();
     expect(rows.length).toBeGreaterThan(100);
     const compressed = rows.filter((r) => r.kind === 'Compressed archive' || r.kind === 'Compressed package');
-    for (const r of compressed) expect(r.fit, r.exts.join(', ')).toBe('Poor');
+    for (const r of compressed) expect(['Poor', 'Depends'], r.exts.join(', ')).toContain(r.fit);
     expect([...COMPRESSED_EXTENSIONS].sort()).toEqual(compressed.flatMap((r) => r.exts).sort());
+    // The compressed types tried by default are the one-part Depends rows.
+    const tried = compressed.filter((r) => r.fit === 'Depends').flatMap((r) => r.exts).filter((e) => !e.includes('.'));
+    expect([...DELTA_TRIED_COMPRESSED].sort()).toEqual(tried.sort());
   });
 
   test('every row names known industries', () => {
@@ -90,10 +93,23 @@ describe('compressedExtension', () => {
   });
 });
 
-test('summarizeCompressed counts the files and names the extensions, most frequent first', () => {
-  expect(summarizeCompressed(['a.tar.gz', 'b.tgz', 'c.gz', 'd.zip', 'e.xz', 'f.TAR.GZ'])).toEqual({
-    count: 5,
-    extensions: ['gz', 'tgz', 'xz'],
+const whole = (key: string) => ({ key, storageType: 'passthrough' });
+
+test('summarizeCompressed counts the compressed files stored whole, most frequent first', () => {
+  expect(
+    summarizeCompressed([whole('a.tar.gz'), whole('b.tgz'), whole('c.gz'), whole('d.zip'), whole('e.xz'), whole('f.TAR.GZ')]),
+  ).toEqual({ count: 5, extensions: ['gz', 'tgz', 'xz'] });
+  expect(summarizeCompressed([whole('a.zip'), whole('b.iso')])).toEqual({ count: 0, extensions: [] });
+});
+
+test('a gzip file stored as a delta (rsyncable, or the baseline) does not count', () => {
+  const objects = [{ key: 'a.tar.gz', storageType: 'delta' }, { key: 'b.tar.gz', storageType: 'delta' }, whole('c.tar.gz')];
+  expect(summarizeCompressed(objects)).toEqual({ count: 1, extensions: ['gz'] });
+});
+
+test('with no listed facts, only types the proxy never tries count', () => {
+  expect(summarizeCompressed([{ key: 'a.gz' }, { key: 'b.tgz' }, { key: 'c.xz' }, { key: 'd.deb' }])).toEqual({
+    count: 2,
+    extensions: ['deb', 'xz'],
   });
-  expect(summarizeCompressed(['a.zip', 'b.iso'])).toEqual({ count: 0, extensions: [] });
 });
