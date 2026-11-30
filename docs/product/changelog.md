@@ -8,7 +8,23 @@ Every released version of DeltaGlider Proxy, newest first. Versions
 follow [semantic versioning](https://semver.org/); the Docker image
 `beshultd/deltaglider_proxy:<version>` is published for each tag.
 
-_Last updated: 2026-11-24_
+_Last updated: 2026-11-30_
+
+## v2.3.3 — 2026-11-30
+
+### Changed
+
+- **ZIP-based formats are on the built-in delta list.** The proxy now tries a delta for 35 more file types that are ZIP archives under the hood: packages (`aar`, `xapk`, `apks`, `egg`, `snupkg`, `crx`, `hpi`, `jpi`, `appx`, `msix`, `appxbundle`, `msixbundle`, `llamafile`, `keras`) and documents (`docx`, `docm`, `dotx`, `xlsx`, `xlsm`, `xltx`, `pptx`, `pptm`, `potx`, `vsdx`, `odt`, `ods`, `odp`, `odg`, `pages`, `numbers`, `epub`, `usdz`, `3mf`, `sketch`, `kmz`). ZIP compresses each member on its own, so the members that did not change keep their bytes. A delta that is not small enough is still stored whole (`max_delta_ratio`), so a type that deltas poorly costs codec time, never bytes. Objects stored before the upgrade stay as they are. Apple Keynote (`key`) is not on the list, because `.key` also names TLS and SSH private keys. A bucket that wants the old behaviour removes the types with `delta_extensions: {remove: [...]}`.
+- **gzip files are on the built-in delta list (`gz`, `tgz`).** A file made with `gzip --rsyncable` or `pigz --rsyncable` deltas well: in a test with two versions of a source tree, an rsyncable `.tar.gz` took 18.3 MB in the bucket, a `.tar` took 36.6 MB and a plain `.tar.gz` took 35.9 MB. The delta of a plain gzip file is too large to keep, so the proxy stores that file whole, as before, after the time of one delta attempt. A bucket that wants the old behaviour removes the types with `delta_extensions: {remove: [gz, tgz]}`.
+
+### Added
+
+- **A file formats reference, and a notice for compressed files in the file browser.** The new page [File formats and delta compression](reference/file-formats.md) lists more than 200 formats with their extensions, the industries that use them (games and 3D, architecture and CAD, geospatial, AI and ML, science and health, media, embedded and others), what is inside each one and how well it deltas, including the formats that are ZIP files under the hood (JAR, APK, wheels, PyTorch models, Office documents). A lib test fails when the page and the built-in list of delta-eligible types disagree. The file browser shows a quiet notice in a folder where the proxy stored three or more compressed archives or packages whole (plain `.gz` files, `.bz2`, `.xz`, `.zst`, `.7z`, `.deb`, `.rpm` and others). The notice recommends `gzip --rsyncable` or ZIP, links the page and can be dismissed for the folder. A gzip file that the proxy stored as a delta does not count.
+- **Long docs tables have a filter box.** A table with 20 or more rows, in the docs viewer of the product and on the website, has a filter box that hides the rows without every word that you type. A table with a **Kind** or **Industry** column also has a dropdown for each one.
+
+### Fixed
+
+- **`/_/metrics` exports the process metrics (Linux).** The standard process collector exports a `process_start_time_seconds`, and the proxy has its own metric with that name. The registry refused the whole collector, and the proxy ignored the refusal, so `process_resident_memory_bytes`, `process_cpu_seconds_total`, `process_open_fds` and `process_threads` were never exported. The proxy now registers the collector without that one metric. `process_resident_memory_bytes` is the current memory of the proxy alone, while a container memory chart also counts the page cache of the files that the proxy reads.
 
 ## v2.3.2 — 2026-11-24
 

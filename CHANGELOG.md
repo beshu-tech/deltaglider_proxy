@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v2.3.3 — 2026-11-30
+
 ### Changed
 
 - **ZIP-based formats are on the built-in delta list.** The proxy now tries a delta for 35 more file types that are ZIP archives under the hood: packages (`aar`, `xapk`, `apks`, `egg`, `snupkg`, `crx`, `hpi`, `jpi`, `appx`, `msix`, `appxbundle`, `msixbundle`, `llamafile`, `keras`) and documents (`docx`, `docm`, `dotx`, `xlsx`, `xlsm`, `xltx`, `pptx`, `pptm`, `potx`, `vsdx`, `odt`, `ods`, `odp`, `odg`, `pages`, `numbers`, `epub`, `usdz`, `3mf`, `sketch`, `kmz`). ZIP compresses each member on its own, so the members that did not change keep their bytes. A delta that is not small enough is still stored whole (`max_delta_ratio`), so a type that deltas poorly costs codec time, never bytes. Objects stored before the upgrade stay as they are. Apple Keynote (`key`) is not on the list, because `.key` also names TLS and SSH private keys. A bucket that wants the old behaviour removes the types with `delta_extensions: {remove: [...]}`.
