@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "deltaglider-operator"
-version = "0.3.34"
+version = "0.3.35"
 dependencies = [
  "anyhow",
  "base64",
