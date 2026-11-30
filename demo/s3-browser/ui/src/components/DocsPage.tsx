@@ -4,7 +4,16 @@ import mermaid from 'mermaid';
 import { Button, Drawer } from 'antd';
 import { CheckOutlined, CopyOutlined, FileSearchOutlined, MenuOutlined } from '@ant-design/icons';
 import { findDocByFilename, type DocEntry } from '../docsBundle';
-import { DOC_REHYPE_PLUGINS, DOC_REMARK_PLUGINS, classifyDocHref, splitMermaid, themedShotSrc } from '../docsMarkdown';
+import {
+  DOC_REHYPE_PLUGINS,
+  DOC_REMARK_PLUGINS,
+  SEARCHABLE_TABLE_MIN_ROWS,
+  classifyDocHref,
+  splitMermaid,
+  tableBodyRowCount,
+  themedShotSrc,
+} from '../docsMarkdown';
+import DocTable from './DocTable';
 import { useCopyToClipboard } from '../useCopyToClipboard';
 import { useIsNarrow } from '../useIsNarrow';
 import { useDocs } from '../queries/docs';
@@ -506,8 +515,11 @@ export default function DocsPage({ docId, onBack, accountMenu, onShowShortcuts }
     },
     pre: ({ node: _node, ...props }) => <CodeBlock {...props} />,
     // Tables scroll inside their own box, so a wide one never widens the page.
-    table: ({ node: _node, ...props }) => (
-      <div className="docs-table-wrap"><table {...props} /></div>
+    // A long table gets a filter box.
+    table: ({ node, ...props }) => (
+      tableBodyRowCount(node) >= SEARCHABLE_TABLE_MIN_ROWS
+        ? <DocTable {...props} />
+        : <div className="docs-table-wrap"><table {...props} /></div>
     ),
     // On a phone, "On this page" folds in right under the title.
     h1: ({ children, node: _node, ...props }) => (

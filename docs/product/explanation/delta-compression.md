@@ -47,6 +47,8 @@ An integrity check makes this transparency safe. On PUT, the proxy computes a SH
 
 ## What compresses well, and what does not
 
+[File formats and delta compression](../reference/file-formats.md) lists more than 200 formats, from build artifacts to game assets, CAD models and model weights, with the result for each one.
+
 The nightly Postgres dumps that `backup-bot` writes into `db-archive` are the ideal workload: large, structured, and mostly unchanged from one night to the next. Plain `.tar` archives of similar file trees are equally good. High-similarity workloads like these routinely see 60 to 95% savings.
 
 Compressed archives need a more careful answer. A `.tar` of two similar source trees deltas very well. A `.tar.gz` of the *same* trees usually does not. Gzip compresses the whole stream as one continuous state machine, so a one-byte change early in the archive changes the state of the compressor and shifts the encoded bytes for everything after it. The payloads are similar; the compressed bytes are not, and xdelta3 can only see bytes. Container formats that compress each member independently (`.zip`, `.jar`, `.docx`) sit in between and often delta well. For example, a JAR where 20 of 500 classes changed still shares most of its compressed bytes with the previous build.
@@ -82,4 +84,4 @@ The codec shells out to the `xdelta3` binary rather than linking a library. This
 
 - Tutorial: [Watch your first delta savings happen](../tutorials/first-delta-savings.md)
 - How-to: [Set bucket compression and quotas](../how-to/set-bucket-compression-and-quotas.md)
-- Reference: [Configuration](../reference/configuration.md) · [Metrics](../reference/metrics.md)
+- Reference: [Configuration](../reference/configuration.md) · [File formats](../reference/file-formats.md) · [Metrics](../reference/metrics.md)

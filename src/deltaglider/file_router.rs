@@ -305,6 +305,88 @@ mod tests {
         assert!(!router.is_delta_eligible("Makefile"));
     }
 
+    /// The formats table of `docs/product/reference/file-formats.md`: each row's
+    /// extensions (lowercase, no dot) and its "Delta fit" value.
+    fn file_formats_table() -> Vec<(Vec<String>, String)> {
+        let doc = include_str!("../../docs/product/reference/file-formats.md");
+        let cells_of = |line: &str| -> Vec<String> {
+            line.trim_matches('|')
+                .split('|')
+                .map(|c| c.trim().to_string())
+                .collect()
+        };
+        let mut rows = Vec::new();
+        let mut header: Option<Vec<String>> = None;
+        for line in doc.lines() {
+            if line.starts_with("| Extension |") {
+                header = Some(cells_of(line));
+                continue;
+            }
+            let Some(header) = &header else { continue };
+            if line.starts_with("|---") {
+                continue;
+            }
+            if !line.starts_with('|') {
+                break;
+            }
+            let col = |name: &str| header.iter().position(|h| h == name).unwrap();
+            let cells = cells_of(line);
+            assert_eq!(
+                cells.len(),
+                header.len(),
+                "a formats row has one cell per column: {line}"
+            );
+            let exts = cells[col("Extension")]
+                .split('`')
+                .filter(|t| t.starts_with('.'))
+                .map(|t| t[1..].to_ascii_lowercase())
+                .collect::<Vec<_>>();
+            assert!(!exts.is_empty(), "a formats row names an extension: {line}");
+            rows.push((exts, cells[col("Delta fit")].clone()));
+        }
+        rows
+    }
+
+    /// The docs table says "Good" or "Depends" (no "add it") exactly for the
+    /// built-in list, so a change to the list must update the page.
+    #[test]
+    fn the_file_formats_page_matches_the_built_in_list() {
+        let rows = file_formats_table();
+        assert!(rows.len() > 100, "the formats table was not found");
+        let mut seen = std::collections::BTreeSet::new();
+        let mut built_in = std::collections::BTreeSet::new();
+        let router = FileRouter::new();
+        for (exts, fit) in &rows {
+            assert!(
+                [
+                    "Good",
+                    "Good — add it",
+                    "Depends",
+                    "Depends — add it",
+                    "Poor"
+                ]
+                .contains(&fit.as_str()),
+                "unknown Delta fit {fit:?} for {exts:?}"
+            );
+            for ext in exts {
+                assert!(seen.insert(ext.clone()), "`.{ext}` has two rows");
+                if fit == "Good" || fit == "Depends" {
+                    built_in.insert(ext.clone());
+                }
+                assert_eq!(
+                    router.is_delta_eligible(&format!("x.{ext}")),
+                    built_in.contains(ext),
+                    "`.{ext}` is {fit:?} on the page but the router disagrees"
+                );
+            }
+        }
+        let list: std::collections::BTreeSet<String> = DEFAULT_DELTA_EXTENSIONS
+            .iter()
+            .map(|e| e.to_string())
+            .collect();
+        assert_eq!(built_in, list);
+    }
+
     #[test]
     fn checksum_sidecars_are_never_delta_eligible() {
         // Parity's is_verbatim_sidecar skips HEADing these on the assumption they

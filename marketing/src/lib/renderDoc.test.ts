@@ -4,7 +4,7 @@
 // can't silently break the changelog page's hover-date / ToC logic.
 
 import { describe, it, expect } from 'vitest';
-import { VERSION_HEADING_RE, slugifyHeading, renderDoc } from './renderDoc';
+import { SEARCHABLE_TABLE_MIN_ROWS, VERSION_HEADING_RE, slugifyHeading, renderDoc } from './renderDoc';
 
 const parse = (h: string) => {
   const m = h.match(VERSION_HEADING_RE);
@@ -62,6 +62,28 @@ describe('renderDoc tables', () => {
     const html = await renderDoc('| Key | Value |\n|---|---|\n| a | b |\n', 'reference/x.md');
     expect(html).not.toContain('docs-table-stack');
     expect(html).toContain('<td data-label="Value">b</td>');
+  });
+});
+
+describe('renderDoc table filter', () => {
+  const table = (rows: number) =>
+    `| Extension | Format |\n|---|---|\n${Array.from({ length: rows }, (_, i) => `| .e${i} | F${i} |`).join('\n')}\n`;
+
+  it('puts a filter box right before a long table', async () => {
+    const html = await renderDoc(table(SEARCHABLE_TABLE_MIN_ROWS), 'reference/x');
+    expect(html).toMatch(/<div class="docs-table-filter"[^>]*><input[^>]*class="docs-table-filter-input"[\s\S]*?<\/div><table/);
+  });
+
+  it('adds a dropdown per facet column with its values', async () => {
+    const rows = Array.from({ length: SEARCHABLE_TABLE_MIN_ROWS }, (_, i) => `| .e${i} | ${i % 2 ? 'Games' : 'Games, Mobile'} |`);
+    const html = await renderDoc(`| Extension | Industry |\n|---|---|\n${rows.join('\n')}\n`, 'reference/x');
+    expect(html).toContain('<select class="docs-table-facet" data-column="1" aria-label="Filter by industry">');
+    expect(html).toContain('<option value="">Any industry</option><option value="Games">Games</option><option value="Mobile">Mobile</option></select>');
+  });
+
+  it('leaves a short table alone', async () => {
+    const html = await renderDoc(table(SEARCHABLE_TABLE_MIN_ROWS - 1), 'reference/x');
+    expect(html).not.toContain('docs-table-filter');
   });
 });
 

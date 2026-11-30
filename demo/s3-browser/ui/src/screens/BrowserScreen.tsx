@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert } from 'antd';
 import type { WhoamiResponse } from '../adminApi';
 import type { BrowserCapabilities } from '../browserCapabilities';
 import BulkActionBar from '../components/BulkActionBar';
+import CompressedFilesNotice from '../components/CompressedFilesNotice';
 import DeleteJobsBanner from '../components/DeleteJobsBanner';
 import ObjectTable, { type ObjectTableCursor, type ObjectTableFolderSizes } from '../components/ObjectTable';
 import type { MaintenanceJobView } from '../maintenanceStatus';
@@ -81,6 +82,7 @@ export default function BrowserScreen({
     // Every new listing (a new array) is a render that may settle the rows.
   }, [isEmpty, location, s3.objects, s3.folders]);
   const emptied = isEmpty && filledLocation === location;
+  const objectKeys = useMemo(() => s3.objects.map((o) => o.key), [s3.objects]);
   return (
     <>
       {jobs.active && <BucketMaintenanceBanner job={jobs.active} writesBlocked={jobs.writesBlocked} />}
@@ -107,6 +109,8 @@ export default function BrowserScreen({
           onSessionExpired={onSessionExpired}
         />
       )}
+
+      {!isEmpty && <CompressedFilesNotice keys={objectKeys} location={location} />}
 
       <div style={{ flex: 1, overflow: 'auto' }}>
         {/* With stale rows on hand, a failed refresh shows them under a

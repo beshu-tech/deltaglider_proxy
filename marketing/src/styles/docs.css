@@ -414,6 +414,24 @@ body.shell-wide { --shell: 1400px; }
   font-size: 0.9rem; display: block; overflow-x: auto;
   border: 1px solid var(--rule); border-radius: 10px;
 }
+/* The filter box of a long table (renderDoc.ts) and the rows it hides. */
+.docs-prose .docs-table-filter {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 0 0 10px;
+}
+.docs-prose .docs-table-facet {
+  font: inherit; font-size: 0.9rem; padding: 8px 10px; color: var(--ink);
+  background: var(--bg-card); border: 1px solid var(--rule-strong); border-radius: 8px;
+}
+.docs-prose .docs-table-facet:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.docs-prose .docs-table-filter-input {
+  flex: 1 1 14rem; max-width: 320px; font: inherit; font-size: 0.9rem;
+  padding: 8px 12px; color: var(--ink); background: var(--bg-card);
+  border: 1px solid var(--rule-strong); border-radius: 8px;
+}
+.docs-prose .docs-table-filter-input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.docs-prose .docs-table-filter-count { font-size: 0.8rem; color: var(--ink-soft); }
+.docs-prose table tr[hidden],
+.docs-prose table.docs-table-stack tr[hidden] { display: none; }
 /* A pipeline screenshot ships as a light and a dark image (renderDoc.ts);
    show the one that matches the site theme. No data-theme = the dark default. */
 :root:not([data-theme='light']) .docs-prose img.shot-light,

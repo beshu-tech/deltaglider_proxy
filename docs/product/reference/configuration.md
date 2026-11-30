@@ -881,6 +881,8 @@ storage:
 
 The proxy tries a delta only for a key that ends in one of these extensions. The match ignores case.
 
+To look up how well a format works with deltas, including formats that are not on this list, see [File formats and delta compression](file-formats.md).
+
 | Group | Extensions |
 |---|---|
 | Archives and ZIP-based packages | `zip` `tar` `jar` `war` `ear` `apk` `aab` `ipa` `whl` `nupkg` `vsix` `xpi` |

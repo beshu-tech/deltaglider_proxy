@@ -91,6 +91,69 @@ function labelTableCells(table: any): void {
   }
 }
 
+/** A table with this many body rows gets a filter box (the product viewer uses the same number). */
+export const SEARCHABLE_TABLE_MIN_ROWS = 20;
+
+function bodyRowCount(table: any): number {
+  return childElements(table, 'tbody').reduce((n, tbody) => n + childElements(tbody, 'tr').length, 0);
+}
+
+/** Columns of a long table that get a dropdown of their values (the product viewer uses the same names). */
+export const FACET_COLUMNS: readonly string[] = ['Industry', 'Kind'];
+
+/** One dropdown per FACET_COLUMNS header, with the comma-separated values its cells hold. */
+function facetSelects(table: any): any[] {
+  const headRow = childElements(childElements(table, 'thead')[0], 'tr')[0];
+  const headers = childElements(headRow, 'th').map((th) => textOf(th).trim());
+  const rows = childElements(table, 'tbody').flatMap((tbody) => childElements(tbody, 'tr'));
+  return FACET_COLUMNS.flatMap((name) => {
+    const column = headers.indexOf(name);
+    if (column < 0) return [];
+    const values = new Set<string>();
+    for (const tr of rows) {
+      for (const v of textOf(childElements(tr, 'td')[column] ?? {}).split(',')) if (v.trim()) values.add(v.trim());
+    }
+    const option = (value: string, label: string) => ({
+      type: 'element',
+      tagName: 'option',
+      properties: { value },
+      children: [{ type: 'text', value: label }],
+    });
+    return [{
+      type: 'element',
+      tagName: 'select',
+      properties: { className: ['docs-table-facet'], dataColumn: String(column), ariaLabel: `Filter by ${name.toLowerCase()}` },
+      children: [option('', `Any ${name.toLowerCase()}`), ...[...values].sort((a, b) => a.localeCompare(b)).map((v) => option(v, v))],
+    }];
+  });
+}
+
+/** The filter box (and facet dropdowns) put before a long table; the doc page script wires it. */
+function tableFilterNode(table: any): any {
+  return {
+    type: 'element',
+    tagName: 'div',
+    properties: { className: ['docs-table-filter'], dataPagefindIgnore: '' },
+    children: [
+      {
+        type: 'element',
+        tagName: 'input',
+        properties: {
+          type: 'search',
+          className: ['docs-table-filter-input'],
+          placeholder: 'Filter the table',
+          ariaLabel: 'Filter the table below',
+          autocomplete: 'off',
+          spellcheck: 'false',
+        },
+        children: [],
+      },
+      ...facetSelects(table),
+      { type: 'element', tagName: 'span', properties: { className: ['docs-table-filter-count'], ariaLive: 'polite' }, children: [] },
+    ],
+  };
+}
+
 function rehypeDocRewrites(fromPath: string) {
   // Async transformer: the link/image/heading rewrites are sync, but code-fence
   // syntax highlighting (shiki) is async, so we collect fence nodes during the
@@ -122,7 +185,14 @@ function rehypeDocRewrites(fromPath: string) {
       // Tables: label every body cell with its column header so a phone can
       // stack each row as a card (docs.css). Three or more columns do not fit
       // a phone's width, so only those tables get the stacking class.
-      if (node.tagName === 'table') labelTableCells(node);
+      if (node.tagName === 'table') {
+        labelTableCells(node);
+        // A long table gets a filter box right before it.
+        if (bodyRowCount(node) >= SEARCHABLE_TABLE_MIN_ROWS && parent && typeof index === 'number') {
+          parent.children.splice(index, 0, tableFilterNode(node));
+          return index + 2;
+        }
+      }
       // "Last updated: …" paragraph → a top-right badge.
       if (node.tagName === 'p' && /^last updated:/i.test(textOf(node).trim())) {
         node.properties = { ...node.properties, className: ['cl-updated'] };

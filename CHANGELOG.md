@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- **A file formats reference, and a notice for compressed files in the file browser.** The new page [File formats and delta compression](docs/product/reference/file-formats.md) lists more than 200 formats with their extensions, the industries that use them (games and 3D, architecture and CAD, geospatial, AI and ML, science and health, media, embedded and others), what is inside each one and how well it deltas, including the formats that are ZIP files under the hood (JAR, APK, wheels, PyTorch models, Office documents). A lib test fails when the page and the built-in list of delta-eligible types disagree. The file browser shows a quiet notice in a folder that holds three or more compressed archives or packages (`.gz`, `.bz2`, `.xz`, `.zst`, `.7z`, `.deb`, `.rpm` and others), because the proxy stores them whole. The notice links the page and can be dismissed for the folder.
+- **Long docs tables have a filter box.** A table with 20 or more rows, in the docs viewer of the product and on the website, has a filter box that hides the rows without every word that you type. A table with a **Kind** or **Industry** column also has a dropdown for each one.
+
 ### Fixed
 
 - **`/_/metrics` exports the process metrics (Linux).** The standard process collector exports a `process_start_time_seconds`, and the proxy has its own metric with that name. The registry refused the whole collector, and the proxy ignored the refusal, so `process_resident_memory_bytes`, `process_cpu_seconds_total`, `process_open_fds` and `process_threads` were never exported. The proxy now registers the collector without that one metric. `process_resident_memory_bytes` is the current memory of the proxy alone, while a container memory chart also counts the page cache of the files that the proxy reads.

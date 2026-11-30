@@ -217,6 +217,11 @@
       "order": 0
     },
     {
+      "path": "reference/file-formats",
+      "group": "Reference",
+      "order": 3
+    },
+    {
       "path": "reference/s3-api-compatibility",
       "group": "Reference",
       "order": 5

@@ -15,7 +15,7 @@
 
 - [Can I turn off compression for a specific bucket?](how-to/set-bucket-compression-and-quotas.md)
 - [Can I enable compression only for specific prefixes inside a bucket?](how-to/set-bucket-compression-and-quotas.md)
-- [Which file types benefit from delta compression?](explanation/delta-compression.md)
+- [Which file types benefit from delta compression?](reference/file-formats.md)
 - [Why doesn't my .tar.gz compress, and can compressed archives delta well at all?](explanation/delta-compression.md)
 - [Does compression slow things down?](explanation/delta-compression.md)
 

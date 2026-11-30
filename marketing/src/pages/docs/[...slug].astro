@@ -397,6 +397,39 @@ const parts: DocPart[] =
   </script>
 )}
 
+{props.kind === 'doc' && (
+  <script>
+    // Long tables (renderDoc puts a .docs-table-filter before them): hide the
+    // body rows without every word of the filter or without a picked facet value.
+    document.querySelectorAll<HTMLElement>('.docs-table-filter').forEach((box) => {
+      const input = box.querySelector<HTMLInputElement>('input');
+      const count = box.querySelector<HTMLElement>('.docs-table-filter-count');
+      const selects = Array.from(box.querySelectorAll<HTMLSelectElement>('select.docs-table-facet'));
+      const table = box.nextElementSibling;
+      if (!input || !count || !(table instanceof HTMLTableElement)) return;
+      const rows = Array.from(table.tBodies).flatMap((b) => Array.from(b.rows));
+      const texts = rows.map((r) => (r.textContent ?? '').toLowerCase());
+      const cellValues = (row: HTMLTableRowElement, column: number) =>
+        (row.cells[column]?.textContent ?? '').split(',').map((v) => v.trim());
+      const apply = () => {
+        const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+        const picked = selects.filter((s) => s.value).map((s) => [Number(s.dataset.column), s.value] as const);
+        let shown = 0;
+        rows.forEach((row, i) => {
+          const hit = words.every((w) => texts[i].includes(w)) && picked.every(([col, v]) => cellValues(row, col).includes(v));
+          row.hidden = !hit;
+          if (hit) shown++;
+        });
+        const narrowed = words.length > 0 || picked.length > 0;
+        count.textContent = !narrowed ? `${rows.length} rows` : shown === 0 ? 'No row matches' : `${shown} of ${rows.length} rows`;
+      };
+      selects.forEach((s) => s.addEventListener('change', apply));
+      input.addEventListener('input', apply);
+      apply();
+    });
+  </script>
+)}
+
 {showToc && (
   <script>
     // ── TOC scroll-spy ────────────────────────────────────────────────────

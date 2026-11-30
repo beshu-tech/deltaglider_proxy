@@ -117,6 +117,22 @@ import {
     <div class="shell">
       <WorkloadFitTable />
 
+      <div class="format-check">
+        <div class="format-check-copy">
+          <h3>Check your file types before you install</h3>
+          <p>
+            Type an extension such as <code>gz</code>, <code>jar</code> or
+            <code>safetensors</code>, or pick your industry: games and 3D,
+            architecture and CAD, AI and ML, science and health, media,
+            embedded. The table says whether the proxy can store new versions
+            of each file as small deltas. It covers more than 200 formats,
+            including the ones that are ZIP files under the hood: JAR, APK,
+            Python wheels, PyTorch models and Office documents.
+          </p>
+        </div>
+        <a class="btn btn-brand" href="/docs/reference/file-formats">Look up your file formats</a>
+      </div>
+
       <p class="fit-next">
         Put your own numbers into the
         <a href="/pricing#calculator">savings calculator</a>, or read the
@@ -291,6 +307,23 @@ import {
   }
 
   .hero-also { margin-top: 1.75rem; }
+
+  /* The file-format lookup, right under the fit table. */
+  .format-check {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1.25rem 2rem;
+    margin: 2rem 0 0;
+    padding: 1.5rem 1.75rem;
+    background: var(--bg-card);
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--brand);
+    border-radius: var(--r-md);
+  }
+  .format-check-copy { flex: 1 1 28rem; min-width: 0; }
+  .format-check h3 { margin: 0 0 0.5rem; }
+  .format-check p { margin: 0; color: var(--ink-soft); line-height: 1.6; max-width: var(--measure); }
 
   .hero .hero-ctas { margin-top: 1.5rem; }
   .hero .hero-trust { max-width: 36rem; margin-top: 1.25rem; }
