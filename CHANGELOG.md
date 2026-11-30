@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **ZIP-based formats are on the built-in delta list.** The proxy now tries a delta for 35 more file types that are ZIP archives under the hood: packages (`aar`, `xapk`, `apks`, `egg`, `snupkg`, `crx`, `hpi`, `jpi`, `appx`, `msix`, `appxbundle`, `msixbundle`, `llamafile`, `keras`) and documents (`docx`, `docm`, `dotx`, `xlsx`, `xlsm`, `xltx`, `pptx`, `pptm`, `potx`, `vsdx`, `odt`, `ods`, `odp`, `odg`, `pages`, `numbers`, `epub`, `usdz`, `3mf`, `sketch`, `kmz`). ZIP compresses each member on its own, so the members that did not change keep their bytes. A delta that is not small enough is still stored whole (`max_delta_ratio`), so a type that deltas poorly costs codec time, never bytes. Objects stored before the upgrade stay as they are. Apple Keynote (`key`) is not on the list, because `.key` also names TLS and SSH private keys. A bucket that wants the old behaviour removes the types with `delta_extensions: {remove: [...]}`.
+
 ### Added
 
 - **A file formats reference, and a notice for compressed files in the file browser.** The new page [File formats and delta compression](docs/product/reference/file-formats.md) lists more than 200 formats with their extensions, the industries that use them (games and 3D, architecture and CAD, geospatial, AI and ML, science and health, media, embedded and others), what is inside each one and how well it deltas, including the formats that are ZIP files under the hood (JAR, APK, wheels, PyTorch models, Office documents). A lib test fails when the page and the built-in list of delta-eligible types disagree. The file browser shows a quiet notice in a folder that holds three or more compressed archives or packages (`.gz`, `.bz2`, `.xz`, `.zst`, `.7z`, `.deb`, `.rpm` and others), because the proxy stores them whole. The notice links the page and can be dismissed for the folder.

@@ -33,6 +33,43 @@ pub const DEFAULT_DELTA_EXTENSIONS: &[&str] = &[
     "nupkg",
     "vsix",
     "xpi",
+    "aar",
+    "xapk",
+    "apks",
+    "egg",
+    "snupkg",
+    "crx",
+    "hpi",
+    "jpi",
+    "appx",
+    "msix",
+    "appxbundle",
+    "msixbundle",
+    "llamafile",
+    "keras",
+    // ZIP-based documents (Office, OpenDocument, iWork, EPUB, 3D, design, maps).
+    // Keynote's `key` stays out: it also names TLS and SSH private keys.
+    "docx",
+    "docm",
+    "dotx",
+    "xlsx",
+    "xlsm",
+    "xltx",
+    "pptx",
+    "pptm",
+    "potx",
+    "vsdx",
+    "odt",
+    "ods",
+    "odp",
+    "odg",
+    "pages",
+    "numbers",
+    "epub",
+    "usdz",
+    "3mf",
+    "sketch",
+    "kmz",
     // Disk and firmware images
     "dmg",
     "iso",
@@ -296,6 +333,23 @@ mod tests {
                 proptest::prop_assert_eq!(normalize_extension(&ext).unwrap(), ext);
             }
         }
+    }
+
+    #[test]
+    fn zip_based_documents_are_eligible_but_keynote_key_is_not() {
+        let router = FileRouter::new();
+        for k in [
+            "report.docx",
+            "budget.XLSX",
+            "deck.pptx",
+            "book.epub",
+            "scene.usdz",
+            "model.keras",
+        ] {
+            assert!(router.is_delta_eligible(k), "{k}");
+        }
+        // `.key` also names TLS and SSH private keys.
+        assert!(!router.is_delta_eligible("tls/server.key"));
     }
 
     #[test]

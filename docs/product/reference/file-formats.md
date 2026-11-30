@@ -4,7 +4,7 @@ This page lists common file formats and says how well each one works with delta 
 
 The proxy stores a new version of a file as a delta: the bytes that changed since an earlier version of a similar file in the same folder. A delta is small only when the two versions share long runs of identical bytes. Most formats that compress the whole file as one stream break this. A change near the start of the input changes the state of the compressor, so every compressed byte after the change is different, and the delta is about as large as the file. [How delta compression works](../explanation/delta-compression.md) explains the mechanism.
 
-Many formats are ZIP archives under the hood: Java and Android packages, Python wheels, browser extensions, Office documents, EPUB books and PyTorch models. ZIP compresses each member file on its own, so the members that did not change keep the same compressed bytes, and these formats delta well.
+Many formats are ZIP archives under the hood: Java and Android packages, Python wheels, browser extensions, Office documents, EPUB books and PyTorch models. ZIP compresses each member file on its own, so the members that did not change keep the same compressed bytes, and these formats delta well. The proxy tries a delta for all of them by default, except Apple Keynote (`.key`).
 
 ## How to read the table
 
@@ -35,27 +35,28 @@ The file browser shows a notice in a folder that holds three or more files of th
 | `.jar` | Java archive | Good | Package | Software | ZIP |
 | `.war` | Java web application archive | Good | Package | Software | ZIP |
 | `.ear` | Java enterprise application archive | Good | Package | Software | ZIP |
-| `.aar` | Android library | Good — add it | Package | Mobile | ZIP |
+| `.aar` | Android library | Good | Package | Mobile | ZIP |
 | `.apk` | Android package | Good | Package | Mobile, Games | ZIP. An Alpine Linux package also ends in `.apk`, but it is gzip streams and deltas poorly |
 | `.aab` | Android App Bundle | Good | Package | Mobile, Games | ZIP |
-| `.xapk`, `.apks` | Android split-APK bundle | Good — add it | Package | Mobile, Games | ZIP of APK files |
+| `.xapk`, `.apks` | Android split-APK bundle | Good | Package | Mobile, Games | ZIP of APK files |
 | `.ipa` | iOS app archive | Good | Package | Mobile, Games | ZIP |
 | `.whl` | Python wheel | Good | Package | Software, AI and ML | ZIP |
-| `.egg` | Python egg | Good — add it | Package | Software | ZIP |
+| `.egg` | Python egg | Good | Package | Software | ZIP |
 | `.nupkg` | NuGet package | Good | Package | Software | ZIP |
-| `.snupkg` | NuGet symbol package | Good — add it | Package | Software | ZIP |
+| `.snupkg` | NuGet symbol package | Good | Package | Software | ZIP |
 | `.vsix` | Visual Studio and VS Code extension | Good | Package | Software | ZIP |
 | `.xpi` | Firefox and Thunderbird add-on | Good | Package | Software | ZIP |
-| `.crx` | Chrome extension | Good — add it | Package | Software | ZIP with a signature header |
-| `.hpi`, `.jpi` | Jenkins plugin | Good — add it | Package | Software | ZIP |
-| `.appx`, `.msix`, `.appxbundle`, `.msixbundle` | Windows app package | Good — add it | Package | Software, Games | ZIP |
-| `.epub` | EPUB e-book | Good — add it | Document | Office, Media | ZIP of XHTML, CSS and images |
-| `.docx`, `.docm`, `.dotx` | Microsoft Word document | Depends — add it | Document | Office | ZIP of XML parts. Unchanged parts such as images delta well; the edited text part is compressed again as a whole |
-| `.xlsx`, `.xlsm`, `.xltx` | Microsoft Excel workbook | Depends — add it | Document | Office, Data | ZIP of XML parts (same as Word) |
-| `.pptx`, `.pptm`, `.potx` | Microsoft PowerPoint presentation | Depends — add it | Document | Office | ZIP of XML parts and media (same as Word) |
-| `.vsdx` | Microsoft Visio drawing | Depends — add it | Document | Office | ZIP of XML parts (same as Word) |
-| `.odt`, `.ods`, `.odp`, `.odg` | OpenDocument (LibreOffice) file | Depends — add it | Document | Office | ZIP of XML parts (same as Word) |
-| `.pages`, `.numbers`, `.key` | Apple iWork document | Depends — add it | Document | Office | ZIP of Snappy-compressed parts |
+| `.crx` | Chrome extension | Good | Package | Software | ZIP with a signature header |
+| `.hpi`, `.jpi` | Jenkins plugin | Good | Package | Software | ZIP |
+| `.appx`, `.msix`, `.appxbundle`, `.msixbundle` | Windows app package | Good | Package | Software, Games | ZIP |
+| `.epub` | EPUB e-book | Good | Document | Office, Media | ZIP of XHTML, CSS and images |
+| `.docx`, `.docm`, `.dotx` | Microsoft Word document | Depends | Document | Office | ZIP of XML parts. Unchanged parts such as images delta well; the edited text part is compressed again as a whole |
+| `.xlsx`, `.xlsm`, `.xltx` | Microsoft Excel workbook | Depends | Document | Office, Data | ZIP of XML parts (same as Word) |
+| `.pptx`, `.pptm`, `.potx` | Microsoft PowerPoint presentation | Depends | Document | Office | ZIP of XML parts and media (same as Word) |
+| `.vsdx` | Microsoft Visio drawing | Depends | Document | Office | ZIP of XML parts (same as Word) |
+| `.odt`, `.ods`, `.odp`, `.odg` | OpenDocument (LibreOffice) file | Depends | Document | Office | ZIP of XML parts (same as Word) |
+| `.pages`, `.numbers` | Apple Pages and Numbers document | Depends | Document | Office | ZIP of Snappy-compressed parts |
+| `.key` | Apple Keynote presentation | Depends — add it | Document | Office | ZIP of Snappy-compressed parts. Not on the built-in list, because `.key` also names TLS and SSH private keys |
 | `.pdf` | PDF document | Poor | Document | Office, Architecture and CAD | Objects compressed one by one. A regenerated PDF shares few bytes with the old one |
 | `.txt` | Plain text | Good — add it | Document | General | Text |
 | `.iso` | ISO 9660 disc image | Good | Disk image | General, Games | A file system, uncompressed |
@@ -82,7 +83,7 @@ The file browser shows a notice in a folder that holds three or more files of th
 | `.wasm` | WebAssembly module | Good | Executable | Software | Bytecode, uncompressed |
 | `.elf`, `.efi` | ELF executable, UEFI application | Good — add it | Executable | Software, Embedded and IoT | Machine code, uncompressed |
 | `.pdb` | Windows debug symbols | Good — add it | Executable | Software, Games | Uncompressed symbol data |
-| `.llamafile` | llamafile (model weights in an executable) | Good — add it | Executable | AI and ML | An executable ZIP with stored weights |
+| `.llamafile` | llamafile (model weights in an executable) | Good | Executable | AI and ML | An executable ZIP with stored weights |
 | `.safetensors` | Safetensors model weights | Good | Model | AI and ML | Uncompressed tensors |
 | `.gguf` | GGUF model (llama.cpp) | Good | Model | AI and ML | Quantized tensors, uncompressed |
 | `.ggml` | GGML model (older llama.cpp) | Good — add it | Model | AI and ML | Quantized tensors, uncompressed |
@@ -90,7 +91,7 @@ The file browser shows a notice in a folder that holds three or more files of th
 | `.ckpt` | Model checkpoint (PyTorch Lightning, TensorFlow) | Good | Model | AI and ML | Uncompressed tensors |
 | `.pt`, `.pth` | PyTorch model | Good | Model | AI and ML | ZIP with stored (uncompressed) tensors |
 | `.h5` | HDF5 data or Keras weights | Depends | Model | AI and ML, Science and health | Datasets in chunks. Chunks can use gzip or LZF compression |
-| `.keras` | Keras model | Good — add it | Model | AI and ML | ZIP of the model config and HDF5 weights |
+| `.keras` | Keras model | Good | Model | AI and ML | ZIP of the model config and HDF5 weights |
 | `.npy` | NumPy array | Good | Model | AI and ML, Science and health | One uncompressed array |
 | `.npz` | NumPy array archive | Depends | Model | AI and ML, Science and health | ZIP of `.npy` arrays. `numpy.savez` stores them; `numpy.savez_compressed` deflates each one |
 | `.pkl`, `.pickle` | Python pickle | Good — add it | Model | AI and ML, Data | Uncompressed serialized objects |
@@ -149,7 +150,7 @@ The file browser shows a notice in a folder that holds three or more files of th
 | `.ply` | PLY mesh or point cloud | Good — add it | 3D model | 3D and VFX, Science and health | Uncompressed vertices and faces |
 | `.usd`, `.usdc` | Universal Scene Description (binary) | Depends — add it | 3D model | 3D and VFX | The crate format compresses some sections with LZ4 |
 | `.usda` | Universal Scene Description (text) | Good — add it | 3D model | 3D and VFX | Text |
-| `.usdz` | Universal Scene Description package | Good — add it | 3D model | 3D and VFX, Mobile | ZIP with stored (uncompressed) members |
+| `.usdz` | Universal Scene Description package | Good | 3D model | 3D and VFX, Mobile | ZIP with stored (uncompressed) members |
 | `.abc` | Alembic cache | Good — add it | 3D model | 3D and VFX | Uncompressed geometry samples (Ogawa) |
 | `.ma` | Maya ASCII scene | Good — add it | 3D model | 3D and VFX | Text |
 | `.mb` | Maya binary scene | Good — add it | 3D model | 3D and VFX | Uncompressed binary chunks |
@@ -157,8 +158,8 @@ The file browser shows a notice in a folder that holds three or more files of th
 | `.vdb` | OpenVDB volume | Depends — add it | 3D model | 3D and VFX | Sparse voxel grids, optionally compressed (Blosc or zip) |
 | `.exr` | OpenEXR image | Depends — add it | Image | 3D and VFX, Media | Scanline blocks, uncompressed or compressed block by block (ZIP, PIZ, DWA) |
 | `.dpx` | DPX film frame | Good — add it | Image | Media | Uncompressed pixels |
-| `.3mf` | 3D Manufacturing Format | Depends — add it | 3D model | Architecture and CAD | ZIP of XML parts |
-| `.sketch` | Sketch design file | Depends — add it | Document | Media | ZIP of JSON parts and images |
+| `.3mf` | 3D Manufacturing Format | Depends | 3D model | Architecture and CAD | ZIP of XML parts |
+| `.sketch` | Sketch design file | Depends | Document | Media | ZIP of JSON parts and images |
 | `.dwg` | AutoCAD drawing | Depends — add it | CAD | Architecture and CAD | Binary sections; recent versions compress them |
 | `.dxf` | AutoCAD Drawing Exchange Format | Good — add it | CAD | Architecture and CAD | Text (or uncompressed binary) |
 | `.rvt`, `.rfa`, `.rte` | Autodesk Revit project, family and template | Depends — add it | CAD | Architecture and CAD | A compound file; most streams inside are compressed |
@@ -178,7 +179,7 @@ The file browser shows a notice in a folder that holds three or more files of th
 | `.shp`, `.shx`, `.dbf` | Esri shapefile | Good — add it | Data | Geospatial | Uncompressed records |
 | `.gpkg` | GeoPackage | Good — add it | Database | Geospatial | A SQLite database |
 | `.kml` | Keyhole Markup Language | Good — add it | Data | Geospatial | XML text |
-| `.kmz` | Compressed KML | Depends — add it | Data | Geospatial | ZIP of a KML file and images |
+| `.kmz` | Compressed KML | Depends | Data | Geospatial | ZIP of a KML file and images |
 | `.gz` | gzip | Poor | Compressed archive | General | One Deflate stream over the whole file |
 | `.tar.gz`, `.tgz` | gzipped tar, also npm packages, Helm charts and Python sdists | Poor | Compressed archive | General, Software | A tar inside one Deflate stream |
 | `.bz2` | bzip2 | Poor | Compressed archive | General | bzip2 blocks over the whole file |
