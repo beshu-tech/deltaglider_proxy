@@ -7,10 +7,8 @@ import { findDocByFilename, type DocEntry } from '../docsBundle';
 import {
   DOC_REHYPE_PLUGINS,
   DOC_REMARK_PLUGINS,
-  SEARCHABLE_TABLE_MIN_ROWS,
   classifyDocHref,
   splitMermaid,
-  tableBodyRowCount,
   themedShotSrc,
 } from '../docsMarkdown';
 import DocTable from './DocTable';
@@ -516,8 +514,8 @@ export default function DocsPage({ docId, onBack, accountMenu, onShowShortcuts }
     pre: ({ node: _node, ...props }) => <CodeBlock {...props} />,
     // Tables scroll inside their own box, so a wide one never widens the page.
     // A long table gets a filter box.
-    table: ({ node, ...props }) => (
-      tableBodyRowCount(node) >= SEARCHABLE_TABLE_MIN_ROWS
+    table: ({ node: _node, ...props }) => (
+      props.className?.split(' ').includes('docs-table-filterable')
         ? <DocTable {...props} />
         : <div className="docs-table-wrap"><table {...props} /></div>
     ),

@@ -7,7 +7,8 @@ import userEvent from '@testing-library/user-event';
 import ReactMarkdown from 'react-markdown';
 import { expect, test } from 'vitest';
 import DocTable from '../components/DocTable';
-import { DOC_REMARK_PLUGINS, SEARCHABLE_TABLE_MIN_ROWS, tableBodyRowCount } from '../docsMarkdown';
+import { DOC_REHYPE_PLUGINS, DOC_REMARK_PLUGINS } from '../docsMarkdown';
+import { SEARCHABLE_TABLE_MIN_ROWS } from '../docTables';
 
 function markdownTable(rows: number): string {
   const industry = (i: number) => (i % 4 === 0 ? 'Games, Mobile' : i % 2 === 0 ? 'Games' : 'Office');
@@ -19,9 +20,10 @@ function renderTable(rows: number) {
   render(
     <ReactMarkdown
       remarkPlugins={DOC_REMARK_PLUGINS}
+      rehypePlugins={DOC_REHYPE_PLUGINS}
       components={{
-        table: ({ node, ...props }) =>
-          tableBodyRowCount(node) >= SEARCHABLE_TABLE_MIN_ROWS ? <DocTable {...props} /> : <table {...props} />,
+        table: ({ node: _node, ...props }) =>
+          props.className?.includes('docs-table-filterable') ? <DocTable {...props} /> : <table {...props} />,
       }}
     >
       {markdownTable(rows)}
@@ -43,7 +45,7 @@ test('a long table filters its rows', async () => {
   // .e1 and .e10 … .e19
   expect(visible()).toHaveLength(11);
   await userEvent.type(screen.getByRole('searchbox'), '2 format');
-  expect(visible().map((r) => r.textContent)).toEqual(['.e12Format 12Games, Mobile']);
+  expect(visible().map((r) => r.textContent)).toEqual(['.e12Format 12Games Mobile']);
   await userEvent.type(screen.getByRole('searchbox'), 'x');
   expect(screen.getByText('No row matches')).toBeTruthy();
 });

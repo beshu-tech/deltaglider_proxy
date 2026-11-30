@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { COMPRESSED_EXTENSIONS, compressedExtension, summarizeCompressed } from '../fileFormats';
-import { rowMatchesFilter } from '../docsMarkdown';
+import { rowMatchesFilter } from '../docTables';
 
 const DOC = join(__dirname, '..', '..', '..', '..', '..', 'docs', 'product', 'reference', 'file-formats.md');
 

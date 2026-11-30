@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { Input, Select } from 'antd';
-import { FACET_COLUMNS, facetValues, rowMatchesFilter } from '../docsMarkdown';
+import { FACET_COLUMNS, columnSlug, rowMatchesFilter, rowRank } from '../docTables';
 import { SPACE, TYPE } from './shared-styles';
 import { cssVar } from '../themeVars';
 
@@ -14,14 +14,19 @@ function bodyRows(table: HTMLTableElement | null): HTMLTableRowElement[] {
   return Array.from(table?.tBodies ?? []).flatMap((b) => Array.from(b.rows));
 }
 
+/** A facet cell's values, from the `data-values` that rehypeDocTables set. */
+function cellValues(row: HTMLTableRowElement, column: number): string[] {
+  return (row.cells[column]?.dataset.values ?? '').split('|').filter(Boolean);
+}
+
 /** The dropdowns of a table: one per FACET_COLUMNS header, with the values its cells hold. */
 function readFacets(table: HTMLTableElement | null): Facet[] {
-  const headers = Array.from(table?.tHead?.rows[0]?.cells ?? []).map((c) => (c.textContent ?? '').trim());
+  const cols = Array.from(table?.tHead?.rows[0]?.cells ?? []).map((c) => c.dataset.col ?? '');
   const rows = bodyRows(table);
   return FACET_COLUMNS.flatMap((name) => {
-    const column = headers.indexOf(name);
+    const column = cols.indexOf(columnSlug(name));
     if (column < 0) return [];
-    const values = new Set(rows.flatMap((r) => facetValues(r.cells[column]?.textContent ?? '')));
+    const values = new Set(rows.flatMap((r) => cellValues(r, column)));
     return [{ column, name, values: [...values].sort((a, b) => a.localeCompare(b)) }];
   });
 }
@@ -41,9 +46,12 @@ export default function DocTable(props: ComponentProps<'table'>) {
       const hit =
         rowMatchesFilter(row.textContent ?? '', filter) &&
         Object.entries(picked).every(
-          ([col, value]) => !value || facetValues(row.cells[Number(col)]?.textContent ?? '').includes(value),
+          ([col, value]) => !value || cellValues(row, Number(col)).includes(value),
         );
       row.hidden = !hit;
+      // A cards table orders its rows with CSS `order`: extension matches first.
+      const ext = row.querySelector<HTMLElement>('td[data-col="extension"]');
+      row.style.order = ext ? String(rowRank(ext.textContent ?? '', filter)) : '';
       if (hit) shown++;
     }
     setCounts({ shown, total: rows.length });

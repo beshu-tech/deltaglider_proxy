@@ -258,6 +258,92 @@
   background: var(--docs-table-stripe);
 }
 
+/* Badges for a "Delta fit" cell and chips for a facet cell (docTables.ts). */
+.docs-content .docs-fit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  padding: 1px 10px 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--docs-heading);
+}
+.docs-content .docs-fit::before { content: ''; width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.docs-content .docs-fit[data-tone="good"] { background: color-mix(in srgb, var(--dg-accent-green) 16%, transparent); }
+.docs-content .docs-fit[data-tone="good"]::before { background: var(--dg-accent-green); }
+.docs-content .docs-fit[data-tone="depends"] { background: color-mix(in srgb, var(--dg-accent-amber) 18%, transparent); }
+.docs-content .docs-fit[data-tone="depends"]::before { background: var(--dg-accent-amber); }
+.docs-content .docs-fit[data-tone="poor"] { background: color-mix(in srgb, var(--dg-accent-red) 16%, transparent); }
+.docs-content .docs-fit[data-tone="poor"]::before { background: var(--dg-accent-red); }
+.docs-content .docs-fit-note { font-size: 11px; color: var(--docs-muted); white-space: nowrap; }
+.docs-content .docs-chip {
+  display: inline-block;
+  margin: 2px 2px 2px 0;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--docs-muted);
+  border: 1px solid var(--docs-border);
+}
+
+/* The formats table as cards: one row per format, no sideways scroll. */
+.docs-content table.docs-table-cards { display: block; font-size: 13.5px; }
+.docs-content table.docs-table-cards thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.docs-content table.docs-table-cards tbody {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--docs-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.docs-content table.docs-table-cards tr {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "ext ext fit" "fmt fmt fit" "kind ind ind" "inside inside inside";
+  column-gap: 12px;
+  row-gap: 6px;
+  padding: 12px 16px;
+  margin-bottom: -1px;
+  border-bottom: 1px solid var(--docs-border);
+}
+.docs-content table.docs-table-cards tr[hidden] { display: none; }
+.docs-content table.docs-table-cards tr:hover { background: var(--docs-table-stripe); }
+.docs-content table.docs-table-cards td {
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+  min-width: 0;
+}
+.docs-content table.docs-table-cards tr:nth-child(even) td { background: none; }
+.docs-content table.docs-table-cards td[data-col="extension"] { grid-area: ext; line-height: 1.9; }
+.docs-content table.docs-table-cards td[data-col="format"] { grid-area: fmt; font-weight: 600; color: var(--docs-heading); }
+.docs-content table.docs-table-cards td[data-col="delta-fit"] {
+  grid-area: fit;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+.docs-content table.docs-table-cards td[data-col="kind"] { grid-area: kind; }
+.docs-content table.docs-table-cards td[data-col="kind"] .docs-chip {
+  color: var(--docs-link);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--docs-link) 10%, transparent);
+}
+.docs-content table.docs-table-cards td[data-col="industry"] { grid-area: ind; }
+.docs-content table.docs-table-cards td[data-col="what-is-inside"] { grid-area: inside; color: var(--docs-muted); }
+
 /* ── Blockquotes → callouts ───────────────────────────────────── */
 /* Upright body text: a callout is often several sentences, and a long italic
  * run is hard to read. Same shape as the website's callout. */

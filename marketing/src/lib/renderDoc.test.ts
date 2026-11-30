@@ -79,6 +79,7 @@ describe('renderDoc table filter', () => {
     const html = await renderDoc(`| Extension | Industry |\n|---|---|\n${rows.join('\n')}\n`, 'reference/x');
     expect(html).toContain('<select class="docs-table-facet" data-column="1" aria-label="Filter by industry">');
     expect(html).toContain('<option value="">Any industry</option><option value="Games">Games</option><option value="Mobile">Mobile</option></select>');
+    expect(html).toContain('<td data-col="industry" data-values="Games|Mobile" data-label="Industry"><span class="docs-chip">Games</span> <span class="docs-chip">Mobile</span></td>');
   });
 
   it('leaves a short table alone', async () => {

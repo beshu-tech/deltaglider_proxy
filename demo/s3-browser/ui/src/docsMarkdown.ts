@@ -10,39 +10,10 @@
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeSlug from 'rehype-slug';
+import { rehypeDocTables } from './docTables';
 
 export const DOC_REMARK_PLUGINS = [remarkGfm];
-export const DOC_REHYPE_PLUGINS = [rehypeHighlight, rehypeSlug];
-
-/** A table with this many body rows gets a filter box (the website, renderDoc.ts, uses the same number). */
-export const SEARCHABLE_TABLE_MIN_ROWS = 20;
-
-interface HastNode {
-  type?: string;
-  tagName?: string;
-  children?: HastNode[];
-}
-
-/** The body rows of a hast `<table>`. */
-export function tableBodyRowCount(table: HastNode | undefined): number {
-  const elements = (n: HastNode | undefined, tag: string) =>
-    (n?.children ?? []).filter((c) => c.type === 'element' && c.tagName === tag);
-  return elements(table, 'tbody').reduce((sum, tbody) => sum + elements(tbody, 'tr').length, 0);
-}
-
-/** Columns of a long table that get a dropdown of their values (the website, renderDoc.ts, uses the same names). */
-export const FACET_COLUMNS: readonly string[] = ['Industry', 'Kind'];
-
-/** The values of one facet cell: `Games, Mobile` holds two. */
-export function facetValues(cellText: string): string[] {
-  return cellText.split(',').map((v) => v.trim()).filter(Boolean);
-}
-
-/** A row matches when its text holds every word of the filter (case-insensitive). */
-export function rowMatchesFilter(rowText: string, filter: string): boolean {
-  const text = rowText.toLowerCase();
-  return filter.toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.includes(w));
-}
+export const DOC_REHYPE_PLUGINS = [rehypeHighlight, rehypeSlug, rehypeDocTables];
 
 /**
  * A pipeline screenshot is referenced once, theme-neutral:

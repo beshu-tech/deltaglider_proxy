@@ -19,6 +19,8 @@ import rehypeStringify from 'rehype-stringify';
 import { visit } from 'unist-util-visit';
 import { rewriteDocLink, rewriteAssetSrc, themedShotVariants } from './docs';
 import { highlightCode } from './highlight';
+import { decorateTable, type Facet } from '../../../demo/s3-browser/ui/src/docTables';
+export { SEARCHABLE_TABLE_MIN_ROWS, FACET_COLUMNS } from '../../../demo/s3-browser/ui/src/docTables';
 export { extractTitle, extractSummary } from './docText';
 
 /**
@@ -73,6 +75,11 @@ function childElements(node: any, tagName: string): any[] {
 }
 
 /** Set `data-label` on each <td> from its column's <th>, and tag wide tables. */
+function classList(node: any): string[] {
+  const cls = node.properties?.className;
+  return Array.isArray(cls) ? cls : cls ? [cls] : [];
+}
+
 function labelTableCells(table: any): void {
   const headRow = childElements(childElements(table, 'thead')[0], 'tr')[0];
   const labels = childElements(headRow, 'th').map((th) => textOf(th).trim());
@@ -84,52 +91,28 @@ function labelTableCells(table: any): void {
       });
     }
   }
-  if (labels.length >= STACK_TABLE_MIN_COLUMNS) {
+  // A cards table lays itself out at every width; it never stacks.
+  if (labels.length >= STACK_TABLE_MIN_COLUMNS && !classList(table).includes('docs-table-cards')) {
     const cls = table.properties?.className;
     const classes = Array.isArray(cls) ? cls : cls ? [cls] : [];
     table.properties = { ...table.properties, className: [...classes, 'docs-table-stack'] };
   }
 }
 
-/** A table with this many body rows gets a filter box (the product viewer uses the same number). */
-export const SEARCHABLE_TABLE_MIN_ROWS = 20;
-
-function bodyRowCount(table: any): number {
-  return childElements(table, 'tbody').reduce((n, tbody) => n + childElements(tbody, 'tr').length, 0);
-}
-
-/** Columns of a long table that get a dropdown of their values (the product viewer uses the same names). */
-export const FACET_COLUMNS: readonly string[] = ['Industry', 'Kind'];
-
-/** One dropdown per FACET_COLUMNS header, with the comma-separated values its cells hold. */
-function facetSelects(table: any): any[] {
-  const headRow = childElements(childElements(table, 'thead')[0], 'tr')[0];
-  const headers = childElements(headRow, 'th').map((th) => textOf(th).trim());
-  const rows = childElements(table, 'tbody').flatMap((tbody) => childElements(tbody, 'tr'));
-  return FACET_COLUMNS.flatMap((name) => {
-    const column = headers.indexOf(name);
-    if (column < 0) return [];
-    const values = new Set<string>();
-    for (const tr of rows) {
-      for (const v of textOf(childElements(tr, 'td')[column] ?? {}).split(',')) if (v.trim()) values.add(v.trim());
-    }
-    const option = (value: string, label: string) => ({
-      type: 'element',
-      tagName: 'option',
-      properties: { value },
-      children: [{ type: 'text', value: label }],
-    });
-    return [{
-      type: 'element',
-      tagName: 'select',
-      properties: { className: ['docs-table-facet'], dataColumn: String(column), ariaLabel: `Filter by ${name.toLowerCase()}` },
-      children: [option('', `Any ${name.toLowerCase()}`), ...[...values].sort((a, b) => a.localeCompare(b)).map((v) => option(v, v))],
-    }];
+/** The filter box and one dropdown per facet, put before a long table; the doc page script wires them. */
+function tableFilterNode(facets: Facet[]): any {
+  const option = (value: string, label: string) => ({
+    type: 'element',
+    tagName: 'option',
+    properties: { value },
+    children: [{ type: 'text', value: label }],
   });
-}
-
-/** The filter box (and facet dropdowns) put before a long table; the doc page script wires it. */
-function tableFilterNode(table: any): any {
+  const selects = facets.map((f) => ({
+    type: 'element',
+    tagName: 'select',
+    properties: { className: ['docs-table-facet'], dataColumn: String(f.column), ariaLabel: `Filter by ${f.name.toLowerCase()}` },
+    children: [option('', `Any ${f.name.toLowerCase()}`), ...f.values.map((v) => option(v, v))],
+  }));
   return {
     type: 'element',
     tagName: 'div',
@@ -148,7 +131,7 @@ function tableFilterNode(table: any): any {
         },
         children: [],
       },
-      ...facetSelects(table),
+      ...selects,
       { type: 'element', tagName: 'span', properties: { className: ['docs-table-filter-count'], ariaLive: 'polite' }, children: [] },
     ],
   };
@@ -186,10 +169,12 @@ function rehypeDocRewrites(fromPath: string) {
       // stack each row as a card (docs.css). Three or more columns do not fit
       // a phone's width, so only those tables get the stacking class.
       if (node.tagName === 'table') {
+        // Shared with the product viewer: badges, chips, data hooks, cards.
+        const facets = decorateTable(node);
         labelTableCells(node);
         // A long table gets a filter box right before it.
-        if (bodyRowCount(node) >= SEARCHABLE_TABLE_MIN_ROWS && parent && typeof index === 'number') {
-          parent.children.splice(index, 0, tableFilterNode(node));
+        if (node.properties?.className?.includes('docs-table-filterable') && parent && typeof index === 'number') {
+          parent.children.splice(index, 0, tableFilterNode(facets));
           return index + 2;
         }
       }
