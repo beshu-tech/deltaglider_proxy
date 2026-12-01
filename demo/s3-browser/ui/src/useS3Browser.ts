@@ -7,8 +7,7 @@ import { useVisibleEntries } from './browser/useVisibleEntries';
 import { useBulkActions } from './browser/useBulkActions';
 import { useDeltaSummary } from './browser/useDeltaSummary';
 
-// A stable default: `load` depends on writablePrefixes, so a fresh `[]` per
-// render re-ran the list effect on every render (an infinite update loop).
+// A stable default: a fresh `[]` per render would recompute the virtual folders on every render.
 const NO_PREFIXES: string[] = [];
 
 interface UseS3BrowserOptions {

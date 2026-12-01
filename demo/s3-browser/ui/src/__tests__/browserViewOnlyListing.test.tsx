@@ -25,6 +25,7 @@ vi.mock('../s3client', async (importOriginal) => {
 });
 
 import Root from '../Root';
+import { disconnect } from '../s3client';
 import ThemeProvider from '../ThemeProvider';
 
 let http: ReturnType<typeof mockFetch>;
@@ -44,6 +45,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true });
 });
 afterEach(() => {
+  // The s3client keeps credentials in module state: a test that starts with
+  // the last test's credentials lists at mount and again when its own arrive.
+  disconnect();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -72,11 +76,34 @@ test.each(['/_/admin/users', '/_/upload', '/_/docs'])('%s sends no ListObjectsV2
   expect(s3.lists).toBe(0);
 });
 
+/** Wait until whoami answered and its writable prefixes reached the listing hook. */
+async function whoamiSettles() {
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/whoami').length).toBeGreaterThan(0), SLOW);
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 300));
+  });
+}
+
 // The control: the same count does see the browser's listing and its refresh.
-test('the browser view lists the folder and refreshes it every 60 s', async () => {
+test('the browser view lists the folder once, then once per minute', async () => {
   await openAt('/_/browse/releases/');
-  await waitFor(() => expect(s3.lists).toBeGreaterThan(0), SLOW);
-  const atStart = s3.lists;
+  await waitFor(() => expect(s3.lists).toBe(1), SLOW);
+  // whoami resolving changes the writable prefixes: that adds virtual folders, never a second LIST.
+  await whoamiSettles();
+  expect(s3.lists).toBe(1);
   await twoMinutesPass();
-  await waitFor(() => expect(s3.lists).toBe(atStart + 2), SLOW);
+  await waitFor(() => expect(s3.lists).toBe(3), SLOW);
+});
+
+test('whoami answering after the first listing adds no second LIST', async () => {
+  let answer: (r: Response) => void = () => {};
+  const whoami = new Promise<Response>((r) => (answer = r));
+  http.on('GET', '/_/api/whoami', () => whoami);
+  window.history.replaceState(null, '', '/_/browse/releases/');
+  renderWithQuery(<ThemeProvider><Root /></ThemeProvider>);
+  await waitFor(() => expect(s3.lists).toBe(1), SLOW);
+  // An admin can write everywhere: the writable prefixes change from [] to [''].
+  answer(json({ mode: 'bootstrap', user: { name: 'admin', is_admin: true, permissions: [] } }));
+  await whoamiSettles();
+  expect(s3.lists).toBe(1);
 });

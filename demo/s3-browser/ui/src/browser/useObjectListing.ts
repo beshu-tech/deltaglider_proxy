@@ -7,6 +7,11 @@ import { virtualWritableChildren } from '../permissions';
 import type { S3Object } from '../types';
 import { mergeFirstPage } from '../listingRefresh';
 
+/** The listed folders plus the virtual ones (the same array when there are none). */
+function withVirtualFolders(listed: string[], virtual: string[]): string[] {
+  return virtual.length > 0 ? Array.from(new Set([...listed, ...virtual])) : listed;
+}
+
 interface ListingOptions {
   bucket: string;
   prefix: string;
@@ -33,8 +38,8 @@ export function useObjectListing({
 }: ListingOptions) {
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [objects, setObjects] = useState<S3Object[]>([]);
-  const [folders, setFolders] = useState<string[]>([]);
-  const [virtualFolders, setVirtualFolders] = useState<string[]>([]);
+  // The folders the listing returned; the virtual ones are derived below.
+  const [listedFolders, setListedFolders] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [isTruncated, setIsTruncated] = useState(false);
@@ -49,8 +54,7 @@ export function useObjectListing({
   /** Clear objects, folders, head cache, and mark as initial load. */
   const resetBrowseState = useCallback(() => {
     setObjects([]);
-    setFolders([]);
-    setVirtualFolders([]);
+    setListedFolders([]);
     setError(null);
     setRestListedAt(null);
     isInitialLoad.current = true;
@@ -73,8 +77,11 @@ export function useObjectListing({
   const firstPageOnly = useRef(false);
   const objectsRef = useRef(objects);
   objectsRef.current = objects;
-  const foldersRef = useRef(folders);
-  foldersRef.current = folders;
+  const foldersRef = useRef(listedFolders);
+  foldersRef.current = listedFolders;
+  // Read at listing time: a new writablePrefixes (whoami resolving) must not list again.
+  const writableRef = useRef(writablePrefixes);
+  writableRef.current = writablePrefixes;
 
   // Sequence token for load(). Each call increments loadSeq; only the *latest*
   // load is allowed to commit results. This replaces the previous single-flight
@@ -150,14 +157,11 @@ export function useObjectListing({
           setIsTruncated(false);
           setRestListedAt(null);
         }
-        const virtualFolders = virtualWritableChildren(prefix, dirs, writablePrefixes);
-        const mergedFolders = virtualFolders.length > 0 ? Array.from(new Set([...dirs, ...virtualFolders])) : dirs;
         setObjects(objs);
-        setFolders(mergedFolders);
-        setVirtualFolders(virtualFolders);
+        setListedFolders(dirs);
         setConnected(true);
         setError(null);
-        reconcile(objs, mergedFolders);
+        reconcile(objs, withVirtualFolders(dirs, virtualWritableChildren(prefix, dirs, writableRef.current)));
         // Every browser mutation (upload, delete, copy/move, new folder) ends
         // in a reload, so this is the one place the TopBar size/count pill
         // learns the bucket changed — it has no other trigger to refetch.
@@ -168,7 +172,6 @@ export function useObjectListing({
         // Keep stale data on error instead of clearing
         setError(err ?? new Error('The proxy could not list the objects.'));
         setConnected(false);
-        setVirtualFolders([]);
       })
       .finally(() => {
         if (seq !== loadSeq.current) return; // stale settle — newer load owns the spinners
@@ -178,9 +181,17 @@ export function useObjectListing({
         setLoading(false);
         setRefreshing(false);
       });
-  }, [active, bucket, prefix, reconcile, writablePrefixes, queryClient]);
+  }, [active, bucket, prefix, reconcile, queryClient]);
 
   useEffect(load, [load, refreshTrigger]);
+
+  // Folders the user can write below but that hold no object yet: derived, so
+  // whoami resolving after the listing adds them without a second LIST.
+  const virtualFolders = useMemo(
+    () => virtualWritableChildren(prefix, listedFolders, writablePrefixes),
+    [prefix, listedFolders, writablePrefixes],
+  );
+  const folders = useMemo(() => withVirtualFolders(listedFolders, virtualFolders), [listedFolders, virtualFolders]);
 
   // Smart auto-refresh: 60s interval, only on the browser view, skip when tab
   // is hidden. A tick missed while hidden runs as soon as the tab shows again.
