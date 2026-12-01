@@ -1,0 +1,51 @@
+---
+// The one face of the cast (sb.ts MOODS). Eyes on y = 0 at ±gap, mouth below.
+// Pip, Delta and the weather all wear it, so a mood reads the same everywhere.
+import type { Mood } from './sb';
+import './storybook.css';
+
+interface Props { mood: Mood; gap?: number; scale?: number; x?: number; y?: number; cheeks?: boolean; }
+const { mood, gap: g = 10, scale = 1, x = 0, y = 0, cheeks = true } = Astro.props;
+const closed = mood === 'happy' || mood === 'proud';
+---
+<g transform={`translate(${x} ${y}) scale(${scale})`}>
+  {cheeks && mood !== 'panic' && (
+    <>
+      <ellipse class="sb-blush" cx={-g - 6} cy="8" rx="4.5" ry="3" />
+      <ellipse class="sb-blush" cx={g + 6} cy="8" rx="4.5" ry="3" />
+    </>
+  )}
+  {closed && (
+    <path class="sb-ink" d={`M${-g - 4} 1 Q${-g} -5 ${-g + 4} 1 M${g - 4} 1 Q${g} -5 ${g + 4} 1`} />
+  )}
+  {(mood === 'calm' || mood === 'worried') && (
+    <>
+      <ellipse class="sb-ink-fill" cx={-g} cy="0" rx="2.6" ry="3.4" />
+      <ellipse class="sb-ink-fill" cx={g} cy="0" rx="2.6" ry="3.4" />
+    </>
+  )}
+  {mood === 'panic' && (
+    <>
+      <circle class="sb-white sb-shape sb-thin" cx={-g} cy="0" r="4.8" />
+      <circle class="sb-white sb-shape sb-thin" cx={g} cy="0" r="4.8" />
+      <circle class="sb-ink-fill" cx={-g - 1} cy="0.5" r="2.2" />
+      <circle class="sb-ink-fill" cx={g - 1} cy="0.5" r="2.2" />
+      <path class="sb-ink" d={`M${-g - 5} -10 L${-g + 3} -13 M${g - 3} -13 L${g + 5} -10`} />
+      <ellipse class="sb-ink-fill" cx="0" cy="14" rx="4.5" ry="5.5" />
+    </>
+  )}
+  {mood === 'worried' && (
+    <>
+      <path class="sb-ink" d={`M${-g - 5} -6 L${-g + 3} -9 M${g - 3} -9 L${g + 5} -6`} />
+      <path class="sb-ink" d="M-6 13 q3 -3 6 0 q3 3 6 0" />
+    </>
+  )}
+  {mood === 'calm' && <path class="sb-ink" d="M-5 11 Q0 15 5 11" />}
+  {mood === 'happy' && <path class="sb-ink-fill sb-shape sb-thin" d="M-7 9 Q0 21 7 9 Z" />}
+  {mood === 'proud' && (
+    <>
+      <path class="sb-ink" d={`M${-g - 4} -8 Q${-g} -11 ${-g + 4} -8 M${g - 4} -8 Q${g} -11 ${g + 4} -8`} />
+      <path class="sb-ink" d="M-6 10 Q0 16 6 10" />
+    </>
+  )}
+</g>

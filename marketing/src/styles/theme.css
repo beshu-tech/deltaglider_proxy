@@ -62,22 +62,25 @@
   --ok: #34d399;
   --neg: #fb7185;
   --neg-wash: rgba(251, 113, 133, 0.1);
-  /* The hero story figure (HeroStory.astro): one person, two outcomes. */
-  --fig-skin: #e8b48a;
-  --fig-hair: #2b1d16;
-  --fig-face: #1f1410;
-  --fig-eye: #ffffff;
-  --fig-blush: rgba(244, 114, 182, 0.5);
-  --fig-shirt: #818cf8;
-  --fig-shirt-shade: #6366f1;
-  --fig-pants: #64748b;
-  --fig-shoe: #0f172a;
-  --fig-crate: #c99a62;
-  --fig-crate-edge: #8a5f33;
-  --fig-crate-ink: #3a2410;
-  --fig-paper: #f8fafc;
-  --fig-paper-ink: #334155;
-  --fig-sweat: #7dd3fc;
+  /* The storybook palette (components/storybook, docs/dev/storybook-characters.md).
+     Printed-page colours: the same in both themes, never mixed with UI tokens. */
+  --sb-paper: #f7edda;
+  --sb-paper-edge: #ead8b6;
+  --sb-ink: #2b211c;
+  --sb-tomato: #e4572e;
+  --sb-mustard: #f2b33d;
+  --sb-teal: #2a9d8f;
+  --sb-denim: #3d5a80;
+  --sb-skin: #f3c29b;
+  --sb-hair: #5a3420;
+  --sb-blush: #f19a83;
+  --sb-kraft: #dba66a;
+  --sb-kraft-dark: #b98049;
+  --sb-sky: #9fd3e6;
+  --sb-cloud: #aab4c3;
+  --sb-leaf: #7bb661;
+  --sb-white: #fffaf0;
+  --sb-font: 'Patrick Hand', 'Comic Sans MS', cursive;
   --warn: var(--amber-ink);
   /* A recessed well: chart background, table header. */
   --surface-sunk: rgba(15, 23, 42, 0.4);
@@ -229,21 +232,6 @@
   --ok: #047857;
   --neg: #be123c;
   --neg-wash: rgba(190, 18, 60, 0.07);
-  --fig-skin: #e3a878;
-  --fig-hair: #2b1d16;
-  --fig-face: #1f1410;
-  --fig-eye: #ffffff;
-  --fig-blush: rgba(236, 72, 153, 0.35);
-  --fig-shirt: #6366f1;
-  --fig-shirt-shade: #4f46e5;
-  --fig-pants: #334155;
-  --fig-shoe: #0f172a;
-  --fig-crate: #d4a56c;
-  --fig-crate-edge: #8a5f33;
-  --fig-crate-ink: #3a2410;
-  --fig-paper: #ffffff;
-  --fig-paper-ink: #334155;
-  --fig-sweat: #0ea5e9;
   --surface-sunk: rgba(148, 163, 184, 0.16);
 
   --ink: var(--ink-900);

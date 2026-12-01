@@ -1,0 +1,19 @@
+---
+// A box: one full stored copy. Kraft carton, tape, a paper label.
+import './storybook.css';
+
+interface Props { x: number; y: number; w?: number; h?: number; label: string; size: string; tilt?: number; wobble?: boolean; }
+const { x, y, w = 100, h = 19, label, size, tilt = 0, wobble = false } = Astro.props;
+const cx = x + w / 2;
+---
+<g class={wobble ? 'sb-wobble' : undefined}>
+  <g transform={`rotate(${tilt} ${cx} ${y + h / 2})`}>
+    <g filter="url(#sb-wobble)">
+      <rect class="sb-kraft sb-shape" x={x} y={y} width={w} height={h} rx="2.5" />
+      <rect class="sb-paper" x={cx - 5} y={y + 1.5} width="10" height={h - 3} opacity="0.55" />
+      <rect class="sb-white sb-shape sb-thin" x={x + 6} y={y + 3.5} width="24" height={h - 7} rx="2" />
+    </g>
+    <text class="sb-letter" x={x + 18} y={y + h - 5} font-size="12" text-anchor="middle">{label}</text>
+    <text class="sb-letter" x={x + w - 8} y={y + h - 5} font-size="12" text-anchor="end">{size}</text>
+  </g>
+</g>

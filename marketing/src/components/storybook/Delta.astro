@@ -1,0 +1,24 @@
+---
+// Delta, the proxy: the DeltaGlider mark on two legs. Teal body, tomato
+// shoes, stick arms. It carries the slices (the deltas) it makes.
+import Face from './Face.astro';
+import Limb from './Limb.astro';
+import { DELTA_BODY, DELTA_POSES, LIMB, type DeltaPoseName, type Mood } from './sb';
+import './storybook.css';
+
+interface Props { pose: DeltaPoseName; mood: Mood; x: number; y: number; scale?: number; }
+const { pose, mood, x, y, scale = 1 } = Astro.props;
+const arms = DELTA_POSES[pose];
+---
+<g class="sb-delta" transform={`translate(${x} ${y}) scale(${scale})`} filter="url(#sb-wobble)">
+  <Limb limb={[[-24, -18], [-24, -10], [-24, -3]]} width={LIMB.delta} colour="teal" />
+  <Limb limb={[[24, -18], [24, -10], [24, -3]]} width={LIMB.delta} colour="teal" />
+  <ellipse class="sb-tomato sb-shape" cx="-27" cy="-1" rx="8" ry="4.5" />
+  <ellipse class="sb-tomato sb-shape" cx="27" cy="-1" rx="8" ry="4.5" />
+  <Limb limb={arms.left} width={LIMB.delta} colour="teal" />
+  <Limb limb={arms.right} width={LIMB.delta} colour="teal" />
+  <circle class="sb-teal sb-shape" cx={arms.left[2][0]} cy={arms.left[2][1]} r="4.5" />
+  <circle class="sb-teal sb-shape" cx={arms.right[2][0]} cy={arms.right[2][1]} r="4.5" />
+  <polygon class="sb-teal sb-shape" points={DELTA_BODY} />
+  <Face mood={mood} gap={6} scale={0.8} y={-57} />
+</g>

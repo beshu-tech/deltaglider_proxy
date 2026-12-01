@@ -1,0 +1,11 @@
+---
+// One outlined limb (sb.ts Limb): an ink stroke under a colour stroke.
+import { INK, limbPath, type Limb } from './sb';
+import './storybook.css';
+
+interface Props { limb: Limb; width: number; colour: 'teal' | 'denim' | 'tomato'; }
+const { limb, width, colour } = Astro.props;
+const d = limbPath(limb);
+---
+<path class="sb-limb-ink" d={d} stroke-width={width + 2 * INK} />
+<path class={`sb-limb sb-limb-${colour}`} d={d} stroke-width={width} />

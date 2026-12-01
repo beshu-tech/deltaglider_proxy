@@ -63,11 +63,11 @@ export default defineConfig({
 
     // /sitemap-index.xml + /sitemap-0.xml — referenced by /robots.txt.
     // Excludes every redirect stub (no value in indexing pages that
-    // meta-refresh to another URL).
+    // meta-refresh to another URL) and the internal /design/ pages.
     sitemap({
       filter: (page) => {
         const path = new URL(page).pathname.replace(/\/$/, '');
-        return !(path in REDIRECTS);
+        return !(path in REDIRECTS) && !path.startsWith('/design');
       },
     }),
   ],

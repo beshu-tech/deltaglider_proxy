@@ -1,0 +1,62 @@
+---
+// Pip, the engineer: big round head, a curl on top, teal jumper, denim
+// trousers, tomato shoes and a striped tomato scarf. Poses and moods come from sb.ts.
+import Face from './Face.astro';
+import Limb from './Limb.astro';
+import { LIMB, PIP_POSES, bodyPath, type Mood, type PipPoseName } from './sb';
+import './storybook.css';
+
+interface Props { pose: PipPoseName; mood: Mood; x: number; y: number; scale?: number; flip?: boolean; }
+const { pose: name, mood, x, y, scale = 1, flip = false } = Astro.props;
+const p = PIP_POSES[name];
+const foot = (l: readonly (readonly [number, number])[]) => {
+  const [, knee, f] = l;
+  const dir = Math.sign(f[0] - knee[0]) || Math.sign(f[0]) || 1;
+  return { cx: f[0] + dir * 4, cy: f[1] + 2 };
+};
+const feet = [foot(p.backLeg), foot(p.frontLeg)];
+const hand = p.frontArm[2];
+const sweat = mood === 'worried' || mood === 'panic';
+---
+<g class="sb-pip" transform={`translate(${x} ${y}) scale(${flip ? -scale : scale} ${scale})`} filter="url(#sb-wobble)">
+  <Limb limb={p.backLeg} width={LIMB.pipLeg} colour="denim" />
+  <Limb limb={p.backArm} width={LIMB.pipArm} colour="teal" />
+  <circle class="sb-skin sb-shape" cx={p.backArm[2][0]} cy={p.backArm[2][1]} r="6" />
+  <Limb limb={p.frontLeg} width={LIMB.pipLeg} colour="denim" />
+  {feet.map((f) => <ellipse class="sb-tomato sb-shape" cx={f.cx} cy={f.cy} rx="9" ry="5" />)}
+  <path class="sb-teal sb-shape" d={bodyPath(p.neck, p.hip)} />
+
+  <!-- the scarf: a knot at the neck and one striped loose end -->
+  <g class={name === 'push' ? 'sb-flutter' : undefined}>
+    <path class="sb-limb-ink" d={p.scarf} stroke-width="15" />
+    <path class="sb-limb sb-limb-tomato" d={p.scarf} stroke-width="9" />
+    <path class="sb-limb sb-limb-stripe" d={p.scarf} stroke-width="9" />
+  </g>
+  <ellipse class="sb-tomato sb-shape" cx={p.neck[0]} cy={p.neck[1]} rx="15" ry="6.5" />
+
+  <!-- the head -->
+  <g transform={`translate(${p.head[0]} ${p.head[1]}) rotate(${p.tilt})`}>
+    <circle class="sb-skin sb-shape" cx="-27" cy="4" r="7" />
+    <circle class="sb-skin sb-shape" cx="27" cy="4" r="7" />
+    <circle class="sb-skin sb-shape" cx="0" cy="0" r="28" />
+    <path class="sb-hair sb-shape" d="M-29 -1 C-31 -26 -14 -35 0 -34 C16 -35 31 -25 29 -1 C23 -10 16 -14 8 -12 C2 -19 -8 -19 -12 -12 C-18 -14 -25 -10 -29 -1 Z" />
+    <path class="sb-ink" d="M1 -34 c-3 -10 8 -15 11 -8 c2 6 -6 9 -7 3" />
+    <Face mood={mood} y={4} />
+    {sweat && (
+      <>
+        <path class="sb-sky sb-shape sb-thin" d="M33 -18 q6 8 0 12 q-6 -4 0 -12 Z" />
+        <path class="sb-sky sb-shape sb-thin" d="M36 2 q5 7 0 10 q-5 -3 0 -10 Z" />
+      </>
+    )}
+  </g>
+
+  <Limb limb={p.frontArm} width={LIMB.pipArm} colour="teal" />
+  {'holds' in p && p.holds === 'mug' && (
+    <g transform={`translate(${hand[0]} ${hand[1]})`}>
+      <path class="sb-ink sb-steam" d="M-2 -22 q-4 -6 0 -12 q4 -6 0 -12 M6 -22 q-4 -6 0 -12 q4 -6 0 -12" />
+      <path class="sb-ink" d="M12 -14 q8 0 8 6 q0 6 -8 6" />
+      <rect class="sb-mustard sb-shape" x="-6" y="-18" width="18" height="19" rx="3" />
+    </g>
+  )}
+  <circle class="sb-skin sb-shape" cx={hand[0]} cy={hand[1]} r="6" />
+</g>

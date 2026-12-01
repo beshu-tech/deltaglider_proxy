@@ -1,0 +1,28 @@
+---
+// The sky of a scene: a grumpy rain cloud, or a smiling sun.
+import Face from './Face.astro';
+import './storybook.css';
+
+interface Props { kind: 'rain' | 'sun'; x: number; y: number; }
+const { kind, x, y } = Astro.props;
+const rays = Array.from({ length: 8 }, (_, i) => (i * Math.PI) / 4);
+---
+<g transform={`translate(${x} ${y})`} filter="url(#sb-wobble)">
+  {kind === 'rain' ? (
+    <>
+      {[-22, -6, 10, 26].map((dx, i) => (
+        <path class="sb-sky sb-shape sb-thin" d={`M${dx} ${26 + (i % 2) * 10} q5 8 0 12 q-5 -4 0 -12 Z`} />
+      ))}
+      <path class="sb-cloud sb-shape" d="M-40 18 C-52 18 -52 -2 -38 0 C-38 -18 -14 -22 -8 -10 C-2 -26 26 -24 26 -6 C42 -8 46 18 30 18 Z" />
+      <Face mood="worried" gap={9} scale={0.8} y={4} cheeks={false} />
+    </>
+  ) : (
+    <>
+      {rays.map((a) => (
+        <path class="sb-ink" d={`M${Math.round(Math.cos(a) * 26)} ${Math.round(Math.sin(a) * 26)} L${Math.round(Math.cos(a) * 36)} ${Math.round(Math.sin(a) * 36)}`} />
+      ))}
+      <circle class="sb-mustard sb-shape" r="20" />
+      <Face mood="happy" gap={7} scale={0.75} y={-2} />
+    </>
+  )}
+</g>

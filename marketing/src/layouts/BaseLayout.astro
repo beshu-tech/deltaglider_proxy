@@ -20,6 +20,8 @@ interface Props {
   ogType?: 'website' | 'article';
   /** Wider page shell for the header and footer (the docs layout). */
   wide?: boolean;
+  /** Keep the page out of search engines (internal pages such as the model sheet). */
+  noindex?: boolean;
 }
 
 const {
@@ -29,6 +31,7 @@ const {
   ogImage = SITE.ogImage,
   ogType = 'website',
   wide = false,
+  noindex = false,
 } = Astro.props;
 const canonicalUrl = canonical ?? new URL(Astro.url.pathname, Astro.site).toString();
 const ogImageUrl = new URL(ogImage, Astro.site).toString();
@@ -39,6 +42,7 @@ const ogImageUrl = new URL(ogImage, Astro.site).toString();
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {noindex && <meta name="robots" content="noindex" />}
     <meta name="theme-color" content="#141a2b" />
     {/* Theme boot — runs before first paint so there is no flash of the
         wrong theme. Stored preference wins; otherwise the OS setting. */}

@@ -1,0 +1,115 @@
+---
+// The storybook model sheet: every pose, mood, prop and colour of the cast,
+// drawn by the same components the pages use. Internal: noindex, not in the sitemap.
+// Spec: docs/dev/storybook-characters.md.
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Bill from '../../components/storybook/Bill.astro';
+import Box from '../../components/storybook/Box.astro';
+import Defs from '../../components/storybook/Defs.astro';
+import Delta from '../../components/storybook/Delta.astro';
+import Pip from '../../components/storybook/Pip.astro';
+import Weather from '../../components/storybook/Weather.astro';
+import { DELTA_CARRY_Y, DELTA_POSES, MOODS, PIP_POSES } from '../../components/storybook/sb';
+import '../../components/storybook/storybook.css';
+
+const PALETTE = ['paper', 'ink', 'tomato', 'mustard', 'teal', 'denim', 'skin', 'hair', 'blush', 'kraft', 'sky', 'cloud', 'leaf', 'white'];
+const pipPoses = [
+  { pose: 'stand', mood: 'calm' },
+  { pose: 'push', mood: 'panic' },
+  { pose: 'sit', mood: 'happy' },
+  { pose: 'cheer', mood: 'proud' },
+] as const;
+const deltaPoses = [
+  { pose: 'stand', mood: 'calm' },
+  { pose: 'carry', mood: 'proud' },
+  { pose: 'wave', mood: 'happy' },
+  { pose: 'stand', mood: 'worried' },
+] as const;
+const col = (i: number, n: number, w = 760) => Math.round((w / n) * (i + 0.5));
+---
+
+<BaseLayout title="Storybook model sheet — DeltaGlider" description="The storybook cast: poses, moods, props and colours." noindex>
+  <Fragment slot="head">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap" />
+  </Fragment>
+  <section class="section">
+    <div class="shell sheet">
+      <h1>Storybook model sheet</h1>
+      <p>
+        The cast of the site's illustrations, drawn by the components in
+        <code>src/components/storybook</code>. The rules are in
+        <code>docs/dev/storybook-characters.md</code>. Pose names:
+        {Object.keys(PIP_POSES).join(', ')}. Delta poses: {Object.keys(DELTA_POSES).join(', ')}.
+        Moods: {MOODS.join(', ')}.
+      </p>
+
+      <h2>Pip, the engineer: poses</h2>
+      <svg class="sheet-art" viewBox="0 0 760 230" aria-hidden="true">
+        <Defs />
+        <rect class="sb-paper" width="760" height="230" rx="14" />
+        <path class="sb-ink" d="M10 196 H750" />
+        <Box x={col(2, 4) - 50} y={157} h={19} label="v2" size="91 MB" />
+        <Box x={col(2, 4) - 50} y={176} h={19} label="v1" size="91 MB" />
+        {pipPoses.map((p, i) => (
+          <>
+            <Pip pose={p.pose} mood={p.mood} x={col(i, 4) + (p.pose === 'sit' ? 30 : 0)} y={p.pose === 'sit' ? 156 : 196} />
+            <text class="sb-letter" x={col(i, 4)} y="222" font-size="16" text-anchor="middle">{p.pose} · {p.mood}</text>
+          </>
+        ))}
+      </svg>
+
+      <h2>Pip: moods</h2>
+      <svg class="sheet-art" viewBox="0 0 760 230" aria-hidden="true">
+        <rect class="sb-paper" width="760" height="230" rx="14" />
+        <path class="sb-ink" d="M10 196 H750" />
+        {MOODS.map((m, i) => (
+          <>
+            <Pip pose="stand" mood={m} x={col(i, MOODS.length)} y={196} />
+            <text class="sb-letter" x={col(i, MOODS.length)} y="222" font-size="16" text-anchor="middle">{m}</text>
+          </>
+        ))}
+      </svg>
+
+      <h2>Delta, the proxy</h2>
+      <svg class="sheet-art" viewBox="0 0 760 170" aria-hidden="true">
+        <rect class="sb-paper" width="760" height="170" rx="14" />
+        <path class="sb-ink" d="M10 136 H750" />
+        {deltaPoses.map((d, i) => (
+          <>
+            {d.pose === 'carry' && <rect class="sb-teal sb-shape sb-thin" x={col(i, 4) - 30} y={136 + DELTA_CARRY_Y} width="60" height="4" rx="2" />}
+            <Delta pose={d.pose} mood={d.mood} x={col(i, 4)} y={136} />
+            <text class="sb-letter" x={col(i, 4)} y="160" font-size="16" text-anchor="middle">{d.pose} · {d.mood}</text>
+          </>
+        ))}
+      </svg>
+
+      <h2>Props and weather</h2>
+      <svg class="sheet-art" viewBox="0 0 760 210" aria-hidden="true">
+        <rect class="sb-paper" width="760" height="210" rx="14" />
+        <Box x={30} y={150} h={19} label="v1" size="91 MB" />
+        {[0, 1, 2].map((k) => <rect class="sb-teal sb-shape sb-thin" x="30" y={142 - k * 6} width="100" height="4" rx="2" />)}
+        <text class="sb-letter" x="80" y="194" font-size="16" text-anchor="middle">box · slices</text>
+        <Bill x={180} y={30} rows={[['v1', '91 MB'], ['v2', '148 KB']]} total="92.3 MB" tone="teal" />
+        <Bill x={330} y={30} rows={[['v1', '91 MB'], ['v2', '91 MB']]} total="910 MB" tone="tomato" />
+        <Weather kind="rain" x={540} y={90} />
+        <Weather kind="sun" x={680} y={90} />
+        <text class="sb-letter" x="610" y="194" font-size="16" text-anchor="middle">rain · sun</text>
+      </svg>
+
+      <h2>Palette</h2>
+      <ul class="swatches">
+        {PALETTE.map((c) => (
+          <li><span class="swatch" style={`background: var(--sb-${c})`}></span><code>--sb-{c}</code></li>
+        ))}
+      </ul>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .sheet h2 { margin: 2.5rem 0 1rem; }
+  .sheet-art { display: block; width: 100%; height: auto; border-radius: var(--r-md); overflow: visible; }
+  .swatches { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.75rem; }
+  .swatches li { display: flex; align-items: center; gap: 0.6rem; margin: 0; }
+  .swatch { width: 2rem; height: 2rem; border-radius: var(--r-sm); border: 2px solid var(--sb-ink); flex: none; }
+</style>

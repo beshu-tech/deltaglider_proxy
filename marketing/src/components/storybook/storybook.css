@@ -1,0 +1,41 @@
+/* The storybook system's paint (sb.ts, docs/dev/storybook-characters.md).
+   Every shape is flat colour inside one ink outline; only --sb-* colours. */
+.sb-ink { fill: none; stroke: var(--sb-ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.sb-shape { stroke: var(--sb-ink); stroke-width: 3; stroke-linejoin: round; }
+.sb-thin { stroke-width: 2; }
+.sb-ink-fill { fill: var(--sb-ink); }
+.sb-paper { fill: var(--sb-paper); }
+.sb-white { fill: var(--sb-white); }
+.sb-tomato { fill: var(--sb-tomato); }
+.sb-mustard { fill: var(--sb-mustard); }
+.sb-teal { fill: var(--sb-teal); }
+.sb-denim { fill: var(--sb-denim); }
+.sb-skin { fill: var(--sb-skin); }
+.sb-hair { fill: var(--sb-hair); }
+.sb-blush { fill: var(--sb-blush); opacity: 0.8; }
+.sb-kraft { fill: var(--sb-kraft); }
+.sb-sky { fill: var(--sb-sky); }
+.sb-cloud { fill: var(--sb-cloud); }
+.sb-leaf { fill: var(--sb-leaf); }
+
+/* An outlined limb: a wide ink stroke under a narrower colour stroke. */
+.sb-limb-ink { fill: none; stroke: var(--sb-ink); stroke-linecap: round; stroke-linejoin: round; }
+.sb-limb { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.sb-limb-teal { stroke: var(--sb-teal); }
+.sb-limb-denim { stroke: var(--sb-denim); }
+.sb-limb-tomato { stroke: var(--sb-tomato); }
+.sb-limb-stripe { stroke: var(--sb-mustard); stroke-dasharray: 3 7; stroke-linecap: butt; }
+
+/* Hand lettering. */
+.sb-letter { font-family: var(--sb-font); fill: var(--sb-ink); }
+.sb-letter-tomato { fill: var(--sb-tomato); }
+.sb-letter-teal { fill: var(--sb-teal); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .sb-wobble { animation: sb-wobble 2.2s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: 50% 100%; }
+  .sb-steam { animation: sb-steam 2.8s ease-in-out infinite; }
+  .sb-flutter { animation: sb-flutter 0.5s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: 0% 50%; }
+}
+@keyframes sb-wobble { from { transform: rotate(-2deg); } to { transform: rotate(2.5deg); } }
+@keyframes sb-steam { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
+@keyframes sb-flutter { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }

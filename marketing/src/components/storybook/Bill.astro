@@ -1,0 +1,20 @@
+---
+// A bill: the price of what the bucket holds. Paper with a torn edge.
+import './storybook.css';
+
+interface Props { x: number; y: number; tilt?: number; rows: [string, string][]; total: string; tone: 'tomato' | 'teal'; }
+const { x, y, tilt = 0, rows, total, tone } = Astro.props;
+const torn = 'M0 0 H112 V140 l-8 7 l-8 -7 l-8 7 l-8 -7 l-8 7 l-8 -7 l-8 7 l-8 -7 l-8 7 l-8 -7 l-8 7 l-8 -7 l-8 7 l-8 -7 Z';
+---
+<g transform={`translate(${x} ${y}) rotate(${tilt})`}>
+  <path class="sb-white sb-shape" d={torn} filter="url(#sb-wobble)" />
+  <text class="sb-letter" x="56" y="24" font-size="15" text-anchor="middle">Storage bill</text>
+  {rows.map(([k, v], i) => (
+    <>
+      <text class="sb-letter" x="12" y={46 + i * 17} font-size="14">{k}</text>
+      <text class="sb-letter" x="100" y={46 + i * 17} font-size="14" text-anchor="end">{v}</text>
+    </>
+  ))}
+  <path class="sb-ink sb-thin" d="M12 104 H100" stroke-dasharray="4 4" />
+  <text class={`sb-letter sb-letter-${tone}`} x="100" y="130" font-size="28" text-anchor="end">{total}</text>
+</g>
