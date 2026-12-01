@@ -66,7 +66,8 @@ export default function DocTable(props: ComponentProps<'table'>) {
         : `${counts.shown} of ${counts.total} rows`;
   return (
     <>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: SPACE.sm, marginTop: SPACE.lg }}>
+      {/* The controls fill the table width; the count gets its own line. */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: SPACE.xs, marginTop: SPACE.lg }}>
         <Input
           type="search"
           allowClear
@@ -74,7 +75,7 @@ export default function DocTable(props: ComponentProps<'table'>) {
           onChange={(e) => setFilter(e.target.value)}
           placeholder="Filter the table"
           aria-label="Filter the table below"
-          style={{ maxWidth: 280 }}
+          style={{ flex: '1.2 1 200px', minWidth: 0 }}
         />
         {facets.map((f) => (
           <Select
@@ -85,10 +86,10 @@ export default function DocTable(props: ComponentProps<'table'>) {
             placeholder={`Any ${f.name.toLowerCase()}`}
             aria-label={`Filter by ${f.name.toLowerCase()}`}
             options={f.values.map((v) => ({ value: v, label: v }))}
-            style={{ minWidth: 180 }}
+            style={{ flex: '1 1 180px', minWidth: 0 }}
           />
         ))}
-        <span aria-live="polite" style={{ fontSize: TYPE.sm, color: cssVar('TEXT_MUTED') }}>
+        <span aria-live="polite" style={{ flexBasis: '100%', fontSize: TYPE.sm, color: cssVar('TEXT_MUTED') }}>
           {countText}
         </span>
       </div>

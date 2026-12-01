@@ -24,7 +24,7 @@ A file type on the built-in list is only a candidate. The proxy keeps a delta on
 
 The file browser shows a notice in a folder where the proxy stored three or more files of the kind **Compressed archive** or **Compressed package** whole. These are plain gzip files whose delta was too large to keep, and files of the types that the proxy never tries as a delta, such as bzip2, XZ, Zstandard and Debian packages. A gzip file that the proxy stored as a delta does not count.
 
-## Formats
+## File formats by compression efficiency
 
 | Extension | Format | Delta fit | Kind | Industry | What is inside |
 |---|---|---|---|---|---|

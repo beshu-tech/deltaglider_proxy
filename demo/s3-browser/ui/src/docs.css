@@ -317,6 +317,8 @@
   border-bottom: 1px solid var(--docs-border);
 }
 .docs-content table.docs-table-cards tr[hidden] { display: none; }
+/* Every row filtered out: no empty frame (the count says so). */
+.docs-content table.docs-table-cards tbody:not(:has(tr:not([hidden]))) { display: none; }
 .docs-content table.docs-table-cards tr:hover { background: var(--docs-table-stripe); }
 .docs-content table.docs-table-cards td {
   display: block;

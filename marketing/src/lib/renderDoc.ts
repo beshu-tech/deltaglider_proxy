@@ -107,11 +107,19 @@ function tableFilterNode(facets: Facet[]): any {
     properties: { value },
     children: [{ type: 'text', value: label }],
   });
+  // The wrapper draws the chevron (a select has no ::after).
   const selects = facets.map((f) => ({
     type: 'element',
-    tagName: 'select',
-    properties: { className: ['docs-table-facet'], dataColumn: String(f.column), ariaLabel: `Filter by ${f.name.toLowerCase()}` },
-    children: [option('', `Any ${f.name.toLowerCase()}`), ...f.values.map((v) => option(v, v))],
+    tagName: 'span',
+    properties: { className: ['docs-table-facet-wrap'] },
+    children: [
+      {
+        type: 'element',
+        tagName: 'select',
+        properties: { className: ['docs-table-facet'], dataColumn: String(f.column), ariaLabel: `Filter by ${f.name.toLowerCase()}` },
+        children: [option('', `Any ${f.name.toLowerCase()}`), ...f.values.map((v) => option(v, v))],
+      },
+    ],
   }));
   return {
     type: 'element',
