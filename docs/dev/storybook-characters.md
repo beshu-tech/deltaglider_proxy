@@ -35,8 +35,8 @@ Delta does the work. It carries the slices (the deltas) that it makes.
   look hand-drawn. Text never goes through it, so it stays readable.
 - A page is cream paper (`--sb-paper`) with the grain filter, an ink border
   and a hard ink shadow offset by 6 units. Pages may tilt by up to 1.5 degrees.
-- Lettering uses Patrick Hand (`--sb-font`). A page that draws characters
-  loads it in its `head` slot.
+- Lettering uses Patrick Hand (`--sb-font`). `BaseLayout.astro` loads it on
+  every page, with Manrope.
 - The palette is the `--sb-*` tokens in `marketing/src/styles/theme.css`. It
   is the same in light and dark themes, because the pages are printed paper.
   Storybook components read no other colour.
@@ -88,12 +88,30 @@ weather.
   the bucket holds ciphertext.
 - **Laptop:** the S3 client. **Key, padlock:** encryption. **Magnifier and
   tick:** the SHA-256 check. **Signpost:** the choice between a delta and a
-  whole file. **Question marks:** someone who cannot read the data.
+  whole file. **Question marks:** someone who cannot read the data, or a
+  page that is not there.
+- **Wheelbarrow:** a migration. **Stopwatch:** CPU time. **Piggy bank and
+  coin:** money kept. **Calendar:** the 30-day trial.
 
-The step drawings (`marketing/src/components/drawings/`) use twelve small
-scenes built from these parts (`Scene.astro`): upload, sort, encode, store,
-bucket, rebuild, check, client, key, lock, cipher-bucket and proxy. Their
-captions are HTML next to the drawing, never text inside it.
+Drawings come in two sizes:
+
+- **Scenes** (`drawings/Scene.astro`, 160 × 130): the small panels of the
+  step drawings, with HTML captions next to them and no text inside. The
+  step drawings are the write path, the read path, key custody, where it
+  sits, the backends, versioning, the compute tax and the migration routes.
+  A step drawing that compares two things joins them with a word (`joiner`,
+  for example "vs" or "or") instead of an arrow.
+- **Panels** (`storybook/Panel.astro`, 320 × 220): one larger page for a
+  page hero, in `components/stories/`: the 404 page, pricing, the support
+  trial and the case study (`MigrationStory`, which takes its two bucket
+  labels as props).
+
+The docs pages get their drawings from `marketing/src/lib/docDrawings.ts`.
+A slot puts a drawing before a heading, or in place of a mermaid diagram that
+tells the same story (`{ mermaid: n }`). The markdown stays plain, so the
+product's own docs viewer and GitHub still show the mermaid diagram. Reference
+and how-to pages get no drawings: their screenshots and tables are the
+illustration.
 
 Every number in a drawing must be one the page states elsewhere. The hero
 uses the same 91 MB, 148 KB, 910 MB and 92.3 MB as the "What ten releases do

@@ -3,11 +3,11 @@
 import Face from './Face.astro';
 import './storybook.css';
 
-interface Props { kind: 'rain' | 'sun'; x: number; y: number; }
-const { kind, x, y } = Astro.props;
+interface Props { kind: 'rain' | 'sun'; x: number; y: number; scale?: number; }
+const { kind, x, y, scale = 1 } = Astro.props;
 const rays = Array.from({ length: 8 }, (_, i) => (i * Math.PI) / 4);
 ---
-<g transform={`translate(${x} ${y})`} filter="url(#sb-wobble)">
+<g transform={`translate(${x} ${y}) scale(${scale})`} filter="url(#sb-wobble)">
   {kind === 'rain' ? (
     <>
       {[-22, -6, 10, 26].map((dx, i) => (

@@ -14,7 +14,11 @@ describe('docs drawings', () => {
       const html = await renderDoc(markdown!, path);
       const parts = splitForDrawings(html, slots);
       expect(parts.filter((p) => 'drawing' in p).length, `${path}: a heading id is gone`).toBe(slots.length);
-      expect(parts.map((p) => ('html' in p ? p.html : '')).join('')).toBe(html);
+      // Only a replaced mermaid diagram leaves the page.
+      const kept = parts.map((p) => ('html' in p ? p.html : '')).join('');
+      const replaced = slots.filter((s) => 'mermaid' in s).length;
+      expect(html.length - kept.length > 0, `${path}: no diagram was replaced`).toBe(replaced > 0);
+      expect((kept.match(/<pre class="mermaid">/g) ?? []).length).toBe((html.match(/<pre class="mermaid">/g) ?? []).length - replaced);
     }
   });
 
@@ -24,6 +28,15 @@ describe('docs drawings', () => {
       { html: '<h1 id="t">T</h1><p>a</p>' },
       { drawing: 'read-path' },
       { html: '<h2 id="x">X</h2><p>b</p>' },
+    ]);
+  });
+
+  it('replaces the named mermaid diagram', () => {
+    const html = '<p>a</p><pre class="mermaid">x</pre><p>b</p><pre class="mermaid">y</pre>';
+    expect(splitForDrawings(html, [{ mermaid: 2, drawing: 'backends' }])).toEqual([
+      { html: '<p>a</p><pre class="mermaid">x</pre><p>b</p>' },
+      { drawing: 'backends' },
+      { html: '' },
     ]);
   });
 

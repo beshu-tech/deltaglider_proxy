@@ -1,0 +1,20 @@
+---
+// MultiBackend — the data path of multi-backend routing: one client, one
+// proxy, the backends that the buckets are routed to.
+import StepDrawing from './StepDrawing.astro';
+---
+
+<StepDrawing
+  numbered={false}
+  steps={[
+    { scene: 'client', label: 'Pip next to a laptop',
+      title: 'An S3 client',
+      body: 'Sends S3 API requests, signed with SigV4, to the proxy.' },
+    { scene: 'sort', label: 'Delta waves at a signpost', focus: true,
+      title: 'DeltaGlider Proxy',
+      body: 'Authentication and admission, bucket routing, then the xdelta3 codec: encode on PUT, rebuild on GET.' },
+    { scene: 'pails', label: 'Three buckets, each with a box and thin slices',
+      title: 'The backends',
+      body: '<code>hetzner-fsn1</code> (S3-compatible), <code>local-disk</code> (filesystem) and <code>aws-dr</code> (AWS S3) hold the baselines and the deltas.' },
+  ]}
+/>

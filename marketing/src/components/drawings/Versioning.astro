@@ -1,0 +1,18 @@
+---
+// Versioning — the two meanings of "version": overwrite history of one key
+// against distinct keys stored as deltas.
+import StepDrawing from './StepDrawing.astro';
+---
+
+<StepDrawing
+  numbered={false}
+  joiner="vs"
+  steps={[
+    { scene: 'pile', label: 'A bucket overflowing with full boxes while Pip looks worried',
+      title: 'S3 Object Versioning',
+      body: 'Ten PUTs of <code>app.tar</code> keep ten full states of one key, each with a <code>versionId</code>.' },
+    { scene: 'bucket', label: 'A bucket with one box and a thin slice', focus: true,
+      title: 'DeltaGlider compression',
+      body: '<code>fw-1.4.0.tar</code>, <code>fw-1.4.1.tar</code> and <code>fw-1.4.2.tar</code> are distinct keys: one baseline and small deltas.' },
+  ]}
+/>

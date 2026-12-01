@@ -16,6 +16,10 @@ import { DOC_DRAWINGS, splitForDrawings, type DocPart } from '../../lib/docDrawi
 import WritePath from '../../components/drawings/WritePath.astro';
 import ReadPath from '../../components/drawings/ReadPath.astro';
 import KeyCustody from '../../components/drawings/KeyCustody.astro';
+import Backends from '../../components/drawings/Backends.astro';
+import Versioning from '../../components/drawings/Versioning.astro';
+import ComputeTax from '../../components/drawings/ComputeTax.astro';
+import MigrationRoutes from '../../components/drawings/MigrationRoutes.astro';
 
 const GH_BLOB = 'https://github.com/beshu-tech/deltaglider_proxy/blob/main/docs/product';
 
@@ -160,7 +164,11 @@ const parts: DocPart[] =
           'html' in p ? <Fragment set:html={p.html} />
           : p.drawing === 'write-path' ? <WritePath object={FW} stored="about 60 KB" />
           : p.drawing === 'read-path' ? <ReadPath object={FW} size="5.0 MiB" delta="a few hundred bytes" />
-          : <KeyCustody lead="The mode <b>aes256-gcm-proxy</b>" />
+          : p.drawing === 'key-custody' ? <KeyCustody lead="The mode <b>aes256-gcm-proxy</b>" />
+          : p.drawing === 'backends' ? <Backends />
+          : p.drawing === 'versioning' ? <Versioning />
+          : p.drawing === 'compute-tax' ? <ComputeTax />
+          : <MigrationRoutes />
         )}
       </div>
 

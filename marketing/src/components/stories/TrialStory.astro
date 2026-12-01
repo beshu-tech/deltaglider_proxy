@@ -1,0 +1,15 @@
+---
+// Support: thirty days with the engineers. Pip cheers next to the calendar, Delta waves.
+import Delta from '../storybook/Delta.astro';
+import Panel from '../storybook/Panel.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+const G = 191;
+---
+<Panel label="A calendar that says 30, Pip cheering and Delta waving: thirty days of direct help from the engineers." tilt={-1}>
+  <Prop kind="calendar" x={76} y={G - 40} scale={1.25} />
+  <Pip pose="cheer" mood="happy" x={174} y={G} scale={0.8} />
+  <Delta pose="wave" mood="happy" x={262} y={G} scale={0.72} />
+  <Prop kind="sparkle" x={128} y={50} scale={0.8} />
+  <Prop kind="sparkle" x={300} y={70} scale={0.6} />
+</Panel>

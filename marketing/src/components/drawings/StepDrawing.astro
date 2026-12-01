@@ -23,8 +23,10 @@ interface Props {
   numbered?: boolean;
   /** One step per row at every width: for a narrow column. */
   stacked?: boolean;
+  /** Between steps: an arrow for a sequence, or a word ("vs", "or") for a comparison. */
+  joiner?: string;
 }
-const { lead, steps, numbered = true, stacked = false } = Astro.props;
+const { lead, steps, numbered = true, stacked = false, joiner } = Astro.props;
 ---
 
 <figure class:list={['dg-draw', { 'dg-draw--stacked': stacked }]} style={`--dg-steps:${steps.length}`}>
@@ -32,11 +34,13 @@ const { lead, steps, numbered = true, stacked = false } = Astro.props;
   <div class="dg-draw-row">
     {steps.map((s, i) => (
       <>
-        {i > 0 && (
+        {i > 0 && (joiner ? (
+          <div class="dg-draw-arrow dg-draw-join" aria-hidden="true">{joiner}</div>
+        ) : (
           <div class="dg-draw-arrow" aria-hidden="true">
             <svg viewBox="0 0 26 16"><path d="M2 8h20M17 3l6 5l-6 5" /></svg>
           </div>
-        )}
+        ))}
         <div class="dg-draw-step">
           <div class="dg-draw-pic"><Scene name={s.scene} label={s.label} /></div>
           <div>
@@ -56,7 +60,7 @@ const { lead, steps, numbered = true, stacked = false } = Astro.props;
   .dg-draw {
     --d-ink: var(--ink-strong);
     --d-soft: var(--ink-soft);
-    margin: 2rem 0 0;
+    margin: 2rem 0;
     max-width: none;
   }
   .dg-scene { display: block; width: 100%; height: auto; overflow: visible; }
@@ -81,6 +85,7 @@ const { lead, steps, numbered = true, stacked = false } = Astro.props;
   .dg-draw-pic { padding: 0 0.5rem; max-width: 220px; margin: 0 auto; }
   .dg-draw-arrow { align-self: start; margin-top: 3.6rem; }
   .dg-draw-arrow svg { display: block; width: 26px; }
+  .dg-draw .dg-draw-join { font-family: var(--sb-font); font-size: 1.35rem; color: var(--d-soft); text-align: center; line-height: 1; transform: none; }
   .dg-draw-arrow path { stroke: var(--d-soft); fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
   .dg-draw .dg-draw-title {

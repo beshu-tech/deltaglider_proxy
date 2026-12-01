@@ -3,6 +3,7 @@
 // Moved docs pages 301 through REDIRECTS in astro.config.mjs; this page
 // catches everything else.
 import BaseLayout from '../layouts/BaseLayout.astro';
+import LostStory from '../components/stories/LostStory.astro';
 ---
 
 <BaseLayout
@@ -11,7 +12,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 >
   <meta slot="head" name="robots" content="noindex" />
   <section class="hero">
-    <div class="shell">
+    <div class="shell nf-grid">
+      <div>
       <span class="section-eyebrow">404</span>
       <h1>This page does not exist</h1>
       <p class="hero-lede">
@@ -27,12 +29,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="nf-search">
         Looking for a docs page? The documentation has a search box.
       </p>
+      </div>
+      <LostStory />
     </div>
   </section>
 </BaseLayout>
 
 <style>
   .hero { padding: 6rem 0 7rem; }
+  .nf-grid { display: grid; gap: 3rem; align-items: center; }
+  .nf-grid > :global(.sb-panel) { max-width: 30rem; justify-self: center; }
+  @media (min-width: 900px) { .nf-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); } }
   .nf-search {
     margin-top: 2rem;
     color: var(--ink-soft);

@@ -1,0 +1,17 @@
+---
+// ComputeTax — where the CPU cost lands: on the write, not on the read.
+import StepDrawing from './StepDrawing.astro';
+---
+
+<StepDrawing
+  numbered={false}
+  joiner="vs"
+  steps={[
+    { scene: 'stopwatch', label: 'Delta strains to lift a thin slice next to a stopwatch', focus: true,
+      title: 'Writes pay the tax',
+      body: 'xdelta3 runs at maximum compression on every delta-eligible upload: about 106 MB/s becomes about 9 MB/s.' },
+    { scene: 'client', label: 'Pip, smiling, next to a laptop',
+      title: 'Reads barely notice',
+      body: 'A cold read adds about 0.2 s to the first byte. A warm read is as fast as passthrough.' },
+  ]}
+/>

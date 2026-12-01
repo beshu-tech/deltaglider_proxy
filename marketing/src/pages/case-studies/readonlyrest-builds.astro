@@ -7,6 +7,7 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import JsonLd from '../../components/JsonLd.astro';
 import CompressionResultsTable from '../../components/CompressionResultsTable.astro';
+import MigrationStory from '../../components/stories/MigrationStory.astro';
 import {
   webPageSchema,
   breadcrumbListSchema,
@@ -75,6 +76,12 @@ const dateModified = '2026-08-05';
           DeltaGlider.
         </p>
       </aside>
+
+      <MigrationStory
+        from="AWS S3 · 1.71 TB"
+        to="Hetzner · 134 GB"
+        label="Under a rain cloud, Pip wheels the boxes of the build catalog out of the AWS S3 bucket. Under a smiling sun, the Hetzner bucket holds one box and thin slices: 1.71 TB became 134 GB."
+      />
     </div>
   </section>
 
@@ -313,6 +320,7 @@ const dateModified = '2026-08-05';
   }
 
   /* Final-result callout — the page's headline fact. */
+  .hero :global(.sb-panel) { max-width: 34rem; margin-top: 2.5rem; }
   .result {
     margin-top: 2.25rem;
     padding: 1.6rem 1.8rem;

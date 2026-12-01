@@ -1,0 +1,35 @@
+---
+// A migration: Pip wheels the boxes out of the old bucket; the new bucket
+// holds one box and thin slices. Labels name the two buckets.
+import Box from '../storybook/Box.astro';
+import Panel from '../storybook/Panel.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+import Weather from '../storybook/Weather.astro';
+
+interface Props { from: string; to: string; label: string }
+const { from, to, label } = Astro.props;
+const G = 191;
+---
+<Panel label={label} tilt={0.8}>
+  <Weather kind="rain" x={62} y={52} scale={0.8} />
+  <Weather kind="sun" x={262} y={50} scale={0.85} />
+  <Prop kind="pail" x={60} y={G} scale={0.9}>
+    <Box x={-22} y={-62} w={44} h={13} tilt={-4} />
+    <Box x={-18} y={-74} w={36} h={13} tilt={6} />
+  </Prop>
+  <Prop kind="barrow" x={200} y={G}>
+    <Box x={-48} y={-48} w={30} h={14} tilt={-3} />
+    <Box x={-16} y={-48} w={30} h={14} tilt={4} />
+    <Box x={-34} y={-61} w={30} h={14} />
+  </Prop>
+  <Pip pose="push" mood="calm" x={94} y={G} scale={0.62} flip />
+  <Prop kind="pail" x={264} y={G} scale={0.9}>
+    <Box x={-22} y={-62} w={44} h={13} />
+    <rect class="sb-teal sb-shape sb-thin" x="-20" y="-69" width="40" height="4" rx="2" />
+    <rect class="sb-teal sb-shape sb-thin" x="-20" y="-75" width="40" height="4" rx="2" />
+  </Prop>
+  <Prop kind="sparkle" x={300} y={104} scale={0.7} />
+  <text class="sb-letter" x="60" y={G + 20} font-size="15" text-anchor="middle">{from}</text>
+  <text class="sb-letter sb-letter-teal" x="262" y={G + 20} font-size="15" text-anchor="middle">{to}</text>
+</Panel>

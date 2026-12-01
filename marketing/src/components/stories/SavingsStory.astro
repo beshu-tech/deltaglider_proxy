@@ -1,0 +1,17 @@
+---
+// Pricing: what you keep. Pip drops a coin into a piggy bank; Delta is proud.
+import Delta from '../storybook/Delta.astro';
+import Panel from '../storybook/Panel.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+const G = 191;
+---
+<Panel label="Pip drops a coin into a piggy bank while Delta, proud, watches: the storage you no longer pay for is money you keep." tilt={1}>
+  <Prop kind="piggy" x={118} y={G} scale={1.5} />
+  <Prop kind="coin" x={128} y={104} scale={1.1} />
+  <path class="sb-ink sb-thin" d="M150 98 q-8 -4 -14 2 M154 110 q-8 -2 -12 4" />
+  <Pip pose="present" mood="happy" x={210} y={G} scale={0.8} />
+  <Delta pose="wave" mood="proud" x={280} y={G} scale={0.6} />
+  <Prop kind="sparkle" x={70} y={70} scale={0.9} />
+  <Prop kind="sparkle" x={252} y={52} scale={0.7} />
+</Panel>

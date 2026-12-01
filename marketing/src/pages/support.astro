@@ -11,6 +11,7 @@ import TestimonialsBlock from '../components/TestimonialsBlock.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import JsonLd from '../components/JsonLd.astro';
 import Glyph from '../components/Glyph.astro';
+import TrialStory from '../components/stories/TrialStory.astro';
 import {
   webPageSchema,
   breadcrumbListSchema,
@@ -111,6 +112,7 @@ const timeline = [
           <a href="/docs/tutorials/first-delta-savings" class="btn">Run it free first</a>
         </div>
       </div>
+      <TrialStory />
 
     </div>
   </section>
@@ -231,7 +233,7 @@ const timeline = [
 </BaseLayout>
 
 <style>
-  /* ── hero: copy only ───────────────────────────────────────────────── */
+  /* ── hero: the copy, then the trial story ────────────────────────────── */
   .trial-hero-grid {
     display: grid;
     grid-template-columns: 1fr;
@@ -239,6 +241,10 @@ const timeline = [
     align-items: center;
   }
   .trial-hero-grid > * { max-width: 46rem; }
+  .trial-hero-grid > :global(.sb-panel) { max-width: 28rem; justify-self: center; }
+  @media (min-width: 900px) {
+    .trial-hero-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); }
+  }
 
   .trial-no-strings {
     font-weight: 600;

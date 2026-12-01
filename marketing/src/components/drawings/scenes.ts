@@ -6,5 +6,6 @@ export const SCENE_NAMES = [
   'bucket', 'rebuild', 'check', 'client',
   'upload', 'sort', 'encode', 'store',
   'key', 'lock', 'cipher-bucket', 'proxy',
+  'pails', 'pile', 'stopwatch', 'in-place', 'barrow',
 ] as const;
 export type SceneName = (typeof SCENE_NAMES)[number];

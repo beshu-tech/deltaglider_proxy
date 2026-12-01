@@ -1,0 +1,24 @@
+---
+// One storybook page: cream paper, ink border, hard shadow, grain. The art
+// goes in the slot, in a w × h coordinate space with the ground at h - 30.
+import './storybook.css';
+
+interface Props { w?: number; h?: number; label: string; tilt?: number; class?: string; }
+const { w = 320, h = 220, label, tilt = 0, class: cls } = Astro.props;
+---
+<figure class:list={['sb-panel', cls]} role="img" aria-label={label}>
+  <svg viewBox={`-6 -6 ${w + 16} ${h + 16}`} aria-hidden="true">
+    <g transform={`rotate(${tilt} ${w / 2} ${h / 2})`}>
+      <rect class="sb-ink-fill" x="6" y="7" width={w} height={h} rx="14" />
+      <rect class="sb-paper sb-shape" x="0" y="0" width={w} height={h} rx="14" />
+      <rect class="sb-paper" x="2" y="2" width={w - 4} height={h - 4} rx="12" filter="url(#sb-grain)" />
+      <path class="sb-ink" d={`M16 ${h - 29} q${w * 0.45} -3 ${w * 0.9} 0`} />
+      <slot />
+    </g>
+  </svg>
+</figure>
+
+<style>
+  .sb-panel { margin: 0; width: 100%; }
+  .sb-panel svg { display: block; width: 100%; height: auto; overflow: visible; }
+</style>

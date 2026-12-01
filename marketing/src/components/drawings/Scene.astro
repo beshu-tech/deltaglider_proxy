@@ -131,4 +131,60 @@ const G = 112;
       <Prop kind="sparkle" x={132} y={30} scale={0.6} />
     </>
   )}
+  {name === 'pails' && (
+    <>
+      {[30, 80, 130].map((x, i) => (
+        <Prop kind="pail" x={x} y={G} scale={0.55}>
+          <Box x={-22} y={-62} w={44} h={13} tilt={i === 1 ? 5 : -4} />
+          {i !== 1 && <rect class="sb-teal sb-shape sb-thin" x="-18" y="-70" width="36" height="5" rx="2.5" />}
+        </Prop>
+      ))}
+      <Prop kind="sparkle" x={80} y={30} scale={0.6} />
+    </>
+  )}
+
+  {name === 'pile' && (
+    <>
+      <Prop kind="pail" x={62} y={G} scale={0.85}>
+        <Box x={-24} y={-62} w={48} h={13} tilt={-5} />
+        <Box x={-20} y={-74} w={44} h={13} tilt={4} />
+        <Box x={-26} y={-86} w={46} h={13} tilt={-7} />
+        <Box x={-16} y={-98} w={42} h={13} tilt={9} />
+      </Prop>
+      <Box x={92} y={G - 14} w={30} h={13} tilt={18} />
+      <Pip pose="stand" mood="worried" x={134} y={G} scale={0.45} />
+    </>
+  )}
+
+  {name === 'stopwatch' && (
+    <>
+      <Prop kind="stopwatch" x={38} y={G} scale={1.05} />
+      <Delta pose="carry" mood="worried" x={104} y={G} scale={0.6} />
+      <rect class="sb-teal sb-shape sb-thin" x="84" y={G + DELTA_CARRY_Y * 0.6} width="40" height="4" rx="2" />
+    </>
+  )}
+
+  {name === 'in-place' && (
+    <>
+      <Prop kind="pail" x={62} y={G} scale={0.95}>
+        <Box x={-22} y={-62} w={44} h={13} tilt={-4} />
+        <Box x={-18} y={-74} w={36} h={13} tilt={5} />
+      </Prop>
+      <Delta pose="wave" mood="calm" x={126} y={G} scale={0.5} />
+    </>
+  )}
+
+  {name === 'barrow' && (
+    <>
+      <Prop kind="barrow" x={100} y={G} scale={0.65}>
+        <Box x={-48} y={-48} w={30} h={14} />
+        <Box x={-16} y={-48} w={30} h={14} tilt={4} />
+      </Prop>
+      <Pip pose="push" mood="calm" x={29} y={G} scale={0.45} flip />
+      <Prop kind="pail" x={133} y={G} scale={0.45}>
+        <Box x={-22} y={-62} w={44} h={13} />
+        <rect class="sb-teal sb-shape sb-thin" x="-20" y="-70" width="40" height="5" rx="2.5" />
+      </Prop>
+    </>
+  )}
 </svg>

@@ -20,6 +20,7 @@ import {
 } from '../lib/seo';
 import { BRACKETS, SCHEMA_OFFER_BRACKETS, FREE_GRANT_TB } from '../lib/brackets';
 import '../styles/calculator.css';
+import SavingsStory from '../components/stories/SavingsStory.astro';
 
 const title = 'Pricing — DeltaGlider';
 const description =
@@ -77,6 +78,7 @@ function renderDescription(id: string, description: string): string {
           Type the numbers from your current AWS S3 bill and get an answer in 30
           seconds, even when the answer is no. We don't ask for your email.
         </p>
+        <SavingsStory />
       </div>
     </section>
 
@@ -503,6 +505,7 @@ function renderDescription(id: string, description: string): string {
 
   /* The global p rule caps width at the measure and anchors left; this
      hero is centered, so the paragraph must center too. */
+  .calculator-hero-inner :global(.sb-panel) { max-width: 24rem; margin: 2.5rem auto 0; }
   .calculator-hero-inner p {
     margin-inline: auto;
   }
@@ -533,7 +536,8 @@ function renderDescription(id: string, description: string): string {
       font-size: 2.1rem;
       line-height: 1.1;
     }
-    .calculator-hero-inner p {
+    .calculator-hero-inner :global(.sb-panel) { max-width: 24rem; margin: 2.5rem auto 0; }
+  .calculator-hero-inner p {
       margin-inline: 0;
       font-size: 1.05rem;
     }

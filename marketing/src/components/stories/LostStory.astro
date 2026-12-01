@@ -1,0 +1,17 @@
+---
+// 404: the page is not in the bucket. Delta searches an empty pail, Pip wonders.
+import Delta from '../storybook/Delta.astro';
+import Panel from '../storybook/Panel.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+const G = 191;
+---
+<Panel label="Delta looks into an empty bucket with a magnifier while Pip, worried, stands under question marks: this page is not here." tilt={-1.2}>
+  <Prop kind="pail" x={150} y={G} scale={1.15} />
+  <Delta pose="hold" mood="worried" x={74} y={G} scale={0.85} />
+  <Prop kind="magnifier" x={128} y={124} rotate={90} scale={1.2} />
+  <Pip pose="stand" mood="worried" x={252} y={G} scale={0.78} />
+  <Prop kind="question" x={214} y={58} scale={1.6} />
+  <Prop kind="question" x={292} y={44} scale={1.2} rotate={14} />
+  <Prop kind="question" x={156} y={44} scale={1.1} rotate={-10} />
+</Panel>

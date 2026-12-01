@@ -1,0 +1,17 @@
+---
+// MigrationRoutes — the two routes onto the proxy: in place, or copied through it.
+import StepDrawing from './StepDrawing.astro';
+---
+
+<StepDrawing
+  numbered={false}
+  joiner="or"
+  steps={[
+    { scene: 'in-place', label: 'Delta waves next to a bucket of full boxes that stays as it is',
+      title: 'Route 1: in place',
+      body: 'The proxy serves the existing bucket as it is. The back-catalog gets no compression.' },
+    { scene: 'barrow', label: 'Pip wheels boxes into a new bucket that holds one box and thin slices', focus: true,
+      title: 'Route 2: copy through the proxy',
+      body: 'A one-time copy stores every object again, as a baseline and deltas.' },
+  ]}
+/>
