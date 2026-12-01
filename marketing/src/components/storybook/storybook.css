@@ -14,6 +14,7 @@
 .sb-hair { fill: var(--sb-hair); }
 .sb-blush { fill: var(--sb-blush); opacity: 0.8; }
 .sb-kraft { fill: var(--sb-kraft); }
+.sb-kraft-dark { fill: var(--sb-kraft-dark); }
 .sb-sky { fill: var(--sb-sky); }
 .sb-cloud { fill: var(--sb-cloud); }
 .sb-leaf { fill: var(--sb-leaf); }

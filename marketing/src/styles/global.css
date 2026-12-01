@@ -459,3 +459,6 @@ section { scroll-margin-top: 5rem; }
   }
   html { scroll-behavior: auto; }}
 /* deploy retrigger */
+
+/* The storybook filter definitions (BaseLayout): present for url(#id), never laid out. */
+.sb-defs { position: absolute; width: 0; height: 0; overflow: hidden; }

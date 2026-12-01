@@ -5,7 +5,6 @@
 // them into thin slices (92.3 MB). The numbers are the ones StorageScale draws to scale.
 import Bill from './storybook/Bill.astro';
 import Box from './storybook/Box.astro';
-import Defs from './storybook/Defs.astro';
 import Delta from './storybook/Delta.astro';
 import Pip from './storybook/Pip.astro';
 import Weather from './storybook/Weather.astro';
@@ -33,7 +32,6 @@ const tufts = (y: number, xs: number[]) => xs.map((x) => `M${x} ${y} q2 -9 5 -12
   aria-label="Two storybook pages. In a plain S3 bucket, Pip the engineer strains under a rain cloud to hold up a teetering stack of ten full 91 MB copies, and the storage bill flies off at 910 MB. Behind DeltaGlider, Delta the proxy stacks thin slices of 148 KB on one full copy while Pip sits on the small stack with a mug, under a smiling sun. The bill is 92.3 MB."
 >
   <svg viewBox="-10 -10 504 702" aria-hidden="true">
-    <Defs />
 
     <!-- ── Page one: the plain bucket ─────────────────────────────── -->
     <g transform={`rotate(-1 ${PAGE.w / 2} ${PAGE.h / 2})`}>

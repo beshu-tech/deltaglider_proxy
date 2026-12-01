@@ -5,10 +5,11 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import Bill from '../../components/storybook/Bill.astro';
 import Box from '../../components/storybook/Box.astro';
-import Defs from '../../components/storybook/Defs.astro';
 import Delta from '../../components/storybook/Delta.astro';
 import Pip from '../../components/storybook/Pip.astro';
 import Weather from '../../components/storybook/Weather.astro';
+import Scene from '../../components/drawings/Scene.astro';
+import { SCENE_NAMES } from '../../components/drawings/scenes';
 import { DELTA_CARRY_Y, DELTA_POSES, MOODS, PIP_POSES } from '../../components/storybook/sb';
 import '../../components/storybook/storybook.css';
 
@@ -17,12 +18,15 @@ const pipPoses = [
   { pose: 'stand', mood: 'calm' },
   { pose: 'push', mood: 'panic' },
   { pose: 'sit', mood: 'happy' },
+  { pose: 'lift', mood: 'happy' },
+  { pose: 'present', mood: 'proud' },
   { pose: 'cheer', mood: 'proud' },
 ] as const;
 const deltaPoses = [
   { pose: 'stand', mood: 'calm' },
   { pose: 'carry', mood: 'proud' },
   { pose: 'wave', mood: 'happy' },
+  { pose: 'hold', mood: 'calm' },
   { pose: 'stand', mood: 'worried' },
 ] as const;
 const col = (i: number, n: number, w = 760) => Math.round((w / n) * (i + 0.5));
@@ -45,15 +49,14 @@ const col = (i: number, n: number, w = 760) => Math.round((w / n) * (i + 0.5));
 
       <h2>Pip, the engineer: poses</h2>
       <svg class="sheet-art" viewBox="0 0 760 230" aria-hidden="true">
-        <Defs />
         <rect class="sb-paper" width="760" height="230" rx="14" />
         <path class="sb-ink" d="M10 196 H750" />
-        <Box x={col(2, 4) - 50} y={157} h={19} label="v2" size="91 MB" />
-        <Box x={col(2, 4) - 50} y={176} h={19} label="v1" size="91 MB" />
+        <Box x={col(2, 6) - 50} y={157} h={19} label="v2" size="91 MB" />
+        <Box x={col(2, 6) - 50} y={176} h={19} label="v1" size="91 MB" />
         {pipPoses.map((p, i) => (
           <>
-            <Pip pose={p.pose} mood={p.mood} x={col(i, 4) + (p.pose === 'sit' ? 30 : 0)} y={p.pose === 'sit' ? 156 : 196} />
-            <text class="sb-letter" x={col(i, 4)} y="222" font-size="16" text-anchor="middle">{p.pose} · {p.mood}</text>
+            <Pip pose={p.pose} mood={p.mood} x={col(i, 6) + (p.pose === 'sit' ? 30 : 0)} y={p.pose === 'sit' ? 156 : 196} />
+            <text class="sb-letter" x={col(i, 6)} y="222" font-size="16" text-anchor="middle">{p.pose} · {p.mood}</text>
           </>
         ))}
       </svg>
@@ -76,9 +79,9 @@ const col = (i: number, n: number, w = 760) => Math.round((w / n) * (i + 0.5));
         <path class="sb-ink" d="M10 136 H750" />
         {deltaPoses.map((d, i) => (
           <>
-            {d.pose === 'carry' && <rect class="sb-teal sb-shape sb-thin" x={col(i, 4) - 30} y={136 + DELTA_CARRY_Y} width="60" height="4" rx="2" />}
-            <Delta pose={d.pose} mood={d.mood} x={col(i, 4)} y={136} />
-            <text class="sb-letter" x={col(i, 4)} y="160" font-size="16" text-anchor="middle">{d.pose} · {d.mood}</text>
+            {d.pose === 'carry' && <rect class="sb-teal sb-shape sb-thin" x={col(i, 5) - 30} y={136 + DELTA_CARRY_Y} width="60" height="4" rx="2" />}
+            <Delta pose={d.pose} mood={d.mood} x={col(i, 5)} y={136} />
+            <text class="sb-letter" x={col(i, 5)} y="160" font-size="16" text-anchor="middle">{d.pose} · {d.mood}</text>
           </>
         ))}
       </svg>
@@ -96,6 +99,13 @@ const col = (i: number, n: number, w = 760) => Math.round((w / n) * (i + 0.5));
         <text class="sb-letter" x="610" y="194" font-size="16" text-anchor="middle">rain · sun</text>
       </svg>
 
+      <h2>Step-drawing scenes</h2>
+      <ul class="scenes">
+        {SCENE_NAMES.map((n) => (
+          <li><Scene name={n} label={n} /><code>{n}</code></li>
+        ))}
+      </ul>
+
       <h2>Palette</h2>
       <ul class="swatches">
         {PALETTE.map((c) => (
@@ -109,6 +119,8 @@ const col = (i: number, n: number, w = 760) => Math.round((w / n) * (i + 0.5));
 <style>
   .sheet h2 { margin: 2.5rem 0 1rem; }
   .sheet-art { display: block; width: 100%; height: auto; border-radius: var(--r-md); overflow: visible; }
+  .scenes { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 1.25rem; }
+  .scenes li { margin: 0; display: grid; gap: 0.4rem; justify-items: center; }
   .swatches { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.75rem; }
   .swatches li { display: flex; align-items: center; gap: 0.6rem; margin: 0; }
   .swatch { width: 2rem; height: 2rem; border-radius: var(--r-sm); border: 2px solid var(--sb-ink); flex: none; }

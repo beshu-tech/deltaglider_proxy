@@ -58,6 +58,22 @@ export const PIP_POSES = {
     scarf: 'M-2 -60 q5 16 -2 30',
     holds: 'mug',
   },
+  lift: {
+    hip: [0, -36], neck: [0, -90], head: [0, -120], tilt: 0,
+    backLeg: [[7, -38], [10, -20], [13, -5]],
+    frontLeg: [[-7, -38], [-10, -20], [-13, -5]],
+    backArm: [[14, -84], [32, -118], [18, -156]],
+    frontArm: [[-14, -84], [-32, -118], [-18, -156]],
+    scarf: 'M5 -86 q9 14 3 32',
+  },
+  present: {
+    hip: [0, -36], neck: [0, -90], head: [0, -120], tilt: -4,
+    backLeg: [[7, -38], [8, -20], [9, -5]],
+    frontLeg: [[-7, -38], [-8, -20], [-9, -5]],
+    backArm: [[14, -82], [22, -64], [24, -48]],
+    frontArm: [[-14, -82], [-34, -80], [-50, -94]],
+    scarf: 'M5 -86 q9 14 3 32',
+  },
   cheer: {
     hip: [0, -36], neck: [0, -90], head: [0, -120], tilt: 0,
     backLeg: [[7, -38], [14, -20], [18, -5]],
@@ -74,6 +90,7 @@ export const DELTA_POSES = {
   stand: { left: [[-23, -38], [-40, -38], [-46, -24]], right: [[23, -38], [40, -38], [46, -24]] },
   carry: { left: [[-23, -38], [-36, -56], [-30, -78]], right: [[23, -38], [36, -56], [30, -78]] },
   wave: { left: [[-23, -38], [-40, -38], [-46, -24]], right: [[23, -38], [40, -50], [42, -70]] },
+  hold: { left: [[-23, -38], [-40, -38], [-46, -24]], right: [[23, -38], [42, -44], [54, -58]] },
 } as const satisfies Record<string, { left: Limb; right: Limb }>;
 export type DeltaPoseName = keyof typeof DELTA_POSES;
 

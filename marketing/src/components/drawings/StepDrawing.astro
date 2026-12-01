@@ -56,20 +56,10 @@ const { lead, steps, numbered = true, stacked = false } = Astro.props;
   .dg-draw {
     --d-ink: var(--ink-strong);
     --d-soft: var(--ink-soft);
-    --d-brand: var(--brand);
-    --d-bg: var(--illo-bg, var(--bg));
     margin: 2rem 0 0;
     max-width: none;
   }
   .dg-scene { display: block; width: 100%; height: auto; overflow: visible; }
-  .dg-scene .k { stroke: var(--d-ink); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  .dg-scene .s { stroke: var(--d-soft); fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-  .dg-scene .c { fill: var(--d-bg); }
-  .dg-scene .t { fill: color-mix(in srgb, var(--d-ink) 13%, var(--d-bg)); }
-  .dg-scene .b { stroke: var(--d-brand); fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
-  .dg-scene .bf { fill: var(--d-brand); stroke: none; }
-  .dg-scene .bt { fill: color-mix(in srgb, var(--d-brand) 16%, var(--d-bg)); }
-  .dg-scene .h { fill: var(--d-ink); stroke: none; }
 
   /* Two classes on the text rules: the `p` rule of a page (the docs prose)
      must not restyle a drawing. */

@@ -53,6 +53,8 @@ one new table entry.
 | `stand` | Neutral, introductions |
 | `push` | Straining against something too big |
 | `sit` | Relaxed, with a mug |
+| `lift` | Holding something above the head (an upload) |
+| `present` | Holding something out (the key) |
 | `cheer` | Arms up, a win |
 
 | Delta pose | Use |
@@ -60,6 +62,7 @@ one new table entry.
 | `stand` | Neutral |
 | `carry` | Holding a slice above the head (`DELTA_CARRY_Y`) |
 | `wave` | Greeting |
+| `hold` | One arm out with a tool (the magnifier) |
 
 Every face is `Face.astro`, so a mood reads the same on Pip, Delta and the
 weather.
@@ -81,6 +84,16 @@ weather.
   tomato (bad) or teal (good).
 - **Weather:** a worried rain cloud over a bad outcome, a smiling sun over a
   good one.
+- **Pail:** an S3 bucket. It holds boxes and slices, or scrambled blocks when
+  the bucket holds ciphertext.
+- **Laptop:** the S3 client. **Key, padlock:** encryption. **Magnifier and
+  tick:** the SHA-256 check. **Signpost:** the choice between a delta and a
+  whole file. **Question marks:** someone who cannot read the data.
+
+The step drawings (`marketing/src/components/drawings/`) use twelve small
+scenes built from these parts (`Scene.astro`): upload, sort, encode, store,
+bucket, rebuild, check, client, key, lock, cipher-bucket and proxy. Their
+captions are HTML next to the drawing, never text inside it.
 
 Every number in a drawing must be one the page states elsewhere. The hero
 uses the same 91 MB, 148 KB, 910 MB and 92.3 MB as the "What ten releases do
@@ -88,7 +101,9 @@ to a bucket" chart.
 
 ## Adding a drawing
 
-1. Put `<Defs />` in the SVG once, before the art.
+1. Use the filters by id (`url(#sb-wobble)`, `url(#sb-grain)`). Every page
+   defines them once, in a hidden SVG that `BaseLayout.astro` renders; never
+   add a second copy.
 2. Draw a page, then place the cast with `Pip`, `Delta`, `Box`, `Bill` and
    `Weather`. Use an existing pose and mood. If none fits, add a pose to
    `sb.ts` and to the model sheet.

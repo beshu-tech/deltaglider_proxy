@@ -11,6 +11,7 @@ import '../styles/global.css';
 import { SITE } from '../lib/seo';
 import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
+import StorybookDefs from '../components/storybook/Defs.astro';
 
 interface Props {
   title: string;
@@ -151,6 +152,8 @@ const ogImageUrl = new URL(ogImage, Astro.site).toString();
     <slot name="head" />
   </head>
   <body class:list={{ 'shell-wide': wide }}>
+    {/* The storybook filters, once per page: every illustration refers to them by id. */}
+    <svg class="sb-defs" width="0" height="0" aria-hidden="true" focusable="false"><StorybookDefs /></svg>
     <SiteHeader />
 
     <main>

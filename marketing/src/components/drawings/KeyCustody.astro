@@ -15,13 +15,13 @@ const { lead } = Astro.props;
   numbered={false}
   stacked
   steps={[
-    { scene: 'key', label: 'A file and a key, side by side', focus: true,
+    { scene: 'key', label: 'Pip holds the key, next to the file', focus: true,
       title: 'Your runtime',
       body: 'The object and the AES-256 key. The key is never uploaded.' },
-    { scene: 'lock', label: 'A file goes into a padlock, and unreadable blocks come out',
+    { scene: 'lock', label: 'A padlock on the box, with Delta beside it',
       title: 'The proxy encrypts',
       body: 'AES-256-GCM, before the bytes leave your network.' },
-    { scene: 'cipher-bucket', label: 'A bucket that holds unreadable blocks only',
+    { scene: 'cipher-bucket', label: 'A pail full of scrambled blocks under question marks',
       title: 'What the provider stores',
       body: 'Ciphertext only, on AWS, Hetzner, MinIO or any backend with atomic writes.' },
   ]}

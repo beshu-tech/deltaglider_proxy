@@ -17,16 +17,16 @@ const { object = 'releases/v2.zip', size = Astro.props.object ? undefined : '91 
 <StepDrawing
   lead={`A client sends: <b>PUT ${object}</b>${size ? ` (${size})` : ''}`}
   steps={[
-    { scene: 'upload', label: 'A laptop that sends a file',
+    { scene: 'upload', label: 'Pip holds a box above the head: the client sends the whole file',
       title: 'The client uploads the whole file',
       body: 'An ordinary S3 PUT. The proxy records the SHA-256 of these bytes.' },
-    { scene: 'sort', label: 'One file at a switch with two tracks',
+    { scene: 'sort', label: 'Delta waves at a signpost with two signs, one for deltas and one for whole files',
       title: 'The proxy looks at the type',
       body: 'Archives, images of disks, executables and dumps are delta candidates. JPEG, video and similar files are stored whole.' },
-    { scene: 'encode', label: 'The reference and the new file go into xdelta3, and a thin delta comes out', focus: true,
+    { scene: 'encode', label: 'Delta lifts a thin slice made from two boxes, the reference and the new file', focus: true,
       title: 'xdelta3 computes the delta',
       body: 'Against <code>reference.bin</code>, the first file of this folder. Never against another delta.' },
-    { scene: 'store', label: 'A thin delta goes into the bucket next to the reference',
+    { scene: 'store', label: 'A thin slice flies into the bucket, a pail that already holds the reference box',
       title: `The bucket gets ${stored}`,
       body: 'If the delta is 75% of the file or more, the proxy discards it and stores the file whole.' },
   ]}
