@@ -54,6 +54,8 @@ afterEach(() => {
 
 // A loaded machine (CI, parallel builds) takes seconds, not the default 1 s.
 const SLOW = { timeout: 10_000 };
+// A test chains up to three SLOW waits: the default 15 s test timeout is shorter than they allow.
+vi.setConfig({ testTimeout: 40_000 });
 
 async function openAt(path: string) {
   window.history.replaceState(null, '', path);
