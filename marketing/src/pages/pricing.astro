@@ -71,13 +71,23 @@ function renderDescription(id: string, description: string): string {
     <JsonLd schema={pricingProductSchema(schemaTiers)} />
   </Fragment>
 
-    <section class="calculator-hero shell">
-      <div class="calculator-hero-inner measure-wide">
-        <h1>What does DeltaGlider save you?</h1>
-        <p>
-          Type the numbers from your current AWS S3 bill and get an answer in 30
-          seconds, even when the answer is no. We don't ask for your email.
-        </p>
+    <section class="calculator-hero">
+      <div class="shell hero-grid hero-grid--home">
+        <div class="calculator-hero-copy">
+          <span class="hero-eyebrow">
+            <span class="hero-eyebrow-dot"></span>
+            Free up to {FREE_GRANT_TB} TB · Commercial plan $5k/year
+          </span>
+          <h1>What does DeltaGlider save you?</h1>
+          <p class="hero-lede">
+            Type the numbers from your current AWS S3 bill and get an answer in 30
+            seconds, even when the answer is no. We don't ask for your email.
+          </p>
+          <div class="hero-ctas">
+            <a href="#calculator" class="btn btn-brand">Estimate your savings</a>
+            <a href="#plans" class="btn">See the plans</a>
+          </div>
+        </div>
         <SavingsStory />
       </div>
     </section>
@@ -89,7 +99,7 @@ function renderDescription(id: string, description: string): string {
     </section>
 
   <div class="shell">
-    <section class="tiers">
+    <section class="tiers" id="plans">
       <h2>What you'd pay</h2>
 
       <h3>Free & evaluation</h3>
@@ -489,58 +499,34 @@ function renderDescription(id: string, description: string): string {
     color: var(--ink);
   }
 
-  /* === Calculator Section === */
+  /* === Hero: the copy left, the savings story right (the home hero grammar) === */
   .calculator-hero {
-    /* Block padding only: the .shell class owns the side gutters. */
-    padding-block: 6rem 8rem; /* Extra padding at bottom for the overlapping calculator */
-    text-align: center;
-    background: radial-gradient(circle at 50% -20%, var(--brand-tint), transparent 60%),
+    /* Extra bottom padding: the calculator overlaps the hero edge. */
+    padding-block: 4.5rem 8rem;
+    background: radial-gradient(circle at 80% -10%, var(--brand-tint), transparent 55%),
                 var(--bg);
-    border-bottom: 1px solid var(--rule); /* Establish a solid "hero line" */
+    border-bottom: 1px solid var(--rule);
   }
-
-  .calculator-hero-inner {
-    margin: 0 auto;
-  }
-
-  /* The global p rule caps width at the measure and anchors left; this
-     hero is centered, so the paragraph must center too. */
-  .calculator-hero-inner :global(.sb-panel) { max-width: 24rem; margin: 2.5rem auto 0; }
-  .calculator-hero-inner p {
-    margin-inline: auto;
-  }
-
+  .calculator-hero-copy { min-width: 0; }
   .calculator-hero h1 {
-    font-size: 3rem;
-    margin-top: 3rem;
-    margin-bottom: 1rem;
-    letter-spacing: -0.02em;
+    max-width: 14ch;
+    margin: 1.25rem 0 1rem;
+    font-size: var(--fs-display);
+    line-height: 1.05;
+    letter-spacing: -0.03em;
     color: var(--ink-strong);
   }
-
-  .calculator-hero p {
-    font-size: 1.15rem;
-    color: var(--ink-soft);
-  }
+  .calculator-hero .hero-ctas { margin-top: 1.75rem; }
+  .calculator-hero :global(.sb-panel) { max-width: 28rem; justify-self: center; }
 
   .calculator-section {
     padding-bottom: 4rem;
   }
 
   @media (max-width: 599px) {
-    .calculator-hero {
-      padding-block: 1rem 6.5rem;
-      text-align: left;
-    }
-    .calculator-hero h1 {
-      font-size: 2.1rem;
-      line-height: 1.1;
-    }
-    .calculator-hero-inner :global(.sb-panel) { max-width: 24rem; margin: 2.5rem auto 0; }
-  .calculator-hero-inner p {
-      margin-inline: 0;
-      font-size: 1.05rem;
-    }
+    .calculator-hero { padding-block: 2rem 6.5rem; }
+    /* Keep the calculator near the fold: a small picture on a phone. */
+    .calculator-hero :global(.sb-panel) { max-width: 15rem; }
   }
 
   .calculator-container {
