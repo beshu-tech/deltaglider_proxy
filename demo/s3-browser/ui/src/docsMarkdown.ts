@@ -10,10 +10,11 @@
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeSlug from 'rehype-slug';
+import { rehypeDocFigures } from './docFigures';
 import { rehypeDocTables } from './docTables';
 
 export const DOC_REMARK_PLUGINS = [remarkGfm];
-export const DOC_REHYPE_PLUGINS = [rehypeHighlight, rehypeSlug, rehypeDocTables];
+export const DOC_REHYPE_PLUGINS = [rehypeDocFigures, rehypeHighlight, rehypeSlug, rehypeDocTables];
 
 /**
  * A pipeline screenshot is referenced once, theme-neutral:

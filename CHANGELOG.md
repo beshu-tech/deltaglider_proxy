@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **A best-vs-worst figure on the file formats page.** The top of [File formats and delta compression](docs/product/reference/file-formats.md) shows what four versions cost to store (one full copy plus the changes for a `.tar`, four full copies for a `.tar.xz`) and the typical formats on each side. A test checks every extension in the figure against its row in the table.
+
+### Fixed
+
+- **The file browser lists a folder once when it opens.** When the user's identity arrived after the first listing, the browser listed the whole folder again (up to 10 pages) only to add the folders that the user can write to but that hold no objects. It now adds them without a second listing.
+- **The formats table in the docs.** A card tints as a whole on hover, the dropdowns of the website show their arrow inside the field, and the filter box and dropdowns fill the width of the table.
+
 ## v2.3.3 — 2026-11-30
 
 ### Changed

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { COMPRESSED_EXTENSIONS, DELTA_TRIED_COMPRESSED, compressedExtension, summarizeCompressed } from '../fileFormats';
 import { rowMatchesFilter } from '../docTables';
+import { DELTA_FIT_FENCE, parseDeltaFit } from '../docFigures';
 
 const DOC = join(__dirname, '..', '..', '..', '..', '..', 'docs', 'product', 'reference', 'file-formats.md');
 
@@ -112,4 +113,17 @@ test('with no listed facts, only types the proxy never tries count', () => {
     count: 2,
     extensions: ['deb', 'xz'],
   });
+});
+
+test('the best-vs-worst figure shows only Good formats as best and Poor formats as worst', () => {
+  const doc = readFileSync(DOC, 'utf8');
+  const fence = new RegExp('```' + DELTA_FIT_FENCE + '\\n([\\s\\S]*?)```').exec(doc);
+  expect(fence, 'the page has a delta-fit figure').not.toBeNull();
+  const fig = parseDeltaFit(fence![1]);
+  const fitOf = new Map(formatRows().flatMap((r) => r.exts.map((e) => [e, r.fit] as const)));
+  for (const [side, fit] of [['good', 'Good'], ['poor', 'Poor']] as const) {
+    for (const ext of fig.groups[side].flatMap((g) => g.exts)) {
+      expect(fitOf.get(ext.replace(/^\./, '')), `${ext} on the ${side} side`).toBe(fit);
+    }
+  }
 });

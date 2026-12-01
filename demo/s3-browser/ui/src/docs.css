@@ -498,3 +498,115 @@
   border-radius: 999px;
   white-space: nowrap;
 }
+
+/* ── The best-vs-worst formats figure (```delta-fit, docFigures.ts) ── */
+.docs-content .docs-fit-figure {
+  margin: 24px 0 28px;
+  padding: 20px;
+  border: 1px solid var(--docs-border);
+  border-radius: 14px;
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--dg-accent-green) 11%, transparent), transparent 60%),
+    radial-gradient(120% 90% at 100% 100%, color-mix(in srgb, var(--dg-accent-red) 10%, transparent), transparent 60%),
+    var(--dg-bg-card);
+}
+.docs-content .dff-lanes,
+.docs-content .dff-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.docs-content .dff-lane-label { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.docs-content .dff-lane-title { color: var(--docs-heading); font-size: 14px; }
+.docs-content .dff-lane-note { color: var(--docs-muted); font-size: 12.5px; }
+.docs-content .dff-bar { display: flex; gap: 3px; height: 32px; }
+.docs-content .dff-seg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dg-on-accent);
+}
+.docs-content [data-side="good"] .dff-seg { background: var(--dg-accent-green); }
+.docs-content [data-side="poor"] .dff-seg { background: var(--dg-accent-red); }
+.docs-content .dff-seg-full { flex: 1 1 0; }
+.docs-content [data-side="good"] .dff-seg-full { flex: 0 0 calc(25% - 3px); }
+.docs-content .dff-seg-sliver { flex: 0 0 6px; }
+.docs-content [data-side="good"] .dff-seg-saved {
+  flex: 1 1 0;
+  background: none;
+  color: var(--dg-accent-green);
+  font-family: var(--font-ui);
+  font-weight: 500;
+  border: 1.5px dashed color-mix(in srgb, var(--dg-accent-green) 55%, transparent);
+}
+.docs-content .dff-cols { margin-top: 20px; }
+.docs-content .dff-col {
+  padding: 12px 14px 4px;
+  border-radius: 12px;
+  background: var(--dg-bg-card);
+  border: 1px solid var(--docs-border);
+}
+.docs-content .dff-col[data-side="good"] { border-top: 3px solid var(--dg-accent-green); }
+.docs-content .dff-col[data-side="poor"] { border-top: 3px solid var(--dg-accent-red); }
+.docs-content .dff-col-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-weight: 600;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--docs-heading);
+}
+.docs-content .dff-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.docs-content [data-side="good"] .dff-dot {
+  background: var(--dg-accent-green);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--dg-accent-green) 18%, transparent);
+}
+.docs-content [data-side="poor"] .dff-dot {
+  background: var(--dg-accent-red);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--dg-accent-red) 18%, transparent);
+}
+.docs-content .dff-groups { list-style: none; margin: 0; padding: 0; }
+.docs-content .dff-group { margin: 0 0 10px; }
+.docs-content .dff-group-name { display: block; margin-bottom: 4px; font-size: 11.5px; color: var(--docs-muted); }
+.docs-content .dff-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.docs-content .dff-chip {
+  padding: 1px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--docs-heading);
+}
+.docs-content [data-side="good"] .dff-chip {
+  background: color-mix(in srgb, var(--dg-accent-green) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dg-accent-green) 32%, transparent);
+}
+.docs-content [data-side="poor"] .dff-chip {
+  background: color-mix(in srgb, var(--dg-accent-red) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dg-accent-red) 32%, transparent);
+}
+.docs-content .dff-fix {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--docs-text);
+  background: color-mix(in srgb, var(--docs-link) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--docs-link) 28%, transparent);
+}
+.docs-content .dff-fix::before {
+  content: 'Tip';
+  display: inline-block;
+  margin-right: 10px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--dg-on-accent);
+  background: var(--docs-link);
+}
+@media (max-width: 599px) {
+  .docs-content .dff-lanes,
+  .docs-content .dff-cols { grid-template-columns: minmax(0, 1fr); }
+}

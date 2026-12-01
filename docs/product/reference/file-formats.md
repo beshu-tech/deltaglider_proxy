@@ -6,6 +6,22 @@ The proxy stores a new version of a file as a delta: the bytes that changed sinc
 
 Many formats are ZIP archives under the hood: Java and Android packages, Python wheels, browser extensions, Office documents, EPUB books and PyTorch models. ZIP compresses each member file on its own, so the members that did not change keep the same compressed bytes, and these formats delta well. The proxy tries a delta for all of them by default, except Apple Keynote (`.key`).
 
+```delta-fit
+good-title: Deltas well: the proxy stores only what changed
+good-lane: Four versions of a `.tar` | one full copy, plus only the bytes that changed
+good: Archives and disk images | .tar .zip .iso .img
+good: Apps and packages | .jar .apk .whl .nupkg .exe .dll
+good: AI models | .safetensors .gguf .onnx .pt
+good: Databases | .sql .sqlite
+poor-title: Stored whole: every version costs its full size
+poor-lane: Four versions of a `.tar.xz` | four full copies
+poor: Compressed archives | .tar.xz .tar.bz2 .zst .7z .rar
+poor: Linux and Windows packages | .deb .rpm .snap .msi
+poor: Photos, video and audio | .jpg .png .webp .mp4 .mov .mp3
+poor: Encrypted files | .gpg .age .kdbx
+fix: A plain `.tar.gz` is stored whole too. Make it with `gzip --rsyncable`, or use ZIP, and it deltas well.
+```
+
 ## How to read the table
 
 The **Delta fit** column has one of five values:

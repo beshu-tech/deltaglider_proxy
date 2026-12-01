@@ -20,6 +20,7 @@ import { visit } from 'unist-util-visit';
 import { rewriteDocLink, rewriteAssetSrc, themedShotVariants } from './docs';
 import { highlightCode } from './highlight';
 import { decorateTable, type Facet } from '../../../demo/s3-browser/ui/src/docTables';
+import { rehypeDocFigures } from '../../../demo/s3-browser/ui/src/docFigures';
 export { SEARCHABLE_TABLE_MIN_ROWS, FACET_COLUMNS } from '../../../demo/s3-browser/ui/src/docTables';
 export { extractTitle, extractSummary } from './docText';
 
@@ -365,6 +366,7 @@ export async function renderDoc(markdown: string, fromPath: string): Promise<str
     .use(remarkGfm)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(rehypeRaw)
+    .use(rehypeDocFigures)
     .use(rehypeDocRewrites, fromPath)
     .use(rehypeStringify, { allowDangerousHtml: true })
     .process(markdown);
