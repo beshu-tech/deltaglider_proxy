@@ -1,0 +1,58 @@
+/* The best-vs-worst formats figure (```delta-fit, docFigures.ts): the docs page and the home page. */
+:is(.docs-prose, .fit-host) .docs-fit-figure {
+  --dff-good: var(--ok); --dff-poor: var(--neg);
+  margin: 26px 0 30px; padding: 22px; border: 1px solid var(--rule); border-radius: 16px;
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--dff-good) 12%, transparent), transparent 60%),
+    radial-gradient(120% 90% at 100% 100%, color-mix(in srgb, var(--dff-poor) 11%, transparent), transparent 60%),
+    var(--bg-card);
+}
+:is(.docs-prose, .fit-host) .dff-lanes, :is(.docs-prose, .fit-host) .dff-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+:is(.docs-prose, .fit-host) [data-side="good"] { --dff-c: var(--dff-good); }
+:is(.docs-prose, .fit-host) [data-side="poor"] { --dff-c: var(--dff-poor); }
+:is(.docs-prose, .fit-host) .dff-lane-label { display: flex; flex-direction: column; gap: 2px; margin-bottom: 9px; }
+:is(.docs-prose, .fit-host) .dff-lane-title { color: var(--ink-strong); font-size: 0.95rem; }
+:is(.docs-prose, .fit-host) .dff-lane-note { color: var(--ink-soft); font-size: 0.82rem; }
+:is(.docs-prose, .fit-host) .dff-bar { display: flex; gap: 3px; height: 34px; }
+:is(.docs-prose, .fit-host) .dff-seg {
+  display: flex; align-items: center; justify-content: center; border-radius: 6px;
+  font-family: var(--font-mono); font-size: 0.72rem; font-weight: 600; color: var(--bg);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--dff-c) 82%, var(--ink-strong)), var(--dff-c));
+}
+:is(.docs-prose, .fit-host) .dff-seg-full { flex: 1 1 0; }
+:is(.docs-prose, .fit-host) [data-side="good"] .dff-seg-full { flex: 0 0 calc(25% - 3px); }
+:is(.docs-prose, .fit-host) .dff-seg-sliver { flex: 0 0 6px; }
+:is(.docs-prose, .fit-host) .dff-seg-saved {
+  flex: 1 1 0; background: none; color: var(--dff-c); font-family: inherit; font-weight: 500;
+  border: 1.5px dashed color-mix(in srgb, var(--dff-c) 55%, transparent);
+}
+:is(.docs-prose, .fit-host) .dff-cols { margin-top: 22px; }
+:is(.docs-prose, .fit-host) .dff-col {
+  padding: 14px 16px 6px; border-radius: 12px; background: var(--bg-card);
+  border: 1px solid var(--rule); border-top: 3px solid var(--dff-c);
+}
+:is(.docs-prose, .fit-host) .dff-col-title { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-weight: 600; color: var(--ink-strong); font-size: 0.92rem; line-height: 1.35; }
+:is(.docs-prose, .fit-host) .dff-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--dff-c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dff-c) 18%, transparent); }
+:is(.docs-prose, .fit-host) .dff-groups { list-style: none; margin: 0; padding: 0; }
+:is(.docs-prose, .fit-host) .dff-group { margin: 0 0 10px; padding: 0; }
+:is(.docs-prose, .fit-host) .dff-group::before { content: none; }
+:is(.docs-prose, .fit-host) .dff-group-name { display: block; margin-bottom: 4px; font-size: 0.75rem; color: var(--ink-soft); }
+:is(.docs-prose, .fit-host) .dff-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+:is(.docs-prose, .fit-host) .dff-chip {
+  padding: 1px 8px; border-radius: 6px; font-size: 0.78rem; color: var(--ink-strong);
+  background: color-mix(in srgb, var(--dff-c) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dff-c) 32%, transparent);
+}
+:is(.docs-prose, .fit-host) .dff-fix {
+  max-width: none; margin: 16px 0 0; padding: 11px 14px; line-height: 1.6;
+  border-radius: 10px; font-size: 0.88rem; color: var(--ink);
+  background: var(--brand-tint); border: 1px solid color-mix(in srgb, var(--brand) 30%, transparent);
+}
+:is(.docs-prose, .fit-host) .dff-fix::before {
+  content: 'Tip'; display: inline-block; margin-right: 10px; padding: 1px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 700;
+  color: var(--bg); background: var(--brand);
+}
+@media (max-width: 639px) {
+  :is(.docs-prose, .fit-host) .dff-lanes, :is(.docs-prose, .fit-host) .dff-cols { grid-template-columns: minmax(0, 1fr); }
+  :is(.docs-prose, .fit-host) .docs-fit-figure { padding: 16px; }
+}

@@ -4,7 +4,7 @@
 
 ### Added
 
-- **A best-vs-worst figure on the file formats page.** The top of [File formats and delta compression](docs/product/reference/file-formats.md) shows what four versions cost to store (one full copy plus the changes for a `.tar`, four full copies for a `.tar.xz`) and the typical formats on each side. A test checks every extension in the figure against its row in the table.
+- **A best-vs-worst figure on the file formats page.** The top of [File formats and delta compression](docs/product/reference/file-formats.md) shows what four versions cost to store (one full copy plus the changes for a `.tar`, four full copies for a `.tar.xz`) and the typical formats on each side. A test checks every extension in the figure against its row in the table. The home page shows the same figure under the workload table.
 
 ### Fixed
 

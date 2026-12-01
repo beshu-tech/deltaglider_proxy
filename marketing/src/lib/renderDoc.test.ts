@@ -4,7 +4,7 @@
 // can't silently break the changelog page's hover-date / ToC logic.
 
 import { describe, it, expect } from 'vitest';
-import { SEARCHABLE_TABLE_MIN_ROWS, VERSION_HEADING_RE, slugifyHeading, renderDoc } from './renderDoc';
+import { SEARCHABLE_TABLE_MIN_ROWS, VERSION_HEADING_RE, slugifyHeading, renderDoc, renderFitFigure } from './renderDoc';
 
 const parse = (h: string) => {
   const m = h.match(VERSION_HEADING_RE);
@@ -114,5 +114,19 @@ describe('themed screenshots', () => {
     expect(html.match(/<img/g)).toHaveLength(1);
     expect(html).toContain('src="/screenshots/storage_backends.jpg"');
     expect(html).not.toContain('shot-light');
+  });
+});
+
+describe('renderFitFigure', () => {
+  it('renders only the figure of a doc', async () => {
+    const md = '# Title\n\nIntro text.\n\n```delta-fit\ngood-title: G\ngood-lane: A | B\ngood: X | .tar\npoor-title: P\npoor-lane: C | D\npoor: Y | .xz\nfix: Tip\n```\n\n## After\n';
+    const html = await renderFitFigure(md, 'reference/x.md');
+    expect(html).toContain('<figure class="docs-fit-figure">');
+    expect(html).not.toContain('Intro text');
+    expect(html).not.toContain('After');
+  });
+
+  it('refuses a doc with no figure', async () => {
+    await expect(renderFitFigure('# Title\n', 'reference/x.md')).rejects.toThrow('no ```delta-fit');
   });
 });

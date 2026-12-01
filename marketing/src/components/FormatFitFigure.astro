@@ -1,0 +1,11 @@
+---
+// The best-vs-worst formats figure, read from the file formats doc (one source).
+import { docContent } from '../lib/docContent';
+import { renderFitFigure } from '../lib/renderDoc';
+import '../styles/fitFigure.css';
+
+const DOC = 'reference/file-formats';
+const html = await renderFitFigure(docContent(DOC) ?? '', `${DOC}.md`);
+---
+
+<div class="fit-host"><Fragment set:html={html} /></div>

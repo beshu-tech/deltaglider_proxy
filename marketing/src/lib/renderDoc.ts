@@ -372,3 +372,10 @@ export async function renderDoc(markdown: string, fromPath: string): Promise<str
     .process(markdown);
   return String(file);
 }
+
+/** The ```delta-fit figure of a doc as HTML, for a page outside the docs. Throws when the doc has none. */
+export async function renderFitFigure(markdown: string, fromPath: string): Promise<string> {
+  const fence = /^```delta-fit\n[\s\S]*?^```$/m.exec(markdown);
+  if (!fence) throw new Error(`${fromPath}: no \`\`\`delta-fit figure`);
+  return renderDoc(fence[0], fromPath);
+}
