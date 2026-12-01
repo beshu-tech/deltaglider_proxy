@@ -1,0 +1,33 @@
+---
+// Build artifacts: CI ships a build after a build on a conveyor belt; Delta
+// keeps only a thin slice of each, and the bucket stays small.
+import Box from '../storybook/Box.astro';
+import Delta from '../storybook/Delta.astro';
+import Panel from '../storybook/Panel.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+import { DELTA_CARRY_Y } from '../storybook/sb';
+const G = 191;
+---
+<Panel label="Under a CI pipeline sign, Pip pushes builds v8, v9 and v10 along a conveyor belt. At the end of the belt Delta lifts a thin slice of each build into a small bucket." tilt={1}>
+  <g filter="url(#sb-wobble)">
+    <path class="sb-ink" d="M92 84 V166 M188 84 V166" />
+    <rect class="sb-white sb-shape" x="74" y="40" width="132" height="44" rx="6" />
+  </g>
+  <text class="sb-letter" x="140" y="70" font-size="22" text-anchor="middle">CI pipeline</text>
+  <Prop kind="belt" x={140} y={G} scale={0.9}>
+    <Box x={-74} y={-44} w={44} h={17} label="v8" />
+    <Box x={-26} y={-44} w={44} h={17} label="v9" tilt={-2} />
+    <Box x={22} y={-44} w={44} h={17} label="v10" tilt={2} />
+  </Prop>
+  <Pip pose="push" mood="calm" x={34} y={G} scale={0.52} flip />
+  <Delta pose="carry" mood="proud" x={256} y={G} scale={0.72} />
+  <rect class="sb-teal sb-shape sb-thin" x="235" y={G + DELTA_CARRY_Y * 0.72} width="42" height="4" rx="2" />
+  <Prop kind="pail" x={299} y={G} scale={0.5}>
+    <Box x={-22} y={-62} w={44} h={13} />
+    <rect class="sb-teal sb-shape sb-thin" x="-20" y="-70" width="40" height="5" rx="2.5" />
+    <rect class="sb-teal sb-shape sb-thin" x="-20" y="-77" width="40" height="5" rx="2.5" />
+  </Prop>
+  <Prop kind="sparkle" x={288} y={84} scale={0.8} />
+  <Prop kind="sparkle" x={232} y={60} scale={0.6} />
+</Panel>

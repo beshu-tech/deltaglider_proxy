@@ -27,6 +27,7 @@ import StorageScale from '../components/StorageScale.astro';
 import DropIn from '../components/DropIn.astro';
 import ControlPlane from '../components/ControlPlane.astro';
 import FormatFitFigure from '../components/FormatFitFigure.astro';
+import SavingsStory from '../components/stories/SavingsStory.astro';
 import {
   organizationSchema,
   webSiteSchema,
@@ -272,20 +273,23 @@ import {
 
   {/* ============================= PRICE ============================== */}
   <section class="section section-alt">
-    <div class="shell">
-      <h2>What you pay</h2>
+    <div class="shell price-grid">
+      <div>
+        <h2>What you pay</h2>
 
-      <p>
-        Nothing up to 15&nbsp;TB of stored data per organization, in
-        production, with every feature. Above that there is one flat
-        annual plan. The licence is BUSL-1.1, and each release becomes
-        Apache-2.0 two years after it ships.
-      </p>
+        <p>
+          Nothing up to 15&nbsp;TB of stored data per organization, in
+          production, with every feature. Above that there is one flat
+          annual plan. The licence is BUSL-1.1, and each release becomes
+          Apache-2.0 two years after it ships.
+        </p>
 
-      <p class="fit-next">
-        <a href="/pricing">Prices and the calculator</a> ·
-        <a href="/support">30 days of support from the engineers, free</a>
-      </p>
+        <p class="fit-next">
+          <a href="/pricing">Prices and the calculator</a> ·
+          <a href="/support">30 days of support from the engineers, free</a>
+        </p>
+      </div>
+      <SavingsStory />
     </div>
   </section>
 
@@ -329,6 +333,11 @@ import {
   .format-check p { margin: 0; color: var(--ink-soft); line-height: 1.6; max-width: var(--measure); }
 
   .hero .hero-ctas { margin-top: 1.5rem; }
+
+  /* What you pay: the terms left, the savings story right. */
+  .price-grid { display: grid; gap: 2.5rem; align-items: center; }
+  .price-grid > :global(.sb-panel) { max-width: 24rem; justify-self: center; }
+  @media (min-width: 900px) { .price-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); } }
   .hero .hero-trust { max-width: 36rem; margin-top: 1.25rem; }
 
   .dd-grid {

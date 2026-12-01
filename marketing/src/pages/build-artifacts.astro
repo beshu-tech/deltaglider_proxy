@@ -6,7 +6,7 @@
 
 import BaseLayout from '../layouts/BaseLayout.astro';
 import JsonLd from '../components/JsonLd.astro';
-import ScaleChart from '../components/ScaleChart.astro';
+import BuildsStory from '../components/stories/BuildsStory.astro';
 import MechanismExplanation from '../components/MechanismExplanation.astro';
 import CompressionResultsTable from '../components/CompressionResultsTable.astro';
 import { webPageSchema, breadcrumbListSchema } from '../lib/seo';
@@ -47,7 +47,7 @@ const description =
       </div>
       
       <div class="hero-visual">
-        <ScaleChart compact />
+        <BuildsStory />
       </div>
     </div>
   </section>
@@ -220,6 +220,7 @@ const description =
   .hero-visual { min-width: 0; }
 
   /* === Rhythm & Layouts === */
+  .compute-tax { margin-top: 4.5rem; }
   .in-progress,
   .playbook,
   .cta {

@@ -1,0 +1,26 @@
+---
+// How it works, in one picture: Pip uploads a box, Delta turns it into a
+// thin slice, the bucket keeps one box and the slices.
+import Box from '../storybook/Box.astro';
+import Delta from '../storybook/Delta.astro';
+import Panel from '../storybook/Panel.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+import { DELTA_CARRY_Y } from '../storybook/sb';
+const G = 191;
+---
+<Panel label="Pip lifts a box, the new version. Delta turns it into a thin slice. The bucket keeps one whole box and a stack of thin slices." tilt={-1}>
+  <Pip pose="lift" mood="happy" x={58} y={G} scale={0.74} />
+  <Box x={34} y={61} w={48} h={16} label="v2" />
+  <path class="sb-ink sb-thin" d="M92 58 Q120 36 140 92" stroke-dasharray="3 4" />
+  <Delta pose="carry" mood="proud" x={168} y={G} scale={0.8} />
+  <rect class="sb-teal sb-shape sb-thin" x="140" y={G + DELTA_CARRY_Y * 0.8} width="56" height="5" rx="2.5" />
+  <path class="sb-ink sb-thin" d="M204 104 Q230 80 250 112" stroke-dasharray="3 4" />
+  <Prop kind="pail" x={270} y={G} scale={1}>
+    <Box x={-22} y={-62} w={44} h={13} label="v1" />
+    <rect class="sb-teal sb-shape sb-thin" x="-20" y="-69" width="40" height="4" rx="2" />
+    <rect class="sb-teal sb-shape sb-thin" x="-20" y="-75" width="40" height="4" rx="2" />
+  </Prop>
+  <Prop kind="sparkle" x={232} y={50} scale={0.8} />
+  <Prop kind="sparkle" x={300} y={96} scale={0.6} />
+</Panel>

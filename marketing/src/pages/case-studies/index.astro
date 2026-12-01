@@ -6,6 +6,7 @@
 // are written.
 
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import MigrationStory from '../../components/stories/MigrationStory.astro';
 import JsonLd from '../../components/JsonLd.astro';
 import { webPageSchema, breadcrumbListSchema } from '../../lib/seo';
 
@@ -39,6 +40,7 @@ const description =
   <div class="shell">
     <section class="study-list">
       <article class="study">
+        <div class="study-copy">
         <h2>
           <a href="/case-studies/readonlyrest-builds">
             Migrating ReadonlyREST's 1.71 TB build catalog off AWS S3
@@ -58,6 +60,12 @@ const description =
         <p>
           <a href="/case-studies/readonlyrest-builds">Read the migration log</a>
         </p>
+        </div>
+        <MigrationStory
+          from="AWS S3 · 1.71 TB"
+          to="Hetzner · 134 GB"
+          label="Under a rain cloud, Pip wheels the boxes of the build catalog out of the AWS S3 bucket. Under a smiling sun, the Hetzner bucket holds one box and thin slices: 1.71 TB became 134 GB."
+        />
       </article>
 
     </section>
@@ -73,9 +81,19 @@ const description =
   }
 
   .study {
+    display: grid;
+    gap: 2rem;
+    align-items: center;
+    padding: 1.75rem;
+    background: var(--bg-card);
+    border: 1px solid var(--rule);
     border-left: 3px solid var(--brand);
-    padding: 0.5rem 0 0.5rem 1.5rem;
-    max-width: var(--measure-wide);
+    border-radius: var(--r-md);
+  }
+  .study-copy { min-width: 0; }
+  .study > :global(.sb-panel) { max-width: 26rem; justify-self: center; }
+  @media (min-width: 900px) {
+    .study { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); }
   }
 
   .study h2 {

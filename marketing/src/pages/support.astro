@@ -12,6 +12,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import JsonLd from '../components/JsonLd.astro';
 import Glyph from '../components/Glyph.astro';
 import TrialStory from '../components/stories/TrialStory.astro';
+import CallStory from '../components/stories/CallStory.astro';
 import {
   webPageSchema,
   breadcrumbListSchema,
@@ -137,6 +138,7 @@ const timeline = [
     <section class="schedule">
       <h2>What the 30 days look like</h2>
 
+      <div class="schedule-grid">
       <ol class="tl">
         {timeline.map((t) => (
           <li class="tl-item">
@@ -145,6 +147,8 @@ const timeline = [
           </li>
         ))}
       </ol>
+      <CallStory />
+      </div>
     </section>
 
     <section class="honesty">
@@ -296,6 +300,11 @@ const timeline = [
 
   /* ── 30-day timeline ───────────────────────────────────────────────── */
   .schedule { margin: 4.5rem 0; }
+  .schedule-grid { display: grid; gap: 2.5rem; align-items: center; }
+  .schedule-grid > :global(.sb-panel) { max-width: 26rem; justify-self: center; }
+  @media (min-width: 900px) {
+    .schedule-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); }
+  }
 
   .tl {
     list-style: none;

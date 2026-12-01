@@ -4,7 +4,7 @@
 // A pail and a laptop draw their slot inside them (the contents, the screen).
 import './storybook.css';
 
-type PropKind = 'pail' | 'laptop' | 'key' | 'padlock' | 'tick' | 'magnifier' | 'signpost' | 'scramble' | 'sparkle' | 'question' | 'barrow' | 'stopwatch' | 'piggy' | 'coin' | 'calendar';
+type PropKind = 'pail' | 'laptop' | 'key' | 'padlock' | 'tick' | 'magnifier' | 'signpost' | 'scramble' | 'sparkle' | 'question' | 'barrow' | 'stopwatch' | 'piggy' | 'coin' | 'calendar' | 'belt';
 interface Props { kind: PropKind; x: number; y: number; scale?: number; rotate?: number; }
 const { kind, x, y, scale = 1, rotate = 0 } = Astro.props;
 // Cipher blocks: a fixed pattern of three shades, so every render is the same.
@@ -133,6 +133,16 @@ const SHADES = [1, 0.35, 0.7, 0.35, 0.7, 1, 0.35, 1, 0.7, 1, 0.35, 0.7];
       </g>
       <text class="sb-letter" x="0" y="-11" font-size="32" text-anchor="middle">30</text>
     </g>
+  )}
+  {kind === 'belt' && (
+    <>
+      <g filter="url(#sb-wobble)">
+        <path class="sb-ink" d="M-70 -14 V0 M70 -14 V0 M-20 -14 V0 M20 -14 V0" />
+        <rect class="sb-cloud sb-shape" x="-84" y="-26" width="168" height="12" rx="6" />
+        {[-72, -48, -24, 0, 24, 48, 72].map((x) => <circle class="sb-ink-fill" cx={x} cy="-20" r="2.2" />)}
+      </g>
+      <slot />
+    </>
   )}
   {kind === 'question' && (
     <path class="sb-ink" d="M-5 -10 Q-5 -17 1 -17 Q7 -17 7 -11 Q7 -7 1 -5 V-1 M1 4 V5" />

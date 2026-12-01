@@ -1,23 +1,18 @@
 ---
 // ScaleChart.astro — ten uploads of the same 91 MB artifact, drawn to
 // scale: full copies in a plain bucket against one reference plus 148 KB
-// deltas behind DeltaGlider. Used full size on the home page
-// (StorageScale) and `compact` in the /build-artifacts hero.
+// deltas behind DeltaGlider, on the home page (StorageScale).
 //
 // Chart grammar (docs/plan/site-design-audit-2026-09.md §2.8): filled bars,
 // one colour per role — --neutral-data = a full copy, --accent = the
 // reference baseline, --brand = a delta. Values sit beside a bar, except
 // on a full-width bar, where they sit inside it at AA contrast.
-interface Props {
-  compact?: boolean;
-}
-const { compact = false } = Astro.props;
 const VERSIONS = 10;
 const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
 ---
 
 <div
-  class:list={['scale-chart', { 'scale-chart--compact': compact }]}
+  class="scale-chart"
   role="img"
   aria-label="Bar chart comparing ten versions of a 91 megabyte artifact. In a plain S3 bucket every version is a full 91 megabyte copy, totalling 910 megabytes. Behind DeltaGlider, version one is a full 91 megabyte reference and versions two through ten are 148 kilobyte deltas, totalling 92.3 megabytes."
 >
@@ -46,13 +41,11 @@ const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
     </div>
   ))}
 
-  {!compact && (
-    <div class="scale-row scale-more" aria-hidden="true">
-      <span class="vlabel">⋮</span>
-      <span class="more-text">Every further version: +91 MB</span>
-      <span class="more-text more-text-b">+148 KB</span>
-    </div>
-  )}
+  <div class="scale-row scale-more" aria-hidden="true">
+    <span class="vlabel">⋮</span>
+    <span class="more-text">Every further version: +91 MB</span>
+    <span class="more-text more-text-b">+148 KB</span>
+  </div>
 
   <div class="scale-row scale-totals" aria-hidden="true">
     <span class="vlabel"></span>
@@ -182,14 +175,6 @@ const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
     margin-left: 0.5rem;
   }
   .total-b { color: var(--brand); }
-
-  /* Compact: for a hero column. */
-  .scale-chart--compact { gap: 6px; padding: 1.25rem 1.25rem 1.1rem; }
-  .scale-chart--compact .scale-row { grid-template-columns: 2.2rem 1fr 1fr; column-gap: 1rem; }
-  .scale-chart--compact .track { height: 18px; }
-  .scale-chart--compact .fill:not(.fill-d) { padding-inline: 7px; }
-  .scale-chart--compact .total { font-size: 1.35rem; }
-  .scale-chart--compact .total em { display: block; margin: 0.15rem 0 0; }
 
   @keyframes scale-grow {
     from { transform: scaleX(0); opacity: 0; }

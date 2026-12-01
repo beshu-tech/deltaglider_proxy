@@ -7,6 +7,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import JsonLd from '../components/JsonLd.astro';
 import WritePath from '../components/drawings/WritePath.astro';
 import ReadPath from '../components/drawings/ReadPath.astro';
+import HowStory from '../components/stories/HowStory.astro';
 import { webPageSchema, breadcrumbListSchema } from '../lib/seo';
 
 const title = 'How it works — DeltaGlider';
@@ -26,15 +27,18 @@ const description =
   </Fragment>
 
   <section class="hero">
-    <div class="shell">
-      <h1>How it works</h1>
+    <div class="shell hero-grid hero-grid--home">
+      <div class="hero-copy">
+        <h1>How it works</h1>
 
-      <p class="hero-lede">
-        Versions of the same build, backup or release are almost the same
-        file. DeltaGlider stores the first one whole and the others as
-        the difference from it. Your clients send and receive whole
-        files, as before.
-      </p>
+        <p class="hero-lede">
+          Versions of the same build, backup or release are almost the same
+          file. DeltaGlider stores the first one whole and the others as
+          the difference from it. Your clients send and receive whole
+          files, as before.
+        </p>
+      </div>
+      <HowStory />
     </div>
   </section>
 

@@ -1,0 +1,20 @@
+---
+// Support: the engineers answer. Pip talks to Delta on the laptop screen;
+// the reply bubble says 12h, the response time of the trial.
+import Delta from '../storybook/Delta.astro';
+import Panel from '../storybook/Panel.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+const G = 191;
+---
+<Panel label="Pip talks to Delta on a laptop screen. A speech bubble from the laptop says 12h: an answer within twelve hours." tilt={0.8}>
+  <Pip pose="present" mood="happy" x={92} y={G} scale={0.78} />
+  <Prop kind="laptop" x={206} y={G} scale={1.7}>
+    <Delta pose="wave" mood="happy" x={0} y={14} scale={0.3} />
+  </Prop>
+  <g filter="url(#sb-wobble)">
+    <path class="sb-white sb-shape" d="M232 34 h58 a14 14 0 0 1 14 14 v20 a14 14 0 0 1 -14 14 h-34 l-14 14 l2 -14 h-12 a14 14 0 0 1 -14 -14 v-20 a14 14 0 0 1 14 -14 Z" />
+  </g>
+  <text class="sb-letter sb-letter-teal" x="261" y="66" font-size="24" text-anchor="middle">12h</text>
+  <Prop kind="sparkle" x={40} y={60} scale={0.7} />
+</Panel>
