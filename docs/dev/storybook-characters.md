@@ -56,6 +56,8 @@ one new table entry.
 | `lift` | Holding something above the head (an upload) |
 | `present` | Holding something out (the key) |
 | `cheer` | Arms up, a win |
+| `think` | Hand on the chin, head cocked: weighing a trade-off |
+| `point` | One arm out to the side, at the thing shown (`flip` points right) |
 
 | Delta pose | Use |
 |---|---|
@@ -63,6 +65,7 @@ one new table entry.
 | `carry` | Holding a slice above the head (`DELTA_CARRY_Y`) |
 | `wave` | Greeting |
 | `hold` | One arm out with a tool (the magnifier) |
+| `shrug` | Both hands up and out: "it depends" |
 
 Every face is `Face.astro`, so a mood reads the same on Pip, Delta and the
 weather.

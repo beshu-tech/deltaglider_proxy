@@ -1,0 +1,15 @@
+---
+// Home, "The catch": a stopwatch, Pip weighing it up, Delta honest about it.
+import Delta from '../storybook/Delta.astro';
+import Panel from '../storybook/Panel.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+const G = 191;
+---
+<Panel label="A big stopwatch stands beside Pip, who rests a hand on his chin and thinks it over. Delta shrugs, honest about it: uploads take longer." tilt={1}>
+  <Prop kind="stopwatch" x={66} y={G} scale={1.75} />
+  <Pip pose="think" mood="calm" x={168} y={G} scale={0.82} />
+  <Prop kind="question" x={146} y={48} scale={1.3} />
+  <Delta pose="shrug" mood="calm" x={262} y={G} scale={0.68} />
+  <rect class="sb-teal sb-shape sb-thin" x="226" y={G - 5} width="34" height="4" rx="2" filter="url(#sb-wobble)" />
+</Panel>

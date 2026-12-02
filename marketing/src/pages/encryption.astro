@@ -1,5 +1,5 @@
 ---
-// /encryption (was /regulated) — v5 plan §4.3.
+// /encryption (was /regulated): the lock, the key, the exact facts, what we do not claim.
 // Encryption + key custody story for regulated buyers (banks,
 // gov, research). Beshu customer-segment block above the fold,
 // full testimonials, technical sections, 4-week evaluation
@@ -11,6 +11,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import JsonLd from '../components/JsonLd.astro';
 import TestimonialsBlock from '../components/TestimonialsBlock.astro';
 import CustomerSegmentBlock from '../components/CustomerSegmentBlock.astro';
+import ProductBand from '../components/ProductBand.astro';
+import ProductScene from '../components/drawings/ProductScene.astro';
+import Scene from '../components/drawings/Scene.astro';
+import Spread from '../components/kit/Spread.astro';
+import Chapter from '../components/kit/Chapter.astro';
+import Button from '../components/kit/Button.astro';
+import Ledger from '../components/kit/Ledger.astro';
+import Stamp from '../components/kit/Stamp.astro';
 import { webPageSchema, breadcrumbListSchema } from '../lib/seo';
 
 const title =
@@ -32,6 +40,7 @@ const description =
   <section class="hero">
     <div class="shell reg-hero-grid">
       <div class="reg-hero-copy">
+        <Chapter>Encryption</Chapter>
         <h1>Encrypt objects before they reach the bucket. Keep the key.</h1>
 
         <p class="hero-lede">
@@ -45,9 +54,8 @@ const description =
           <a href="https://beshu.tech">Beshu Tech</a> built DeltaGlider.
           We are the team behind
           <a href="https://readonlyrest.com">ReadonlyREST</a>
-          (Elasticsearch security) since 2017. On a wide screen, the
-          customer references are in the <a href="#references">sidebar</a>.
-          On a phone, they are at the <a href="#references">end of the page</a>.
+          (Elasticsearch security) since 2017. The customer references are
+          at the <a href="#references">end of the page</a>.
         </p>
       </div>
 
@@ -57,12 +65,24 @@ const description =
     </div>
   </section>
 
-  <div class="shell content-layout">
-    <div class="main-content">
-      <section class="encryption">
-        <h2>How the encryption works</h2>
+  <ProductBand tone="deep">
+    <Chapter>The facts</Chapter>
+    <h2>Who holds what</h2>
+    <Ledger
+      head={['Question', 'Answer']}
+      rows={[
+        { cells: ['Which cipher?', 'AES-256-GCM, with a per-object IV, applied after delta compression.'] },
+        { cells: ['Who holds the key?', 'You do. In proxy-AES mode the encryption key never leaves the proxy process, and the proxy runs in your runtime.'] },
+        { cells: ['What does the bucket see?', 'The backend (AWS S3, Hetzner, MinIO, etc.) sees only ciphertext.'] },
+      ]}
+    />
+  </ProductBand>
 
-        <ul>
+  <Spread>
+    <Chapter n={1}>The lock</Chapter>
+    <h2>How the encryption works</h2>
+
+<ul>
           <li>
             The proxy uses AES-256-GCM with a per-object IV and applies it
             after delta compression.
@@ -108,12 +128,17 @@ const description =
             read CloudTrail.
           </li>
         </ul>
-      </section>
 
-      <section class="key-custody">
-        <h2>How key custody stays in your runtime</h2>
+    <div slot="picture" class="enc-scene">
+      <Scene name="lock" label="A box with a padlock on it, and Delta standing beside it: the proxy locks the object before it leaves" />
+    </div>
+  </Spread>
 
-        <ul>
+  <Spread tone="deep" flip>
+    <Chapter n={2}>The key</Chapter>
+    <h2>How key custody stays in your runtime</h2>
+
+<ul>
           <li>
             The proxy runs in your VPC, on your Kubernetes, or on your bare
             metal.
@@ -129,179 +154,135 @@ const description =
           <li>The proxy does not phone home, sends no telemetry, and has no SaaS dependency.</li>
           <li>The source code is public (BUSL-1.1), so your security team can read every line.</li>
         </ul>
-      </section>
 
-      <section class="not-claiming">
-        <h2>What we don't claim</h2>
+    <div slot="picture" class="enc-scene">
+      <ProductScene name="key-kept" label="Pip holds the key and keeps it, with the padlock beside Pip" />
+    </div>
+  </Spread>
 
-        <ul>
-          <li>
-            We don't claim "SOC 2 compliant". DeltaGlider produces audit
-            logs you can ship into a SOC-2-attested SIEM. The proxy itself
-            is software, not a compliance regime.
-          </li>
-          <li>
-            We don't claim "FIPS 140-3 validated". We use the RustCrypto
-            <code>aes-gcm</code> crate for AES-256-GCM. If you need FIPS,
-            ship the FIPS-validated crypto layer underneath us.
-          </li>
-          <li>
-            "GDPR-compliant" is also not ours to claim. DeltaGlider
-            supports right-to-be-forgotten propagation through
-            replication-delete and lifecycle expiration. We provide the
-            technical controls; the compliance certification is yours to
-            obtain.
-          </li>
-        </ul>
-      </section>
+  <ProductBand>
+    <Chapter n={3}>The limits</Chapter>
+    <h2>What we don't claim</h2>
 
-      <section class="evaluation">
-        <h2>How a regulated buyer evaluates DeltaGlider</h2>
+    <div class="claims">
+      <div class="claim">
+        <Stamp tone="bad"><s>SOC 2 compliant</s></Stamp>
+        <p>
+          We don't claim "SOC 2 compliant". DeltaGlider produces audit
+          logs you can ship into a SOC-2-attested SIEM. The proxy itself
+          is software, not a compliance regime.
+        </p>
+      </div>
+      <div class="claim">
+        <Stamp tone="bad"><s>FIPS 140-3 validated</s></Stamp>
+        <p>
+          We don't claim "FIPS 140-3 validated". We use the RustCrypto
+          <code>aes-gcm</code> crate for AES-256-GCM. If you need FIPS,
+          ship the FIPS-validated crypto layer underneath us.
+        </p>
+      </div>
+      <div class="claim">
+        <Stamp tone="bad"><s>GDPR-compliant</s></Stamp>
+        <p>
+          "GDPR-compliant" is also not ours to claim. DeltaGlider
+          supports right-to-be-forgotten propagation through
+          replication-delete and lifecycle expiration. We provide the
+          technical controls; the compliance certification is yours to
+          obtain.
+        </p>
+      </div>
+    </div>
+  </ProductBand>
 
-        <p>In week 1, your security team reviews the code. The proxy's
+  <ProductBand tone="deep">
+    <Chapter n={4}>The evaluation</Chapter>
+    <h2>How a regulated buyer evaluates DeltaGlider</h2>
+
+    <ol class="weeks">
+      <li>
+        <span class="week-n">Week 1</span>
+        <p>Your security team reviews the code. The proxy's
         full source is public (BUSL-1.1). The encryption module is in
         <code>src/storage/encrypting/</code>, the IAM model in
         <code>src/iam/</code>, and the admin API surface in
         <code>src/api/admin/</code>. Send their questions to
         <a href="mailto:contact@beshu.tech">contact@beshu.tech</a>.</p>
-
-        <p>In week 2, you deploy in a dev environment. Point a test
+      </li>
+      <li>
+        <span class="week-n">Week 2</span>
+        <p>You deploy in a dev environment. Point a test
         bucket at the proxy and run your existing security automation
         against it (key rotation, audit log validation, an IdP integration
         smoke test).</p>
-
-        <p>In week 3, you run a small production pilot on one
+      </li>
+      <li>
+        <span class="week-n">Week 3</span>
+        <p>You run a small production pilot on one
         non-critical bucket.</p>
-
-        <p>In week 4, you write the full deployment plan with Beshu
+      </li>
+      <li>
+        <span class="week-n">Week 4</span>
+        <p>You write the full deployment plan with Beshu
         engineering support, which comes with the 30-day Commercial
         trial.</p>
-      </section>
+      </li>
+    </ol>
+  </ProductBand>
 
-      <section class="cta">
-        <h2>Talk to sales</h2>
+  <ProductBand class="cta">
+    <Chapter>Next step</Chapter>
+    <h2>Talk to sales</h2>
 
-        <p>
-          Commercial contract terms are negotiable, including
-          jurisdiction, audit requirements, and procurement workflow, so
-          email us.
-        </p>
+    <p>
+      Commercial contract terms are negotiable, including
+      jurisdiction, audit requirements, and procurement workflow, so
+      email us.
+    </p>
 
-        <div class="hero-ctas">
-          <a
-            href="mailto:sales@beshu.tech?subject=DeltaGlider%20-%20Regulated%20buyer%20inquiry"
-            class="btn btn-primary"
-          >
-            Email sales@beshu.tech
-          </a>
-          <a href="/support" class="btn">Start with the 30-day trial</a>
-        </div>
-      </section>
+    <div class="hero-ctas">
+      <Button
+        variant="primary"
+        href="mailto:sales@beshu.tech?subject=DeltaGlider%20-%20Regulated%20buyer%20inquiry"
+      >
+        Email sales@beshu.tech
+      </Button>
+      <Button href="/support">Start with the 30-day trial</Button>
     </div>
+  </ProductBand>
 
-    <aside class="social-proof-sidebar" id="references">
-      <div class="sidebar-sticky compact-social">
-        <CustomerSegmentBlock />
-        <TestimonialsBlock />
-      </div>
-    </aside>
-  </div>
+  <ProductBand tone="deep" id="references">
+    <div class="refs">
+      <CustomerSegmentBlock />
+      <TestimonialsBlock />
+    </div>
+  </ProductBand>
 </BaseLayout>
 
 <style>
-  /* === Hero: copy left, encryption-flow visual right === */
-  /* minmax(0, …): a bare 1fr grows to the widest nowrap child (the file
-     row, the cipher block), which pushed the headline off a phone screen. */
-  .reg-hero-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 3rem;
-    align-items: center;
-  }
+  /* minmax(0, …): a bare 1fr grows to the widest nowrap child and pushed the headline off a phone screen. */
+  .reg-hero-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3rem; align-items: center; }
   @media (min-width: 1024px) {
     .reg-hero-grid { grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 4rem; }
   }
-  @media (max-width: 599px) {
-    .reg-hero-grid { gap: 2rem; }
+  @media (max-width: 599px) { .reg-hero-grid { gap: 2rem; } }
+  .reg-hero-copy h1 { max-width: 22ch; font-size: clamp(2.2rem, 3.6vw, 3.3rem); }
+
+  .enc-scene { max-width: 360px; margin: 0 auto; }
+  .enc-scene :global(.dg-scene) { width: 100%; }
+
+  .claims { display: grid; gap: 2rem; margin-top: 2rem; }
+  @media (min-width: 900px) { .claims { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .claim p { margin: 0.75rem 0 0; }
+
+  /* The four weeks are a calendar path: one marked step after another. */
+  .weeks { list-style: none; margin: 2rem 0 0; padding: 0; max-width: none; display: grid; gap: 1.5rem; }
+  .weeks li { margin: 0; padding: 0 0 0 1.25rem; border-left: 4px solid var(--teal-ink); }
+  .weeks p { margin: 0.25rem 0 0; }
+  .week-n { font-family: var(--font-display); font-size: var(--fs-h3); font-weight: 700; color: var(--ink); }
+  @media (min-width: 900px) {
+    .weeks { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.75rem; }
   }
 
-  .reg-hero-copy h1 {
-    max-width: 22ch;
-    font-size: clamp(2.2rem, 3.6vw, 3.3rem);
-  }
-
-  .content-layout {
-    display: flex;
-    flex-direction: column;
-    gap: 3rem;
-    margin-top: 3rem;
-  }
-
-  @media (min-width: 1024px) {
-    .content-layout {
-      flex-direction: row;
-      gap: 5rem;
-      align-items: flex-start;
-    }
-
-    .main-content {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .social-proof-sidebar {
-      width: 380px;
-      flex-shrink: 0;
-      background: var(--paper-deep);
-      border: var(--border-w) solid var(--ink);
-      border-radius: var(--r-md);
-      padding: 1.5rem;
-      box-shadow: var(--shadow);
-    }
-
-    .sidebar-sticky {
-      position: sticky;
-      top: 2rem;
-    }
-  }
-
-  .encryption,
-  .key-custody,
-  .not-claiming,
-  .evaluation,
-  .cta {
-    margin-bottom: 4rem;
-  }
-
-  /* Compact the social blocks within the sidebar. Below 1024px the
-     "sidebar" is a full-width section, so it keeps body-size text. */
-  @media (min-width: 1024px) {
-    .compact-social :global(.segment-list),
-    .compact-social :global(.testimonials-grid) {
-      grid-template-columns: 1fr !important;
-    }
-
-    .compact-social :global(.customer-segments),
-    .compact-social :global(.testimonials) {
-      margin: 0 0 2rem 0;
-    }
-
-    .compact-social :global(h2) {
-      font-size: 1.25rem;
-      margin-bottom: 0.5rem;
-      border: none;
-      padding: 0;
-    }
-
-    .compact-social :global(.segment-lede),
-    .compact-social :global(.testimonials-framing) {
-      font-size: var(--fs-small);
-      line-height: 1.5;
-    }
-
-    .compact-social :global(.segment-list li) {
-      padding: 0.5rem 0.75rem;
-      font-size: var(--fs-small);
-    }
-  }
+  .refs { display: grid; gap: 2.5rem; }
+  @media (min-width: 900px) { .refs { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 3rem; align-items: start; } }
 </style>

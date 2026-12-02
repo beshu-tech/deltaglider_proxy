@@ -1,0 +1,21 @@
+---
+// HomeBand: one chapter of the home page. The paper alternates (`deep` on every second band); the content brings its own .shell.
+interface Props { tone?: 'paper' | 'deep'; id?: string; }
+const { tone = 'paper', id } = Astro.props;
+---
+<section id={id} class:list={['band', `band--${tone}`]}><slot /></section>
+
+<style>
+  .band { padding: 4rem 0; }
+  .band--deep { background: var(--paper-deep); border-block: var(--border-w) solid var(--ink); }
+  @media (min-width: 900px) { .band { padding: 6rem 0; } }
+  /* Words on one page, a picture on the other. */
+  .band :global(.band-pair) { display: grid; gap: 2.5rem; align-items: center; }
+  .band :global(.band-pair > *) { min-width: 0; }
+  @media (min-width: 900px) {
+    .band :global(.band-pair) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4rem; }
+    .band :global(.band-pair--flip > :first-child) { order: 2; }
+  }
+  .band :global(.band-wide) { margin-top: 3rem; }
+  .band :global(h2) { margin-top: 0; }
+</style>

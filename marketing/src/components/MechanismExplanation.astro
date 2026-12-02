@@ -1,18 +1,19 @@
 ---
-// "Why xdelta3 works on ZIP files" — credibility paragraph per v5 §4.1.
-// The 61,400%-smaller single-file result is the proof.
+// Why xdelta3 works on ZIP files: the 61,400% single-file result is the proof.
+import Spread from './kit/Spread.astro';
+import Chapter from './kit/Chapter.astro';
+import BigNumber from './kit/BigNumber.astro';
+import ScaleBars from './kit/ScaleBars.astro';
 ---
 
-<section class="mechanism">
+<Spread class="mechanism">
+  <Chapter>The proof</Chapter>
   <h2>It works on already-compressed archives</h2>
 
-  <div class="mechanism-stat">
-    <div class="stat-number">61,400%</div>
-    <div class="stat-label">
-      smaller on compressed input: a 91 MB ZIP (a real ReadonlyREST
-      plugin) stored as a 148 KB diff against the previous release.
-    </div>
-  </div>
+  <BigNumber
+    value="61,400%"
+    label="smaller on compressed input: a 91 MB ZIP (a real ReadonlyREST plugin) stored as a 148 KB diff against the previous release."
+  />
 
   <p>
     Release after release, a ZIP or JAR contains the same entries in the
@@ -24,42 +25,14 @@
   <p>
     <a href="/docs/explanation/delta-compression">Read the engineering note</a>
   </p>
-</section>
 
-<style>
-  .mechanism-stat {
-    margin: 2rem 0;
-    padding: 2rem;
-    background: var(--paper-white);
-    border: var(--border-w) solid var(--ink);
-    border-radius: var(--r-md);
-    box-shadow: var(--shadow);
-    max-width: var(--measure-wide);
-    display: flex;
-    align-items: center;
-    gap: 1.5rem;
-  }
-
-  .stat-number {
-    font-family: var(--font-mono);
-    font-size: clamp(2.5rem, 5vw, 3.5rem);
-    font-weight: 700;
-    color: var(--teal-ink);
-    line-height: 1;
-    flex-shrink: 0;
-  }
-
-  .stat-label {
-    color: var(--ink);
-    font-size: var(--fs-small);
-    line-height: 1.5;
-  }
-
-  @media (max-width: 600px) {
-    .mechanism-stat {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 0.75rem;
-    }
-  }
-</style>
+  <Fragment slot="picture">
+    <ScaleBars
+      description="Drawn to scale: the 91 MB ZIP is a long kraft bar, the 148 KB diff is a thin teal slice."
+      bars={[
+        { label: 'ZIP', value: 91, kind: 'full', text: '91 MB' },
+        { label: 'diff', value: 0.148, kind: 'slice', text: '148 KB' },
+      ]}
+    />
+  </Fragment>
+</Spread>

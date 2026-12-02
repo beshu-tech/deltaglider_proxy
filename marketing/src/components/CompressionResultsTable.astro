@@ -1,329 +1,43 @@
 ---
-// CompressionResultsTable.astro
-//
-// Per-version compression results from the in-progress ReadonlyREST
-// builds migration. Verified, SHA-256 round-tripped, publishable today.
-//
-// Used on /build-artifacts and /case-studies/readonlyrest-builds — keeping them
-// in sync via this component prevents the copy-paste drift the
-// hygiene reviewer flagged.
-//
-// The migration is complete; the total row carries the measured result.
-// update the `rows` array below and the "Full migration" TBD row.
+// Per-version compression results of the ReadonlyREST builds migration (SHA-256 round-tripped).
+// Used on /build-artifacts and the case study: one component keeps the two in step.
+import Ledger from './kit/Ledger.astro';
 
 interface Props {
-  /**
-   * Whether to include the parenthetical context labels
-   * ("warm-path", "cold from Glacier", etc.). Default true.
-   * Set false for compact rendering.
-   */
+  /** Show the context labels ("warm-path", "174 versions"). Default true. */
   detailed?: boolean;
-  /** Whether to include the "Full migration" in-progress placeholder row. */
+  /** Show the "Full migration" total row. */
   includeTotalRow?: boolean;
 }
 
 const { detailed = true, includeTotalRow = true } = Astro.props;
 
-// Verdict grade chip: recognised grades render as a small tag, the rest
-// of the verdict stays plain text.
-const gradeOf = (v: string) => v.match(/^(Excellent|Fair|Complete)/)?.[1];
-const noteOf = (v: string) => v.replace(/^(Excellent|Fair|Complete)\s*/, '').replace(/^\((.*)\)$/, '$1');
-
+type Mood = 'happy' | 'worried' | 'calm';
 interface Row {
   version: string;
   variant?: string;
   sourceSize: string;
   storedSize: string;
-  compression: string;
+  compression?: string;
   verdict: string;
+  mood: Mood;
 }
 
 const rows: Row[] = [
-  {
-    version: '1.69.0',
-    variant: 'warm-path',
-    sourceSize: '2,866 MB',
-    storedSize: '32.4 MB',
-    compression: '98.9%',
-    verdict: 'Excellent',
-  },
-  {
-    version: '1.38.0',
-    variant: 'warm-path, multi-shape',
-    sourceSize: '13.7 GB',
-    storedSize: '3.3 GB',
-    compression: '75.6%',
-    verdict: 'Fair (cross-major ES range)',
-  },
-  {
-    version: '1.17.1',
-    variant: 'cold from Glacier',
-    sourceSize: '26 MB',
-    storedSize: '6.8 MB',
-    compression: '74.0%',
-    verdict: 'Small dataset, dominated by reference',
-  },
+  { version: '1.69.0', variant: 'warm-path', sourceSize: '2,866 MB', storedSize: '32.4 MB', compression: '98.9%', verdict: 'Excellent', mood: 'happy' },
+  { version: '1.38.0', variant: 'warm-path, multi-shape', sourceSize: '13.7 GB', storedSize: '3.3 GB', compression: '75.6%', verdict: 'Fair (cross-major ES range)', mood: 'calm' },
+  { version: '1.17.1', variant: 'cold from Glacier', sourceSize: '26 MB', storedSize: '6.8 MB', compression: '74.0%', verdict: 'Small dataset, dominated by reference', mood: 'calm' },
+  ...(includeTotalRow
+    ? [{ version: 'Full migration', variant: '174 versions', sourceSize: '1.71 TB', storedSize: '134 GB', verdict: 'Complete', mood: 'happy' as Mood }]
+    : []),
 ];
+
+const label = (r: Row) => (detailed && r.variant ? `${r.version} (${r.variant})` : r.version);
+const size = (r: Row) => `${r.sourceSize} → ${r.storedSize}${r.compression ? ` (-${r.compression})` : ''}`;
 ---
 
-<div class="table-scroll">
-<table class="compact-table">
-  <thead>
-    <tr>
-      <th>Version</th>
-      <th>Size (encrypted)</th>
-      <th>Verdict</th>
-    </tr>
-  </thead>
-  <tbody>
-    {
-      rows.map((r) => (
-        <tr>
-          <td>
-            <strong>{r.version}</strong>
-            {detailed && r.variant ? <div class="variant-label">{r.variant}</div> : ''}
-          </td>
-          <td>
-            <div class="size-flow">
-              <span class="src-size">{r.sourceSize}</span>
-              <span class="arrow">→</span>
-              <span class="dst-size">{r.storedSize}</span>
-              <span class="compression-badge">-{r.compression}</span>
-            </div>
-          </td>
-          <td class="verdict-cell">
-            {gradeOf(r.verdict) ? (
-              <>
-                <span class={`grade grade--${gradeOf(r.verdict)!.toLowerCase()}`}>{gradeOf(r.verdict)}</span>
-                {noteOf(r.verdict) && <span class="verdict-note">{noteOf(r.verdict)}</span>}
-              </>
-            ) : (
-              <span class="verdict-note">{r.verdict}</span>
-            )}
-          </td>
-        </tr>
-      ))
-    }
-    {
-      includeTotalRow && (
-        <tr class="total-row">
-          <td>
-            <strong>Full migration</strong>
-            {detailed && <div class="variant-label">174 versions</div>}
-          </td>
-          <td>
-            <div class="size-flow">
-              <span class="src-size">1.71 TB</span>
-              <span class="arrow">→</span>
-              <span class="dst-size">134 GB</span>
-            </div>
-          </td>
-          <td class="verdict-cell">
-            <span class="grade grade--complete">Complete</span>
-          </td>
-        </tr>
-      )
-    }
-  </tbody>
-</table>
-</div>
-
-<style>
-  /* Wide tables scroll inside their own container; the page never
-     scrolls horizontally. */
-  .table-scroll {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    margin: 1.75rem 0;
-  }
-
-  .compact-table {
-    width: 100%;
-    min-width: 34rem;
-    border-collapse: collapse;
-    font-size: var(--fs-small);
-    margin: 0;
-  }
-  
-  .compact-table th {
-    text-align: left;
-    padding: 0.85rem 1.25rem;
-    border-bottom: 1px solid var(--rule);
-    color: var(--ink-soft);
-    font-size: var(--fs-label);
-    font-weight: 700;
-    background: var(--paper-deep);
-  }
-
-  .compact-table td {
-    padding: 1.05rem 1.25rem;
-    border-bottom: 1px solid var(--rule);
-    vertical-align: middle;
-  }
-
-  .compact-table th:first-child,
-  .compact-table td:first-child {
-    width: 22%;
-  }
-
-  .compact-table th:last-child,
-  .compact-table td:last-child {
-    width: 34%;
-  }
-
-  .compact-table tr:last-child td {
-    border-bottom: none;
-  }
-
-  .verdict-cell {
-    line-height: 1.45;
-  }
-
-  .grade {
-    display: inline-block;
-    font-size: var(--fs-label);
-    font-weight: 700;
-    padding: 0.15rem 0.6rem;
-    border-radius: var(--r-pill);
-    border: 1px solid var(--ink);
-    color: var(--ink-soft);
-  }
-
-  .grade--excellent,
-  .grade--complete {
-    color: var(--teal-ink);
-    border-color: var(--teal-ink);
-    background: var(--teal-wash);
-  }
-
-  .verdict-note {
-    display: block;
-    margin-top: 0.3rem;
-    font-size: var(--fs-small);
-    color: var(--ink-soft);
-  }
-
-  .total-row strong {
-    white-space: nowrap;
-  }
-
-  .total-row td {
-    background: var(--teal-wash);
-    border-top: 1px solid var(--teal-ink);
-  }
-
-  .total-row .dst-size {
-    color: var(--teal-ink);
-  }
-
-  .variant-label {
-    display: block;
-    font-size: var(--fs-small);
-    color: var(--ink-soft);
-    margin-top: 0.25rem;
-  }
-
-  .size-flow {
-    display: inline-flex;
-    align-items: center;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-    gap: 0.5rem;
-  }
-
-  .src-size {
-    color: var(--ink-soft);
-    text-decoration: line-through;
-    font-family: var(--font-mono);
-  }
-
-  .arrow {
-    color: var(--ink-soft);
-  }
-
-  .dst-size {
-    color: var(--ink);
-    font-family: var(--font-mono);
-    font-weight: 700;
-  }
-
-  /* The percentage is plain brand text, not a box inside a box. */
-  .compression-badge {
-    color: var(--teal-ink);
-    font-family: var(--font-mono);
-    font-size: var(--fs-label);
-    font-weight: 700;
-    margin-left: 0.35rem;
-  }
-
-  /* Phones: the scroll hid the stored size and the badge behind the right
-     edge. Each version becomes a card: name and verdict on one line, the
-     size flow on the next, all on screen. */
-  @media (max-width: 599px) {
-    .compact-table,
-    .compact-table tbody {
-      display: block;
-      min-width: 0;
-    }
-    .compact-table thead {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-    }
-    .compact-table tr {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 0.6rem 1rem;
-      padding: 1rem;
-      border-bottom: 1px solid var(--rule);
-    }
-    .compact-table tr:last-child {
-      border-bottom: none;
-    }
-    .compact-table td,
-    .compact-table th:first-child,
-    .compact-table td:first-child,
-    .compact-table th:last-child,
-    .compact-table td:last-child {
-      display: block;
-      width: auto;
-      padding: 0;
-      border: none;
-    }
-    .compact-table td:nth-child(2) {
-      grid-column: 1 / -1;
-      grid-row: 2;
-    }
-    .compact-table .verdict-cell {
-      grid-column: 2;
-      grid-row: 1;
-      text-align: right;
-      max-width: 11rem;
-    }
-    .total-row {
-      background: var(--teal-wash);
-      border-top: 2px solid var(--teal-ink);
-    }
-    .total-row td {
-      background: none;
-      border-top: none;
-    }
-    .variant-label,
-    .verdict-note {
-      font-size: var(--fs-small);
-    }
-    .grade {
-      font-size: var(--fs-small);
-    }
-    .compression-badge {
-      font-size: var(--fs-small);
-    }
-    .size-flow {
-      gap: 0.35rem;
-      padding: 0.35rem 0.6rem;
-      flex-wrap: wrap;
-    }
-  }
-</style>
+<Ledger
+  class="results-ledger"
+  head={['Version', 'Size (encrypted)', 'Verdict']}
+  rows={rows.map((r) => ({ cells: [label(r), size(r)], verdict: { mood: r.mood, text: r.verdict } }))}
+/>

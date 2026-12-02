@@ -1,165 +1,70 @@
 ---
-// DropIn.astro — "adopting it is one line of config".
-// The adoption-cost section: an endpoint diff (the entire client-side
-// migration) plus the three trust facts that used to masquerade as stats
-// in the old stats band: verified reads, one binary, no format lock-in.
-import Glyph from './Glyph.astro';
+// DropIn: chapter 4, "adopting it is one line of config". The endpoint diff is the whole client-side migration;
+// below it, the three trust facts: verified reads, one binary, no format lock-in.
+import Chalkboard from './kit/Chalkboard.astro';
+import Scene from './drawings/Scene.astro';
+import HomeScene from './drawings/HomeScene.astro';
+import HomeSwitchStory from './stories/HomeSwitchStory.astro';
+
+// The whole client-side migration: one endpoint line.
+const DIFF = [
+  ['ctx', ' s3:'],
+  ['del', '-  endpoint: https://s3.eu-central-1.amazonaws.com'],
+  ['add', '+  endpoint: https://dgp.internal:9000'],
+  ['ctx', '   access_key_id: $' + '{AWS_ACCESS_KEY_ID}  # unchanged'],
+  ['ctx', '   secret_access_key: $' + '{AWS_SECRET_KEY}  # unchanged'],
+] as const;
+const diffHtml = DIFF.map(([kind, text]) => `<span class="diff-${kind}">${text}</span>`).join('\n');
 ---
 
-<section class="section dropin">
-  <div class="shell">
-    <div class="dropin-grid">
-      <div class="dropin-copy">
-        <h2 class="dropin-title">Adopting it is one line of config</h2>
-        <p class="dropin-lede">
-          It speaks the S3 protocol your tools already speak: SigV4
-          signing, multipart uploads, range reads, presigned URLs.
-          Repoint the endpoint; nothing else changes.
-        </p>
-      </div>
-
-      <figure class="dropin-diff" aria-label="A configuration diff: the S3 endpoint line changes from the AWS endpoint to the DeltaGlider proxy endpoint. Nothing else changes.">
-        <figcaption class="diff-title">app/config.yaml</figcaption>
-        <pre class="diff-body"><code><span class="diff-ctx"> s3:</span>
-<span class="diff-del">-  endpoint: https://s3.eu-central-1.amazonaws.com</span>
-<span class="diff-add">+  endpoint: https://dgp.internal:9000</span>
-<span class="diff-ctx">   access_key_id: ${'{'}AWS_ACCESS_KEY_ID{'}'}      # unchanged</span>
-<span class="diff-ctx">   secret_access_key: ${'{'}AWS_SECRET_KEY{'}'}     # unchanged</span></code></pre>
-      </figure>
-    </div>
-
-    <ul class="dropin-facts">
-      <li>
-        <Glyph name="verify" />
-        <div>
-          <strong>Reads are verified.</strong> Each delta read rebuilds
-          the original and checks it against the SHA-256 recorded at
-          upload before the proxy serves it.
-        </div>
-      </li>
-      <li>
-        <Glyph name="binary" />
-        <div>
-          <strong>Everything is in one binary.</strong> The proxy, the web
-          UI, IAM, jobs, and metrics ship together. Run it with Docker, as
-          a bare binary, with Helm, or with the Kubernetes operator.
-        </div>
-      </li>
-      <li>
-        <Glyph name="escape" />
-        <div>
-          <strong>No lock-in.</strong> Stored deltas are
-          standard <code>xdelta3</code> files next to a plain reference
-          object, so the stock CLI can rebuild every file without the
-          proxy running.
-        </div>
-      </li>
-    </ul>
+<div class="band-pair">
+  <div>
+    <h2>Adopting it is one line of config</h2>
+    <p class="dropin-lede">
+      It speaks the S3 protocol your tools already speak: SigV4
+      signing, multipart uploads, range reads, presigned URLs.
+      Repoint the endpoint; nothing else changes.
+    </p>
+    <Chalkboard title="app/config.yaml">
+      <code class="diff" set:html={diffHtml} />
+    </Chalkboard>
   </div>
-</section>
+  <HomeSwitchStory />
+</div>
+
+<ul class="facts band-wide">
+  <li>
+    <Scene name="check" label="Delta looks at a rebuilt box through a magnifier, next to a check mark" />
+    <p><strong>Reads are verified.</strong> Each delta read rebuilds
+    the original and checks it against the SHA-256 recorded at
+    upload before the proxy serves it.</p>
+  </li>
+  <li>
+    <HomeScene name="binary" label="Delta waves, proud, next to one big box that holds everything" />
+    <p><strong>Everything is in one binary.</strong> The proxy, the web
+    UI, IAM, jobs, and metrics ship together. Run it with Docker, as
+    a bare binary, with Helm, or with the Kubernetes operator.</p>
+  </li>
+  <li>
+    <HomeScene name="exit" label="Pip cheers beside a box and a thin slice while a laptop rebuilds the box on its own" />
+    <p><strong>No lock-in.</strong> Stored deltas are
+    standard <code>xdelta3</code> files next to a plain reference
+    object, so the stock CLI can rebuild every file without the
+    proxy running.</p>
+  </li>
+</ul>
 
 <style>
-  .dropin-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 2rem;
-    align-items: center;
-    margin-bottom: 2.25rem;
-  }
-
-  @media (min-width: 880px) {
-    .dropin-grid {
-      grid-template-columns: 1fr 1.1fr;
-      gap: 3rem;
-    }
-  }
-
-  .dropin-title { margin-top: 0; }
-
-  .dropin-lede {
-    color: var(--ink-soft);
-    font-size: 1.05rem;
-    margin: 0;
-    max-width: 48ch;
-  }
-
-  .dropin-diff {
-    margin: 0;
-    border: 1px solid var(--rule);
-    border-radius: var(--r-md);
-    background: var(--paper-white);
-    overflow: hidden;
-  }
-
-  .diff-title {
-    font-family: var(--font-mono);
-    font-size: var(--fs-small);
-    color: var(--ink-soft);
-    padding: 0.75rem 1.25rem;
-    border-bottom: 1px solid var(--rule);
-  }
-
-  .diff-body {
-    margin: 0;
-    padding: 1.35rem 1.4rem 1.45rem;
-    background: transparent;
-    border: 0;
-    box-shadow: none;
-    font-size: var(--fs-small);
-    line-height: 1.75;
-    overflow-x: auto;
-  }
-
-  .diff-body code { display: block; }
-
-  .diff-ctx { color: var(--ink-soft); }
-  .diff-del {
-    display: inline-block;
-    width: 100%;
-    color: var(--tomato-ink);
-    background: var(--tomato-wash);
-    border-radius: 3px;
-  }
-  .diff-add {
-    display: inline-block;
-    width: 100%;
-    color: var(--teal-ink);
-    background: var(--teal-wash);
-    border-radius: 3px;
-    font-weight: 600;
-  }
-
-  .dropin-facts {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 1rem;
-    max-width: none;
-  }
-
-  @media (min-width: 880px) {
-    .dropin-facts { grid-template-columns: 1fr 1fr 1fr; }
-  }
-
-  .dropin-facts li {
-    padding: 1.35rem 1.4rem;
-    border: 1px solid var(--rule);
-    border-radius: 12px;
-    background: var(--paper-white);
-    color: var(--ink-soft);
-    font-size: var(--fs-small);
-    line-height: 1.55;
-    margin: 0;
-    display: flex;
-    gap: 1.1rem;
-    align-items: flex-start;
-  }
-
-  .dropin-facts strong {
-    display: block;
-    color: var(--ink);
-    margin-bottom: 0.3rem;
-  }
+  .dropin-lede { margin: 0 0 1.5rem; max-width: 48ch; }
+  .diff { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .diff :global(.diff-ctx) { color: var(--chalk-dim); }
+  .diff :global(.diff-del) { color: var(--chalk-dim); text-decoration: line-through; }
+  .diff :global(.diff-add) { color: var(--chalk-accent); font-weight: 700; }
+  .facts { list-style: none; margin: 3rem 0 0; padding: 0; max-width: none; display: grid; gap: 2.5rem; }
+  @media (min-width: 800px) { .facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem; } }
+  .facts li { margin: 0; display: grid; gap: 1rem; align-content: start; }
+  .facts li::before { content: none; }
+  .facts :global(.dg-scene) { display: block; width: 100%; max-width: 12rem; height: auto; overflow: visible; }
+  .facts p { margin: 0; }
+  .facts strong { display: block; margin-bottom: 0.3rem; }
 </style>

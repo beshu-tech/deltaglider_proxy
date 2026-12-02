@@ -68,6 +68,14 @@ function fenceLang(codeNode: any): string {
   return m ? m.slice('language-'.length) : '';
 }
 
+/** The kind of a callout, from its first words: a warning, a tip, or a plain note. */
+export function noteKind(text: string): 'note' | 'tip' | 'warning' {
+  const head = text.trim().slice(0, 40).toLowerCase();
+  if (/^(warning|caution|danger|failure|never|do not|don't|important)/.test(head)) return 'warning';
+  if (/^(tip|hint|best practice|pro tip)/.test(head)) return 'tip';
+  return 'note';
+}
+
 /** Minimum column count at which a table stacks into cards on a phone. */
 export const STACK_TABLE_MIN_COLUMNS = 3;
 
@@ -181,6 +189,10 @@ function rehypeDocRewrites(fromPath: string) {
         // Shared with the product viewer: badges, chips, data hooks, cards.
         const facets = decorateTable(node);
         labelTableCells(node);
+        // The wrapper is the ledger frame and scrolls a wide table sideways.
+        if (parent && typeof index === 'number') {
+          parent.children[index] = { type: 'element', tagName: 'div', properties: { className: ['docs-table-wrap'] }, children: [node] };
+        }
         // A long table gets a filter box right before it.
         if (node.properties?.className?.includes('docs-table-filterable') && parent && typeof index === 'number') {
           parent.children.splice(index, 0, tableFilterNode(facets));
@@ -248,6 +260,11 @@ function rehypeDocRewrites(fromPath: string) {
             ];
           }
         }
+      }
+      // A blockquote is a sticky note: the first words say whether it warns or helps.
+      if (node.tagName === 'blockquote') {
+        const kind = noteKind(textOf(node));
+        if (kind !== 'note') node.properties = { ...node.properties, className: [...classList(node), `docs-note--${kind}`] };
       }
       // Code fences (<pre><code class="language-…">).
       if (node.tagName === 'pre' && node.children?.length === 1) {

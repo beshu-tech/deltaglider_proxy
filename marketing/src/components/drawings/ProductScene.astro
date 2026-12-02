@@ -1,0 +1,66 @@
+---
+// ProductScene: the small scenes of the three product pages, in the frame of Scene.astro.
+import Box from '../storybook/Box.astro';
+import Delta from '../storybook/Delta.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+import '../storybook/storybook.css';
+
+type Name = 'whole-media' | 'whole-gz' | 'whole-lone' | 'twin-pails' | 'key-kept';
+interface Props { name: Name; label: string }
+const { name, label } = Astro.props;
+const G = 112;
+---
+
+<svg class="dg-scene" viewBox="0 0 160 130" role="img" aria-label={label}>
+  <rect class="sb-ink-fill" x="7" y="7" width="150" height="120" rx="10" />
+  <rect class="sb-paper sb-shape" x="3" y="3" width="150" height="120" rx="10" />
+  <rect class="sb-paper" x="5" y="5" width="146" height="116" rx="9" filter="url(#sb-grain)" />
+  <path class="sb-ink sb-thin" d={`M12 ${G + 1} q66 -2 136 0`} />
+
+  {name === 'whole-media' && (
+    <>
+      <Box x={84} y={G - 30} w={56} h={29} />
+      <Box x={96} y={G - 56} w={44} h={24} tilt={-3} />
+      <Delta pose="stand" mood="worried" x={44} y={G} scale={0.62} />
+    </>
+  )}
+
+  {name === 'whole-gz' && (
+    <>
+      <Box x={86} y={G - 26} w={54} h={25} />
+      <Prop kind="scramble" x={113} y={G - 54} scale={0.8} />
+      <Delta pose="stand" mood="worried" x={44} y={G} scale={0.62} />
+    </>
+  )}
+
+  {name === 'whole-lone' && (
+    <>
+      <Box x={90} y={G - 26} w={50} h={25} />
+      <Prop kind="question" x={115} y={52} scale={0.9} />
+      <Delta pose="stand" mood="calm" x={44} y={G} scale={0.62} />
+    </>
+  )}
+
+  {name === 'twin-pails' && (
+    <>
+      <Prop kind="pail" x={40} y={G} scale={0.7}>
+        <Box x={-22} y={-62} w={44} h={13} />
+        <rect class="sb-teal sb-shape sb-thin" x="-20" y="-70" width="40" height="5" rx="2.5" />
+      </Prop>
+      <path class="sb-ink sb-thin" d="M66 62 Q80 44 94 62 M88 55 L95 63 L86 66" />
+      <Prop kind="pail" x={120} y={G} scale={0.7}>
+        <Box x={-22} y={-62} w={44} h={13} />
+        <rect class="sb-teal sb-shape sb-thin" x="-20" y="-70" width="40" height="5" rx="2.5" />
+      </Prop>
+    </>
+  )}
+
+  {name === 'key-kept' && (
+    <>
+      <Pip pose="present" mood="calm" x={62} y={G} scale={0.6} />
+      <Prop kind="key" x={34} y={56} rotate={-140} scale={1.05} />
+      <Prop kind="padlock" x={124} y={G} scale={0.95} />
+    </>
+  )}
+</svg>

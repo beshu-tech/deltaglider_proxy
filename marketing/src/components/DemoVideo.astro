@@ -1,52 +1,44 @@
 ---
-// DemoVideo.astro — "see it in action": the 90-second product walkthrough.
-// A real screen recording (encrypted+compressed backend → routed bucket →
-// IAM → browse → live delta metadata), captioned, with a soft music bed.
-// Lazy: preload="none" + a poster frame so the homepage stays fast; the
-// 5 MB mp4 only downloads once the visitor hits play.
+// DemoVideo: "see it in action", the 90-second product walkthrough, taped to the page. A real screen recording
+// (encrypted+compressed backend, routed bucket, IAM, browse, live delta metadata), captioned, with a soft music bed.
+// Lazy: preload="none" and a poster frame, so the 5 MB mp4 only downloads once the visitor hits play.
 ---
 
-<section class="section section-alt demo-video" id="demo-video">
-  <div class="shell">
-    <h2>Ninety seconds, end to end</h2>
-    <p class="demo-video-lede">
-      This is a screen recording of the real product. In it we create an
-      encrypted, compression-enabled backend, route a bucket to it, set up
-      a user, and then upload a versioned file. The upload lands at
-      <strong>96.7% smaller on disk</strong>, measured live.
-    </p>
+<div class="demo-video" id="demo-video">
+  <h3>Ninety seconds, end to end</h3>
+  <p class="demo-video-lede">
+    This is a screen recording of the real product. In it we create an
+    encrypted, compression-enabled backend, route a bucket to it, set up
+    a user, and then upload a versioned file. The upload lands at
+    <strong>96.7% smaller on disk</strong>, measured live.
+  </p>
 
-    <figure class="demo-video-frame" id="demo-video-frame" data-state="idle">
-      <video
-        id="demo-video-el"
-        controls
-        preload="none"
-        playsinline
-        poster="/deltaglider-demo-poster.jpg"
-        aria-label="DeltaGlider Proxy 90-second product demo"
-      >
-        <source src="/deltaglider-demo.mp4" type="video/mp4" />
-        Your browser can't play this video.
-        <a href="/deltaglider-demo.mp4">Download it instead.</a>
-      </video>
+  <figure class="demo-video-frame" id="demo-video-frame" data-state="idle">
+    <span class="demo-video-tape" aria-hidden="true"></span>
+    <video
+      id="demo-video-el"
+      controls
+      preload="none"
+      playsinline
+      poster="/deltaglider-demo-poster.jpg"
+      aria-label="DeltaGlider Proxy 90-second product demo"
+    >
+      <source src="/deltaglider-demo.mp4" type="video/mp4" />
+      Your browser can't play this video.
+      <a href="/deltaglider-demo.mp4">Download it instead.</a>
+    </video>
 
-      {/* Big play-icon overlay over the poster — hidden once playback starts.
-          A CSS circle (border-radius:50%) so it's always perfectly round;
-          the play glyph is a CSS triangle. */}
-      <button type="button" class="demo-video-play" aria-label="Play the 90-second demo">
-        <span class="demo-video-play__circle" aria-hidden="true">
-          <span class="demo-video-play__tri"></span>
-        </span>
-      </button>
-    </figure>
-  </div>
-</section>
+    {/* The play overlay hides once playback starts; native controls take over. */}
+    <button type="button" class="demo-video-play" aria-label="Play the 90-second demo">
+      <span class="demo-video-play__circle" aria-hidden="true">
+        <span class="demo-video-play__tri"></span>
+      </span>
+    </button>
+  </figure>
+</div>
 
 <script>
-  // Wire the custom play overlay to the native <video>: clicking it starts
-  // playback and flips the frame state so the overlay fades out; native
-  // controls take over from there. Re-show the overlay if the video is
-  // paused back to the start (so the poster + play CTA return).
+  // Clicking the overlay starts playback and flips the frame state; pausing at the start (or the end) brings the poster back.
   const frame = document.getElementById('demo-video-frame');
   const video = document.getElementById('demo-video-el') as HTMLVideoElement | null;
   const overlay = frame?.querySelector('.demo-video-play') as HTMLButtonElement | null;
@@ -64,58 +56,46 @@
 </script>
 
 <style>
-  .demo-video { text-align: center; }
-  /* A centred 6-line paragraph is hard to read on a phone: align left. */
-  @media (max-width: 599px) {
-    .demo-video { text-align: left; }
-    .demo-video-lede { margin-left: 0; }
-  }
-  .demo-video-lede {
-    max-width: 60ch;
-    margin: 0.75rem auto 2rem;
-  }
-  /* A screenshot-style frame: one border, one shadow, no glow and no
-     breathing animation. */
+  .demo-video h3 { margin-top: 0; }
+  .demo-video-lede { max-width: 60ch; margin: 0 0 2.5rem; }
   .demo-video-frame {
     position: relative;
-    margin: 0 auto;
+    margin: 0;
     max-width: 880px;
-    border-radius: var(--r-md);
-    overflow: hidden;
-    border: 1px solid var(--ink);
-    background: var(--board);
-    line-height: 0;
+    padding: 0.7rem;
+    background: var(--paper-white);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-sm);
     box-shadow: var(--shadow);
+    line-height: 0;
   }
-  .demo-video-frame video {
-    width: 100%;
-    height: auto;
-    display: block;
+  .demo-video-tape {
+    position: absolute;
+    top: -14px;
+    left: 50%;
+    width: 90px;
+    height: 24px;
+    margin-left: -45px;
+    background: var(--mustard-wash);
+    border: 2px solid var(--ink);
+    z-index: 3;
   }
+  .demo-video-frame video { width: 100%; height: auto; display: block; border: 2px solid var(--ink); background: var(--board); }
 
-  /* Big play-icon overlay: centered over the poster, fades out on play. */
   .demo-video-play {
     position: absolute;
-    inset: 0;
+    inset: 0.7rem;
     z-index: 2;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.9rem;
-    border: 0;
+    border: 2px solid var(--ink);
+    padding: 0;
     cursor: pointer;
-    /* A soft dark veil so the play icon reads over any poster frame. */
     background: var(--media-veil);
-    transition: opacity 0.25s ease, visibility 0.25s ease;
   }
-  .demo-video-frame[data-state='playing'] .demo-video-play {
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-  }
+  .demo-video-frame[data-state='playing'] .demo-video-play { display: none; }
 
-  /* Perfectly round CSS circle — border-radius:50% can't octagon-ify. */
   .demo-video-play__circle {
     display: flex;
     align-items: center;
@@ -123,37 +103,18 @@
     width: 92px;
     height: 92px;
     border-radius: 50%;
-    background: var(--media-button-bg);
-    border: 3px solid var(--media-ink);
+    background: var(--mustard);
+    border: var(--border-w) solid var(--ink);
     box-shadow: var(--shadow);
-    transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
   }
-  /* CSS triangle play glyph (right-pointing), nudged right to optically
-     center inside the circle. */
   .demo-video-play__tri {
     width: 0;
     height: 0;
     margin-left: 6px;
     border-style: solid;
     border-width: 16px 0 16px 26px;
-    border-color: transparent transparent transparent var(--media-ink);
-    transition: border-color 0.2s ease;
+    border-color: transparent transparent transparent var(--on-bright);
   }
-  .demo-video-play:hover .demo-video-play__circle {
-    background: var(--teal);
-    border-color: var(--ink);
-  }
-  .demo-video-play:hover .demo-video-play__tri {
-    border-left-color: var(--on-bright);
-  }
-  .demo-video-play:focus-visible {
-    outline: 3px solid var(--focus);
-    outline-offset: -3px;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .demo-video-play,
-    .demo-video-play__circle,
-    .demo-video-play__tri { transition: none; }
-  }
+  .demo-video-play:hover .demo-video-play__circle { background: var(--teal); }
+  .demo-video-play:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 </style>

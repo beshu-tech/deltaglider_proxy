@@ -1,5 +1,5 @@
 ---
-// /build-artifacts (was /saas) — v5 plan §4.2.
+// /build-artifacts (was /saas) — the cost story of the build-artifact page.
 // Cost-driven migration story for SaaS / platform teams.
 // Calculator CTA front-and-center; per-version compression table
 // (verified, publishable today); migration playbook.
@@ -9,6 +9,15 @@ import JsonLd from '../components/JsonLd.astro';
 import BuildsStory from '../components/stories/BuildsStory.astro';
 import MechanismExplanation from '../components/MechanismExplanation.astro';
 import CompressionResultsTable from '../components/CompressionResultsTable.astro';
+import ProductBand from '../components/ProductBand.astro';
+import ProductScene from '../components/drawings/ProductScene.astro';
+import Scene from '../components/drawings/Scene.astro';
+import Chapter from '../components/kit/Chapter.astro';
+import Button from '../components/kit/Button.astro';
+import BigNumber from '../components/kit/BigNumber.astro';
+import Ledger from '../components/kit/Ledger.astro';
+import StickyNote from '../components/kit/StickyNote.astro';
+import Signpost from '../components/kit/Signpost.astro';
 import { webPageSchema, breadcrumbListSchema } from '../lib/seo';
 
 const title = 'Cut the S3 storage cost of build artifacts — DeltaGlider';
@@ -26,9 +35,10 @@ const description =
       ])}
     />
   </Fragment>
-  <section class="saas-hero">
+  <section class="saas-hero hero">
     <div class="shell hero-grid">
       <div class="hero-content">
+        <Chapter>Build artifacts</Chapter>
         <h1>Cut the S3 bill for your build artifacts.</h1>
 
         <p class="hero-lede">
@@ -40,284 +50,167 @@ const description =
         </p>
 
         <div class="hero-ctas">
-          <a href="/pricing#calculator" class="btn btn-primary">Calculate your savings</a>
-          <a href="/support" class="btn">30-day trial</a>
-          <a href="/docs/tutorials/first-delta-savings" class="btn">docker run</a>
+          <Button variant="primary" href="/pricing#calculator">Calculate your savings</Button>
+          <Button href="/support">30-day trial</Button>
+          <Button href="/docs/tutorials/first-delta-savings">docker run</Button>
         </div>
       </div>
-      
+
       <div class="hero-visual">
         <BuildsStory />
       </div>
     </div>
   </section>
 
-  <div class="shell">
-    <MechanismExplanation />
+  <MechanismExplanation />
 
-    <section class="compute-tax" id="speed">
-      <h2>What it costs in speed</h2>
+  <ProductBand tone="deep" id="speed">
+    <Chapter>The cost</Chapter>
+    <h2>What it costs in speed</h2>
 
-      <p>
-        We measured these numbers by running the repo's own benchmark
-        harness on the same artifacts in four modes, in one Hetzner
-        region, over a single stream:
-      </p>
+    <p>
+      We measured these numbers by running the repo's own benchmark
+      harness on the same artifacts in four modes, in one Hetzner
+      region, over a single stream:
+    </p>
 
-      <div class="tax-scroll">
-      <table>
-        <thead>
-          <tr><th>Mode</th><th>PUT</th><th>Cold GET</th><th>Warm GET</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>Passthrough (baseline)</td><td>106 MB/s</td><td>97 MB/s</td><td>90 MB/s</td></tr>
-          <tr><td>Encryption only</td><td>94 MB/s</td><td>no slowdown</td><td>no slowdown</td></tr>
-          <tr><td>Delta compression</td><td>9 MB/s</td><td>89 MB/s</td><td>no slowdown</td></tr>
-          <tr><td>Compression + encryption</td><td>9 MB/s</td><td>85 MB/s</td><td>no slowdown</td></tr>
-        </tbody>
-      </table>
-      </div>
+    <Ledger
+      head={['Mode', 'PUT', 'Cold GET', 'Warm GET', 'Verdict']}
+      rows={[
+        { cells: ['Passthrough (baseline)', '106 MB/s', '97 MB/s', '90 MB/s'], verdict: { mood: 'calm', text: 'Baseline' } },
+        { cells: ['Encryption only', '94 MB/s', 'no slowdown', 'no slowdown'], verdict: { mood: 'happy', text: 'Effectively free' } },
+        { cells: ['Delta compression', '9 MB/s', '89 MB/s', 'no slowdown'], verdict: { mood: 'worried', text: 'Slower PUT' } },
+        { cells: ['Compression + encryption', '9 MB/s', '85 MB/s', 'no slowdown'], verdict: { mood: 'worried', text: 'Slower PUT' } },
+      ]}
+    />
 
-      <p>
-        The tax lands on the write path, once, where CI is the one
-        waiting: the xdelta3 encode makes a single-stream upload about
-        twelve times slower. Reads are the path a person feels. They
-        pay about 30% on time to first byte when the reference is cold
-        and nothing when it is warm. Encryption is effectively free.
-      </p>
-
-      <p class="case-study-link">
-        <a href="/docs/explanation/the-compute-tax">The full numbers and methodology</a>
-      </p>
-    </section>
-
-    <section class="in-progress">
-      <div class="in-progress-grid">
-        <div class="narrative-col">
-          <span class="section-eyebrow">Dogfooding</span>
-          <h2>ReadonlyREST's build catalog now lives on Hetzner</h2>
-
-          <p>
-            Beshu Tech migrated its own ReadonlyREST build catalog,
-            1.71 TB on AWS S3, to Hetzner through DeltaGlider. The
-            catalog now takes 134 GB, roughly 1,270% smaller, and serves
-            production downloads today.
-          </p>
-          <p class="case-study-link"><a href="/case-studies/readonlyrest-builds">Read the full case study</a></p>
-        </div>
-
-        <div class="data-col results-card">
-          <h3 class="card-title">Verified results</h3>
-          <CompressionResultsTable detailed={false} />
-        </div>
-      </div>
-    </section>
-
-
-    <section class="playbook">
-      <h2>What a migration looks like</h2>
-
-      <div class="playbook-grid">
-        <div class="playbook-step">
-          <div class="step-number">01</div>
-          <h3>Deploy</h3>
-          <p>
-            Run DeltaGlider in your VPC. Point it at your existing AWS
-            bucket, or at a new Hetzner, Backblaze, or Cloudflare bucket.
-            Anything S3-compatible works.
-          </p>
-        </div>
-        
-        <div class="playbook-step">
-          <div class="step-number">02</div>
-          <h3>Scan</h3>
-          <p>
-            Use the Delta Efficiency Panel to scan a sample prefix and
-            check that the compression is in the range that justifies the
-            migration.
-          </p>
-        </div>
-
-        <div class="playbook-step">
-          <div class="step-number">03</div>
-          <h3>Stage</h3>
-          <p>
-            Stage the migration one bucket at a time with per-bucket
-            aliases. Freeze writes during the window with
-            <code>quota_bytes: 0</code>.
-          </p>
-        </div>
-
-        <div class="playbook-step">
-          <div class="step-number">04</div>
-          <h3>Cutover</h3>
-          <p>
-            Cut over your apps' S3 endpoint to DeltaGlider. The SDKs
-            stay as they are.
-          </p>
-        </div>
-
-        <div class="playbook-step">
-          <div class="step-number">05</div>
-          <h3>Replicate</h3>
-          <p>
-            If you need a DR region, run replication rules to mirror new
-            writes to it.
-          </p>
-        </div>
-      </div>
-
-      <div class="playbook-footer">
+    <div class="tax-grid">
+      <div>
         <p>
-          The Commercial plan's support helps with each of these steps.
-          See <a href="/support">the 30-day support trial</a>.
+          The tax lands on the write path, once, where CI is the one
+          waiting: the xdelta3 encode makes a single-stream upload about
+          twelve times slower. Reads are the path a person feels. They
+          pay about 30% on time to first byte when the reference is cold
+          and nothing when it is warm. Encryption is effectively free.
+        </p>
+
+        <p class="case-study-link">
+          <a href="/docs/explanation/the-compute-tax">The full numbers and methodology</a>
         </p>
       </div>
-    </section>
-
-    <section class="cta">
-      <h2>Next step</h2>
-      <div class="hero-ctas">
-        <a href="/pricing#calculator" class="btn btn-primary">Try the savings calculator</a>
-        <a href="/support" class="btn">Start a 30-day trial</a>
+      <div class="tax-scene">
+        <Scene name="stopwatch" label="A stopwatch next to Delta, who carries a thin slice with a worried face: the upload takes longer" />
       </div>
-    </section>
-  </div>
+    </div>
+
+    <StickyNote title="When it does not help" tilt={-1}>
+      <p>
+        Compressed media and <code>.tar.gz</code> archives are stored
+        whole, and a file with no earlier version has nothing to delta
+        against. Each costs what it costs on plain S3.
+        <a href="/how-it-works">Where it does not help</a>.
+      </p>
+    </StickyNote>
+  </ProductBand>
+
+  <ProductBand class="in-progress">
+    <Chapter>Dogfooding</Chapter>
+    <h2>ReadonlyREST's build catalog now lives on Hetzner</h2>
+
+    <p>
+      Beshu Tech migrated its own ReadonlyREST build catalog,
+      1.71 TB on AWS S3, to Hetzner through DeltaGlider. The
+      catalog now takes 134 GB, roughly 1,270% smaller, and serves
+      production downloads today.
+    </p>
+    <BigNumber value="1.71 TB → 134 GB" label="the catalog, roughly 1,270% smaller" />
+    <p class="case-study-link"><a href="/case-studies/readonlyrest-builds">Read the full case study</a></p>
+
+    <h3 class="card-title">Verified results</h3>
+    <CompressionResultsTable detailed={false} />
+  </ProductBand>
+
+  <ProductBand tone="deep" class="playbook">
+    <Chapter>The path</Chapter>
+    <h2>What a migration looks like</h2>
+
+    <ol class="playbook-grid">
+        <li class="playbook-step">
+          <div class="step-pic"><Scene name="proxy" label="Pip waves from beside Delta, the new proxy, with sparkles" /></div>
+          <div class="step-text">
+            <h3><span class="step-n">1.</span> Deploy</h3>
+            <p>Run DeltaGlider in your VPC. Point it at your existing AWS bucket, or at a new Hetzner, Backblaze, or Cloudflare bucket. Anything S3-compatible works.</p>
+          </div>
+        </li>
+        <li class="playbook-step">
+          <div class="step-pic"><Scene name="check" label="Delta checks a box through a magnifier, next to a check mark" /></div>
+          <div class="step-text">
+            <h3><span class="step-n">2.</span> Scan</h3>
+            <p>Use the Delta Efficiency Panel to scan a sample prefix and check that the compression is in the range that justifies the migration.</p>
+          </div>
+        </li>
+        <li class="playbook-step">
+          <div class="step-pic"><Scene name="pails" label="Three small pails in a row, one by one" /></div>
+          <div class="step-text">
+            <h3><span class="step-n">3.</span> Stage</h3>
+            <p>Stage the migration one bucket at a time with per-bucket aliases. Freeze writes during the window with <code>quota_bytes: 0</code>.</p>
+          </div>
+        </li>
+        <li class="playbook-step">
+          <div class="step-pic"><Scene name="barrow" label="Pip pushes a wheelbarrow of boxes to a new pail" /></div>
+          <div class="step-text">
+            <h3><span class="step-n">4.</span> Cutover</h3>
+            <p>Cut over your apps' S3 endpoint to DeltaGlider. The SDKs stay as they are.</p>
+          </div>
+        </li>
+        <li class="playbook-step">
+          <div class="step-pic"><ProductScene name="twin-pails" label="Two pails with an arrow between them, each holding the same box and slice" /></div>
+          <div class="step-text">
+            <h3><span class="step-n">5.</span> Replicate</h3>
+            <p>If you need a DR region, run replication rules to mirror new writes to it.</p>
+          </div>
+        </li>
+    </ol>
+
+    <p class="playbook-footer">
+      The Commercial plan's support helps with each of these steps.
+      See <a href="/support">the 30-day support trial</a>.
+    </p>
+  </ProductBand>
+
+  <ProductBand class="cta">
+    <h2>Next step</h2>
+    <Signpost
+      label="Next step"
+      arms={[
+        { label: 'Try the savings calculator', href: '/pricing#calculator' },
+        { label: 'Start a 30-day trial', href: '/support' },
+      ]}
+    />
+  </ProductBand>
 </BaseLayout>
 
 <style>
-  /* Four columns do not fit a phone: scroll the table, not the page. */
-  .tax-scroll { overflow-x: auto; }
-
-  /* === Hero Section === */
-  .saas-hero {
-    padding: 6rem 0 4rem;
-    background: var(--paper);
-    overflow: hidden;
-  }
-
-  .hero-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 4rem;
-    align-items: center;
-  }
-
-  @media (min-width: 1024px) {
-    .hero-grid {
-      grid-template-columns: 1.2fr 1fr;
-    }
-  }
-
-  .saas-hero h1 {
-    font-size: var(--fs-display);
-    line-height: 1.05;
-    margin-bottom: 1.5rem;
-  }
-
   .hero-visual { min-width: 0; }
+  .tax-grid { display: grid; gap: 2rem; align-items: center; margin-top: 1rem; }
+  .tax-scene { max-width: 300px; }
+  .tax-scene :global(.dg-scene) { width: 100%; }
+  @media (min-width: 900px) { .tax-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 3rem; } }
+  .case-study-link { margin-top: 1.5rem; font-weight: 800; }
+  .card-title { margin: 0 0 0.5rem; }
 
-  /* === Rhythm & Layouts === */
-  .compute-tax { margin-top: 4.5rem; }
-  .in-progress,
-  .playbook,
-  .cta {
-    margin: 6rem 0;
-  }
-
-  /* === In Progress Grid === */
-  .in-progress-grid {
-    display: grid;
-    /* minmax(0, …) so the results table scrolls inside its card
-       instead of widening the page on phones. */
-    grid-template-columns: minmax(0, 1fr);
-    gap: 3rem;
-  }
-
-  @media (min-width: 1024px) {
-    .in-progress-grid {
-      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-      align-items: center;
-    }
-  }
-
-  .results-card {
-    background: var(--paper-white);
-    border: 1px solid var(--rule);
-    border-radius: var(--r-md);
-    padding: 1.5rem;
-  }
-  .results-card :global(.table-scroll) { margin-bottom: 0; }
-  .results-card :global(.compact-table) { min-width: 0; }
-
-  .card-title {
-    font-size: var(--fs-h3);
-    color: var(--ink);
-    margin: 0 0 1rem;
-  }
-
-  .case-study-link {
-    margin-top: 2rem;
-    font-weight: 600;
-  }
-
-  /* === Playbook Grid === */
-  /* The playbook is a real sequence: one numbered step per row. */
-  .playbook-grid {
-    display: grid;
-    gap: 0;
-    margin: 2rem 0 2.5rem;
-    max-width: 46rem;
-  }
-
-  .playbook-step {
-    display: grid;
-    grid-template-columns: 3rem minmax(0, 1fr);
-    column-gap: 1rem;
-    padding: 1.25rem 0;
-    border-top: 1px solid var(--rule);
-  }
-  .playbook-step:last-child { border-bottom: 1px solid var(--rule); }
-
-  .step-number {
-    grid-row: span 2;
-    font-family: var(--font-mono);
-    font-size: 1rem;
-    font-weight: 700;
-    color: var(--teal-ink);
-    line-height: 1.6;
-  }
-
-  .playbook-step h3 {
-    font-size: var(--fs-h3);
-    margin: 0 0 0.35rem;
-    color: var(--ink);
-  }
-
-  .playbook-step p {
-    color: var(--ink-soft);
-    margin: 0;
-  }
-
-  .playbook-footer {
-    max-width: var(--measure);
-    color: var(--ink-soft);
-  }
-
-  /* Phones: 8rem section gaps, 2rem card padding and a 3rem heading
-     margin inside each step left more air than text. */
-  @media (max-width: 599px) {
-    .in-progress,
-    .playbook,
-    .cta {
-      margin: 4.5rem 0;
-    }
-    .results-card {
-      padding: 1.25rem;
-    }
-    .playbook-step { grid-template-columns: 2.25rem minmax(0, 1fr); }
-    .playbook-step p {
-      font-size: 1rem;
-    }
+  /* The five steps are a path: a dashed ink line runs behind the pictures. */
+  .playbook-grid { list-style: none; margin: 2.5rem 0; padding: 0; max-width: none; display: grid; gap: 2rem 1.5rem; position: relative; }
+  .playbook-step { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 1rem; align-items: start; margin: 0; position: relative; }
+  .step-pic :global(.dg-scene) { width: 100%; }
+  .step-text h3 { margin: 0 0 0.35rem; font-size: var(--fs-h3); }
+  .step-n { font-family: var(--font-hand); color: var(--teal-ink); }
+  .step-text p { margin: 0; }
+  .playbook-footer { max-width: var(--measure); }
+  @media (min-width: 900px) {
+    .playbook-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .playbook-grid::before { content: ''; position: absolute; left: 0; right: 0; top: 4.5rem; border-top: 3px dashed var(--ink); }
+    .playbook-step { grid-template-columns: 1fr; }
+    .step-pic { position: relative; }
   }
 </style>

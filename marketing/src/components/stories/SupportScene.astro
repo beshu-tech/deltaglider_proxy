@@ -1,0 +1,59 @@
+---
+// Support scenes (160 x 130): a letter, the clock, the review call, a calm pair. No text inside.
+import Delta from '../storybook/Delta.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+import '../storybook/storybook.css';
+
+interface Props { name: 'mail' | 'clock' | 'review' | 'together'; label: string }
+const { name, label } = Astro.props;
+const G = 112;
+---
+<svg class="support-scene" viewBox="0 0 160 130" role="img" aria-label={label}>
+  <rect class="sb-ink-fill" x="7" y="7" width="150" height="120" rx="10" />
+  <rect class="sb-paper sb-shape" x="3" y="3" width="150" height="120" rx="10" />
+  <rect class="sb-paper" x="5" y="5" width="146" height="116" rx="9" filter="url(#sb-grain)" />
+  <path class="sb-ink sb-thin" d={`M12 ${G + 1} q66 -2 136 0`} />
+
+  {name === 'mail' && (
+    <>
+      <Pip pose="present" mood="happy" x={46} y={G} scale={0.6} />
+      <g filter="url(#sb-wobble)" transform="rotate(-8 108 52)">
+        <rect class="sb-white sb-shape" x="84" y="38" width="48" height="32" rx="3" />
+        <path class="sb-ink sb-thin" d="M85 40 L108 58 L131 40" />
+      </g>
+      <Prop kind="sparkle" x={138} y={34} scale={0.7} />
+      <Delta pose="wave" mood="happy" x={118} y={G} scale={0.42} />
+    </>
+  )}
+
+  {name === 'clock' && (
+    <>
+      <Prop kind="stopwatch" x={44} y={G} scale={1.1} />
+      <Delta pose="stand" mood="proud" x={112} y={G} scale={0.58} />
+      <Prop kind="tick" x={74} y={46} scale={0.9} />
+    </>
+  )}
+
+  {name === 'review' && (
+    <>
+      <Prop kind="laptop" x={106} y={G}>
+        <Prop kind="tick" x={0} y={8} scale={0.5} />
+      </Prop>
+      <Delta pose="hold" mood="calm" x={44} y={G} scale={0.58} />
+      <Prop kind="magnifier" x={52} y={62} rotate={90} scale={0.8} />
+    </>
+  )}
+
+  {name === 'together' && (
+    <>
+      <Pip pose="stand" mood="happy" x={52} y={G} scale={0.6} />
+      <Delta pose="wave" mood="happy" x={108} y={G} scale={0.52} />
+      <Prop kind="sparkle" x={80} y={36} scale={0.8} />
+    </>
+  )}
+</svg>
+
+<style>
+  .support-scene { display: block; width: 100%; max-width: 12rem; height: auto; }
+</style>

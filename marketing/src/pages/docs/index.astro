@@ -2,21 +2,21 @@
 // /docs — the documentation landing. Groups + ordering come from the shared
 // manifest, so it mirrors the in-product docs landing exactly.
 import DocsLayout from '../../layouts/DocsLayout.astro';
-import Glyph from '../../components/Glyph.astro';
+import DocsDoor from '../../components/drawings/DocsDoor.astro';
 import WhereItSits from '../../components/drawings/WhereItSits.astro';
 import { docsByGroup } from '../../lib/docs';
 
 const groups = docsByGroup();
 
-// Group id → pictogram (see Glyph.astro for the set).
-const GROUP_GLYPHS: Record<string, any> = {
-  'Start here': 'flag',
-  'Guides: deploy & operate': 'wrench',
-  'Guides: storage & data': 'replicate',
-  'Guides: access & security': 'shield-key',
-  'Reference': 'book',
-  'Concepts': 'bulb',
-};
+const slugify = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+// One door per kind of page (the four quadrants of the docs).
+const DOORS = [
+  { kind: 'learn', label: 'A teal door, and Pip ready to learn', eyebrow: 'Learn', title: 'See your first delta savings', note: 'Go from zero to a working proxy with measurable compression.', href: '/docs/tutorials/first-delta-savings', go: 'Start the tutorial' },
+  { kind: 'do', label: 'A mustard door, and Delta carrying a box', eyebrow: 'Get a job done', title: 'Take a proxy to production', note: 'Step-by-step guides for deploying, running and securing the proxy.', href: '/docs/how-to/go-to-production', go: 'Open the guides' },
+  { kind: 'lookup', label: 'A denim door, and Delta with a magnifier', eyebrow: 'Look something up', title: 'Configuration reference', note: 'Every config field, with its type, default, and hot-reload behavior.', href: '/docs/reference/configuration', go: 'Open the reference' },
+  { kind: 'why', label: 'A tomato door, and Pip with a question', eyebrow: 'Understand it', title: 'How delta compression works', note: "Which files compress, which don't, and why.", href: '/docs/explanation/delta-compression', go: 'Read the concept' },
+] as const;
 ---
 
 <DocsLayout
@@ -44,34 +44,27 @@ const GROUP_GLYPHS: Record<string, any> = {
       Every page is also plain markdown at its URL plus <code>.md</code>, for example
       <a href="/docs/reference/configuration.md"><code>/docs/reference/configuration.md</code></a>.
     </p>
-
-    <p class="docs-landing-start-label">Recommended starting points</p>
-    <div class="docs-landing-start">
-      <a class="docs-start-card" href="/docs/tutorials/first-delta-savings">
-        <span class="docs-start-eyebrow">Start here</span>
-        <span class="docs-start-title">See your first delta <span class="docs-start-nowrap">savings</span></span>
-        <span class="docs-start-note">Go from zero to a working proxy with measurable compression.</span>
-      </a>
-      <a class="docs-start-card" href="/docs/explanation/delta-compression">
-        <span class="docs-start-eyebrow">Understand it</span>
-        <span class="docs-start-title">How delta compression <span class="docs-start-nowrap">works</span></span>
-        <span class="docs-start-note">Which files compress, which don't, and why.</span>
-      </a>
-      <a class="docs-start-card" href="/docs/reference/configuration">
-        <span class="docs-start-eyebrow">Reference</span>
-        <span class="docs-start-title">Configuration <span class="docs-start-nowrap">reference</span></span>
-        <span class="docs-start-note">Every config field, with its type, default, and hot-reload behavior.</span>
-      </a>
-    </div>
-
   </header>
 
+  <h2 class="docs-doors-title">Where do you want to go?</h2>
+  <p class="docs-doors-lede">Pick the door that matches what you need right now. Every page below is behind one of them.</p>
+  <ul class="docs-doors">
+    {DOORS.map((d) => (
+      <li class="docs-door">
+        <a href={d.href}>
+          <span class="docs-door-art"><DocsDoor kind={d.kind} label={d.label} /></span>
+          <span class="docs-door-kind">{d.eyebrow}</span>
+          <span class="docs-door-title">{d.title}</span>
+          <span class="docs-door-note">{d.note}</span>
+          <span class="docs-door-go">{d.go} →</span>
+        </a>
+      </li>
+    ))}
+  </ul>
+
   {groups.map((g) => (
-    <section class="docs-landing-group">
-      <h2 class="docs-landing-group-title">
-        <Glyph name={GROUP_GLYPHS[g.group.id] ?? 'book'} />
-        <span>{g.group.id}</span>
-      </h2>
+    <section class="docs-landing-group" id={slugify(g.group.id)}>
+      <h2>{g.group.id}</h2>
       <p class="docs-landing-tagline">{g.group.tagline}</p>
       <ul class="docs-landing-list">
         {g.docs.filter((d) => d.slug !== '').map((d) => (

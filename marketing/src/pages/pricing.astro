@@ -21,6 +21,17 @@ import {
 import { BRACKETS, SCHEMA_OFFER_BRACKETS, FREE_GRANT_TB } from '../lib/brackets';
 import '../styles/calculator.css';
 import SavingsStory from '../components/stories/SavingsStory.astro';
+import PricingScene from '../components/drawings/PricingScene.astro';
+import Button from '../components/kit/Button.astro';
+import Bubble from '../components/kit/Bubble.astro';
+import PriceTag from '../components/kit/PriceTag.astro';
+import Signpost from '../components/kit/Signpost.astro';
+
+const NEXT_STEPS = [
+  { label: 'Run it free', href: '/docs/tutorials/first-delta-savings' },
+  { label: '30-day support trial', href: '/support' },
+  { label: 'Talk to sales', href: 'mailto:sales@beshu.tech?subject=DeltaGlider%20-%20Sales%20inquiry' },
+];
 
 const title = 'Pricing — DeltaGlider';
 const description =
@@ -84,8 +95,8 @@ function renderDescription(id: string, description: string): string {
             seconds, even when the answer is no. We don't ask for your email.
           </p>
           <div class="hero-ctas">
-            <a href="#calculator" class="btn btn-brand">Estimate your savings</a>
-            <a href="#plans" class="btn">See the plans</a>
+            <Button variant="primary" href="#calculator">Estimate your savings</Button>
+            <Button href="#plans">See the plans</Button>
           </div>
         </div>
         <SavingsStory />
@@ -102,60 +113,39 @@ function renderDescription(id: string, description: string): string {
     <section class="tiers" id="plans">
       <h2>What you'd pay</h2>
 
-      <h3>Free & evaluation</h3>
-      <div class="pricing-stack">
+      <h3 class="tier-group">Free & evaluation</h3>
+      <div class="tags">
         {
-          freeTiers.map((b) => {
-            return (
-              <div class="pricing-row">
-                <div class="pr-tier">
-                  <h4 class="tier-title">{b.name}</h4>
-                </div>
-                <div class="pr-price">
-                  <span class="price-val">{b.priceLabel}</span>
-                </div>
-                <div class="pr-desc" set:html={renderDescription(b.id, b.description)} />
-              </div>
-            );
-          })
+          freeTiers.map((b) => (
+            <PriceTag name={b.name} price={b.priceLabel}>
+              <p set:html={renderDescription(b.id, b.description)} />
+            </PriceTag>
+          ))
         }
       </div>
 
-      <h3 class="tiers-commercial-header">Commercial</h3>
-      <div class="pricing-stack">
+      <h3 class="tier-group">Commercial</h3>
+      <div class="tags">
         {
-          commercialTiers.map((b) => {
-            return (
-              <div class="pricing-row pricing-row-commercial">
-                <div class="pr-tier">
-                  <h4 class="tier-title">{b.name}</h4>
-                </div>
-                <div class="pr-price">
-                  <span class="price-val">{b.priceLabel}</span>
-                </div>
-                <div class="pr-desc" set:html={renderDescription(b.id, b.description)} />
-              </div>
-            );
-          })
+          commercialTiers.map((b) => (
+            <PriceTag name={b.name} price={b.priceLabel} featured>
+              <p set:html={renderDescription(b.id, b.description)} />
+            </PriceTag>
+          ))
         }
+        <div class="tags-scene">
+          <PricingScene name="plans" label="Price tags hang on a string while Pip and Delta wait to see which one fits." />
+        </div>
       </div>
 
-      <h3>Enterprise & OEM</h3>
-      <div class="pricing-stack">
+      <h3 class="tier-group">Enterprise & OEM</h3>
+      <div class="tags">
         {
-          customTiers.map((b) => {
-            return (
-              <div class="pricing-row">
-                <div class="pr-tier">
-                  <h4 class="tier-title">{b.name}</h4>
-                </div>
-                <div class="pr-price">
-                  <span class="price-val">{b.priceLabel}</span>
-                </div>
-                <div class="pr-desc" set:html={renderDescription(b.id, b.description)} />
-              </div>
-            );
-          })
+          customTiers.map((b) => (
+            <PriceTag name={b.name} price={b.priceLabel}>
+              <p set:html={renderDescription(b.id, b.description)} />
+            </PriceTag>
+          ))
         }
       </div>
     </section>
@@ -252,178 +242,198 @@ function renderDescription(id: string, description: string): string {
     </section>
 
     <section class="faq">
-      <div class="faq-header">
-        <h2>Frequently asked</h2>
+      <h2>Frequently asked</h2>
+
+            <div class="faq-group">
+        <div class="faq-group-head">
+          <PricingScene name="licence" label="Pip reads the licence and looks for the catch." />
+          <h3>The licence</h3>
+        </div>
+        <div class="qa">
+          <Bubble who="pip"><h4>Is DeltaGlider still open source?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              DeltaGlider is source-available. You can read and build every
+              line of the public source, and there are no license keys. The
+              license doesn't meet the OSI definition of open source. Every
+              release automatically becomes Apache-2.0, an open source
+              license, two years after it ships. Releases up to v1.17.0
+              were GPL-3.0 and stay GPL-3.0 forever.
+            </p>
+          </Bubble>
+        </div>
+        <div class="qa">
+          <Bubble who="pip"><h4>We run DeltaGlider for a client. Do we need OEM?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              No, if you run it for one client inside infrastructure that
+              the client controls. The license treats that as the client's
+              own production use, so the client's footprint and the client's
+              plan apply. You need OEM when you run DeltaGlider as a hosted,
+              managed or multi-tenant service that you offer to third
+              parties.
+            </p>
+          </Bubble>
+        </div>
+        <div class="qa">
+          <Bubble who="pip"><h4>We ship a product that includes DeltaGlider</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              Then you need an OEM license. The free grant does not cover a
+              copy of DeltaGlider that a customer received as part of a
+              commercial product or appliance, unless the vendor holds an OEM
+              license that covers that use. The OEM license covers your
+              customers, so they do not each need their own plan.
+            </p>
+          </Bubble>
+        </div>
+        <div class="qa">
+          <Bubble who="pip"><h4>What stops me from just using the free grant forever?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              Nothing, if you stay under it. The grant exists so that small
+              teams, homelabs, and startups never pay. Above it, the license
+              text itself requires a commercial license. The software doesn't
+              enforce that, so whether you honor it is a question for your
+              compliance process.
+            </p>
+          </Bubble>
+        </div>
       </div>
 
-      <div class="faq-grid">
-        <div class="faq-item">
-          <h3>Is DeltaGlider still open source?</h3>
-          <p>
-            DeltaGlider is source-available. You can read and build every
-            line of the public source, and there are no license keys. The
-            license doesn't meet the OSI definition of open source. Every
-            release automatically becomes Apache-2.0, an open source
-            license, two years after it ships. Releases up to v1.17.0
-            were GPL-3.0 and stay GPL-3.0 forever.
-          </p>
+      <div class="faq-group">
+        <div class="faq-group-head">
+          <PricingScene name="counting" label="Pip counts the buckets, and wonders which ones count." />
+          <h3>What counts</h3>
         </div>
-
-        <div class="faq-item">
-          <h3>Why one flat price instead of brackets?</h3>
-          <p>
-            Support effort doesn't scale with your bytes, and charging
-            more the better the compression works taxed the product for
-            doing its job. Above the free grant and up to 1 PB, every
-            organization gets the same plan, with the license, support,
-            and signed builds all included. The price is per
-            organization, not per deployment, so a new cluster or region
-            does not add to it. If your savings are $200k/yr, good: the
-            price stays $5k.
-          </p>
+        <div class="qa">
+          <Bubble who="pip"><h4>Replication doubles my footprint. Do you count it twice?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              Yes, when DeltaGlider writes the copy. The license counts every
+              stored copy that DeltaGlider writes, so a bucket that
+              DeltaGlider replicates to a second region counts twice. The
+              redundancy that your storage provider runs by itself, such as
+              S3 cross-region replication that you turn on at the provider,
+              does not count, because DeltaGlider does not write those bytes.
+            </p>
+          </Bubble>
         </div>
-
-        <div class="faq-item">
-          <h3>Why is the plan $5k? That feels high for "support."</h3>
-          <p>
-            Support is only part of what you pay for. The $5k buys the
-            license above the {FREE_GRANT_TB} TB grant, an SLA on critical
-            infrastructure, and a direct email line to the engineers who
-            wrote the proxy. The calculator above shows what DeltaGlider
-            saves you at your size, compared with the plan price.
-          </p>
+        <div class="qa">
+          <Bubble who="pip"><h4>What counts as my organization?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              Your organization is your company together with every company
+              that controls it, that it controls, or that is under common
+              control with it. Control means more than 50% of the voting
+              shares. So a parent company and its subsidiaries share one
+              {FREE_GRANT_TB} TB grant and need one Commercial plan, not one
+              for each subsidiary.
+            </p>
+          </Bubble>
         </div>
-
-        <div class="faq-item">
-          <h3>What happens if I cross the {FREE_GRANT_TB} TB line mid-year?</h3>
-          <p>
-            Nothing breaks and no feature switches off. The software keeps
-            working, and the admin dashboard shows your footprint, so you
-            can see when the monthly average crosses the line. At that
-            point you buy the Commercial plan. The proxy doesn't phone home, and we send no
-            surprise invoices.
-          </p>
+        <div class="qa">
+          <Bubble who="pip"><h4>What about a migration that briefly doubles a bucket?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              The footprint is the average over a calendar month of one
+              measurement a day. A migration that holds two copies of a
+              bucket raises the average only for the days that both copies
+              exist. For example, a second copy that exists for 3 days of a
+              30-day month adds a tenth of the bucket's size to that month's
+              footprint.
+            </p>
+          </Bubble>
         </div>
-
-        <div class="faq-item">
-          <h3>Replication doubles my footprint. Do you count it twice?</h3>
-          <p>
-            Yes, when DeltaGlider writes the copy. The license counts every
-            stored copy that DeltaGlider writes, so a bucket that
-            DeltaGlider replicates to a second region counts twice. The
-            redundancy that your storage provider runs by itself, such as
-            S3 cross-region replication that you turn on at the provider,
-            does not count, because DeltaGlider does not write those bytes.
-          </p>
+        <div class="qa">
+          <Bubble who="pip"><h4>What happens if I cross the {FREE_GRANT_TB} TB line mid-year?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              Nothing breaks and no feature switches off. The software keeps
+              working, and the admin dashboard shows your footprint, so you
+              can see when the monthly average crosses the line. At that
+              point you buy the Commercial plan. The proxy doesn't phone home, and we send no
+              surprise invoices.
+            </p>
+          </Bubble>
         </div>
+      </div>
 
-        <div class="faq-item">
-          <h3>What counts as my organization?</h3>
-          <p>
-            Your organization is your company together with every company
-            that controls it, that it controls, or that is under common
-            control with it. Control means more than 50% of the voting
-            shares. So a parent company and its subsidiaries share one
-            {FREE_GRANT_TB} TB grant and need one Commercial plan, not one
-            for each subsidiary.
-          </p>
+      <div class="faq-group">
+        <div class="faq-group-head">
+          <PricingScene name="cost" label="Delta weighs the price against the saving." />
+          <h3>What it costs</h3>
         </div>
-
-        <div class="faq-item">
-          <h3>We run DeltaGlider for a client. Do we need OEM?</h3>
-          <p>
-            No, if you run it for one client inside infrastructure that
-            the client controls. The license treats that as the client's
-            own production use, so the client's footprint and the client's
-            plan apply. You need OEM when you run DeltaGlider as a hosted,
-            managed or multi-tenant service that you offer to third
-            parties.
-          </p>
+        <div class="qa">
+          <Bubble who="pip"><h4>Why one flat price instead of brackets?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              Support effort doesn't scale with your bytes, and charging
+              more the better the compression works taxed the product for
+              doing its job. Above the free grant and up to 1 PB, every
+              organization gets the same plan, with the license, support,
+              and signed builds all included. The price is per
+              organization, not per deployment, so a new cluster or region
+              does not add to it. If your savings are $200k/yr, good: the
+              price stays $5k.
+            </p>
+          </Bubble>
         </div>
-
-        <div class="faq-item">
-          <h3>We ship a product that includes DeltaGlider</h3>
-          <p>
-            Then you need an OEM license. The free grant does not cover a
-            copy of DeltaGlider that a customer received as part of a
-            commercial product or appliance, unless the vendor holds an OEM
-            license that covers that use. The OEM license covers your
-            customers, so they do not each need their own plan.
-          </p>
+        <div class="qa">
+          <Bubble who="pip"><h4>Why is the plan $5k? That feels high for "support."</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              Support is only part of what you pay for. The $5k buys the
+              license above the {FREE_GRANT_TB} TB grant, an SLA on critical
+              infrastructure, and a direct email line to the engineers who
+              wrote the proxy. The calculator above shows what DeltaGlider
+              saves you at your size, compared with the plan price.
+            </p>
+          </Bubble>
         </div>
-
-        <div class="faq-item">
-          <h3>What about a migration that briefly doubles a bucket?</h3>
-          <p>
-            The footprint is the average over a calendar month of one
-            measurement a day. A migration that holds two copies of a
-            bucket raises the average only for the days that both copies
-            exist. For example, a second copy that exists for 3 days of a
-            30-day month adds a tenth of the bucket's size to that month's
-            footprint.
-          </p>
+        <div class="qa">
+          <Bubble who="pip"><h4>I'm under the grant. Do I still get the trial?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              Yes. The 30-day trial gives you the Commercial plan's support
+              regardless of your size, so you can try it before you need
+              it. See <a href="/support">the support trial</a>.
+            </p>
+          </Bubble>
         </div>
-
-        <div class="faq-item">
-          <h3>I'm under the grant. Do I still get the trial?</h3>
-          <p>
-            Yes. The 30-day trial gives you the Commercial plan's support
-            regardless of your size, so you can try it before you need
-            it. See <a href="/support">the support trial</a>.
-          </p>
+        <div class="qa">
+          <Bubble who="pip"><h4>How do I get a real compression number on my own data?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              Run
+              <code>docker run --rm -it -p 9000:9000 -v dgp-data:/data -e DGP_AUTHENTICATION=none beshultd/deltaglider_proxy</code>,
+              copy a sample of your data in, and read the Delta Efficiency
+              Panel at <code>/_/admin/diagnostics/delta-efficiency</code>.
+              No data leaves your network. Or talk to us and we'll help you
+              set it up.
+            </p>
+          </Bubble>
         </div>
-
-        <div class="faq-item">
-          <h3>How do I get a real compression number on my own data?</h3>
-          <p>
-            Run
-            <code>docker run --rm -it -p 9000:9000 -v dgp-data:/data -e DGP_AUTHENTICATION=none beshultd/deltaglider_proxy</code>,
-            copy a sample of your data in, and read the Delta Efficiency
-            Panel at <code>/_/admin/diagnostics/delta-efficiency</code>.
-            No data leaves your network. Or talk to us and we'll help you
-            set it up.
-          </p>
-        </div>
-
-        <div class="faq-item">
-          <h3>What does it cost in speed?</h3>
-          <p>
-            The compute tax lands on writes, once: delta encoding makes a
-            single-stream upload roughly twelve times slower, on the CI
-            path, where nobody waits on it. Reads pay about 30% on time
-            to first byte when cold and nothing when warm. Encryption is
-            effectively free. The measured numbers and the methodology
-            are in
-            <a href="/docs/explanation/the-compute-tax">the compute tax</a>.
-          </p>
-        </div>
-
-        <div class="faq-item">
-          <h3>What stops me from just using the free grant forever?</h3>
-          <p>
-            Nothing, if you stay under it. The grant exists so that small
-            teams, homelabs, and startups never pay. Above it, the license
-            text itself requires a commercial license. The software doesn't
-            enforce that, so whether you honor it is a question for your
-            compliance process.
-          </p>
+        <div class="qa">
+          <Bubble who="pip"><h4>What does it cost in speed?</h4></Bubble>
+          <Bubble who="delta">
+            <p>
+              The compute tax lands on writes, once: delta encoding makes a
+              single-stream upload roughly twelve times slower, on the CI
+              path, where nobody waits on it. Reads pay about 30% on time
+              to first byte when cold and nothing when warm. Encryption is
+              effectively free. The measured numbers and the methodology
+              are in
+              <a href="/docs/explanation/the-compute-tax">the compute tax</a>.
+            </p>
+          </Bubble>
         </div>
       </div>
     </section>
 
     <section class="cta">
       <h2>Next step</h2>
-
-      <div class="hero-ctas">
-        <a href="/docs/tutorials/first-delta-savings" class="btn btn-primary">Run it free</a>
-        <a href="/support" class="btn">30-day support trial</a>
-        <a
-          href="mailto:sales@beshu.tech?subject=DeltaGlider%20-%20Sales%20inquiry"
-          class="btn"
-        >
-          Talk to sales
-        </a>
-      </div>
+      <Signpost arms={NEXT_STEPS} />
     </section>
   </div>
 </BaseLayout>
@@ -434,68 +444,7 @@ function renderDescription(id: string, description: string): string {
   .commercial,
   .faq,
   .cta {
-    margin: 3rem 0;
-  }
-
-  /* === FAQ Redesign === */
-  .faq-header {
-    margin-bottom: 2.5rem;
-    padding-bottom: 1rem;
-    border-bottom: 1px solid var(--rule);
-  }
-
-  .faq-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 2.5rem;
-  }
-
-  @media (min-width: 768px) {
-    .faq-grid {
-      grid-template-columns: repeat(2, 1fr);
-      gap: 3.5rem 3rem;
-    }
-  }
-
-  .faq-item {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-
-  .faq-item h3 {
-    margin: 0;
-    font-size: 1.15rem;
-    font-weight: 600;
-    color: var(--ink);
-    line-height: 1.4;
-  }
-
-  .faq-item p {
-    margin: 0;
-    font-size: 1rem;
-    color: var(--ink-soft);
-    line-height: 1.6;
-  }
-
-  .faq-item a {
-    color: var(--teal-ink);
-    text-decoration: underline;
-    text-underline-offset: 4px;
-    text-decoration-color: var(--teal-ink);
-    transition: text-decoration-color 0.2s ease;
-  }
-
-  .faq-item a:hover {
-    text-decoration-color: var(--teal-ink);
-  }
-
-  .faq-item code {
-    background: var(--paper-deep);
-    padding: 0.15rem 0.3rem;
-    border-radius: 4px;
-    font-size: 0.95em;
-    color: var(--ink);
+    margin: 4rem 0;
   }
 
   /* === Hero: the copy left, the savings story right (the home hero grammar) === */
@@ -503,7 +452,6 @@ function renderDescription(id: string, description: string): string {
     /* Extra bottom padding: the calculator overlaps the hero edge. */
     padding-block: 4.5rem 8rem;
     background: var(--paper);
-    border-bottom: 1px solid var(--rule);
   }
   .calculator-hero-copy { min-width: 0; }
   .calculator-hero h1 {
@@ -516,9 +464,7 @@ function renderDescription(id: string, description: string): string {
   .calculator-hero .hero-ctas { margin-top: 1.75rem; }
   .calculator-hero :global(.sb-panel) { max-width: 28rem; justify-self: center; }
 
-  .calculator-section {
-    padding-bottom: 4rem;
-  }
+  .calculator-section { padding-bottom: 4rem; }
 
   @media (max-width: 599px) {
     .calculator-hero { padding-block: 2rem 6.5rem; }
@@ -528,83 +474,58 @@ function renderDescription(id: string, description: string): string {
 
   .calculator-container {
     margin: -5rem auto 0; /* Pull up over the hero section */
-    max-width: 1040px; /* Make it significantly wider than measure-wide */
+    max-width: 1040px;
     position: relative;
     z-index: 10;
   }
 
-  /* === Tiers Layout === */
-  .tiers h3 {
-    margin-top: 3rem;
-    margin-bottom: 1rem;
-    font-size: 1.15rem;
-    color: var(--ink-soft);
-    border-bottom: 1px solid var(--rule);
-    padding-bottom: 0.5rem;
-  }
-  
-  .tiers h3.tiers-commercial-header {
-    color: var(--teal-ink);
-    border-bottom-color: var(--teal-wash);
-  }
-
-  .tier-title {
-    margin: 0;
+  /* === Plans: price tags on a string === */
+  .tier-group {
+    margin: 2.5rem 0 0;
+    font-family: var(--font-hand);
+    font-weight: 400;
     font-size: var(--fs-h3);
-    font-weight: 700;
-    color: var(--ink);
+    color: var(--teal-ink);
   }
-
-  /* === Pricing Stack Redesign === */
-  .pricing-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    margin-top: 1rem;
-  }
-
-  .pricing-row {
+  .tags {
     display: grid;
-    grid-template-columns: 1fr;
-    gap: 1rem;
-    background: var(--paper-white);
-    border: 1px solid var(--rule);
-    border-radius: var(--r-md);
-    padding: 1.5rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem 2rem;
+    align-items: start;
   }
-
   @media (min-width: 768px) {
-    .pricing-row {
-      grid-template-columns: 2fr 1.6fr 4fr;
-      align-items: center;
-      gap: 2rem;
-      padding: 1.75rem 2rem;
-    }
+    .tags { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
+  .tags-scene { align-self: center; max-width: 16rem; justify-self: center; width: 100%; }
+  .tags :global(.tag-body p) { margin: 0; font-size: var(--fs-small); line-height: 1.55; }
+  .tags :global(.pr-highlight) { font-weight: 800; }
+  .tags :global(.tag-body a) { color: var(--teal-ink); }
 
-  /* Prices in the body face, never wrapping. */
-  .pr-price .price-val {
-    font-size: 1.35rem;
-    font-weight: 800;
+  /* === FAQ: Pip asks, Delta answers === */
+  .faq-group { margin-top: 3rem; }
+  .faq-group-head {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    margin-bottom: 2rem;
+  }
+  .faq-group-head :global(.pr-scene) { width: 9rem; flex: none; }
+  .faq-group-head h3 { margin: 0; }
+  .qa { max-width: var(--measure-wide); margin-bottom: 2.75rem; }
+  .qa :global(.bubble) { margin-bottom: 1.75rem; }
+  .qa :global(.bubble--pip) { max-width: 46rem; margin-right: auto; }
+  .qa :global(.bubble--delta) { max-width: 46rem; margin-left: auto; margin-bottom: 0; }
+  .qa h4 { margin: 0.35rem 0 0; font-size: var(--fs-body); font-weight: 800; line-height: 1.4; color: var(--ink); }
+  .qa :global(.bubble-text a) { color: var(--teal-ink); }
+  .qa :global(.bubble-text code) {
+    background: var(--paper-deep);
+    padding: 0.1rem 0.3rem;
+    border-radius: 4px;
+    font-size: 0.95em;
     color: var(--ink);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
-
-  .pr-desc {
-    font-size: 1rem;
-    color: var(--ink-soft);
-    line-height: 1.55;
-    margin: 0;
+  @media (max-width: 599px) {
+    .faq-group-head :global(.pr-scene) { width: 6.5rem; }
   }
-
-  .pr-desc :global(.pr-highlight) {
-    color: var(--ink);
-    font-weight: 600;
-  }
-
-  /* The one published paid plan: a brand border, not a top stripe. */
-  .pricing-row-commercial {
-    border-color: var(--teal-ink);
-  }
-  .pricing-row-commercial .price-val { color: var(--teal-ink); }
 </style>

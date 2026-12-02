@@ -1,0 +1,56 @@
+---
+// DocsDoor — one storybook door per kind of docs page (the docs index). The
+// door colour tells the kind; the character shows the feeling. No text in it.
+import Box from '../storybook/Box.astro';
+import Delta from '../storybook/Delta.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+import '../storybook/storybook.css';
+
+type Kind = 'learn' | 'do' | 'lookup' | 'why';
+interface Props { kind: Kind; label: string }
+const { kind, label } = Astro.props;
+const G = 112;
+const DOOR = { learn: 'sb-teal', do: 'sb-mustard', lookup: 'sb-denim', why: 'sb-tomato' }[kind];
+---
+
+<svg class="dg-scene" viewBox="0 0 160 130" role="img" aria-label={label}>
+  <rect class="sb-paper" x="0" y="0" width="160" height="130" />
+  <rect class="sb-paper" x="0" y="0" width="160" height="130" filter="url(#sb-grain)" />
+  <path class="sb-ink sb-thin" d={`M12 ${G + 1} q66 -2 136 0`} />
+
+  <g filter="url(#sb-wobble)">
+    <rect class="sb-kraft-dark sb-shape" x="96" y="20" width="48" height="93" rx="3" />
+    <rect class={`${DOOR} sb-shape`} x="101" y="25" width="38" height="88" rx="2" />
+    <rect class="sb-white sb-shape sb-thin" x="107" y="33" width="26" height="22" rx="2" />
+    <circle class="sb-ink-fill" cx="131" cy="84" r="3" />
+  </g>
+
+  {kind === 'learn' && (
+    <>
+      <Pip pose="stand" mood="happy" x={50} y={G} scale={0.58} />
+      <Prop kind="sparkle" x={22} y={44} scale={0.7} />
+    </>
+  )}
+  {kind === 'do' && (
+    <>
+      <Delta pose="carry" mood="proud" x={52} y={G} scale={0.6} />
+      <Box x={32} y={G - 56} w={40} h={14} tilt={-3} />
+    </>
+  )}
+  {kind === 'lookup' && (
+    <>
+      <Box x={14} y={G - 15} w={44} h={14} />
+      <Box x={18} y={G - 29} w={38} h={14} tilt={2} />
+      <Delta pose="hold" mood="calm" x={72} y={G} scale={0.52} />
+      <Prop kind="magnifier" x={100} y={64} scale={0.8} />
+    </>
+  )}
+  {kind === 'why' && (
+    <>
+      <Pip pose="stand" mood="calm" x={50} y={G} scale={0.58} />
+      <Prop kind="question" x={22} y={46} scale={0.9} />
+      <Prop kind="sparkle" x={76} y={30} scale={0.7} />
+    </>
+  )}
+</svg>

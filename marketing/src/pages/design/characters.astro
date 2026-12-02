@@ -21,6 +21,8 @@ const pipPoses = [
   { pose: 'lift', mood: 'happy' },
   { pose: 'present', mood: 'proud' },
   { pose: 'cheer', mood: 'proud' },
+  { pose: 'think', mood: 'worried' },
+  { pose: 'point', mood: 'happy' },
 ] as const;
 const deltaPoses = [
   { pose: 'stand', mood: 'calm' },
@@ -28,6 +30,7 @@ const deltaPoses = [
   { pose: 'wave', mood: 'happy' },
   { pose: 'hold', mood: 'calm' },
   { pose: 'stand', mood: 'worried' },
+  { pose: 'shrug', mood: 'calm' },
 ] as const;
 const col = (i: number, n: number, w = 760) => Math.round((w / n) * (i + 0.5));
 ---

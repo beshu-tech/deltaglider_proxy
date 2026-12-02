@@ -1,352 +1,82 @@
 ---
-// ControlPlane.astro — "the other half of the product" section.
-// v2: the art-directed bento (fake policy JSON, glowing flowmap, lopsided
-// tall tile) is gone — decorative mock-UI sitting above REAL screenshots
-// always loses. Now: a plain editorial feature list, then the evidence —
-// three real admin-UI screens with always-visible captions and a lightbox
-// with prev/next navigation.
-const features = [
+// ControlPlane: chapter 6, "what else Delta does". Six jobs, each one a small scene (the old icon tiles are gone).
+import Scene from './drawings/Scene.astro';
+import HomeScene from './drawings/HomeScene.astro';
+
+const jobs = [
   {
-    glyph: 'shield-key',
+    scene: 'access',
+    label: 'Pip presents a key. Of two pails, one carries a check mark and the other a padlock: each user opens only what the rules allow.',
     title: 'Per-user auth & access control',
     desc: 'You get IAM with fine-grained ABAC permissions, plus OAuth/OIDC SSO with group mapping. That’s an access layer your budget object store doesn’t have.',
   },
   {
-    glyph: 'replicate',
+    scene: 'barrow',
+    label: 'Pip wheels a barrow of boxes from one pail to another.',
     title: 'Cross-cloud replication',
     desc: 'Replicate buckets between providers, event-driven or scheduled, with pause and resume. Use it to migrate or to run multi-cloud without lock-in.',
   },
   {
-    glyph: 'lock',
+    scene: 'lock',
+    label: 'A box with a padlock on it, and Delta, proud, beside it.',
     title: 'Encryption at rest',
     desc: 'The proxy encrypts objects with AES-256-GCM before they hit the bucket. Your key stays in your runtime, so the backend only ever sees ciphertext.',
   },
   {
-    glyph: 'pulse',
+    scene: 'jobs',
+    label: 'A conveyor belt carries boxes past Delta, who waves, proud, next to a check mark.',
     title: 'Jobs, events & audit',
     desc: 'Replication, lifecycle, migrations, and re-encryption run as resumable jobs with run history. The proxy can send every event to a webhook or to Slack. It keeps an audit trail of each admin action, and it shows live operational logs that you can tail and filter in the browser.',
   },
   {
-    glyph: 'binary',
+    scene: 'fleet',
+    label: 'Three Deltas wave to each other around one shared pail.',
     title: 'Runs as a fleet',
     desc: 'Run several instances on shared S3 storage. They sync users, groups, and SSO settings through an encrypted database in a bucket, elect one leader per replication rule with automatic failover, and lock each delta baseline across nodes. The Kubernetes operator puts them behind a router that keeps each multipart upload on one pod.',
   },
   {
-    glyph: 'wrench',
+    scene: 'config',
+    label: 'Pip, happy, next to a laptop whose screen shows a few lines of configuration.',
     title: 'Config as code',
     desc: 'The proxy config is one YAML file. The admin UI edits it and exports it back, and secret references like ${env:NAME} survive the round trip. The config lint command checks a file offline, and in declarative mode the YAML also owns users, groups, and SSO providers.',
   },
 ] as const;
-
-// Pipeline shots (docs/screenshots/<id>.{light,dark}.webp): the page shows
-// the variant of the site theme, the lightbox too.
-const shots = [
-  {
-    id: 'iam-users-new-form',
-    alt: 'The Users page of the admin UI with the form of a new IAM user and its permission rule.',
-    caption: 'IAM users with ABAC permissions and group mapping.',
-  },
-  {
-    id: 'jobs-list',
-    alt: 'The Jobs page lists a replication run and a bulk delete in one table.',
-    caption: 'One Jobs page for every run: replication, lifecycle, deletes, and migrations.',
-  },
-  {
-    id: 'dashboard-savings',
-    alt: 'The Analytics view of the dashboard shows the storage that delta compression saves, in total and for each bucket.',
-    caption: 'Per-bucket savings, measured live.',
-  },
-].map((s) => ({ ...s, light: `/screenshots/${s.id}.light.webp`, dark: `/screenshots/${s.id}.dark.webp` }));
-import Glyph from './Glyph.astro';
 ---
 
-<section class="section cp" aria-labelledby="cp-title">
-  <div class="shell">
-    <header class="cp-head">
-      <h2 id="cp-title" class="cp-title">
-        It also does the jobs a cheap bucket can't
-      </h2>
-      <p class="cp-intro">
-        Point it at Hetzner, Wasabi, MinIO, or AWS. Per-user IAM, SSO,
-        replication, lifecycle, and encryption at rest ship in the same
-        binary.
-      </p>
-    </header>
+<header class="cp-head">
+  <h2 id="cp-title">It also does the jobs a cheap bucket can't</h2>
+  <p>
+    Point it at Hetzner, Wasabi, MinIO, or AWS. Per-user IAM, SSO,
+    replication, lifecycle, and encryption at rest ship in the same
+    binary: it encrypts objects with AES-256 before they reach the
+    bucket, gives each user SSO and their own S3 permissions, keeps an
+    audit log, and replicates between AWS, Hetzner, Wasabi and MinIO.
+  </p>
+</header>
 
-    <div class="feat-grid">
-      {features.map((f) => (
-        <div class="feat">
-          <Glyph name={f.glyph} />
-          <div class="feat-body">
-            <h3 class="feat-title">{f.title}</h3>
-            <p class="feat-desc">{f.desc}</p>
-          </div>
-        </div>
-      ))}
-    </div>
-
-    <p class="cp-proof-lede">
-      These screens ship inside the binary you download. Click one to
-      enlarge it.
-    </p>
-    <div class="shots">
-      {shots.map((s) => (
-        <figure class="shot">
-          <button class="shot-frame" type="button" data-light={s.light} data-dark={s.dark} data-alt={s.alt} aria-label={`Enlarge screenshot: ${s.caption}`}>
-            <img class="shot-light" src={s.light} alt={s.alt} width="2560" height="1600" loading="lazy" decoding="async" />
-            <img class="shot-dark" src={s.dark} alt={s.alt} width="2560" height="1600" loading="lazy" decoding="async" />
-          </button>
-          <figcaption class="shot-caption">{s.caption}</figcaption>
-        </figure>
-      ))}
-    </div>
-  </div>
-</section>
-
-<dialog id="cp-lightbox" class="lightbox">
-  <form method="dialog" class="lightbox-close-wrapper">
-    <button class="lightbox-close" aria-label="Close lightbox">&times;</button>
-  </form>
-  <button id="cp-lightbox-prev" class="lightbox-nav lightbox-nav--prev" type="button" aria-label="Previous screenshot">&#8249;</button>
-  <img id="cp-lightbox-img" src="" alt="" loading="lazy" />
-  <button id="cp-lightbox-next" class="lightbox-nav lightbox-nav--next" type="button" aria-label="Next screenshot">&#8250;</button>
-</dialog>
-
-<script>
-  const frames = Array.from(document.querySelectorAll('.shot-frame'));
-  const dialog = document.getElementById('cp-lightbox') as HTMLDialogElement;
-  const img = document.getElementById('cp-lightbox-img') as HTMLImageElement;
-  const prevBtn = document.getElementById('cp-lightbox-prev');
-  const nextBtn = document.getElementById('cp-lightbox-next');
-
-  if (frames.length > 0 && dialog && img && prevBtn && nextBtn) {
-    let current = 0;
-
-    const show = (i: number) => {
-      current = (i + frames.length) % frames.length;
-      const frame = frames[current];
-      const light = document.documentElement.dataset.theme === 'light';
-      img.src = frame.getAttribute(light ? 'data-light' : 'data-dark') || '';
-      img.alt = frame.getAttribute('data-alt') || '';
-    };
-
-    frames.forEach((frame, i) => {
-      frame.addEventListener('click', () => {
-        show(i);
-        dialog.showModal();
-      });
-    });
-
-    prevBtn.addEventListener('click', (e) => { e.stopPropagation(); show(current - 1); });
-    nextBtn.addEventListener('click', (e) => { e.stopPropagation(); show(current + 1); });
-
-    dialog.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowLeft') { e.preventDefault(); show(current - 1); }
-      if (e.key === 'ArrowRight') { e.preventDefault(); show(current + 1); }
-    });
-
-    dialog.addEventListener('click', (e) => {
-      const t = e.target as HTMLElement;
-      if (t.closest('.lightbox-nav') || t.closest('.lightbox-close-wrapper')) return;
-      const r = img.getBoundingClientRect();
-      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
-        dialog.close();
-      }
-    });
-  }
-</script>
+<div class="jobs" aria-labelledby="cp-title">
+  {jobs.map((j) => (
+    <article class="job">
+      <div class="job-pic">
+        {j.scene === 'barrow' || j.scene === 'lock'
+          ? <Scene name={j.scene} label={j.label} />
+          : <HomeScene name={j.scene} label={j.label} />}
+      </div>
+      <h3>{j.title}</h3>
+      <p>{j.desc}</p>
+    </article>
+  ))}
+</div>
 
 <style>
-  /* ---------- header ---------- */
-  .cp-head {
-    max-width: 680px;
-    margin-bottom: 2.75rem;
-  }
-  .cp-title {
-    margin-top: 0.7rem;
-  }
-  .cp-intro {
-    font-size: clamp(1rem, 1.4vw, 1.1rem);
-    line-height: 1.6;
-    color: var(--ink-soft);
-    margin: 0;
-    max-width: 60ch;
-  }
-
-  /* ---------- editorial feature grid ---------- */
-  .feat-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 2rem 3rem;
-  }
-  @media (min-width: 720px) {
-    .feat-grid { grid-template-columns: 1fr 1fr; }
-  }
-
-  .feat {
-    border-top: 1px solid var(--ink);
-    padding-top: 1.4rem;
-    display: flex;
-    gap: 1.3rem;
-    align-items: flex-start;
-  }
-
-  .feat-body { min-width: 0; }
-
-  /* Phones: the icon column took 80 px of a 353 px screen. Put the icon
-     above the text so the description gets the full width. */
-  @media (max-width: 599px) {
-    .feat { flex-direction: column; gap: 0.75rem; }
-  }
-
-
-  .feat-title {
-    margin: 0.6rem 0 0.5rem;
-    font-size: var(--fs-h3);
-    font-weight: 700;
-    color: var(--ink);
-    line-height: 1.15;
-  }
-
-  .feat-desc {
-    margin: 0;
-    color: var(--ink-soft);
-    font-size: 1.02rem;
-    line-height: 1.6;
-    max-width: none;
-  }
-
-  /* ---------- evidence strip ---------- */
-  .cp-proof-lede {
-    margin: 3rem 0 1.25rem;
-    color: var(--ink-soft);
-    font-size: var(--fs-small);
-    max-width: var(--measure-wide);
-  }
-
-  .shots {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 1.4rem;
-  }
-  @media (min-width: 700px) {
-    .shots { grid-template-columns: repeat(3, 1fr); }
-  }
-
-  .shot { margin: 0; }
-
-  .shot-frame {
-    display: block;
-    width: 100%;
-    padding: 0;
-    border: var(--border-w) solid var(--ink);
-    border-radius: var(--r-md);
-    overflow: hidden;
-    background: var(--paper-deep);
-    box-shadow: var(--shadow);
-    aspect-ratio: 4 / 3;
-    cursor: zoom-in;
-  }
-  .shot-frame:hover {
-    background: var(--mustard-wash);
-  }
-  .shot-frame img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: top;
-    display: block;
-  }
-  /* Show the variant of the site theme (data-theme on <html>, day by default). */
-  :global(:root[data-theme='dark']) .shot-frame img.shot-light,
-  :global(:root:not([data-theme='dark'])) .shot-frame img.shot-dark {
-    display: none;
-  }
-
-  .shot-caption {
-    margin-top: 0.6rem;
-    font-size: var(--fs-small);
-    color: var(--ink-soft);
-    line-height: 1.45;
-  }
-
-  /* ---------- lightbox ---------- */
-  .lightbox {
-    padding: 0;
-    border: none;
-    border-radius: 8px;
-    background: transparent;
-    max-width: 90vw;
-    max-height: 90vh;
-    overflow: visible;
-  }
-  .lightbox::backdrop {
-    background: var(--lightbox-bg);
-  }
-  .lightbox img {
-    display: block;
-    max-width: 100%;
-    max-height: 90vh;
-    border: var(--border-w) solid var(--ink);
-    border-radius: var(--r-sm);
-    box-shadow: var(--shadow-lg);
-    object-fit: contain;
-  }
-  .lightbox-close-wrapper {
-    position: absolute;
-    top: -2rem;
-    right: -2rem;
-  }
-  .lightbox-close {
-    background: var(--paper-white);
-    border: 2px solid var(--ink);
-    color: var(--ink);
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    font-size: 1.5rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    box-shadow: var(--shadow);
-  }
-  .lightbox-close:hover {
-    background: var(--teal);
-    color: var(--on-bright);
-  }
-
-  .lightbox-nav {
-    position: absolute;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 46px;
-    height: 46px;
-    border-radius: 50%;
-    border: 2px solid var(--ink);
-    background: var(--paper-white);
-    color: var(--ink);
-    font-size: 1.7rem;
-    line-height: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding-bottom: 0.2rem;
-    cursor: pointer;
-    box-shadow: var(--shadow);
-  }
-  .lightbox-nav--prev { left: -3.6rem; }
-  .lightbox-nav--next { right: -3.6rem; }
-  .lightbox-nav:hover {
-    background: var(--teal);
-    color: var(--on-bright);
-  }
-
-  @media (max-width: 768px) {
-    .lightbox-close-wrapper { top: 0.5rem; right: 0.5rem; }
-    .lightbox-close { width: 44px; height: 44px; font-size: 1.3rem; }
-    .lightbox-nav { width: 44px; height: 44px; font-size: 1.5rem; }
-    .lightbox-nav--prev { left: 0.5rem; }
-    .lightbox-nav--next { right: 0.5rem; }
-  }
+  .cp-head { max-width: 46rem; margin-bottom: 3rem; }
+  .cp-head p { margin: 0; }
+  .jobs { display: grid; gap: 3rem 2.5rem; }
+  @media (min-width: 640px) { .jobs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1000px) { .jobs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .job { min-width: 0; }
+  .job-pic { max-width: 14rem; margin-bottom: 1.25rem; }
+  .job-pic :global(.dg-scene) { display: block; width: 100%; height: auto; overflow: visible; }
+  .job h3 { margin: 0 0 0.5rem; }
+  .job p { margin: 0; max-width: none; }
 </style>

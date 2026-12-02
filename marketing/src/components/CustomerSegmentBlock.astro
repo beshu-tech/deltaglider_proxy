@@ -1,61 +1,29 @@
 ---
-// CustomerSegmentBlock — verbatim copy from readonlyrest.com per v5 §3.2.
-// Used on homepage and /encryption.
+// Verbatim copy from readonlyrest.com, as a taped reference note. Used on /encryption.
+import StickyNote from './kit/StickyNote.astro';
 ---
 
 <section class="customer-segments">
-  <h2>Built by the ReadonlyREST team</h2>
-  <p class="segment-lede">
-    Beshu Tech started running <a href="https://readonlyrest.com">ReadonlyREST</a>
-    in 2017 and still runs it for organizations like these (ReadonlyREST
-    customers, not DeltaGlider's):
-  </p>
-  <ul class="segment-list">
-    <li>2× in the S&amp;P 500 top 5</li>
-    <li>2× charities protecting children</li>
-    <li>3× nuclear research institutions</li>
-    <li>2× European Union institutions</li>
-    <li>Various government institutions</li>
-  </ul>
+  <StickyNote tilt={-1}>
+    <h2>Built by the ReadonlyREST team</h2>
+    <p class="segment-lede">
+      Beshu Tech started running <a href="https://readonlyrest.com">ReadonlyREST</a>
+      in 2017 and still runs it for organizations like these (ReadonlyREST
+      customers, not DeltaGlider's):
+    </p>
+    <ul class="segment-list">
+      <li>2× in the S&amp;P 500 top 5</li>
+      <li>2× charities protecting children</li>
+      <li>3× nuclear research institutions</li>
+      <li>2× European Union institutions</li>
+      <li>Various government institutions</li>
+    </ul>
+  </StickyNote>
 </section>
 
 <style>
-  .segment-lede {
-    font-size: 1.05rem;
-    color: var(--ink);
-    max-width: var(--measure);
-  }
-
-  .segment-list {
-    list-style: none;
-    padding-left: 0;
-    margin: 1.5rem 0;
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 0.6rem;
-    max-width: 38rem;
-  }
-
-  @media (min-width: 600px) {
-    .segment-list {
-      grid-template-columns: 1fr 1fr;
-    }
-  }
-
-  .segment-list li {
-    margin: 0;
-    padding: 0.7rem 1rem;
-    background: var(--paper-white);
-    border: 1px solid var(--rule);
-    border-radius: var(--r-sm);
-    font-size: var(--fs-small);
-  }
-
-  .segment-disclaimer {
-    margin-top: 1.5rem;
-    color: var(--ink-soft);
-    font-size: var(--fs-small);
-    max-width: var(--measure);
-    line-height: 1.55;
-  }
+  .customer-segments :global(.note) { margin-top: 0; }
+  .customer-segments h2 { font-size: var(--fs-h3); margin: 0 0 0.5rem; }
+  .segment-list { margin: 1rem 0 0.5rem; padding-left: 1.25rem; }
+  .segment-list li { margin: 0.25rem 0; color: var(--ink); }
 </style>

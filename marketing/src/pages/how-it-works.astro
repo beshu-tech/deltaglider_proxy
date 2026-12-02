@@ -8,6 +8,14 @@ import JsonLd from '../components/JsonLd.astro';
 import WritePath from '../components/drawings/WritePath.astro';
 import ReadPath from '../components/drawings/ReadPath.astro';
 import HowStory from '../components/stories/HowStory.astro';
+import Scene from '../components/drawings/Scene.astro';
+import ProductScene from '../components/drawings/ProductScene.astro';
+import ProductBand from '../components/ProductBand.astro';
+import Spread from '../components/kit/Spread.astro';
+import Chapter from '../components/kit/Chapter.astro';
+import Chalkboard from '../components/kit/Chalkboard.astro';
+import StickyNote from '../components/kit/StickyNote.astro';
+import Button from '../components/kit/Button.astro';
 import { webPageSchema, breadcrumbListSchema } from '../lib/seo';
 
 const title = 'How it works — DeltaGlider';
@@ -29,6 +37,7 @@ const description =
   <section class="hero">
     <div class="shell hero-grid hero-grid--home">
       <div class="hero-copy">
+        <Chapter>The mechanism</Chapter>
         <h1>How it works</h1>
 
         <p class="hero-lede">
@@ -42,12 +51,13 @@ const description =
     </div>
   </section>
 
-  <div class="shell hiw">
-    <section>
-      <h2>What a write does</h2>
+  <ProductBand>
+    <Chapter n={1}>The write</Chapter>
+    <h2>What a write does</h2>
 
-      <WritePath />
+    <WritePath />
 
+    <div class="hiw-pair">
       <p>
         The first delta candidate that arrives in a folder becomes the
         reference of that folder. Every later file is compared with that
@@ -61,90 +71,105 @@ const description =
         of one artifact are usually in one folder, and that is where the
         files are similar.
       </p>
-    </section>
+    </div>
+  </ProductBand>
 
-    <section>
-      <h2>What a read does</h2>
+  <ProductBand tone="deep">
+    <Chapter n={2}>The read</Chapter>
+    <h2>What a read does</h2>
 
-      <ReadPath />
+    <ReadPath />
 
-      <p>
-        The client gets an ordinary S3 response, with the size, the ETag
-        and the metadata of the file that it uploaded. When the hashes
-        do not match (a damaged delta or a damaged reference), the proxy
-        answers with an error. You can get an error, but you do not get
-        wrong bytes.
-      </p>
-    </section>
+    <p>
+      The client gets an ordinary S3 response, with the size, the ETag
+      and the metadata of the file that it uploaded. When the hashes
+      do not match (a damaged delta or a damaged reference), the proxy
+      answers with an error. You can get an error, but you do not get
+      wrong bytes.
+    </p>
+  </ProductBand>
 
-    <section>
-      <h2>What is in your bucket</h2>
+  <ProductBand>
+    <Chapter n={3}>The bucket</Chapter>
+    <h2>What is in your bucket</h2>
 
-      <p>
-        The same layout on S3 and on a local disk. You can decode any
-        <code>.delta</code> file by hand with the stock
-        <code>xdelta3</code> tool, without the proxy.
-      </p>
+    <p>
+      The same layout on S3 and on a local disk. You can decode any
+      <code>.delta</code> file by hand with the stock
+      <code>xdelta3</code> tool, without the proxy.
+    </p>
 
-      <pre><code>releases/
+    <Chalkboard title="releases/ in the bucket">{`releases/
   firmware/widget-3000/
     reference.bin            the first upload, kept whole
     fw-1.4.1.tar.delta       about 60 KB
     fw-1.4.2.tar.delta
-    release-notes.txt        not a delta candidate, stored as it is</code></pre>
-    </section>
+    release-notes.txt        not a delta candidate, stored as it is`}</Chalkboard>
+  </ProductBand>
 
-    <section>
-      <h2>Where it does not help</h2>
+  <ProductBand tone="deep">
+    <Chapter n={4}>The catch</Chapter>
+    <h2>Where it does not help</h2>
 
-      <ul>
-        <li>
-          <strong>Images, video and other compressed media.</strong> The
-          proxy stores them whole and does not try.
-        </li>
-        <li>
-          <strong><code>.tar.gz</code> archives.</strong> Gzip compresses
-          the whole stream as one unit, so a small change early in the
-          archive changes every byte after it. A plain
+    <div class="hiw-notes">
+      <StickyNote title="Images, video and other compressed media" tilt={-1}>
+        <ProductScene name="whole-media" label="Delta looks worried beside two whole boxes that will not get smaller" />
+        <p>The proxy stores them whole and does not try.</p>
+      </StickyNote>
+
+      <StickyNote title=".tar.gz archives" tilt={1}>
+        <ProductScene name="whole-gz" label="Delta looks worried beside a box with scrambled blocks above it" />
+        <p>
+          Gzip compresses the whole stream as one unit, so a small change
+          early in the archive changes every byte after it. A plain
           <code>.tar</code>, a <code>.zip</code> or a <code>.jar</code>
           of the same content deltas well.
-        </li>
-        <li>
-          <strong>Files with no earlier version.</strong> One file is one
-          file.
-        </li>
-      </ul>
+        </p>
+      </StickyNote>
 
-      <p>
-        In each case the file is stored whole and costs what it costs on
-        plain S3. <a href="/docs/explanation/delta-compression">The full
-        explanation</a> covers the memory and disk use of large files.
-      </p>
-    </section>
+      <StickyNote title="Files with no earlier version" tilt={-1}>
+        <ProductScene name="whole-lone" label="Delta stands calm beside one lone box, with a question mark above it" />
+        <p>One file is one file.</p>
+      </StickyNote>
+    </div>
 
-    <section>
-      <h2>What it costs</h2>
+    <p>
+      In each case the file is stored whole and costs what it costs on
+      plain S3. <a href="/docs/explanation/delta-compression">The full
+      explanation</a> covers the memory and disk use of large files.
+    </p>
+  </ProductBand>
 
-      <p>
-        An upload that is stored as a delta is slower, because the proxy
-        computes the diff before it answers: 9&nbsp;MB/s against
-        106&nbsp;MB/s in our measurement. Downloads are about the same
-        speed. <a href="/build-artifacts#speed">The table and the
-        method</a>.
-      </p>
+  <Spread>
+    <Chapter n={5}>The cost</Chapter>
+    <h2>What it costs</h2>
 
-      <div class="hero-ctas">
-        <a href="/docs/tutorials/first-delta-savings" class="btn btn-primary">Follow the tutorial</a>
-        <a href="/pricing#calculator" class="btn">Estimate your savings</a>
-      </div>
-    </section>
-  </div>
+    <p>
+      An upload that is stored as a delta is slower, because the proxy
+      computes the diff before it answers: 9&nbsp;MB/s against
+      106&nbsp;MB/s in our measurement. Downloads are about the same
+      speed. <a href="/build-artifacts#speed">The table and the
+      method</a>.
+    </p>
+
+    <div class="hero-ctas">
+      <Button variant="primary" href="/docs/tutorials/first-delta-savings">Follow the tutorial</Button>
+      <Button href="/pricing#calculator">Estimate your savings</Button>
+    </div>
+
+    <div slot="picture" class="hiw-scene">
+      <Scene name="stopwatch" label="A stopwatch, and Delta carrying a thin slice with a worried face: the upload takes longer" />
+    </div>
+  </Spread>
 </BaseLayout>
 
 <style>
-  .hiw section { margin: 4rem 0; }
-  .hiw section > p { margin-top: 1.5rem; }
-  .hiw pre { max-width: var(--measure-wide); margin-top: 1.25rem; }
-  .hiw ul { max-width: var(--measure); }
-  .hiw li { margin-bottom: 0.75rem; }
+  .hiw-pair { display: grid; gap: 0 3rem; margin-top: 1.5rem; }
+  @media (min-width: 900px) { .hiw-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+  .hiw-notes { display: grid; gap: 2.5rem 2rem; margin-top: 2.5rem; }
+  @media (min-width: 900px) { .hiw-notes { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .hiw-notes :global(.note) { margin: 0; max-width: none; }
+  .hiw-notes :global(.dg-scene) { max-width: 200px; margin: 0.5rem auto 0.75rem; }
+  .hiw-scene { max-width: 360px; margin: 0 auto; }
+  .hiw-scene :global(.dg-scene) { width: 100%; }
 </style>

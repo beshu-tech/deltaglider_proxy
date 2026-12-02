@@ -7,6 +7,8 @@
 
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import MigrationStory from '../../components/stories/MigrationStory.astro';
+import Stamp from '../../components/kit/Stamp.astro';
+import Chapter from '../../components/kit/Chapter.astro';
 import JsonLd from '../../components/JsonLd.astro';
 import { webPageSchema, breadcrumbListSchema } from '../../lib/seo';
 
@@ -28,6 +30,7 @@ const description =
 
   <section class="hero">
     <div class="shell">
+      <Chapter>Field journals</Chapter>
       <h1>Case studies</h1>
 
       <p class="hero-lede">
@@ -47,7 +50,7 @@ const description =
           </a>
         </h2>
         <p class="study-meta">
-          <span class="study-status status-complete">Complete</span>
+          <Stamp tone="good">Complete</Stamp>
           · 145 versions · 8 years of release history · ~$11 in compute and restore costs in total
         </p>
         <p>
@@ -73,22 +76,19 @@ const description =
 </BaseLayout>
 
 <style>
-  .study-list {
-    margin: 3rem 0;
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 2rem;
-  }
+  .study-list { margin: 3rem 0; display: grid; grid-template-columns: 1fr; gap: 2.5rem; }
 
+  /* A journal cover: kraft board with a spine, the title on a taped label. */
   .study {
     display: grid;
     gap: 2rem;
     align-items: center;
-    padding: 1.75rem;
-    background: var(--paper-white);
-    border: 1px solid var(--rule);
-    border-left: 3px solid var(--teal-ink);
+    padding: 2rem 1.5rem 2rem 2.5rem;
+    background: var(--kraft-wash);
+    border: var(--border-w) solid var(--ink);
+    border-left: 18px solid var(--kraft);
     border-radius: var(--r-md);
+    box-shadow: var(--shadow-lg);
   }
   .study-copy { min-width: 0; }
   .study > :global(.sb-panel) { max-width: 26rem; justify-self: center; }
@@ -97,39 +97,17 @@ const description =
   }
 
   .study h2 {
-    margin-top: 0;
-    font-size: 1.3rem;
-  }
-
-  .study h2 a {
-    color: var(--ink);
-    text-decoration: none;
-  }
-
-  .study h2 a:hover {
-    color: var(--teal-ink);
-    text-decoration: underline;
-  }
-
-  .study-meta {
-    color: var(--ink-soft);
-    font-size: var(--fs-small);
-    margin: 0.25rem 0 0.75rem 0;
-  }
-
-  .study-status {
+    position: relative;
     display: inline-block;
-    font-size: var(--fs-label);
-    font-weight: 700;
-    padding: 0.1rem 0.6rem;
-    border-radius: var(--r-pill);
-    border: 1px solid var(--rule);
-  }
-
-  .status-complete {
+    margin: 0 0 1rem;
+    padding: 0.7rem 1rem;
+    font-size: var(--fs-h3);
     background: var(--paper-white);
-    color: var(--teal-ink);
-    border-color: var(--teal-ink);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-sm);
   }
+  .study h2 a { color: var(--ink); text-decoration: none; }
+  .study h2 a:hover { color: var(--teal-ink); text-decoration: underline; }
 
+  .study-meta { color: var(--ink); margin: 0.25rem 0 0.75rem 0; }
 </style>

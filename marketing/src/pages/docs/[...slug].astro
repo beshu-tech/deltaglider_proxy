@@ -256,17 +256,17 @@ const parts: DocPart[] =
             fontFamily: tok('--font-sans'),
             background: solid('--paper'),
             primaryColor: solid('--paper-deep'),
-            primaryBorderColor: solid('--teal-ink'),
+            primaryBorderColor: solid('--ink'),
             primaryTextColor: solid('--ink'),
             secondaryColor: solid('--paper-deep'),
             tertiaryColor: solid('--paper'),
-            lineColor: solid('--ink-soft'),
+            lineColor: solid('--ink'),
             textColor: solid('--ink'),
             actorBkg: solid('--paper-deep'),
-            actorBorder: solid('--teal-ink'),
+            actorBorder: solid('--ink'),
             actorTextColor: solid('--ink'),
-            actorLineColor: solid('--ink-soft'),
-            signalColor: solid('--ink-soft'),
+            actorLineColor: solid('--ink'),
+            signalColor: solid('--ink'),
             signalTextColor: solid('--ink'),
             labelBoxBkgColor: solid('--paper-deep'),
             labelBoxBorderColor: solid('--ink'),
@@ -276,7 +276,7 @@ const parts: DocPart[] =
             noteBorderColor: solid('--ink'),
             noteTextColor: solid('--ink-soft'),
             activationBkgColor: solid('--paper-deep'),
-            activationBorderColor: solid('--teal-ink'),
+            activationBorderColor: solid('--ink'),
             clusterBkg: solid('--paper'),
             clusterBorder: solid('--ink'),
             edgeLabelBackground: solid('--paper'),
@@ -413,8 +413,8 @@ const parts: DocPart[] =
       const input = box.querySelector<HTMLInputElement>('input');
       const count = box.querySelector<HTMLElement>('.docs-table-filter-count');
       const selects = Array.from(box.querySelectorAll<HTMLSelectElement>('select.docs-table-facet'));
-      const table = box.nextElementSibling;
-      if (!input || !count || !(table instanceof HTMLTableElement)) return;
+      const table = box.nextElementSibling?.querySelector('table');
+      if (!input || !count || !table) return;
       const rows = Array.from(table.tBodies).flatMap((b) => Array.from(b.rows));
       const texts = rows.map((r) => (r.textContent ?? '').toLowerCase());
       const cellValues = (row: HTMLTableRowElement, column: number) =>

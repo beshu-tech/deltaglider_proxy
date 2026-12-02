@@ -3,10 +3,17 @@
 // Simone narrates the in-progress migration first-person.
 // This is the most important page on the site: it's where the
 // engineering credibility lives. The bug log IS the proof.
+// Told as a travel journal: numbered entries, taped photo, sticky notes for pitfalls.
 
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import JsonLd from '../../components/JsonLd.astro';
 import CompressionResultsTable from '../../components/CompressionResultsTable.astro';
+import Chapter from '../../components/kit/Chapter.astro';
+import Stamp from '../../components/kit/Stamp.astro';
+import BigNumber from '../../components/kit/BigNumber.astro';
+import StickyNote from '../../components/kit/StickyNote.astro';
+import Photo from '../../components/kit/Photo.astro';
+import Button from '../../components/kit/Button.astro';
 import MigrationStory from '../../components/stories/MigrationStory.astro';
 import {
   webPageSchema,
@@ -49,6 +56,7 @@ const dateModified = '2026-08-05';
   </Fragment>
   <section class="hero">
     <div class="shell">
+      <Chapter>Field journal</Chapter>
       <h1>Migrating ReadonlyREST's build catalog off AWS S3</h1>
 
       <p class="byline">By Simone Scarduzio, founder, Beshu Tech</p>
@@ -67,9 +75,10 @@ const dateModified = '2026-08-05';
         <div class="result-stat" role="img" aria-label="1.71 terabytes reduced to 134 gigabytes">
           <span class="result-src">1.71&nbsp;TB</span>
           <span class="result-arrow">→</span>
-          <span class="result-dst">134&nbsp;GB</span>
+          <BigNumber value="134&nbsp;GB" class="result-dst" />
         </div>
         <p class="result-note">
+          <Stamp tone="good">Complete</Stamp>
           The migration is complete. The whole catalog, plus every
           release shipped since (174 versions today), is stored roughly
           1,270% smaller and serves production downloads through
@@ -86,7 +95,8 @@ const dateModified = '2026-08-05';
   </section>
 
   <div class="shell">
-    <section class="why">
+    <section class="why entry">
+      <Chapter>Entry 1</Chapter>
       <h2>Why we finally moved it</h2>
 
       <p>
@@ -115,7 +125,8 @@ const dateModified = '2026-08-05';
       </p>
     </section>
 
-    <section class="shape">
+    <section class="shape entry">
+      <Chapter>Entry 2</Chapter>
       <h2>The setup</h2>
 
       <p>
@@ -161,7 +172,8 @@ const dateModified = '2026-08-05';
       </p>
     </section>
 
-    <section class="results">
+    <section class="results entry">
+      <Chapter>Entry 3</Chapter>
       <h2>The results</h2>
 
       <p>
@@ -172,6 +184,12 @@ const dateModified = '2026-08-05';
       </p>
 
       <CompressionResultsTable detailed={true} includeTotalRow={true} />
+
+      <div class="numbers">
+        <BigNumber value="1,270%" label="smaller, the whole catalog" />
+        <BigNumber value="~$11" label="compute and restore costs in total" />
+        <BigNumber value="145" label="versions, 8 years of release history" />
+      </div>
 
       <p>
         The outlier is the interesting one. 1.38.0 compressed worse than
@@ -184,9 +202,19 @@ const dateModified = '2026-08-05';
         Poor"), so you can spot it in your own buckets before it costs
         you anything.
       </p>
+
+      <Photo
+        src="/screenshots/dashboard-savings.light.webp"
+        alt="The savings view of the DeltaGlider admin dashboard"
+        caption="Not the ReadonlyREST catalog: the savings view of the admin dashboard on a small test instance."
+        tilt={-1}
+        width={2080}
+        height={1640}
+      />
     </section>
 
-    <section class="bugs">
+    <section class="bugs entry">
+      <Chapter>Entry 4</Chapter>
       <h2>Pitfalls worth knowing</h2>
 
       <p>
@@ -194,6 +222,8 @@ const dateModified = '2026-08-05';
         serious, and every one has a fix you can copy:
       </p>
 
+      <StickyNote tilt={0.8}>
+        <svg class="warn" viewBox="0 0 24 22" aria-hidden="true"><path d="M12 2 L22 20 H2 Z" /><path d="M12 8 V14 M12 17 V17.5" /></svg>
       <h3>The CLI wrote its temp files to <code>/tmp</code></h3>
 
       <p>
@@ -203,7 +233,10 @@ const dateModified = '2026-08-05';
         space. I patched it to honor <code>TMPDIR</code> and sent the
         fix upstream.
       </p>
+      </StickyNote>
 
+      <StickyNote tilt={-0.6}>
+        <svg class="warn" viewBox="0 0 24 22" aria-hidden="true"><path d="M12 2 L22 20 H2 Z" /><path d="M12 8 V14 M12 17 V17.5" /></svg>
       <h3>A 30 GB disk wasn't enough</h3>
 
       <p>
@@ -212,7 +245,10 @@ const dateModified = '2026-08-05';
         to 100 GB cost about $8 per month for the migration window,
         which is cheap insurance.
       </p>
+      </StickyNote>
 
+      <StickyNote tilt={1}>
+        <svg class="warn" viewBox="0 0 24 22" aria-hidden="true"><path d="M12 2 L22 20 H2 Z" /><path d="M12 8 V14 M12 17 V17.5" /></svg>
       <h3><code>pipefail</code> and <code>head</code> don't mix</h3>
 
       <p>
@@ -223,7 +259,10 @@ const dateModified = '2026-08-05';
         migration stopped silently mid-upload. Dropping the
         <code>| head</code> made the logs noisier and the script honest.
       </p>
+      </StickyNote>
 
+      <StickyNote tilt={-1}>
+        <svg class="warn" viewBox="0 0 24 22" aria-hidden="true"><path d="M12 2 L22 20 H2 Z" /><path d="M12 8 V14 M12 17 V17.5" /></svg>
       <h3>Reverse proxies default to 60-second timeouts</h3>
 
       <p>
@@ -239,9 +278,11 @@ const dateModified = '2026-08-05';
         guide</a>, because every reverse proxy's default is wrong for
         large S3 uploads.
       </p>
+      </StickyNote>
     </section>
 
-    <section class="verification">
+    <section class="verification entry">
+      <Chapter>Entry 5</Chapter>
       <h2>Checking the bytes came back right</h2>
 
       <p>
@@ -265,12 +306,14 @@ const dateModified = '2026-08-05';
       </ol>
 
       <p>
+        <Stamp tone="good">No exceptions logged</Stamp>
         The checks logged no exceptions. Every sampled object came back
         bit-perfect, across all three folders (root, legacy, universal).
       </p>
     </section>
 
-    <section class="reproducibility">
+    <section class="reproducibility entry">
+      <Chapter>Entry 6</Chapter>
       <h2>Reproducibility</h2>
 
       <p>
@@ -290,9 +333,9 @@ const dateModified = '2026-08-05';
       <h2>Try the same migration on your data</h2>
 
       <div class="hero-ctas">
-        <a href="/pricing#calculator" class="btn btn-primary">Calculate your savings</a>
-        <a href="/support" class="btn">Start a 30-day trial</a>
-        <a href="/docs/tutorials/first-delta-savings" class="btn">Run it free</a>
+        <Button href="/pricing#calculator" variant="primary">Calculate your savings</Button>
+        <Button href="/support">Start a 30-day trial</Button>
+        <Button href="/docs/tutorials/first-delta-savings">Run it free</Button>
       </div>
     </section>
   </div>
@@ -311,79 +354,77 @@ const dateModified = '2026-08-05';
   }
 
   .byline {
-    font-size: var(--fs-small);
-    font-weight: 600;
+    font-weight: 800;
     color: var(--ink-soft);
     margin-top: -0.25rem;
     margin-bottom: 1.75rem;
   }
 
-  /* Final-result callout — the page's headline fact. */
+  /* The headline fact: the old size struck out, the new size hand-lettered. */
   .hero :global(.sb-panel) { max-width: 34rem; margin-top: 2.5rem; }
   .result {
     margin-top: 2.25rem;
-    padding: 1.6rem 1.8rem;
-    background: var(--paper-white);
-    border: 1px solid var(--teal-ink);
-    border-radius: 14px;
-    box-shadow: none;
+    padding: 1.4rem 1.6rem;
+    background: var(--teal-wash);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow);
   }
-
   .result-stat {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
     gap: 0.9rem;
-    font-family: var(--font-mono);
-    font-weight: 700;
-    line-height: 1;
-    margin-bottom: 0.9rem;
+    margin-bottom: 0.5rem;
   }
-
   .result-src {
-    font-size: clamp(1.5rem, 3vw, 2rem);
+    font-family: var(--font-hand);
+    font-size: clamp(1.75rem, 4vw, 2.4rem);
     color: var(--ink-soft);
     text-decoration: line-through;
-    text-decoration-thickness: 2px;
+    text-decoration-thickness: 3px;
   }
+  .result-arrow { font-size: var(--fs-h3); color: var(--ink); }
+  .result :global(.result-dst) { margin: 0; }
+  .result-note { margin: 0; max-width: none; color: var(--ink); }
 
-  .result-arrow {
-    font-size: clamp(1.3rem, 2.5vw, 1.7rem);
-    color: var(--ink-soft);
-  }
-
-  .result-dst {
-    font-size: clamp(2rem, 4.5vw, 2.8rem);
-    color: var(--teal-ink);
-  }
-
-  .result-note {
-    margin: 0;
-    max-width: none;
-    color: var(--ink);
-    font-size: var(--fs-small);
-    line-height: 1.6;
-  }
-
-  .why,
-  .shape,
-  .results,
-  .bugs,
-  .verification,
-  .reproducibility,
-  .cta {
+  /* Journal entries hang off a dashed trail. */
+  .entry {
     margin: 3.5rem 0;
+    padding-left: 1.1rem;
+    border-left: 3px dashed var(--ink);
   }
+  @media (min-width: 600px) { .entry { padding-left: 1.75rem; } }
+  .entry > :global(h2) { margin-top: 0.4rem; }
+  .cta { margin: 3.5rem 0; }
 
-  .bugs h3 {
-    margin-top: 2.5rem;
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: var(--ink);
+  .numbers {
+    display: grid;
+    gap: 0.5rem 2rem;
+    margin: 1.5rem 0;
   }
+  @media (min-width: 600px) { .numbers { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .numbers :global(.big-value) { font-size: clamp(2.5rem, 6vw, 3.5rem); }
 
-  /* On wide screens, let the data table breathe beyond the text measure —
-     symmetric bleed keeps the column centered. */
+  .bugs :global(.note) { max-width: none; padding-right: 3.5rem; }
+  .bugs :global(.note h3) { margin: 0 0 0.4rem; font-size: var(--fs-h3); }
+  .bugs :global(.note-body) { min-width: 0; overflow-wrap: anywhere; }
+  @media (max-width: 599px) { .bugs :global(.note) { padding-right: 1.25rem; } }
+  .warn {
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    width: 2rem;
+    height: 1.85rem;
+    fill: var(--tomato);
+    stroke: var(--ink);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .warn path + path { fill: none; }
+
+  /* On wide screens, let the data table breathe beyond the text measure. */
   @media (min-width: 1080px) {
     .results :global(.table-scroll) {
       --bleed: 7rem;
@@ -392,4 +433,5 @@ const dateModified = '2026-08-05';
       margin-right: calc(-1 * var(--bleed));
     }
   }
+  .results :global(.photo) { max-width: 26rem; margin-inline: auto; }
 </style>

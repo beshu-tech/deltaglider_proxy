@@ -71,7 +71,7 @@ describe('renderDoc table filter', () => {
 
   it('puts a filter box right before a long table', async () => {
     const html = await renderDoc(table(SEARCHABLE_TABLE_MIN_ROWS), 'reference/x');
-    expect(html).toMatch(/<div class="docs-table-filter"[^>]*><input[^>]*class="docs-table-filter-input"[\s\S]*?<\/div><table/);
+    expect(html).toMatch(/<div class="docs-table-filter"[^>]*><input[^>]*class="docs-table-filter-input"[\s\S]*?<\/div><div class="docs-table-wrap"><table/);
   });
 
   it('adds a dropdown per facet column with its values', async () => {
@@ -128,5 +128,14 @@ describe('renderFitFigure', () => {
 
   it('refuses a doc with no figure', async () => {
     await expect(renderFitFigure('# Title\n', 'reference/x.md')).rejects.toThrow('no ```delta-fit');
+  });
+});
+
+describe('callouts', () => {
+  it('tells a warning from a tip from a plain note', async () => {
+    const html = await renderDoc('# T\n\n> **Failure mode behind a proxy.** x\n\n> Tip: y\n\n> Bucket names z\n', 'reference/x.md');
+    expect(html).toContain('<blockquote class="docs-note--warning">');
+    expect(html).toContain('<blockquote class="docs-note--tip">');
+    expect(html).toContain('<blockquote>');
   });
 });

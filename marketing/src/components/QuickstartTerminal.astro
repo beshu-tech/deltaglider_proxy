@@ -1,7 +1,6 @@
 ---
-// QuickstartTerminal — the one command that starts the product, with a
-// copy button. Used in the home hero. The button copies the command as
-// one line (no prompt, no line continuations).
+// QuickstartTerminal: the one command that starts the product, on a chalkboard with a copy button.
+// The button copies the command as one line (no prompt, no line continuations).
 const COMMAND =
   'docker run --rm -it -p 9000:9000 -v dgp-data:/data -e DGP_AUTHENTICATION=none beshultd/deltaglider_proxy';
 ---
@@ -38,10 +37,11 @@ const COMMAND =
 <style>
   .term {
     max-width: 36rem;
-    border: 1px solid var(--ink);
+    border: var(--border-w) solid var(--board-line);
     border-radius: var(--r-md);
     overflow: hidden;
     background: var(--board);
+    box-shadow: var(--shadow);
     margin: 1.5rem 0 0;
   }
 
@@ -51,29 +51,25 @@ const COMMAND =
     justify-content: space-between;
     gap: 0.85rem;
     padding: 0.45rem 0.5rem 0.45rem 1rem;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 2px dashed var(--chalk-dim);
   }
 
-  .term-title {
-    font-family: var(--font-mono);
-    font-size: var(--fs-small);
-    color: var(--chalk-dim);
-  }
+  .term-title { font-family: var(--font-hand); font-size: var(--fs-label); color: var(--chalk-accent); }
 
   .term-copy {
     font: inherit;
     font-size: var(--fs-small);
-    font-weight: 600;
+    font-weight: 800;
     color: var(--chalk);
     background: transparent;
-    border: 1px solid var(--chalk-dim);
-    border-radius: var(--r-sm, 6px);
-    padding: 0.3rem 0.7rem;
-    min-height: 32px;
+    border: 2px solid var(--chalk-dim);
+    border-radius: var(--r-sm);
+    padding: 0.3rem 0.8rem;
+    min-height: 36px;
     cursor: pointer;
   }
   .term-copy:hover { color: var(--chalk-accent); border-color: var(--chalk-accent); }
-  .term-copy:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 2px; }
+  .term-copy:focus-visible { outline: 3px solid var(--chalk-accent); outline-offset: 2px; }
 
   .term-pre {
     margin: 0;
@@ -87,10 +83,6 @@ const COMMAND =
     overflow-x: auto;
   }
 
-  .term-pre code {
-    color: var(--chalk);
-    background: transparent;
-  }
-
+  .term-pre code { color: var(--chalk); background: transparent; }
   .term-prompt { color: var(--chalk-accent); font-weight: 700; }
 </style>

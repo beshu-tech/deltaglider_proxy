@@ -505,28 +505,34 @@ function ResultCard({ result, onCopy, copyState, showFormula, onToggleFormula }:
 
 function BreakdownTable({ lines }: { lines: BreakdownLine[] }) {
   return (
-    <table className="breakdown" aria-label="Cost breakdown: today vs with DeltaGlider">
-      <thead>
-        <tr>
-          <th></th>
-          <th className="col-today">Today</th>
-          <th className="col-dgp">With DeltaGlider</th>
-        </tr>
-      </thead>
-      <tbody>
-        {lines.map((line) => {
-          const fmt = line.unit === 'tb' ? formatTb : (n: number) => formatUsd(n);
-          const isSubtotal = line.label.startsWith('Subtotal') || line.label.startsWith('Total');
-          return (
-            <tr key={line.label} className={isSubtotal ? 'subtotal' : ''}>
-              <th scope="row">{line.label}</th>
-              <td className="col-today">{fmt(line.today)}</td>
-              <td className="col-dgp">{fmt(line.dgp)}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <div className="bill">
+      <table className="breakdown" aria-label="Cost breakdown: today vs with DeltaGlider">
+        <thead>
+          <tr>
+            <th></th>
+            <th className="col-today">Today</th>
+            <th className="col-dgp">With DeltaGlider</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((line) => {
+            const fmt = line.unit === 'tb' ? formatTb : (n: number) => formatUsd(n);
+            const isSubtotal = line.label.startsWith('Subtotal') || line.label.startsWith('Total');
+            return (
+              <tr key={line.label} className={isSubtotal ? 'subtotal' : ''}>
+                <th scope="row">{line.label}</th>
+                <td className="col-today">{fmt(line.today)}</td>
+                <td className="col-dgp">{fmt(line.dgp)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <svg className="bill-torn" viewBox="0 0 240 8" preserveAspectRatio="none" aria-hidden="true">
+        <path className="bill-torn-fill" d="M0 0 L6 7 L12 0 L18 7 L24 0 L30 7 L36 0 L42 7 L48 0 L54 7 L60 0 L66 7 L72 0 L78 7 L84 0 L90 7 L96 0 L102 7 L108 0 L114 7 L120 0 L126 7 L132 0 L138 7 L144 0 L150 7 L156 0 L162 7 L168 0 L174 7 L180 0 L186 7 L192 0 L198 7 L204 0 L210 7 L216 0 L222 7 L228 0 L234 7 L240 0 Z" />
+        <path className="bill-torn-edge" d="M0 0 L6 7 L12 0 L18 7 L24 0 L30 7 L36 0 L42 7 L48 0 L54 7 L60 0 L66 7 L72 0 L78 7 L84 0 L90 7 L96 0 L102 7 L108 0 L114 7 L120 0 L126 7 L132 0 L138 7 L144 0 L150 7 L156 0 L162 7 L168 0 L174 7 L180 0 L186 7 L192 0 L198 7 L204 0 L210 7 L216 0 L222 7 L228 0 L234 7 L240 0" />
+      </svg>
+    </div>
   );
 }
 

@@ -1,0 +1,22 @@
+---
+// Home, "Will it work on my files?": Delta sorts files into the pile that delta-compresses and the pile stored whole.
+import Box from '../storybook/Box.astro';
+import Delta from '../storybook/Delta.astro';
+import Panel from '../storybook/Panel.astro';
+import Prop from '../storybook/Prop.astro';
+import Weather from '../storybook/Weather.astro';
+import { DELTA_CARRY_Y } from '../storybook/sb';
+const G = 191;
+const S = 0.85;
+---
+<Panel label="Delta sorts files into two piles. On the left, under a smiling sun, one box with thin slices stacked on it: files that store well as deltas. On the right, a heap of whole boxes: files that stay stored whole." tilt={-1}>
+  <Weather kind="sun" x={64} y={52} scale={0.75} />
+  <Box x={22} y={G - 19} w={66} h={19} />
+  {[0, 1, 2].map((k) => <rect class="sb-teal sb-shape sb-thin" x="24" y={G - 27 - k * 7} width="62" height="4" rx="2" filter="url(#sb-wobble)" />)}
+  <Prop kind="sparkle" x={110} y={120} scale={0.7} />
+  <Box x={232} y={G - 19} w={64} h={19} />
+  <Box x={238} y={G - 38} w={60} h={19} tilt={3} />
+  <Box x={236} y={G - 57} w={56} h={19} tilt={-4} />
+  <Box x={160 - 24} y={G + DELTA_CARRY_Y * S - 17} w={48} h={16} tilt={-3} />
+  <Delta pose="carry" mood="calm" x={160} y={G} scale={S} />
+</Panel>

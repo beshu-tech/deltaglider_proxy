@@ -1,0 +1,94 @@
+---
+// HomeScene: the 160 x 130 scenes of the home page that Scene.astro has not. Same frame, same cast, no text inside.
+import Box from '../storybook/Box.astro';
+import Delta from '../storybook/Delta.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+import '../storybook/storybook.css';
+
+type Name = 'access' | 'jobs' | 'fleet' | 'config' | 'binary' | 'exit';
+interface Props { name: Name; label: string }
+const { name, label } = Astro.props;
+const G = 112;
+---
+
+<svg class="dg-scene" viewBox="0 0 160 130" role="img" aria-label={label}>
+  <rect class="sb-ink-fill" x="7" y="7" width="150" height="120" rx="10" />
+  <rect class="sb-paper sb-shape" x="3" y="3" width="150" height="120" rx="10" />
+  <rect class="sb-paper" x="5" y="5" width="146" height="116" rx="9" filter="url(#sb-grain)" />
+  <path class="sb-ink sb-thin" d={`M12 ${G + 1} q66 -2 136 0`} />
+
+  {name === 'access' && (
+    <>
+      <Pip pose="present" mood="proud" x={44} y={G} scale={0.58} />
+      <Prop kind="key" x={20} y={58} rotate={-140} scale={0.9} />
+      <Prop kind="pail" x={96} y={G} scale={0.46}>
+        <Box x={-22} y={-62} w={44} h={13} />
+      </Prop>
+      <Prop kind="tick" x={96} y={G - 50} scale={0.8} />
+      <Prop kind="pail" x={134} y={G} scale={0.46}>
+        <Box x={-22} y={-62} w={44} h={13} />
+      </Prop>
+      <Prop kind="padlock" x={134} y={G - 14} scale={0.62} />
+    </>
+  )}
+
+  {name === 'jobs' && (
+    <>
+      <Prop kind="belt" x={62} y={G} scale={0.66}>
+        <Box x={-66} y={-26 - 14} w={30} h={14} />
+        <Box x={-22} y={-26 - 14} w={30} h={14} tilt={-2} />
+        <Box x={22} y={-26 - 14} w={30} h={14} />
+      </Prop>
+      <Prop kind="tick" x={124} y={G - 50} scale={0.8} />
+      <Delta pose="wave" mood="proud" x={132} y={G} scale={0.5} />
+    </>
+  )}
+
+  {name === 'fleet' && (
+    <>
+      <Prop kind="pail" x={80} y={G} scale={0.5}>
+        <Box x={-22} y={-62} w={44} h={13} />
+      </Prop>
+      <Delta pose="wave" mood="happy" x={26} y={G} scale={0.5} />
+      <Delta pose="stand" mood="happy" x={80} y={G - 2} scale={0.44} />
+      <Delta pose="wave" mood="happy" x={134} y={G} scale={0.5} />
+      <path class="sb-ink sb-thin" d="M30 52 Q80 22 130 52" stroke-dasharray="3 4" />
+      <Prop kind="sparkle" x={80} y={36} scale={0.7} />
+    </>
+  )}
+
+  {name === 'config' && (
+    <>
+      <Prop kind="laptop" x={112} y={G}>
+        <path class="sb-ink sb-thin" d="M-16 -9 h18 M-16 -1 h26 M-16 7 h12" />
+      </Prop>
+      <Pip pose="stand" mood="happy" x={46} y={G} scale={0.6} />
+      <Prop kind="sparkle" x={142} y={44} scale={0.6} />
+    </>
+  )}
+
+  {name === 'binary' && (
+    <>
+      <Box x={82} y={G - 38} w={62} h={37} />
+      <Prop kind="sparkle" x={96} y={62} scale={0.7} />
+      <Prop kind="sparkle" x={132} y={54} scale={0.55} />
+      <Delta pose="wave" mood="proud" x={42} y={G} scale={0.58} />
+    </>
+  )}
+
+  {name === 'exit' && (
+    <>
+      <Box x={10} y={G - 15} w={36} h={14} />
+      <rect class="sb-teal sb-shape sb-thin" x="10" y={G - 22} width="36" height="4" rx="2" />
+      <Pip pose="cheer" mood="happy" x={78} y={G} scale={0.56} />
+      <Prop kind="laptop" x={128} y={G} scale={0.8}>
+        <Box x={-11} y={-6} w={22} h={12} />
+      </Prop>
+    </>
+  )}
+</svg>
+
+<style>
+  .dg-scene { display: block; width: 100%; height: auto; overflow: visible; }
+</style>

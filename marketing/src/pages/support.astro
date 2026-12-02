@@ -2,15 +2,19 @@
 // /support (was /trial) — 30-day Commercial-plan trial. The software is BUSL-1.1 and
 // free under the 15 TB grant regardless; the trial is for the support
 // relationship (direct engineering email + 12h SLA + arch review call).
-// Frame C: trial the relationship, not the software. A text-only hero,
-// glyph cards for what's included, a visual 30-day timeline, honesty
-// columns. We do NOT promise Slack
-// channels or operating migrations.
+// Frame C: trial the relationship, not the software. Three promises with a
+// scene each (the SLA stamped), the 30 days as a path, honesty columns.
+// We do NOT promise Slack channels or operating migrations.
 
 import TestimonialsBlock from '../components/TestimonialsBlock.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import JsonLd from '../components/JsonLd.astro';
-import Glyph from '../components/Glyph.astro';
+import SupportScene from '../components/stories/SupportScene.astro';
+import Button from '../components/kit/Button.astro';
+import Stamp from '../components/kit/Stamp.astro';
+import Spread from '../components/kit/Spread.astro';
+import Signpost from '../components/kit/Signpost.astro';
+import StickyNote from '../components/kit/StickyNote.astro';
 import TrialStory from '../components/stories/TrialStory.astro';
 import CallStory from '../components/stories/CallStory.astro';
 import {
@@ -30,17 +34,21 @@ const description =
 
 const included = [
   {
-    glyph: 'pulse',
+    scene: 'mail',
+    label: 'Pip hands a letter to Delta, who waves back from the laptop: your email goes to a person.',
     title: 'Direct engineering email',
     desc: 'You write to named senior engineers, the people whose names are in git log, with no outsourced first-line support in between.',
   },
   {
-    glyph: 'clock',
+    scene: 'clock',
+    label: 'A stopwatch with a tick beside it and a proud Delta: the answer comes on time.',
     title: '12h response SLA',
     desc: 'We respond to questions and issues by email within 12 hours, during business hours, from day one.',
+    stamp: '12 hours, business hours',
   },
   {
-    glyph: 'bulb',
+    scene: 'review',
+    label: 'Delta looks through a magnifier at a laptop that shows a tick: your deployment under review.',
     title: 'Architecture review call',
     desc: "We spend 60 minutes on your deployment and tell you what's standard, what's risky, what's suboptimal, and what's outright broken.",
   },
@@ -104,140 +112,140 @@ const timeline = [
         </p>
 
         <div class="hero-ctas">
-          <a
-            href={TRIAL_MAILTO}
-            class="btn btn-primary"
-          >
-            Start the trial
-          </a>
-          <a href="/docs/tutorials/first-delta-savings" class="btn">Run it free first</a>
+          <Button href={TRIAL_MAILTO} variant="primary">Start the trial</Button>
+          <Button href="/docs/tutorials/first-delta-savings">Run it free first</Button>
         </div>
       </div>
       <TrialStory />
-
     </div>
   </section>
 
-  <div class="shell">
-    <section class="included">
-      <h2>What's included for 30 days</h2>
+  <section class="shell included">
+    <h2>What's included for 30 days</h2>
 
-      <div class="inc-grid">
-        {included.map((item) => (
-          <div class="inc-card">
-            <Glyph name={item.glyph} />
-            <div>
-              <h3 class="inc-title">{item.title}</h3>
-              <p class="inc-desc">{item.desc}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
+    <ul class="promises">
+      {included.map((item) => (
+        <li class="promise">
+          <SupportScene name={item.scene} label={item.label} />
+          <h3 class="promise-title">{item.title}</h3>
+          <p class="promise-desc">{item.desc}</p>
+          {'stamp' in item && <Stamp tone="good">{item.stamp}</Stamp>}
+        </li>
+      ))}
+    </ul>
+  </section>
 
-    <section class="schedule">
-      <h2>What the 30 days look like</h2>
+  <Spread tone="deep" id="schedule">
+    <h2>What the 30 days look like</h2>
 
-      <div class="schedule-grid">
-      <ol class="tl">
-        {timeline.map((t) => (
-          <li class="tl-item">
-            <span class="tl-day">{t.day}</span>
-            <p class="tl-text">{t.text}</p>
+    <ol class="tl">
+      {timeline.map((t) => (
+        <li class="tl-item">
+          <span class="tl-day">{t.day}</span>
+          <p class="tl-text">{t.text}</p>
+        </li>
+      ))}
+    </ol>
+    <div slot="picture" class="picture-call"><CallStory /></div>
+  </Spread>
+
+  <section class="shell honesty">
+    <div class="honesty-grid">
+      <div class="honesty-col">
+        <h2>What we don't do during the trial</h2>
+        <ul class="x-list">
+          <li>
+            We don't get root on your infrastructure. The trial is
+            asynchronous help, and it doesn't include managed services.
           </li>
-        ))}
-      </ol>
-      <CallStory />
+          <li>
+            We don't operate migrations or cutovers for you. We advise;
+            your team runs them.
+          </li>
+          <li>
+            We don't sign DPAs / MSAs for the trial itself. Those come
+            with a paid contract, which is a separate
+            <a href="mailto:sales@beshu.tech?subject=DeltaGlider%20-%20Contract%20inquiry">sales conversation</a>.
+          </li>
+          <li>
+            We don't auto-bill you on day 31. Conversion is your decision
+            and an explicit step.
+          </li>
+        </ul>
       </div>
-    </section>
 
-    <section class="honesty">
-      <div class="honesty-grid">
-        <div class="honesty-col">
-          <h2>What we don't do during the trial</h2>
-          <ul class="x-list">
-            <li>
-              We don't get root on your infrastructure. The trial is
-              asynchronous help, and it doesn't include managed services.
-            </li>
-            <li>
-              We don't operate migrations or cutovers for you. We advise;
-              your team runs them.
-            </li>
-            <li>
-              We don't sign DPAs / MSAs for the trial itself. Those come
-              with a paid contract, which is a separate
-              <a href="mailto:sales@beshu.tech?subject=DeltaGlider%20-%20Contract%20inquiry">sales conversation</a>.
-            </li>
-            <li>
-              We don't auto-bill you on day 31. Conversion is your decision
-              and an explicit step.
-            </li>
-          </ul>
-        </div>
-
-        <div class="honesty-col">
-          <h2>When the trial isn't right for you</h2>
-          <ul class="x-list">
-            <li>
-              You don't run DeltaGlider yet. Start with
-              <a href="/docs/tutorials/first-delta-savings">the first tutorial</a>,
-              because there's no point in trialing support for software
-              you never tried.
-            </li>
-            <li>
-              You need 24/7 on-call coverage. The trial is business hours
-              only, and so is the standard Commercial plan. 24/7 coverage
-              is a custom arrangement, so it needs its own conversation
-              with sales.
-            </li>
-            <li>
-              You need a contract signed before any interaction. Skip the
-              trial and
-              <a href="mailto:sales@beshu.tech?subject=DeltaGlider%20-%20Sales%20inquiry">talk to sales directly</a>.
-            </li>
-          </ul>
-        </div>
+      <div class="honesty-col">
+        <h2>When the trial isn't right for you</h2>
+        <ul class="x-list">
+          <li>
+            You don't run DeltaGlider yet. Start with
+            <a href="/docs/tutorials/first-delta-savings">the first tutorial</a>,
+            because there's no point in trialing support for software
+            you never tried.
+          </li>
+          <li>
+            You need 24/7 on-call coverage. The trial is business hours
+            only, and so is the standard Commercial plan. 24/7 coverage
+            is a custom arrangement, so it needs its own conversation
+            with sales.
+          </li>
+          <li>
+            You need a contract signed before any interaction. Skip the
+            trial and
+            <a href="mailto:sales@beshu.tech?subject=DeltaGlider%20-%20Sales%20inquiry">talk to sales directly</a>.
+          </li>
+        </ul>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <section class="why">
-      <h2>Why this isn't a software trial</h2>
+  <Spread tone="deep" flip>
+    <h2>Why this isn't a software trial</h2>
 
-      <p>
-        There is nothing to lock. The software has no time-locked
-        feature flag, no expiring license key, and no phone-home. The
-        license is legal text you can read, and no code enforces it.
-        Every release becomes Apache-2.0 open source two years after it
-        ships.
-      </p>
+    <p>
+      There is nothing to lock. The software has no time-locked
+      feature flag, no expiring license key, and no phone-home. The
+      license is legal text you can read, and no code enforces it.
+      Every release becomes Apache-2.0 open source two years after it
+      ships.
+    </p>
 
+    <StickyNote tilt={-1}>
       <p>
         So the trial is for the support relationship, and 30 days is
         the cheapest way for both sides to find out if we're a fit.
       </p>
-    </section>
+    </StickyNote>
+    <div slot="picture" class="picture-scene">
+      <SupportScene name="together" label="Pip and Delta side by side, both happy: nothing is locked, so the only thing to try is working together." />
+    </div>
+  </Spread>
 
+  <div class="shell band">
     <TestimonialsBlock />
-
-    <section class="cta">
-      <h2>Start your trial</h2>
-
-      <div class="hero-ctas">
-        <a
-          href={TRIAL_MAILTO}
-          class="btn btn-primary"
-        >
-          Email contact@beshu.tech
-        </a>
-        <a href="/docs/tutorials/first-delta-savings" class="btn">Run it free first</a>
-      </div>
-    </section>
   </div>
+
+  <Spread tone="deep" id="start">
+    <h2>Start your trial</h2>
+
+    <div class="hero-ctas">
+      <Button href={TRIAL_MAILTO} variant="primary">Email contact@beshu.tech</Button>
+      <Button href="/docs/tutorials/first-delta-savings">Run it free first</Button>
+    </div>
+    <div slot="picture">
+      <Signpost
+        label="Ways to get help"
+        arms={[
+          { label: 'Email the engineers', href: TRIAL_MAILTO },
+          { label: 'Run it free first', href: '/docs/tutorials/first-delta-savings' },
+          { label: 'Talk to sales', href: 'mailto:sales@beshu.tech?subject=DeltaGlider%20-%20Sales%20inquiry' },
+        ]}
+      />
+    </div>
+  </Spread>
 </BaseLayout>
 
 <style>
-  /* ── hero: the copy, then the trial story ────────────────────────────── */
   .trial-hero-grid {
     display: grid;
     grid-template-columns: 1fr;
@@ -251,137 +259,76 @@ const timeline = [
   }
 
   .trial-no-strings {
-    font-weight: 600;
+    font-weight: 800;
     color: var(--ink);
     margin: 1.25rem 0 0;
   }
 
-  /* ── what's included: glyph cards ──────────────────────────────────── */
-  .included { margin: 4rem 0; }
-
-  .inc-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 1.1rem;
-    margin-top: 1.75rem;
-  }
-  @media (min-width: 720px) {
-    .inc-grid { grid-template-columns: 1fr 1fr; }
-  }
-  @media (min-width: 1100px) {
-    .inc-grid { grid-template-columns: repeat(3, 1fr); }
-  }
-
-  .inc-card {
-    display: flex;
-    gap: 1rem;
-    align-items: flex-start;
-    padding: 1.4rem 1.5rem;
-    background: var(--paper-white);
-    border: 1px solid var(--rule);
-    border-radius: 14px;
-    box-shadow: var(--shadow-sm);
-  }
-
-  .inc-title {
-    margin: 0.1rem 0 0.35rem;
-    font-size: 1.08rem;
-    font-weight: 700;
-    color: var(--ink);
-  }
-
-  .inc-desc {
-    margin: 0;
-    color: var(--ink-soft);
-    font-size: var(--fs-small);
-    line-height: 1.55;
-    max-width: none;
-  }
-
-  /* ── 30-day timeline ───────────────────────────────────────────────── */
-  .schedule { margin: 4.5rem 0; }
-  .schedule-grid { display: grid; gap: 2.5rem; align-items: center; }
-  .schedule-grid > :global(.sb-panel) { max-width: 26rem; justify-self: center; }
-  @media (min-width: 900px) {
-    .schedule-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); }
-  }
-
-  .tl {
+  .included { padding-block: 4rem; }
+  .promises {
     list-style: none;
     margin: 2rem 0 0;
     padding: 0;
-    position: relative;
+    display: grid;
+    gap: 1.75rem;
+    max-width: none;
   }
-  /* The line runs in the gutter between the day labels and the text, so
-     it never crosses a label. One dot per entry marks the day. */
+  @media (min-width: 900px) {
+    .promises { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem; }
+  }
+  .promise {
+    margin: 0;
+    padding: 1.25rem 1.4rem 1.4rem;
+    background: var(--paper-white);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow);
+    max-width: none;
+  }
+  .promise-title { margin: 1rem 0 0.4rem; font-size: var(--fs-h3); }
+  .promise-desc { margin: 0 0 0.75rem; max-width: none; color: var(--ink); }
+
+  .picture-call { max-width: 26rem; margin-inline: auto; }
+  .picture-scene { max-width: 16rem; margin-inline: auto; }
+
+  /* The 30 days as a path: a dashed trail with one stop per entry. */
+  .tl { list-style: none; margin: 2rem 0 0; padding: 0; position: relative; }
   .tl::before {
     content: '';
     position: absolute;
-    left: calc(7rem + 1rem - 1px);
-    top: 0.6rem;
-    bottom: 0.6rem;
-    width: 2px;
-    background: var(--ink);
+    left: 7px;
+    top: 0.9rem;
+    bottom: 0.9rem;
+    border-left: 3px dashed var(--ink);
   }
-
-  .tl-item {
-    display: grid;
-    grid-template-columns: 7rem 1fr;
-    column-gap: 2rem;
-    align-items: start;
-    margin: 0 0 1.9rem;
-    position: relative;
-  }
+  .tl-item { position: relative; margin: 0 0 1.6rem; padding-left: 2.25rem; }
   .tl-item::before {
     content: '';
     position: absolute;
-    left: calc(7rem + 1rem - 5px);
-    top: 0.45rem;
-    width: 10px;
-    height: 10px;
+    left: 0;
+    top: 0.35rem;
+    width: 18px;
+    height: 18px;
     border-radius: 50%;
-    background: var(--teal);
-    border: 2px solid var(--ink);
+    background: var(--mustard);
+    border: var(--border-w) solid var(--ink);
   }
+  .tl-day { font-family: var(--font-hand); font-size: var(--fs-h3); color: var(--teal-ink); line-height: 1.3; }
+  .tl-text { margin: 0.15rem 0 0; color: var(--ink); max-width: 62ch; }
 
-  .tl-day {
-    font-family: var(--font-mono);
-    font-size: var(--fs-small);
-    font-weight: 700;
-    color: var(--teal-ink);
-    text-align: right;
-    line-height: 1.6;
-    padding-top: 0.1rem;
-  }
-
-  .tl-text {
-    margin: 0.15rem 0 0;
-    color: var(--ink-soft);
-    line-height: 1.6;
-    max-width: 62ch;
-  }
-
-  /* Phones: the line moves to the left edge, labels sit above the text. */
-  @media (max-width: 560px) {
-    .tl::before { left: 4px; }
-    .tl-item { grid-template-columns: 1fr; row-gap: 0.25rem; padding-left: 1.75rem; }
-    .tl-item::before { left: 0; }
-    .tl-day { text-align: left; }
-  }
-
-  /* ── honesty columns ───────────────────────────────────────────────── */
-  .honesty { margin: 4.5rem 0; }
-
-  .honesty-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 2rem;
-  }
+  .honesty { padding-block: 4rem; }
+  .honesty-grid { display: grid; grid-template-columns: 1fr; gap: 2rem; }
   @media (min-width: 900px) {
-    .honesty-grid { grid-template-columns: 1fr 1fr; gap: 3rem; }
+    .honesty-grid { grid-template-columns: 1fr 1fr; gap: 2.5rem; }
   }
-
-  .honesty-col h2 { font-size: 1.35rem; }
+  .honesty-col {
+    padding: 1.5rem 1.6rem;
+    background: var(--paper-white);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow);
+  }
+  .honesty-col h2 { font-size: var(--fs-h3); margin-top: 0; }
 
   .x-list {
     list-style: none;
@@ -394,8 +341,7 @@ const timeline = [
   .x-list li {
     position: relative;
     padding: 0 0 0 2rem;
-    color: var(--ink-soft);
-    line-height: 1.55;
+    color: var(--ink);
     margin: 0;
     max-width: none;
   }
@@ -403,11 +349,10 @@ const timeline = [
     content: '✕';
     position: absolute;
     left: 0;
-    top: 0.1rem;
-    font-family: var(--font-mono);
-    font-weight: 700;
+    top: 0;
+    font-weight: 800;
     color: var(--tomato-ink);
   }
 
-  .why, .cta { margin: 4rem 0; }
+  .band { padding-block: 4rem; }
 </style>

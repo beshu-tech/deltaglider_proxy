@@ -1,17 +1,16 @@
 ---
-// 404: the page is not in the bucket. Delta searches an empty pail, Pip wonders.
+// 404: Pip is lost under question marks. Delta points the way, along the signpost.
 import Delta from '../storybook/Delta.astro';
 import Panel from '../storybook/Panel.astro';
 import Pip from '../storybook/Pip.astro';
 import Prop from '../storybook/Prop.astro';
 const G = 191;
 ---
-<Panel label="Delta looks into an empty bucket with a magnifier while Pip, worried, stands under question marks: this page is not here." tilt={-1.2}>
-  <Prop kind="pail" x={150} y={G} scale={1.15} />
-  <Delta pose="hold" mood="worried" x={74} y={G} scale={0.85} />
-  <Prop kind="magnifier" x={128} y={124} rotate={90} scale={1.2} />
-  <Pip pose="stand" mood="worried" x={252} y={G} scale={0.78} />
-  <Prop kind="question" x={214} y={58} scale={1.6} />
-  <Prop kind="question" x={292} y={44} scale={1.2} rotate={14} />
-  <Prop kind="question" x={156} y={44} scale={1.1} rotate={-10} />
+<Panel label="Pip, worried, stands lost under question marks. Delta points the way along a signpost: this page is not here, but the way home is." tilt={-1.2}>
+  <Pip pose="stand" mood="worried" x={62} y={G} scale={0.8} />
+  <Prop kind="question" x={44} y={58} scale={1.6} />
+  <Prop kind="question" x={96} y={44} scale={1.1} rotate={12} />
+  <Delta pose="hold" mood="happy" x={160} y={G} scale={0.85} />
+  <Prop kind="signpost" x={268} y={G} scale={1.35} />
+  <Prop kind="sparkle" x={226} y={70} scale={0.7} />
 </Panel>

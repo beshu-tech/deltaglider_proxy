@@ -82,6 +82,24 @@ export const PIP_POSES = {
     frontArm: [[-14, -84], [-28, -100], [-34, -122]],
     scarf: 'M5 -86 q12 6 20 -5',
   },
+  // Hand on the chin, head cocked: Pip weighs a trade-off.
+  think: {
+    hip: [0, -36], neck: [0, -90], head: [0, -120], tilt: 6,
+    backLeg: [[7, -38], [8, -20], [9, -5]],
+    frontLeg: [[-7, -38], [-8, -20], [-9, -5]],
+    backArm: [[14, -82], [22, -64], [24, -48]],
+    frontArm: [[-14, -82], [-32, -68], [-14, -97]],
+    scarf: 'M5 -86 q9 14 3 32',
+  },
+  // One arm out to the side, towards the thing Pip shows (flip to point right).
+  point: {
+    hip: [0, -36], neck: [0, -90], head: [0, -120], tilt: -4,
+    backLeg: [[7, -38], [8, -20], [9, -5]],
+    frontLeg: [[-7, -38], [-8, -20], [-9, -5]],
+    backArm: [[14, -82], [22, -64], [24, -48]],
+    frontArm: [[-14, -84], [-36, -86], [-58, -92]],
+    scarf: 'M5 -86 q9 14 3 32',
+  },
 } as const satisfies Record<string, PipPose>;
 export type PipPoseName = keyof typeof PIP_POSES;
 
@@ -91,6 +109,8 @@ export const DELTA_POSES = {
   carry: { left: [[-23, -38], [-36, -56], [-30, -78]], right: [[23, -38], [36, -56], [30, -78]] },
   wave: { left: [[-23, -38], [-40, -38], [-46, -24]], right: [[23, -38], [40, -50], [42, -70]] },
   hold: { left: [[-23, -38], [-40, -38], [-46, -24]], right: [[23, -38], [42, -44], [54, -58]] },
+  // Both hands up and out: "it depends".
+  shrug: { left: [[-23, -38], [-42, -32], [-50, -48]], right: [[23, -38], [42, -32], [50, -48]] },
 } as const satisfies Record<string, { left: Limb; right: Limb }>;
 export type DeltaPoseName = keyof typeof DELTA_POSES;
 

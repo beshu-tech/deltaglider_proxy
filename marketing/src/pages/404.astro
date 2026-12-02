@@ -4,6 +4,16 @@
 // catches everything else.
 import BaseLayout from '../layouts/BaseLayout.astro';
 import LostStory from '../components/stories/LostStory.astro';
+import Chapter from '../components/kit/Chapter.astro';
+import Signpost from '../components/kit/Signpost.astro';
+
+const ARMS = [
+  { label: 'Homepage', href: '/' },
+  { label: 'Documentation', href: '/docs' },
+  { label: 'Pricing', href: '/pricing' },
+  { label: 'How it works', href: '/how-it-works' },
+  { label: 'Support', href: '/support' },
+];
 ---
 
 <BaseLayout
@@ -14,18 +24,14 @@ import LostStory from '../components/stories/LostStory.astro';
   <section class="hero">
     <div class="shell nf-grid">
       <div>
-      <span class="section-eyebrow">404</span>
+      <Chapter>404</Chapter>
       <h1>This page does not exist</h1>
       <p class="hero-lede">
         The link may be old, or the address may have a typo. Pages that
         moved send you to their new address, so this one was either
         removed or never existed.
       </p>
-      <div class="hero-ctas">
-        <a href="/" class="btn btn-brand">Homepage</a>
-        <a href="/docs" class="btn">Documentation</a>
-        <a href="/pricing" class="btn">Pricing</a>
-      </div>
+      <Signpost arms={ARMS} label="Main pages" class="nf-signpost" />
       <p class="nf-search">
         Looking for a docs page? The documentation has a search box.
       </p>
@@ -40,9 +46,9 @@ import LostStory from '../components/stories/LostStory.astro';
   .nf-grid { display: grid; gap: 3rem; align-items: center; }
   .nf-grid > :global(.sb-panel) { max-width: 30rem; justify-self: center; }
   @media (min-width: 900px) { .nf-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); } }
+  .nf-grid :global(.nf-signpost) { margin-top: 2rem; }
   .nf-search {
-    margin-top: 2rem;
-    color: var(--ink-soft);
-    font-size: var(--fs-small);
+    margin-top: 2.5rem;
+    color: var(--ink);
   }
 </style>

@@ -1,0 +1,14 @@
+---
+// ProductBand: a full-width band of the product pages, on paper or on deeper paper.
+interface Props { tone?: 'paper' | 'deep'; id?: string; class?: string; }
+const { tone = 'paper', id, class: cls } = Astro.props;
+---
+<section id={id} class:list={['pband', `pband--${tone}`, cls]}>
+  <div class="shell"><slot /></div>
+</section>
+
+<style>
+  .pband { padding: 4rem 0; }
+  .pband--deep { background: var(--paper-deep); border-block: var(--border-w) solid var(--ink); }
+  @media (min-width: 900px) { .pband { padding: 5.5rem 0; } }
+</style>

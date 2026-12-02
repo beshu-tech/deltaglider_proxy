@@ -1,0 +1,64 @@
+---
+// PricingScene: the small pictures of /pricing. One 160 x 130 storybook panel each; the words are HTML beside it.
+import Box from '../storybook/Box.astro';
+import Delta from '../storybook/Delta.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+import '../storybook/storybook.css';
+
+interface Props { name: 'licence' | 'counting' | 'cost' | 'plans'; label: string }
+const { name, label } = Astro.props;
+const G = 112;
+---
+
+<svg class="pr-scene" viewBox="0 0 160 130" role="img" aria-label={label}>
+  <rect class="sb-ink-fill" x="7" y="7" width="150" height="120" rx="10" />
+  <rect class="sb-paper sb-shape" x="3" y="3" width="150" height="120" rx="10" />
+  <rect class="sb-paper" x="5" y="5" width="146" height="116" rx="9" filter="url(#sb-grain)" />
+  <path class="sb-ink sb-thin" d={`M12 ${G + 1} q66 -2 136 0`} />
+
+  {name === 'licence' && (
+    <>
+      <Prop kind="signpost" x={110} y={G} scale={0.9} />
+      <Pip pose="stand" mood="worried" x={48} y={G} scale={0.55} />
+      <Prop kind="question" x={78} y={40} scale={0.9} rotate={10} />
+    </>
+  )}
+
+  {name === 'counting' && (
+    <>
+      {[34, 78].map((x, i) => (
+        <Prop kind="pail" x={x} y={G} scale={0.5}>
+          <Box x={-22} y={-62} w={44} h={13} tilt={i ? 5 : -4} />
+        </Prop>
+      ))}
+      <Pip pose="stand" mood="worried" x={126} y={G} scale={0.5} />
+      <Prop kind="question" x={104} y={44} scale={0.7} rotate={-8} />
+    </>
+  )}
+
+  {name === 'cost' && (
+    <>
+      <Prop kind="stopwatch" x={36} y={G} scale={0.8} />
+      <Prop kind="coin" x={86} y={G - 6} scale={0.9} />
+      <Delta pose="wave" mood="calm" x={126} y={G} scale={0.5} />
+    </>
+  )}
+
+  {name === 'plans' && (
+    <>
+      <path class="sb-ink" d="M14 30 Q80 40 146 30" />
+      <path class="sb-ink sb-thin" d="M72 34 V50 M104 36 V50" />
+      <path class="sb-white sb-shape sb-thin" d="M60 50 H84 V86 H60 Z" />
+      <circle class="sb-paper sb-shape sb-thin" cx="72" cy="57" r="3" />
+      <path class="sb-teal sb-shape sb-thin" d="M92 50 H116 V86 H92 Z" />
+      <circle class="sb-paper sb-shape sb-thin" cx="104" cy="57" r="3" />
+      <Pip pose="stand" mood="happy" x={30} y={G} scale={0.45} />
+      <Delta pose="wave" mood="proud" x={134} y={G} scale={0.5} />
+    </>
+  )}
+</svg>
+
+<style>
+  .pr-scene { display: block; width: 100%; height: auto; overflow: visible; }
+</style>

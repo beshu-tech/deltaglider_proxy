@@ -1,0 +1,13 @@
+---
+// Home, "What you change": Pip turns one arm of the signpost, and that is the whole migration.
+import Panel from '../storybook/Panel.astro';
+import Pip from '../storybook/Pip.astro';
+import Prop from '../storybook/Prop.astro';
+const G = 191;
+---
+<Panel label="Pip points at a signpost and turns one arm towards the proxy. That one change is the whole adoption: the endpoint line." tilt={-1}>
+  <Pip pose="point" mood="happy" x={96} y={G} scale={0.85} flip />
+  <Prop kind="signpost" x={236} y={G} scale={1.7} />
+  <Prop kind="sparkle" x={182} y={56} scale={0.8} />
+  <Prop kind="sparkle" x={286} y={44} scale={0.6} />
+</Panel>

@@ -1,8 +1,6 @@
-/* calculator.css — styles for the PricingCalculator React island.
- * Paper form sheet: plain typography, ink borders, no decorative animations.
- * Lives outside the .astro file because it's imported by the .tsx island
- * and Astro's scoped-styles don't reach React children.
- */
+/* calculator.css — the PricingCalculator island: a form sheet on the left,
+ * a torn-paper bill on the right. Outside the .astro file because Astro's
+ * scoped styles do not reach React children. */
 
 .calc {
   display: flex;
@@ -16,251 +14,225 @@
 
 .calc-grid {
   display: grid;
-  /* minmax(0, …): a bare 1fr grows to its widest child (the provider
-   * chips, the breakdown table) and .calc clips the overflow on phones. */
+  /* minmax(0, …): a bare 1fr grows to its widest child and .calc clips it on phones. */
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
 }
 
 @media (min-width: 900px) {
-  .calc-grid {
-    grid-template-columns: minmax(320px, 1fr) minmax(0, 1.4fr);
-  }
+  .calc-grid { grid-template-columns: minmax(320px, 1fr) minmax(0, 1.4fr); }
 }
 
 .calc-inputs {
-  padding: 1.5rem;
+  padding: 1.75rem 1.5rem;
   background: var(--paper-deep);
-  border-bottom: 1px solid var(--rule);
+  border-bottom: var(--border-w) solid var(--ink);
 }
 
 @media (min-width: 900px) {
-  .calc-inputs {
-    border-bottom: 0;
-    border-right: 1px solid var(--rule);
-  }
+  .calc-inputs { border-bottom: 0; border-right: var(--border-w) solid var(--ink); }
 }
 
-.calc-result {
-  padding: 1.5rem;
-}
+.calc-result { padding: 1.75rem 1.5rem; background: var(--paper); }
 
 .calc-inputs h2,
 .calc-result h2 {
-  font-weight: 600;
   margin-top: 0;
-  font-size: 1rem;
-  color: var(--ink-soft);
-  margin-bottom: 1rem;
-}
-
-/* === Fields === */
-
-.field {
   margin-bottom: 1.25rem;
 }
+
+/* === Fields: big labels, big hand-lettered values === */
+
+.field { margin-bottom: 1.75rem; }
 
 .field label {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  font-weight: 500;
-  font-size: var(--fs-small);
-  margin-bottom: 0.4rem;
+  gap: 0.75rem;
+  font-weight: 800;
+  font-size: var(--fs-body);
+  color: var(--ink);
+  margin-bottom: 0.6rem;
 }
 
 .field-value {
-  font-family: var(--font-mono);
-  font-size: var(--fs-small);
+  font-family: var(--font-hand);
+  font-size: 1.6rem;
+  line-height: 1.1;
   color: var(--teal-ink);
-  font-weight: 600;
-}
-
-.field input[type="range"] {
-  width: 100%;
-  margin: 0;
-  accent-color: var(--teal-ink);
-}
-
-.field input[type="number"] {
-  width: 100%;
-  padding: 0.4rem 0.6rem;
-  font-family: var(--font-mono);
-  font-size: var(--fs-small);
-  border: 1px solid var(--ink);
-  border-radius: 4px;
-  background: var(--paper-deep);
-  color: var(--ink);
-}
-
-.field input[type="number"]:focus {
-  outline: none;
-  border-color: var(--teal-ink);
-  box-shadow: 0 0 0 3px var(--mustard);
+  font-weight: 400;
+  white-space: nowrap;
 }
 
 .field-help {
-  margin-top: 0.4rem;
-  margin-bottom: 0;
+  margin: 0.6rem 0 0;
   font-size: var(--fs-small);
   color: var(--ink-soft);
-  line-height: 1.4;
+  line-height: 1.5;
   max-width: none;
 }
 
-/* === Region buttons === */
+/* Sliders: an ink-bordered track and a mustard knob. */
+.field input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.field input[type="range"]::-webkit-slider-runnable-track {
+  height: 14px;
+  background: var(--paper-white);
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+}
+.field input[type="range"]::-moz-range-track {
+  height: 10px;
+  background: var(--paper-white);
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+}
+.field input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 30px;
+  height: 30px;
+  margin-top: -10px;
+  background: var(--mustard);
+  border: var(--border-w) solid var(--ink);
+  border-radius: 50%;
+  box-shadow: var(--shadow-sm);
+}
+.field input[type="range"]::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  background: var(--mustard);
+  border: var(--border-w) solid var(--ink);
+  border-radius: 50%;
+  box-shadow: var(--shadow-sm);
+}
+.field input[type="range"]:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; border-radius: 8px; }
+
+/* === Wooden blocks: region buttons, provider buttons, advanced toggle === */
 
 .region-buttons {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 0.4rem;
+  gap: 0.6rem;
 }
 
-.region-buttons button {
-  padding: 0.5rem 0;
-  background: var(--paper-deep);
-  border: 1px solid var(--ink);
-  border-radius: 4px;
-  font-family: var(--font-mono);
-  font-size: var(--fs-small);
-  font-weight: 500;
+.region-buttons button,
+.provider-chips button,
+.advanced-toggle {
+  min-height: 44px;
+  padding: 0.5rem 0.8rem;
+  background: var(--paper-white);
+  border: var(--border-w) solid var(--ink);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-sm);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  font-weight: 800;
   color: var(--ink);
   cursor: pointer;
   min-width: 0;
-  transition: all 0.2s ease;
+  transition: transform 80ms ease, box-shadow 80ms ease;
 }
 
-.region-buttons button:hover {
-  border-color: var(--teal-ink);
+.region-buttons button:hover,
+.provider-chips button:hover,
+.advanced-toggle:hover { background: var(--mustard-wash); }
+
+.region-buttons button:active,
+.provider-chips button:active,
+.advanced-toggle:active {
+  transform: translate(3px, 3px);
+  box-shadow: 0 0 0 var(--shadow-color);
 }
 
-.region-buttons .btn-active {
+.region-buttons .btn-active,
+.provider-chips .btn-active {
   background: var(--teal);
-  border-color: var(--ink);
   color: var(--on-bright);
 }
+.region-buttons .btn-active:hover,
+.provider-chips .btn-active:hover { background: var(--teal); }
 
-/* === Cost shortcuts === */
+.region-buttons button:focus-visible,
+.provider-chips button:focus-visible,
+.advanced-toggle:focus-visible,
+.provider-row-name:focus-visible,
+.link-action:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 
-.cost-shortcuts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-  margin-top: 0.5rem;
-}
+.provider-chips { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 
-.cost-shortcuts button {
-  padding: 0.2rem 0.5rem;
-  font-size: var(--fs-small);
-  background: var(--paper-deep);
-  border: 1px solid var(--ink);
-  border-radius: 3px;
-  font-family: var(--font-mono);
-  cursor: pointer;
-  color: var(--ink-soft);
-  transition: all 0.2s ease;
-}
+.advanced-toggle { margin-top: 0.25rem; margin-bottom: 1.5rem; }
 
-.cost-shortcuts button:hover {
-  border-color: var(--teal-ink);
-  color: var(--teal-ink);
-}
+/* === The result: a heading with a big handwritten figure === */
 
-/* === Advanced toggle === */
-
-.advanced-toggle {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--ink-soft);
-  cursor: pointer;
-  font-size: var(--fs-small);
-  margin-top: 0.5rem;
-  font-family: var(--font-sans);
-}
-
-.advanced-toggle:hover {
-  color: var(--teal-ink);
-}
-
-/* === Result card === */
-
-.card {
-  padding: 0;
-}
-
-.card h2 {
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 1.25rem;
-  color: var(--ink);
-  margin-bottom: 0.75rem;
-}
+.card { padding: 0; }
 
 .calc-hero-heading {
-  font-size: 1.25rem !important;
-  color: var(--ink) !important;
-  margin-bottom: 0.5rem !important;
+  font-size: var(--fs-h3);
+  margin-bottom: 0.5rem;
 }
 
 .calc-hero-number {
-  font-size: 3rem;
+  display: inline-block;
+  margin-top: 0.4rem;
+  padding: 0 0.15em;
+  font-family: var(--font-hand);
+  font-weight: 400;
+  font-size: clamp(3.25rem, 8vw, 5rem);
+  line-height: 1.05;
   color: var(--teal-ink);
-  display: block;
-  line-height: 1.15;
-  margin-top: 0.25rem;
+  box-shadow: inset 0 -0.26em 0 var(--mustard);
 }
 
-.calc-hero-subtext {
-  font-size: 1.05rem;
-  color: var(--ink-soft);
-}
+.calc-hero-subtext { font-size: var(--fs-body); color: var(--ink); }
 
-.calc-hero-net {
-  color: var(--ink);
-  font-size: 1.1rem;
-  font-weight: 700;
-}
-
-/* A result that says "not for you" is a caveat, not the reference
-   colour (fuchsia means the reference baseline only). */
-.card-enterprise h2,
-.card-disqualify h2 {
-  color: var(--mustard-ink);
-}
+.calc-hero-net { font-weight: 800; color: var(--ink); }
 
 .card p {
-  margin: 0.5rem 0;
-  font-size: var(--fs-small);
+  margin: 0.6rem 0;
+  font-size: var(--fs-body);
   max-width: none;
 }
 
+/* "Not for you" is a sticky note on the page, in plain sight. */
+.card-disqualify {
+  padding: 1.25rem 1.25rem 0.75rem;
+  background: var(--mustard-wash);
+  border: var(--border-w) solid var(--ink);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-sm);
+}
+.card-disqualify h2 { color: var(--ink); font-size: var(--fs-h3); }
+
 /* === Warnings === */
 
-.warnings {
-  list-style: none;
-  padding-left: 0;
-  margin: 1rem 0;
-}
+.warnings { list-style: none; padding-left: 0; margin: 1rem 0; }
 
 .warning-chip {
   background: var(--mustard-wash);
-  border: 1px solid var(--mustard-ink);
-  border-radius: 4px;
-  padding: 0.5rem 0.75rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--r-sm);
+  padding: 0.6rem 0.9rem;
   font-size: var(--fs-small);
-  color: var(--mustard-ink);
-  margin: 0.3rem 0;
+  color: var(--ink);
+  margin: 0.5rem 0;
 }
 
-/* === CTAs (inside the result card; reuse global .btn) === */
+/* === CTAs (inside the result card; reuse the global .btn) === */
 
 .card-ctas {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1.5rem;
+  gap: 1rem 1.5rem;
   margin: 1.25rem 0;
 }
 
@@ -268,223 +240,125 @@
   background: none;
   border: none;
   padding: 0;
-  font-size: var(--fs-small);
-  color: var(--ink-soft);
+  min-height: 44px;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--teal-ink);
   text-decoration: underline;
+  text-underline-offset: 4px;
   cursor: pointer;
   font-family: inherit;
-  transition: color 0.2s ease;
 }
+.link-action:hover { color: var(--ink); }
 
-.link-action:hover {
-  color: var(--teal-ink);
-}
+/* === The bill: today in kraft and tomato, DeltaGlider in teal, torn at the foot === */
 
-/* === Breakdown table === */
-
-/* === Breakdown table enhancements === */
+.bill { margin: 1.75rem 0 2rem; }
 
 .breakdown {
-  margin: 2rem 0;
   width: 100%;
-  font-size: var(--fs-small);
+  font-size: var(--fs-body);
   font-family: var(--font-mono);
   border-collapse: separate;
   border-spacing: 0;
+  background: var(--paper-white);
+  border: var(--border-w) solid var(--ink);
+  border-bottom: 0;
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
 }
 
 .breakdown th,
 .breakdown td {
-  padding: 0.8rem 1rem;
-  border-bottom: 1px solid var(--rule);
+  padding: 0.75rem 1rem;
+  border-bottom: 1.5px dashed var(--ink-soft);
   text-align: right;
-  transition: background 0.2s ease;
 }
 
 .breakdown thead th {
-  text-align: right;
-  font-size: var(--fs-label);
-  color: var(--ink-soft);
-  font-family: var(--font-sans);
-  border-bottom: 2px solid var(--ink);
+  font-family: var(--font-hand);
+  font-weight: 400;
+  font-size: 1.2rem;
+  line-height: 1.2;
+  vertical-align: bottom;
+  border-bottom: var(--border-w) solid var(--ink);
 }
 
 .breakdown tbody th {
   text-align: left;
-  font-weight: 500;
+  font-weight: 700;
   color: var(--ink);
   font-family: var(--font-sans);
 }
 
-.breakdown .col-today {
-  color: var(--ink-soft);
-  opacity: 0.8;
-}
-
-.breakdown .col-dgp {
-  background: var(--teal-wash);
-  color: var(--teal-ink);
-  font-weight: 600;
-}
-
-.breakdown thead th.col-dgp {
-  border-top-left-radius: 8px;
-  border-top-right-radius: 8px;
-}
-.breakdown tbody tr:last-child td.col-dgp {
-  border-bottom-left-radius: 8px;
-  border-bottom-right-radius: 8px;
-  border-bottom: none;
-}
+.breakdown .col-today { background: var(--kraft-wash); color: var(--ink); }
+.breakdown thead th.col-today { color: var(--tomato-ink); }
+.breakdown .col-dgp { background: var(--teal-wash); color: var(--ink); font-weight: 700; }
+.breakdown thead th.col-dgp { color: var(--teal-ink); }
 
 .breakdown tr.subtotal th,
 .breakdown tr.subtotal td {
-  font-weight: 700;
-  border-top: 2px solid var(--ink);
-  font-size: 1rem;
+  font-weight: 800;
+  border-top: var(--border-w) solid var(--ink);
 }
+
+.breakdown tr:last-child th,
+.breakdown tr:last-child td { border-bottom: 0; }
 
 .breakdown tr:last-child.subtotal th,
-.breakdown tr:last-child.subtotal td {
-  font-size: 1.15rem;
-  padding-top: 1rem;
-  padding-bottom: 1rem;
-  border-bottom: none;
-}
+.breakdown tr:last-child.subtotal td { font-size: 1.2rem; padding-block: 1rem; }
+.breakdown tr:last-child.subtotal td.col-today { color: var(--tomato-ink); }
+.breakdown tr:last-child.subtotal td.col-dgp { color: var(--teal-ink); font-size: 1.35rem; }
 
-.breakdown tr:last-child.subtotal td.col-dgp {
-  color: var(--teal-ink);
-  font-size: 1.35rem;
-}
-
-/* Phones: the three money columns must fit a 350px card. */
-@media (max-width: 599px) {
-  .breakdown {
-    font-size: var(--fs-small);
-  }
-  .breakdown th,
-  .breakdown td {
-    padding: 0.6rem 0.45rem;
-  }
-  .breakdown tr.subtotal th,
-  .breakdown tr.subtotal td {
-    font-size: var(--fs-small);
-  }
-  .breakdown tr:last-child.subtotal th,
-  .breakdown tr:last-child.subtotal td {
-    font-size: var(--fs-small);
-  }
-  .breakdown tr:last-child.subtotal td.col-dgp {
-    font-size: 1rem;
-  }
-}
+.bill-torn { display: block; width: 100%; height: 14px; margin-top: -1px; }
+.bill-torn-fill { fill: var(--paper-white); stroke: none; }
+.bill-torn-edge { fill: none; stroke: var(--ink); stroke-width: 2.5px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 
 /* === Formula details === */
 
 .formula {
   margin-top: 2rem;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: var(--paper-deep);
+  border: var(--border-w) solid var(--ink);
+  border-radius: var(--r-sm);
+  background: var(--paper-white);
   overflow: hidden;
-  transition: all 0.3s ease;
 }
 
 .formula summary {
-  padding: 1rem 1.25rem;
+  padding: 0.9rem 1.25rem;
+  min-height: 44px;
   cursor: pointer;
-  font-size: var(--fs-small);
+  font-size: var(--fs-body);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 800;
   list-style: none;
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  background: var(--paper-deep);
-  transition: background 0.2s ease;
 }
+.formula summary::-webkit-details-marker { display: none; }
+.formula summary::before { content: '▶'; font-size: 1rem; color: var(--teal-ink); display: inline-block; }
+.formula[open] summary::before { transform: rotate(90deg); }
+.formula summary:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 
-.formula summary::-webkit-details-marker {
-  display: none;
-}
+.formula-body { padding: 1.25rem; border-top: var(--border-w) solid var(--ink); }
+.formula-body p { font-size: var(--fs-small); color: var(--ink); margin-top: 0; }
+.formula-body pre { margin: 1rem 0; font-size: var(--fs-small); }
 
-.formula summary::before {
-  content: '▶';
-  font-size: var(--fs-small);
-  color: var(--teal-ink);
-  transition: transform 0.2s ease;
-  display: inline-block;
-}
-
-.formula[open] summary::before {
-  transform: rotate(90deg);
-}
-
-.formula summary:hover {
-  background: var(--paper-deep);
-}
-
-.formula-body {
-  padding: 1.25rem;
-  border-top: 1px solid var(--rule);
-}
-
-.formula-body p {
-  font-size: var(--fs-small);
-  color: var(--ink-soft);
-  margin-top: 0;
-}
-
-.formula-body pre {
-  margin: 1rem 0;
-  font-size: var(--fs-small);
-}
-
-/* === Provider picker chips === */
-
-.provider-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.provider-chips button {
-  padding: 0.4rem 0.7rem;
-  background: var(--paper-deep);
-  border: 1px solid var(--ink);
-  border-radius: 5px;
-  font-family: var(--font-mono);
-  font-size: var(--fs-small);
-  font-weight: 500;
-  color: var(--ink);
-  cursor: pointer;
-  transition: all 0.18s ease;
-}
-
-.provider-chips button:hover {
-  border-color: var(--teal-ink);
-}
-
-.provider-chips .btn-active {
-  background: var(--teal);
-  border-color: var(--ink);
-  color: var(--on-bright);
-}
-
-/* === Provider comparison panel === */
+/* === Provider comparison: kraft today, teal with DeltaGlider, ink outlines === */
 
 .calc-compare {
-  padding: 0 1.5rem 1.5rem;
-  border-top: 1px solid var(--rule);
+  padding: 0 1.5rem 1.75rem;
+  border-top: var(--border-w) solid var(--ink);
   background: var(--paper-deep);
 }
 
 .provider-compare {
-  margin-top: 1.25rem;
-  padding: 1.1rem 1.25rem 1rem;
-  background: var(--paper-deep);
-  border: 1px solid var(--rule);
+  margin-top: 1.5rem;
+  padding: 1.25rem 1.25rem 1.1rem;
+  background: var(--paper-white);
+  border: var(--border-w) solid var(--ink);
   border-radius: var(--r-md);
+  box-shadow: var(--shadow-sm);
 }
 
 .provider-compare-head {
@@ -493,61 +367,54 @@
   align-items: baseline;
   gap: 0.75rem;
   flex-wrap: wrap;
-  font-size: var(--fs-label);
-  font-weight: 700;
-  color: var(--ink-soft);
-  margin-bottom: 0.9rem;
+  font-family: var(--font-hand);
+  font-size: var(--fs-h3);
+  color: var(--ink);
+  margin-bottom: 1rem;
 }
 
 .provider-compare-legend {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: var(--fs-label);
-  font-weight: 500;
-  color: var(--ink-soft);
+  gap: 0.4rem;
+  font-family: var(--font-sans);
+  font-size: var(--fs-small);
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .provider-compare-legend .dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
   display: inline-block;
 }
-
-.provider-compare-legend .dot-today {
-  background: var(--kraft);
-}
-
-.provider-compare-legend .dot-dgp {
-  background: var(--teal);
-  margin-left: 0.5rem;
-}
+.provider-compare-legend .dot-today { background: var(--kraft); }
+.provider-compare-legend .dot-dgp { background: var(--teal); margin-left: 0.6rem; }
 
 .provider-rows {
+  max-width: none;
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
+  gap: 0.5rem;
 }
 
 .provider-row {
+  max-width: none;
   display: grid;
   grid-template-columns: 9.5rem 1fr;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.35rem 0.5rem;
+  padding: 0.4rem 0.6rem;
   border-radius: var(--r-sm);
-  transition: background 0.15s ease;
 }
 
-/* Full-width placement: labels get room for one line, bars line up. */
 @media (min-width: 900px) {
-  .provider-row {
-    grid-template-columns: 16rem 1fr;
-  }
+  .provider-row { grid-template-columns: 16rem 1fr; }
 }
 
 .provider-row.is-selected {
@@ -559,224 +426,87 @@
   background: none;
   border: none;
   padding: 0;
+  min-height: 44px;
   text-align: left;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: var(--fs-small);
+  font-weight: 800;
   color: var(--ink);
   cursor: pointer;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.35rem;
   line-height: 1.2;
 }
-
-.provider-row-name:hover {
-  color: var(--teal-ink);
-}
+.provider-row-name:hover { color: var(--teal-ink); }
 
 .provider-eur,
 .provider-archive {
+  font-family: var(--font-hand);
+  font-weight: 400;
   font-size: var(--fs-small);
-  padding: 0.05rem 0.3rem;
-  border-radius: 3px;
-  background: var(--paper-deep);
-  color: var(--ink-soft);
+  padding: 0 0.4rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--r-sm);
+  background: var(--mustard-wash);
+  color: var(--ink);
 }
 
-.provider-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
+.provider-bars { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.provider-bar-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 
-.provider-bar-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-/* Filled bars, one colour per role (site-design-audit §2.8): neutral =
-   today's full copies, brand = with DeltaGlider. */
 .provider-bar {
   flex: 0 0 auto;
-  height: 14px;
-  min-width: 2px;
+  height: 16px;
+  min-width: 6px;
+  border: 2px solid var(--ink);
   border-radius: 4px;
 }
-
+.provider-bar { max-width: calc(100% - 4.5rem); }
 .provider-bar-today { background: var(--kraft); }
 .provider-bar-dgp { background: var(--teal); }
 
 .provider-val {
   font-family: var(--font-mono);
   font-size: var(--fs-small);
-  font-weight: 600;
-  color: var(--ink-soft);
+  font-weight: 700;
+  color: var(--ink);
   white-space: nowrap;
 }
 .provider-val-dgp { color: var(--teal-ink); }
 
 .provider-compare-note {
-  margin: 0.9rem 0 0;
+  margin: 1rem 0 0;
   font-size: var(--fs-small);
   line-height: 1.5;
   color: var(--ink-soft);
 }
 
-/* === Phones and small tablets: thumb-sized controls, readable labels ===
- * Every control is at least 44 px tall, and no label is smaller than
- * 14 px. The desktop sizes above stay as they are. */
+/* === Phones and small tablets: thumb-sized controls === */
 @media (max-width: 899px) {
   .calc-inputs,
-  .calc-result {
-    padding: 1.25rem;
-  }
-
-  .calc-compare {
-    padding: 0 1.25rem 1.25rem;
-  }
-
-  .field label,
-  .field-value {
-    font-size: 1rem;
-  }
-
-  .field input[type="range"] {
-    height: 44px;
-  }
-
-  .field-help {
-    font-size: var(--fs-small);
-    line-height: 1.5;
-  }
-
-  .region-buttons {
-    gap: 0.5rem;
-  }
-
-  .region-buttons button {
-    min-height: 44px;
-    font-size: 1rem;
-  }
-
-  .provider-chips {
-    gap: 0.5rem;
-  }
-
-  .provider-chips button {
-    min-height: 44px;
-    padding: 0.5rem 0.8rem;
-    font-size: var(--fs-small);
-  }
-
-  .cost-shortcuts button {
-    min-height: 36px;
-    font-size: var(--fs-small);
-  }
-
-  .advanced-toggle,
-  .link-action {
-    min-height: 44px;
-    font-size: 1rem;
-  }
-
-  .card p,
-  .calc-hero-subtext {
-    font-size: 1rem;
-  }
-
-  .card-ctas {
-    gap: 0.75rem 1.5rem;
-  }
-
-  .warning-chip {
-    font-size: var(--fs-small);
-  }
-
-  .formula summary {
-    min-height: 44px;
-    font-size: 1rem;
-  }
-
-  .formula-body p {
-    font-size: var(--fs-small);
-  }
-
-  .formula-body pre {
-    font-size: var(--fs-small);
-  }
-
-  .provider-compare {
-    padding: 1rem 0.75rem 0.9rem;
-  }
-
-  .provider-compare-head,
-  .provider-compare-legend {
-    font-size: var(--fs-small);
-  }
-
-  .provider-row {
-    grid-template-columns: 7.5rem 1fr;
-    gap: 0.6rem;
-    padding: 0.2rem 0.4rem;
-  }
-
-  .provider-row-name {
-    min-height: 44px;
-    font-size: var(--fs-small);
-    flex-wrap: wrap;
-  }
-
-  .provider-eur,
-  .provider-archive {
-    font-size: var(--fs-small);
-  }
-
-  .provider-bar {
-    height: 16px;
-  }
-
-  .provider-val {
-    font-size: var(--fs-small);
-  }
-
-  .provider-compare-note {
-    font-size: var(--fs-small);
-  }
+  .calc-result { padding: 1.25rem; }
+  .calc-compare { padding: 0 1.25rem 1.25rem; }
+  .field input[type="range"] { height: 44px; }
+  .provider-compare { padding: 1rem 0.75rem 0.9rem; }
+  .provider-row { grid-template-columns: 7.5rem 1fr; gap: 0.6rem; padding: 0.2rem 0.4rem; }
 }
 
-/* The breakdown table keeps its three money columns on a 350 px card;
- * 14 px mono is the smallest size that still reads there. */
+/* The bill keeps its three money columns on a 350 px card. */
 @media (max-width: 599px) {
-  .breakdown {
-    font-size: var(--fs-small);
-  }
-
-  .breakdown thead th {
-    font-size: var(--fs-small);
-  }
-
-  .breakdown tbody th {
-    font-size: var(--fs-small);
-  }
+  .breakdown { font-size: var(--fs-small); }
+  .breakdown th,
+  .breakdown td { padding: 0.6rem 0.4rem; }
+  .breakdown thead th { font-size: var(--fs-body); }
+  .breakdown tr:last-child.subtotal th,
+  .breakdown tr:last-child.subtotal td { font-size: var(--fs-small); }
+  .breakdown tr:last-child.subtotal td.col-dgp { font-size: var(--fs-body); }
 }
 
-/* 375 px phones (iPhone SE, mini): 14 px mono pushed the third money
- * column past the card edge. Trade 1 px of type for room. */
 @media (max-width: 399px) {
   .calc-inputs,
-  .calc-result {
-    padding: 1rem;
-  }
-
-  .breakdown {
-    font-size: var(--fs-small);
-  }
-
+  .calc-result { padding: 1rem; }
   .breakdown th,
-  .breakdown td {
-    padding: 0.55rem 0.3rem;
-  }
+  .breakdown td { padding: 0.55rem 0.3rem; }
 }

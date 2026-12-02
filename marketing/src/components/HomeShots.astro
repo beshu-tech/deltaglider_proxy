@@ -1,0 +1,132 @@
+---
+// HomeShots: three real admin-UI screens, taped to the page, with a lightbox (click, or Enter on the focused picture).
+// Pipeline shots (docs/screenshots/<id>.{light,dark}.webp): the page shows the light variant, like a photo lit by the lamp.
+import Photo from './kit/Photo.astro';
+
+const shots = [
+  {
+    id: 'iam-users-new-form',
+    alt: 'The Users page of the admin UI with the form of a new IAM user and its permission rule.',
+    caption: 'IAM users with ABAC permissions and group mapping.',
+    tilt: -1,
+  },
+  {
+    id: 'jobs-list',
+    alt: 'The Jobs page lists a replication run and a bulk delete in one table.',
+    caption: 'One Jobs page for every run: replication, lifecycle, deletes, and migrations.',
+    tilt: 0.8,
+  },
+  {
+    id: 'dashboard-savings',
+    alt: 'The Analytics view of the dashboard shows the storage that delta compression saves, in total and for each bucket.',
+    caption: 'Per-bucket savings, measured live.',
+    tilt: -0.6,
+  },
+];
+---
+
+<p class="shots-lede">
+  These screens ship inside the binary you download. Click one to
+  enlarge it.
+</p>
+<div class="shots">
+  {shots.map((s) => (
+    <Photo src={`/screenshots/${s.id}.light.webp`} alt={s.alt} caption={s.caption} tilt={s.tilt} width={2560} height={1600} class="shot" />
+  ))}
+</div>
+
+<dialog id="cp-lightbox" class="lightbox">
+  <form method="dialog" class="lightbox-close-wrapper">
+    <button class="lightbox-close" aria-label="Close lightbox">&times;</button>
+  </form>
+  <button id="cp-lightbox-prev" class="lightbox-nav lightbox-nav--prev" type="button" aria-label="Previous screenshot">&#8249;</button>
+  <img id="cp-lightbox-img" src="" alt="" loading="lazy" />
+  <button id="cp-lightbox-next" class="lightbox-nav lightbox-nav--next" type="button" aria-label="Next screenshot">&#8250;</button>
+</dialog>
+
+<script>
+  const pics = Array.from(document.querySelectorAll<HTMLImageElement>('.shots .shot img'));
+  const dialog = document.getElementById('cp-lightbox') as HTMLDialogElement | null;
+  const big = document.getElementById('cp-lightbox-img') as HTMLImageElement | null;
+  const prevBtn = document.getElementById('cp-lightbox-prev');
+  const nextBtn = document.getElementById('cp-lightbox-next');
+
+  if (pics.length > 0 && dialog && big && prevBtn && nextBtn) {
+    let current = 0;
+    const show = (i: number) => {
+      current = (i + pics.length) % pics.length;
+      big.src = pics[current].currentSrc || pics[current].src;
+      big.alt = pics[current].alt;
+    };
+    const open = (i: number) => { show(i); dialog.showModal(); };
+
+    pics.forEach((pic, i) => {
+      pic.tabIndex = 0;
+      pic.setAttribute('role', 'button');
+      pic.setAttribute('aria-label', `Enlarge screenshot: ${pic.alt}`);
+      pic.addEventListener('click', () => open(i));
+      pic.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(i); }
+      });
+    });
+
+    prevBtn.addEventListener('click', (e) => { e.stopPropagation(); show(current - 1); });
+    nextBtn.addEventListener('click', (e) => { e.stopPropagation(); show(current + 1); });
+
+    dialog.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); show(current - 1); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); show(current + 1); }
+    });
+
+    dialog.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      if (t.closest('.lightbox-nav') || t.closest('.lightbox-close-wrapper')) return;
+      const r = big.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+    });
+  }
+</script>
+
+<style>
+  .shots-lede { margin: 0 0 2.5rem; max-width: var(--measure-wide); }
+  .shots { display: grid; gap: 2.5rem; }
+  @media (min-width: 700px) { .shots { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.75rem; } }
+  .shots :global(.shot) { margin: 1rem 0; }
+  .shots :global(.shot img) { cursor: zoom-in; aspect-ratio: 8 / 5; object-fit: cover; object-position: top; background: var(--paper-deep); }
+
+  .lightbox { padding: 0; border: none; border-radius: 8px; background: transparent; max-width: 90vw; max-height: 90vh; overflow: visible; }
+  .lightbox::backdrop { background: var(--lightbox-bg); }
+  .lightbox img {
+    display: block;
+    max-width: 100%;
+    max-height: 90vh;
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-sm);
+    box-shadow: var(--shadow-lg);
+    object-fit: contain;
+  }
+  .lightbox-close-wrapper { position: absolute; top: -2rem; right: -2rem; }
+  .lightbox-close, .lightbox-nav {
+    background: var(--paper-white);
+    border: var(--border-w) solid var(--ink);
+    color: var(--ink);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: var(--shadow);
+  }
+  .lightbox-close { width: 44px; height: 44px; font-size: 1.5rem; }
+  .lightbox-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 46px; font-size: 1.7rem; line-height: 1; padding-bottom: 0.2rem; }
+  .lightbox-nav--prev { left: -3.6rem; }
+  .lightbox-nav--next { right: -3.6rem; }
+  .lightbox-close:hover, .lightbox-nav:hover { background: var(--teal); color: var(--on-bright); }
+
+  @media (max-width: 768px) {
+    .lightbox-close-wrapper { top: 0.5rem; right: 0.5rem; }
+    .lightbox-nav { width: 44px; height: 44px; font-size: 1.5rem; }
+    .lightbox-nav--prev { left: 0.5rem; }
+    .lightbox-nav--next { right: 0.5rem; }
+  }
+</style>

@@ -1,4 +1,5 @@
 ---
+// One quote as a speech bubble, with the speaker named under it.
 interface Props {
   quote: string;
   name: string;
@@ -9,64 +10,44 @@ interface Props {
 const { quote, name, title, about } = Astro.props;
 ---
 
-<article class="testimonial-card">
-  <span class="product-chip">About {about}</span>
-  <p class="testimonial-quote">
-    <span class="testimonial-quote-mark" aria-hidden="true">“</span>{quote}
-  </p>
-  <div class="testimonial-attr">
+<figure class="said">
+  <blockquote class="said-bubble">
+    <p>{quote}</p>
+  </blockquote>
+  <figcaption class="said-who">
     <strong>{name}</strong>
-    <span class="testimonial-title">{title}</span>
-  </div>
-</article>
+    <span>{title}</span>
+    <span class="said-about">About {about}</span>
+  </figcaption>
+</figure>
 
 <style>
-  .testimonial-card {
-    background: var(--paper-white);
-    border: 1px solid var(--rule);
-    border-radius: var(--r-md);
-    padding: 1.5rem 1.75rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-
-  /* A tag, not a banner: the flex column would stretch it full width. */
-  .testimonial-card .product-chip { align-self: flex-start; margin-bottom: 0; }
-  .testimonial-quote {
-    margin: 0;
-    color: var(--ink);
-    font-size: 1.02rem;
-    line-height: 1.55;
+  .said { margin: 0; }
+  .said-bubble {
     position: relative;
-    max-width: none;
+    margin: 0 0 1.6rem;
+    padding: 1rem 1.25rem;
+    background: var(--paper-white);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow);
   }
-
-  .testimonial-quote-mark {
-    color: var(--teal-ink);
-    font-size: 1.5rem;
-    line-height: 1;
-    margin-right: 0.15rem;
-    font-weight: 800;
+  .said-bubble p { margin: 0; max-width: none; color: var(--ink); }
+  /* The tail: a rotated square on the lower edge, bordered on two sides. */
+  .said-bubble::after {
+    content: '';
+    position: absolute;
+    left: 2rem;
+    bottom: -13px;
+    width: 22px;
+    height: 22px;
+    background: var(--paper-white);
+    border-right: var(--border-w) solid var(--ink);
+    border-bottom: var(--border-w) solid var(--ink);
+    transform: rotate(45deg);
   }
-
-  .testimonial-attr {
-    margin-top: auto;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--rule);
-    font-size: var(--fs-small);
-    color: var(--ink-soft);
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-  }
-
-  .testimonial-attr strong {
-    color: var(--ink);
-    font-weight: 600;
-  }
-
-  .testimonial-title {
-    color: var(--ink-soft);
-  }
+  .said-who { display: flex; flex-direction: column; padding-left: 1rem; color: var(--ink); }
+  .said-who strong { font-weight: 800; }
+  .said-who span { color: var(--ink-soft); }
+  .said-about { font-family: var(--font-hand); font-size: var(--fs-label); color: var(--teal-ink); }
 </style>
