@@ -22,7 +22,7 @@ const max = Math.max(...bars.map((b) => b.value));
   .scale-row { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: 0.75rem; align-items: center; }
   .scale-label { font-family: var(--font-mono); font-size: var(--fs-small); color: var(--ink-soft); text-align: right; }
   .scale-track { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
-  .scale-bar { display: block; height: 2rem; border: 2px solid var(--ink); border-radius: 4px; font-family: var(--font-mono); font-size: var(--fs-small); font-weight: 700; line-height: 1.8; padding-inline: 0.6rem; white-space: nowrap; overflow: hidden; }
+  .scale-bar { display: block; height: 2rem; border: 2px solid var(--ink); border-radius: var(--r-sm); font-family: var(--font-mono); font-size: var(--fs-small); font-weight: 700; line-height: 1.8; padding-inline: 0.6rem; white-space: nowrap; overflow: hidden; }
   .scale-bar--full { background: var(--kraft); color: var(--on-bright); }
   .scale-bar--ref { background: var(--denim); color: var(--on-denim); }
   .scale-bar--slice { background: var(--teal); padding: 0; }

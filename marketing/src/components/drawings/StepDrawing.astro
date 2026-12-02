@@ -104,7 +104,7 @@ const { lead, steps, numbered = true, stacked = false, joiner } = Astro.props;
     margin: 0;
     max-width: none;
   }
-  .dg-draw .dg-draw-body code { font-size: 0.95em; }
+  .dg-draw .dg-draw-body code { font-size: max(1rem, 0.95em); }
   .dg-draw .dg-draw-cap {
     font-size: var(--fs-small);
     line-height: 1.55;

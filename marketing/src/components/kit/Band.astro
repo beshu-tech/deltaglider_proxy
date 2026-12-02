@@ -1,15 +1,17 @@
 ---
-// HomeBand: one chapter of the home page. The paper alternates (`deep` on every second band); the content brings its own .shell.
-interface Props { tone?: 'paper' | 'deep'; id?: string; }
-const { tone = 'paper', id } = Astro.props;
+// Band: one full-width chapter on paper or on deeper paper. `shell={false}` when the content brings its own .shell.
+// Helpers inside it: .band-pair (words and a picture, `--flip` swaps) and .band-wide (a full-width block below).
+interface Props { tone?: 'paper' | 'deep'; id?: string; class?: string; shell?: boolean; }
+const { tone = 'paper', id, class: cls, shell = true } = Astro.props;
 ---
-<section id={id} class:list={['band', `band--${tone}`]}><slot /></section>
+<section id={id} class:list={['band', `band--${tone}`, cls]}>
+  {shell ? <div class="shell"><slot /></div> : <slot />}
+</section>
 
 <style>
   .band { padding: 4rem 0; }
   .band--deep { background: var(--paper-deep); border-block: var(--border-w) solid var(--ink); }
   @media (min-width: 900px) { .band { padding: 6rem 0; } }
-  /* Words on one page, a picture on the other. */
   .band :global(.band-pair) { display: grid; gap: 2.5rem; align-items: center; }
   .band :global(.band-pair > *) { min-width: 0; }
   @media (min-width: 900px) {

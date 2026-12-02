@@ -88,13 +88,13 @@
   height: 14px;
   background: var(--paper-white);
   border: 2px solid var(--ink);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
 }
 .field input[type="range"]::-moz-range-track {
   height: 10px;
   background: var(--paper-white);
   border: 2px solid var(--ink);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
 }
 .field input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -114,7 +114,7 @@
   border-radius: 50%;
   box-shadow: var(--shadow-sm);
 }
-.field input[type="range"]:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; border-radius: 8px; }
+.field input[type="range"]:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; border-radius: var(--r-sm); }
 
 /* === Wooden blocks: region buttons, provider buttons, advanced toggle === */
 
@@ -387,7 +387,7 @@
   width: 14px;
   height: 14px;
   border: 2px solid var(--ink);
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   display: inline-block;
 }
 .provider-compare-legend .dot-today { background: var(--kraft); }
@@ -461,7 +461,7 @@
   height: 16px;
   min-width: 6px;
   border: 2px solid var(--ink);
-  border-radius: 4px;
+  border-radius: var(--r-sm);
 }
 .provider-bar { max-width: calc(100% - 4.5rem); }
 .provider-bar-today { background: var(--kraft); }

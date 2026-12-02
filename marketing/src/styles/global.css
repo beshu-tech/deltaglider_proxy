@@ -126,8 +126,7 @@ h3 { font-size: var(--fs-h3); }
 /* Section rhythm: the section padding sets the space above the first
    heading, so a heading that opens a section, or follows its label,
    adds no margin of its own. */
-:is(section, .shell, header) > h2:first-child,
-.section-eyebrow + h2 {
+:is(section, .shell, header) > h2:first-child {
   margin-top: 0;
 }
 
@@ -158,14 +157,14 @@ a:hover {
 /* Code */
 code, pre {
   font-family: var(--font-mono);
-  font-size: 0.95em;
+  font-size: max(1rem, 0.95em);
 }
 
 code {
   background: var(--paper-deep);
   padding: 0.1em 0.4em;
   border-radius: var(--r-sm);
-  border: 1.5px solid var(--rule);
+  border: 1.5px solid var(--ink);
   color: var(--ink);
 }
 
@@ -258,7 +257,7 @@ tbody tr:hover {
 hr {
   border: none;
   border-top: var(--border-w) solid var(--ink);
-  border-radius: 2px;
+  border-radius: var(--r-sm);
   margin: 3rem 0;
 }
 
@@ -349,18 +348,6 @@ hr {
 }
 .hero-lede strong { color: var(--ink); font-weight: 800; }
 
-/* Compact trust strip under the hero copy. */
-.hero-trust {
-  font-size: var(--fs-small);
-  color: var(--ink-soft);
-  max-width: 46ch;
-  margin: 1.75rem 0 0 0;
-  line-height: 1.5;
-  padding-top: 1.25rem;
-  border-top: 1.5px dashed var(--ink-soft);
-}
-.hero-trust strong { color: var(--ink); font-weight: 800; }
-
 .hero-ctas {
   display: flex;
   flex-wrap: wrap;
@@ -440,40 +427,6 @@ section { scroll-margin-top: 5rem; }
 }
 @media (min-width: 768px) {
   .section { padding: 6rem 0; }
-}
-
-/* Every second spread sits on the deeper paper. */
-.section-alt {
-  background: var(--paper-deep);
-  border-top: var(--border-w) solid var(--ink);
-  border-bottom: var(--border-w) solid var(--ink);
-}
-
-.section-tight {
-  padding: 2.5rem 0;
-}
-
-/* The chapter label ("1. The bill"). */
-.section-eyebrow {
-  display: block;
-  font-family: var(--font-hand);
-  font-size: var(--fs-label);
-  color: var(--teal-ink);
-  font-weight: 400;
-  margin-bottom: 0.5rem;
-}
-
-/* A stamped tag: used by testimonial cards and elsewhere. */
-.product-chip {
-  display: inline-block;
-  font-family: var(--font-hand);
-  font-size: var(--fs-label);
-  color: var(--ink);
-  background: var(--mustard-wash);
-  border: 2px solid var(--ink);
-  border-radius: var(--r-sm);
-  padding: 0.05rem 0.65rem;
-  margin-bottom: 0.75rem;
 }
 
 /* === Phones === */

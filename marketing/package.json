@@ -12,7 +12,8 @@
     "typecheck": "astro check",
     "test": "vitest run",
     "test:watch": "vitest",
-    "prebuild": "node scripts/copy-screenshots.mjs"
+    "prebuild": "node scripts/copy-screenshots.mjs",
+    "render:brand": "node scripts/render-brand.mjs"
   },
   "dependencies": {
     "@astrojs/react": "^5.0.5",

@@ -28,7 +28,10 @@ sitemap or the navigation).
 
 - Every card, button, input, table and code panel has one ink border of
   `--border-w` (2.5 px).
-- Corners use the uneven radius tokens `--r-sm` and `--r-md`.
+- Corners use the uneven radius tokens `--r-sm` and `--r-md`. No pill radius, no
+  other radius value (a circle, `50%`, is the only exception).
+- `--rule` is a hairline for the dividers between rows inside an inked table.
+  It is never the border of a card, a button or an input.
 - Depth is a hard offset shadow (`--shadow-sm`, `--shadow`, `--shadow-lg`) with
   no blur. Nothing glows, nothing is translucent, nothing has a gradient.
 - Only taped items (`Photo`, `StickyNote`) and drawings tilt, by at most 1.5
@@ -51,9 +54,31 @@ negative.
 
 The kit is in `marketing/src/components/kit/`: `Spread`, `Chapter`, `Button`,
 `Bubble`, `StickyNote`, `PriceTag`, `Signpost`, `Ledger`, `Chalkboard`,
-`Photo`, `Stamp`, `BigNumber` and `ScaleBars`. Each one reads only role tokens.
+`Photo`, `Stamp`, `BigNumber`, `ScaleBars` and `Band`. Each one reads only role tokens.
+Two kit components lay out a chapter. `Band` is a full-width chapter on paper
+or deeper paper (`shell={false}` when the content brings its own `.shell`);
+inside it `.band-pair` puts words beside a picture and `.band-wide` adds a
+full-width block below. `Spread` is the two-slot form (words and `picture`
+slot, `flip` swaps the sides). Pages never define their own band.
+
+Page-level helpers outside the kit each serve one section and are built from
+the kit: `HeroStory`, `StorageScale` (with `ScaleChart`), `ControlPlane`,
+`DropIn`, `HomeShots`, `DemoVideo` and `QuickstartTerminal` (home);
+`WorkloadFitTable`, `CompressionResultsTable` and `MechanismExplanation`
+(tables and figures); `TestimonialsBlock` and `CustomerSegmentBlock` (quotes).
+A helper that two pages need moves into the kit.
+
 Code and terminals are chalkboards: ink brown with chalk text, the same in both
 themes (the shiki theme in `lib/highlight.ts` matches `--board`).
+
+## Brand art
+
+The social image (`public/og-default.jpg`, 1200 by 630), the video poster
+(`public/deltaglider-demo-poster.jpg`) and the favicon PNGs and ICO are drawn
+by `src/pages/design/brand.astro` with the same cast components, and by
+`public/favicon.svg`. Run `npm run render:brand` (needs Playwright and a running
+preview, see the header of `scripts/render-brand.mjs`) after a change to either
+source, and commit the output.
 
 ## Motion
 

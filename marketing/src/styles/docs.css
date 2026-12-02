@@ -10,7 +10,6 @@
   --doc-display: var(--font-display);
   --doc-label: var(--font-sans);
 
-  --doc-rule: var(--rule);
   --doc-measure: 70ch;
 
   /* Colour tokens for the docs live in theme.css with the rest. */
@@ -185,7 +184,7 @@ body.shell-wide { --shell: 1400px; }
 /* A short mustard stroke over each chapter heading, like a bookmark. */
 .docs-prose h2::before {
   content: ""; display: block; width: 56px; height: 6px; margin: 0 0 14px;
-  background: var(--mustard); border: 2px solid var(--ink); border-radius: 3px;
+  background: var(--mustard); border: 2px solid var(--ink); border-radius: var(--r-sm);
 }
 .docs-prose h3 { font-size: var(--fs-h3); font-weight: 700; line-height: 1.25; margin: 34px 0 10px; }
 .docs-prose h4 { font-size: 1.125rem; font-weight: 700; margin: 26px 0 8px; }
@@ -203,7 +202,7 @@ body.shell-wide { --shell: 1400px; }
 .docs-prose h3:hover a.docs-heading-anchor,
 .docs-prose h4:hover a.docs-heading-anchor,
 .docs-prose a.docs-heading-anchor:focus-visible { opacity: 1; }
-.docs-prose a.docs-heading-anchor:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+.docs-prose a.docs-heading-anchor:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
 
 /* Links: teal ink, underlined; hover turns the underline into a marker stroke. */
 .docs-prose a {
@@ -212,7 +211,7 @@ body.shell-wide { --shell: 1400px; }
   text-underline-offset: 0.2em;
 }
 .docs-prose a:hover { color: var(--ink); text-decoration-color: var(--mustard); text-decoration-thickness: 4px; }
-.docs-prose a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+.docs-prose a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
 
 /* Lists: a mustard bullet, a hand-lettered step number. */
 .docs-prose ul { list-style: none; padding-left: 1.5em; margin: 0 0 18px; }
@@ -238,12 +237,12 @@ body.shell-wide { --shell: 1400px; }
 /* ── Code: chalk on the ink board; inline code on a wash ───────────────── */
 .docs-prose code {
   font-family: var(--font-mono);
-  font-size: 0.95em;
+  font-size: max(1rem, 0.95em);
   line-height: 1.2;
   background: var(--paper-deep);
   color: var(--ink);
   padding: 0.1em 0.38em;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   white-space: normal;
   overflow-wrap: break-word;
 }
@@ -476,7 +475,7 @@ body.shell-wide { --shell: 1400px; }
    Right-rail TOC (scroll-spy)
    ════════════════════════════════════════════════════════════════════════ */
 .docs-toc a code {
-  font-family: var(--font-mono); font-size: 0.95em;
+  font-family: var(--font-mono); font-size: max(1rem, 0.95em);
   background: none; border: none; padding: 0; color: inherit;
 }
 .docs-toc {
@@ -553,7 +552,7 @@ body.shell-wide { --shell: 1400px; }
 .docs-landing-head .docs-landing-sub { font-size: var(--fs-small); color: var(--ink-soft); margin: 0 0 22px; }
 .docs-landing-head .docs-landing-sub kbd {
   font-family: var(--font-mono); font-size: var(--fs-small); color: var(--ink);
-  background: var(--paper-white); border: 2px solid var(--ink); border-radius: 5px; padding: 0 6px;
+  background: var(--paper-white); border: 2px solid var(--ink); border-radius: var(--r-sm); padding: 0 6px;
 }
 .docs-landing-head .docs-landing-llm {
   font-size: var(--fs-small); line-height: 1.55; color: var(--ink);
@@ -562,7 +561,7 @@ body.shell-wide { --shell: 1400px; }
   box-shadow: var(--shadow-sm);
 }
 .docs-landing-llm a { color: var(--teal-ink); }
-.docs-landing-llm code { font-family: var(--font-mono); font-size: 0.95em; white-space: nowrap; }
+.docs-landing-llm code { font-family: var(--font-mono); font-size: max(1rem, 0.95em); overflow-wrap: anywhere; }
 
 /* The four doors: one per kind of page. */
 .docs-doors-title { font-family: var(--doc-display); font-size: var(--fs-h2); font-weight: 800; margin: 0 0 6px; }
@@ -700,7 +699,7 @@ body.shell-wide { --shell: 1400px; }
 .docs-prose .docs-toc-mobile li.docs-toc-sub a { padding-left: 14px; font-size: var(--fs-small); color: var(--ink-soft); }
 .docs-prose .docs-toc-mobile a code {
   text-decoration: none;
-  font-family: var(--font-mono); font-size: 0.95em;
+  font-family: var(--font-mono); font-size: max(1rem, 0.95em);
   background: none; border: none; padding: 0; color: inherit;
 }
 @media (max-width: 1100px) {
@@ -738,7 +737,7 @@ body.shell-wide { --shell: 1400px; }
   color: var(--ink);
   background: var(--paper);
   border: 1.5px solid var(--ink);
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   padding: 0 5px;
 }
 
@@ -771,7 +770,7 @@ body.shell-wide { --shell: 1400px; }
   --pagefind-ui-font: var(--font-sans);
   --pagefind-ui-scale: 1;
   --pagefind-ui-border-width: 2px;
-  --pagefind-ui-border-radius: 8px;
+  --pagefind-ui-border-radius: var(--r-sm);
 }
 .docs-search-modal .pagefind-ui__search-input {
   color: var(--ink);
@@ -820,7 +819,7 @@ body.shell-wide { --shell: 1400px; }
 }
 .docs-version-badge code {
   font-size: var(--fs-small); color: var(--ink);
-  background: var(--paper-deep); border-radius: 4px; padding: 0 4px;
+  background: var(--paper-deep); border-radius: var(--r-sm); padding: 0 4px;
 }
 .docs-version-badge a { color: var(--teal-ink); text-decoration: none; }
 .docs-version-badge a:hover { color: var(--teal-ink); text-decoration: underline; }

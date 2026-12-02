@@ -3,6 +3,7 @@
 // Internal: noindex, not in the sitemap, not in the nav. Spec: docs/dev/site-design-language.md.
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import Spread from '../../components/kit/Spread.astro';
+import Band from '../../components/kit/Band.astro';
 import Chapter from '../../components/kit/Chapter.astro';
 import Button from '../../components/kit/Button.astro';
 import Bubble from '../../components/kit/Bubble.astro';
@@ -107,7 +108,7 @@ const BARS = [
             <ScaleBars bars={BARS} description="Two full 91 megabyte copies against one reference and one 148 kilobyte slice, to scale." />
 
             <h3>Photo, Spread, drawings</h3>
-            <Photo src="/screenshots/admission-add-rule.light.webp" alt="A product screenshot" caption="The admin UI" tilt={-1} />
+            <Photo src="/screenshots/admission-add-rule.editorial.light.webp" alt="A product screenshot" caption="The admin UI" tilt={-1} />
             <Panel label="Pip and Delta on one page" w={320} h={200}>
               <Pip pose="stand" mood="happy" x={110} y={170} scale={0.8} />
               <Delta pose="wave" mood="happy" x={210} y={170} />
@@ -126,6 +127,12 @@ const BARS = [
       <Delta pose="carry" mood="proud" x={160} y={170} />
     </Panel>
   </Spread>
+
+  <Band>
+    <Chapter n={3}>Band</Chapter>
+    <h2>One chapter, full width</h2>
+    <p>A band holds the shell itself. Inside it, <code>band-pair</code> sets words beside a picture and <code>band-wide</code> adds a full-width block below.</p>
+  </Band>
 </BaseLayout>
 
 <style>

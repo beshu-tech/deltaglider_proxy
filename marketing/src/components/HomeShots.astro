@@ -1,6 +1,6 @@
 ---
 // HomeShots: three real admin-UI screens, taped to the page, with a lightbox (click, or Enter on the focused picture).
-// Pipeline shots (docs/screenshots/<id>.{light,dark}.webp): the page shows the light variant, like a photo lit by the lamp.
+// Pipeline shots (docs/screenshots-marketing/<id>.editorial.light.webp): the page shows the light variant, like a photo lit by the lamp.
 import Photo from './kit/Photo.astro';
 
 const shots = [
@@ -31,7 +31,7 @@ const shots = [
 </p>
 <div class="shots">
   {shots.map((s) => (
-    <Photo src={`/screenshots/${s.id}.light.webp`} alt={s.alt} caption={s.caption} tilt={s.tilt} width={2560} height={1600} class="shot" />
+    <Photo src={`/screenshots/${s.id}.editorial.light.webp`} alt={s.alt} caption={s.caption} tilt={s.tilt} width={2560} height={1600} class="shot" />
   ))}
 </div>
 
@@ -94,7 +94,7 @@ const shots = [
   .shots :global(.shot) { margin: 1rem 0; }
   .shots :global(.shot img) { cursor: zoom-in; aspect-ratio: 8 / 5; object-fit: cover; object-position: top; background: var(--paper-deep); }
 
-  .lightbox { padding: 0; border: none; border-radius: 8px; background: transparent; max-width: 90vw; max-height: 90vh; overflow: visible; }
+  .lightbox { padding: 0; border: none; border-radius: var(--r-sm); background: transparent; max-width: 90vw; max-height: 90vh; overflow: visible; }
   .lightbox::backdrop { background: var(--lightbox-bg); }
   .lightbox img {
     display: block;

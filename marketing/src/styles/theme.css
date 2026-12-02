@@ -78,7 +78,6 @@
   /* Hand-cut corners: slightly uneven radii. */
   --r-sm: 7px 9px 8px 6px;
   --r-md: 14px 17px 13px 16px;
-  --r-pill: 999px;
 
   /* Chalkboard: code and terminals, the same in both themes. */
   --board: var(--sb-ink);
@@ -88,10 +87,7 @@
   --chalk-accent: var(--sb-mustard);
 
   /* Media overlays: text and veils over a video or a lightbox. */
-  --media-ink: #ffffff;
   --media-veil: rgba(43, 33, 28, 0.46);
-  --media-veil-strong: rgba(43, 33, 28, 0.58);
-  --media-button-bg: rgba(43, 33, 28, 0.55);
   --overlay-bg: rgba(43, 33, 28, 0.5);
   --lightbox-bg: rgba(43, 33, 28, 0.85);
 

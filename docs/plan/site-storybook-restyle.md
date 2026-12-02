@@ -264,3 +264,26 @@ but look plain. Phases 2 to 6 are independent and can ship in any order.
    pages.
 5. The home page loses three sections as separate blocks (their content moves
    into chapters 6 and 7); no claim or number is dropped.
+
+## 9. Status
+
+Phases 0 to 6 are done and committed (the design sheet, the foundation, and
+every page). Phase 7 is done except the screenshots, which a separate piece of
+work retakes.
+
+Differences from the plan:
+
+- The home page is a hero plus 8 chapters, as planned, but the chapters are
+  built from `Band` (full-width chapter) and `Spread` (two-slot). The first
+  draft had two copies of `Band` (`HomeBand` and `ProductBand`); they are one
+  kit component now, so the kit has 14 components, not 13.
+- Docs pages keep their own chrome in `docs.css`; only the paper, ink, tables
+  and code were restyled (decision 4 of section 8).
+- The social image, the video poster and the favicon are drawn by one internal
+  page, `/design/brand`, from the cast components, and rendered by
+  `npm run render:brand`. The poster is a drawing, not a frame of the video.
+- `--rule` stays as the hairline between table rows. A card, a button or an
+  input never uses it.
+- A few tokens that nothing read any more were deleted (`--r-pill`,
+  `--media-ink`, `--media-veil-strong`, `--media-button-bg`, `--doc-rule`), and
+  so were two unused font files.

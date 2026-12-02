@@ -25,6 +25,9 @@ const OUT = process.env.DOCS_SHOT_DIR ?? '';
 const ONLY = new Set((process.env.DOCS_ONLY ?? '').split(',').filter(Boolean));
 const VERSION = process.env.DOCS_CRATE_VERSION ?? '';
 const THEMES = ['light', 'dark'] as const;
+/** A non-default theme style (`editorial`): files become `<id>.<style>.<mode>.png`. */
+const STYLE = process.env.DOCS_THEME_STYLE ?? '';
+const STYLE_TAG = STYLE ? `.${STYLE}` : '';
 /** One "now" for the whole run (set by the script before the seed): relative times agree across shots, themes and worker restarts. */
 const NOW = process.env.DOCS_NOW ? new Date(process.env.DOCS_NOW) : new Date();
 
@@ -79,13 +82,14 @@ async function capture(browser: Browser, shot: Shot, theme: (typeof THEMES)[numb
     storageState: shot.auth === 'none' ? undefined : adminState,
   });
   try {
-    await ctx.addInitScript((t) => {
+    await ctx.addInitScript(({ t, style }) => {
       try {
         localStorage.setItem('dg-theme', t);
+        if (style) localStorage.setItem('dg-theme-style', style);
       } catch {
         /* blocked storage: colorScheme still picks the theme */
       }
-    }, theme);
+    }, { t: theme, style: STYLE });
     // The running version and build time never reach a screenshot: the
     // images are public (served at /_/screenshots without a session).
     await ctx.route('**/_/api/whoami', async (route) => {
@@ -121,7 +125,7 @@ async function capture(browser: Browser, shot: Shot, theme: (typeof THEMES)[numb
       boxes = await drawAnnotations(page, shot.annotations ?? []);
     } catch (e) {
       // What the page looked like when a target was missing: <id>.<theme>.fail.png, never converted.
-      await page.screenshot({ path: `${OUT}/../fail/${shot.id}.${theme}.fail.png`, fullPage: true }).catch(() => undefined);
+      await page.screenshot({ path: `${OUT}/../fail/${shot.id}${STYLE_TAG}.${theme}.fail.png`, fullPage: true }).catch(() => undefined);
       throw e;
     }
     let clip: { x: number; y: number; width: number; height: number } | undefined;
@@ -147,7 +151,7 @@ async function capture(browser: Browser, shot: Shot, theme: (typeof THEMES)[numb
     }
     const masks = [page.locator('[data-shot-mask]'), ...(shot.mask ?? []).map((m) => resolve(page, m))];
     await page.screenshot({
-      path: `${OUT}/${shot.id}.${theme}.png`,
+      path: `${OUT}/${shot.id}${STYLE_TAG}.${theme}.png`,
       clip,
       animations: 'disabled',
       caret: 'hide',

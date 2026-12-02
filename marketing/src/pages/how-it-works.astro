@@ -10,7 +10,7 @@ import ReadPath from '../components/drawings/ReadPath.astro';
 import HowStory from '../components/stories/HowStory.astro';
 import Scene from '../components/drawings/Scene.astro';
 import ProductScene from '../components/drawings/ProductScene.astro';
-import ProductBand from '../components/ProductBand.astro';
+import Band from '../components/kit/Band.astro';
 import Spread from '../components/kit/Spread.astro';
 import Chapter from '../components/kit/Chapter.astro';
 import Chalkboard from '../components/kit/Chalkboard.astro';
@@ -51,7 +51,7 @@ const description =
     </div>
   </section>
 
-  <ProductBand>
+  <Band>
     <Chapter n={1}>The write</Chapter>
     <h2>What a write does</h2>
 
@@ -72,9 +72,9 @@ const description =
         files are similar.
       </p>
     </div>
-  </ProductBand>
+  </Band>
 
-  <ProductBand tone="deep">
+  <Band tone="deep">
     <Chapter n={2}>The read</Chapter>
     <h2>What a read does</h2>
 
@@ -87,9 +87,9 @@ const description =
       answers with an error. You can get an error, but you do not get
       wrong bytes.
     </p>
-  </ProductBand>
+  </Band>
 
-  <ProductBand>
+  <Band>
     <Chapter n={3}>The bucket</Chapter>
     <h2>What is in your bucket</h2>
 
@@ -105,9 +105,9 @@ const description =
     fw-1.4.1.tar.delta       about 60 KB
     fw-1.4.2.tar.delta
     release-notes.txt        not a delta candidate, stored as it is`}</Chalkboard>
-  </ProductBand>
+  </Band>
 
-  <ProductBand tone="deep">
+  <Band tone="deep">
     <Chapter n={4}>The catch</Chapter>
     <h2>Where it does not help</h2>
 
@@ -138,7 +138,7 @@ const description =
       plain S3. <a href="/docs/explanation/delta-compression">The full
       explanation</a> covers the memory and disk use of large files.
     </p>
-  </ProductBand>
+  </Band>
 
   <Spread>
     <Chapter n={5}>The cost</Chapter>

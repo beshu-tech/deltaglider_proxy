@@ -1,0 +1,78 @@
+---
+// The brand art: social image, video poster and favicon source, drawn by the same cast components as the pages.
+// Internal (noindex). `npm run render:brand` screenshots the three frames into public/.
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Box from '../../components/storybook/Box.astro';
+import Defs from '../../components/storybook/Defs.astro';
+import Delta from '../../components/storybook/Delta.astro';
+import Pip from '../../components/storybook/Pip.astro';
+import Prop from '../../components/storybook/Prop.astro';
+import Weather from '../../components/storybook/Weather.astro';
+import { DELTA_CARRY_Y } from '../../components/storybook/sb';
+import '../../components/storybook/storybook.css';
+
+const G = 292;
+const BOX_H = 19;
+const slices = Array.from({ length: 9 }, (_, k) => G - BOX_H - 8 - k * 6);
+---
+
+<BaseLayout title="Brand art: DeltaGlider" description="Social image, video poster and favicon source." noindex>
+  <svg width="0" height="0" aria-hidden="true"><Defs /></svg>
+
+  <div class="frames">
+    <section id="og" class="frame og" aria-label="Social image, 1200 by 630">
+      <div class="og-text">
+        <p class="og-brand">DeltaGlider</p>
+        <h1>Store every build, backup and release in 60–95% less&nbsp;space</h1>
+        <p class="og-sub">An S3 proxy in front of the bucket you already have. Free up to 15 TB.</p>
+      </div>
+      <svg class="og-art" viewBox="0 0 480 320" aria-hidden="true">
+        <rect class="sb-ink-fill" x="6" y="7" width="480" height="320" rx="14" />
+        <rect class="sb-paper sb-shape" width="480" height="320" rx="14" />
+        <rect class="sb-paper" x="2" y="2" width="476" height="316" rx="12" filter="url(#sb-grain)" />
+        <Weather kind="sun" x={426} y={50} />
+        <path class="sb-ink" d={`M18 ${G + 1} q110 3 220 0 t224 0`} />
+        <Box x={36} y={G - BOX_H} h={BOX_H} label="v1" size="91 MB" />
+        {slices.map((y) => <rect class="sb-teal sb-shape sb-thin" x="36" y={y} width="100" height="4" rx="2" filter="url(#sb-wobble)" />)}
+        <Pip pose="sit" mood="happy" x={112} y={slices[slices.length - 1] - 1} />
+        <rect class="sb-teal sb-shape sb-thin" x="216" y={G + DELTA_CARRY_Y} width="60" height="4" rx="2" filter="url(#sb-wobble)" />
+        <Delta pose="carry" mood="proud" x={246} y={G} />
+        <Prop kind="sparkle" x={330} y={190} scale={1.1} />
+        <Prop kind="sparkle" x={190} y={110} scale={0.8} />
+      </svg>
+    </section>
+
+    <section id="poster" class="frame poster" aria-label="Video poster, 1280 by 960">
+      <svg class="poster-art" viewBox="0 0 640 360" aria-hidden="true">
+        <Weather kind="sun" x={560} y={60} scale={1.3} />
+        <path class="sb-ink" d="M20 331 q150 4 300 0 t300 0" />
+        <Prop kind="laptop" x={150} y={330} scale={2.2}>
+          <Box x={-11} y={-6} w={22} h={12} />
+        </Prop>
+        <Delta pose="wave" mood="happy" x={370} y={330} scale={2.4} />
+        <Pip pose="cheer" mood="proud" x={560} y={330} scale={1.2} />
+        <Prop kind="sparkle" x={300} y={90} scale={1.6} />
+      </svg>
+      <p class="poster-title">Ninety seconds, end to end</p>
+      <p class="poster-sub">A real recording of the product at work.</p>
+    </section>
+  </div>
+</BaseLayout>
+
+<style>
+  .frames { display: grid; gap: 2rem; padding: 2rem; justify-content: start; }
+  .frame { position: relative; overflow: hidden; background: var(--sb-paper); color: var(--sb-ink); }
+  :where(.frame) :where(h1, p) { margin: 0; }
+  .frame h1, .poster-title, .og-sub { color: var(--sb-ink); }
+
+  .og { width: 1200px; height: 630px; display: grid; grid-template-columns: 1fr 470px; align-items: center; gap: 24px; padding: 0 64px; box-sizing: border-box; }
+  .og-brand { font-family: var(--font-hand); font-size: 2.25rem; color: var(--sb-tomato); margin-bottom: 1.25rem; }
+  .og h1 { font-family: var(--font-display); font-size: 3.75rem; line-height: 1.08; }
+  .og-sub { font-family: var(--font-sans); font-size: 1.75rem; margin-top: 1.75rem; line-height: 1.35; }
+  .og-art { width: 100%; height: auto; display: block; transform: rotate(1deg); overflow: visible; }
+
+  .poster { width: 1280px; height: 960px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; box-sizing: border-box; padding: 40px 80px; }
+  .poster-art { width: 1120px; height: auto; display: block; }
+  .poster-title { font-family: var(--font-display); font-size: 5rem; line-height: 1.1; margin-top: 1rem; }
+  .poster-sub { font-family: var(--font-hand); font-size: 2.5rem; color: var(--sb-tomato); margin-top: 0.75rem; }
+</style>

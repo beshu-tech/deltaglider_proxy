@@ -9,7 +9,8 @@
 //
 // Invoked automatically by `npm run build` via the prebuild hook.
 
-import { cp, mkdir, readdir } from 'node:fs/promises';
+import { cp, mkdir } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,10 +18,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const src = join(root, '..', 'docs', 'screenshots');
 const dst = join(root, 'public', 'screenshots');
+// Marketing-only retakes (<id>.editorial.{light,dark}.webp): not embedded in the binary.
+const extra = join(root, '..', 'docs', 'screenshots-marketing');
 
 await mkdir(dst, { recursive: true });
 
-const entries = await readdir(src, { withFileTypes: true });
+const entries = [src, extra].flatMap((d) => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).map((e) => Object.assign(e, { dir: d })) : []));
 const files = entries.filter((e) => e.isFile() && /\.(jpe?g|png|webp|svg)$/i.test(e.name));
 
 if (files.length === 0) {
@@ -28,7 +31,7 @@ if (files.length === 0) {
 } else {
     await Promise.all(
         files.map((f) =>
-            cp(join(src, f.name), join(dst, f.name), { force: true }),
+            cp(join(f.dir, f.name), join(dst, f.name), { force: true }),
         ),
     );
     console.log(`copied ${files.length} screenshots from ../docs/screenshots/ → public/screenshots/`);

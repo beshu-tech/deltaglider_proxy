@@ -11,7 +11,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import JsonLd from '../components/JsonLd.astro';
 import TestimonialsBlock from '../components/TestimonialsBlock.astro';
 import CustomerSegmentBlock from '../components/CustomerSegmentBlock.astro';
-import ProductBand from '../components/ProductBand.astro';
+import Band from '../components/kit/Band.astro';
 import ProductScene from '../components/drawings/ProductScene.astro';
 import Scene from '../components/drawings/Scene.astro';
 import Spread from '../components/kit/Spread.astro';
@@ -65,7 +65,7 @@ const description =
     </div>
   </section>
 
-  <ProductBand tone="deep">
+  <Band tone="deep">
     <Chapter>The facts</Chapter>
     <h2>Who holds what</h2>
     <Ledger
@@ -76,7 +76,7 @@ const description =
         { cells: ['What does the bucket see?', 'The backend (AWS S3, Hetzner, MinIO, etc.) sees only ciphertext.'] },
       ]}
     />
-  </ProductBand>
+  </Band>
 
   <Spread>
     <Chapter n={1}>The lock</Chapter>
@@ -160,7 +160,7 @@ const description =
     </div>
   </Spread>
 
-  <ProductBand>
+  <Band>
     <Chapter n={3}>The limits</Chapter>
     <h2>What we don't claim</h2>
 
@@ -192,9 +192,9 @@ const description =
         </p>
       </div>
     </div>
-  </ProductBand>
+  </Band>
 
-  <ProductBand tone="deep">
+  <Band tone="deep">
     <Chapter n={4}>The evaluation</Chapter>
     <h2>How a regulated buyer evaluates DeltaGlider</h2>
 
@@ -227,9 +227,9 @@ const description =
         trial.</p>
       </li>
     </ol>
-  </ProductBand>
+  </Band>
 
-  <ProductBand class="cta">
+  <Band class="cta">
     <Chapter>Next step</Chapter>
     <h2>Talk to sales</h2>
 
@@ -248,14 +248,14 @@ const description =
       </Button>
       <Button href="/support">Start with the 30-day trial</Button>
     </div>
-  </ProductBand>
+  </Band>
 
-  <ProductBand tone="deep" id="references">
+  <Band tone="deep" id="references">
     <div class="refs">
       <CustomerSegmentBlock />
       <TestimonialsBlock />
     </div>
-  </ProductBand>
+  </Band>
 </BaseLayout>
 
 <style>

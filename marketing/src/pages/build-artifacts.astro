@@ -9,7 +9,7 @@ import JsonLd from '../components/JsonLd.astro';
 import BuildsStory from '../components/stories/BuildsStory.astro';
 import MechanismExplanation from '../components/MechanismExplanation.astro';
 import CompressionResultsTable from '../components/CompressionResultsTable.astro';
-import ProductBand from '../components/ProductBand.astro';
+import Band from '../components/kit/Band.astro';
 import ProductScene from '../components/drawings/ProductScene.astro';
 import Scene from '../components/drawings/Scene.astro';
 import Chapter from '../components/kit/Chapter.astro';
@@ -64,7 +64,7 @@ const description =
 
   <MechanismExplanation />
 
-  <ProductBand tone="deep" id="speed">
+  <Band tone="deep" id="speed">
     <Chapter>The cost</Chapter>
     <h2>What it costs in speed</h2>
 
@@ -111,9 +111,9 @@ const description =
         <a href="/how-it-works">Where it does not help</a>.
       </p>
     </StickyNote>
-  </ProductBand>
+  </Band>
 
-  <ProductBand class="in-progress">
+  <Band class="in-progress">
     <Chapter>Dogfooding</Chapter>
     <h2>ReadonlyREST's build catalog now lives on Hetzner</h2>
 
@@ -128,9 +128,9 @@ const description =
 
     <h3 class="card-title">Verified results</h3>
     <CompressionResultsTable detailed={false} />
-  </ProductBand>
+  </Band>
 
-  <ProductBand tone="deep" class="playbook">
+  <Band tone="deep" class="playbook">
     <Chapter>The path</Chapter>
     <h2>What a migration looks like</h2>
 
@@ -176,9 +176,9 @@ const description =
       The Commercial plan's support helps with each of these steps.
       See <a href="/support">the 30-day support trial</a>.
     </p>
-  </ProductBand>
+  </Band>
 
-  <ProductBand class="cta">
+  <Band class="cta">
     <h2>Next step</h2>
     <Signpost
       label="Next step"
@@ -187,7 +187,7 @@ const description =
         { label: 'Start a 30-day trial', href: '/support' },
       ]}
     />
-  </ProductBand>
+  </Band>
 </BaseLayout>
 
 <style>

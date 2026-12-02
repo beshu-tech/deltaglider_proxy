@@ -520,8 +520,8 @@ function renderDescription(id: string, description: string): string {
   .qa :global(.bubble-text code) {
     background: var(--paper-deep);
     padding: 0.1rem 0.3rem;
-    border-radius: 4px;
-    font-size: 0.95em;
+    border-radius: var(--r-sm);
+    font-size: max(1rem, 0.95em);
     color: var(--ink);
     overflow-wrap: anywhere;
   }

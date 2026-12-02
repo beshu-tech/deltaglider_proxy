@@ -12,7 +12,7 @@
 :is(.docs-prose, .fit-host) .dff-lane-note { color: var(--ink-soft); font-size: var(--fs-small); }
 :is(.docs-prose, .fit-host) .dff-bar { display: flex; gap: 3px; height: 34px; }
 :is(.docs-prose, .fit-host) .dff-seg {
-  display: flex; align-items: center; justify-content: center; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center; border-radius: var(--r-sm);
   font-family: var(--font-mono); font-size: var(--fs-small); font-weight: 700; color: var(--dff-on);
   background: var(--dff-c); border: 2px solid var(--ink);
 }
@@ -36,7 +36,7 @@
 :is(.docs-prose, .fit-host) .dff-group-name { display: block; margin-bottom: 4px; font-size: var(--fs-small); color: var(--ink-soft); }
 :is(.docs-prose, .fit-host) .dff-chips { display: flex; flex-wrap: wrap; gap: 5px; }
 :is(.docs-prose, .fit-host) .dff-chip {
-  padding: 0 8px; border-radius: 4px; font-size: var(--fs-small); color: var(--ink);
+  padding: 0 8px; border-radius: var(--r-sm); font-size: var(--fs-small); color: var(--ink);
   background: var(--dff-wash); border: 2px solid var(--ink);
 }
 :is(.docs-prose, .fit-host) .dff-fix {

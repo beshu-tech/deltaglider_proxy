@@ -4,6 +4,9 @@
 #   scripts/docs-screenshots.sh              capture into a temp dir and compare with docs/screenshots/
 #   scripts/docs-screenshots.sh --update     capture and write the WebP files into docs/screenshots/
 #   scripts/docs-screenshots.sh --only a,b   only the shots with these ids
+#   scripts/docs-screenshots.sh --style editorial --out DIR --only a,b
+#       capture in another theme style; writes <id>.<style>.{light,dark}.webp into DIR
+#       (never docs/screenshots/: the marketing site uses them)
 #
 # Needs a release binary (DELTAGLIDER_PROXY_BIN, default target/release/...)
 # built after `npm run build` in demo/s3-browser/ui, Playwright's Chromium,
@@ -21,11 +24,15 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UI="$ROOT/demo/s3-browser/ui"
 UPDATE=0
 ONLY=""
+STYLE=""
+OUTDIR=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --update) UPDATE=1 ;;
     --only) ONLY="$2"; shift ;;
-    *) echo "usage: $0 [--update] [--only id,id]" >&2; exit 2 ;;
+    --style) STYLE="$2"; shift ;;
+    --out) OUTDIR="$2"; shift ;;
+    *) echo "usage: $0 [--update] [--only id,id] [--style S --out DIR]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -67,11 +74,19 @@ cd "$UI"
 DOCS_SCREENSHOTS=1 \
   DOCS_SHOT_DIR="$OUT/png" \
   DOCS_ONLY="$ONLY" \
+  DOCS_THEME_STYLE="$STYLE" \
   DOCS_CRATE_VERSION="$VERSION" \
   DOCS_MINIO_ENDPOINT="$MINIO" \
   npx playwright test e2e/docs-screenshots/docs-screenshots.spec.ts
 
-args=(--png "$OUT/png" --webp "$OUT/webp" --committed "$ROOT/docs/screenshots")
+COMMITTED="$ROOT/docs/screenshots"
+if [[ -n "$STYLE" ]]; then
+  [[ -n "$OUTDIR" ]] || { echo "--style needs --out DIR" >&2; exit 2; }
+  mkdir -p "$OUTDIR"
+  COMMITTED="$OUTDIR"
+  UPDATE=1
+fi
+args=(--png "$OUT/png" --webp "$OUT/webp" --committed "$COMMITTED")
 [[ "$UPDATE" -eq 1 ]] && args+=(--update)
 node scripts/docs-screenshots-finish.mjs "${args[@]}"
 

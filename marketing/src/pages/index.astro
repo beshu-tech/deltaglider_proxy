@@ -21,7 +21,7 @@ import StorageScale from '../components/StorageScale.astro';
 import DropIn from '../components/DropIn.astro';
 import ControlPlane from '../components/ControlPlane.astro';
 import FormatFitFigure from '../components/FormatFitFigure.astro';
-import HomeBand from '../components/HomeBand.astro';
+import Band from '../components/kit/Band.astro';
 import HomeShots from '../components/HomeShots.astro';
 import HomeSortStory from '../components/stories/HomeSortStory.astro';
 import HomeCatchStory from '../components/stories/HomeCatchStory.astro';
@@ -89,15 +89,15 @@ const PRICE_ARMS = [
   </section>
 
   {/* 1. The trick: the claim drawn to scale, and the ZIP objection. */}
-  <HomeBand tone="deep">
+  <Band shell={false} tone="deep">
     <div class="shell">
       <Chapter n={1}>The trick</Chapter>
       <StorageScale />
     </div>
-  </HomeBand>
+  </Band>
 
   {/* 2. You get your file back: the read path. */}
-  <HomeBand>
+  <Band shell={false}>
     <div class="shell">
       <Chapter n={2}>You get your file back</Chapter>
       <h2>You always get back the file you sent</h2>
@@ -108,10 +108,10 @@ const PRICE_ARMS = [
         <a href="/how-it-works">What a write does, and what lands in your bucket</a>
       </p>
     </div>
-  </HomeBand>
+  </Band>
 
   {/* 3. Will it work on my files? The honest fit. */}
-  <HomeBand tone="deep">
+  <Band shell={false} tone="deep">
     <div class="shell">
       <div class="band-pair">
         <div>
@@ -150,15 +150,15 @@ const PRICE_ARMS = [
         </p>
       </div>
     </div>
-  </HomeBand>
+  </Band>
 
   {/* 4. What you change: one line of config. */}
-  <HomeBand>
+  <Band shell={false}>
     <div class="shell">
       <Chapter n={4}>What you change</Chapter>
       <DropIn />
     </div>
-  </HomeBand>
+  </Band>
 
   {/* 5. The catch: what compression costs, measured. */}
   <Spread tone="deep">
@@ -198,15 +198,15 @@ const PRICE_ARMS = [
   </Spread>
 
   {/* 6. What else Delta does: six jobs. */}
-  <HomeBand>
+  <Band shell={false}>
     <div class="shell">
       <Chapter n={6}>What else Delta does</Chapter>
       <ControlPlane />
     </div>
-  </HomeBand>
+  </Band>
 
   {/* 7. See it, ask it: screens, video, the production note, the questions. */}
-  <HomeBand tone="deep">
+  <Band shell={false} tone="deep">
     <div class="shell">
       <Chapter n={7}>See it, ask it</Chapter>
       <h2>See it run, then ask what you would ask anyway</h2>
@@ -308,7 +308,7 @@ const PRICE_ARMS = [
         </div>
       </div>
     </div>
-  </HomeBand>
+  </Band>
 
   {/* 8. What you pay. */}
   <Spread flip>
