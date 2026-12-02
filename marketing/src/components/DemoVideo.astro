@@ -82,10 +82,10 @@
     max-width: 880px;
     border-radius: var(--r-md);
     overflow: hidden;
-    border: 1px solid var(--rule-strong);
-    background: var(--ink-100);
+    border: 1px solid var(--ink);
+    background: var(--board);
     line-height: 0;
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--shadow);
   }
   .demo-video-frame video {
     width: 100%;
@@ -106,11 +106,7 @@
     border: 0;
     cursor: pointer;
     /* A soft dark veil so the play icon reads over any poster frame. */
-    background:
-      radial-gradient(circle at center,
-        transparent 0%,
-        var(--media-veil) 55%,
-        var(--media-veil-strong) 100%);
+    background: var(--media-veil);
     transition: opacity 0.25s ease, visibility 0.25s ease;
   }
   .demo-video-frame[data-state='playing'] .demo-video-play {
@@ -129,7 +125,7 @@
     border-radius: 50%;
     background: var(--media-button-bg);
     border: 3px solid var(--media-ink);
-    box-shadow: var(--media-shadow);
+    box-shadow: var(--shadow);
     transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
   }
   /* CSS triangle play glyph (right-pointing), nudged right to optically
@@ -144,14 +140,14 @@
     transition: border-color 0.2s ease;
   }
   .demo-video-play:hover .demo-video-play__circle {
-    background: var(--brand, var(--brand));
-    border-color: var(--brand, var(--brand));
+    background: var(--teal);
+    border-color: var(--ink);
   }
   .demo-video-play:hover .demo-video-play__tri {
-    border-left-color: var(--media-ink-on-brand);
+    border-left-color: var(--on-bright);
   }
   .demo-video-play:focus-visible {
-    outline: 3px solid var(--brand, var(--brand));
+    outline: 3px solid var(--focus);
     outline-offset: -3px;
   }
 

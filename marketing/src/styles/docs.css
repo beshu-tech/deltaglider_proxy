@@ -1,23 +1,17 @@
 /* ════════════════════════════════════════════════════════════════════════
-   docs.css — "Technical Logbook" reading experience for /docs.
+   docs.css — the reading experience for /docs, on the storybook paper.
 
-   Type: the site's two families only. Manrope for headings and labels
-   (sentence case), JetBrains Mono for code, via shiki with a brand-tuned
-   theme. The docs are the same site as the marketing pages, not a second
-   brand (docs/plan/site-design-audit-2026-09.md).
-
-   Cyan (--brand) is a SIGNAL — active nav, link hover, code rail, the datum
-   marks — never decoration. Every body run / table cell / code line resolves
-   to a light ink; nothing inherits the near-black --ink-900 body colour onto a
-   dark surface (a regression we explicitly guard against below).
+   Type: Fraunces for headings, Nunito for body and labels, JetBrains Mono for
+   code on a chalkboard. Teal is a signal (active nav, links, the code rail),
+   never decoration. Spec: docs/dev/site-design-language.md.
    ════════════════════════════════════════════════════════════════════════ */
 
 :root {
-  --doc-display: var(--font-sans);
+  --doc-display: var(--font-display);
   --doc-label: var(--font-sans);
 
   --doc-rule: var(--rule);
-  --doc-callout-bg: var(--brand-tint);
+  --doc-callout-bg: var(--teal-wash);
   --doc-measure: 70ch;
 
   /* Colour tokens for the docs live in theme.css with the rest. */
@@ -55,20 +49,19 @@ body.shell-wide { --shell: 1400px; }
   align-self: start;
   max-height: calc(100vh - 48px);
   overflow-y: auto;
-  font-size: 0.875rem;
+  font-size: var(--fs-small);
   padding-right: 8px;
 }
 .docs-nav-home {
   display: block;
   font-family: var(--doc-display);
   font-weight: 700;
-  font-size: 0.98rem;
-  color: var(--ink-strong);
+  font-size: var(--fs-small);
+  color: var(--ink);
   text-decoration: none;
   margin-bottom: 22px;
-  letter-spacing: -0.01em;
 }
-.docs-nav-home.is-active { color: var(--brand); }
+.docs-nav-home.is-active { color: var(--teal-ink); }
 
 /* ── Collapsible nav groups ──────────────────────────────────────────────────
    Each group is a native <details>. The label uses the display face in calm
@@ -84,10 +77,9 @@ body.shell-wide { --shell: 1400px; }
   gap: 10px;
   padding: 9px 10px;
   font-family: var(--doc-display);
-  font-size: 0.95rem;
+  font-size: var(--fs-small);
   font-weight: 600;
-  letter-spacing: -0.005em;
-  color: var(--ink-700);
+  color: var(--ink);
   cursor: pointer;
   border-radius: 8px;
   list-style: none; /* kill the default disclosure triangle (Firefox) */
@@ -95,12 +87,12 @@ body.shell-wide { --shell: 1400px; }
   transition: background 0.13s ease, color 0.13s ease;
 }
 .docs-nav-group-title::-webkit-details-marker { display: none; } /* Safari/Chrome */
-.docs-nav-group-title:hover { background: var(--bg-soft); color: var(--ink-strong); }
-.docs-nav-group[open] > .docs-nav-group-title { color: var(--ink-strong); }
+.docs-nav-group-title:hover { background: var(--paper-deep); color: var(--ink); }
+.docs-nav-group[open] > .docs-nav-group-title { color: var(--ink); }
 .docs-nav-group-label { min-width: 0; }
 .docs-nav-chevron {
   flex: none;
-  color: var(--ink-500);
+  color: var(--ink-soft);
   transform: rotate(-90deg); /* points right when collapsed */
   transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -122,23 +114,23 @@ body.shell-wide { --shell: 1400px; }
   position: relative;
   padding: 6px 10px 6px 16px;
   color: var(--ink-soft);
-  font-size: 0.875rem;
+  font-size: var(--fs-small);
   text-decoration: none;
   border-radius: 0 7px 7px 0;
   line-height: 1.4;
   transition: color 0.12s ease, background 0.12s ease;
 }
-.docs-nav-children a:hover { color: var(--ink-strong); background: var(--bg-soft); }
+.docs-nav-children a:hover { color: var(--ink); background: var(--paper-deep); }
 .docs-nav-children a.is-active {
-  color: var(--ink-strong);
+  color: var(--ink);
   font-weight: 600;
-  background: var(--brand-soft);
+  background: var(--teal-wash);
 }
 /* Brand accent bar on the rail for the active leaf. */
 .docs-nav-children a.is-active::before {
   content: "";
   position: absolute; left: -1px; top: 4px; bottom: 4px; width: 2px;
-  background: var(--brand); border-radius: 2px;
+  background: var(--teal); border-radius: 2px;
 }
 
 .docs-content { min-width: 0; }
@@ -151,7 +143,7 @@ body.shell-wide { --shell: 1400px; }
   gap: 16px;
   margin-bottom: 20px;
   font-family: var(--doc-label);
-  font-size: 0.8125rem; /* 13px — was 0.74rem */
+  font-size: var(--fs-small); /* 13px — was 0.74rem */
   line-height: 1.4;
 }
 .docs-breadcrumb ol {
@@ -160,13 +152,13 @@ body.shell-wide { --shell: 1400px; }
 }
 .docs-breadcrumb li { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
 .docs-breadcrumb a { color: var(--ink-soft); text-decoration: none; transition: color 0.12s; }
-.docs-breadcrumb a:hover { color: var(--ink-strong); text-decoration: underline; text-underline-offset: 0.2em; }
+.docs-breadcrumb a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
 .docs-breadcrumb span[aria-current='page'] {
-  color: var(--ink-strong);
+  color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch;
 }
 /* Neutral slate separator — was brand cyan, which over-signals on a divider. */
-.docs-crumb-sep { color: var(--ink-500); opacity: 0.7; }
+.docs-crumb-sep { color: var(--ink-soft); opacity: 0.7; }
 /* Page actions: copy as markdown, open in an LLM, edit on GitHub. */
 .docs-page-actions {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
@@ -174,22 +166,22 @@ body.shell-wide { --shell: 1400px; }
 }
 .docs-action {
   display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
-  font-family: var(--doc-label); font-size: 0.78rem; line-height: 1.4;
+  font-family: var(--doc-label); font-size: var(--fs-small); line-height: 1.4;
   color: var(--ink-soft); text-decoration: none; background: none; cursor: pointer;
-  padding: 3px 10px; border: 1px solid var(--rule-strong); border-radius: 999px;
+  padding: 3px 10px; border: 1px solid var(--ink); border-radius: 999px;
   transition: color 0.12s, border-color 0.12s;
 }
-.docs-action:hover { color: var(--brand-dark); border-color: var(--brand); }
-.docs-action:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.docs-action:hover { color: var(--teal-ink); border-color: var(--teal-ink); }
+.docs-action:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 2px; }
 .docs-action svg { display: block; flex: none; }
-.docs-action.is-copied { color: var(--brand-dark); border-color: var(--brand); }
+.docs-action.is-copied { color: var(--teal-ink); border-color: var(--teal-ink); }
 
 
 .docs-kicker {
   font-family: var(--doc-label);
-  font-size: 0.8125rem; /* 13px — was 0.72rem (~11.5px) */
+  font-size: var(--fs-small); /* 13px — was 0.72rem (~11.5px) */
   font-weight: 700;
-  color: var(--doc-accent-blue); /* softer accent, not raw brand cyan */
+  color: var(--teal-ink); /* softer accent, not raw brand cyan */
   margin: 0 0 6px;
 }
 .docs-kicker + .docs-prose > h1:first-child { margin-top: 0; }
@@ -200,7 +192,7 @@ body.shell-wide { --shell: 1400px; }
 .docs-prose {
   max-width: var(--measure-wide);
   line-height: 1.72;
-  color: var(--ink-700);
+  color: var(--ink);
   text-rendering: optimizeLegibility;
 }
 .docs-prose > :first-child { margin-top: 0; }
@@ -208,32 +200,29 @@ body.shell-wide { --shell: 1400px; }
 /* Reading-level prose: 17px / 1.65 in rem so browser zoom + user font-size
    prefs apply. Nothing a reader is meant to read sits below ~15px. */
 .docs-prose p, .docs-prose li { font-size: 1.0625rem; line-height: 1.65; }
-.docs-prose p { margin: 0 0 18px; color: var(--ink-700); }
+.docs-prose p { margin: 0 0 18px; color: var(--ink); }
 
 /* Headings (display face) */
 .docs-prose h1, .docs-prose h2, .docs-prose h3, .docs-prose h4 {
   font-family: var(--doc-display);
-  color: var(--ink-strong);
+  color: var(--ink);
   position: relative;
   scroll-margin-top: 28px;
 }
 .docs-prose h1 {
   font-size: clamp(2.1rem, 4.2vw, 2.7rem);
-  font-weight: 700; line-height: 1.08; letter-spacing: -0.025em;
-  margin: 0 0 12px;
+  font-weight: 700; line-height: 1.08;  margin: 0 0 12px;
 }
 .docs-prose h2 {
   font-size: clamp(1.5rem, 2.6vw, 1.75rem);
-  font-weight: 700; line-height: 1.18; letter-spacing: -0.018em;
-  margin: 52px 0 16px; padding-top: 22px;
+  font-weight: 700; line-height: 1.18;  margin: 52px 0 16px; padding-top: 22px;
   border-top: 1px solid var(--doc-rule);
 }
 .docs-prose h3 {
-  font-size: 1.22rem; font-weight: 600; letter-spacing: -0.012em;
-  margin: 34px 0 10px;
+  font-size: 1.22rem; font-weight: 600;  margin: 34px 0 10px;
 }
 .docs-prose h4 {
-  font-size: 1.02rem; font-weight: 600; margin: 26px 0 8px; color: var(--ink-800);
+  font-size: 1.02rem; font-weight: 600; margin: 26px 0 8px; color: var(--ink);
 }
 /* Clickable section anchor — a real <a href="#id"> appended to h2/h3/h4 by the
    renderer. Hidden until the heading is hovered or the anchor itself is
@@ -243,7 +232,7 @@ body.shell-wide { --shell: 1400px; }
 .docs-prose h3 a.docs-heading-anchor,
 .docs-prose h4 a.docs-heading-anchor {
   font-family: var(--doc-label);
-  font-weight: 600; color: var(--brand);
+  font-weight: 600; color: var(--teal-ink);
   margin-left: 0.4em;
   text-decoration: none;
   opacity: 0;
@@ -257,30 +246,30 @@ body.shell-wide { --shell: 1400px; }
 }
 .docs-prose a.docs-heading-anchor:hover { opacity: 1; }
 .docs-prose a.docs-heading-anchor:focus-visible {
-  outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 3px;
+  outline: 2px solid var(--teal-ink); outline-offset: 2px; border-radius: 3px;
 }
 
 /* Links — cornflower blue + underline. The colour accent (not just the
    underline) marks a link, and the blue hue stays clearly distinct from the
    cyan inline-code chips so the two never read as the same thing. */
 .docs-prose a {
-  color: var(--doc-link);
+  color: var(--teal-ink);
   text-decoration: underline; text-decoration-thickness: 1px;
-  text-underline-offset: 0.2em; text-decoration-color: var(--doc-link-line);
+  text-underline-offset: 0.2em; text-decoration-color: var(--teal-ink);
   transition: color 0.14s ease, text-decoration-color 0.14s ease;
 }
-.docs-prose a:hover { color: var(--doc-link-hover); text-decoration-color: var(--doc-link-hover); }
+.docs-prose a:hover { color: var(--ink); text-decoration-color: var(--ink); }
 /* An inline-code chip that is ITSELF a link keeps the cyan chip but signals the
    link with an underline, so a linked command still reads as clickable. */
-.docs-prose a > code, .docs-prose a code { text-decoration: underline; text-decoration-color: var(--doc-link-line-strong); }
+.docs-prose a > code, .docs-prose a code { text-decoration: underline; text-decoration-color: var(--teal-ink); }
 
 /* Lists — squared cyan tick + zero-padded ordered counters */
 .docs-prose ul { list-style: none; padding-left: 1.4em; margin: 0 0 18px; }
-.docs-prose ul > li { position: relative; margin: 7px 0; color: var(--ink-700); }
+.docs-prose ul > li { position: relative; margin: 7px 0; color: var(--ink); }
 .docs-prose ul > li::before {
   content: ""; position: absolute; left: -1.15em; top: 0.62em;
   width: 6px; height: 6px; border-radius: 1px;
-  background: var(--brand); transform: rotate(45deg); opacity: 0.9;
+  background: var(--teal); transform: rotate(45deg); opacity: 0.9;
 }
 .docs-prose ol { list-style: none; counter-reset: doc-ol; padding-left: 2.6em; margin: 0 0 22px; }
 /* Hanging "#1" marker via absolute positioning — the li stays a normal
@@ -290,14 +279,14 @@ body.shell-wide { --shell: 1400px; }
    one word per line.) */
 .docs-prose ol > li {
   position: relative;
-  margin: 14px 0; color: var(--ink-700); counter-increment: doc-ol;
+  margin: 14px 0; color: var(--ink); counter-increment: doc-ol;
 }
 .docs-prose ol > li::before {
   content: "#" counter(doc-ol);
   position: absolute; left: -2.6em; top: 0;
   width: 1.9em; text-align: right;
-  font-family: var(--doc-label); font-size: 0.85em; font-weight: 600;
-  color: var(--brand-dark);
+  font-family: var(--doc-label); font-size: 0.95em; font-weight: 600;
+  color: var(--teal-ink);
 }
 /* first block in the step hugs the marker's top line */
 .docs-prose ol > li > :first-child { margin-top: 0; }
@@ -306,13 +295,13 @@ body.shell-wide { --shell: 1400px; }
 /* ── Code — always light on dark; guards the inherited-dark-ink regression ─ */
 .docs-prose code {
   font-family: var(--font-mono);
-  font-size: 0.86em;
+  font-size: 0.95em;
   /* Keep the chip's border-to-border height INSIDE the prose line box: tight
      line-height + minimal vertical padding so the box hugs the glyphs instead
      of bulging past the surrounding text. Horizontal padding stays generous. */
   line-height: 1.15;
-  background: var(--bg-alt);
-  color: var(--brand-dark);
+  background: var(--paper-deep);
+  color: var(--teal-ink);
   padding: 0.05em 0.42em;
   border: 1px solid var(--rule);
   border-radius: 4px;
@@ -329,26 +318,24 @@ body.shell-wide { --shell: 1400px; }
    button room) but NEVER set a colour on shiki spans. */
 .docs-prose pre {
   font-family: var(--font-mono);
-  background: var(--doc-code-bg); /* lighter than the page → visible panel */
-  color: var(--ink-700);
-  border: 1px solid var(--doc-code-border);
-  border-radius: 10px;
+  background: var(--board);
+  color: var(--chalk);
+  border: var(--border-w) solid var(--board-line);
+  border-radius: var(--r-md);
   padding: 18px 20px;
   margin: 0 0 20px;
   overflow-x: auto;
-  font-size: 0.875rem; /* 14px */
+  font-size: var(--fs-small); /* 14px */
   line-height: 1.6;
-  /* drop shadow for lift + a subtle inset top highlight so the panel reads as
-     a raised "copyable command" surface, not a hole in the page. */
-  box-shadow: var(--shadow-md), inset 0 1px 0 var(--surface-tint);
+  box-shadow: var(--shadow);
   position: relative;
 }
-/* thin cyan signal rail down the left edge of every code block */
+/* a mustard chalk rail down the left edge of every code block */
 .docs-prose pre::before {
   content: "";
-  position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
-  background: linear-gradient(var(--brand), transparent);
-  border-radius: 10px 0 0 10px; opacity: 0.5;
+  position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+  background: var(--chalk-accent);
+  border-radius: 10px 0 0 10px;
 }
 .docs-prose pre code {
   display: block; min-width: max-content;
@@ -363,8 +350,8 @@ body.shell-wide { --shell: 1400px; }
 .docs-prose .shiki-wrap[data-lang]:not([data-lang="text"])::after {
   content: attr(data-lang);
   position: absolute; top: 11px; right: 14px;
-  font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600;
-  color: var(--ink-mute); opacity: 0.65; pointer-events: none;
+  font-family: var(--font-mono); font-size: var(--fs-small); font-weight: 600;
+  color: var(--ink-soft); opacity: 0.65; pointer-events: none;
   transition: opacity 0.14s;
 }
 .docs-prose .shiki-wrap:hover::after { opacity: 0; }
@@ -373,10 +360,10 @@ body.shell-wide { --shell: 1400px; }
    container (capped so very wide graphs stay readable) and give the frame real
    padding so the diagram is a prominent figure, not a lost thumbnail. */
 .docs-prose pre.mermaid {
-  background: var(--bg-card);
+  background: var(--paper-white);
   text-align: center;
   border-style: solid;
-  color: var(--ink-700);
+  color: var(--ink);
   padding: 24px clamp(12px, 4%, 40px);
   display: flex;
   justify-content: center;
@@ -394,24 +381,24 @@ body.shell-wide { --shell: 1400px; }
 .docs-prose blockquote {
   position: relative; margin: 22px 0; padding: 16px 20px 16px 46px;
   background: var(--doc-callout-bg);
-  border: 1px solid var(--rule); border-left: 2px solid var(--brand);
-  border-radius: 0 10px 10px 0; color: var(--ink-700);
+  border: 1px solid var(--rule); border-left: 2px solid var(--teal-ink);
+  border-radius: 0 10px 10px 0; color: var(--ink);
   max-width: var(--measure-wide);
 }
 .docs-prose blockquote::before {
   content: "i"; position: absolute; left: 16px; top: 16px;
   width: 18px; height: 18px; display: grid; place-items: center;
-  font-family: var(--doc-label); font-size: 0.7rem; font-weight: 700; font-style: normal;
-  color: var(--bg); background: var(--brand); border-radius: 50%; line-height: 1;
+  font-family: var(--doc-label); font-size: var(--fs-small); font-weight: 700; font-style: normal;
+  color: var(--on-bright); background: var(--teal); border-radius: 50%; line-height: 1;
 }
-.docs-prose blockquote p { margin: 0.3rem 0; color: var(--ink-700); }
+.docs-prose blockquote p { margin: 0.3rem 0; color: var(--ink); }
 .docs-prose blockquote p:first-child { margin-top: 0; }
 .docs-prose blockquote p:last-child  { margin-bottom: 0; }
 
 /* ── Tables — engineered, hairline rows only ───────────────────────────── */
 .docs-prose table {
   width: 100%; border-collapse: collapse; margin: 0 0 22px;
-  font-size: 0.9rem; display: block; overflow-x: auto;
+  font-size: var(--fs-small); display: block; overflow-x: auto;
   border: 1px solid var(--rule); border-radius: 10px;
 }
 /* The filter box of a long table (renderDoc.ts) and the rows it hides. */
@@ -420,8 +407,8 @@ body.shell-wide { --shell: 1400px; }
 }
 .docs-prose .docs-table-filter-input,
 .docs-prose .docs-table-facet {
-  width: 100%; font: inherit; font-size: 0.9rem; line-height: 1.4; color: var(--ink);
-  background: var(--bg-card); border: 1px solid var(--rule-strong); border-radius: 8px;
+  width: 100%; font: inherit; font-size: var(--fs-small); line-height: 1.4; color: var(--ink);
+  background: var(--paper-white); border: 1px solid var(--ink); border-radius: 8px;
   transition: border-color 0.12s;
 }
 .docs-prose .docs-table-filter-input { flex: 1.2 1 12rem; width: auto; min-width: 0; padding: 8px 12px; }
@@ -438,41 +425,41 @@ body.shell-wide { --shell: 1400px; }
   transform: translateY(-70%) rotate(45deg);
 }
 .docs-prose .docs-table-filter-input:hover,
-.docs-prose .docs-table-facet:hover { border-color: var(--brand); }
+.docs-prose .docs-table-facet:hover { border-color: var(--teal-ink); }
 .docs-prose .docs-table-filter-input:focus-visible,
-.docs-prose .docs-table-facet:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; border-color: var(--brand); }
-.docs-prose .docs-table-filter-count { flex-basis: 100%; font-size: 0.8rem; color: var(--ink-soft); }
+.docs-prose .docs-table-facet:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 1px; border-color: var(--teal-ink); }
+.docs-prose .docs-table-filter-count { flex-basis: 100%; font-size: var(--fs-small); color: var(--ink-soft); }
 .docs-prose table tr[hidden],
 .docs-prose table.docs-table-stack tr[hidden] { display: none; }
 /* Badges for a "Delta fit" cell and chips for a facet cell (docTables.ts). */
 .docs-prose .docs-fit {
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
   padding: 2px 10px 2px 8px; border-radius: 999px;
-  font-size: 0.78rem; font-weight: 600; color: var(--ink-strong);
+  font-size: var(--fs-small); font-weight: 600; color: var(--ink);
 }
 .docs-prose .docs-fit::before { content: ''; width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.docs-prose .docs-fit[data-tone="good"] { background: color-mix(in srgb, var(--ok) 14%, transparent); }
-.docs-prose .docs-fit[data-tone="good"]::before { background: var(--ok); }
-.docs-prose .docs-fit[data-tone="depends"] { background: color-mix(in srgb, var(--warn) 16%, transparent); }
-.docs-prose .docs-fit[data-tone="depends"]::before { background: var(--warn); }
-.docs-prose .docs-fit[data-tone="poor"] { background: color-mix(in srgb, var(--neg) 14%, transparent); }
-.docs-prose .docs-fit[data-tone="poor"]::before { background: var(--neg); }
-.docs-prose .docs-fit-note { font-size: 0.75rem; color: var(--ink-soft); white-space: nowrap; }
+.docs-prose .docs-fit[data-tone="good"] { background: color-mix(in srgb, var(--teal) 14%, transparent); }
+.docs-prose .docs-fit[data-tone="good"]::before { background: var(--teal); }
+.docs-prose .docs-fit[data-tone="depends"] { background: color-mix(in srgb, var(--mustard) 16%, transparent); }
+.docs-prose .docs-fit[data-tone="depends"]::before { background: var(--mustard); }
+.docs-prose .docs-fit[data-tone="poor"] { background: color-mix(in srgb, var(--tomato) 14%, transparent); }
+.docs-prose .docs-fit[data-tone="poor"]::before { background: var(--tomato); }
+.docs-prose .docs-fit-note { font-size: var(--fs-small); color: var(--ink-soft); white-space: nowrap; }
 .docs-prose .docs-chip {
   display: inline-block; margin: 2px 2px 2px 0; padding: 1px 9px; border-radius: 999px;
-  font-size: 0.75rem; line-height: 1.6; color: var(--ink-soft);
-  background: var(--bg-soft); border: 1px solid var(--rule);
+  font-size: var(--fs-small); line-height: 1.6; color: var(--ink-soft);
+  background: var(--paper-deep); border: 1px solid var(--rule);
 }
 
 /* The formats table as cards: one row per format, no sideways scroll. */
 .docs-prose table.docs-table-cards {
-  display: block; overflow: visible; border: none; border-radius: 0; font-size: 0.92rem;
+  display: block; overflow: visible; border: none; border-radius: 0; font-size: var(--fs-small);
 }
 .docs-prose table.docs-table-cards thead {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
 .docs-prose table.docs-table-cards tbody {
-  display: flex; flex-direction: column; border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; background: var(--bg-card);
+  display: flex; flex-direction: column; border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; background: var(--paper-white);
 }
 .docs-prose table.docs-table-cards tr {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
@@ -480,18 +467,18 @@ body.shell-wide { --shell: 1400px; }
   column-gap: 12px; row-gap: 6px; padding: 14px 18px; border-bottom: 1px solid var(--rule);
   margin-bottom: -1px; transition: background 0.12s;
 }
-.docs-prose table.docs-table-cards tr:hover { background: var(--brand-tint); }
+.docs-prose table.docs-table-cards tr:hover { background: var(--teal-wash); }
 .docs-prose table.docs-table-cards td { display: block; padding: 0; border: none; background: none; min-width: 0; }
 .docs-prose table.docs-table-cards td[data-col="extension"] { grid-area: ext; line-height: 1.9; }
-.docs-prose table.docs-table-cards td[data-col="format"] { grid-area: fmt; font-weight: 600; color: var(--ink-strong); line-height: 1.4; }
+.docs-prose table.docs-table-cards td[data-col="format"] { grid-area: fmt; font-weight: 600; color: var(--ink); line-height: 1.4; }
 .docs-prose table.docs-table-cards td[data-col="delta-fit"] {
   grid-area: fit; display: flex; flex-direction: column; align-items: flex-end; gap: 3px;
 }
 .docs-prose table.docs-table-cards td[data-col="kind"] { grid-area: kind; }
-.docs-prose table.docs-table-cards td[data-col="kind"] .docs-chip { color: var(--brand); background: var(--brand-tint); border-color: transparent; }
+.docs-prose table.docs-table-cards td[data-col="kind"] .docs-chip { color: var(--teal-ink); background: var(--teal-wash); border-color: transparent; }
 .docs-prose table.docs-table-cards td[data-col="industry"] { grid-area: ind; }
 .docs-prose table.docs-table-cards td[data-col="what-is-inside"] {
-  grid-area: inside; font-size: 0.86rem; line-height: 1.55; color: var(--ink-soft);
+  grid-area: inside; font-size: var(--fs-small); line-height: 1.55; color: var(--ink-soft);
 }
 .docs-prose table.docs-table-cards td code { white-space: nowrap; }
 .docs-prose table.docs-table-cards tr[hidden] { display: none; }
@@ -499,33 +486,32 @@ body.shell-wide { --shell: 1400px; }
 .docs-prose table.docs-table-cards tbody:not(:has(tr:not([hidden]))) { display: none; }
 
 /* A pipeline screenshot ships as a light and a dark image (renderDoc.ts);
-   show the one that matches the site theme. No data-theme = the dark default. */
-:root:not([data-theme='light']) .docs-prose img.shot-light,
-:root[data-theme='light'] .docs-prose img.shot-dark { display: none; }
+   show the one that matches the site theme. No data-theme = the day default. */
+:root[data-theme='dark'] .docs-prose img.shot-light,
+:root:not([data-theme='dark']) .docs-prose img.shot-dark { display: none; }
 .docs-prose thead th {
-  font-family: var(--doc-label); font-size: 0.7rem; font-weight: 600;
-  color: var(--ink-soft); background: var(--bg-soft);
+  font-family: var(--doc-label); font-size: var(--fs-small); font-weight: 600;
+  color: var(--ink-soft); background: var(--paper-deep);
   text-align: left; padding: 11px 14px;
-  border-bottom: 1px solid var(--rule-strong); white-space: nowrap;
+  border-bottom: 1px solid var(--ink); white-space: nowrap;
 }
 .docs-prose tbody td {
   padding: 11px 14px; text-align: left; vertical-align: top;
-  color: var(--ink-700); border-bottom: 1px solid var(--rule);
+  color: var(--ink); border-bottom: 1px solid var(--rule);
 }
 .docs-prose tbody tr:last-child td { border-bottom: none; }
 /* Cards tint the whole row on hover (above), never cell by cell. */
-.docs-prose table:not(.docs-table-cards) tbody tr:hover td { background: var(--brand-tint); }
+.docs-prose table:not(.docs-table-cards) tbody tr:hover td { background: var(--teal-wash); }
 
 /* ── Horizontal rule → surveyor's divider ──────────────────────────────── */
 .docs-prose hr {
-  border: none; height: 1px; margin: 44px 0;
-  background: linear-gradient(90deg, transparent, var(--rule-strong) 18%, var(--rule-strong) 82%, transparent);
+  border: none; height: 0; border-top: var(--border-w) solid var(--ink); margin: 44px 0;
   position: relative; overflow: visible;
 }
 .docs-prose hr::after {
   content: "◇"; position: absolute; left: 50%; top: 50%;
-  transform: translate(-50%, -50%); font-size: 0.7rem;
-  color: var(--brand); background: var(--bg); padding: 0 10px; opacity: 0.6;
+  transform: translate(-50%, -50%); font-size: var(--fs-small);
+  color: var(--teal-ink); background: var(--paper); padding: 0 10px; opacity: 0.6;
 }
 
 /* ── Images ────────────────────────────────────────────────────────────── */
@@ -538,10 +524,10 @@ body.shell-wide { --shell: 1400px; }
 .docs-lightbox {
   border: none; padding: 0; background: transparent; max-width: 96vw; max-height: 96vh;
 }
-.docs-lightbox::backdrop { background: var(--scrim-strong); }
+.docs-lightbox::backdrop { background: var(--lightbox-bg); }
 .docs-lightbox img {
   display: block; margin: 0; max-width: 96vw; max-height: 94vh; width: auto; height: auto;
-  border-radius: 10px; cursor: zoom-out; background: var(--bg);
+  border-radius: 10px; cursor: zoom-out; background: var(--paper);
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -550,19 +536,19 @@ body.shell-wide { --shell: 1400px; }
 /* A heading's code span keeps the mono face in the TOC: in the sans face
    "--init" reads as one dash. */
 .docs-toc a code {
-  font-family: var(--font-mono); font-size: 0.9em;
+  font-family: var(--font-mono); font-size: 0.95em;
   background: none; border: none; padding: 0; color: inherit;
 }
 .docs-toc {
   position: sticky; top: 24px; align-self: start;
   max-height: calc(100vh - 48px); overflow-y: auto;
-  font-size: 0.82rem; border-left: 1px solid var(--rule); padding-left: 16px;
+  font-size: var(--fs-small); border-left: 1px solid var(--rule); padding-left: 16px;
 }
 /* TOC eyebrow: the dim chrome label. --ink-500 (#94a3b8 ≈ 5.9:1 on the bg)
    passes WCAG AA for small text, where --ink-mute (#475569 ≈ 2.7:1) failed. */
 .docs-toc-eyebrow {
-  font-family: var(--doc-label); font-size: 0.8125rem; font-weight: 600;
- color: var(--ink-500);
+  font-family: var(--doc-label); font-size: var(--fs-small); font-weight: 600;
+ color: var(--ink-soft);
   margin: 0 0 12px;
 }
 .docs-toc nav ul { list-style: none; margin: 0; padding: 0; }
@@ -573,33 +559,33 @@ body.shell-wide { --shell: 1400px; }
 .docs-toc a {
   display: block; padding: 5px 0 5px 12px; margin-left: -17px;
   border-left: 2px solid transparent; color: var(--ink-soft);
-  text-decoration: none; line-height: 1.4; font-size: 0.86rem;
+  text-decoration: none; line-height: 1.4; font-size: var(--fs-small);
   transition: color 0.12s, border-color 0.12s;
 }
-.docs-toc a:hover { color: var(--ink-strong); }
-.docs-toc a.is-active { color: var(--brand-dark); border-left-color: var(--brand); font-weight: 600; }
-.docs-toc-sub a { padding-left: 26px; font-size: 0.82rem; color: var(--ink-500); }
-.docs-toc-sub a:hover { color: var(--ink-strong); }
-.docs-toc-sub a.is-active { color: var(--brand-dark); }
+.docs-toc a:hover { color: var(--ink); }
+.docs-toc a.is-active { color: var(--teal-ink); border-left-color: var(--teal-ink); font-weight: 600; }
+.docs-toc-sub a { padding-left: 26px; font-size: var(--fs-small); color: var(--ink-soft); }
+.docs-toc-sub a:hover { color: var(--ink); }
+.docs-toc-sub a.is-active { color: var(--teal-ink); }
 
 /* ── Copy-to-clipboard buttons ─────────────────────────────────────────── */
 .docs-prose pre.has-copy { position: relative; }
 .docs-copy-btn {
   position: absolute; top: 8px; right: 8px;
   display: inline-flex; align-items: center;
-  font-family: var(--doc-label); font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.02em;
+  font-family: var(--doc-label); font-size: var(--fs-small); font-weight: 600; letter-spacing: 0.02em;
   /* The code panel is dark in both themes, so the button uses the panel
      inks: --ink-soft is #475569 in the light theme (2:1 on the panel). */
-  color: var(--panel-dark-ink); background: var(--doc-code-bg);
-  border: 1px solid var(--doc-code-border); border-radius: 6px; padding: 4px 9px;
+  color: var(--chalk); background: var(--board);
+  border: 1px solid var(--board-line); border-radius: 6px; padding: 4px 9px;
   cursor: pointer; opacity: 0; transform: translateY(-2px);
   transition: opacity 0.14s, transform 0.14s, color 0.12s, border-color 0.12s, background 0.12s;
 }
 .docs-prose pre.has-copy:hover .docs-copy-btn,
 .docs-copy-btn:focus-visible { opacity: 1; transform: translateY(0); }
-.docs-copy-btn:hover { color: var(--panel-dark-accent); border-color: var(--panel-dark-ink-dim); }
-.docs-copy-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.docs-copy-btn.is-copied { color: var(--panel-dark-accent); border-color: var(--panel-dark-accent); background: var(--doc-code-bg); }
+.docs-copy-btn:hover { color: var(--chalk-accent); border-color: var(--chalk-dim); }
+.docs-copy-btn:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 2px; }
+.docs-copy-btn.is-copied { color: var(--chalk-accent); border-color: var(--chalk-accent); background: var(--board); }
 
 /* ── Prev / Next pager ─────────────────────────────────────────────────── */
 .docs-pager {
@@ -609,21 +595,20 @@ body.shell-wide { --shell: 1400px; }
 .docs-pager-spacer { display: block; }
 .docs-pager-card {
   display: flex; flex-direction: column; gap: 4px; padding: 14px 18px;
-  border: 1px solid var(--rule); border-radius: 12px; background: var(--bg-card);
+  border: 1px solid var(--rule); border-radius: 12px; background: var(--paper-white);
   text-decoration: none; min-width: 0;
   transition: border-color 0.14s, transform 0.14s, background 0.14s;
 }
-.docs-pager-card:hover { border-color: var(--brand); }
+.docs-pager-card:hover { border-color: var(--teal-ink); }
 .docs-pager-next { text-align: right; }
 .docs-pager-eyebrow {
-  font-family: var(--doc-label); font-size: 0.8125rem; font-weight: 600;
-  color: var(--ink-500);
+  font-family: var(--doc-label); font-size: var(--fs-small); font-weight: 600;
+  color: var(--ink-soft);
 }
 .docs-pager-title {
-  font-size: 0.98rem; font-weight: 600; color: var(--ink-strong);
+  font-size: var(--fs-small); font-weight: 600; color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: var(--doc-display); letter-spacing: -0.01em;
-}
+  font-family: var(--doc-display);}
 
 /* ════════════════════════════════════════════════════════════════════════
    Landing (docs index)
@@ -631,38 +616,38 @@ body.shell-wide { --shell: 1400px; }
 .docs-landing-head h1 {
   font-family: var(--doc-display);
   font-size: clamp(2.2rem, 4.4vw, 2.9rem);
-  font-weight: 700; letter-spacing: -0.025em; margin: 0 0 10px;
+  font-weight: 700;margin: 0 0 10px;
 }
 .docs-landing-head p { color: var(--ink-soft); max-width: var(--measure); margin: 0 0 40px; }
 .docs-landing-head .docs-landing-lede {
-  font-size: 1.08rem; line-height: 1.6; color: var(--ink-strong); margin: 0 0 14px;
+  font-size: 1.08rem; line-height: 1.6; color: var(--ink); margin: 0 0 14px;
 }
 /* The one drawing of the landing: where the proxy sits. */
 .docs-landing-draw { max-width: 640px; margin: 0 0 30px; }
 .docs-landing-draw .dg-draw { margin-top: 1.5rem; }
-.docs-landing-head .docs-landing-sub { font-size: 0.95rem; margin: 0 0 22px; }
+.docs-landing-head .docs-landing-sub { font-size: var(--fs-small); margin: 0 0 22px; }
 .docs-landing-head .docs-landing-sub kbd {
-  font-family: var(--doc-label); font-size: 0.72rem; color: var(--ink-500);
-  background: var(--bg-soft); border: 1px solid var(--rule); border-radius: 5px; padding: 1px 5px;
+  font-family: var(--doc-label); font-size: var(--fs-small); color: var(--ink-soft);
+  background: var(--paper-deep); border: 1px solid var(--rule); border-radius: 5px; padding: 1px 5px;
 }
 .docs-landing-head .docs-landing-llm {
-  font-size: 0.92rem; line-height: 1.55; color: var(--ink-soft);
+  font-size: var(--fs-small); line-height: 1.55; color: var(--ink-soft);
   margin: 0 0 26px; padding: 10px 14px;
-  border: 1px solid var(--rule); border-left: 2px solid var(--brand);
+  border: 1px solid var(--rule); border-left: 2px solid var(--teal-ink);
   border-radius: 0 10px 10px 0; background: var(--doc-callout-bg);
 }
-.docs-landing-llm strong { color: var(--ink-strong); }
-.docs-landing-llm a { color: var(--doc-link); }
-.docs-landing-llm code { font-family: var(--font-mono); font-size: 0.88em; white-space: nowrap; }
+.docs-landing-llm strong { color: var(--ink); }
+.docs-landing-llm a { color: var(--teal-ink); }
+.docs-landing-llm code { font-family: var(--font-mono); font-size: 0.95em; white-space: nowrap; }
 /* Eyebrow heading above the three featured cards. */
 .docs-landing-start-label {
-  font-family: var(--doc-label); font-size: 0.8125rem; font-weight: 600;
- color: var(--ink-500);
+  font-family: var(--doc-label); font-size: var(--fs-small); font-weight: 600;
+ color: var(--ink-soft);
   margin: 0 0 12px;
 }
 /* Footnote demoting the "bundled into the product" note below the cards. */
 .docs-landing-footnote {
-  font-size: 0.8125rem; color: var(--ink-500); margin: 0 0 44px;
+  font-size: var(--fs-small); color: var(--ink-soft); margin: 0 0 44px;
 }
 
 /* Three featured cards: a clean 3-across row on desktop (was auto-fit, which
@@ -676,20 +661,19 @@ body.shell-wide { --shell: 1400px; }
 .docs-start-card {
   display: flex; flex-direction: column; gap: 6px;
   padding: 16px 18px; text-decoration: none;
-  background: var(--bg-card); border: 1px solid var(--rule); border-radius: 12px;
+  background: var(--paper-white); border: 1px solid var(--rule); border-radius: 12px;
   transition: border-color 0.14s, transform 0.14s;
 }
-.docs-start-card:hover { border-color: var(--brand); }
+.docs-start-card:hover { border-color: var(--teal-ink); }
 .docs-start-eyebrow {
   font-family: var(--doc-label); font-size: var(--fs-label); font-weight: 700;
- color: var(--brand);
+ color: var(--teal-ink);
 }
-.docs-start-title { font-family: var(--doc-display); font-weight: 700; font-size: 1.02rem; color: var(--ink-strong); }
-.docs-start-note { font-size: 0.86rem; line-height: 1.45; color: var(--ink-soft); }
+.docs-start-title { font-family: var(--doc-display); font-weight: 700; font-size: 1.02rem; color: var(--ink); }
+.docs-start-note { font-size: var(--fs-small); line-height: 1.45; color: var(--ink-soft); }
 .docs-landing-group { margin-bottom: 38px; }
 .docs-landing-group h2 {
-  font-family: var(--doc-display); font-weight: 700; letter-spacing: -0.015em;
-  font-size: 1.35rem; margin: 0 0 4px;
+  font-family: var(--doc-display); font-weight: 700;  font-size: 1.35rem; margin: 0 0 4px;
 }
 .docs-landing-group-title {
   display: flex; align-items: center; gap: 14px;
@@ -698,7 +682,7 @@ body.shell-wide { --shell: 1400px; }
 /* Section descriptor — a readable sentence-case sub-line, NOT an eyebrow.
    (Uppercase-mono is reserved for the short eyebrow labels only.) */
 .docs-landing-tagline {
-  font-size: 0.95rem; line-height: 1.5; color: var(--ink-soft); margin: 0 0 16px;
+  font-size: var(--fs-small); line-height: 1.5; color: var(--ink-soft); margin: 0 0 16px;
   max-width: var(--measure);
 }
 .docs-landing-list {
@@ -713,22 +697,21 @@ body.shell-wide { --shell: 1400px; }
 .docs-landing-list a {
   flex: 1 1 auto;
   display: flex; flex-direction: column; gap: 4px; padding: 13px 34px 13px 16px;
-  background: var(--bg-card); border: 1px solid var(--rule); border-radius: 10px;
+  background: var(--paper-white); border: 1px solid var(--rule); border-radius: 10px;
   text-decoration: none;
   position: relative;
   transition: border-color 0.14s, transform 0.14s;
 }
 .docs-landing-list-title {
-  color: var(--ink-strong); font-weight: 600; font-size: 0.95rem;
-  font-family: var(--doc-display); letter-spacing: -0.01em;
-}
-.docs-landing-list-note { color: var(--ink-soft); font-size: 0.84rem; line-height: 1.4; }
+  color: var(--ink); font-weight: 600; font-size: var(--fs-small);
+  font-family: var(--doc-display);}
+.docs-landing-list-note { color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.4; }
 .docs-landing-list a::after {
   content: "→"; position: absolute; right: 14px; top: 16px;
-  color: var(--brand); opacity: 0; transition: opacity 0.14s, transform 0.14s;
+  color: var(--teal-ink); opacity: 0; transition: opacity 0.14s, transform 0.14s;
   font-family: var(--font-mono);
 }
-.docs-landing-list a:hover { border-color: var(--brand); }
+.docs-landing-list a:hover { border-color: var(--teal-ink); }
 .docs-landing-list a:hover::after { opacity: 1; transform: translateX(2px); }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -776,12 +759,12 @@ body.shell-wide { --shell: 1400px; }
   display: none; /* shown below 860px (see Responsive) */
   align-items: center; gap: 8px; width: 100%;
   padding: 9px 10px;
-  font-family: var(--doc-display); font-size: 0.95rem; font-weight: 600;
-  color: var(--ink-strong); background: var(--bg-card);
+  font-family: var(--doc-display); font-size: var(--fs-small); font-weight: 600;
+  color: var(--ink); background: var(--paper-white);
   border: 1px solid var(--rule); border-radius: 8px; cursor: pointer;
 }
 .docs-nav-toggle span { flex: 1 1 auto; text-align: left; }
-.docs-nav-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.docs-nav-toggle:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 2px; }
 .docs-nav-toggle .docs-nav-chevron { transform: rotate(-90deg); }
 @media (max-width: 860px) {
   .docs-nav-toggle { display: flex; }
@@ -793,25 +776,25 @@ body.shell-wide { --shell: 1400px; }
   display: none;
   margin: 0 0 24px;
   border: 1px solid var(--rule); border-radius: 10px;
-  background: var(--bg-card);
+  background: var(--paper-white);
   font-variant-ligatures: none;
 }
 .docs-toc-mobile > summary {
   padding: 10px 14px; cursor: pointer;
-  font-family: var(--doc-label); font-size: 0.8125rem; font-weight: 600;
- color: var(--ink-500);
+  font-family: var(--doc-label); font-size: var(--fs-small); font-weight: 600;
+ color: var(--ink-soft);
 }
 /* It sits inside .docs-prose, so undo the prose list and link styling. */
 .docs-prose .docs-toc-mobile ul { list-style: none; margin: 0; padding: 0 14px 12px; max-width: none; }
-.docs-prose .docs-toc-mobile li { margin: 0; font-size: 0.92rem; line-height: 1.4; }
+.docs-prose .docs-toc-mobile li { margin: 0; font-size: var(--fs-small); line-height: 1.4; }
 .docs-prose .docs-toc-mobile li::before { content: none; }
 .docs-prose .docs-toc-mobile li a {
   display: block; padding: 5px 0; color: var(--ink-soft); text-decoration: none;
 }
-.docs-prose .docs-toc-mobile li.docs-toc-sub a { padding-left: 14px; font-size: 0.86rem; color: var(--ink-500); }
+.docs-prose .docs-toc-mobile li.docs-toc-sub a { padding-left: 14px; font-size: var(--fs-small); color: var(--ink-soft); }
 .docs-prose .docs-toc-mobile a code {
   text-decoration: none;
-  font-family: var(--font-mono); font-size: 0.9em;
+  font-family: var(--font-mono); font-size: 0.95em;
   background: none; border: none; padding: 0; color: inherit;
 }
 @media (max-width: 1100px) {
@@ -829,24 +812,24 @@ body.shell-wide { --shell: 1400px; }
   width: 100%;
   margin-bottom: 22px;
   padding: 7px 10px;
-  font-size: 0.84rem;
+  font-size: var(--fs-small);
   color: var(--ink-soft);
-  background: var(--bg-soft);
+  background: var(--paper-deep);
   border: 1px solid var(--rule);
   border-radius: 8px;
   cursor: pointer;
   transition: border-color 0.12s, color 0.12s;
 }
-.docs-search-btn:hover { color: var(--ink-strong); border-color: var(--brand); }
-.docs-search-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.docs-search-btn svg { flex: none; color: var(--brand); }
+.docs-search-btn:hover { color: var(--ink); border-color: var(--teal-ink); }
+.docs-search-btn:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 2px; }
+.docs-search-btn svg { flex: none; color: var(--teal-ink); }
 .docs-search-btn span { flex: 1 1 auto; text-align: left; }
 .docs-search-kbd {
   flex: none;
   font-family: var(--doc-label);
-  font-size: 0.75rem; /* 12px — true micro-label */
-  color: var(--ink-500);
-  background: var(--bg);
+  font-size: var(--fs-small); /* 12px — true micro-label */
+  color: var(--ink-soft);
+  background: var(--paper);
   border: 1px solid var(--rule);
   border-radius: 5px;
   padding: 1px 5px;
@@ -861,16 +844,15 @@ body.shell-wide { --shell: 1400px; }
   justify-content: center;
   padding: 10vh 16px 16px;
   background: var(--overlay-bg);
-  backdrop-filter: blur(2px);
 }
 .docs-search-overlay[hidden] { display: none; }
 .docs-search-modal {
   width: 100%;
   max-width: 640px;
-  background: var(--bg-card);
+  background: var(--paper-white);
   border: 1px solid var(--rule);
   border-radius: 12px;
-  box-shadow: var(--overlay-shadow);
+  box-shadow: var(--shadow-lg);
   padding: 16px;
   max-height: 70vh;
   overflow-y: auto;
@@ -880,24 +862,24 @@ body.shell-wide { --shell: 1400px; }
    stylesheet hard-codes for a light theme (input text colour) or sizes against
    its own scale (the Clear button position). */
 .docs-search-modal {
-  --pagefind-ui-primary: var(--brand);
-  --pagefind-ui-text: var(--ink-strong);
-  --pagefind-ui-background: var(--bg);
+  --pagefind-ui-primary: var(--teal-ink);
+  --pagefind-ui-text: var(--ink);
+  --pagefind-ui-background: var(--paper);
   --pagefind-ui-border: var(--rule);
-  --pagefind-ui-tag: var(--bg-soft);
+  --pagefind-ui-tag: var(--paper-deep);
   --pagefind-ui-font: inherit;
-  --pagefind-ui-scale: 0.9;
+  --pagefind-ui-scale: 1;
 }
 /* The default `.pagefind-ui__search-input` rule sets background but NOT text
    colour, so the typed text falls back to the page's dark default and is
    unreadable on the dark field. Force it (and the placeholder) explicitly. */
 .docs-search-modal .pagefind-ui__search-input {
-  color: var(--ink-strong);
-  background-color: var(--bg);
+  color: var(--ink);
+  background-color: var(--paper);
   border-color: var(--rule);
 }
 .docs-search-modal .pagefind-ui__search-input::placeholder {
-  color: var(--ink-500);
+  color: var(--ink-soft);
   opacity: 1;
 }
 /* The Clear button is absolutely positioned inside `.pagefind-ui__form`, but
@@ -914,21 +896,21 @@ body.shell-wide { --shell: 1400px; }
   transform: translateY(-50%);
   padding: 4px 10px;
   color: var(--ink-soft);
-  background-color: var(--bg-soft);
+  background-color: var(--paper-deep);
   border: 1px solid var(--rule);
   border-radius: 7px;
   font-weight: 600;
 }
 .docs-search-modal .pagefind-ui__search-clear:hover {
-  color: var(--ink-strong);
-  border-color: var(--brand);
+  color: var(--ink);
+  border-color: var(--teal-ink);
 }
 /* Result links + meta in the docs theme. */
-.docs-search-modal .pagefind-ui__result-link { color: var(--ink-strong); }
-.docs-search-modal .pagefind-ui__result-link:hover { color: var(--brand-dark); }
+.docs-search-modal .pagefind-ui__result-link { color: var(--ink); }
+.docs-search-modal .pagefind-ui__result-link:hover { color: var(--teal-ink); }
 .docs-search-modal .pagefind-ui__result-excerpt,
 .docs-search-modal .pagefind-ui__message { color: var(--ink-soft); }
-.docs-search-modal mark { background: var(--brand-soft); color: var(--ink-strong); }
+.docs-search-modal mark { background: var(--teal-wash); color: var(--ink); }
 
 /* ── Version badge (sidebar footer) ─────────────────────────────────────── */
 .docs-version-badge {
@@ -937,18 +919,18 @@ body.shell-wide { --shell: 1400px; }
   padding-top: 16px;
   border-top: 1px solid var(--rule);
   font-family: var(--doc-label);
-  font-size: 0.8125rem; /* 13px — was 0.72rem */
-  color: var(--ink-500);
+  font-size: var(--fs-small); /* 13px — was 0.72rem */
+  color: var(--ink-soft);
 }
 .docs-version-badge code {
-  font-size: 0.8125rem; color: var(--ink-strong);
-  background: var(--bg-soft); border-radius: 4px; padding: 0 4px;
+  font-size: var(--fs-small); color: var(--ink);
+  background: var(--paper-deep); border-radius: 4px; padding: 0 4px;
 }
-.docs-version-badge a { color: var(--brand); text-decoration: none; }
-.docs-version-badge a:hover { color: var(--brand-dark); text-decoration: underline; }
+.docs-version-badge a { color: var(--teal-ink); text-decoration: none; }
+.docs-version-badge a:hover { color: var(--teal-ink); text-decoration: underline; }
 .docs-version-dot {
   width: 7px; height: 7px; border-radius: 50%;
-  background: var(--brand); flex: none;
+  background: var(--teal); flex: none;
 }
 
 /* ── Changelog page ───────────────────────────────────────────────── */
@@ -967,10 +949,10 @@ body.shell-wide { --shell: 1400px; }
 }
 .docs-prose h2.cl-version .cl-date {
   font-family: var(--doc-label);
-  font-size: 0.5em;
+  font-size: 0.95em;
   font-weight: 500;
   letter-spacing: 0.02em;
-  color: var(--ink-faint);
+  color: var(--ink-soft);
   opacity: 0;
   transition: opacity 0.15s ease;
   cursor: default;
@@ -986,12 +968,12 @@ body.shell-wide { --shell: 1400px; }
   margin: 0 0 0 1em;
   padding: 0.25em 0.7em;
   font-family: var(--doc-label);
-  font-size: 0.72rem;
+  font-size: var(--fs-small);
   font-weight: 500;
   letter-spacing: 0.02em;
-  color: var(--panel-dark-ink-dim);
-  background: var(--doc-code-bg);
-  border: 1px solid var(--doc-code-border);
+  color: var(--chalk-dim);
+  background: var(--board);
+  border: 1px solid var(--board-line);
   border-radius: 999px;
   white-space: nowrap;
 }
@@ -1026,7 +1008,7 @@ body.shell-wide { --shell: 1400px; }
   .docs-sidebar > .docs-nav-panel { grid-column: 1 / -1; }
   .docs-sidebar .docs-search-btn { margin: 0; }
   .docs-sidebar .docs-search-btn,
-  .docs-nav-toggle { min-height: 44px; font-size: 0.95rem; }
+  .docs-nav-toggle { min-height: 44px; font-size: var(--fs-small); }
 
   /* Page actions: one row of 44 px pills that scrolls sideways (three rows
      of wrapped pills pushed the title down). The cut-off last pill shows
@@ -1034,21 +1016,19 @@ body.shell-wide { --shell: 1400px; }
   .docs-page-actions {
     flex-wrap: nowrap; gap: 8px; margin: -4px -16px 20px; padding: 0 16px;
     overflow-x: auto; scrollbar-width: none;
-    -webkit-mask-image: linear-gradient(to right, black 85%, transparent);
-            mask-image: linear-gradient(to right, black 85%, transparent);
   }
   .docs-page-actions::-webkit-scrollbar { display: none; }
-  .docs-action { min-height: 44px; padding: 0 14px; font-size: 0.8125rem; white-space: nowrap; }
+  .docs-action { min-height: 44px; padding: 0 14px; font-size: var(--fs-small); white-space: nowrap; }
   .docs-breadcrumb a { display: inline-block; padding: 6px 0; }
   .docs-toc-mobile > summary { padding-top: 12px; padding-bottom: 12px; }
   .docs-prose .docs-toc-mobile li a { padding: 12px 0; }
-  .docs-prose .docs-toc-mobile li { font-size: 0.95rem; }
-  .docs-prose .docs-toc-mobile li.docs-toc-sub a { font-size: 0.9rem; }
+  .docs-prose .docs-toc-mobile li { font-size: var(--fs-small); }
+  .docs-prose .docs-toc-mobile li.docs-toc-sub a { font-size: var(--fs-small); }
   .docs-nav-children a { padding-top: 9px; padding-bottom: 9px; }
   .docs-pager-card { min-height: 44px; }
 
   /* Landing cards: 14 px notes instead of 13. */
-  .docs-landing-list-note, .docs-start-note { font-size: 0.9rem; }
+  .docs-landing-list-note, .docs-start-note { font-size: var(--fs-small); }
   .docs-start-eyebrow { font-size: var(--fs-label); }
   .docs-landing-group .docs-landing-tagline { margin-left: 0; }
 }
@@ -1059,21 +1039,16 @@ body.shell-wide { --shell: 1400px; }
 
   /* Table headers were 11.2 px; the scrolling table gets an edge shadow so
      a reader can see that more columns sit off screen. */
-  .docs-prose thead th { font-size: 0.75rem; }
+  .docs-prose thead th { font-size: var(--fs-small); }
   .docs-prose table:not(.docs-table-stack):not(.docs-table-cards) {
-    background:
-      linear-gradient(to right, var(--bg), var(--bg)) left / 24px 100% no-repeat local,
-      linear-gradient(to left, var(--bg), var(--bg)) right / 24px 100% no-repeat local,
-      radial-gradient(farthest-side at 0 50%, var(--scrim-strong), transparent) left / 12px 100% no-repeat scroll,
-      radial-gradient(farthest-side at 100% 50%, var(--scrim-strong), transparent) right / 12px 100% no-repeat scroll;
-    background-color: var(--bg);
+    background-color: var(--paper-white);
   }
 
   /* Three or more columns do not fit a phone. Each row becomes a card, and
      each cell shows its column name (data-label, set by renderDoc). */
   .docs-prose table.docs-table-stack {
     display: block; overflow: visible; border: none; border-radius: 0;
-    font-size: 0.95rem;
+    font-size: var(--fs-small);
   }
   .docs-prose table.docs-table-stack thead {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
@@ -1083,7 +1058,7 @@ body.shell-wide { --shell: 1400px; }
   .docs-prose table.docs-table-stack tr {
     display: block; margin: 0 0 12px;
     border: 1px solid var(--rule); border-radius: 10px;
-    background: var(--bg-card); overflow: hidden;
+    background: var(--paper-white); overflow: hidden;
   }
   .docs-prose table.docs-table-stack tbody td {
     display: block; padding: 8px 14px 10px;
@@ -1093,18 +1068,18 @@ body.shell-wide { --shell: 1400px; }
   .docs-prose table.docs-table-stack tbody td[data-label]::before {
     content: attr(data-label);
     display: block; margin: 0 0 2px;
-    font-family: var(--doc-label); font-size: 0.75rem; font-weight: 600;
- color: var(--ink-500);
+    font-family: var(--doc-label); font-size: var(--fs-small); font-weight: 600;
+ color: var(--ink-soft);
   }
   /* The first cell names the row: it is the card's title. */
   .docs-prose table.docs-table-stack tbody td:first-child {
-    background: var(--bg-soft); font-weight: 600; color: var(--ink-strong);
+    background: var(--paper-deep); font-weight: 600; color: var(--ink);
     padding-top: 10px;
   }
   .docs-prose table.docs-table-stack tbody td:first-child::before { display: none; }
   .docs-prose table.docs-table-stack tbody td:empty { display: none; }
   .docs-prose table.docs-table-stack tbody tr:hover td { background: none; }
-  .docs-prose table.docs-table-stack tbody tr:hover td:first-child { background: var(--bg-soft); }
+  .docs-prose table.docs-table-stack tbody tr:hover td:first-child { background: var(--paper-deep); }
   /* A card has the full width, so long code chips may wrap again. */
   .docs-prose table.docs-table-stack td code { white-space: normal; }
 }

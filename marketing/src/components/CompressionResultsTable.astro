@@ -141,7 +141,7 @@ const rows: Row[] = [
     width: 100%;
     min-width: 34rem;
     border-collapse: collapse;
-    font-size: 0.95rem;
+    font-size: var(--fs-small);
     margin: 0;
   }
   
@@ -152,7 +152,7 @@ const rows: Row[] = [
     color: var(--ink-soft);
     font-size: var(--fs-label);
     font-weight: 700;
-    background: var(--surface-tint);
+    background: var(--paper-deep);
   }
 
   .compact-table td {
@@ -185,21 +185,21 @@ const rows: Row[] = [
     font-weight: 700;
     padding: 0.15rem 0.6rem;
     border-radius: var(--r-pill);
-    border: 1px solid var(--rule-strong);
+    border: 1px solid var(--ink);
     color: var(--ink-soft);
   }
 
   .grade--excellent,
   .grade--complete {
-    color: var(--brand);
-    border-color: var(--brand-line);
-    background: var(--brand-tint);
+    color: var(--teal-ink);
+    border-color: var(--teal-ink);
+    background: var(--teal-wash);
   }
 
   .verdict-note {
     display: block;
     margin-top: 0.3rem;
-    font-size: 0.85rem;
+    font-size: var(--fs-small);
     color: var(--ink-soft);
   }
 
@@ -208,18 +208,18 @@ const rows: Row[] = [
   }
 
   .total-row td {
-    background: var(--brand-tint);
-    border-top: 1px solid var(--brand-line);
+    background: var(--teal-wash);
+    border-top: 1px solid var(--teal-ink);
   }
 
   .total-row .dst-size {
-    color: var(--brand);
+    color: var(--teal-ink);
   }
 
   .variant-label {
     display: block;
-    font-size: 0.8rem;
-    color: var(--ink-faint);
+    font-size: var(--fs-small);
+    color: var(--ink-soft);
     margin-top: 0.25rem;
   }
 
@@ -238,18 +238,18 @@ const rows: Row[] = [
   }
 
   .arrow {
-    color: var(--ink-faint);
+    color: var(--ink-soft);
   }
 
   .dst-size {
-    color: var(--ink-strong);
+    color: var(--ink);
     font-family: var(--font-mono);
     font-weight: 700;
   }
 
   /* The percentage is plain brand text, not a box inside a box. */
   .compression-badge {
-    color: var(--brand);
+    color: var(--teal-ink);
     font-family: var(--font-mono);
     font-size: var(--fs-label);
     font-weight: 700;
@@ -303,8 +303,8 @@ const rows: Row[] = [
       max-width: 11rem;
     }
     .total-row {
-      background: var(--brand-tint);
-      border-top: 2px solid var(--brand-line);
+      background: var(--teal-wash);
+      border-top: 2px solid var(--teal-ink);
     }
     .total-row td {
       background: none;
@@ -312,13 +312,13 @@ const rows: Row[] = [
     }
     .variant-label,
     .verdict-note {
-      font-size: 0.875rem;
+      font-size: var(--fs-small);
     }
     .grade {
-      font-size: 0.8rem;
+      font-size: var(--fs-small);
     }
     .compression-badge {
-      font-size: 0.875rem;
+      font-size: var(--fs-small);
     }
     .size-flow {
       gap: 0.35rem;

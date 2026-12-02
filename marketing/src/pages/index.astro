@@ -307,7 +307,7 @@ import {
   .hero-after-term,
   .hero-also {
     color: var(--ink-soft);
-    font-size: 0.95rem;
+    font-size: var(--fs-small);
     line-height: 1.55;
     max-width: 36rem;
     margin: 0.9rem 0 0;
@@ -323,9 +323,9 @@ import {
     gap: 1.25rem 2rem;
     margin: 2rem 0 0;
     padding: 1.5rem 1.75rem;
-    background: var(--bg-card);
+    background: var(--paper-white);
     border: 1px solid var(--rule);
-    border-left: 3px solid var(--brand);
+    border-left: 3px solid var(--teal-ink);
     border-radius: var(--r-md);
   }
   .format-check-copy { flex: 1 1 28rem; min-width: 0; }
@@ -355,7 +355,7 @@ import {
     position: relative;
     overflow: hidden;
     padding: 1.75rem 2rem;
-    background: var(--bg-card);
+    background: var(--paper-white);
     border: 1px solid var(--rule);
     border-radius: var(--r-md);
   }
@@ -370,9 +370,8 @@ import {
     margin: 0 0 0.8rem;
     font-size: var(--fs-h3);
     font-weight: 700;
-    letter-spacing: -0.01em;
     line-height: 1.15;
-    color: var(--ink-strong);
+    color: var(--ink);
     max-width: 18ch;
   }
 
@@ -386,7 +385,7 @@ import {
 
   .dd-link {
     font-weight: 600;
-    color: var(--brand-dark);
+    color: var(--teal-ink);
     text-decoration: none;
   }
   .dd-link:hover { text-decoration: underline; }
@@ -402,7 +401,7 @@ import {
   }
   .cost-list dt {
     font-weight: 700;
-    color: var(--ink-strong);
+    color: var(--ink);
     margin-bottom: 0.35rem;
   }
   .cost-list dd {

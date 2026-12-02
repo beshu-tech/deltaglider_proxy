@@ -1,0 +1,21 @@
+---
+// Stamp: a rubber stamp for a status ("Complete", "Excellent"). Tone is colour plus the word, never colour alone.
+interface Props { tone?: 'good' | 'bad' | 'note'; class?: string; }
+const { tone = 'good', class: cls } = Astro.props;
+---
+<span class:list={['stamp', `stamp--${tone}`, cls]}><slot /></span>
+
+<style>
+  .stamp {
+    display: inline-block;
+    padding: 0.05rem 0.7rem;
+    font-family: var(--font-hand);
+    font-size: var(--fs-label);
+    line-height: 1.4;
+    border: 3px double currentColor;
+    border-radius: var(--r-sm);
+  }
+  .stamp--good { color: var(--teal-ink); background: var(--teal-wash); }
+  .stamp--bad { color: var(--tomato-ink); background: var(--tomato-wash); }
+  .stamp--note { color: var(--ink); background: var(--mustard-wash); }
+</style>

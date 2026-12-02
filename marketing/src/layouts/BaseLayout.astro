@@ -1,11 +1,6 @@
 ---
 // BaseLayout.astro — shell every page extends.
-// Per the v5 plan §7 visual brief: anti-polish but designed. One brand
-// color (teal), one accent, real typography, real chrome.
-//
-// Inline logo SVG matches the favicon (teal lightning bolt on navy
-// rounded square). Brand wordmark uses Manrope (Google Fonts, swap).
-// Mono / code blocks use self-hosted JetBrains Mono (OFL).
+// Paper, ink and self-hosted fonts: docs/dev/site-design-language.md.
 
 import '../styles/global.css';
 import { SITE } from '../lib/seo';
@@ -44,31 +39,25 @@ const ogImageUrl = new URL(ogImage, Astro.site).toString();
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     {noindex && <meta name="robots" content="noindex" />}
-    <meta name="theme-color" content="#141a2b" />
+    <meta name="theme-color" content="#f7edda" />
     {/* Theme boot — runs before first paint so there is no flash of the
-        wrong theme. Stored preference wins; otherwise the OS setting. */}
+        wrong theme. Stored preference wins; the default is day paper. */}
     <script is:inline>
       (() => {
         let t;
         try { t = localStorage.getItem('dgp-theme'); } catch {}
-        if (t !== 'light' && t !== 'dark') {
-          t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-        }
+        if (t !== 'light' && t !== 'dark') t = 'light';
         document.documentElement.dataset.theme = t;
         const m = document.querySelector('meta[name="theme-color"]');
-        if (m) m.content = t === 'light' ? '#f4f7fb' : '#141a2b';
+        if (m) m.content = t === 'light' ? '#f7edda' : '#221a16';
       })();
     </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
-    {/* Manrope — the one sans for display and body; Patrick Hand — the
-        storybook lettering. (JetBrains Mono is self-hosted in global.css.) */}
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Patrick+Hand&display=swap"
-    />
+    {/* Fraunces (headlines), Nunito (body), Patrick Hand (labels) and JetBrains Mono
+        are self-hosted: see global.css. The two above-the-fold faces are preloaded. */}
+    <link rel="preload" href="/fonts/fraunces/Fraunces-Soft.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/nunito/Nunito.woff2" as="font" type="font/woff2" crossorigin />
 
     <title>{title}</title>
     <meta name="description" content={description} />

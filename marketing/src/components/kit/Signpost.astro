@@ -1,0 +1,54 @@
+---
+// Signpost: the next step. Each arm is a destination.
+interface Arm { label: string; href: string; }
+interface Props { arms: readonly Arm[]; label?: string; class?: string; }
+const { arms, label = 'Next steps', class: cls } = Astro.props;
+---
+<nav class:list={['signpost', cls]} aria-label={label}>
+  <ul class="signpost-arms">
+    {arms.map((a, i) => (
+      <li class:list={['arm', i % 2 ? 'arm--right' : 'arm--left']}><a href={a.href}>{a.label}</a></li>
+    ))}
+  </ul>
+</nav>
+
+<style>
+  .signpost { position: relative; max-width: 28rem; padding-left: 1.25rem; }
+  /* The post. */
+  .signpost::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: -1.5rem;
+    left: 0;
+    width: 14px;
+    background: var(--kraft);
+    border: var(--border-w) solid var(--ink);
+    border-radius: 3px;
+  }
+  .signpost-arms { list-style: none; margin: 0; padding: 0; }
+  .arm { margin: 0 0 0.9rem; }
+  .arm a {
+    display: block;
+    position: relative;
+    padding: 0.6rem 2.2rem 0.6rem 1rem;
+    background: var(--kraft-wash);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-sm);
+    box-shadow: var(--shadow-sm);
+    color: var(--ink);
+    font-weight: 800;
+    text-decoration: none;
+  }
+  .arm a:hover { background: var(--mustard-wash); }
+  /* The pointed end of the arm. */
+  .arm a::after {
+    content: '→';
+    position: absolute;
+    right: 0.8rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--teal-ink);
+  }
+  .arm--right a { margin-left: 1.5rem; }
+</style>

@@ -1,14 +1,34 @@
 @import './theme.css';
 
-/* global.css — visual foundation for the marketing site.
- *
- * Design rules:
- * - Premium, sleek dark mode with glassmorphism.
- * - Vibrant cyan/purple accents.
- * - Dynamic micro-animations for interactivity.
- * - Sharp typography, generous vertical rhythm, mobile-first.
- * - Inspiration: tailscale.com, supabase.com, linear.app.
+/* global.css — the picture-book foundation: paper, ink, hard shadows.
+ * Spec: docs/dev/site-design-language.md. Colours come from theme.css only.
  */
+
+/* === Self-hosted fonts (OFL) === */
+
+@font-face {
+  font-family: 'Fraunces';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/fraunces/Fraunces-Soft.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Nunito';
+  font-style: normal;
+  font-weight: 200 1000;
+  font-display: swap;
+  src: url('/fonts/nunito/Nunito.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Patrick Hand';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/patrick-hand/PatrickHand-Regular.woff2') format('woff2');
+}
 
 /* === Self-hosted JetBrains Mono (OFL) === */
 
@@ -44,17 +64,15 @@
   src: url('/fonts/jetbrains-mono/JetBrainsMono-Bold.woff2') format('woff2');
 }
 
-/* === Brand tokens === */
-
 
 * { box-sizing: border-box; }
 
 html {
   font-family: var(--font-sans);
   font-size: 16px;
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--ink);
-  background: var(--bg);
+  background: var(--paper);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   /* iOS inflates text in landscape unless this is pinned. */
@@ -68,7 +86,7 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  font-feature-settings: 'cv02', 'cv11';
+  font-size: var(--fs-body);
 }
 
 main {
@@ -76,34 +94,37 @@ main {
   width: 100%;
 }
 
+::selection {
+  background: var(--mustard);
+  color: var(--on-bright);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
 /* === Headings === */
 
 h1, h2, h3, h4 {
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-weight: 650;
   line-height: 1.15;
-  letter-spacing: -0.02em;
   margin-top: 3rem;
   margin-bottom: 1rem;
   color: var(--ink);
 }
 
 h1 {
-  font-size: clamp(2rem, 4.5vw, 3rem);
-  letter-spacing: -0.025em;
+  font-size: clamp(2.25rem, 4.8vw, 3.25rem);
   margin-top: 0;
 }
 
-h2 {
-  font-size: var(--fs-h2);
-}
-
-h3 {
-  font-size: var(--fs-h3);
-  font-weight: 700;
-}
+h2 { font-size: var(--fs-h2); }
+h3 { font-size: var(--fs-h3); }
 
 /* Section rhythm: the section padding sets the space above the first
-   heading, so a heading that opens a section, or follows its eyebrow,
+   heading, so a heading that opens a section, or follows its label,
    adds no margin of its own. */
 :is(section, .shell, header) > h2:first-child,
 .section-eyebrow + h2 {
@@ -111,53 +132,54 @@ h3 {
 }
 
 h4 {
-  font-size: 1.05rem;
-  font-weight: 600;
+  font-size: 1.125rem;
+  font-weight: 700;
 }
 
 p {
   margin: 0.75rem 0;
   max-width: var(--measure);
-  color: var(--ink-strong);
+  color: var(--ink);
 }
 
 a {
-  color: var(--brand-dark);
+  color: var(--teal-ink);
   text-decoration: underline;
-  text-underline-offset: 0.18em;
-  text-decoration-thickness: 1px;
-  text-decoration-color: var(--brand-line);
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--mustard);
 }
 
 a:hover {
-  color: var(--brand);
-  text-decoration-color: var(--brand);
+  color: var(--ink);
+  background: var(--mustard-wash);
 }
 
 /* Code */
 code, pre {
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: 0.95em;
 }
 
 code {
-  background: var(--bg-alt);
+  background: var(--paper-deep);
   padding: 0.1em 0.4em;
-  border-radius: 3px;
-  border: 1px solid var(--rule);
-  color: var(--ink-strong);
-  font-size: 0.88em;
+  border-radius: var(--r-sm);
+  border: 1.5px solid var(--rule);
+  color: var(--ink);
 }
 
+/* A chalkboard: ink brown with chalk-white text, the same in both themes. */
 pre {
-  background: var(--ink-900);
-  color: var(--ink-100);
-  border-radius: 6px;
+  background: var(--board);
+  color: var(--chalk);
+  border: var(--border-w) solid var(--board-line);
+  border-radius: var(--r-md);
   padding: 1.25rem 1.5rem;
   overflow-x: auto;
-  line-height: 1.5;
-  font-size: 0.9rem;
-  box-shadow: var(--shadow-md);
+  line-height: 1.55;
+  font-size: var(--fs-small);
+  box-shadow: var(--shadow);
   margin: 1.5rem 0;
 }
 
@@ -173,20 +195,22 @@ pre code {
 ul, ol {
   max-width: var(--measure);
   padding-left: 1.5rem;
-  color: var(--ink-strong);
+  color: var(--ink);
 }
 
 li {
   margin: 0.4rem 0;
 }
 
+/* A note stuck on the page. */
 blockquote {
   margin: 1.5rem 0;
   padding: 1rem 1.25rem;
-  border-left: 3px solid var(--brand);
-  background: var(--brand-soft);
-  border-radius: 0 6px 6px 0;
-  color: var(--ink-strong);
+  border: var(--border-w) solid var(--ink);
+  background: var(--mustard-wash);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
   max-width: var(--measure-wide);
 }
 
@@ -194,32 +218,33 @@ blockquote p {
   margin: 0.4rem 0;
 }
 
-/* Tables */
+/* Tables: ruled ledger paper in an ink frame. */
 table {
   border-collapse: collapse;
   margin: 1.75rem 0;
   width: 100%;
-  font-size: 0.95rem;
-  background: var(--bg-card);
-  border: 1px solid var(--rule);
+  font-size: var(--fs-small);
+  background: var(--paper-white);
+  border: var(--border-w) solid var(--ink);
   border-radius: var(--r-md);
+  box-shadow: var(--shadow);
   overflow: hidden;
 }
 
 th, td {
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1.5px solid var(--rule);
   padding: 0.75rem 1rem;
   text-align: left;
   vertical-align: top;
 }
 
-/* Table headers: sentence case labels, like every other label. */
 thead th {
-  background: var(--surface-sunk);
-  font-weight: 700;
-  color: var(--ink-soft);
+  background: var(--paper-deep);
+  font-family: var(--font-hand);
+  font-weight: 400;
+  color: var(--ink);
   font-size: var(--fs-label);
-  border-bottom: 1px solid var(--rule-strong);
+  border-bottom: var(--border-w) solid var(--ink);
 }
 
 tbody tr:last-child td {
@@ -227,12 +252,13 @@ tbody tr:last-child td {
 }
 
 tbody tr:hover {
-  background: var(--bg-soft);
+  background: var(--paper-deep);
 }
 
 hr {
   border: none;
-  border-top: 1px solid var(--rule);
+  border-top: var(--border-w) solid var(--ink);
+  border-radius: 2px;
   margin: 3rem 0;
 }
 
@@ -247,17 +273,16 @@ hr {
 @media (min-width: 768px) {
   .shell {
     padding: 0 2rem;
-  }}
+  }
+}
 
 /* === Hero === */
 
 .hero {
   position: relative;
   padding: 6rem 0 5rem 0;
-  background:
-    radial-gradient(40% 40% at 80% 20%, var(--brand-tint), transparent 100%),
-    var(--bg);
-  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  border-bottom: var(--border-w) solid var(--ink);
   overflow: hidden;
 }
 
@@ -265,8 +290,8 @@ hr {
   position: relative;
 }
 
-/* Two-column hero: punchy copy left, screenshot slideshow right. Stacks on
-   narrow screens (slideshow drops below the copy). */
+/* Two-column hero: punchy copy left, picture right. Stacks on narrow
+   screens (the picture drops below the copy). */
 .hero-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -277,7 +302,8 @@ hr {
   .hero-grid:not(.hero-grid--home) {
     grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
     gap: 3.5rem;
-  }}
+  }
+}
 .hero-copy { min-width: 0; }
 .hero-visual { min-width: 0; }
 /* Home: the diagram column. Below 900 px it stacks under the copy. */
@@ -290,110 +316,119 @@ hr {
   max-width: 15ch;
   font-size: var(--fs-display);
   line-height: 1.05;
-  letter-spacing: -0.03em;
-  font-weight: 800;
+  font-weight: 700;
 }
 
+/* The chapter label above a headline. */
 .hero-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.3rem 0.75rem;
-  background: var(--brand-soft);
-  border: 1px solid var(--brand-line-soft);
-  border-radius: var(--r-pill);
-  font-size: var(--fs-small);
-  font-weight: 600;
-  color: var(--brand-dark);
+  gap: 0.5rem;
+  padding: 0.1rem 0.25rem 0.2rem;
+  border-bottom: 4px solid var(--mustard);
+  font-family: var(--font-hand);
+  font-size: var(--fs-label);
+  color: var(--teal-ink);
   margin-bottom: 1.5rem;
 }
 
 .hero-eyebrow-dot {
-  width: 6px;
-  height: 6px;
-  background: var(--brand);
+  width: 10px;
+  height: 10px;
+  background: var(--mustard);
+  border: 2px solid var(--ink);
   border-radius: 50%;
 }
 
 .hero-lede {
-  font-size: clamp(1.1rem, 1.7vw, 1.3rem);
-  color: var(--ink-soft);
+  font-size: var(--fs-lede);
+  color: var(--ink);
   max-width: 42ch;
   margin: 1.25rem 0 0 0;
   line-height: 1.5;
 }
-.hero-lede strong { color: var(--ink-strong); font-weight: 700; }
+.hero-lede strong { color: var(--ink); font-weight: 800; }
 
-/* Compact trust strip — replaces the old dense credentials paragraph. */
+/* Compact trust strip under the hero copy. */
 .hero-trust {
-  font-size: 0.86rem;
-  color: var(--ink-faint);
+  font-size: var(--fs-small);
+  color: var(--ink-soft);
   max-width: 46ch;
   margin: 1.75rem 0 0 0;
   line-height: 1.5;
   padding-top: 1.25rem;
-  border-top: 1px solid var(--rule);
+  border-top: 1.5px dashed var(--ink-soft);
 }
-.hero-trust strong { color: var(--ink-soft); font-weight: 700; }
+.hero-trust strong { color: var(--ink); font-weight: 800; }
 
 .hero-ctas {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.6rem;
+  gap: 0.9rem;
   margin-top: 2rem;
 }
 
-/* === Buttons === */
+/* === Buttons: a wooden block. Ink border, hard shadow; the shadow
+   closes when the block is pressed. === */
 
 .btn {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.65rem 1.15rem;
+  padding: 0.6rem 1.2rem;
   border-radius: var(--r-sm);
   text-decoration: none;
-  font-weight: 600;
-  font-size: 0.95rem;
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-size: var(--fs-body);
   line-height: 1.3;
   cursor: pointer;
-  /* Secondary: outlined. */
-  border: 1px solid var(--rule-strong);
-  background: transparent;
-  color: var(--ink-strong);
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  border: var(--border-w) solid var(--ink);
+  background: var(--paper-white);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  transition: transform 80ms ease, box-shadow 80ms ease;
 }
 
-/* Hover changes colour only: no lift, no scale, no glow. */
+/* Hover changes colour only; the press moves the block onto its shadow. */
 .btn:hover {
-  border-color: var(--brand);
-  color: var(--brand);
+  background: var(--mustard-wash);
+  color: var(--ink);
   text-decoration: none;
 }
 
-/* Primary: the one brand-filled action of a view. `.btn-brand` is the
-   older name for the same thing. */
+.btn:active {
+  transform: translate(4px, 4px);
+  box-shadow: 0 0 0 var(--shadow-color);
+}
+
+/* Primary: the one teal action of a view. `.btn-brand` is the older name. */
 .btn-primary,
 .btn-brand {
-  background: var(--brand-fill);
-  border-color: var(--brand-fill);
-  color: var(--bg);
+  background: var(--teal);
+  color: var(--on-bright);
 }
 
 .btn-primary:hover,
 .btn-brand:hover {
-  background: var(--brand-fill-hover);
-  border-color: var(--brand-fill-hover);
-  color: var(--bg);
+  background: var(--teal-ink);
+  color: var(--on-teal-ink);
 }
 
-/* Tertiary, low-emphasis button (e.g. GitHub next to the primary CTAs). */
+/* Tertiary, low-emphasis action: a plain link-like block. */
 .btn-ghost {
+  background: transparent;
   border-color: transparent;
-  color: var(--ink-soft);
+  box-shadow: none;
+  color: var(--teal-ink);
 }
 .btn-ghost:hover {
-  border-color: var(--rule-strong);
-  color: var(--ink-strong);
+  background: var(--mustard-wash);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.btn-ghost:active {
+  transform: none;
 }
 
 /* === Sections === */
@@ -407,49 +442,48 @@ section { scroll-margin-top: 5rem; }
   .section { padding: 6rem 0; }
 }
 
+/* Every second spread sits on the deeper paper. */
 .section-alt {
-  background: var(--bg-soft);
-  border-top: 1px solid var(--rule);
-  border-bottom: 1px solid var(--rule);
+  background: var(--paper-deep);
+  border-top: var(--border-w) solid var(--ink);
+  border-bottom: var(--border-w) solid var(--ink);
 }
 
 .section-tight {
   padding: 2.5rem 0;
 }
 
+/* The chapter label ("1. The bill"). */
 .section-eyebrow {
   display: block;
-  font-size: var(--fs-small);
-  color: var(--brand-dark);
-  font-weight: 700;
+  font-family: var(--font-hand);
+  font-size: var(--fs-label);
+  color: var(--teal-ink);
+  font-weight: 400;
   margin-bottom: 0.5rem;
 }
 
-/* === Reused chip used by testimonial cards + elsewhere === */
-
+/* A stamped tag: used by testimonial cards and elsewhere. */
 .product-chip {
   display: inline-block;
+  font-family: var(--font-hand);
   font-size: var(--fs-label);
-  font-weight: 600;
-  color: var(--brand-dark);
-  background: var(--brand-soft);
-  border: 1px solid var(--brand-line-soft);
-  border-radius: 999px;
-  padding: 0.15rem 0.65rem;
+  color: var(--ink);
+  background: var(--mustard-wash);
+  border: 2px solid var(--ink);
+  border-radius: var(--r-sm);
+  padding: 0.05rem 0.65rem;
   margin-bottom: 0.75rem;
 }
-
 
 /* === Phones === */
 
 @media (max-width: 599px) {
-  /* 13.8 px trust line and 15.2 px buttons read small on a phone. */
-  .hero-trust { font-size: 0.95rem; }
-  .btn { min-height: 44px; font-size: 1rem; }
-  .hero h1 { font-size: clamp(2.3rem, 10.5vw, 2.6rem); }
+  .btn { min-height: 44px; }
+  .hero h1 { font-size: clamp(2.25rem, 10vw, 2.6rem); }
 }
 
-/* === Reduced-motion === */
+/* === Reduced motion === */
 
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -457,8 +491,8 @@ section { scroll-margin-top: 5rem; }
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-  html { scroll-behavior: auto; }}
-/* deploy retrigger */
+  html { scroll-behavior: auto; }
+}
 
 /* The storybook filter definitions (BaseLayout): present for url(#id), never laid out. */
 .sb-defs { position: absolute; width: 0; height: 0; overflow: hidden; }

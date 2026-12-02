@@ -1,0 +1,22 @@
+---
+// Chalkboard: code and terminals. Chalk on ink brown, the same in both themes.
+interface Props { title?: string; class?: string; }
+const { title, class: cls } = Astro.props;
+---
+<figure class:list={['board', cls]}>
+  {title && <figcaption class="board-title">{title}</figcaption>}
+  <pre class="board-code"><slot /></pre>
+</figure>
+
+<style>
+  .board {
+    margin: 1.5rem 0;
+    background: var(--board);
+    border: var(--border-w) solid var(--board-line);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .board-title { padding: 0.5rem 1.25rem 0; font-family: var(--font-hand); font-size: var(--fs-label); color: var(--chalk-accent); }
+  .board .board-code { margin: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; color: var(--chalk); }
+</style>

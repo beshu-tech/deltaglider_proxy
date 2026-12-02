@@ -1,8 +1,7 @@
 // highlight.ts — syntax highlighting for doc code fences via shiki (already a
 // transitive Astro dep). A single highlighter is created once and reused across
-// every doc at build time. The theme is a custom dark palette tuned to the
-// DeltaGlider brand (cyan-forward on the near-black --bg), so highlighted code
-// feels native to the "technical logbook" surface rather than a stock theme.
+// every doc at build time. The theme is a chalkboard palette: code reads as
+// chalk on the ink-brown board of the storybook site.
 
 import { createHighlighter, type Highlighter } from 'shiki';
 
@@ -19,34 +18,29 @@ const LANG_ALIAS: Record<string, string> = {
   conf: 'nginx',
 };
 
-// Brand-tuned theme. Background matches the docs `pre` surface (#1d2336 —
-// LIGHTER than the page --bg #141a2b so the code panel reads as a distinct,
-// copyable surface). Shiki writes this as an inline background-color on the
-// emitted <pre>, which would otherwise win over the CSS panel colour, so it
-// must be kept in lockstep with --doc-code-bg in docs.css. The signal cyan is
-// reserved for the tokens the eye should catch first (keys, functions), with
-// calmer hues for strings/numbers — syntax FOREGROUNDS are unchanged.
+// Chalkboard theme: chalk on ink brown. Shiki writes the background as an
+// inline style, so it must equal --board (--sb-ink) in styles/theme.css.
 const DG_THEME = {
-  name: 'deltaglider-dark',
+  name: 'deltaglider-chalk',
   type: 'dark' as const,
   colors: {
-    'editor.background': '#1d2336',
-    'editor.foreground': '#cbd5e1',
+    'editor.background': '#2b211c',
+    'editor.foreground': '#f7edda',
   },
   settings: [
-    { settings: { foreground: '#cbd5e1', background: '#1d2336' } },
-    { scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: '#5b6b86', fontStyle: 'italic' } },
-    { scope: ['string', 'string.quoted', 'meta.string'], settings: { foreground: '#8fd6c4' } },
-    { scope: ['constant.numeric', 'constant.language', 'constant.character'], settings: { foreground: '#f0a868' } },
-    { scope: ['keyword', 'storage.type', 'storage.modifier', 'keyword.control'], settings: { foreground: '#67e8f9' } },
-    { scope: ['entity.name.function', 'support.function', 'meta.function-call'], settings: { foreground: '#22d3ee' } },
-    // YAML/JSON keys + tags — the structural skeleton, in bright cyan.
-    { scope: ['entity.name.tag', 'support.type.property-name', 'meta.object-literal.key', 'entity.name.tag.yaml'], settings: { foreground: '#67e8f9' } },
-    { scope: ['variable', 'variable.other', 'meta.mapping.key'], settings: { foreground: '#e2e8f0' } },
-    { scope: ['punctuation', 'meta.brace', 'punctuation.separator'], settings: { foreground: '#64748b' } },
+    { settings: { foreground: '#f7edda', background: '#2b211c' } },
+    { scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: '#aab4c3', fontStyle: 'italic' } },
+    { scope: ['string', 'string.quoted', 'meta.string'], settings: { foreground: '#a8dcc9' } },
+    { scope: ['constant.numeric', 'constant.language', 'constant.character'], settings: { foreground: '#f2b33d' } },
+    { scope: ['keyword', 'storage.type', 'storage.modifier', 'keyword.control'], settings: { foreground: '#f19a83' } },
+    { scope: ['entity.name.function', 'support.function', 'meta.function-call'], settings: { foreground: '#f2b33d' } },
+    // YAML/JSON keys and tags: the structural skeleton, in chalk teal.
+    { scope: ['entity.name.tag', 'support.type.property-name', 'meta.object-literal.key', 'entity.name.tag.yaml'], settings: { foreground: '#8fd6c4' } },
+    { scope: ['variable', 'variable.other', 'meta.mapping.key'], settings: { foreground: '#f7edda' } },
+    { scope: ['punctuation', 'meta.brace', 'punctuation.separator'], settings: { foreground: '#c9bba5' } },
     // Shell: command names pop, flags calmer.
-    { scope: ['entity.name.command', 'support.function.builtin.shell'], settings: { foreground: '#22d3ee' } },
-    { scope: ['variable.parameter', 'variable.language'], settings: { foreground: '#d6b3f0' } },
+    { scope: ['entity.name.command', 'support.function.builtin.shell'], settings: { foreground: '#f2b33d' } },
+    { scope: ['variable.parameter', 'variable.language'], settings: { foreground: '#d9c2ee' } },
     { scope: ['markup.bold'], settings: { fontStyle: 'bold' } },
   ],
 };
@@ -79,7 +73,7 @@ export async function highlightCode(code: string, lang: string): Promise<string>
   const resolved = resolveLang(lang, hl);
   return hl.codeToHtml(code, {
     lang: resolved || 'text',
-    theme: 'deltaglider-dark',
+    theme: 'deltaglider-chalk',
   });
 }
 

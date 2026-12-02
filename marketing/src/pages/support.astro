@@ -252,7 +252,7 @@ const timeline = [
 
   .trial-no-strings {
     font-weight: 600;
-    color: var(--ink-strong);
+    color: var(--ink);
     margin: 1.25rem 0 0;
   }
 
@@ -277,7 +277,7 @@ const timeline = [
     gap: 1rem;
     align-items: flex-start;
     padding: 1.4rem 1.5rem;
-    background: var(--bg-card);
+    background: var(--paper-white);
     border: 1px solid var(--rule);
     border-radius: 14px;
     box-shadow: var(--shadow-sm);
@@ -287,13 +287,13 @@ const timeline = [
     margin: 0.1rem 0 0.35rem;
     font-size: 1.08rem;
     font-weight: 700;
-    color: var(--ink-strong);
+    color: var(--ink);
   }
 
   .inc-desc {
     margin: 0;
     color: var(--ink-soft);
-    font-size: 0.93rem;
+    font-size: var(--fs-small);
     line-height: 1.55;
     max-width: none;
   }
@@ -321,7 +321,7 @@ const timeline = [
     top: 0.6rem;
     bottom: 0.6rem;
     width: 2px;
-    background: var(--rule-strong);
+    background: var(--ink);
   }
 
   .tl-item {
@@ -340,15 +340,15 @@ const timeline = [
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    background: var(--brand);
-    box-shadow: 0 0 0 3px var(--bg);
+    background: var(--teal);
+    border: 2px solid var(--ink);
   }
 
   .tl-day {
     font-family: var(--font-mono);
-    font-size: 0.88rem;
+    font-size: var(--fs-small);
     font-weight: 700;
-    color: var(--brand);
+    color: var(--teal-ink);
     text-align: right;
     line-height: 1.6;
     padding-top: 0.1rem;
@@ -406,7 +406,7 @@ const timeline = [
     top: 0.1rem;
     font-family: var(--font-mono);
     font-weight: 700;
-    color: var(--neg);
+    color: var(--tomato-ink);
   }
 
   .why, .cta { margin: 4rem 0; }

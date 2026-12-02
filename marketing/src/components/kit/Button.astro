@@ -1,0 +1,9 @@
+---
+// Button: a wooden block. Ink border, hard shadow, and the shadow closes on press (see .btn in global.css).
+interface Props { href?: string; variant?: 'primary' | 'secondary' | 'ghost'; type?: 'button' | 'submit'; class?: string; [attr: string]: unknown; }
+const { href, variant = 'secondary', type = 'button', class: cls, ...rest } = Astro.props;
+const classes = ['btn', variant === 'primary' && 'btn-primary', variant === 'ghost' && 'btn-ghost', cls];
+---
+{href
+  ? <a href={href} class:list={classes} {...rest}><slot /></a>
+  : <button type={type} class:list={classes} {...rest}><slot /></button>}

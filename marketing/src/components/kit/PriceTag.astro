@@ -1,0 +1,48 @@
+---
+// PriceTag: a paper tag on a string. The name, the price and a few plain lines.
+interface Props { name: string; price: string; unit?: string; featured?: boolean; class?: string; }
+const { name, price, unit, featured = false, class: cls } = Astro.props;
+---
+<article class:list={['tag', { 'tag--featured': featured }, cls]}>
+  <span class="tag-string" aria-hidden="true"></span>
+  <span class="tag-hole" aria-hidden="true"></span>
+  <h3 class="tag-name">{name}</h3>
+  <p class="tag-price">{price}{unit && <span class="tag-unit"> {unit}</span>}</p>
+  <div class="tag-body"><slot /></div>
+</article>
+
+<style>
+  .tag {
+    position: relative;
+    margin-top: 2.5rem;
+    padding: 2.25rem 1.4rem 1.4rem;
+    background: var(--paper-white);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow);
+  }
+  .tag--featured { background: var(--teal-wash); }
+  .tag-hole {
+    position: absolute;
+    top: 0.8rem;
+    left: 50%;
+    width: 16px;
+    height: 16px;
+    margin-left: -8px;
+    border: var(--border-w) solid var(--ink);
+    border-radius: 50%;
+    background: var(--paper);
+  }
+  .tag-string {
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    width: 0;
+    height: 2rem;
+    border-left: 3px solid var(--ink);
+  }
+  .tag-name { margin: 0; font-size: var(--fs-h3); text-align: center; }
+  .tag-price { margin: 0.5rem 0 0.75rem; text-align: center; max-width: none; font-family: var(--font-hand); font-size: 2.5rem; line-height: 1.1; color: var(--ink); }
+  .tag-unit { font-size: var(--fs-label); color: var(--ink-soft); }
+  .tag-body :global(p), .tag-body :global(li) { color: var(--ink); }
+</style>

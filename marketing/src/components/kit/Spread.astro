@@ -1,0 +1,26 @@
+---
+// Spread: two facing pages. Words on one side, the picture on the other; `flip` swaps the sides.
+interface Props { tone?: 'paper' | 'deep'; flip?: boolean; id?: string; class?: string; }
+const { tone = 'paper', flip = false, id, class: cls } = Astro.props;
+---
+<section id={id} class:list={['spread', `spread--${tone}`, { 'spread--flip': flip }, cls]}>
+  <div class="shell spread-grid">
+    <div class="spread-words"><slot /></div>
+    <div class="spread-picture"><slot name="picture" /></div>
+  </div>
+</section>
+
+<style>
+  .spread { padding: 4rem 0; }
+  .spread--deep {
+    background: var(--paper-deep);
+    border-block: var(--border-w) solid var(--ink);
+  }
+  .spread-grid { display: grid; gap: 2.5rem; align-items: center; }
+  .spread-words, .spread-picture { min-width: 0; }
+  @media (min-width: 900px) {
+    .spread { padding: 6rem 0; }
+    .spread-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4rem; }
+    .spread--flip .spread-words { order: 2; }
+  }
+</style>

@@ -1,0 +1,35 @@
+---
+// Ledger: ruled paper for a data table. A verdict cell shows a small Delta face with the word beside it.
+import Delta from '../storybook/Delta.astro';
+
+interface Row { cells: readonly string[]; verdict?: { mood: 'happy' | 'worried' | 'calm'; text: string }; }
+interface Props { head: readonly string[]; rows: readonly Row[]; caption?: string; class?: string; }
+const { head, rows, caption, class: cls } = Astro.props;
+---
+<div class:list={['ledger', cls]}>
+  <table>
+    {caption && <caption>{caption}</caption>}
+    <thead><tr>{head.map((h) => <th scope="col">{h}</th>)}</tr></thead>
+    <tbody>
+      {rows.map((r) => (
+        <tr>
+          {r.cells.map((c) => <td>{c}</td>)}
+          {r.verdict && (
+            <td class="verdict">
+              <svg viewBox="-48 -94 96 104" width="32" height="35" aria-hidden="true"><Delta pose="stand" mood={r.verdict.mood} x={0} y={0} /></svg>
+              <span>{r.verdict.text}</span>
+            </td>
+          )}
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+
+<style>
+  .ledger { overflow-x: auto; margin: 1.75rem 0; }
+  .ledger table { margin: 0; min-width: 32rem; }
+  .ledger caption { font-family: var(--font-hand); font-size: var(--fs-label); text-align: left; padding: 0.5rem 0; color: var(--ink-soft); }
+  .ledger tbody tr:nth-child(even) td { background: var(--paper-deep); }
+  .verdict { display: flex; align-items: center; gap: 0.6rem; font-weight: 800; }
+</style>

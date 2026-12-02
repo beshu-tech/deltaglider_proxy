@@ -184,7 +184,7 @@ import Glyph from './Glyph.astro';
   }
 
   .feat {
-    border-top: 1px solid var(--rule-strong);
+    border-top: 1px solid var(--ink);
     padding-top: 1.4rem;
     display: flex;
     gap: 1.3rem;
@@ -204,8 +204,7 @@ import Glyph from './Glyph.astro';
     margin: 0.6rem 0 0.5rem;
     font-size: var(--fs-h3);
     font-weight: 700;
-    letter-spacing: -0.01em;
-    color: var(--ink-strong);
+    color: var(--ink);
     line-height: 1.15;
   }
 
@@ -221,7 +220,7 @@ import Glyph from './Glyph.astro';
   .cp-proof-lede {
     margin: 3rem 0 1.25rem;
     color: var(--ink-soft);
-    font-size: 0.98rem;
+    font-size: var(--fs-small);
     max-width: var(--measure-wide);
   }
 
@@ -240,18 +239,16 @@ import Glyph from './Glyph.astro';
     display: block;
     width: 100%;
     padding: 0;
-    border: 1px solid var(--rule);
-    border-radius: 12px;
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-md);
     overflow: hidden;
-    background: var(--bg-soft);
-    box-shadow: var(--shadow-sm);
+    background: var(--paper-deep);
+    box-shadow: var(--shadow);
     aspect-ratio: 4 / 3;
     cursor: zoom-in;
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
   }
   .shot-frame:hover {
-    border-color: var(--brand-glow);
-    box-shadow: var(--shadow-md);
+    background: var(--mustard-wash);
   }
   .shot-frame img {
     width: 100%;
@@ -260,15 +257,15 @@ import Glyph from './Glyph.astro';
     object-position: top;
     display: block;
   }
-  /* Show the variant of the site theme (data-theme on <html>, dark by default). */
-  :global(:root:not([data-theme='light'])) .shot-frame img.shot-light,
-  :global(:root[data-theme='light']) .shot-frame img.shot-dark {
+  /* Show the variant of the site theme (data-theme on <html>, day by default). */
+  :global(:root[data-theme='dark']) .shot-frame img.shot-light,
+  :global(:root:not([data-theme='dark'])) .shot-frame img.shot-dark {
     display: none;
   }
 
   .shot-caption {
     margin-top: 0.6rem;
-    font-size: 0.88rem;
+    font-size: var(--fs-small);
     color: var(--ink-soft);
     line-height: 1.45;
   }
@@ -285,14 +282,13 @@ import Glyph from './Glyph.astro';
   }
   .lightbox::backdrop {
     background: var(--lightbox-bg);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
   }
   .lightbox img {
     display: block;
     max-width: 100%;
     max-height: 90vh;
-    border-radius: 8px;
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-sm);
     box-shadow: var(--shadow-lg);
     object-fit: contain;
   }
@@ -302,9 +298,9 @@ import Glyph from './Glyph.astro';
     right: -2rem;
   }
   .lightbox-close {
-    background: var(--bg-card);
-    border: 1px solid var(--rule);
-    color: var(--ink-strong);
+    background: var(--paper-white);
+    border: 2px solid var(--ink);
+    color: var(--ink);
     width: 40px;
     height: 40px;
     border-radius: 50%;
@@ -313,14 +309,11 @@ import Glyph from './Glyph.astro';
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    box-shadow: var(--shadow-md);
-    transition: all 0.2s ease;
+    box-shadow: var(--shadow);
   }
   .lightbox-close:hover {
-    background: var(--brand);
-    border-color: var(--brand);
-    color: var(--bg);
-    transform: scale(1.1);
+    background: var(--teal);
+    color: var(--on-bright);
   }
 
   .lightbox-nav {
@@ -330,9 +323,9 @@ import Glyph from './Glyph.astro';
     width: 46px;
     height: 46px;
     border-radius: 50%;
-    border: 1px solid var(--rule);
-    background: var(--bg-card);
-    color: var(--ink-strong);
+    border: 2px solid var(--ink);
+    background: var(--paper-white);
+    color: var(--ink);
     font-size: 1.7rem;
     line-height: 1;
     display: flex;
@@ -340,16 +333,13 @@ import Glyph from './Glyph.astro';
     justify-content: center;
     padding-bottom: 0.2rem;
     cursor: pointer;
-    box-shadow: var(--shadow-md);
-    transition: all 0.2s ease;
+    box-shadow: var(--shadow);
   }
   .lightbox-nav--prev { left: -3.6rem; }
   .lightbox-nav--next { right: -3.6rem; }
   .lightbox-nav:hover {
-    background: var(--brand);
-    border-color: var(--brand);
-    color: var(--bg);
-    transform: translateY(-50%) scale(1.1);
+    background: var(--teal);
+    color: var(--on-bright);
   }
 
   @media (max-width: 768px) {

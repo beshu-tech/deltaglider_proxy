@@ -1,0 +1,36 @@
+---
+// Photo: a picture taped to the page, with a hand-written caption. Tilt is capped at 1.5 degrees.
+interface Props { src: string; alt: string; caption?: string; tilt?: number; width?: number; height?: number; class?: string; }
+const { src, alt, caption, tilt = 0, width, height, class: cls } = Astro.props;
+const deg = Math.max(-1.5, Math.min(1.5, tilt));
+---
+<figure class:list={['photo', cls]} style={`--tilt: ${deg}deg`}>
+  <span class="photo-tape" aria-hidden="true"></span>
+  <img src={src} alt={alt} width={width} height={height} loading="lazy" decoding="async" />
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+  .photo {
+    position: relative;
+    margin: 1.75rem 0;
+    padding: 0.7rem 0.7rem 0.5rem;
+    background: var(--paper-white);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-sm);
+    box-shadow: var(--shadow);
+    transform: rotate(var(--tilt));
+  }
+  .photo img { display: block; width: 100%; height: auto; border: 2px solid var(--ink); }
+  .photo figcaption { padding-top: 0.5rem; font-family: var(--font-hand); font-size: var(--fs-label); color: var(--ink); }
+  .photo-tape {
+    position: absolute;
+    top: -14px;
+    left: 50%;
+    width: 90px;
+    height: 24px;
+    margin-left: -45px;
+    background: var(--mustard-wash);
+    border: 2px solid var(--ink);
+  }
+</style>

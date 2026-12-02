@@ -1,0 +1,151 @@
+---
+// The site design sheet: every token, type style and kit component, in both themes.
+// Internal: noindex, not in the sitemap, not in the nav. Spec: docs/dev/site-design-language.md.
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Spread from '../../components/kit/Spread.astro';
+import Chapter from '../../components/kit/Chapter.astro';
+import Button from '../../components/kit/Button.astro';
+import Bubble from '../../components/kit/Bubble.astro';
+import StickyNote from '../../components/kit/StickyNote.astro';
+import PriceTag from '../../components/kit/PriceTag.astro';
+import Signpost from '../../components/kit/Signpost.astro';
+import Ledger from '../../components/kit/Ledger.astro';
+import Chalkboard from '../../components/kit/Chalkboard.astro';
+import Photo from '../../components/kit/Photo.astro';
+import Stamp from '../../components/kit/Stamp.astro';
+import BigNumber from '../../components/kit/BigNumber.astro';
+import ScaleBars from '../../components/kit/ScaleBars.astro';
+import Panel from '../../components/storybook/Panel.astro';
+import Pip from '../../components/storybook/Pip.astro';
+import Delta from '../../components/storybook/Delta.astro';
+
+const THEMES = ['light', 'dark'] as const;
+const GROUPS = [
+  { name: 'Surfaces', tokens: ['paper', 'paper-deep', 'paper-white', 'teal-wash', 'tomato-wash', 'mustard-wash', 'kraft-wash', 'denim-wash', 'board'] },
+  { name: 'Fills', tokens: ['teal', 'tomato', 'mustard', 'kraft', 'denim'] },
+];
+const TEXTS = ['ink', 'ink-soft', 'teal-ink', 'tomato-ink', 'mustard-ink', 'denim-ink'];
+const ARMS = [
+  { label: 'How it works', href: '/how-it-works' },
+  { label: 'Pricing', href: '/pricing' },
+  { label: 'Read the docs', href: '/docs' },
+];
+const BARS = [
+  { label: 'v1', value: 91, kind: 'full', text: '91 MB' },
+  { label: 'v2', value: 91, kind: 'full', text: '91 MB' },
+  { label: 'v1', value: 91, kind: 'ref', text: 'reference 91 MB' },
+  { label: 'v2', value: 0.148, kind: 'slice', text: '148 KB' },
+] as const;
+---
+
+<BaseLayout title="Site design sheet — DeltaGlider" description="Tokens, type and kit components of the storybook site." noindex>
+  <section class="section">
+    <div class="shell">
+      <h1>Site design sheet</h1>
+      <p>
+        The paper, ink and kit of the whole site, drawn from the same tokens the pages read.
+        Each panel below is scoped to one theme, so day and night show side by side.
+        The spec is <code>docs/dev/site-design-language.md</code>.
+      </p>
+      <div class="themes">
+        {THEMES.map((theme) => (
+          <div class="theme-panel" data-theme={theme}>
+            <h2>{theme === 'light' ? 'Day paper (default)' : 'Night'}</h2>
+
+            <h3>Tokens</h3>
+            {GROUPS.map((g) => (
+              <div class="swatches">
+                {g.tokens.map((t) => (
+                  <div class="swatch"><span class="chip" style={`background: var(--${t})`}></span><code>--{t}</code></div>
+                ))}
+              </div>
+            ))}
+            <div class="swatches">
+              {TEXTS.map((t) => (
+                <div class="swatch"><span class="chip chip-text" style={`color: var(--${t})`}>Aa</span><code>--{t}</code></div>
+              ))}
+            </div>
+
+            <h3>Type</h3>
+            <p class="t-display">Fraunces display headline</p>
+            <h4>Fraunces heading</h4>
+            <p>Nunito body text at 17 px, in ink on paper. Links look <a href="/design/system">like this</a>, with a marker underline.</p>
+            <p><span class="t-hand">Patrick Hand labels, never a paragraph.</span> <code>JetBrains Mono for code</code></p>
+
+            <h3>Chapter, Button, Stamp, BigNumber</h3>
+            <p><Chapter n={1}>The bill</Chapter></p>
+            <p class="row">
+              <Button variant="primary" href="/pricing">Primary</Button>
+              <Button href="/docs">Secondary</Button>
+              <Button variant="ghost" href="/support">Ghost</Button>
+            </p>
+            <p class="row">
+              <Stamp tone="good">Complete</Stamp>
+              <Stamp tone="bad">Failed</Stamp>
+              <Stamp tone="note">Note</Stamp>
+            </p>
+            <BigNumber value="61,400%" label="Smaller than a full copy per release." />
+
+            <h3>Bubble, StickyNote</h3>
+            <Bubble who="pip"><p>Will it work on my files?</p></Bubble>
+            <Bubble who="delta"><p>Yes. Every read is checked with SHA-256.</p></Bubble>
+            <StickyNote title="A tip" tilt={1}><p>Plain words, exact numbers.</p></StickyNote>
+
+            <h3>PriceTag, Signpost</h3>
+            <PriceTag name="Free" price="0" unit="up to 15 TB" featured><p>Every feature, no key.</p></PriceTag>
+            <Signpost arms={ARMS} />
+
+            <h3>Ledger, Chalkboard, ScaleBars</h3>
+            <Ledger
+              head={['Format', 'Saving', 'Verdict']}
+              rows={[
+                { cells: ['Zip of builds', '95%'], verdict: { mood: 'happy', text: 'Delta well' } },
+                { cells: ['JPEG photos', '0%'], verdict: { mood: 'worried', text: 'Stored whole' } },
+              ]}
+            />
+            <Chalkboard title="docker run"><code>docker run -p 9000:9000 beshultd/deltaglider_proxy</code></Chalkboard>
+            <ScaleBars bars={BARS} description="Two full 91 megabyte copies against one reference and one 148 kilobyte slice, to scale." />
+
+            <h3>Photo, Spread, drawings</h3>
+            <Photo src="/screenshots/admission-add-rule.light.webp" alt="A product screenshot" caption="The admin UI" tilt={-1} />
+            <Panel label="Pip and Delta on one page" w={320} h={200}>
+              <Pip pose="stand" mood="happy" x={110} y={170} scale={0.8} />
+              <Delta pose="wave" mood="happy" x={210} y={170} />
+            </Panel>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <Spread tone="deep">
+    <Chapter n={2}>Spread</Chapter>
+    <h2>Words on one page, the picture on the other</h2>
+    <p>The sides swap with the <code>flip</code> prop. Every second spread sits on the deeper paper.</p>
+    <Panel slot="picture" label="Delta carries a slice" w={320} h={200}>
+      <Delta pose="carry" mood="proud" x={160} y={170} />
+    </Panel>
+  </Spread>
+</BaseLayout>
+
+<style>
+  .themes { display: grid; gap: 2rem; margin-top: 2rem; }
+  @media (min-width: 1000px) { .themes { grid-template-columns: 1fr 1fr; } }
+  .theme-panel {
+    background: var(--paper);
+    color: var(--ink);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-md);
+    padding: 1.5rem;
+    min-width: 0;
+  }
+  .theme-panel h2 { margin-top: 0; }
+  .theme-panel h3 { margin-top: 2rem; }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.75rem; margin: 0.75rem 0; }
+  .swatch { display: grid; gap: 0.25rem; }
+  .chip { display: block; height: 2.5rem; border: 2px solid var(--ink); border-radius: var(--r-sm); }
+  .chip-text { display: grid; place-items: center; background: var(--paper-white); font-family: var(--font-display); font-size: 1.5rem; font-weight: 700; }
+  .t-display { font-family: var(--font-display); font-size: var(--fs-display); line-height: 1.05; font-weight: 700; margin: 0.5rem 0; }
+  .t-hand { font-family: var(--font-hand); font-size: var(--fs-label); }
+  .row { display: flex; flex-wrap: wrap; gap: 0.9rem; align-items: center; }
+</style>

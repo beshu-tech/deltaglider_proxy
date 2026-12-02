@@ -35,8 +35,8 @@ Delta does the work. It carries the slices (the deltas) that it makes.
   look hand-drawn. Text never goes through it, so it stays readable.
 - A page is cream paper (`--sb-paper`) with the grain filter, an ink border
   and a hard ink shadow offset by 6 units. Pages may tilt by up to 1.5 degrees.
-- Lettering uses Patrick Hand (`--sb-font`). `BaseLayout.astro` loads it on
-  every page, with Manrope.
+- Lettering uses Patrick Hand (`--sb-font`). `global.css` loads it on
+  every page, self-hosted.
 - The palette is the `--sb-*` tokens in `marketing/src/styles/theme.css`. It
   is the same in light and dark themes, because the pages are printed paper.
   Storybook components read no other colour.

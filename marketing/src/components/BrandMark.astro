@@ -1,23 +1,19 @@
 ---
-// BrandMark.astro — the DeltaGlider bolt, matching the favicon.
-// Single home for the logo SVG so header, footer, and any future
-// surface stay in sync.
+// BrandMark.astro — Delta, the DeltaGlider mark on two legs (docs/dev/storybook-characters.md).
+// Single home for the logo so header and footer stay in sync.
+import Delta from './storybook/Delta.astro';
 ---
 
-<svg
-  class="brand-mark"
-  xmlns="http://www.w3.org/2000/svg"
-  viewBox="0 0 64 64"
-  aria-hidden="true"
->
-  <polygon points="12,46 32,16 52,46 40,46 32,34 24,46" fill="var(--brand)" />
+<svg class="brand-mark" viewBox="-48 -94 96 104" aria-hidden="true">
+  <Delta pose="stand" mood="happy" x={0} y={0} />
 </svg>
 
 <style>
   .brand-mark {
-    width: 28px;
-    height: 28px;
+    width: 34px;
+    height: 37px;
     display: inline-block;
     flex-shrink: 0;
+    overflow: visible;
   }
 </style>

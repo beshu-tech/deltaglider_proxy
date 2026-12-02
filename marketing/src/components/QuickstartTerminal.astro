@@ -38,10 +38,10 @@ const COMMAND =
 <style>
   .term {
     max-width: 36rem;
-    border: 1px solid var(--rule-strong);
+    border: 1px solid var(--ink);
     border-radius: var(--r-md);
     overflow: hidden;
-    background: var(--panel-dark-bg);
+    background: var(--board);
     margin: 1.5rem 0 0;
   }
 
@@ -56,24 +56,24 @@ const COMMAND =
 
   .term-title {
     font-family: var(--font-mono);
-    font-size: 0.8rem;
-    color: var(--panel-dark-ink-dim);
+    font-size: var(--fs-small);
+    color: var(--chalk-dim);
   }
 
   .term-copy {
     font: inherit;
-    font-size: 0.8rem;
+    font-size: var(--fs-small);
     font-weight: 600;
-    color: var(--panel-dark-ink);
+    color: var(--chalk);
     background: transparent;
-    border: 1px solid var(--panel-dark-ink-dim);
+    border: 1px solid var(--chalk-dim);
     border-radius: var(--r-sm, 6px);
     padding: 0.3rem 0.7rem;
     min-height: 32px;
     cursor: pointer;
   }
-  .term-copy:hover { color: var(--panel-dark-accent); border-color: var(--panel-dark-accent); }
-  .term-copy:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .term-copy:hover { color: var(--chalk-accent); border-color: var(--chalk-accent); }
+  .term-copy:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 2px; }
 
   .term-pre {
     margin: 0;
@@ -82,15 +82,15 @@ const COMMAND =
     background: transparent;
     box-shadow: none;
     padding: 1rem 1rem 1.1rem;
-    font-size: 0.88rem;
+    font-size: var(--fs-small);
     line-height: 1.65;
     overflow-x: auto;
   }
 
   .term-pre code {
-    color: var(--panel-dark-ink);
+    color: var(--chalk);
     background: transparent;
   }
 
-  .term-prompt { color: var(--panel-dark-accent); font-weight: 700; }
+  .term-prompt { color: var(--chalk-accent); font-weight: 700; }
 </style>

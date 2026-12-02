@@ -1,13 +1,23 @@
 ---
 // SiteFooter.astro — the site-wide footer, on every page.
 // Link columns come from src/lib/nav.ts (shared with the header).
-// Owns its own chrome: gradient base, drifting aurora, top seam.
+// Owns its own chrome: Pip and Delta wave on a ground line above the columns.
 
 import BrandMark from './BrandMark.astro';
+import Pip from './storybook/Pip.astro';
+import Delta from './storybook/Delta.astro';
 import { FOOTER_COLUMNS } from '../lib/nav';
 ---
 
 <footer class="site-footer" aria-label="Footer">
+  <div class="footer-ground" aria-hidden="true">
+    <svg viewBox="0 0 1100 110" preserveAspectRatio="xMidYMax meet">
+      <path class="ground" d="M0 100 Q275 96 550 100 T1100 100" />
+      <path class="ground" d="M120 100 l-5 -12 M126 100 l1 -14 M132 100 l6 -11 M820 100 l-5 -12 M826 100 l1 -14 M832 100 l6 -11 M980 100 l-4 -9 M986 100 l1 -11" />
+      <Pip pose="stand" mood="happy" x={500} y={98} scale={0.62} />
+      <Delta pose="wave" mood="happy" x={596} y={98} scale={0.8} />
+    </svg>
+  </div>
   <div class="footer-grid">
     <div class="footer-brand">
       <div class="footer-brand-row">
@@ -48,43 +58,67 @@ import { FOOTER_COLUMNS } from '../lib/nav';
 <style>
   .site-footer {
     margin-top: 0;
-    padding: 3.5rem 0 2rem 0;
-    color: var(--ink-soft);
-    font-size: 0.9rem;
+    padding: 0 0 2rem 0;
+    color: var(--ink);
+    font-size: var(--fs-small);
     position: relative;
-    overflow: hidden;
-    /* One flat surface and one rule: the footer is the quietest block. */
-    background: var(--footer-bg-1);
-    border-top: 1px solid var(--rule);
+    background: var(--paper-deep);
+    border-top: var(--border-w) solid var(--ink);
+  }
+
+  /* The ground line with Pip and Delta waving, above the link columns. */
+  .footer-ground {
+    max-width: var(--shell);
+    margin: 0 auto;
+    padding: 0.75rem 1.25rem 0;
+  }
+
+  .footer-ground svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 110px;
+    overflow: visible;
+  }
+
+  .ground {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 3;
+    stroke-linecap: round;
   }
 
   .site-footer a {
-    color: var(--ink-700);
-    text-decoration: none;
-    border-bottom: 1px dotted var(--ink-400);
-    transition: color 0.15s, border-color 0.15s;
+    color: var(--ink);
+    text-decoration: underline;
+    text-decoration-color: var(--mustard);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.2em;
   }
 
   .site-footer a:hover {
-    color: var(--brand-dark);
-    border-bottom-color: var(--brand);
+    color: var(--ink);
+    background: var(--mustard-wash);
   }
 
   .footer-grid {
     max-width: var(--shell);
     margin: 0 auto;
-    padding: 0 1.25rem;
+    padding: 2rem 1.25rem 0;
     display: grid;
     grid-template-columns: 1fr;
     gap: 2rem;
     position: relative;
-    z-index: 2;
   }
 
   @media (min-width: 768px) {
     .footer-grid {
-      padding: 0 2rem;
+      padding: 2rem 2rem 0;
       grid-template-columns: 1.4fr 1fr 1fr 1fr;
+    }
+
+    .footer-ground {
+      padding: 0.75rem 2rem 0;
     }
   }
 
@@ -93,28 +127,25 @@ import { FOOTER_COLUMNS } from '../lib/nav';
     align-items: center;
     gap: 0.5rem;
     margin-bottom: 0.5rem;
-    color: var(--ink-strong);
+    color: var(--ink);
+    font-family: var(--font-display);
     font-weight: 700;
-    font-size: 1.1rem;
-    letter-spacing: -0.01em;
-  }
-
-  /* brand bolt gets a gentle glow so the colour reads as alive */
-  .footer-brand-row :global(.brand-mark) {
+    font-size: 1.25rem;
   }
 
   .footer-tagline {
     color: var(--ink-soft);
-    font-size: 0.85rem;
+    font-size: var(--fs-small);
     line-height: 1.5;
     max-width: 28ch;
     margin: 0.5rem 0 0 0;
   }
 
   .footer-col-title {
-    font-weight: 700;
-    color: var(--ink-700);
-    font-size: var(--fs-small);
+    font-family: var(--font-hand);
+    font-weight: 400;
+    color: var(--teal-ink);
+    font-size: var(--fs-label);
     margin: 0 0 0.85rem 0;
   }
 
@@ -132,15 +163,14 @@ import { FOOTER_COLUMNS } from '../lib/nav';
     max-width: var(--shell);
     margin: 2.5rem auto 0 auto;
     padding: 1.5rem 1.25rem 0 1.25rem;
-    border-top: 1px solid var(--rule);
-    font-size: 0.8rem;
-    color: var(--ink-mute);
+    border-top: 1.5px dashed var(--ink-soft);
+    font-size: var(--fs-small);
+    color: var(--ink-soft);
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     gap: 1rem;
     position: relative;
-    z-index: 2;
   }
 
   @media (min-width: 768px) {
@@ -149,7 +179,7 @@ import { FOOTER_COLUMNS } from '../lib/nav';
     }
   }
 
-  /* Phones: two link columns, 44 px rows, and no text under 14 px. */
+  /* Phones: two link columns and 44 px rows. */
   @media (max-width: 767px) {
     .footer-grid {
       grid-template-columns: 1fr 1fr;
@@ -161,12 +191,10 @@ import { FOOTER_COLUMNS } from '../lib/nav';
     }
 
     .footer-tagline {
-      font-size: 0.95rem;
       max-width: none;
     }
 
     .footer-col-title {
-      font-size: 0.8rem;
       margin-bottom: 0.25rem;
     }
 
@@ -174,19 +202,9 @@ import { FOOTER_COLUMNS } from '../lib/nav';
       margin: 0;
     }
 
-    .site-footer a {
-      border-bottom: none;
-      text-decoration: underline dotted var(--ink-400);
-      text-underline-offset: 0.25em;
-    }
-
     .footer-col a {
       display: inline-block;
       padding: 0.7rem 0;
-    }
-
-    .footer-bottom {
-      font-size: 0.875rem;
     }
   }
 </style>

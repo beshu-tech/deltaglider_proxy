@@ -3,9 +3,8 @@
 // scale: full copies in a plain bucket against one reference plus 148 KB
 // deltas behind DeltaGlider, on the home page (StorageScale).
 //
-// Chart grammar (docs/plan/site-design-audit-2026-09.md §2.8): filled bars,
-// one colour per role — --neutral-data = a full copy, --accent = the
-// reference baseline, --brand = a delta. Values sit beside a bar, except
+// Chart grammar: filled bars, one colour per role — --kraft = a full copy,
+// --denim = the reference baseline, --teal = a delta. Values sit beside a bar, except
 // on a full-width bar, where they sit inside it at AA contrast.
 const VERSIONS = 10;
 const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
@@ -59,9 +58,10 @@ const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
     display: grid;
     gap: 10px;
     padding: 2rem 2.25rem 1.75rem;
-    border: 1px solid var(--rule);
+    border: var(--border-w) solid var(--ink);
     border-radius: var(--r-md);
-    background: var(--bg-card);
+    background: var(--paper-white);
+    box-shadow: var(--shadow);
   }
 
   .scale-row {
@@ -78,12 +78,12 @@ const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
     font-weight: 700;
     color: var(--ink-soft);
   }
-  .scale-head-b { color: var(--brand); }
+  .scale-head-b { color: var(--teal-ink); }
 
   .vlabel {
     font-family: var(--font-mono);
     font-size: var(--fs-label);
-    color: var(--ink-faint);
+    color: var(--ink-soft);
     text-align: right;
     padding-right: 0.2rem;
   }
@@ -100,6 +100,7 @@ const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
     align-items: center;
     height: 100%;
     border-radius: 4px;
+    border: 2px solid var(--ink);
     padding-inline: 10px;
     font-family: var(--font-mono);
     font-size: var(--fs-label);
@@ -113,20 +114,18 @@ const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
     animation-delay: calc(var(--i, 0) * 45ms);
   }
 
-  /* A full copy. Label ink = --ink-strong (white / near-black), which is
-     AA on --neutral-data in both themes. */
+  /* A full copy: kraft with ink text, AA in both themes. */
   .fill-a {
     width: 100%;
-    background: var(--neutral-data);
-    color: var(--ink-strong);
+    background: var(--kraft);
+    color: var(--on-bright);
   }
 
-  /* The reference: the accent, mixed toward the page so it does not out-shout
-     the deltas. --ink-strong on it is AA in both themes. */
+  /* The reference: denim with white text. */
   .fill-ref {
     width: 100%;
-    background: color-mix(in srgb, var(--accent) 45%, var(--bg));
-    color: var(--ink-strong);
+    background: var(--denim);
+    color: var(--on-denim);
   }
 
   /* 148 KB / 91 MB = 0.163%. The 2 px floor (the copy says so) keeps a
@@ -134,14 +133,15 @@ const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
   .fill-d {
     width: max(2px, 0.163%);
     padding: 0;
-    background: var(--brand);
+    border: 0;
+    background: var(--teal);
   }
 
   .d-label {
     font-family: var(--font-mono);
     font-size: var(--fs-label);
     font-weight: 600;
-    color: var(--brand);
+    color: var(--teal-ink);
     margin-left: 0.6rem;
     white-space: nowrap;
   }
@@ -150,31 +150,30 @@ const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
   .more-text {
     font-family: var(--font-mono);
     font-size: var(--fs-label);
-    color: var(--ink-faint);
+    color: var(--ink-soft);
   }
-  .more-text-b { color: var(--brand); }
+  .more-text-b { color: var(--teal-ink); }
 
   .scale-totals {
     margin-top: 0.8rem;
     padding-top: 1.2rem;
-    border-top: 1px solid var(--rule-strong);
+    border-top: 1px solid var(--ink);
   }
   .total {
     font-family: var(--font-mono);
     font-size: 2rem;
     font-weight: 700;
-    letter-spacing: -0.02em;
-    color: var(--ink-strong);
+    color: var(--ink);
   }
   .total em {
     font-family: var(--font-sans);
     font-style: normal;
     font-weight: 500;
     font-size: var(--fs-small);
-    color: var(--ink-faint);
+    color: var(--ink-soft);
     margin-left: 0.5rem;
   }
-  .total-b { color: var(--brand); }
+  .total-b { color: var(--teal-ink); }
 
   @keyframes scale-grow {
     from { transform: scaleX(0); opacity: 0; }
@@ -189,7 +188,7 @@ const rows = Array.from({ length: VERSIONS }, (_, i) => i + 1);
     .scale-head,
     .fill,
     .d-label,
-    .more-text { font-size: 0.75rem; }
+    .more-text { font-size: var(--fs-small); }
     .fill:not(.fill-d) { padding-inline: 6px; }
     .track { height: 24px; }
     .total { font-size: 1.25rem; }

@@ -1,0 +1,46 @@
+---
+// Bubble: a speech bubble. Pip asks (a question), Delta answers; the tail points at the speaker.
+interface Props { who?: 'pip' | 'delta'; name?: string; class?: string; }
+const { who = 'pip', name, class: cls } = Astro.props;
+const label = name ?? (who === 'pip' ? 'Pip asks' : 'Delta answers');
+---
+<div class:list={['bubble', `bubble--${who}`, cls]}>
+  <span class="bubble-who">{label}</span>
+  <div class="bubble-text"><slot /></div>
+</div>
+
+<style>
+  .bubble {
+    position: relative;
+    max-width: var(--measure);
+    padding: 0.9rem 1.2rem 1rem;
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-md);
+    background: var(--paper-white);
+    box-shadow: var(--shadow);
+    margin: 0 0 1.75rem;
+  }
+  .bubble--delta { background: var(--teal-wash); }
+  .bubble-who {
+    display: block;
+    font-family: var(--font-hand);
+    font-size: var(--fs-label);
+    color: var(--teal-ink);
+  }
+  .bubble--pip .bubble-who { color: var(--tomato-ink); }
+  .bubble-text :global(p) { margin: 0.35rem 0 0; color: var(--ink); }
+  /* The tail: a rotated square on the lower edge, bordered on two sides. */
+  .bubble::after {
+    content: '';
+    position: absolute;
+    bottom: -13px;
+    width: 22px;
+    height: 22px;
+    background: inherit;
+    border-right: var(--border-w) solid var(--ink);
+    border-bottom: var(--border-w) solid var(--ink);
+    transform: rotate(45deg);
+  }
+  .bubble--pip::after { left: 2rem; }
+  .bubble--delta::after { right: 2rem; }
+</style>

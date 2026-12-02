@@ -30,37 +30,28 @@
   .mechanism-stat {
     margin: 2rem 0;
     padding: 2rem;
-    background: var(--bg-card);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid var(--rule);
-    border-radius: 12px;
+    background: var(--paper-white);
+    border: var(--border-w) solid var(--ink);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow);
     max-width: var(--measure-wide);
     display: flex;
     align-items: center;
     gap: 1.5rem;
-    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
-  }
-
-  .mechanism-stat:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 15px 35px -10px var(--brand-wash);
-    border-color: var(--brand-soft);
   }
 
   .stat-number {
     font-family: var(--font-mono);
     font-size: clamp(2.5rem, 5vw, 3.5rem);
     font-weight: 700;
-    color: var(--brand);
+    color: var(--teal-ink);
     line-height: 1;
     flex-shrink: 0;
-    letter-spacing: -0.04em;
   }
 
   .stat-label {
-    color: var(--ink-strong);
-    font-size: 0.98rem;
+    color: var(--ink);
+    font-size: var(--fs-small);
     line-height: 1.5;
   }
 

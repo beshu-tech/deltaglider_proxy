@@ -307,7 +307,6 @@ const dateModified = '2026-08-05';
 
   .hero h1 {
     font-size: clamp(2.3rem, 4.8vw, 3.3rem);
-    letter-spacing: -0.02em;
     text-wrap: balance;
   }
 
@@ -324,8 +323,8 @@ const dateModified = '2026-08-05';
   .result {
     margin-top: 2.25rem;
     padding: 1.6rem 1.8rem;
-    background: var(--bg-card);
-    border: 1px solid var(--brand-line-soft);
+    background: var(--paper-white);
+    border: 1px solid var(--teal-ink);
     border-radius: 14px;
     box-shadow: none;
   }
@@ -350,19 +349,19 @@ const dateModified = '2026-08-05';
 
   .result-arrow {
     font-size: clamp(1.3rem, 2.5vw, 1.7rem);
-    color: var(--ink-faint);
+    color: var(--ink-soft);
   }
 
   .result-dst {
     font-size: clamp(2rem, 4.5vw, 2.8rem);
-    color: var(--brand);
+    color: var(--teal-ink);
   }
 
   .result-note {
     margin: 0;
     max-width: none;
-    color: var(--ink-strong);
-    font-size: 0.98rem;
+    color: var(--ink);
+    font-size: var(--fs-small);
     line-height: 1.6;
   }
 
@@ -380,7 +379,7 @@ const dateModified = '2026-08-05';
     margin-top: 2.5rem;
     font-size: 1.15rem;
     font-weight: 700;
-    color: var(--ink-strong);
+    color: var(--ink);
   }
 
   /* On wide screens, let the data table breathe beyond the text measure —

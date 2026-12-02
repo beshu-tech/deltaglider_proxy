@@ -87,14 +87,14 @@ import Glyph from './Glyph.astro';
     margin: 0;
     border: 1px solid var(--rule);
     border-radius: var(--r-md);
-    background: var(--bg-card);
+    background: var(--paper-white);
     overflow: hidden;
   }
 
   .diff-title {
     font-family: var(--font-mono);
-    font-size: 0.8rem;
-    color: var(--ink-faint);
+    font-size: var(--fs-small);
+    color: var(--ink-soft);
     padding: 0.75rem 1.25rem;
     border-bottom: 1px solid var(--rule);
   }
@@ -105,26 +105,26 @@ import Glyph from './Glyph.astro';
     background: transparent;
     border: 0;
     box-shadow: none;
-    font-size: 0.9rem;
+    font-size: var(--fs-small);
     line-height: 1.75;
     overflow-x: auto;
   }
 
   .diff-body code { display: block; }
 
-  .diff-ctx { color: var(--ink-faint); }
+  .diff-ctx { color: var(--ink-soft); }
   .diff-del {
     display: inline-block;
     width: 100%;
-    color: var(--neg);
-    background: var(--neg-wash);
+    color: var(--tomato-ink);
+    background: var(--tomato-wash);
     border-radius: 3px;
   }
   .diff-add {
     display: inline-block;
     width: 100%;
-    color: var(--brand-dark);
-    background: var(--brand-soft);
+    color: var(--teal-ink);
+    background: var(--teal-wash);
     border-radius: 3px;
     font-weight: 600;
   }
@@ -147,9 +147,9 @@ import Glyph from './Glyph.astro';
     padding: 1.35rem 1.4rem;
     border: 1px solid var(--rule);
     border-radius: 12px;
-    background: var(--bg-card);
+    background: var(--paper-white);
     color: var(--ink-soft);
-    font-size: 0.95rem;
+    font-size: var(--fs-small);
     line-height: 1.55;
     margin: 0;
     display: flex;
@@ -159,7 +159,7 @@ import Glyph from './Glyph.astro';
 
   .dropin-facts strong {
     display: block;
-    color: var(--ink-strong);
+    color: var(--ink);
     margin-bottom: 0.3rem;
   }
 </style>

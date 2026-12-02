@@ -21,7 +21,7 @@ import { NAV_LINKS } from '../lib/nav';
 
     <ul class="site-nav-links" id="site-menu">
       {NAV_LINKS.map((l) => (
-        <li><a href={l.href}>{l.label}</a></li>
+        <li><a href={l.href} aria-current={l.href !== '/' && l.href.startsWith('/') && (Astro.url.pathname === l.href || Astro.url.pathname.startsWith(l.href + '/')) ? 'page' : undefined}>{l.label}</a></li>
       ))}
     </ul>
 
@@ -71,7 +71,7 @@ import { NAV_LINKS } from '../lib/nav';
     document.documentElement.dataset.theme = t;
     themeBtn.setAttribute('aria-label', t === 'light' ? 'Switch to dark theme' : 'Switch to light theme');
     const m = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (m) m.content = t === 'light' ? '#f4f7fb' : '#141a2b';
+    if (m) m.content = t === 'light' ? '#f7edda' : '#221a16';
   };
 
   themeBtn.addEventListener('click', () => {
@@ -87,7 +87,7 @@ import { NAV_LINKS } from '../lib/nav';
     if (stored !== 'light' && stored !== 'dark') applyTheme(e.matches ? 'light' : 'dark');
   });
 
-  applyTheme((document.documentElement.dataset.theme as 'light' | 'dark') ?? 'dark');
+  applyTheme((document.documentElement.dataset.theme as 'light' | 'dark') ?? 'light');
 
   const setOpen = (open: boolean) => {
     header.classList.toggle('nav-open', open);
@@ -120,10 +120,8 @@ import { NAV_LINKS } from '../lib/nav';
     position: sticky;
     top: 0;
     z-index: 50;
-    background: var(--header-bg);
-    backdrop-filter: saturate(180%) blur(16px);
-    -webkit-backdrop-filter: saturate(180%) blur(16px);
-    border-bottom: 1px solid var(--rule);
+    background: var(--paper);
+    border-bottom: var(--border-w) solid var(--ink);
   }
 
   .site-nav {
@@ -148,13 +146,15 @@ import { NAV_LINKS } from '../lib/nav';
     gap: 0.55rem;
     text-decoration: none;
     color: var(--ink);
-    font-weight: 600;
-    font-size: 1.02rem;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 1.2rem;
     white-space: nowrap;
   }
 
   .brand:hover {
-    color: var(--brand-dark);
+    color: var(--ink);
+    background: none;
     text-decoration: none;
   }
 
@@ -170,36 +170,39 @@ import { NAV_LINKS } from '../lib/nav';
     gap: 1.25rem;
     margin: 0 0 0 auto;
     padding: 0;
-    font-size: 0.92rem;
+    font-size: var(--fs-body);
+    font-weight: 700;
   }
 
   .site-nav-links a {
-    color: var(--ink-strong);
+    color: var(--ink);
     text-decoration: none;
     padding: 0.25rem 0;
-    border-bottom: 1px solid transparent;
+    border-bottom: 4px solid transparent;
   }
 
-  .site-nav-links a:hover {
-    color: var(--brand-dark);
-    border-bottom-color: var(--brand);
+  /* The marker underline: the hovered link and the current page. */
+  .site-nav-links a:hover,
+  .site-nav-links a[aria-current='page'] {
+    background: none;
+    border-bottom-color: var(--mustard);
   }
 
   /* --- Theme toggle --- */
 
   .theme-toggle {
-    background: none;
-    border: 1px solid var(--rule);
-    border-radius: 8px;
-    color: var(--ink-strong);
+    background: var(--paper-white);
+    border: 2px solid var(--ink);
+    border-radius: var(--r-sm);
+    color: var(--ink);
     padding: 0.4rem 0.5rem;
     line-height: 0;
     cursor: pointer;
   }
 
   .theme-toggle:hover {
-    color: var(--brand-dark);
-    border-color: var(--rule-strong);
+    background: var(--mustard-wash);
+    color: var(--ink);
   }
 
   .icon-sun { display: none; }
@@ -211,18 +214,18 @@ import { NAV_LINKS } from '../lib/nav';
 
   .nav-toggle {
     display: none;
-    background: none;
-    border: 1px solid var(--rule);
-    border-radius: 8px;
-    color: var(--ink-strong);
+    background: var(--paper-white);
+    border: 2px solid var(--ink);
+    border-radius: var(--r-sm);
+    color: var(--ink);
     padding: 0.4rem 0.5rem;
     line-height: 0;
     cursor: pointer;
   }
 
   .nav-toggle:hover {
-    color: var(--brand-dark);
-    border-color: var(--rule-strong);
+    background: var(--mustard-wash);
+    color: var(--ink);
   }
 
   .nav-toggle-cross {
@@ -275,9 +278,9 @@ import { NAV_LINKS } from '../lib/nav';
       right: 0;
       flex-direction: column;
       gap: 0;
-      background: var(--bg);
-      border-bottom: 1px solid var(--rule);
-      box-shadow: var(--shadow-lg);
+      background: var(--paper);
+      border-bottom: var(--border-w) solid var(--ink);
+      box-shadow: var(--shadow);
       padding: 0.4rem 1.25rem 0.8rem;
       font-size: 1rem;
     }
@@ -293,7 +296,7 @@ import { NAV_LINKS } from '../lib/nav';
     .site-nav-links a {
       display: block;
       padding: 0.8rem 0.25rem;
-      border-bottom: 1px solid var(--rule);
+      border-bottom: 1.5px solid var(--rule);
     }
 
     .site-nav-links li:last-child a {
@@ -301,7 +304,7 @@ import { NAV_LINKS } from '../lib/nav';
     }
 
     .site-nav-links a:hover {
-      border-bottom-color: var(--brand);
+      border-bottom-color: var(--mustard);
     }
   }
 </style>

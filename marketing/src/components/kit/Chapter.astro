@@ -1,0 +1,19 @@
+---
+// Chapter: the label above a headline ("1. The bill"), hand-lettered with a marker underline.
+interface Props { n?: number | string; class?: string; }
+const { n, class: cls } = Astro.props;
+---
+<span class:list={['chapter', cls]}>{n !== undefined && <span class="chapter-n">{n}.</span>} <slot /></span>
+
+<style>
+  .chapter {
+    display: inline-block;
+    font-family: var(--font-hand);
+    font-size: var(--fs-label);
+    color: var(--teal-ink);
+    padding: 0 0.25rem 0.15rem;
+    border-bottom: 4px solid var(--mustard);
+    margin-bottom: 0.75rem;
+  }
+  .chapter-n { color: var(--ink); }
+</style>

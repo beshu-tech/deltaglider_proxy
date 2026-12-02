@@ -58,7 +58,7 @@ const { lead, steps, numbered = true, stacked = false, joiner } = Astro.props;
 
 <style is:global>
   .dg-draw {
-    --d-ink: var(--ink-strong);
+    --d-ink: var(--ink);
     --d-soft: var(--ink-soft);
     margin: 2rem 0;
     max-width: none;
@@ -96,7 +96,7 @@ const { lead, steps, numbered = true, stacked = false, joiner } = Astro.props;
     line-height: 1.3;
     max-width: none;
   }
-  .dg-draw .dg-draw-title.is-focus { color: var(--brand-dark); }
+  .dg-draw .dg-draw-title.is-focus { color: var(--teal-ink); }
   .dg-draw .dg-draw-body {
     font-size: var(--fs-small);
     line-height: 1.5;
@@ -104,9 +104,9 @@ const { lead, steps, numbered = true, stacked = false, joiner } = Astro.props;
     margin: 0;
     max-width: none;
   }
-  .dg-draw .dg-draw-body code { font-size: 0.82em; }
+  .dg-draw .dg-draw-body code { font-size: 0.95em; }
   .dg-draw .dg-draw-cap {
-    font-size: 0.95rem;
+    font-size: var(--fs-small);
     line-height: 1.55;
     color: var(--d-soft);
     margin: 1.5rem 0 0;
@@ -119,7 +119,7 @@ const { lead, steps, numbered = true, stacked = false, joiner } = Astro.props;
   .dg-draw--stacked .dg-draw-step { display: grid; grid-template-columns: 150px 1fr; gap: 0 1.5rem; align-items: center; }
   .dg-draw--stacked .dg-draw-pic { padding: 0; margin: 0; }
   .dg-draw--stacked .dg-draw-title { margin-top: 0; font-size: 1.1rem; }
-  .dg-draw--stacked .dg-draw-body { font-size: 0.98rem; }
+  .dg-draw--stacked .dg-draw-body { font-size: var(--fs-small); }
   .dg-draw--stacked .dg-draw-arrow { margin: 0.6rem 0 0.6rem 62px; transform: rotate(90deg); width: 26px; }
 
   @media (max-width: 719px) {

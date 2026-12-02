@@ -1,69 +1,17 @@
-/* theme.css — the design-token layer, and the ONLY file where colours
-   are spelled out as literals. Everything else — global.css, the
-   feature stylesheets, and every component's scoped styles — consumes
-   these tokens with var(). To retheme the site, edit this file alone.
+/* theme.css — the design-token layer, and the ONLY file where colours are
+   spelled out as literals. Spec: docs/dev/site-design-language.md.
 
-   Two themes. Dark is the default; a tiny boot script in BaseLayout
-   stamps data-theme on <html> before first paint (stored preference,
-   falling back to the OS prefers-color-scheme), and the header toggle
-   flips it. Rules:
-   - `:root` and `:root[data-theme="dark"]` carry the dark palette.
-   - `:root[data-theme="light"]` overrides every colour token.
-   - Code and terminal panels deliberately stay dark in BOTH themes
-     (code reads as code); they are built from the ink ramp, which the
-     light palette inverts, so this falls out automatically. */
+   Two layers. The --sb-* primitives are the printed-page palette of the
+   storybook drawings and never change with the theme. The role tokens
+   (--paper, --ink, --teal-ink ...) point at them; every page, kit
+   component and stylesheet reads only role tokens.
 
-:root,
-:root[data-theme='dark'] {
-  color-scheme: dark;
+   Day paper is the default (:root). Night is [data-theme='dark']: the
+   room goes dark warm brown, the drawings stay lit paper. A boot script in
+   BaseLayout stamps data-theme before first paint. */
 
-  /* Brand primary - Vibrant Cyan */
-  --brand: #22d3ee;
-  --brand-dark: #67e8f9;
-  --brand-bright: #7dd3fc;
-  --brand-soft: rgba(34, 211, 238, 0.1);
-  /* Solid brand fill behind text (primary button, selected chip). */
-  --brand-fill: var(--brand);
-  --brand-fill-hover: var(--brand-dark);
-  /* Brand alpha tiers — the ONLY place translucent brand colour is
-     spelled out. tint < wash < line-soft < line < glow. */
-  --brand-tint: rgba(34, 211, 238, 0.07);
-  --brand-wash: rgba(34, 211, 238, 0.14);
-  --brand-line-soft: rgba(34, 211, 238, 0.25);
-  --brand-line: rgba(34, 211, 238, 0.35);
-  --brand-glow: rgba(34, 211, 238, 0.45);
-
-  /* Ink — text ramp (dark theme: low numbers dark, high numbers light) */
-  --ink-100: #0f172a;
-  --ink-200: #1e293b;
-  --ink-400: #475569;
-  --ink-500: #94a3b8;
-  --ink-600: #cbd5e1;
-  --ink-700: #e2e8f0;
-  --ink-800: #f1f5f9;
-  --ink-900: #f8fafc; /* Lightest text */
-
-  /* Accents */
-  --accent: #d946ef; /* Fuchsia */
-  --accent-wash: rgba(217, 70, 239, 0.11);
-  --accent-strong: rgba(217, 70, 239, 0.5);
-
-  /* Warning amber: key chips and calculator warnings */
-  --amber-ink: #fcd34d;
-  --amber-wash: rgba(252, 211, 77, 0.08);
-  --amber-line: rgba(252, 211, 77, 0.4);
-
-
-  /* Data and status roles. Each colour means one thing everywhere:
-     --brand = DeltaGlider (the proxy, a stored delta, the primary action),
-     --accent = the reference baseline ONLY, --neutral-data = plain storage
-     (a full copy, "today"), --ok / --neg / --warn = status. */
-  --neutral-data: #64748b;
-  --ok: #34d399;
-  --neg: #fb7185;
-  --neg-wash: rgba(251, 113, 133, 0.1);
-  /* The storybook palette (components/storybook, docs/dev/storybook-characters.md).
-     Printed-page colours: the same in both themes, never mixed with UI tokens. */
+:root {
+  /* Storybook primitives */
   --sb-paper: #f7edda;
   --sb-paper-edge: #ead8b6;
   --sb-ink: #2b211c;
@@ -81,200 +29,119 @@
   --sb-leaf: #7bb661;
   --sb-white: #fffaf0;
   --sb-font: 'Patrick Hand', 'Comic Sans MS', cursive;
-  --warn: var(--amber-ink);
-  /* A recessed well: chart background, table header. */
-  --surface-sunk: rgba(15, 23, 42, 0.4);
+}
 
-  /* Semantic aliases */
-  --ink: var(--ink-900);
-  --ink-strong: #ffffff;
-  --ink-soft: var(--ink-600);
-  --ink-faint: var(--ink-500);
-  /* ink-400 on --bg is 2.3:1, under WCAG AA; ink-500 is 6.8:1. */
-  --ink-mute: var(--ink-500);
+/* A [data-theme] attribute on any element (the design sheet) scopes a theme to it. */
+:root,
+[data-theme='light'] {
+  /* Day roles */
+  color-scheme: light;
+  --paper: var(--sb-paper);
+  --paper-deep: var(--sb-paper-edge);
+  --paper-white: var(--sb-white);
+  --ink: var(--sb-ink);
+  --ink-soft: #5c4a3f;
 
-  --bg: #141a2b;
-  --bg-soft: rgba(15, 23, 42, 0.4);
-  --bg-card: rgba(30, 41, 59, 0.5);
-  --bg-alt: #1e293b;
-  --rule: rgba(255, 255, 255, 0.1);
-  --rule-strong: rgba(255, 255, 255, 0.2);
+  /* Bright fills (teal = DeltaGlider and a saving, tomato = cost and risk,
+     mustard = look here, kraft = a full copy, denim = second data series). */
+  --teal: var(--sb-teal);
+  --tomato: var(--sb-tomato);
+  --mustard: var(--sb-mustard);
+  --kraft: var(--sb-kraft);
+  --denim: var(--sb-denim);
+  /* Text and link colours: the dark twins of the fills. */
+  --teal-ink: #17695f;
+  --tomato-ink: #a3340f;
+  --mustard-ink: #7d5600;
+  --denim-ink: var(--sb-denim);
+  /* Pale solid washes behind text. */
+  --teal-wash: color-mix(in srgb, var(--sb-teal) 18%, var(--paper-white));
+  --tomato-wash: color-mix(in srgb, var(--sb-tomato) 18%, var(--paper-white));
+  --mustard-wash: color-mix(in srgb, var(--sb-mustard) 22%, var(--paper-white));
+  --kraft-wash: color-mix(in srgb, var(--sb-kraft) 22%, var(--paper-white));
+  --denim-wash: color-mix(in srgb, var(--sb-denim) 14%, var(--paper-white));
+  /* Text on a fill. */
+  --on-bright: var(--sb-ink);
+  --on-denim: var(--sb-white);
+  --on-teal-ink: var(--sb-white);
+  --on-tomato-ink: var(--sb-white);
 
-  /* Chrome surfaces */
-  --header-bg: rgba(11, 15, 25, 0.7);
-  --footer-bg-1: #0a1322;
-  --footer-bg-2: #070b14;
-  /* Neutral tints laid over surfaces (flip polarity per theme) */
-  --surface-tint: rgba(255, 255, 255, 0.03);
-  --surface-tint-strong: rgba(255, 255, 255, 0.06);
-  /* Darkening scrims behind/inside panels */
-  --scrim: rgba(0, 0, 0, 0.22);
-  --scrim-strong: rgba(0, 0, 0, 0.6);
-  /* Page-bg-coloured fade stops (hero plate blends into the page) */
-  --fade-90: rgba(11, 15, 25, 0.92);
-  --fade-70: rgba(11, 15, 25, 0.7);
-  --fade-50: rgba(11, 15, 25, 0.5);
-  --fade-0: rgba(11, 15, 25, 0);
+  /* Lines and depth: one ink border, one hard shadow, never a blur. */
+  --rule: color-mix(in srgb, var(--ink) 22%, transparent);
+  --border-w: 2.5px;
+  --shadow-color: var(--sb-ink);
+  --shadow-sm: 3px 3px 0 var(--shadow-color);
+  --shadow: 4px 4px 0 var(--shadow-color);
+  --shadow-lg: 6px 6px 0 var(--shadow-color);
+  --focus: var(--denim-ink);
 
+  /* Hand-cut corners: slightly uneven radii. */
+  --r-sm: 7px 9px 8px 6px;
+  --r-md: 14px 17px 13px 16px;
+  --r-pill: 999px;
 
-  /* Always-dark panel inks — terminals and ciphertext panes keep a dark
-     surface in BOTH themes, so their text must not follow the ink ramp. */
-  --panel-dark-bg: rgba(8, 13, 24, 0.9);
-  --panel-dark-ink: #cbd5e1;
-  --panel-dark-ink-dim: #7c8aa0;
-  --panel-dark-accent: #22d3ee;
+  /* Chalkboard: code and terminals, the same in both themes. */
+  --board: var(--sb-ink);
+  --board-line: var(--ink);
+  --chalk: var(--sb-paper);
+  --chalk-dim: var(--sb-cloud);
+  --chalk-accent: var(--sb-mustard);
+
+  /* Media overlays: text and veils over a video or a lightbox. */
+  --media-ink: #ffffff;
+  --media-veil: rgba(43, 33, 28, 0.46);
+  --media-veil-strong: rgba(43, 33, 28, 0.58);
+  --media-button-bg: rgba(43, 33, 28, 0.55);
+  --overlay-bg: rgba(43, 33, 28, 0.5);
+  --lightbox-bg: rgba(43, 33, 28, 0.85);
 
   /* Type */
-  --font-sans: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --font-hand: 'Patrick Hand', 'Comic Sans MS', cursive;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'Menlo', 'Monaco', monospace;
 
-  /* Media overlays: text and veils drawn over a video or a lightbox, which
-     are dark in both themes. */
-  --media-ink: #ffffff;
-  --media-ink-on-brand: #081018;
-  --media-veil: rgba(8, 13, 24, 0.46);
-  --media-veil-strong: rgba(8, 13, 24, 0.58);
-  --media-button-bg: rgba(8, 13, 24, 0.55);
-  --media-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
-  --overlay-bg: rgba(8, 12, 18, 0.5);
-  --overlay-shadow: 0 24px 60px rgba(8, 12, 18, 0.35);
-  --lightbox-bg: rgba(11, 15, 25, 0.85);
-
-  /* Docs (docs.css) */
-  /* Code panel: lighter than the page (--bg var(--bg)) so the "this is a
-     copyable command" surface reads as a distinct panel, not a void. Must stay
-     a step above --bg — if it ever drops below it the boundary disappears
-     (the old #070a12-on-#0b0f19 was ~1.03:1, invisible). Keep in lockstep with
-     the shiki theme bg in lib/highlight.ts (shiki writes it inline). */
-  --doc-code-bg: #1d2336;
-  --doc-code-border: #323c54;
-
-  /* A softer, desaturated blue used as an ACCENT on small eyebrow text —
-     replaces raw brand cyan (var(--brand)), which vibrates on near-black at small
-     sizes. Syntax-token colours (shiki) are untouched; this is chrome only. */
-  --doc-accent-blue: #7dd3fc;
-
-  /* In-prose link colour. Deliberately a CORNFLOWER BLUE, not cyan/teal — the
-     inline-code chips are cyan (--brand-dark var(--brand-dark)), so links get a clearly
-     different hue (blue, not green-blue) to stay unconfusable while still
-     reading as "this is a link" via colour, not just the underline. */
-  --doc-link: #8ab4ff;
-  --doc-link-hover: #b3ccff;
-  --doc-link-line: rgba(138, 180, 255, 0.45);
-  --doc-link-line-strong: rgba(138, 180, 255, 0.6);
-
-  /* Type scale (1.25 ratio from 16 px). Sentence case everywhere. */
-  --fs-display: clamp(2.5rem, 4.6vw, 3.75rem);
-  --fs-h2: clamp(1.75rem, 3vw, 2.25rem);
-  --fs-h3: 1.25rem;
+  /* Type scale. Running text is never under 16 px. */
+  --fs-display: clamp(2.5rem, 5vw, 4rem);
+  --fs-h2: clamp(1.875rem, 3.2vw, 2.5rem);
+  --fs-h3: 1.375rem;
   --fs-lede: 1.25rem;
-  --fs-small: 0.875rem;
-  --fs-label: 0.8125rem;
-
-  /* Radius: three steps. sm = controls, chips, inline code; md = cards,
-     panels, code blocks, screenshots; pill = status chips only. */
-  --r-sm: 6px;
-  --r-md: 12px;
-  --r-pill: 999px;
+  --fs-body: 1.0625rem;
+  --fs-small: 1rem;
+  --fs-label: 1.0625rem;
 
   /* Layout */
   --shell: 1100px;
   --measure: 68ch;
   --measure-wide: 88ch;
-
-  /* Glowing Shadows for dark mode */
-  --shadow-sm: 0 4px 6px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -1px rgba(0, 0, 0, 0.2);
-  --shadow-md: 0 10px 15px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -2px rgba(0, 0, 0, 0.2);
-  --shadow-lg: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 10px 10px -5px rgba(0, 0, 0, 0.3);
-  --shadow-glow: 0 0 15px var(--brand-glow);
 }
 
-:root[data-theme='light'] {
-  color-scheme: light;
+[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #221a16;
+  --paper-deep: #181210;
+  --paper-white: #2e231e;
+  --ink: #f3e7d1;
+  --ink-soft: #cdbba3;
 
-  /* Brand — darker cyan so text and lines keep contrast on white.
-     #0891b2 was 3.4:1 as text on the page; #0e7490 is 5:1. */
-  --brand: #0e7490;
-  /* #0e7490 was 4.48:1 on the alt sections; #0d6f8a is 4.8:1. */
-  --brand-dark: #0d6f8a;
-  --brand-bright: #155e75;
-  /* Page-white text on --brand (#0891b2) was 3.4:1; on --brand-dark 5.3:1. */
-  --brand-fill: var(--brand-dark);
-  --brand-fill-hover: var(--brand-bright);
-  --brand-soft: rgba(8, 145, 178, 0.1);
-  --brand-tint: rgba(8, 145, 178, 0.07);
-  --brand-wash: rgba(8, 145, 178, 0.13);
-  --brand-line-soft: rgba(8, 145, 178, 0.25);
-  --brand-line: rgba(8, 145, 178, 0.35);
-  --brand-glow: rgba(8, 145, 178, 0.3);
+  --teal-ink: #5fcfbf;
+  --tomato-ink: #ff9270;
+  --mustard-ink: #f2b33d;
+  --denim-ink: #8fb0dc;
+  --teal-wash: color-mix(in srgb, var(--sb-teal) 22%, var(--paper-white));
+  --tomato-wash: color-mix(in srgb, var(--sb-tomato) 22%, var(--paper-white));
+  --mustard-wash: color-mix(in srgb, var(--sb-mustard) 20%, var(--paper-white));
+  --kraft-wash: color-mix(in srgb, var(--sb-kraft) 20%, var(--paper-white));
+  --denim-wash: color-mix(in srgb, var(--sb-denim) 30%, var(--paper-white));
+  --on-teal-ink: var(--sb-ink);
+  --on-tomato-ink: var(--sb-ink);
 
-  /* Ink ramp inverted: low numbers light, high numbers dark */
-  --ink-100: #f1f5f9;
-  --ink-200: #e2e8f0;
-  --ink-400: #94a3b8;
-  --ink-500: #64748b;
-  --ink-600: #475569;
-  --ink-700: #334155;
-  --ink-800: #1e293b;
-  --ink-900: #0f172a; /* Darkest text */
-
-  --accent: #c026d3;
-  --accent-wash: rgba(192, 38, 211, 0.1);
-  --accent-strong: rgba(192, 38, 211, 0.45);
-
-  /* Amber text on the light page: #fcd34d was 1.3:1, #92400e is 6.6:1. */
-  --amber-ink: #92400e;
-  --amber-wash: rgba(180, 83, 9, 0.08);
-  --amber-line: rgba(180, 83, 9, 0.35);
-
-
-  --neutral-data: #7c8aa0;
-  --ok: #047857;
-  --neg: #be123c;
-  --neg-wash: rgba(190, 18, 60, 0.07);
-  --surface-sunk: rgba(148, 163, 184, 0.16);
-
-  --ink: var(--ink-900);
-  --ink-strong: #020617;
-  --ink-soft: var(--ink-600);
-  --ink-faint: var(--ink-500);
-  --ink-mute: var(--ink-500);
-
-  --bg: #f4f7fb;
-  --bg-soft: rgba(148, 163, 184, 0.14);
-  --bg-card: rgba(255, 255, 255, 0.85);
-  --bg-alt: #e2e8f0;
-  --rule: rgba(15, 23, 42, 0.12);
-  --rule-strong: rgba(15, 23, 42, 0.22);
-
-  --header-bg: rgba(244, 247, 251, 0.8);
-  --footer-bg-1: #e9eff8;
-  --footer-bg-2: #dee8f4;
-  --surface-tint: rgba(15, 23, 42, 0.04);
-  --surface-tint-strong: rgba(15, 23, 42, 0.07);
-  --scrim: rgba(15, 23, 42, 0.05);
-  --scrim-strong: rgba(15, 23, 42, 0.55);
-  --fade-90: rgba(244, 247, 251, 0.92);
-  --fade-70: rgba(244, 247, 251, 0.7);
-  --fade-50: rgba(244, 247, 251, 0.5);
-  --fade-0: rgba(244, 247, 251, 0);
-
-  --shadow-sm: 0 4px 6px -1px rgba(15, 23, 42, 0.08), 0 2px 4px -1px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 10px 15px -3px rgba(15, 23, 42, 0.1), 0 4px 6px -2px rgba(15, 23, 42, 0.05);
-  --shadow-lg: 0 20px 25px -5px rgba(15, 23, 42, 0.12), 0 10px 10px -5px rgba(15, 23, 42, 0.06);
-  --shadow-glow: 0 0 15px var(--brand-glow);
-
-  /* Always-dark panel inks — terminals and ciphertext panes keep a dark
-     surface in BOTH themes, so their text must not follow the ink ramp. */
-  --panel-dark-bg: rgba(8, 13, 24, 0.9);
-  --panel-dark-ink: #cbd5e1;
-  --panel-dark-ink-dim: #7c8aa0;
-  --panel-dark-accent: #22d3ee;
-
-  /* Docs (docs.css) */
-  --doc-accent-blue: #155e75;
-  --doc-link: #2451b2;
-  --doc-link-hover: #16327a;
-  --doc-link-line: rgba(36, 81, 178, 0.45);
-  --doc-link-line-strong: rgba(36, 81, 178, 0.6);
+  --rule: color-mix(in srgb, var(--ink) 22%, transparent);
+  --shadow-color: #0c0806;
+  --shadow-sm: 3px 3px 0 var(--shadow-color);
+  --shadow: 4px 4px 0 var(--shadow-color);
+  --shadow-lg: 6px 6px 0 var(--shadow-color);
+  --focus: var(--denim-ink);
+  --board: #120d0a;
+  --board-line: var(--ink);
 }

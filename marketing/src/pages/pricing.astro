@@ -467,9 +467,8 @@ function renderDescription(id: string, description: string): string {
     margin: 0;
     font-size: 1.15rem;
     font-weight: 600;
-    color: var(--ink-strong);
+    color: var(--ink);
     line-height: 1.4;
-    letter-spacing: -0.01em;
   }
 
   .faq-item p {
@@ -480,22 +479,22 @@ function renderDescription(id: string, description: string): string {
   }
 
   .faq-item a {
-    color: var(--brand);
+    color: var(--teal-ink);
     text-decoration: underline;
     text-underline-offset: 4px;
-    text-decoration-color: var(--brand-line-soft);
+    text-decoration-color: var(--teal-ink);
     transition: text-decoration-color 0.2s ease;
   }
 
   .faq-item a:hover {
-    text-decoration-color: var(--brand);
+    text-decoration-color: var(--teal-ink);
   }
 
   .faq-item code {
-    background: var(--surface-tint-strong);
+    background: var(--paper-deep);
     padding: 0.15rem 0.3rem;
     border-radius: 4px;
-    font-size: 0.85em;
+    font-size: 0.95em;
     color: var(--ink);
   }
 
@@ -503,8 +502,7 @@ function renderDescription(id: string, description: string): string {
   .calculator-hero {
     /* Extra bottom padding: the calculator overlaps the hero edge. */
     padding-block: 4.5rem 8rem;
-    background: radial-gradient(circle at 80% -10%, var(--brand-tint), transparent 55%),
-                var(--bg);
+    background: var(--paper);
     border-bottom: 1px solid var(--rule);
   }
   .calculator-hero-copy { min-width: 0; }
@@ -513,8 +511,7 @@ function renderDescription(id: string, description: string): string {
     margin: 1.25rem 0 1rem;
     font-size: var(--fs-display);
     line-height: 1.05;
-    letter-spacing: -0.03em;
-    color: var(--ink-strong);
+    color: var(--ink);
   }
   .calculator-hero .hero-ctas { margin-top: 1.75rem; }
   .calculator-hero :global(.sb-panel) { max-width: 28rem; justify-self: center; }
@@ -547,16 +544,15 @@ function renderDescription(id: string, description: string): string {
   }
   
   .tiers h3.tiers-commercial-header {
-    color: var(--brand);
-    border-bottom-color: var(--brand-soft);
+    color: var(--teal-ink);
+    border-bottom-color: var(--teal-wash);
   }
 
   .tier-title {
     margin: 0;
     font-size: var(--fs-h3);
     font-weight: 700;
-    color: var(--ink-strong);
-    letter-spacing: -0.01em;
+    color: var(--ink);
   }
 
   /* === Pricing Stack Redesign === */
@@ -571,7 +567,7 @@ function renderDescription(id: string, description: string): string {
     display: grid;
     grid-template-columns: 1fr;
     gap: 1rem;
-    background: var(--bg-card);
+    background: var(--paper-white);
     border: 1px solid var(--rule);
     border-radius: var(--r-md);
     padding: 1.5rem;
@@ -590,8 +586,7 @@ function renderDescription(id: string, description: string): string {
   .pr-price .price-val {
     font-size: 1.35rem;
     font-weight: 800;
-    letter-spacing: -0.01em;
-    color: var(--ink-strong);
+    color: var(--ink);
     white-space: nowrap;
   }
 
@@ -603,13 +598,13 @@ function renderDescription(id: string, description: string): string {
   }
 
   .pr-desc :global(.pr-highlight) {
-    color: var(--ink-strong);
+    color: var(--ink);
     font-weight: 600;
   }
 
   /* The one published paid plan: a brand border, not a top stripe. */
   .pricing-row-commercial {
-    border-color: var(--brand);
+    border-color: var(--teal-ink);
   }
-  .pricing-row-commercial .price-val { color: var(--brand); }
+  .pricing-row-commercial .price-val { color: var(--teal-ink); }
 </style>

@@ -1,0 +1,30 @@
+---
+// ScaleBars: stored sizes drawn to scale. Kraft = a full copy, denim = the reference, teal = a slice (a delta).
+interface Bar { label: string; value: number; kind: 'full' | 'ref' | 'slice'; text?: string; }
+interface Props { bars: readonly Bar[]; description: string; class?: string; }
+const { bars, description, class: cls } = Astro.props;
+const max = Math.max(...bars.map((b) => b.value));
+---
+<div class:list={['scale', cls]} role="img" aria-label={description}>
+  {bars.map((b) => (
+    <div class="scale-row" aria-hidden="true">
+      <span class="scale-label">{b.label}</span>
+      <span class="scale-track">
+        <span class={`scale-bar scale-bar--${b.kind}`} style={`width: max(6px, ${((b.value / max) * 100).toFixed(3)}%)`}>{b.kind !== 'slice' && b.text}</span>
+        {b.kind === 'slice' && b.text && <span class="scale-text">{b.text}</span>}
+      </span>
+    </div>
+  ))}
+</div>
+
+<style>
+  .scale { display: grid; gap: 0.5rem; padding: 1.25rem 1.5rem; background: var(--paper-white); border: var(--border-w) solid var(--ink); border-radius: var(--r-md); box-shadow: var(--shadow); }
+  .scale-row { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: 0.75rem; align-items: center; }
+  .scale-label { font-family: var(--font-mono); font-size: var(--fs-small); color: var(--ink-soft); text-align: right; }
+  .scale-track { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
+  .scale-bar { display: block; height: 2rem; border: 2px solid var(--ink); border-radius: 4px; font-family: var(--font-mono); font-size: var(--fs-small); font-weight: 700; line-height: 1.8; padding-inline: 0.6rem; white-space: nowrap; overflow: hidden; }
+  .scale-bar--full { background: var(--kraft); color: var(--on-bright); }
+  .scale-bar--ref { background: var(--denim); color: var(--on-denim); }
+  .scale-bar--slice { background: var(--teal); padding: 0; }
+  .scale-text { font-family: var(--font-mono); font-size: var(--fs-small); font-weight: 700; color: var(--teal-ink); white-space: nowrap; }
+</style>

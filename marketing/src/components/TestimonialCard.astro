@@ -22,7 +22,7 @@ const { quote, name, title, about } = Astro.props;
 
 <style>
   .testimonial-card {
-    background: var(--bg-card);
+    background: var(--paper-white);
     border: 1px solid var(--rule);
     border-radius: var(--r-md);
     padding: 1.5rem 1.75rem;
@@ -43,7 +43,7 @@ const { quote, name, title, about } = Astro.props;
   }
 
   .testimonial-quote-mark {
-    color: var(--brand);
+    color: var(--teal-ink);
     font-size: 1.5rem;
     line-height: 1;
     margin-right: 0.15rem;
@@ -54,7 +54,7 @@ const { quote, name, title, about } = Astro.props;
     margin-top: auto;
     padding-top: 0.5rem;
     border-top: 1px solid var(--rule);
-    font-size: 0.88rem;
+    font-size: var(--fs-small);
     color: var(--ink-soft);
     display: flex;
     flex-direction: column;
@@ -67,6 +67,6 @@ const { quote, name, title, about } = Astro.props;
   }
 
   .testimonial-title {
-    color: var(--ink-faint);
+    color: var(--ink-soft);
   }
 </style>

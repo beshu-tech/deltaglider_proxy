@@ -252,11 +252,11 @@ const description =
     .social-proof-sidebar {
       width: 380px;
       flex-shrink: 0;
-      background: var(--surface-sunk);
-      border: 1px solid var(--rule);
-      border-radius: 12px;
+      background: var(--paper-deep);
+      border: var(--border-w) solid var(--ink);
+      border-radius: var(--r-md);
       padding: 1.5rem;
-      box-shadow: inset 0 2px 4px var(--scrim);
+      box-shadow: var(--shadow);
     }
 
     .sidebar-sticky {
@@ -295,13 +295,13 @@ const description =
 
     .compact-social :global(.segment-lede),
     .compact-social :global(.testimonials-framing) {
-      font-size: 0.9rem;
+      font-size: var(--fs-small);
       line-height: 1.5;
     }
 
     .compact-social :global(.segment-list li) {
       padding: 0.5rem 0.75rem;
-      font-size: 0.9rem;
+      font-size: var(--fs-small);
     }
   }
 </style>
