@@ -157,9 +157,13 @@ pub fn refresh(db: &JobsDb, rules: &[ReplicationRule], now: i64) {
                 .map(|c| c.last_event_id)
                 .or(global);
             if let Some(cursor) = cursor {
-                if let Ok(rows) =
-                    db.event_outbox_keys_since(&rule.source.bucket, cursor, PENDING_SCAN_CAP)
-                {
+                let prefix = normalize_prefix(&rule.source.prefix);
+                if let Ok(rows) = db.event_outbox_keys_since(
+                    &rule.source.bucket,
+                    &prefix,
+                    cursor,
+                    PENDING_SCAN_CAP,
+                ) {
                     let (pending, oldest) = backlog(rule, &rows);
                     values.push((&PENDING_EVENTS, name, pending));
                     let age = oldest.map_or(0, |t| now.saturating_sub(t).max(0));
@@ -182,10 +186,46 @@ pub fn refresh(db: &JobsDb, rules: &[ReplicationRule], now: i64) {
             }
         }
     }
-    clear();
-    for (g, name, v) in values {
-        g.with_label_values(&[name]).set(v);
+    // In place, then drop what went stale: a scrape never misses a live series.
+    for (g, name, v) in &values {
+        g.with_label_values(&[name]).set(*v);
     }
+    for g in gauges() {
+        for (rule, _) in series(g) {
+            if !values
+                .iter()
+                .any(|(vg, n, _)| std::ptr::eq(*vg, g) && *n == rule)
+            {
+                let _ = g.remove_label_values(&[&rule]);
+            }
+        }
+    }
+    // A removed rule's counters go too (a rule re-added under its name
+    // restarts from 0, which `rate()` reads as a counter reset).
+    for c in [&*OBJECTS_COPIED, &*FAILURES] {
+        for (rule, trigger) in series(c) {
+            if !rules.iter().any(|r| r.name == rule) {
+                let _ = c.remove_label_values(&[&rule, &trigger]);
+            }
+        }
+    }
+}
+
+/// `(rule, trigger)` of every series `c` exports (`trigger` empty on gauges).
+fn series(c: &dyn prometheus::core::Collector) -> Vec<(String, String)> {
+    c.collect()
+        .iter()
+        .flat_map(|f| f.get_metric())
+        .map(|m| {
+            let label = |name: &str| {
+                m.get_label()
+                    .iter()
+                    .find(|l| l.name() == name)
+                    .map_or(String::new(), |l| l.value().to_string())
+            };
+            (label("rule"), label("trigger"))
+        })
+        .collect()
 }
 
 /// Pure: how many of `rows` (`(occurred_at, key)` of the source bucket,
@@ -262,12 +302,8 @@ mod tests {
         assert_eq!(backlog(&rule("none", &[]), &rows), (0, None));
     }
 
-    /// Whether `g` exports a series for rule `name`.
     fn has_series(g: &IntGaugeVec, name: &str) -> bool {
-        prometheus::core::Collector::collect(g)
-            .iter()
-            .flat_map(|f| f.get_metric())
-            .any(|m| m.get_label().iter().any(|l| l.value() == name))
+        series(g).iter().any(|(r, _)| r == name)
     }
 
     #[test]
@@ -325,9 +361,11 @@ mod tests {
         assert_eq!(get(&OLDEST_PENDING_AGE), 250);
 
         // A removed rule drops out.
+        count(NAME, "event", 1, 0);
         refresh(&db, &[], 400);
         assert!(!has_series(&PENDING_EVENTS, NAME));
         assert!(!has_series(&LAST_RUN_TIMESTAMP, NAME));
+        assert!(series(&*OBJECTS_COPIED).iter().all(|(r, _)| r != NAME));
     }
 
     #[test]

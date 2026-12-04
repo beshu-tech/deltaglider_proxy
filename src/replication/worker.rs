@@ -706,6 +706,13 @@ pub async fn run_rule_gated(
     // runs pass through.
     super::state_store::bump_replication_run_version();
     lease_guard.finish();
+    // Before the `?`: the objects were copied even when the run row failed to save.
+    super::health::count(
+        &rule.name,
+        "reconcile",
+        totals.objects_copied.max(0) as u64,
+        totals.errors.max(0) as u64,
+    );
     let status = settle_result?;
 
     info!(
@@ -718,12 +725,6 @@ pub async fn run_rule_gated(
         totals.objects_deleted,
         totals.errors,
         totals.bytes_copied,
-    );
-    super::health::count(
-        &rule.name,
-        "reconcile",
-        totals.objects_copied.max(0) as u64,
-        totals.errors.max(0) as u64,
     );
     Ok((run_id, RunOutcome { status, totals }))
 }

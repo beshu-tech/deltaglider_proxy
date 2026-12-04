@@ -1019,24 +1019,28 @@ impl JobsDb {
         Ok(rows)
     }
 
-    /// `(occurred_at, object_key)` of up to `limit` rows of `bucket` with
-    /// `id > after_id`, oldest first: a replication rule's backlog for the
-    /// health gauges ([`crate::replication::health`]), without the payload.
+    /// `(occurred_at, object_key)` of up to `limit` rows of `bucket` under
+    /// `prefix` with `id > after_id`, oldest first: a replication rule's
+    /// backlog for the health gauges ([`crate::replication::health`]).
+    /// `+bucket` keeps the bucket index out of the plan: the scan walks the
+    /// rowid range past the cursor, so a caught-up rule reads nothing.
     pub fn event_outbox_keys_since(
         &self,
         bucket: &str,
+        prefix: &str,
         after_id: i64,
         limit: u32,
     ) -> Result<Vec<(i64, String)>, ConfigDbError> {
         let mut stmt = self.conn.prepare(
             "SELECT occurred_at, object_key
                FROM event_outbox
-              WHERE id > ? AND bucket = ?
+              WHERE id > ?1 AND +bucket = ?2
+                AND substr(object_key, 1, length(?3)) = ?3
               ORDER BY id ASC
-              LIMIT ?",
+              LIMIT ?4",
         )?;
         let rows = stmt
-            .query_map(params![after_id, bucket, limit as i64], |r| {
+            .query_map(params![after_id, bucket, prefix, limit as i64], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
