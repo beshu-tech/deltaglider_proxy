@@ -270,6 +270,22 @@ mod tests {
         assert!(!lease.is_held(r, "rule1", 161).await.unwrap());
     }
 
+    /// The node-local lease coordinates one node only: two nodes (two jobs
+    /// DBs, which config sync never carries) both win the same rule. Without
+    /// a coordination bucket every node runs the rule's reconcile; with one,
+    /// `build_coordination_lease` picks the cross-node `S3Lease` instead.
+    #[tokio::test]
+    async fn local_leases_of_two_nodes_do_not_exclude_each_other() {
+        let (node_a, node_b) = (LocalLease::new(mem_db()), LocalLease::new(mem_db()));
+        let r = LeaseSubsystem::Replication;
+        ensure_rule(&node_a, "rule1").await;
+        ensure_rule(&node_b, "rule1").await;
+        assert!(node_a.try_acquire(r, "rule1", "A", 100, 60).await.unwrap());
+        assert!(node_b.try_acquire(r, "rule1", "B", 100, 60).await.unwrap());
+        assert!(node_a.is_held(r, "rule1", 120).await.unwrap());
+        assert!(node_b.is_held(r, "rule1", 120).await.unwrap());
+    }
+
     #[tokio::test]
     async fn local_lease_release_is_owner_scoped() {
         let lease = LocalLease::new(mem_db());

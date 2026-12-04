@@ -282,6 +282,32 @@ Auth metrics stay at zero when SigV4 is disabled.
 | `deltaglider_replication_head_calls_total` | Counter | — | Object HEAD requests that the replication reconcile walk sent |
 | `deltaglider_replication_dirs_completed_total` | Counter | — | Directories that the replication reconcile walk finished |
 
+## Replication health
+
+Per-rule health, labelled only by `rule`. The event consumer refreshes the gauges after each drain (every `replication.tick_interval`). The values are node-local: each instance has its own event outbox, and a reconcile run or a parity audit is recorded only on the instance that ran it. Aggregate across instances with `max by (rule)`.
+
+| Metric | Type | Labels | Description |
+|---|---|---|---|
+| `deltaglider_replication_pending_events` | Gauge | `rule` | Events of the rule's source past the rule's cursor that the event consumer has not applied yet: user objects under the source prefix, inside the globs. Capped at 10,000 |
+| `deltaglider_replication_oldest_pending_event_age_seconds` | Gauge | `rule` | Age of the oldest pending event; 0 when nothing is pending. It grows while a held key fails, and while another instance runs the rule's reconcile (the consumer holds the rule's events until the run ends) |
+| `deltaglider_replication_last_run_timestamp_seconds` | Gauge | `rule` | When the rule's last reconcile run finished, with any status |
+| `deltaglider_replication_last_run_errors` | Gauge | `rule` | Object errors of that run |
+| `deltaglider_replication_last_success_timestamp_seconds` | Gauge | `rule` | When a reconcile run of the rule last finished `succeeded` with no object error |
+| `deltaglider_replication_parity_timestamp_seconds` | Gauge | `rule` | When the rule's last parity audit scanned |
+| `deltaglider_replication_parity_missing_objects` | Gauge | `rule` | Source objects missing on the destination in that audit |
+| `deltaglider_replication_parity_mismatched_objects` | Gauge | `rule` | Objects whose checksum differs between source and destination in that audit |
+| `deltaglider_replication_objects_copied_total` | Counter | `rule`, `trigger` | Objects the rule copied; `trigger` is `event` or `reconcile` |
+| `deltaglider_replication_failures_total` | Counter | `rule`, `trigger` | Object copies and deletes that failed. An event key that is retried counts again on each failed attempt |
+
+The last-run and parity gauges are absent until the rule has run or been audited on that instance.
+
+```promql
+# Lag of each rule, across instances
+max by (rule) (deltaglider_replication_oldest_pending_event_age_seconds)
+# Seconds since the last clean reconcile, across instances
+time() - max by (rule) (deltaglider_replication_last_success_timestamp_seconds)
+```
+
 ## Event outbox
 
 | Metric | Type | Labels | Description |

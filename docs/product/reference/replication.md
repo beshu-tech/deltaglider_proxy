@@ -114,6 +114,10 @@ The only guardrail is source absence: the rule deletes a destination object only
     - `replication_failures`: per-object error ring, bounded by `max_failures_retained`.
 - Boot reconciliation: on startup, the proxy flips to `failed` any `status='running'` rows that a previous process left, and it adds a diagnostic failure entry. This prevents zombie run rows.
 
+## Health metrics
+
+Each rule exports its lag (pending events and the age of the oldest), the time of its last clean reconcile, its last parity verdict, and copy and failure counters by trigger. The outbox, the run history and the parity results are node-local, so the metrics are per instance. See [Metrics](metrics.md#replication-health).
+
 ## Static validation (`Config::check`)
 
 Warnings (surfaced at startup; do not block config load):

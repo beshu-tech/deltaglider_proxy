@@ -967,6 +967,39 @@ impl JobsDb {
             .next())
     }
 
+    /// For the health gauges: `(finished_at, errors)` of the rule's newest
+    /// settled run, if any.
+    pub fn replication_last_settled_run(
+        &self,
+        rule_name: &str,
+    ) -> Result<Option<(i64, i64)>, ConfigDbError> {
+        let last = self
+            .conn
+            .query_row(
+                "SELECT finished_at, errors FROM replication_run_history
+                 WHERE rule_name = ? AND finished_at IS NOT NULL
+                 ORDER BY finished_at DESC, id DESC LIMIT 1",
+                [rule_name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(last)
+    }
+
+    /// For the health gauges: when a run of the rule last settled clean
+    /// (`succeeded`, no object error).
+    pub fn replication_last_clean_run_at(
+        &self,
+        rule_name: &str,
+    ) -> Result<Option<i64>, ConfigDbError> {
+        Ok(self.conn.query_row(
+            "SELECT MAX(finished_at) FROM replication_run_history
+             WHERE rule_name = ? AND status = 'succeeded' AND errors = 0",
+            [rule_name],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Recent run history for a rule, newest-first.
     pub fn replication_recent_runs(
         &self,

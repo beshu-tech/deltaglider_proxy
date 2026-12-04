@@ -797,6 +797,9 @@ impl Metrics {
         registry
             .register(Box::new(crate::event_outbox::OUTBOX_QUEUED_EVENTS.clone()))
             .expect("duplicate metric name");
+        // Per-rule replication health (statics: the event consumer and the
+        // worker have no Metrics handle at the call sites).
+        crate::replication::health::register(&registry).expect("duplicate metric name");
         // Connections the listener closed at its cap (a static: the
         // listener has no Metrics handle).
         registry

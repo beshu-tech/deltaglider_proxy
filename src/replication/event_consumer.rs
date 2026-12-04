@@ -304,6 +304,7 @@ pub fn spawn_event_consumer(
 
                 if !replication.enabled {
                     debug!("Event consumer skipped: replication disabled");
+                    super::health::clear();
                     continue;
                 }
                 let engine = state.engine.load_full();
@@ -319,6 +320,12 @@ pub fn spawn_event_consumer(
                     &instance_id,
                 )
                 .await;
+                // After the drain: what is left is the lag.
+                super::health::refresh(
+                    &*db.lock().await,
+                    &replication.rules,
+                    current_unix_seconds(),
+                );
             }
         }
     })
@@ -1605,6 +1612,8 @@ pub fn event_activity(rule: &str) -> Option<EventActivity> {
 }
 
 fn note_event_activity(rule: &str, action: KeyAction, ok: bool, now: i64) {
+    let copied = u64::from(ok && action == KeyAction::Copy);
+    super::health::count(rule, "event", copied, u64::from(!ok));
     let mut map = EVENT_ACTIVITY.lock();
     let a = map.entry(rule.to_string()).or_default();
     fold_event_activity(a, action, ok, now);

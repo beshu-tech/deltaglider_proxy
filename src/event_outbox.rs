@@ -1019,6 +1019,30 @@ impl JobsDb {
         Ok(rows)
     }
 
+    /// `(occurred_at, object_key)` of up to `limit` rows of `bucket` with
+    /// `id > after_id`, oldest first: a replication rule's backlog for the
+    /// health gauges ([`crate::replication::health`]), without the payload.
+    pub fn event_outbox_keys_since(
+        &self,
+        bucket: &str,
+        after_id: i64,
+        limit: u32,
+    ) -> Result<Vec<(i64, String)>, ConfigDbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT occurred_at, object_key
+               FROM event_outbox
+              WHERE id > ? AND bucket = ?
+              ORDER BY id ASC
+              LIMIT ?",
+        )?;
+        let rows = stmt
+            .query_map(params![after_id, bucket, limit as i64], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// Names of every listener cursor row that starts with `prefix`.
     pub fn listener_cursor_names_with_prefix(
         &self,

@@ -20,6 +20,7 @@
 pub mod backend_gate;
 pub mod deferral;
 pub mod event_consumer;
+pub mod health;
 mod mirror_delete;
 pub mod parity;
 pub mod planner;

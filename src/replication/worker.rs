@@ -719,6 +719,12 @@ pub async fn run_rule_gated(
         totals.errors,
         totals.bytes_copied,
     );
+    super::health::count(
+        &rule.name,
+        "reconcile",
+        totals.objects_copied.max(0) as u64,
+        totals.errors.max(0) as u64,
+    );
     Ok((run_id, RunOutcome { status, totals }))
 }
 
