@@ -62,7 +62,7 @@ struct Cli {
 
     /// Set bootstrap password from stdin, then exit.
     /// The IAM database is not affected: its key is DGP_CONFIG_DB_KEY or the key file.
-    #[arg(long, alias = "set-admin-password")]
+    #[arg(long)]
     set_bootstrap_password: bool,
 
     /// Print all DGP_* environment variables in .env format, then exit

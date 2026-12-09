@@ -23,9 +23,6 @@
 //!
 //! - `RateLimit` action variant — Phase 3b.2.c, hooking the existing
 //!   `RateLimiter`.
-//! - `config_flag` predicate dispatch — today always evaluates false
-//!   with a compile-time warn; Phase 3b.2.c adds a flag registry
-//!   starting with `maintenance_mode`.
 //! - The 5-block default chain from the plan's original Phase 2 scope
 //!   (`deny-known-bad-ips`, `rate-limit-*`, etc.) — lands in 3b.2.c
 //!   once the remaining variants exist.
@@ -155,12 +152,6 @@ pub struct Predicates {
     /// Fire only on authenticated / unauthenticated requests. `None`
     /// = either.
     pub authenticated: Option<bool>,
-    /// Named config-flag predicate. The name is preserved through
-    /// load + chain build, but the evaluator currently returns false
-    /// for every flag (the flag registry lands with the Phase 3b.2.c
-    /// rate-limit work). A `tracing::warn!` fires per block at
-    /// build time so operators see the gap.
-    pub config_flag: Option<String>,
 }
 
 /// A compiled `path_glob`: the matcher for one key, and what the glob says
@@ -381,7 +372,7 @@ impl AdmissionChain {
 }
 
 /// Compile an [`crate::admission::AdmissionBlockSpec`] into its runtime
-/// form. Returns an error when a glob or config_flag is malformed —
+/// form. Returns an error when a glob is malformed —
 /// those are reported but don't kill the whole chain (see
 /// [`AdmissionChain::from_config_parts`]).
 fn compile_block(spec: &crate::admission::AdmissionBlockSpec) -> Result<AdmissionBlock, String> {
@@ -393,46 +384,11 @@ fn compile_block(spec: &crate::admission::AdmissionBlockSpec) -> Result<Admissio
             .method
             .as_ref()
             .map(|ms| ms.iter().map(|m| m.to_ascii_uppercase()).collect()),
-        source_networks: {
-            // The spec supports EITHER `source_ip` (single) OR
-            // `source_ip_list` (many). Validation already ran at
-            // config-load time, so we assume at most one is set. If both
-            // somehow arrive here, prefer the list form and warn.
-            match (&spec.match_.source_ip, &spec.match_.source_ip_list) {
-                (Some(_), Some(_)) => {
-                    tracing::warn!(
-                        target: "deltaglider_proxy::admission",
-                        block = %spec.name,
-                        "[admission] block `{}` has both source_ip and source_ip_list — \
-                         using source_ip_list (validation should have caught this at \
-                         config load)",
-                        spec.name
-                    );
-                    Some(
-                        spec.match_
-                            .source_ip_list
-                            .as_ref()
-                            .unwrap()
-                            .iter()
-                            .map(|e| e.net)
-                            .collect(),
-                    )
-                }
-                (Some(addr), None) => {
-                    let net = match addr {
-                        std::net::IpAddr::V4(v4) => {
-                            ipnet::IpNet::V4(ipnet::Ipv4Net::new(*v4, 32).unwrap())
-                        }
-                        std::net::IpAddr::V6(v6) => {
-                            ipnet::IpNet::V6(ipnet::Ipv6Net::new(*v6, 128).unwrap())
-                        }
-                    };
-                    Some(vec![net])
-                }
-                (None, Some(list)) => Some(list.iter().map(|e| e.net).collect()),
-                (None, None) => None,
-            }
-        },
+        source_networks: spec
+            .match_
+            .source_ip_list
+            .as_ref()
+            .map(|list| list.iter().map(|e| e.net).collect()),
         bucket: spec.match_.bucket.as_ref().map(|b| b.to_ascii_lowercase()),
         path_glob: match &spec.match_.path_glob {
             Some(glob_str) => Some(
@@ -442,7 +398,6 @@ fn compile_block(spec: &crate::admission::AdmissionBlockSpec) -> Result<Admissio
             None => None,
         },
         authenticated: spec.match_.authenticated,
-        config_flag: spec.match_.config_flag.clone(),
     };
 
     let action = match &spec.action {
@@ -458,26 +413,6 @@ fn compile_block(spec: &crate::admission::AdmissionBlockSpec) -> Result<Admissio
             }
         }
     };
-
-    // Warn on unknown config_flag names. The `maintenance_mode` flag
-    // is the only name parsed without a warning today; dispatching it
-    // against live server state lands with Phase 3b.2.c's flag
-    // registry (until then, every config_flag predicate evaluates
-    // false at request time — see `match_predicates` in the
-    // evaluator).
-    if let Some(flag) = &predicates.config_flag {
-        if flag != "maintenance_mode" {
-            tracing::warn!(
-                target: "deltaglider_proxy::admission",
-                block = %spec.name,
-                config_flag = %flag,
-                "[admission] block `{}` references unknown config_flag `{}` — the predicate \
-                 will always evaluate false. Currently known flags: [maintenance_mode].",
-                spec.name,
-                flag
-            );
-        }
-    }
 
     Ok(AdmissionBlock {
         name: spec.name.clone(),

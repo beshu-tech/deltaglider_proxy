@@ -51,16 +51,7 @@ lifecycle:
 /// (GET) until it reaches a terminal state, returning the `outcome` object so
 /// the existing assertions (out["in_sync"], out["matched"], …) keep working.
 async fn parity_version(client: &reqwest::Client, endpoint: &str) -> u64 {
-    client
-        .get(format!("{endpoint}/_/api/admin/jobs/parity-version"))
-        .send()
-        .await
-        .expect("parity-version GET")
-        .json::<Value>()
-        .await
-        .unwrap()["version"]
-        .as_u64()
-        .expect("version is a number")
+    common::get_version(client, endpoint, "parity").await
 }
 
 async fn verify(admin: &reqwest::Client, endpoint: &str) -> Value {
@@ -78,7 +69,7 @@ async fn verify_rule_with_start(
     rule: &str,
 ) -> (Value, Value) {
     let url = format!("{endpoint}/_/api/admin/jobs/replication:{rule}/verify");
-    // The jobs/parity-version route is public (like iam/version), so the settle
+    // The versions route is public, so the settle
     // barrier can be polled with a plain, unauthenticated client. `admin` is
     // still used for the verify POST/GET (those remain session-gated).
     let barrier = reqwest::Client::new();

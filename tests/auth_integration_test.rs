@@ -1259,7 +1259,7 @@ async fn test_user_lifecycle_crud() {
     );
 
     // 5. Verify user can now write (permissions updated via hot-swap).
-    // Wait for IAM index rebuild deterministically — polls iam/version
+    // Wait for IAM index rebuild deterministically — polls the iam counter
     // until it advances past the baseline (typically <50ms on any
     // runner). Recreates the S3 client to drop stale SigV4 context.
     wait_for_iam_rebuild(&admin, &server.endpoint(), before_version).await;
@@ -1887,7 +1887,7 @@ async fn test_group_creation_and_permission_inheritance() {
         resp.status()
     );
 
-    // Wait for IAM index rebuild deterministically — poll iam/version
+    // Wait for IAM index rebuild deterministically — poll the iam counter
     // instead of sleeping. The group-create + member-add mutation bumps
     // the counter once the new IamIndex is stored.
     wait_for_iam_rebuild(&admin, &server.endpoint(), before_version).await;

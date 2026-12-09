@@ -476,7 +476,7 @@ async fn section_put_admission_blocks_replace_entire_list() {
         .json(&json!({
             "blocks": [{
                 "name": "deny-test-ip",
-                "match": { "source_ip": "203.0.113.5" },
+                "match": { "source_ip_list": ["203.0.113.5"] },
                 "action": "deny"
             }]
         }))

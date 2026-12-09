@@ -2144,7 +2144,7 @@ admission:
       action: deny
     - name: maint
       match:
-        config_flag: "maintenance_mode"
+        authenticated: false
       action:
         type: reject
         status: 503

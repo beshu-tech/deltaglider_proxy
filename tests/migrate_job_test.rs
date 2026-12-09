@@ -1621,27 +1621,7 @@ async fn test_a_migrate_that_waits_for_disk_lets_deletes_pass_and_the_flip_keeps
         .send()
         .await
         .expect("DeleteObjects passes while the job waits for disk");
-    // The admin bulk delete passes too (it frees space); an admin copy and a
-    // move into the held bucket do not (they store bytes).
-    let resp = admin
-        .post(format!("{endpoint}/_/api/admin/objects/delete"))
-        .json(&serde_json::json!({ "bucket": bucket, "keys": ["obj-200.json"] }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(
-        resp.status().as_u16(),
-        200,
-        "bulk delete during a disk wait"
-    );
-    let answer: serde_json::Value = resp.json().await.unwrap();
-    assert_eq!(answer["deleted"].as_u64(), Some(1), "{answer}");
-    let gone = http
-        .head(format!("{endpoint}/{bucket}/obj-200.json"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(gone.status().as_u16(), 404, "obj-200 is deleted");
+    // An admin copy and a move into the held bucket do not pass (they store bytes).
     for op in ["copy", "move"] {
         let resp = admin
             .post(format!("{endpoint}/_/api/admin/objects/{op}"))

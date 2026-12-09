@@ -284,7 +284,7 @@ fn rebuild_iam_index_inner(
     let state = IamIndex::build_iam_state(users, groups, when_empty);
     iam_state.store(Arc::new(state));
     // Bump AFTER the store so observers see the new state when they
-    // see a new version — lets integration tests poll `iam/version`
+    // see a new version — lets integration tests poll the `iam` counter
     // instead of `sleep(1s)` as a rebuild barrier.
     let version = iam::bump_iam_version();
     tracing::debug!(
@@ -299,28 +299,6 @@ fn rebuild_iam_index_inner(
 /// GET /api/admin/policies — return predefined policy templates.
 pub async fn get_canned_policies() -> impl IntoResponse {
     Json(iam::canned_policies())
-}
-
-/// GET /api/admin/iam/version — monotonic counter bumped on every
-/// `rebuild_iam_index` call.
-///
-/// Exists so integration tests can poll for a deterministic rebuild
-/// barrier instead of `sleep(1s)`. The counter is process-local (one
-/// per proxy process), which matches the one-process-per-TestServer
-/// model. Unauthenticated: the counter leaks no state (just a number)
-/// and auth-gating would add pointless friction for CI.
-pub async fn iam_version() -> impl IntoResponse {
-    Json(serde_json::json!({ "version": iam::current_iam_version() }))
-}
-
-/// GET /api/admin/usage-scan-version — monotonic counter bumped after every
-/// completed usage-scan cache insert (success OR truncated). Sibling of
-/// `iam/version`: lets integration tests poll for a deterministic scan-refresh
-/// barrier instead of `sleep(500ms)` polls. Unauthenticated (public_admin):
-/// an opaque number that leaks no bucket/key state, matching the iam/version
-/// precedent.
-pub async fn usage_scan_version() -> impl IntoResponse {
-    Json(serde_json::json!({ "version": crate::usage_scanner::current_usage_scan_version() }))
 }
 
 /// GET /api/admin/users — list all users (secrets masked).

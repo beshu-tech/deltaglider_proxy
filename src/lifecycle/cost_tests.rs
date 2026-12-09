@@ -79,7 +79,7 @@ async fn a_rescan_sends_no_head_for_unchanged_objects() {
     run(&engine, &keep).await;
 
     // An hour later: the engine's metadata cache has expired.
-    engine.metadata_cache().invalidate_prefix("b", "");
+    engine.metadata_cache().invalidate_all();
     fake.clear();
     let out = run(&engine, &keep).await;
     assert_eq!(out.objects_scanned, 200, "{out:?}");
@@ -103,7 +103,7 @@ async fn a_rescan_reads_an_overwritten_object_again() {
         .store("b", &keys[1], b"a new generation", None, Default::default())
         .await
         .unwrap();
-    engine.metadata_cache().invalidate_prefix("b", "");
+    engine.metadata_cache().invalidate_all();
     fake.clear();
     run(&engine, &keep).await;
     let heads: Vec<String> = fake
@@ -291,11 +291,11 @@ async fn a_run_after_a_preview_sends_no_head() {
     let (engine, fake) = engine().await;
     store_deltas(&engine, "run", 30).await;
     let r = rule("preview-then-run", "30d");
-    engine.metadata_cache().invalidate_prefix("b", "");
+    engine.metadata_cache().invalidate_all();
     crate::lifecycle::preview_rule(None, &engine, &r, 100, false)
         .await
         .unwrap();
-    engine.metadata_cache().invalidate_prefix("b", "");
+    engine.metadata_cache().invalidate_all();
     fake.clear();
     let out = run(&engine, &r).await;
     assert_eq!(out.objects_scanned, 30);

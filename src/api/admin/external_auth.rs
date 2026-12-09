@@ -29,7 +29,7 @@ use super::{audit_log, trigger_config_sync, users::rebuild_iam_index, AdminError
 ///
 /// Mirrors `iam::IAM_VERSION`: incremented inside [`rebuild_external_auth`]
 /// AFTER the new `ExternalAuthManager` state is published, so observers
-/// polling `GET /_/api/admin/ext-auth/version` see the bump only once the
+/// polling `ext_auth` of `GET /_/api/admin/versions` see the bump only once the
 /// rebuilt provider set is live. Lets integration tests barrier on a
 /// provider mutation deterministically instead of `sleep`.
 ///
@@ -45,12 +45,6 @@ pub fn bump_ext_auth_version() -> u64 {
 /// Read the current external-auth version counter.
 pub fn current_ext_auth_version() -> u64 {
     EXT_AUTH_VERSION.load(Ordering::SeqCst)
-}
-
-/// GET /api/admin/ext-auth/version — monotonic counter bumped on every
-/// `rebuild_external_auth` call. Sibling of `iam_version`; same JSON shape.
-pub async fn ext_auth_version() -> impl IntoResponse {
-    Json(serde_json::json!({ "version": current_ext_auth_version() }))
 }
 
 // ── OAuth Flow (public endpoints) ──
@@ -1372,7 +1366,7 @@ fn build_callback_uri_with(
 /// Fallible on purpose: if `load_auth_providers()` fails we must NOT proceed to
 /// `rebuild(&[])` (which would silently wipe every live provider) and must NOT
 /// bump the version counter (which would falsely signal a successful publish to
-/// `GET /_/api/admin/ext-auth/version` pollers). Callers propagate the error so
+/// `ext_auth` pollers of `GET /_/api/admin/versions`). Callers propagate the error so
 /// a provider mutation whose rebuild failed surfaces a 500 instead of a lying
 /// 2xx — mirroring how `rebuild_iam_index` errors propagate.
 pub(super) async fn rebuild_external_auth(state: &Arc<AdminState>) -> Result<(), AdminError> {

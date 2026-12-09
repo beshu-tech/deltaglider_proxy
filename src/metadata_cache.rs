@@ -104,38 +104,10 @@ impl MetadataCache {
         debug!("Metadata cache invalidate: {}", ck);
     }
 
-    /// Invalidate all cached entries whose key starts with `bucket/prefix`.
-    ///
-    /// Used for folder/prefix deletes. Iterates all entries (moka has no
-    /// native prefix query), but this is acceptable because prefix deletes
-    /// are infrequent bulk operations.
-    ///
-    /// Concurrency note: iteration walks a point-in-time snapshot of the cache.
-    /// Entries inserted by other threads *after* this iterator starts will not
-    /// be seen and therefore not invalidated. This is acceptable for the only
-    /// caller (prefix delete): a concurrent insert under a prefix being deleted
-    /// is a race the S3 caller already owns, and the 10-minute TTL bounds any
-    /// resulting staleness to one extra HEAD. We deliberately avoid moka's
-    /// `support_invalidation_closures()` (which would make this atomic) because
-    /// it adds per-entry memory overhead to *every* entry, undermining the
-    /// 50 MB budget for a rare bulk operation.
-    pub fn invalidate_prefix(&self, bucket: &str, prefix: &str) {
-        let prefix_str = Self::cache_key(bucket, prefix);
-        let mut count = 0u64;
-        // Use iter() + invalidate() — avoids requiring support_invalidation_closures()
-        // on the cache builder, which adds memory overhead to every entry.
-        for (key, _) in &self.cache {
-            if key.starts_with(&prefix_str) {
-                self.cache.invalidate(key.as_str());
-                count += 1;
-            }
-        }
-        if count > 0 {
-            debug!(
-                "Metadata cache prefix invalidate: {} ({} entries)",
-                prefix_str, count
-            );
-        }
+    /// Drop every entry (tests that count backend HEADs start from a cold cache).
+    #[cfg(test)]
+    pub fn invalidate_all(&self) {
+        self.cache.invalidate_all();
     }
 
     /// Return the number of entries currently in the cache.
@@ -220,26 +192,6 @@ mod tests {
 
         cache.invalidate("mybucket", "prefix/file.zip");
         assert!(cache.get("mybucket", "prefix/file.zip").is_none());
-    }
-
-    #[test]
-    fn test_cache_invalidate_prefix() {
-        let cache = MetadataCache::new(10 * 1024 * 1024);
-
-        // Insert entries under two different prefixes
-        cache.insert("mybucket", "releases/v1/a.zip", sample_metadata("a.zip"));
-        cache.insert("mybucket", "releases/v1/b.zip", sample_metadata("b.zip"));
-        cache.insert("mybucket", "releases/v2/c.zip", sample_metadata("c.zip"));
-        cache.insert("mybucket", "other/d.zip", sample_metadata("d.zip"));
-
-        // Invalidate all entries under releases/v1/
-        cache.invalidate_prefix("mybucket", "releases/v1/");
-
-        assert!(cache.get("mybucket", "releases/v1/a.zip").is_none());
-        assert!(cache.get("mybucket", "releases/v1/b.zip").is_none());
-        // These should still exist
-        assert!(cache.get("mybucket", "releases/v2/c.zip").is_some());
-        assert!(cache.get("mybucket", "other/d.zip").is_some());
     }
 
     #[test]

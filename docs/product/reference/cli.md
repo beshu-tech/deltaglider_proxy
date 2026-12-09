@@ -10,7 +10,7 @@ The `deltaglider_proxy` binary is both the server and its CLI. With no subcomman
 | `-l, --listen <ADDR>` | Listen address, overrides config |
 | `-v, --verbose` | Verbose logging (`trace`). `RUST_LOG`, `DGP_LOG_LEVEL` and a `log_level` that the config file sets win over it |
 | `--init` | Interactive configuration wizard, then exit |
-| `--set-bootstrap-password` | Read a password from stdin, write its bcrypt hash, then exit (alias: `--set-admin-password`) |
+| `--set-bootstrap-password` | Read a password from stdin, write its bcrypt hash, then exit |
 | `--show-env` | Print all `DGP_*` environment variables in `.env` format, then exit |
 | `--version` | Version plus build timestamp |
 

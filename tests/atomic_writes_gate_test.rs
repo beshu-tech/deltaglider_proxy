@@ -490,10 +490,6 @@ async fn a_read_only_bucket_refuses_admin_bulk_writes() {
                     "dest_prefix": "", "items": [{ "source_key": "a.txt", "relative": "a.txt" }] }),
         ),
         (
-            "objects/delete",
-            json!({ "bucket": "atombulk", "keys": ["a.txt"] }),
-        ),
-        (
             "objects/delete-jobs",
             json!({ "bucket": "atombulk", "keys": ["a.txt"], "expected": 1 }),
         ),

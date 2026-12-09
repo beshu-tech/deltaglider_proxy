@@ -162,24 +162,10 @@ pub(crate) const POISON_RETRY_SECS: i64 = 3600;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Monotonic counters bumped when a replication run settles (scheduled path) or
-/// an event-driven drain advances its cursor (event path). Mirror
-/// `PARITY_VERSION` / `IAM_VERSION` — let integration tests poll
-/// `GET …/jobs/replication-run-version` / `…/replication-event-version` for a
-/// deterministic barrier instead of sleeping. Process-local (one per proxy).
-static REPLICATION_RUN_VERSION: AtomicU64 = AtomicU64::new(0);
+/// Counter bumped when an event-driven drain advances its cursor. Tests poll it
+/// through `GET /_/api/admin/versions` instead of sleeping. Process-local.
 static REPLICATION_EVENT_VERSION: AtomicU64 = AtomicU64::new(0);
 
-// ponytail: REPLICATION_RUN_VERSION ships ahead of its first consumer — it's the
-// convention-aligned scheduled-run barrier (mirrors PARITY_VERSION) for the next
-// scheduled-run test that would otherwise reach for sleep. The event-driven sibling
-// below already has a consumer (wait_for_replication_event).
-pub fn bump_replication_run_version() -> u64 {
-    REPLICATION_RUN_VERSION.fetch_add(1, Ordering::SeqCst) + 1
-}
-pub fn current_replication_run_version() -> u64 {
-    REPLICATION_RUN_VERSION.load(Ordering::SeqCst)
-}
 pub fn bump_replication_event_version() -> u64 {
     REPLICATION_EVENT_VERSION.fetch_add(1, Ordering::SeqCst) + 1
 }

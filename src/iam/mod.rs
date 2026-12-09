@@ -51,7 +51,7 @@ pub use types::*;
 /// Incremented on every successful [`api::admin::users::rebuild_iam_index`]
 /// call (which happens after any IAM mutation: user/group CRUD, OAuth
 /// provider changes, mapping-rule edits). Exposed via
-/// `GET /_/api/admin/iam/version` so integration tests can wait for a
+/// `iam` of `GET /_/api/admin/versions` so integration tests can wait for a
 /// deterministic rebuild barrier instead of blind `sleep(1s)` — the
 /// latter is both slow AND flake-prone under CI load.
 ///

@@ -1,11 +1,8 @@
 /**
- * One "Source IPs" text field for a request rule, instead of two mutually
- * exclusive inputs (`match.source_ip` for one address, `match.source_ip_list`
- * for many). The YAML keeps both keys; this maps between them. Pure,
- * unit-tested.
+ * One "Source IPs" text field for a request rule. It maps onto
+ * `match.source_ip_list`. Pure, unit-tested.
  */
 export interface SourceIpMatch {
-  source_ip?: string;
   source_ip_list?: string[];
 }
 
@@ -73,28 +70,11 @@ export function sourceIpProblem(text: string): string | null {
 
 /** The text shown in the field for a rule's match. */
 export function sourceIpText(match: SourceIpMatch): string {
-  if (match.source_ip_list && match.source_ip_list.length > 0) return match.source_ip_list.join('\n');
-  return match.source_ip ?? '';
+  return (match.source_ip_list ?? []).join('\n');
 }
 
-/**
- * The match keys for the field's text. A single plain address becomes
- * `source_ip`; anything else (a network, or several entries) becomes
- * `source_ip_list`. When the entries equal the rule's original ones, the
- * original key is kept so an unrelated edit does not rewrite the YAML.
- */
-export function sourceIpMatch(text: string, original?: SourceIpMatch): SourceIpMatch {
+/** The match key for the field's text; an empty field sets no condition. */
+export function sourceIpMatch(text: string): SourceIpMatch {
   const entries = parseSourceIpLines(text);
-  if (entries.length === 0) return {};
-  if (original) {
-    const before = parseSourceIpLines(sourceIpText(original));
-    const same = before.length === entries.length && before.every((e, i) => e === entries[i]);
-    if (same) {
-      return original.source_ip_list && original.source_ip_list.length > 0
-        ? { source_ip_list: entries }
-        : { source_ip: entries[0] };
-    }
-  }
-  if (entries.length === 1 && !entries[0].includes('/')) return { source_ip: entries[0] };
-  return { source_ip_list: entries };
+  return entries.length === 0 ? {} : { source_ip_list: entries };
 }

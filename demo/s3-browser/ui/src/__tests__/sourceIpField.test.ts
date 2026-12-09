@@ -8,41 +8,21 @@ test('parseSourceIpLines: lines are trimmed; blank lines are dropped', () => {
   assert.deepEqual(parseSourceIpLines('203.0.113.5, 10.0.0.0/8 2001:db8::1'), ['203.0.113.5', '10.0.0.0/8', '2001:db8::1']);
 });
 
-test('sourceIpMatch chooses source_ip vs source_ip_list', () => {
+test('sourceIpMatch maps the text to source_ip_list', () => {
   // Empty field → no source-IP condition at all.
   assert.deepEqual(sourceIpMatch('  \n'), {});
-  // One plain address → source_ip.
-  assert.deepEqual(sourceIpMatch('203.0.113.5'), { source_ip: '203.0.113.5' });
-  assert.deepEqual(sourceIpMatch('2001:db8::1'), { source_ip: '2001:db8::1' });
-  // A network, even alone → source_ip_list (source_ip takes no CIDR).
-  assert.deepEqual(sourceIpMatch('10.0.0.0/8'), { source_ip_list: ['10.0.0.0/8'] });
-  // Several entries → source_ip_list.
+  // One plain address is a list of one entry.
+  assert.deepEqual(sourceIpMatch('203.0.113.5'), { source_ip_list: ['203.0.113.5'] });
   assert.deepEqual(sourceIpMatch('203.0.113.5\n198.51.100.0/24'), {
     source_ip_list: ['203.0.113.5', '198.51.100.0/24'],
   });
-  // Never both keys: the two were mutually exclusive, the server rejects both.
-  for (const t of ['1.2.3.4', '1.2.3.4\n5.6.7.8', '1.0.0.0/8']) {
-    const m = sourceIpMatch(t);
-    assert.ok(!(m.source_ip && m.source_ip_list), t);
-  }
   // A pasted list: commas and spaces separate entries too.
   assert.deepEqual(sourceIpMatch('203.0.113.5,198.51.100.0/24'), { source_ip_list: ['203.0.113.5', '198.51.100.0/24'] });
 });
 
-test('sourceIpText: loading a rule shows its entries, whichever key it used', () => {
-  assert.equal(sourceIpText({ source_ip: '203.0.113.5' }), '203.0.113.5');
+test('sourceIpText: loading a rule shows its entries', () => {
   assert.equal(sourceIpText({ source_ip_list: ['a', 'b'] }), 'a\nb');
   assert.equal(sourceIpText({}), '');
-});
-
-test('sourceIpMatch preserves the original key when the value is unchanged', () => {
-  // An unchanged single-entry list keeps its original key (no YAML churn).
-  assert.deepEqual(sourceIpMatch('203.0.113.5', { source_ip_list: ['203.0.113.5'] }), {
-    source_ip_list: ['203.0.113.5'],
-  });
-  assert.deepEqual(sourceIpMatch('203.0.113.5', { source_ip: '203.0.113.5' }), { source_ip: '203.0.113.5' });
-  // A changed value follows the normal rule.
-  assert.deepEqual(sourceIpMatch('203.0.113.6', { source_ip_list: ['203.0.113.5'] }), { source_ip: '203.0.113.6' });
 });
 
 test('sourceIpProblem: client-side validation, with the line number (issue #92 review)', () => {

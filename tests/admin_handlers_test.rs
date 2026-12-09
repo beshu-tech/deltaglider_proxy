@@ -2686,7 +2686,7 @@ async fn session_gate_error_bodies_keep_their_shape() {
         ("session gate", anon.get(api("/jobs/bucket/releases"))),
         (
             "bulk gate",
-            anon.post(api("/objects/delete")).json(&json!({})),
+            anon.post(api("/objects/delete-jobs")).json(&json!({})),
         ),
     ] {
         let got = error_body(req.send().await.unwrap()).await;

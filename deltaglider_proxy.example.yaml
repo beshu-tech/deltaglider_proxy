@@ -270,9 +270,8 @@ storage:
 #     - name: deny-anonymous-writes-from-one-host
 #       match:
 #         method: [PUT, POST, DELETE]
-#         source_ip: "203.0.113.9"
+#         source_ip_list: ["203.0.113.9"]
 #         authenticated: false
-#         config_flag: maintenance_mode
 #       action: deny
 
 

@@ -2777,14 +2777,6 @@ async fn at_disk_level_critical_reads_deletes_and_the_delete_job_work() {
             .unwrap();
         assert_eq!(head.status().as_u16(), 404, "{key} is gone");
     }
-    // The bulk delete of the file browser (a request, not a job) works too.
-    let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/delete"))
-        .json(&json!({ "bucket": bucket, "keys": ["a.txt"] }))
-        .send()
-        .await
-        .unwrap();
-    assert!(resp.status().is_success(), "{}", resp.status());
 }
 
 /// At level critical a bulk copy and a bulk move into the bucket are refused

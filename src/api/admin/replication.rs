@@ -659,7 +659,7 @@ pub async fn verify(
         let _ = db.parity_release_lease(&rule_clone.name, &owner);
         drop(db);
         replication::parity::clear_parity_phase(&rule_clone.name);
-        // Bump AFTER the terminal row is written, so a test polling parity-version
+        // Bump AFTER the terminal row is written, so a test polling the `parity` counter
         // that sees the new count also sees the settled row.
         replication::parity::bump_parity_version();
         // Deregister this run's cancel flag (only if it's still ours — a new run

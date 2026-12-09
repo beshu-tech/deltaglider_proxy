@@ -85,8 +85,7 @@ async fn env_with(phase: &str, objects: usize, in_target: bool) -> Env {
     }
     // Every HEAD of a phase reaches the fake (the stores above filled the
     // engine's metadata cache).
-    engine.metadata_cache().invalidate_prefix("b", "");
-    engine.metadata_cache().invalidate_prefix("t", "");
+    engine.metadata_cache().invalidate_all();
     let mut cfg = crate::config::Config {
         backend: crate::config::BackendConfig::Filesystem {
             path: dir.path().join("data"),

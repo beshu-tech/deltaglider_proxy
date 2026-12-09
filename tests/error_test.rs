@@ -349,20 +349,25 @@ async fn an_existing_key_over_1024_bytes_stays_reachable_and_cannot_be_written_a
     assert!(!on_disk.exists(), "DeleteObjects removed the file");
     assert!(!listed().await, "and the listing no longer shows it");
 
-    // The admin bulk delete has no length limit either (`path_guard` checks
+    // The admin delete job has no length limit either (`path_guard` checks
     // the segments, not the length).
     place(b"again");
     let admin = common::admin_http_client(&ep).await;
     let r = admin
-        .post(format!("{ep}/_/api/admin/objects/delete"))
-        .json(&serde_json::json!({ "bucket": bucket, "keys": [key] }))
+        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
+        .json(&serde_json::json!({ "bucket": bucket, "keys": [key], "expected": 1 }))
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status(), 200);
-    let answer: serde_json::Value = r.json().await.unwrap();
-    assert_eq!(answer["deleted"].as_u64(), Some(1), "{answer}");
-    assert!(!on_disk.exists(), "the bulk delete removed the file");
+    assert_eq!(r.status(), 202);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while on_disk.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the delete job did not remove the file"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 /// A user whose policy holds `${iam:username}` is not an unconditional admin:

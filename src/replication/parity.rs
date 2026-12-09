@@ -145,7 +145,7 @@ pub const CANCELLED: &str = "__parity_cancelled__";
 
 /// Monotonic counter bumped each time a background parity audit SETTLES
 /// (done/failed/cancelled). Mirrors `IAM_VERSION` — lets integration tests poll
-/// `GET …/jobs/parity-version` for a deterministic completion barrier instead of
+/// `parity` of `GET …/versions` for a deterministic completion barrier instead of
 /// sleeping. Process-local (one per proxy), matching one-process-per-TestServer.
 static PARITY_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 

@@ -168,9 +168,7 @@ pub(super) fn rebuild_bucket_derived_snapshots(
 
     // Compile operator-authored blocks into runtime form and merge
     // with synthesised public-prefix blocks. `from_config_parts`
-    // handles ordering (operator blocks first) and logs per-block
-    // warnings for unknown config_flag predicates. Phase 3b.2.b
-    // upgraded this from a silent-no-op to live dispatch.
+    // handles ordering (operator blocks first).
     let new_chain = crate::admission::AdmissionChain::from_config_parts(buckets, operator_blocks);
     state.admission_chain.store(std::sync::Arc::new(new_chain));
 }
@@ -935,7 +933,7 @@ where
 //   - A recent out-of-band mutation (e.g. from a different replica or
 //     a restore) needs to propagate faster than 5 min.
 //   - Integration tests need a deterministic barrier (same spirit as
-//     the iam/version counter — poll instead of sleep).
+//     the `iam` counter of /versions — poll instead of sleep).
 //
 // Only pulls (downloads newer state), never pushes. The push side is
 // triggered automatically by every IAM mutation via

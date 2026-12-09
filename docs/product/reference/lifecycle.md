@@ -41,7 +41,7 @@ The age of an object is the time since its creation. The proxy stamps the creati
 ```yaml
 # fragment
         action:
-          type: transition          # "archive" is accepted as an alias
+          type: transition
           destination:
             bucket: db-archive
             prefix: "cold/nightly/"

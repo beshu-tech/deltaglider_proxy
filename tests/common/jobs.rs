@@ -5,22 +5,11 @@
 use std::time::Duration;
 use tokio::time::sleep;
 
-/// Read the usage-scan refresh counter (`GET …/usage-scan-version`), bumped
+/// Read the usage-scan refresh counter (`usage_scan` of `GET …/versions`), bumped
 /// after every completed usage-scan cache insert. Sibling of
 /// [`get_iam_version`]; used by [`wait_for_usage_scan_refresh`].
 pub async fn get_usage_scan_version(client: &reqwest::Client, endpoint: &str) -> u64 {
-    let resp = client
-        .get(format!("{endpoint}/_/api/admin/usage-scan-version"))
-        .send()
-        .await
-        .expect("usage-scan-version GET");
-    assert!(
-        resp.status().is_success(),
-        "usage-scan-version must return 2xx, got {}",
-        resp.status()
-    );
-    let body: serde_json::Value = resp.json().await.expect("usage-scan-version JSON");
-    body["version"].as_u64().expect("version is u64")
+    super::get_version(client, endpoint, "usage_scan").await
 }
 
 /// Wait until the usage-scan refresh counter advances past `baseline` — i.e.
@@ -90,23 +79,10 @@ pub async fn wait_usage_scan_refresh_bounded(
 }
 
 /// Read the event-driven replication drain counter
-/// (`GET …/jobs/replication-event-version`), bumped each time the event
+/// (`replication_event` of `GET …/versions`), bumped each time the event
 /// consumer advances its cursor after handling real events.
 pub async fn get_replication_event_version(client: &reqwest::Client, endpoint: &str) -> u64 {
-    let resp = client
-        .get(format!(
-            "{endpoint}/_/api/admin/jobs/replication-event-version"
-        ))
-        .send()
-        .await
-        .expect("replication-event-version GET");
-    assert!(
-        resp.status().is_success(),
-        "replication-event-version must return 2xx (the route is public — no auth needed), got {}",
-        resp.status()
-    );
-    let body: serde_json::Value = resp.json().await.expect("event-version JSON");
-    body["version"].as_u64().expect("version is u64")
+    super::get_version(client, endpoint, "replication_event").await
 }
 
 /// Wait until the event consumer has drained at least once past `baseline`.

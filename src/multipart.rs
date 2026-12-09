@@ -1918,10 +1918,8 @@ impl MultipartStore {
             crate::config::env_parse_with_default("DGP_RELAY_FOREIGN_MIN_AGE_SECS", 3600),
         );
         let mine = self.relay_root_dir();
-        let parents = [self.relay_parent_dir(), legacy_relay_parent_dir()];
-        for entry in parents
-            .iter()
-            .filter_map(|p| fs::read_dir(p).ok())
+        for entry in fs::read_dir(self.relay_parent_dir())
+            .into_iter()
             .flat_map(|entries| entries.flatten())
         {
             let path = entry.path();
@@ -2027,16 +2025,6 @@ fn relay_part_name(part_number: u32) -> String {
 fn discard_part(part: PartData) {
     let _ = fs::remove_file(&part.path);
     drop(part);
-}
-
-/// The relay parent of releases before the relay moved into the spool. Only
-/// swept (its roots are crash debris or an older process's uploads).
-#[allow(
-    clippy::disallowed_methods,
-    reason = "sweeps the relay root of releases before the relay moved into the spool"
-)]
-fn legacy_relay_parent_dir() -> PathBuf {
-    std::env::temp_dir().join(RELAY_ROOT_DIR)
 }
 
 fn shared_spool() -> SpoolDir {

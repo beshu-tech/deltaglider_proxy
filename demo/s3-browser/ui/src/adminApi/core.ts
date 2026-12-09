@@ -272,12 +272,10 @@ export interface AdmissionBlock {
 
 interface AdmissionMatch {
   method?: string[];
-  source_ip?: string;
   source_ip_list?: string[];
   bucket?: string;
   path_glob?: string;
   authenticated?: boolean;
-  config_flag?: string;
 }
 
 type AdmissionAction =

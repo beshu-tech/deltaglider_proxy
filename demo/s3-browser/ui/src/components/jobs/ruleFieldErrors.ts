@@ -62,7 +62,7 @@ export function lifecycleRuleErrors(
     put(out, 'count', v.integer({ min: 1, max: 100_000 })(numText(action.count)));
     put(out, 'min_size_bytes', v.optional(v.integer({ min: 0 }))(numText(action.qualify?.min_size_bytes)));
   }
-  if ((action?.type === 'transition' || action?.type === 'archive') && !action.destination?.bucket?.trim()) {
+  if (action?.type === 'transition' && !action.destination?.bucket?.trim()) {
     out.destination = 'Choose the bucket to move the objects into.';
   }
   put(out, 'batch_size', BATCH(numText(rule.batch_size)));

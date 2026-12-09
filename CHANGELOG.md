@@ -11,6 +11,16 @@
   - **The self-signed TLS certificate and the JSON schema.** The certificate that the proxy generates when no certificate is configured still uses a P-256 key. The descriptions in the output of `config schema` keep their line breaks, and a field with one allowed value is written as `const`.
 - **The operator is built for the Kubernetes 1.33 API.** `k8s-openapi` 0.29 has no 1.32 API set. The operator uses only stable APIs, so it still runs on older clusters.
 
+### Removed
+
+- **The admission predicate `config_flag`.** No flag was ever defined, so a block that used it never matched. A config with `config_flag` in an admission block now fails to load, with an error that says the predicate was removed. Delete the predicate from the block.
+- **The admission predicate `source_ip`.** Use `source_ip_list` with one entry, for example `source_ip_list: ["203.0.113.9"]`. A config with `source_ip` now fails to load, and the error names `source_ip_list`. The block editor of the admin UI has one field, "Source IPs", which writes `source_ip_list`.
+- **The lifecycle action name `archive`.** It was another name for `transition`. A rule with `type: archive` now fails to load, and the error names `transition`. Change the type to `transition`; the other fields stay the same.
+- **The command-line flag `--set-admin-password`.** It was another name for `--set-bootstrap-password`. Use `--set-bootstrap-password`.
+- **The request `POST /_/api/admin/objects/delete`.** The file browser did not use it. A script that calls it must start a delete job with `POST /_/api/admin/objects/delete-jobs` instead. A delete job runs on the server, accepts folders of any size, and does not stop when the client closes the connection. The streamed `application/x-ndjson` answer of the removed request is gone with it.
+- **Five of the six counter requests, and a counter that nobody read.** The requests `GET /_/api/admin/iam/version`, `/ext-auth/version`, `/usage-scan-version`, `/jobs/parity-version` and `/jobs/replication-event-version` are replaced by one request, `GET /_/api/admin/versions`. It answers one JSON object with the counters `iam`, `ext_auth`, `usage_scan`, `parity` and `replication_event`. The counter behind `/jobs/replication-run-version` had no reader and is gone. A script that waits on one of the old requests must read the named counter of `/versions`.
+- **The sweep of the relay directory of releases before 2.3.** A directory `deltaglider-mpu-relay` in the system temporary directory, left by a proxy of such a release, now stays on disk until you remove it by hand.
+
 ### Added
 
 - **A best-vs-worst figure on the file formats page.** The top of [File formats and delta compression](docs/product/reference/file-formats.md) shows what four versions cost to store (one full copy plus the changes for a `.tar`, four full copies for a `.tar.xz`) and the typical formats on each side. A test checks every extension in the figure against its row in the table. The home page shows the same figure under the workload table.

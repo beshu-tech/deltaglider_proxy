@@ -13,8 +13,6 @@
  *     reserved `public-prefix:` prefix (which is reserved for
  *     synthesised blocks).
  *   * `match.method[]`: uppercase HTTP verbs.
- *   * `match.source_ip` and `match.source_ip_list` are mutually
- *     exclusive (only one of the two forms per block).
  *   * `match.source_ip_list` cap: 4096 entries.
  *   * `match.path_glob`: must compile (server checks this with the
  *     `glob` crate; we accept any non-empty string and trust the
@@ -44,12 +42,6 @@ const NAME_PATTERN = /^[A-Za-z0-9_:.-]+$/;
 const admissionMatchSchema = z
   .object({
     method: z.array(z.enum(METHODS)).optional(),
-    source_ip: z
-      .string()
-      .trim()
-      .min(1, 'Enter an IP address or a CIDR range.')
-      .max(64)
-      .optional(),
     source_ip_list: z
       .array(z.string().trim().min(1, 'Remove the empty source IP entry.').max(64))
       .max(4096, 'Enter at most 4096 source IPs.')
@@ -67,20 +59,7 @@ const admissionMatchSchema = z
       .max(1024)
       .optional(),
     authenticated: z.boolean().optional(),
-    config_flag: z
-      .string()
-      .trim()
-      .min(1, 'Enter a config flag.')
-      .max(128)
-      .optional(),
-  })
-  .refine(
-    (m) => !(m.source_ip && m.source_ip_list && m.source_ip_list.length > 0),
-    {
-      message: 'Use one source IP or a source IP list, not both.',
-      path: ['source_ip_list'],
-    }
-  );
+  });
 
 const admissionRejectSchema = z.object({
   type: z.literal('reject'),

@@ -939,7 +939,6 @@ mod tests {
                 "pub async fn move_objects(",
                 "invalidate_savings(&state, &req, true)",
             ),
-            ("async fn answer_bulk_delete(", ".invalidate_keys("),
         ] {
             assert!(body(head).contains(call), "{head} must call {call}");
         }
@@ -959,7 +958,6 @@ mod tests {
                 [
                     "copy_objects",
                     "move_objects",
-                    "bulk_delete",
                     "download_zip",
                     "list_all",
                     "start_delete_job",

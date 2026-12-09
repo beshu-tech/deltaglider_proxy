@@ -10,10 +10,7 @@
  *     a link to the Storage tab instead).
  *   * All match conditions in ONE card (methods, source IPs, bucket, key
  *     pattern, signed/anonymous). Source IPs is ONE text field (one IP or
- *     CIDR per line) that maps onto `source_ip` / `source_ip_list` via
- *     `sourceIpMatch` — the two YAML keys used to be two mutually exclusive
- *     inputs. `config_flag` shows only when a rule already has one (no flag
- *     can be switched on yet, so such a rule never matches).
+ *     CIDR per line) that maps onto `source_ip_list` via `sourceIpMatch`.
  *   * Action radio group at the bottom with a conditional Reject
  *     sub-form (status + optional message). One line of plain help
  *     under the radios says what the chosen action does (UX harvest
@@ -34,7 +31,6 @@ import {
   Input,
   Checkbox,
   Radio,
-  Select,
   Button,
   Space,
   Typography,
@@ -105,12 +101,10 @@ export default function AdmissionBlockEditorModal({
       name: initial.name,
       match: {
         method: initial.match.method as AdmissionBlockForm['match']['method'],
-        source_ip: initial.match.source_ip,
         source_ip_list: initial.match.source_ip_list,
         bucket: initial.match.bucket,
         path_glob: initial.match.path_glob,
         authenticated: initial.match.authenticated,
-        config_flag: initial.match.config_flag,
       },
       action: initial.action as AdmissionBlockForm['action'],
     };
@@ -143,9 +137,9 @@ export default function AdmissionBlockEditorModal({
 
   // The Source IPs text field. Seeded from the rule on open; its text is the
   // truth for the textarea (so a half-typed line is not reformatted), and
-  // every change writes the derived source_ip / source_ip_list keys.
+  // every change writes the derived source_ip_list key.
   const originalIps = useMemo(
-    () => ({ source_ip: defaults.match.source_ip, source_ip_list: defaults.match.source_ip_list }),
+    () => ({ source_ip_list: defaults.match.source_ip_list }),
     [defaults]
   );
   const [ipText, setIpText] = useState(() => sourceIpText(originalIps));
@@ -156,7 +150,6 @@ export default function AdmissionBlockEditorModal({
   // array-element error with no message of its own, which blocked Save
   // without saying why.
   const ipProblem = sourceIpProblem(ipText);
-  const configFlag = watch('match.config_flag');
 
   // The Reject status is a text field checked on blur (D9: an InputNumber
   // clamped 99 to 400 without a word). An invalid text keeps the last valid status.
@@ -195,8 +188,6 @@ export default function AdmissionBlockEditorModal({
     const compact: AdmissionBlock['match'] = {};
     const m = data.match;
     if (m.method && m.method.length > 0) compact.method = m.method;
-    if (m.source_ip && m.source_ip.trim())
-      compact.source_ip = m.source_ip.trim();
     if (m.source_ip_list && m.source_ip_list.length > 0)
       compact.source_ip_list = m.source_ip_list;
     if (m.bucket && m.bucket.trim()) compact.bucket = m.bucket.trim();
@@ -204,8 +195,6 @@ export default function AdmissionBlockEditorModal({
       compact.path_glob = m.path_glob.trim();
     if (m.authenticated !== undefined)
       compact.authenticated = m.authenticated;
-    if (m.config_flag && m.config_flag.trim())
-      compact.config_flag = m.config_flag.trim();
 
     onSave({ name: data.name, match: compact, action: data.action });
   };
@@ -288,7 +277,7 @@ export default function AdmissionBlockEditorModal({
         </FormField>
 
         {/* ONE field for source addresses: a single IP or many IPs/networks,
-            one per line. sourceIpMatch() picks source_ip or source_ip_list. */}
+            one per line. sourceIpMatch() writes source_ip_list. */}
         <FormField
           label="Source IPs"
           yamlPath="match.source_ip_list"
@@ -302,8 +291,7 @@ export default function AdmissionBlockEditorModal({
             value={ipText}
             onChange={(e) => {
               setIpText(e.target.value);
-              const m = sourceIpMatch(e.target.value, originalIps);
-              setValue('match.source_ip', m.source_ip, { shouldValidate: true });
+              const m = sourceIpMatch(e.target.value);
               setValue('match.source_ip_list', m.source_ip_list, { shouldValidate: true });
             }}
             style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}
@@ -312,7 +300,6 @@ export default function AdmissionBlockEditorModal({
             const msg =
               ipProblem ??
               errors.match?.source_ip_list?.message ??
-              errors.match?.source_ip?.message ??
               (errors.match?.source_ip_list ? 'Check the source IPs: one entry is not valid.' : null);
             return msg ? (
               <Text type="danger" role="alert" style={{ fontSize: 12 }}>
@@ -384,31 +371,6 @@ export default function AdmissionBlockEditorModal({
             )}
           />
         </FormField>
-
-        {/* The evaluator treats every flag as off for now, so the field is
-            shown only to clear one a rule already has. */}
-        {configFlag && (
-          <FormField
-            label="Config flag"
-            yamlPath="match.config_flag"
-            helpText="No flag can be switched on yet, so a rule with a flag never matches. Clear it to make the rule work."
-            style={{ marginTop: SPACE.md, marginBottom: 0 }}
-          >
-            <Controller
-              control={control}
-              name="match.config_flag"
-              render={({ field }) => (
-                <Select
-                  allowClear
-                  value={field.value}
-                  onChange={(v) => field.onChange(v)}
-                  options={[{ value: field.value ?? '', label: field.value ?? '' }]}
-                  style={{ width: '100%' }}
-                />
-              )}
-            />
-          </FormField>
-        )}
       </div>
 
       {/* Action */}

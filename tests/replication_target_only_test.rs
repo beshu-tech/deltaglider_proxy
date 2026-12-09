@@ -428,7 +428,7 @@ async fn test_admin_bulk_ops_respect_marker() {
 
     // Bulk delete ON the marked bucket → 403.
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/delete"))
+        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
         .json(&serde_json::json!({
             "bucket": "adm-dst",
             "keys": ["f.txt"]
@@ -440,7 +440,7 @@ async fn test_admin_bulk_ops_respect_marker() {
 
     // Control: the same bulk delete on the UNMARKED bucket succeeds.
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/delete"))
+        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
         .json(&serde_json::json!({
             "bucket": "adm-src",
             "keys": ["f.txt"]
@@ -450,7 +450,7 @@ async fn test_admin_bulk_ops_respect_marker() {
         .unwrap();
     assert_eq!(
         resp.status().as_u16(),
-        200,
+        202,
         "bulk delete on unmarked bucket"
     );
 }

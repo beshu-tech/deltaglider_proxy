@@ -173,8 +173,8 @@ export const ENGINEERING = {
 export const ENGINEERING_MEMBERS = ['dana', 'backup-bot'];
 
 async function iamVersion(ctx: APIRequestContext): Promise<number> {
-  const v = (await ok(ctx.get('/_/api/admin/iam/version'), 'iam version')) as { version: number };
-  return v.version;
+  const v = (await ok(ctx.get('/_/api/admin/versions'), 'versions')) as { iam: number };
+  return v.iam;
 }
 
 async function waitFor<T>(what: string, probe: () => Promise<T | undefined>, ms = 60_000): Promise<T> {

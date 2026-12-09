@@ -349,7 +349,7 @@ async fn test_update_and_delete_mapping_rule() {
 /// MUST rebuild the IAM index. Pre-fix the mapping handlers only triggered
 /// config-sync and skipped `rebuild_iam_index`, leaving stale group
 /// resolution (and split-brain across HA instances). We observe the fix via
-/// the monotonic `iam/version` counter, which is bumped INSIDE
+/// the monotonic `iam` counter, which is bumped INSIDE
 /// `rebuild_iam_index` — if the handler skips the rebuild, the version never
 /// advances and `wait_for_iam_rebuild` panics after its 5s deadline.
 #[tokio::test]

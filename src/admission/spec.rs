@@ -29,13 +29,14 @@
 //!         source_ip_list: ["203.0.113.5", "198.51.100.0/24"]
 //!       action: deny
 //!
-//!     - name: "maintenance-mode"
+//!     - name: "reject-anonymous-writes"
 //!       match:
-//!         config_flag: "maintenance_mode"
+//!         method: [PUT, DELETE]
+//!         authenticated: false
 //!       action:
 //!         type: reject
-//!         status: 503
-//!         message: "we'll be right back"
+//!         status: 403
+//!         message: "sign in to write"
 //!
 //!     - name: "allow-releases"
 //!       match:
@@ -76,7 +77,7 @@ pub struct AdmissionBlockSpec {
     ///
     /// Renamed to `match:` on the wire — `match_` is a Rust-only tweak
     /// to dodge the keyword collision.
-    #[serde(default, rename = "match")]
+    #[serde(default, rename = "match", deserialize_with = "deserialize_match")]
     pub match_: MatchSpec,
 
     /// What the block does when its predicate matches.
@@ -91,18 +92,14 @@ pub struct AdmissionBlockSpec {
 /// Field names here mirror the plan doc exactly. Stable names let the
 /// operator's YAML survive future additions; new predicates become new
 /// optional fields.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(deny_unknown_fields)]
 pub struct MatchSpec {
     /// HTTP methods the request must use. `None` = any method. Case-
     /// insensitive comparison at evaluation time; we uppercase on parse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<Vec<String>>,
-
-    /// Exact source IP. Mutually exclusive with the list / CIDR forms
-    /// — setting more than one is a parse-time error.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_ip: Option<IpAddr>,
 
     /// Source IP list. Accepts both bare IPs (`203.0.113.5`) and CIDRs
     /// (`198.51.100.0/24`). Bare IPs are promoted to `/32` or `/128`
@@ -127,15 +124,51 @@ pub struct MatchSpec {
     /// traffic".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authenticated: Option<bool>,
+}
 
-    /// Fire only while a named config flag is true. The flag registry
-    /// is not yet live (the `maintenance_mode` flag is recognised by
-    /// the compile step but always evaluates false at runtime — a
-    /// warning fires at chain-build time so operators see the gap).
-    /// Unrecognised flag names fire a separate per-block warning.
-    /// Full dispatch lands with the Phase 3b.2.c rate-limit work.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config_flag: Option<String>,
+/// Wire shape of [`MatchSpec`]. The removed predicates stay here only to
+/// fail the load with a message that names the replacement.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+struct MatchSpecWire {
+    #[serde(default)]
+    method: Option<Vec<String>>,
+    #[serde(default)]
+    source_ip: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    source_ip_list: Option<Vec<SourceIpEntry>>,
+    #[serde(default)]
+    bucket: Option<String>,
+    #[serde(default)]
+    path_glob: Option<String>,
+    #[serde(default)]
+    authenticated: Option<bool>,
+    #[serde(default)]
+    config_flag: Option<serde::de::IgnoredAny>,
+}
+
+/// `deserialize_with` of `AdmissionBlockSpec::match_`.
+fn deserialize_match<'de, D: serde::Deserializer<'de>>(d: D) -> Result<MatchSpec, D::Error> {
+    let w = MatchSpecWire::deserialize(d)?;
+    if w.source_ip.is_some() {
+        return Err(serde::de::Error::custom(
+            "match: `source_ip` was removed; use `source_ip_list` with one entry, \
+             for example `source_ip_list: [\"203.0.113.9\"]`",
+        ));
+    }
+    if w.config_flag.is_some() {
+        return Err(serde::de::Error::custom(
+            "match: `config_flag` was removed because no flag was ever defined and \
+             the predicate never matched; delete it from the block",
+        ));
+    }
+    Ok(MatchSpec {
+        method: w.method,
+        source_ip_list: w.source_ip_list,
+        bucket: w.bucket,
+        path_glob: w.path_glob,
+        authenticated: w.authenticated,
+    })
 }
 
 /// Source-IP entry accepting bare IPs and CIDRs. Parsed via a serde
@@ -383,16 +416,8 @@ pub const MAX_ADMISSION_BLOCKS: usize = 1000;
 const MAX_SOURCE_IP_LIST: usize = 4096;
 
 impl MatchSpec {
-    /// Cross-field validation. `source_ip` is mutually exclusive with
-    /// `source_ip_list` — operator must pick one form.
+    /// Cross-field validation of one block's predicates.
     fn validate(&self) -> Result<(), String> {
-        if self.source_ip.is_some() && self.source_ip_list.is_some() {
-            return Err(
-                "match: `source_ip` and `source_ip_list` are mutually exclusive — use \
-                 `source_ip_list` for multi-entry denylists and `source_ip` for a single IP"
-                    .to_string(),
-            );
-        }
         if let Some(list) = &self.source_ip_list {
             if list.len() > MAX_SOURCE_IP_LIST {
                 return Err(format!(
@@ -538,14 +563,26 @@ action:
     }
 
     #[test]
-    fn match_conflicting_source_ip_forms_is_error() {
-        let m = MatchSpec {
-            source_ip: Some("203.0.113.5".parse().unwrap()),
-            source_ip_list: Some(vec![]),
-            ..Default::default()
-        };
-        let err = m.validate().unwrap_err();
-        assert!(err.contains("mutually exclusive"));
+    fn removed_source_ip_predicate_names_its_replacement() {
+        let err = serde_yaml::from_str::<AdmissionBlockSpec>(
+            "name: x\nmatch: { source_ip: 203.0.113.5 }\naction: deny\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("source_ip_list"), "{err}");
+    }
+
+    #[test]
+    fn removed_config_flag_predicate_is_a_load_error() {
+        let err = serde_yaml::from_str::<AdmissionBlockSpec>(
+            "name: x\nmatch: { config_flag: maintenance_mode }\naction: deny\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("config_flag") && err.contains("removed"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -751,7 +788,7 @@ action:
                 AdmissionBlockSpec {
                     name: "maint".into(),
                     match_: MatchSpec {
-                        config_flag: Some("maintenance_mode".into()),
+                        authenticated: Some(false),
                         ..Default::default()
                     },
                     action: ActionSpec::Tagged(TaggedAction::Reject {

@@ -325,7 +325,7 @@ async fn a_key_listed_in_both_forms_is_headed_in_both() {
     let (engine, fake) = counted_engine().await;
     let keys = crate::deltaglider::store_deltas(&engine, "d", 2).await;
     fake.insert_object(&format!("b/{}", keys[1]), b"leftover", &[]);
-    engine.metadata_cache().invalidate_prefix("b", "");
+    engine.metadata_cache().invalidate_all();
     let row = run_kind(engine, &fake, "reencrypt").await;
     assert_eq!(row.status, "completed", "{row:?}");
     assert_eq!(row.objects_failed, 0, "{row:?}");
@@ -372,7 +372,7 @@ async fn store_marked(engine: &crate::deltaglider::DynEngine, n: usize) {
             .await
             .unwrap();
     }
-    engine.metadata_cache().invalidate_prefix("b", "");
+    engine.metadata_cache().invalidate_all();
 }
 
 /// P6.1 + P6.2 + N1: a re-encrypt that rewrites an object HEADs the
@@ -567,7 +567,7 @@ async fn reencrypt_lists_the_bucket_once() {
     let (engine, fake) = counted_engine().await;
     store_marked(&engine, 5).await;
     crate::deltaglider::store_deltas(&engine, "d", 3).await;
-    engine.metadata_cache().invalidate_prefix("b", "");
+    engine.metadata_cache().invalidate_all();
     let row = run_kind(engine, &fake, "reencrypt").await;
     assert_eq!(row.status, "completed", "{row:?}");
     assert_eq!(row.objects_total, Some(8), "{row:?}");
@@ -634,7 +634,7 @@ async fn a_resumed_walk_lists_the_references() {
     let (engine, fake) = counted_engine().await;
     store_marked(&engine, 3).await;
     crate::deltaglider::store_deltas(&engine, "d", 2).await;
-    engine.metadata_cache().invalidate_prefix("b", "");
+    engine.metadata_cache().invalidate_all();
     let dir = tempfile::tempdir().unwrap();
     let config: SharedConfig = crate::config::Config::default().into_shared();
     let state = AppState::for_tests(engine);

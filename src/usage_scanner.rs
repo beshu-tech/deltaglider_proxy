@@ -17,7 +17,7 @@ use crate::storage::StorageBackend as _;
 
 /// Monotonic counter bumped after every completed usage-scan cache insert.
 /// Sibling of `iam::IAM_VERSION` / `EXT_AUTH_VERSION`: lets integration tests
-/// poll `GET /_/api/admin/usage-scan-version` for a deterministic scan-refresh
+/// poll ``usage_scan` of GET /_/api/admin/versions` for a deterministic scan-refresh
 /// barrier instead of blind `sleep(500ms)` polls (CLAUDE.md testability rule:
 /// "future async state changes … should follow the same pattern: a monotonic
 /// counter bumped after the new state is published"). Process-local: the

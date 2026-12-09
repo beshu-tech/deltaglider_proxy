@@ -1562,7 +1562,7 @@ async fn test_event_driven_replication_copies_and_deletes() {
     }
 
     let endpoint = server.endpoint();
-    // The jobs/*-version routes are public (like iam/version), so the barrier
+    // The versions route is public, so the barrier
     // can be polled with a plain, unauthenticated client.
     let http = reqwest::Client::new();
 

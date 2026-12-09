@@ -33,7 +33,7 @@ use super::{Action, AdmissionChain, Decision, Match, Predicates};
 ///   traffic.
 /// - `source_ip` is the peer IP from axum `ConnectInfo`. `None` when the
 ///   middleware couldn't determine it (synthetic trace inputs, unit
-///   tests) — operator-authored `source_ip` / `source_ip_list` predicates
+///   tests) — operator-authored `source_ip_list` predicates
 ///   evaluate false when the IP is unknown, by design: we'd rather
 ///   fail-closed on a deny rule than leak through on missing data.
 #[derive(Debug, Clone)]
@@ -201,8 +201,8 @@ pub(super) fn bucket_matches(p: &Predicates, req: &RequestInfo<'_>) -> bool {
     p.bucket.as_ref().is_none_or(|b| b == req.bucket)
 }
 
-/// The `method`, `source_ip`, `authenticated` and `config_flag` predicates.
-/// The last three describe the request as a whole. `method` names the method
+/// The `method`, `source_ip_list` and `authenticated` predicates.
+/// The last two describe the request as a whole. `method` names the method
 /// of the request line, or, for a resource that the request reaches beyond it,
 /// the effect on that resource (`req.method` is then the effect's method), see
 /// [`MethodView`]. `GET` and `HEAD` are ONE read: for a block with a `bucket`
@@ -259,9 +259,7 @@ pub(super) fn request_facts_match(
             }
         }
     }
-    // No flag registry exists yet — every config_flag predicate fails
-    // closed (the chain builder warns per block).
-    p.config_flag.is_none()
+    true
 }
 
 /// The single admission predicate currently implemented. Conditions for a
@@ -668,34 +666,6 @@ mod tests {
             evaluate(&chain, &req2),
             Decision::AllowAnonymous { .. }
         ));
-    }
-
-    #[test]
-    fn evaluator_config_flag_predicate_fails_closed_without_flag_registry() {
-        // No flag registry exists yet (lands with Phase 3b.2.c).
-        // The predicate evaluates false, so the block never fires.
-        use crate::admission::spec::{ActionSpec, AdmissionBlockSpec, MatchSpec, TaggedAction};
-        let block = AdmissionBlockSpec {
-            name: "maint".into(),
-            match_: MatchSpec {
-                config_flag: Some("maintenance_mode".into()),
-                ..Default::default()
-            },
-            action: ActionSpec::Tagged(TaggedAction::Reject {
-                status: 503,
-                message: None,
-            }),
-        };
-        let chain = chain_from_spec(vec![block]);
-        let req = RequestInfo {
-            method: "GET",
-            bucket: "any",
-            key: Some("any"),
-            list_prefix: None,
-            authenticated: false,
-            source_ip: None,
-        };
-        assert_eq!(evaluate(&chain, &req), Decision::Continue { matched: None });
     }
 
     #[test]

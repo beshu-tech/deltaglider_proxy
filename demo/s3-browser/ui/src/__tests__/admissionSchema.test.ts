@@ -19,14 +19,11 @@ test('the name messages', () => {
 test('every message is a sentence', () => {
   const all = [
     ...messages({ ...valid, name: '' }),
-    ...messages({ ...valid, match: { source_ip: ' ' } }),
     ...messages({ ...valid, match: { source_ip_list: [' '] } }),
-    ...messages({ ...valid, match: { source_ip: '10.0.0.1', source_ip_list: ['10.0.0.2'] } }),
     ...messages({ ...valid, match: { bucket: ' ' } }),
     ...messages({ ...valid, match: { path_glob: ' ' } }),
-    ...messages({ ...valid, match: { config_flag: ' ' } }),
     ...messages({ ...valid, action: { type: 'reject', status: 200 } }),
   ];
-  expect(all.length).toBeGreaterThanOrEqual(8);
+  expect(all.length).toBeGreaterThanOrEqual(6);
   for (const m of all) expect(m).toMatch(/^[A-Z].*\.$/);
 });

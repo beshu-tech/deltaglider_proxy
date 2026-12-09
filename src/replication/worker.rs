@@ -701,10 +701,6 @@ pub async fn run_rule_gated(
         Ok(decision.status.to_string())
     }
     .await;
-    // Settle barrier: bump AFTER the terminal row is written so a test polling
-    // the run-version sees the settled run. The single chokepoint all scheduled
-    // runs pass through.
-    super::state_store::bump_replication_run_version();
     lease_guard.finish();
     let status = settle_result?;
 

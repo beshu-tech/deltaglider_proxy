@@ -584,7 +584,9 @@ mod tests {
     fn with_methods(methods: &[&str]) -> AdmissionBlockSpec {
         let mut b = block("no-mutation", None, None, deny());
         b.match_.method = Some(methods.iter().map(|m| m.to_string()).collect());
-        b.match_.source_ip = Some("10.1.2.3".parse().unwrap());
+        b.match_.source_ip_list = Some(vec![crate::admission::spec::SourceIpEntry::from_net(
+            "10.1.2.3/32".parse().unwrap(),
+        )]);
         b
     }
 

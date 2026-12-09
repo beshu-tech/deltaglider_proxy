@@ -33,6 +33,7 @@ mod scanner;
 mod sessions;
 pub(crate) mod storage;
 pub(crate) mod users;
+mod versions;
 
 use parking_lot::RwLock;
 use std::sync::Arc;
@@ -95,8 +96,7 @@ pub use groups::{
 };
 pub use jobs::{
     get_job as jobs_get, job_action as jobs_action, job_failures as jobs_failures,
-    job_parity_version, job_preview as jobs_preview, job_preview_status as jobs_preview_status,
-    job_replication_event_version, job_replication_run_version, job_runs as jobs_runs,
+    job_preview as jobs_preview, job_preview_status as jobs_preview_status, job_runs as jobs_runs,
     job_verify_cancel as jobs_verify_cancel, job_verify_start as jobs_verify_start,
     job_verify_status as jobs_verify_status, list_jobs as jobs_list,
 };
@@ -106,8 +106,8 @@ pub use maintenance::{
     start_migrate as maintenance_start_migrate, start_reencrypt as maintenance_start_reencrypt,
 };
 pub use objects::{
-    bulk_delete as bulk_delete_objects, cancel_delete_job, copy_objects, download_zip,
-    list_all as list_all_objects, move_objects, start_delete_job,
+    cancel_delete_job, copy_objects, download_zip, list_all as list_all_objects, move_objects,
+    start_delete_job,
 };
 pub use savings::{get_savings, SavingsCache};
 pub use scanner::{
@@ -117,10 +117,10 @@ pub use scanner::{
 pub use sessions::{list_sessions, revoke_session, revoke_user_sessions};
 pub use storage::storage_status;
 pub use users::{
-    clone_user, create_user, delete_user, get_canned_policies, iam_version, list_users,
-    rotate_user_keys, update_user, usage_scan_version, CloneUserRequest, CreateUserRequest,
-    RotateKeysRequest, UpdateUserRequest,
+    clone_user, create_user, delete_user, get_canned_policies, list_users, rotate_user_keys,
+    update_user, CloneUserRequest, CreateUserRequest, RotateKeysRequest, UpdateUserRequest,
 };
+pub use versions::versions;
 
 /// Type alias for the tracing reload handle.
 pub type LogReloadHandle =

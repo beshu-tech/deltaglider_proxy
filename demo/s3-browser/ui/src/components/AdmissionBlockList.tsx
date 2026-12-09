@@ -281,7 +281,6 @@ function matchSummary(match: AdmissionBlock['match']): string {
   const parts: string[] = [];
   if (match.method && match.method.length > 0)
     parts.push(`methods: ${match.method.join(',')}`);
-  if (match.source_ip) parts.push(`source_ip: ${match.source_ip}`);
   if (match.source_ip_list && match.source_ip_list.length > 0)
     parts.push(
       `source_ip_list: ${match.source_ip_list.length} ${
@@ -292,7 +291,6 @@ function matchSummary(match: AdmissionBlock['match']): string {
   if (match.path_glob) parts.push(`path_glob: ${match.path_glob}`);
   if (match.authenticated !== undefined)
     parts.push(`auth: ${match.authenticated ? 'yes' : 'no'}`);
-  if (match.config_flag) parts.push(`flag: ${match.config_flag}`);
   if (parts.length === 0) return 'matches every request';
   return parts.join(' · ');
 }

@@ -468,10 +468,6 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         .route("/_/api/admin/objects/copy", post(admin::copy_objects))
         .route("/_/api/admin/objects/move", post(admin::move_objects))
         .route(
-            "/_/api/admin/objects/delete",
-            post(admin::bulk_delete_objects),
-        )
-        .route(
             "/_/api/admin/objects/delete-jobs",
             post(admin::start_delete_job),
         )
@@ -503,40 +499,9 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             post(admin::open_browser_connect),
         )
         .route("/_/api/iam/identity", post(admin::resolve_iam_identity))
-        // Monotonic rebuild counter. Public by design — exposes an opaque
-        // number and is consumed by integration tests + internal tooling
-        // to barrier on IAM mutations without a blind `sleep(1s)`.
-        .route("/_/api/admin/iam/version", get(admin::iam_version))
-        // Sibling of iam/version: monotonic counter bumped after every completed
-        // usage-scan cache insert. Public (opaque number, no state leak) — lets
-        // tests poll a deterministic scan-refresh barrier instead of blind sleeps.
-        .route(
-            "/_/api/admin/usage-scan-version",
-            get(admin::usage_scan_version),
-        )
-        // Sibling of iam/version: monotonic counter bumped on every external-auth
-        // (OAuth/OIDC provider) rebuild. Public for the same reasons.
-        .route(
-            "/_/api/admin/ext-auth/version",
-            get(admin::external_auth::ext_auth_version),
-        )
-        // Monotonic settle counters for the jobs subsystem. Public by design —
-        // each exposes an opaque number (no PII / config leak) and is consumed
-        // by integration tests + internal tooling to barrier on background-job
-        // completion (parity audit / scheduled run / event-driven drain)
-        // without a blind `sleep`.
-        .route(
-            "/_/api/admin/jobs/parity-version",
-            get(admin::job_parity_version),
-        )
-        .route(
-            "/_/api/admin/jobs/replication-run-version",
-            get(admin::job_replication_run_version),
-        )
-        .route(
-            "/_/api/admin/jobs/replication-event-version",
-            get(admin::job_replication_event_version),
-        )
+        // Every settle counter in one object. Public by design: opaque numbers
+        // that tests and tools poll as a barrier instead of a blind `sleep`.
+        .route("/_/api/admin/versions", get(admin::versions))
         .route("/_/api/whoami", get(admin::whoami))
         // OAuth flow (public — browser redirects back here)
         .route(

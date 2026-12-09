@@ -244,7 +244,7 @@ A config write that makes a bucket that holds objects start to encrypt with a pr
 | `POST` | `/_/api/admin/groups/:id/clone` | Clone a group |
 | `POST` | `/_/api/admin/groups/:id/members` | Add user to group |
 | `DELETE` | `/_/api/admin/groups/:id/members/:user_id` | Remove user from group |
-| `GET` | `/_/api/admin/iam/version` | Monotonic IAM-index rebuild counter for deterministic diagnostics/tests |
+| `GET` | `/_/api/admin/versions` | Public. One JSON object with the monotonic counters `iam`, `ext_auth`, `usage_scan`, `parity` and `replication_event`. Each counter goes up after its state is live: an IAM-index rebuild, an external-auth rebuild, a completed usage scan, a settled parity audit, and an advance of the event-driven replication cursor. Tests and tools poll it to wait for background work without a fixed sleep. |
 | `GET` | `/_/api/admin/policies` | List canned policy templates (any live session; was public before the fingerprint hardening) |
 
 ## External auth (OAuth / OIDC)
@@ -260,7 +260,6 @@ A config write that makes a bucket that holds objects start to encrypt with a pr
 | `POST` | `/_/api/admin/ext-auth/mappings/preview` | Preview which groups a given identity would be assigned |
 | `GET` | `/_/api/admin/ext-auth/identities` | List external identities (read-only, not gated) |
 | `POST` | `/_/api/admin/ext-auth/sync-memberships` | Re-evaluate mapping rules and sync group memberships |
-| `GET` | `/_/api/admin/ext-auth/version` | Monotonic external-auth rebuild counter (sibling of `iam/version`) for deterministic diagnostics/tests |
 
 No response carries a provider's `client_secret`: it reads `****`. An OIDC provider's `extra_config` takes `allow_local` and `ca_cert_path` for an identity provider in a private network (see [How to set up SSO](../how-to/set-up-sso.md#an-identity-provider-in-a-private-network)).
 
@@ -327,14 +326,13 @@ Server-side helpers behind the embedded S3 browser's bulk actions.
 | `GET` | `/_/api/admin/objects/list` | List all keys under a bucket/prefix |
 | `POST` | `/_/api/admin/objects/copy` | Server-side copy of selected objects. With `"no_overwrite": true` the proxy writes no destination key that holds an object. It checks each item while it holds the write lock of that key. It reports the items it left out in `skipped` and `skipped_items`, and does not count them as failures |
 | `POST` | `/_/api/admin/objects/move` | Server-side move (copy + delete). It takes `no_overwrite` as the copy does. The source of a skipped item is not deleted |
-| `POST` | `/_/api/admin/objects/delete` | Bulk delete selected objects |
 | `POST` | `/_/api/admin/objects/delete-jobs` | Start a delete job: folders of any size and selected objects, deleted on the server |
 | `POST` | `/_/api/admin/objects/delete-jobs/:id/cancel` | Stop a delete job |
 | `GET` | `/_/api/admin/objects/zip` | Stream selected objects as a ZIP |
 
 When the disk of the destination is full (see [Disk watermarks](capacity-planning.md#disk-watermarks)), a copy or a move answers `503` with the fixed message "Uploads are paused because the server's disk is full. Retry later.", the field `reason: "uploads-paused"` in the JSON body, and the header `x-deltaglider-reason: uploads-paused`. When the disk becomes full during the request, each item that the proxy could not copy is listed under `failures` with the same message and `reason: "uploads-paused"`. The message names no path.
 
-These endpoints accept an admin GUI session and also the browser session of a user without admin rights (the session that an access-key sign-in in the file browser creates). For an admin session, the session is the authorization boundary. For a user without admin rights, the proxy checks every key against that user's own IAM permissions before it touches the key, with the same rules as the S3 API, including `aws:SourceIp` conditions. A copy needs `read` on the source key and `write` on the destination key; a move needs `delete` on the source key too; a delete needs `delete`; a ZIP needs `read`. A key that the user may not use is not touched: the response lists it under `failures` with an `AccessDenied` error, and the other keys are processed. A ZIP leaves such a key out and names it in the skip report inside the archive; when no selected key may be read, the ZIP answers `403`. A folder listing (`objects/list`) returns only the keys that the user can see, like an S3 `LIST`. It reads the backend in the same way as an S3 `LIST`: the proxy reads only the prefixes that the user's policy can reach, and when it must skip hidden keys, it reads pages of 1000 keys and the whole folder listing sends at most `advanced.filtered_list_max_engine_pages` backend requests (about 50,000 keys with the default). A folder that holds more hidden keys than that limit can read makes the request fail with `400`, because a partial folder must not become the selection of a copy, move or delete; select a narrower folder instead. Because a move deletes its sources only when every copy of the request succeeded, one denied key keeps all the sources of that request in place. The file browser sends a copy or a move in requests of at most 500 objects, so a denied key keeps only the sources of its own batch in place. The file browser also stops listing the selected folders as soon as the selection passes 10,000 objects, the limit of one request. In open mode (`authentication: none`) an open browser session may use the endpoints without checks, like the S3 API in open mode.
+These endpoints accept an admin GUI session and also the browser session of a user without admin rights (the session that an access-key sign-in in the file browser creates). For an admin session, the session is the authorization boundary. For a user without admin rights, the proxy checks every key against that user's own IAM permissions before it touches the key, with the same rules as the S3 API, including `aws:SourceIp` conditions. A copy needs `read` on the source key and `write` on the destination key; a move needs `delete` on the source key too; a delete job needs `delete`; a ZIP needs `read`. A key that the user may not use is not touched: a copy or move lists it under `failures` with an `AccessDenied` error, a delete job leaves it in place, and the other keys are processed. A ZIP leaves such a key out and names it in the skip report inside the archive; when no selected key may be read, the ZIP answers `403`. A folder listing (`objects/list`) returns only the keys that the user can see, like an S3 `LIST`. It reads the backend in the same way as an S3 `LIST`: the proxy reads only the prefixes that the user's policy can reach, and when it must skip hidden keys, it reads pages of 1000 keys and the whole folder listing sends at most `advanced.filtered_list_max_engine_pages` backend requests (about 50,000 keys with the default). A folder that holds more hidden keys than that limit can read makes the request fail with `400`, because a partial folder must not become the selection of a copy, move or delete; select a narrower folder instead. Because a move deletes its sources only when every copy of the request succeeded, one denied key keeps all the sources of that request in place. The file browser sends a copy or a move in requests of at most 500 objects, so a denied key keeps only the sources of its own batch in place. The file browser also stops listing the selected folders as soon as the selection passes 10,000 objects, the limit of one request. In open mode (`authentication: none`) an open browser session may use the endpoints without checks, like the S3 API in open mode.
 
 ### `POST /_/api/admin/objects/delete-jobs`
 
@@ -355,38 +353,6 @@ The proxy checks the request before it starts the job. The request fails with `4
 The job then runs on the proxy, as described in [Delete jobs](jobs.md#delete-jobs). Its row is `maintenance:<id>` in `GET /_/api/admin/jobs`, and the `deletes` list of `GET /_/api/admin/jobs/bucket/:bucket` shows it while it runs.
 
 `POST /_/api/admin/objects/delete-jobs/:id/cancel` stops the job after its current page. An admin session can stop any delete job; the session of a user without admin rights can stop only the jobs that the user started, and gets `403` for the others. The answer is `{"status": "cancelling"}`, or `{"status": "cancelled"}` for a job that had not started yet. A job that already ended gets `409`.
-
-### `POST /_/api/admin/objects/delete`
-
-The request body names one bucket and at most 10,000 keys in that bucket:
-
-```json
-{ "bucket": "releases", "keys": ["builds/v1/app.zip", "builds/v1/notes.txt"] }
-```
-
-Before the proxy deletes anything, it checks the request. The request fails with `400` when the body is not valid (for example, an invalid bucket name or a key that starts with `/`), names no key, or names more than 10,000 keys. It fails with `403` when the bucket is the coordination bucket or accepts only replication writes, and with `409` when a maintenance job holds the bucket. These errors keep their status codes in both forms of the answer that are described below.
-
-The proxy deletes the keys folder by folder, and it works on several folders at the same time. A key that does not exist counts as deleted, because the outcome is the same: the key is absent. When a maintenance job starts on the bucket during the delete, the proxy stops before the next key, counts the remaining keys as failed, and reports them in one entry of `failures`. The delete runs in a task of its own on the proxy. When the client closes the connection, for example because the user closes the browser tab, the task does not stop: it deletes the remaining keys, records an `ObjectDeleted` event for each key that it deletes, and writes the `bulk_delete` audit entry when it ends.
-
-Without an `Accept: application/x-ndjson` header, the proxy answers once, after the last key, with `200` and a JSON body:
-
-```json
-{ "deleted": 2, "failed": 0, "failures": [] }
-```
-
-The `failures` list holds at most 100 entries, each with the `key` and its `error`.
-
-**Streamed answer.** A request with the header `Accept: application/x-ndjson` gets its answer while the delete runs, as newline-delimited JSON with `Content-Type: application/x-ndjson`. The proxy sends one line each time a key is finished. The line holds the running totals of the request: `done` is the number of finished keys, and `deleted` and `failed` divide that number. A line does not name its key. The keys of different folders finish in no fixed order, but the value of `done` grows by one with each line. After the last key, the proxy sends one more line, which holds the same JSON object that a request without the header gets as its body:
-
-```
-{"done":1,"deleted":1,"failed":0}
-{"done":2,"deleted":2,"failed":0}
-{"deleted":2,"failed":0,"failures":[]}
-```
-
-The proxy sends the status `200` and the headers when the delete starts, so a failure after that point cannot change the status. When the delete task fails on the proxy, the last line is `{"error": "<message>"}` instead of the answer. When the stream ends without its last line, the connection broke; the delete still finishes on the proxy. The response carries `Cache-Control: no-store` and `X-Accel-Buffering: no`, so that nginx passes each line on as it arrives. Another reverse proxy that buffers response bodies delivers all the lines together at the end, which still gives a correct answer but no progress.
-
-The file browser asks for the streamed answer, so its progress bar counts each deleted key. It sends a delete in requests of at most 500 keys, one request at a time, and Cancel stops the run after the request in flight. A client that does not send the header, such as a script or an older file browser, gets the single JSON answer.
 
 ### `GET /_/api/admin/objects/zip`
 
@@ -442,7 +408,6 @@ maintenance one-offs are DB-born. See [replication.md](replication.md) and
 | `POST` | `/_/api/admin/jobs/reencrypt` | `{"buckets": [...], "open_window": false, "purge_plaintext_versions": false}` (max 100 buckets) → one durable re-encrypt job per bucket: `{started: [{bucket, job_id}], errors: [{bucket, error}]}`. `open_window: true` first checks that no job is active on the bucket, then opens the bucket's conversion window, or keeps the marker of the bucket that is there with its run id and its cutoff (also one whose deadline passed), so that clients read its plaintext history while the job runs. The job gets the run id of the marker: it extends the deadline at its start, and it removes the marker when it converted every object. This is **Resume**. When the request created a marker and then cannot queue the job, it removes that marker. A job without `open_window` has no run id: it never extends or removes a marker, and in a bucket that encrypts it reports every object without encryption as adopted. `purge_plaintext_versions: true` makes the job delete the noncurrent plaintext versions of a versioned bucket after it converted every object ([Old versions on a versioned backend](encryption.md#old-versions-on-a-versioned-backend)). A bucket whose job would encrypt with a proxy key gets a fresh atomic-writes probe of its backend first, before a window opens; a backend without atomic writes refuses it with an entry `{bucket, error, atomic_writes}` in `errors`. When no job starts and a bucket was refused that way, the status is `409` (same body). |
 | `POST` | `/_/api/admin/jobs/backfill-metadata` | `{"buckets": [...], "refresh_last_modified": false}` (max 100) → one durable metadata-backfill job per bucket, with the same response as re-encrypt. `409` while a bucket holds a conversion marker. See [Jobs](jobs.md#metadata-heal). |
 | `POST` | `/_/api/admin/buckets/:bucket/migrate` | `{"target_backend": "...", "delete_source": false, "target": "empty"}` → `202 Accepted` + `{job_id, id: "maintenance:<n>", bucket, from_backend, to_backend, target}`. `target: "empty"` (default) makes the job fail when the destination bucket already holds objects; `target: "mirror"` deletes the destination objects that the source does not hold. A bucket that would encrypt with a proxy key on the target gets a fresh atomic-writes probe of the target; a target without atomic writes answers `409 {"error": "atomic_writes_required", "message", "atomic_writes"}`. A move out of a read-only bucket is allowed. |
-| `GET` | `/_/api/admin/jobs/parity-version`, `/_/api/admin/jobs/replication-run-version`, `/_/api/admin/jobs/replication-event-version` | Public monotonic counters (`{version}`), bumped when a parity audit settles, when a scheduled replication run settles, and when event-driven replication advances its cursor. Like `iam/version`, they let tests and tools wait for background work without a fixed sleep. `GET /_/api/admin/usage-scan-version` does the same for completed usage scans. |
 | `GET` | `/_/api/admin/jobs/bucket/:bucket` | The bucket's active maintenance job, if any: status, phase and counts only, no config detail. Session-light: browser-lift sessions can read it (the busy banner in the object browser uses it). A session that may not list the bucket gets `403`. |
 | `GET` | `/_/api/admin/storage/status` | Whether the disks can take uploads. Session-light, with two views. An admin session gets `state` (`checking`, `healthy`, `filling_up`, `large_paused` or `backend_paused`), `largest_file` in bytes, and by state the tightest or full `disk` (`path`, `free_bytes`, `total_bytes`) or the full `backends` (`name`, `path`, `free_bytes`) with `large_uploads_paused`, plus `measured_secs_ago` (the age of the disk reports; `null` when the figures are live). While large uploads are paused, a single PUT at or under the spool threshold still passes and a new multipart upload of any size is refused. Any other session gets only `largest_file` and `uploads_paused` (true only when the spool refuses). |
 

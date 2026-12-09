@@ -10,7 +10,7 @@ interface LifecycleQualifySpec {
 export type LifecycleAction =
   | 'delete'
   | {
-      type: 'transition' | 'archive';
+      type: 'transition';
       destination: {
         bucket: string;
         prefix?: string;

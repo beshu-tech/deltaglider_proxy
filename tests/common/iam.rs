@@ -7,23 +7,30 @@ use tokio::time::sleep;
 
 /// Fetch the current IAM rebuild counter from the proxy.
 ///
-/// Backed by `GET /_/api/admin/iam/version`, which is incremented by
+/// Backed by `iam` of `GET /_/api/admin/versions`, which is incremented by
 /// [`src/api/admin/users.rs::rebuild_iam_index`] after every IAM
 /// mutation (user/group CRUD, OAuth provider changes, etc.). Used by
 /// [`wait_for_iam_rebuild`] as the barrier primitive.
 pub async fn get_iam_version(client: &reqwest::Client, endpoint: &str) -> u64 {
+    get_version(client, endpoint, "iam").await
+}
+
+/// One counter of `GET /_/api/admin/versions`, by name.
+pub async fn get_version(client: &reqwest::Client, endpoint: &str, name: &str) -> u64 {
     let resp = client
-        .get(format!("{endpoint}/_/api/admin/iam/version"))
+        .get(format!("{endpoint}/_/api/admin/versions"))
         .send()
         .await
-        .expect("iam/version GET");
+        .expect("versions GET");
     assert!(
         resp.status().is_success(),
-        "iam/version must return 2xx, got {}",
+        "versions must return 2xx, got {}",
         resp.status()
     );
-    let body: serde_json::Value = resp.json().await.expect("iam/version JSON");
-    body["version"].as_u64().expect("version is u64")
+    let body: serde_json::Value = resp.json().await.expect("versions JSON");
+    body[name]
+        .as_u64()
+        .unwrap_or_else(|| panic!("versions has no counter {name}: {body}"))
 }
 
 /// Wait until the proxy's IAM rebuild counter advances past `baseline`.
@@ -64,24 +71,13 @@ pub async fn wait_for_iam_rebuild(client: &reqwest::Client, endpoint: &str, base
 
 /// Read the proxy's external-auth (OAuth/OIDC provider) version counter.
 ///
-/// Backed by `GET /_/api/admin/ext-auth/version`, incremented by
+/// Backed by `ext_auth` of `GET /_/api/admin/versions`, incremented by
 /// `rebuild_external_auth` (src/api/admin/external_auth.rs) AFTER the
 /// rebuilt provider set is live. Sibling of [`get_iam_version`]. Used by
 /// [`wait_for_ext_auth_rebuild`] as the barrier primitive for provider
 /// mutations.
 pub async fn get_ext_auth_version(client: &reqwest::Client, endpoint: &str) -> u64 {
-    let resp = client
-        .get(format!("{endpoint}/_/api/admin/ext-auth/version"))
-        .send()
-        .await
-        .expect("ext-auth/version GET");
-    assert!(
-        resp.status().is_success(),
-        "ext-auth/version must return 2xx, got {}",
-        resp.status()
-    );
-    let body: serde_json::Value = resp.json().await.expect("ext-auth/version JSON");
-    body["version"].as_u64().expect("version is u64")
+    get_version(client, endpoint, "ext_auth").await
 }
 
 /// Wait until the proxy's external-auth rebuild counter advances past

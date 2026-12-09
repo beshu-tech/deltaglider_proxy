@@ -710,13 +710,13 @@ test('7. backup export downloads a zip; audit log shows actors; Jobs lists the b
 test('8. cross-origin admin POST refused; HTML served sandboxed; anonymous content-type override refused', async () => {
   await ensureSignedIn();
   // Cross-origin POST with the session cookie: refused before the handler.
-  const evil = await page.request.post('/_/api/admin/objects/delete', {
+  const evil = await page.request.post('/_/api/admin/objects/delete-jobs', {
     headers: { Origin: 'https://evil.example' },
     data: { bucket: BUCKET, keys: ['notes.txt'] },
   });
   expect(evil.status()).toBe(403);
   expect(await evil.text()).toContain('cross_origin_request');
-  const evil2 = await page.request.post('/_/api/admin/objects/delete', {
+  const evil2 = await page.request.post('/_/api/admin/objects/delete-jobs', {
     headers: { 'Sec-Fetch-Site': 'cross-site' },
     data: { bucket: BUCKET, keys: ['notes.txt'] },
   });

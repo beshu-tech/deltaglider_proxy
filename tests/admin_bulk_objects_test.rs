@@ -148,42 +148,40 @@ async fn test_bulk_move_atomic_delete() {
     }
 }
 
-/// Bulk delete is idempotent — missing keys are reported as deleted.
+/// A delete job is idempotent: a key that is already absent does not fail it.
 #[tokio::test]
-async fn test_bulk_delete_idempotent_on_missing() {
+async fn test_delete_job_is_idempotent_on_missing_keys() {
     let server = TestServer::filesystem().await;
-    let http = reqwest::Client::new();
+    let http = server.http();
     let admin = admin_http_client(&server.endpoint()).await;
+    let ep = server.endpoint();
     let bucket = server.bucket();
 
-    http.put(format!("{}/{}/exists.txt", server.endpoint(), bucket))
+    http.put(format!("{ep}/{bucket}/exists.txt"))
         .body(b"x".to_vec())
         .send()
         .await
         .unwrap();
 
-    let body = json!({
-        "bucket": bucket,
-        "keys": ["exists.txt", "ghost.txt"]
-    });
     let resp = admin
-        .post(format!("{}/_/api/admin/objects/delete", server.endpoint()))
-        .json(&body)
+        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
+        .json(&json!({ "bucket": bucket, "keys": ["exists.txt", "ghost.txt"], "expected": 2 }))
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status().as_u16(), 200);
-    let r: Value = resp.json().await.unwrap();
-    assert_eq!(r["deleted"].as_u64(), Some(2)); // missing key counts as deleted
-    assert_eq!(r["failed"].as_u64(), Some(0));
+    assert_eq!(resp.status().as_u16(), 202);
+    wait_for_deletes(&admin, &ep, bucket).await;
+    let gone = http
+        .head(format!("{ep}/{bucket}/exists.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gone.status().as_u16(), 404);
 }
 
-/// A bulk delete that asks for `application/x-ndjson` gets one line of
-/// running totals per key, then the answer that a plain request gets, and
-/// each deleted key still has its `ObjectDeleted` event. The file browser
-/// showed "Deleting 0 of 2…" until the whole request answered.
+/// Each key that a delete job removes gets its `ObjectDeleted` event.
 #[tokio::test]
-async fn test_bulk_delete_streams_a_line_per_key() {
+async fn test_delete_job_records_an_event_per_key() {
     let server = TestServer::builder()
         .extra_yaml_root(common::OUTBOX_READER_YAML)
         .build()
@@ -204,47 +202,13 @@ async fn test_bulk_delete_streams_a_line_per_key() {
     }
 
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/delete"))
-        .header("accept", "application/x-ndjson")
-        .json(&json!({ "bucket": bucket, "keys": keys }))
+        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
+        .json(&json!({ "bucket": bucket, "keys": keys, "expected": 3 }))
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status().as_u16(), 200);
-    assert_eq!(
-        resp.headers()["content-type"].to_str().unwrap(),
-        "application/x-ndjson"
-    );
-    let body = resp.text().await.unwrap();
-    assert!(body.ends_with('\n'), "{body}");
-    let lines: Vec<Value> = body
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    assert_eq!(lines.len(), keys.len() + 1, "{body}");
-    for (i, line) in lines[..keys.len()].iter().enumerate() {
-        assert_eq!(
-            line,
-            &json!({ "done": i + 1, "deleted": i + 1, "failed": 0 })
-        );
-    }
-    assert_eq!(
-        lines[keys.len()],
-        json!({ "deleted": 3, "failed": 0, "failures": [] })
-    );
-
-    // Without the header: the same answer as one JSON body.
-    let plain = admin
-        .post(format!("{ep}/_/api/admin/objects/delete"))
-        .json(&json!({ "bucket": bucket, "keys": keys }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(
-        plain.headers()["content-type"].to_str().unwrap(),
-        "application/json"
-    );
-    assert_eq!(plain.json::<Value>().await.unwrap(), lines[keys.len()]);
+    assert_eq!(resp.status().as_u16(), 202);
+    wait_for_deletes(&admin, &ep, bucket).await;
 
     for key in keys {
         let r = http
@@ -665,7 +629,7 @@ async fn test_admin_inputs_refuse_path_escapes() {
         assert!(r.status().is_client_error(), "copy {body}: {}", r.status());
     }
     let r = admin
-        .post(format!("{ep}/_/api/admin/objects/delete"))
+        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
         .json(&json!({ "bucket": bucket, "keys": ["../../outside"] }))
         .send()
         .await
@@ -703,7 +667,7 @@ async fn test_admin_inputs_refuse_path_escapes() {
 async fn test_admin_writes_refuse_cross_origin_browser_requests() {
     let server = TestServer::filesystem().await;
     let admin = admin_http_client(&server.endpoint()).await;
-    let url = format!("{}/_/api/admin/objects/delete", server.endpoint());
+    let url = format!("{}/_/api/admin/objects/delete-jobs", server.endpoint());
     let body = json!({ "bucket": server.bucket(), "keys": ["nope.txt"] });
 
     for (site, origin) in [
@@ -728,9 +692,9 @@ async fn test_admin_writes_refuse_cross_origin_browser_requests() {
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status().as_u16(), 200, "same-origin");
+    assert_eq!(r.status().as_u16(), 202, "same-origin");
     let r = admin.post(&url).json(&body).send().await.unwrap();
-    assert_eq!(r.status().as_u16(), 200, "non-browser client");
+    assert_eq!(r.status().as_u16(), 202, "non-browser client");
 }
 
 /// D12: moving folder `f/` into its own subfolder `f/sub/` maps `f/1` onto
@@ -833,12 +797,12 @@ async fn test_bulk_ops_honour_quota_and_record_events_and_audit() {
         .unwrap();
     assert_eq!(r.status().as_u16(), 200);
     let r = admin
-        .post(format!("{ep}/_/api/admin/objects/delete"))
-        .json(&json!({ "bucket": bucket, "keys": ["cp/src.txt"] }))
+        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
+        .json(&json!({ "bucket": bucket, "keys": ["cp/src.txt"], "expected": 1 }))
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(r.status().as_u16(), 202);
     let has_in = |rows: &[Value], kind: &str| {
         rows.iter()
             .any(|e| e["kind"] == kind && e["key"] == "cp/src.txt")
@@ -867,7 +831,7 @@ async fn test_bulk_ops_honour_quota_and_record_events_and_audit() {
         .unwrap();
     let text = audit.to_string();
     assert!(
-        text.contains("bulk_copy") && text.contains("bulk_delete"),
+        text.contains("bulk_copy") && text.contains("bulk_delete_job_started"),
         "{text}"
     );
 }
@@ -980,20 +944,28 @@ async fn browser_session_bulk_ops_are_authorized_per_key() {
     let r: Value = resp.json().await.unwrap();
     assert_eq!(r["failed"].as_u64(), Some(1), "{r}");
 
-    // Delete: the allowed key goes, the denied key stays and is reported.
+    // Delete job: the allowed key goes, the denied key stays.
     let resp = dana
-        .post(format!("{ep}/_/api/admin/objects/delete"))
-        .json(&json!({ "bucket": bucket, "keys": ["dana/b.txt", "shared/c.txt"] }))
+        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
+        .json(&json!({
+            "bucket": bucket,
+            "keys": ["dana/b.txt", "shared/c.txt"],
+            "expected": 2
+        }))
         .send()
         .await
         .unwrap();
-    let r: Value = resp.json().await.unwrap();
-    assert_eq!(
-        (r["deleted"].as_u64(), r["failed"].as_u64()),
-        (Some(1), Some(1)),
-        "{r}"
+    assert_eq!(resp.status().as_u16(), 202);
+    wait_for_deletes(&admin, &ep, &bucket).await;
+    assert!(
+        s3.head_object()
+            .bucket(&bucket)
+            .key("dana/b.txt")
+            .send()
+            .await
+            .is_err(),
+        "the allowed key must go"
     );
-    assert_eq!(r["failures"][0]["key"], "shared/c.txt", "{r}");
     s3.head_object()
         .bucket(&bucket)
         .key("shared/c.txt")

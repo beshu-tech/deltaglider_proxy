@@ -113,7 +113,7 @@ pub struct AdmissionSection {
     /// `reject { type: reject, status, message }`, `continue`.
     /// See [`crate::admission::AdmissionBlockSpec`] for the full
     /// match-predicate schema (method / source_ip_list / bucket /
-    /// path_glob / authenticated / config_flag).
+    /// path_glob / authenticated).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<crate::admission::AdmissionBlockSpec>,
 }
@@ -624,7 +624,7 @@ fn default_lifecycle_max_failures() -> u32 {
     100
 }
 
-/// Lifecycle action. `delete` preserves the v1 shape; transition/archive uses
+/// Lifecycle action. `delete` preserves the v1 shape; transition uses
 /// a map so destination and source-delete semantics stay explicit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum LifecycleAction {
@@ -792,11 +792,11 @@ impl JsonSchema for LifecycleAction {
                     "additionalProperties": false
                 },
                 {
-                    "description": "Copy expired objects to `destination` (`archive` is an alias).",
+                    "description": "Copy expired objects to `destination` .",
                     "type": "object",
                     "required": ["type", "destination"],
                     "properties": {
-                        "type": { "type": "string", "enum": ["transition", "archive"] },
+                        "type": { "type": "string", "enum": ["transition"] },
                         "destination": destination,
                         "delete_source_after_success": { "type": "boolean" }
                     },
@@ -820,6 +820,10 @@ impl JsonSchema for LifecycleAction {
     }
 }
 
+fn archive_removed<E: serde::de::Error>() -> E {
+    E::custom("lifecycle action `archive` was removed; use `transition` with the same fields")
+}
+
 impl<'de> Deserialize<'de> for LifecycleAction {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -835,7 +839,8 @@ impl<'de> Deserialize<'de> for LifecycleAction {
         match Wire::deserialize(deserializer)? {
             Wire::String(kind) => match kind.as_str() {
                 "delete" => Ok(Self::Delete),
-                "transition" | "archive" => Err(serde::de::Error::custom(
+                "archive" => Err(archive_removed()),
+                "transition" => Err(serde::de::Error::custom(
                     "lifecycle transition action must include destination: { type: transition, destination: { bucket, prefix } }",
                 )),
                 "retain-newest" => Err(serde::de::Error::custom(
@@ -847,7 +852,8 @@ impl<'de> Deserialize<'de> for LifecycleAction {
             },
             Wire::Map(map) => match map.kind.as_str() {
                 "delete" => Ok(Self::Delete),
-                "transition" | "archive" => {
+                "archive" => Err(archive_removed()),
+                "transition" => {
                     let destination = map.destination.ok_or_else(|| {
                         serde::de::Error::custom(
                             "lifecycle transition action requires destination",
@@ -1834,9 +1840,8 @@ impl SectionedConfig {
     pub fn into_flat(mut self) -> Result<crate::config::Config, String> {
         self.storage.normalize()?;
         // Validate operator-authored admission blocks semantically
-        // (duplicate names, invalid Reject status, conflicting
-        // source_ip forms). Structural errors already surfaced via
-        // serde; this runs the cross-field checks.
+        // (duplicate names, invalid Reject status). Structural errors
+        // already surfaced via serde; this runs the cross-field checks.
         if let Some(section) = self.admission.as_ref() {
             let spec = crate::admission::AdmissionSpec {
                 blocks: section.blocks.clone(),
@@ -3484,6 +3489,19 @@ mod tests {
                 protect_younger_than: None,
             })
         );
+    }
+
+    #[test]
+    fn the_removed_archive_action_names_transition() {
+        for yaml in ["archive", "type: archive\ndestination: { bucket: b }\n"] {
+            let err = serde_yaml::from_str::<LifecycleAction>(yaml)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("removed") && err.contains("transition"),
+                "{err}"
+            );
+        }
     }
 
     #[test]
