@@ -1458,7 +1458,7 @@ pub enum BulkSession {
     /// `who` and `client_ip` name the admin, for a job that outlives the
     /// request.
     AdminGui {
-        who: crate::maintenance::delete::AdminWho,
+        who: crate::maintenance::principal::AdminWho,
         client_ip: Option<IpAddr>,
     },
     /// A non-admin browser session (S3BrowserLift): every key is authorized
@@ -1537,7 +1537,7 @@ fn admin_bulk_session(
         return None;
     }
     let method = state.sessions.admin_gui_auth_method(token, client_ip)?;
-    let who = crate::maintenance::delete::AdminWho::of_session(&method)?;
+    let who = crate::maintenance::principal::AdminWho::of_session(&method)?;
     Some((BulkSession::AdminGui { who, client_ip }, method))
 }
 
@@ -1610,9 +1610,9 @@ fn non_admin_bulk_session(
 
 impl BulkSession {
     /// The principal a job stores for this session, and the principal a
-    /// cancel is judged for (`maintenance::delete::may_cancel`).
-    pub fn principal(&self) -> crate::maintenance::delete::Principal {
-        use crate::maintenance::delete::Principal;
+    /// cancel is judged for (`maintenance::principal::may_cancel`).
+    pub fn principal(&self) -> crate::maintenance::principal::Principal {
+        use crate::maintenance::principal::Principal;
         match self {
             BulkSession::AdminGui { who, client_ip } => Principal::Admin {
                 who: who.clone(),
@@ -2157,7 +2157,7 @@ mod tests {
             "$open"
         );
         let gui = BulkSession::AdminGui {
-            who: crate::maintenance::delete::AdminWho::Bootstrap,
+            who: crate::maintenance::principal::AdminWho::Bootstrap,
             client_ip: None,
         };
         let admin = |m: Option<AuthMethod>| bulk_principal(&gui, m.as_ref(), &iam);

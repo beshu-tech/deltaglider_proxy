@@ -1810,3 +1810,191 @@ async fn bulk_copy_and_move_with_no_overwrite_never_replace_a_destination() {
     assert_eq!(r["skipped"], 0, "{r}");
     assert_eq!(get("out/a.txt").await.bytes().await.unwrap(), "new-a");
 }
+
+/// A user session for `name` with full rights under `<bucket>/<name>/*`
+/// only, signed in through the file browser.
+async fn browser_user(
+    admin: &reqwest::Client,
+    ep: &str,
+    bucket: &str,
+    name: &str,
+) -> (reqwest::Client, Value) {
+    let resp = admin
+        .post(format!("{ep}/_/api/admin/users"))
+        .json(&json!({
+            "name": name,
+            "permissions": [{
+                "actions": ["read", "write", "delete", "list"],
+                "resources": [format!("{bucket}/{name}/*")]
+            }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 201);
+    let user: Value = resp.json().await.unwrap();
+    let client = reqwest::Client::builder()
+        .cookie_store(true)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let resp = client
+        .post(format!("{ep}/_/api/admin/session/browser-connect"))
+        .json(&json!({
+            "access_key_id": user["access_key_id"],
+            "secret_access_key": user["secret_access_key"],
+            "endpoint": ep,
+            "bucket": "",
+            "region": "us-east-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    (client, user)
+}
+
+/// A move deletes a source only after its copy landed: when one copy of the
+/// selection fails (here: the user may not read that source), no source is
+/// deleted, not even the one whose copy succeeded.
+#[tokio::test]
+async fn bulk_move_keeps_every_source_when_one_copy_fails() {
+    let server = TestServer::builder()
+        .auth("MOVEPIN", "MOVEPINSECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let admin = admin_http_client(&ep).await;
+    let http = server.http();
+    for key in ["dana/a.txt", "shared/c.txt"] {
+        let r = http
+            .put(format!("{ep}/{bucket}/{key}"))
+            .body(b"x".to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert!(r.status().is_success());
+    }
+    let (dana, _) = browser_user(&admin, &ep, &bucket, "dana").await;
+    let r = run_transfer(
+        &dana,
+        &admin,
+        &ep,
+        "move",
+        json!({
+            "source_bucket": bucket,
+            "dest_bucket": bucket,
+            "dest_prefix": "dana/moved/",
+            "items": [
+                { "source_key": "dana/a.txt", "relative": "a.txt" },
+                { "source_key": "shared/c.txt", "relative": "c.txt" }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(
+        (
+            r["succeeded"].as_u64(),
+            r["failed"].as_u64(),
+            r["deleted"].as_u64()
+        ),
+        (Some(1), Some(1), Some(0)),
+        "{r}"
+    );
+    assert_eq!(r["failures"][0]["source_key"], "shared/c.txt", "{r}");
+    for (key, there) in [
+        ("dana/a.txt", true),
+        ("shared/c.txt", true),
+        ("dana/moved/a.txt", true),
+        ("dana/moved/c.txt", false),
+    ] {
+        let head = http
+            .head(format!("{ep}/{bucket}/{key}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(head.status().is_success(), there, "{key}");
+    }
+}
+
+/// A move records an `ObjectCopied` event for each destination and an
+/// `ObjectDeleted` event for each source, and an audit entry.
+#[tokio::test]
+async fn bulk_move_records_events_and_audit() {
+    let server = TestServer::builder()
+        .extra_yaml_section("advanced", common::OUTBOX_READER_YAML)
+        .build()
+        .await;
+    let http = server.http();
+    let admin = admin_http_client(&server.endpoint()).await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    for key in ["in/a.txt", "in/b.txt"] {
+        http.put(format!("{ep}/{bucket}/{key}"))
+            .body("payload")
+            .send()
+            .await
+            .unwrap();
+    }
+    let r = run_transfer(
+        &admin,
+        &admin,
+        &ep,
+        "move",
+        json!({
+            "source_bucket": bucket,
+            "dest_bucket": bucket,
+            "dest_prefix": "out/",
+            "items": [
+                { "source_key": "in/a.txt", "relative": "a.txt" },
+                { "source_key": "in/b.txt", "relative": "b.txt" }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(
+        (r["succeeded"].as_u64(), r["deleted"].as_u64()),
+        (Some(2), Some(2)),
+        "{r}"
+    );
+    let has = |rows: &[Value], kind: &str, key: &str| {
+        rows.iter().any(|e| e["kind"] == kind && e["key"] == key)
+    };
+    let outbox = common::wait_for_outbox(&admin, &ep, |rows| {
+        ["a.txt", "b.txt"].iter().all(|k| {
+            has(rows, "ObjectCopied", &format!("out/{k}"))
+                && has(rows, "ObjectDeleted", &format!("in/{k}"))
+        })
+    })
+    .await;
+    assert!(outbox["rows"].is_array(), "{outbox}");
+    let audit: Value = admin
+        .get(format!("{ep}/_/api/admin/audit?limit=100"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(audit.to_string().contains("bulk_move"), "{audit}");
+}
+
+/// Run a bulk copy or move as `client` and return its outcome in one shape:
+/// `succeeded`, `failed`, `skipped`, `deleted`, `in_place`, `failures`.
+async fn run_transfer(
+    client: &reqwest::Client,
+    _admin: &reqwest::Client,
+    ep: &str,
+    op: &str,
+    body: Value,
+) -> Value {
+    let resp = client
+        .post(format!("{ep}/_/api/admin/objects/{op}"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200, "{op}");
+    resp.json().await.unwrap()
+}

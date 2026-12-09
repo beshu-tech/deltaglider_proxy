@@ -361,9 +361,9 @@ impl BulkActor {
     /// principal while IAM users exist, is refused.
     pub(crate) fn for_principal(
         iam: &crate::iam::IamState,
-        principal: &crate::maintenance::delete::Principal,
+        principal: &crate::maintenance::principal::Principal,
     ) -> Result<Self, String> {
-        use crate::maintenance::delete::Principal;
+        use crate::maintenance::principal::Principal;
         match principal {
             Principal::Admin { who, client_ip } => {
                 // THE admin rule of a session, judged on every page: a
@@ -1357,7 +1357,7 @@ pub async fn cancel_delete_job(
             .ok_or_else(|| AdminError::not_found(format!("no delete job {id}")))?;
         // By the stored principal (the IAM access key id), never by the
         // display name in `triggered_by`: that is free text.
-        if !crate::maintenance::delete::may_cancel(&session.principal(), job.params.as_deref()) {
+        if !crate::maintenance::principal::may_cancel(&session.principal(), job.params.as_deref()) {
             return Err(AdminError::forbidden(format!(
                 "AccessDenied: {} did not start delete job {id}",
                 actor.label()
@@ -2148,7 +2148,7 @@ mod tests {
     fn a_delete_job_acts_as_its_user_by_id() {
         use super::{BulkActor, USER_OF_JOB_GONE};
         use crate::iam::{EmptyIamOutcome, IamIndex, IamUser, Permission, S3Action};
-        use crate::maintenance::delete::Principal;
+        use crate::maintenance::principal::Principal;
         let user = |ak: &str, id: i64, enabled: bool, resource: &str| IamUser {
             id,
             name: format!("user-{id}"),
@@ -2222,7 +2222,7 @@ mod tests {
     fn an_admin_delete_job_follows_the_live_admin_rule() {
         use super::{BulkActor, ADMIN_OF_JOB_GONE};
         use crate::iam::{EmptyIamOutcome, IamIndex, IamUser, Permission};
-        use crate::maintenance::delete::{AdminWho, Principal};
+        use crate::maintenance::principal::{AdminWho, Principal};
         let user = |ak: &str, id: i64, enabled: bool, resource: &str| IamUser {
             id,
             name: format!("user-{id}"),

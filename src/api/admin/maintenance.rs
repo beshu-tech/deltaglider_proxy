@@ -58,7 +58,7 @@ pub struct MaintenanceJobView {
     pub writes_blocked: Option<bool>,
     /// Whether the asking session may cancel this job. Set only by the
     /// bucket status, for its delete jobs, from the stored principal
-    /// (`maintenance::delete::may_cancel`): the browser shows Cancel from
+    /// (`maintenance::principal::may_cancel`): the browser shows Cancel from
     /// this flag and never decides it from a name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub may_cancel: Option<bool>,
@@ -796,11 +796,11 @@ pub async fn bucket_status(
 /// whether the viewer may cancel it.
 fn delete_job_views(
     jobs: Vec<JobRun>,
-    viewer: &crate::maintenance::delete::Principal,
+    viewer: &crate::maintenance::principal::Principal,
 ) -> Vec<MaintenanceJobView> {
     jobs.into_iter()
         .map(|j| {
-            let may = crate::maintenance::delete::may_cancel(viewer, j.params.as_deref());
+            let may = crate::maintenance::principal::may_cancel(viewer, j.params.as_deref());
             MaintenanceJobView {
                 may_cancel: Some(may),
                 ..MaintenanceJobView::from(j)
@@ -812,7 +812,8 @@ fn delete_job_views(
 #[cfg(test)]
 mod delete_view_tests {
     use super::*;
-    use crate::maintenance::delete::{DeleteParams, Principal};
+    use crate::maintenance::delete::DeleteParams;
+    use crate::maintenance::principal::Principal;
 
     fn user(ak: &str) -> Principal {
         Principal::User {

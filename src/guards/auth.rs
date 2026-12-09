@@ -456,7 +456,7 @@ fn every_secret_check_in_a_handler_enters_a_rate_limit_guard_first() {
 
 /// E10/F35: `triggered_by` is a display label (a user name, an OIDC name
 /// claim: free text). No admin handler decides ownership by comparing it;
-/// they compare the stored principal (`maintenance::delete::may_cancel`).
+/// they compare the stored principal (`maintenance::principal::may_cancel`).
 #[test]
 fn no_handler_authorises_by_a_display_name() {
     let mut offenders = Vec::new();
