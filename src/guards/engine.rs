@@ -1,0 +1,368 @@
+//! Source guards of the engine: key deletes, spool scopes and whole-object reads.
+
+use crate::source_scan::{out_of_line_test_modules, prod_mask, rel as rel_path, root, rust_files};
+
+/// The production files outside the engine with a per-key engine
+/// delete (`.delete(` / `.delete_if(` whose receiver, on the line or on
+/// the three lines above a chained call, names an engine), and the
+/// sites of the files not in `allowed` (`file:line: code`).
+fn per_key_engine_deletes(allowed: &[&str]) -> (std::collections::BTreeSet<String>, Vec<String>) {
+    let mut files = std::collections::BTreeSet::new();
+    let mut offenders = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        if src.rel.starts_with("src/deltaglider/engine/") {
+            continue;
+        }
+        for line in engine_key_deletes(&src.prod) {
+            files.insert(src.rel.clone());
+            if !allowed.contains(&src.rel.as_str()) {
+                offenders.push(format!("{}:{line}", src.rel));
+            }
+        }
+    }
+    (files, offenders)
+}
+
+/// Lines of the `.delete(..)` / `.delete_if(..)` calls in `f` whose
+/// receiver chain names an engine (any field, variable or method with
+/// `engine` in its name), wherever the chain is broken over lines. The
+/// old scan looked at the receiver text on the line, or on the three
+/// lines above when the call started its line.
+fn engine_key_deletes(f: &crate::source_scan::ast::Facts) -> Vec<usize> {
+    f.calls
+        .iter()
+        .filter(|c| c.method && matches!(c.name.as_str(), "delete" | "delete_if"))
+        .filter(|c| c.receiver_idents.iter().any(|i| i.contains("engine")))
+        .map(|c| c.line)
+        .collect()
+}
+
+#[test]
+fn the_engine_delete_guard_sees_a_long_receiver_chain() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| engine_key_deletes(&parse("f.rs", t).prod).len();
+    assert_eq!(n("fn f() { engine.delete(b, k).await; }"), 1);
+    assert_eq!(
+        n("fn f() { state.engine.load().delete_if(b, k, c).await; }"),
+        1
+    );
+    // The engine is named 6 lines above the call: the 3-line look-back missed it.
+    let far = format!(
+        "fn f() {{ state\n    .engine{}\n    .delete(b, k); }}",
+        "\n    .load()".repeat(6)
+    );
+    assert_eq!(n(&far), 1, "far receiver");
+    assert_eq!(n("fn f() { map.delete(k); cache.delete_if(k, c); }"), 0);
+}
+
+/// More than one key goes through `DeltaGliderEngine::delete_batch`: it
+/// checks each folder ONCE for a reference.bin to reclaim, runs the
+/// folders in parallel and reports each key as it ends. A per-key
+/// `delete` / `delete_if` in a loop, or in a helper that a loop calls,
+/// lists the folder after every key (one LIST per key, and a cut loop
+/// leaves a folder holding its reference.bin alone). So outside the
+/// engine a per-key engine delete stands only where a request names
+/// one key. (The engine's sweep calls are private to it, so the
+/// compiler refuses them elsewhere.)
+#[test]
+fn deletes_of_many_keys_go_through_delete_batch() {
+    // A request that names one key: S3 DeleteObject, and the CLI's
+    // `rm s3://b/k` without `-r`.
+    const SINGLE_KEY: &[&str] = &["src/s3_adapter_s3s/object.rs", "src/cli/rm.rs"];
+    let allowed: Vec<&str> = SINGLE_KEY.to_vec();
+    let (files, offenders) = per_key_engine_deletes(&allowed);
+    assert!(
+        offenders.is_empty(),
+        "delete more than one key with DeltaGliderEngine::delete_batch, not a \
+         per-key delete:\n{}",
+        offenders.join("\n")
+    );
+    let stale: Vec<&&str> = allowed.iter().filter(|f| !files.contains(**f)).collect();
+    assert!(
+        stale.is_empty(),
+        "these files no longer delete per key; remove them from the allow-list: {stale:?}"
+    );
+    // The scan sees a real site: the single-key `rm s3://b/k`.
+    let without_rm: Vec<&str> = allowed
+        .iter()
+        .copied()
+        .filter(|f| *f != "src/cli/rm.rs")
+        .collect();
+    let (_, caught) = per_key_engine_deletes(&without_rm);
+    eprintln!("without its allow-list entry:\n{}", caught.join("\n"));
+    assert!(
+        !caught.is_empty() && caught.iter().all(|o| o.starts_with("src/cli/rm.rs:")),
+        "{caught:?}"
+    );
+}
+
+/// A stored body (a spool file, relay parts, a ciphertext temp file)
+/// can be any size: the storage and engine code stream it and never
+/// read a whole file into memory. A whole-file read that is bounded
+/// says why on its line or the line above (`// small: <why>`).
+/// `PutBody::into_small_bytes` refuses a file body at run time; this
+/// guard keeps the file reads out of the source.
+/// Why the raw blob accessors of `engine/raw.rs` still read a whole
+/// stored delta or reference into memory.
+const RAW_BLOBS_IN_MEMORY: &str = "`get_delta_raw` / `get_reference_raw` / `open_raw` feed the \
+     delta fast path of `transfer.rs` (engine-routed copies such as replication) and the \
+     re-encrypt job, which copy the stored delta and reference verbatim from memory; moving \
+     them to spool files is a follow-up in docs/plan/streaming-ingest.md";
+
+#[test]
+fn stored_bodies_are_never_heap_loaded() {
+    // Known unbounded sites, with the reason they stay: (file,
+    // offending lines, why). A stale entry fails too.
+    const PENDING: &[(&str, usize, &str)] =
+        &[("src/deltaglider/engine/raw.rs", 1, RAW_BLOBS_IN_MEMORY)];
+    const SCOPE: &[&str] = &[
+        "src/storage",
+        "src/deltaglider",
+        "src/multipart.rs",
+        "src/transfer.rs",
+    ];
+    // Each needle is split so this guard does not match itself.
+    let needles = [
+        ["fs::", "read("].concat(),
+        ["read_to_", "end"].concat(),
+        ["read_to_", "string"].concat(),
+        ["try_", "collect"].concat(),
+        ["try_fold(", "Vec::new()"].concat(),
+        [".con", "cat()"].concat(),
+    ];
+    let test_files = out_of_line_test_modules(&rust_files("src"));
+    let mut offenders: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for p in SCOPE {
+        let files = if p.ends_with(".rs") {
+            vec![root().join(p)]
+        } else {
+            rust_files(p)
+        };
+        for file in files {
+            if test_files.contains(&file) {
+                continue;
+            }
+            let rel = rel_path(&file);
+            let text = std::fs::read_to_string(&file).unwrap();
+            let mask = prod_mask(&text);
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                let marked = line.contains("// small:")
+                    || i.checked_sub(1)
+                        .is_some_and(|p| lines[p].contains("// small:"));
+                if !mask[i] || marked || line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if needles.iter().any(|n| line.contains(n.as_str())) {
+                    offenders.entry(rel.clone()).or_default().push(format!(
+                        "{rel}:{}: {}",
+                        i + 1,
+                        line.trim()
+                    ));
+                }
+            }
+        }
+    }
+    for (file, count, why) in PENDING {
+        let found = offenders.remove(*file).unwrap_or_default();
+        assert_eq!(
+            found.len(),
+            *count,
+            "{file} ({why}): the pending whole-body reads changed; update PENDING:\n{}",
+            found.join("\n")
+        );
+    }
+    assert!(
+        offenders.is_empty(),
+        "a stored body is read whole into memory; stream it, or mark a \
+         bounded read with `// small: <why>`:\n{}",
+        offenders
+            .into_values()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// Every door that can read a large object sets a spool scope (a principal
+/// or the background): a read outside every scope is refused. Each source
+/// file that calls an engine read API is listed with the file that sets
+/// its scope and what it sets; a new caller must be added here.
+#[test]
+fn every_door_that_reads_large_objects_sets_a_spool_scope() {
+    const DOORS: &[(&str, &str, &str)] = &[
+        (
+            "src/s3_adapter_s3s/object.rs",
+            "src/api/s3_router.rs",
+            "principal_spool_scope",
+        ),
+        (
+            "src/s3_adapter_s3s/copy.rs",
+            "src/api/s3_router.rs",
+            "principal_spool_scope",
+        ),
+        (
+            "src/api/admin/objects.rs",
+            "src/api/admin/auth.rs",
+            "spool::as_principal",
+        ),
+        (
+            "src/transfer.rs",
+            "src/background.rs",
+            "spool::as_background",
+        ),
+        (
+            "src/maintenance/backfill.rs",
+            "src/background.rs",
+            "spool::as_background",
+        ),
+        (
+            "src/cli/transfer_io.rs",
+            "src/main.rs",
+            "spool::as_background",
+        ),
+        ("src/cli/stats.rs", "src/main.rs", "spool::as_background"),
+    ];
+    // Tasks that read and that a handler or a loop spawns: they enter the
+    // scope themselves (a spawned task inherits nothing).
+    const SPAWNERS: &[(&str, &str)] = &[
+        ("src/api/admin/replication.rs", "spool::as_background"),
+        ("src/api/admin/lifecycle.rs", "spool::as_background"),
+        ("src/maintenance/worker.rs", "spool::as_background"),
+        ("src/transfer.rs", "capture_context"),
+        ("src/api/admin/objects.rs", "capture_context"),
+    ];
+    let needles = [
+        ".retrieve(",
+        ".retrieve_stream(",
+        ".retrieve_stream_fresh(",
+        ".retrieve_stream_range(",
+        ".retrieve_range_fresh(",
+    ];
+    let files = rust_files("src");
+    let test_files = out_of_line_test_modules(&files);
+    let mut callers: std::collections::BTreeSet<String> = Default::default();
+    for file in files {
+        let rel = rel_path(&file);
+        if test_files.contains(&file)
+            || rel.starts_with("src/deltaglider/engine/")
+            || rel.starts_with("src/storage/")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mask = prod_mask(&text);
+        let hit = text.lines().enumerate().any(|(i, line)| {
+            mask[i]
+                && !line.trim_start().starts_with("//")
+                && needles.iter().any(|n| line.contains(n))
+        });
+        if hit {
+            callers.insert(rel);
+        }
+    }
+    let listed: std::collections::BTreeSet<String> =
+        DOORS.iter().map(|(f, _, _)| f.to_string()).collect();
+    assert_eq!(
+        callers, listed,
+        "a file reads large objects through the engine: list its scope in DOORS"
+    );
+    for (file, setter, needle) in DOORS {
+        let text = crate::source_scan::read(setter);
+        assert!(
+            text.contains(needle),
+            "{file} reads objects; {setter} must set the scope with {needle}"
+        );
+    }
+    for (file, needle) in SPAWNERS {
+        let text = crate::source_scan::read(file);
+        assert!(text.contains(needle), "{file} must contain {needle}");
+    }
+}
+
+/// A whole-object read (`engine.retrieve`, the storage `get_object` /
+/// `get_delta` / `get_reference` / `get_passthrough`) holds the whole
+/// object in memory. Outside the storage backends, which implement
+/// them, each one says why its object is bounded: `// small: <why>`
+/// on its line or in the 4 lines above. A large object streams
+/// (`retrieve_stream`, `retrieve_stream_range`, `open_object`).
+#[test]
+fn whole_object_reads_are_marked_small() {
+    // Known unbounded sites, with the reason they stay: (file,
+    // offending lines, why). A stale entry fails too.
+    const PENDING: &[(&str, usize, &str)] = &[
+        ("src/deltaglider/engine/raw.rs", 6, RAW_BLOBS_IN_MEMORY),
+        (
+            "src/deltaglider/engine/rewrite.rs",
+            2,
+            "the re-encrypt job reads a stored delta and reference whole \
+             (`open_raw`) to rewrite them under the new key; streaming them \
+             through spool files is a follow-up in docs/plan/streaming-ingest.md",
+        ),
+    ];
+    // A stream collected into memory. Split so the guard does not
+    // match itself.
+    let collect = ["try_", "collect"].concat();
+    let fold = ["try_fold(", "Vec::new()"].concat();
+    let needles = [
+        ".retrieve(",
+        ".get_object(",
+        ".get_delta(",
+        ".get_reference(",
+        ".get_passthrough(",
+        "open_raw(",
+        collect.as_str(),
+        fold.as_str(),
+    ];
+    let files = rust_files("src");
+    let test_files = out_of_line_test_modules(&files);
+    let mut offenders: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for file in files {
+        let rel = rel_path(&file);
+        if test_files.contains(&file) || rel.starts_with("src/storage/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mask = prod_mask(&text);
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !mask[i] || line.trim_start().starts_with("//") {
+                continue;
+            }
+            // The AWS SDK's `client.get_object()` is a request builder.
+            let probe = line.replace(".get_object()", "");
+            if !needles.iter().any(|n| probe.contains(n)) {
+                continue;
+            }
+            let marked = lines[i.saturating_sub(4)..=i]
+                .iter()
+                .any(|l| l.contains("// small:"));
+            if !marked {
+                offenders.entry(rel.clone()).or_default().push(format!(
+                    "{rel}:{}: {}",
+                    i + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    for (file, count, why) in PENDING {
+        let found = offenders.remove(*file).unwrap_or_default();
+        assert_eq!(
+            found.len(),
+            *count,
+            "{file} ({why}): the pending whole-object reads changed; update PENDING:\n{}",
+            found.join("\n")
+        );
+    }
+    assert!(
+        offenders.is_empty(),
+        "a whole-object read without a bound; stream the object, or say why it \
+         is small with `// small: <why>`:\n{}",
+        offenders
+            .into_values()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}

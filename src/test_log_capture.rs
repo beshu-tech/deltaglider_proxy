@@ -2,7 +2,7 @@
 
 //! THE log capture of unit tests: every test that reads log output goes
 //! through [`install`] / [`capture`] (source guard
-//! `log_capture_goes_through_the_one_helper` in `lib.rs`).
+//! `log_capture_goes_through_the_one_helper` in `src/guards/tests_harness.rs`).
 //!
 //! `tracing` caches, per callsite, whether any subscriber wants it. While
 //! only ONE dispatcher is alive, a callsite that a thread without a

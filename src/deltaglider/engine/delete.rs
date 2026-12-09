@@ -5,7 +5,7 @@
 //! [`DeltaGliderEngine::delete_batch`] is THE way to delete more than one
 //! key: a per-key [`DeltaGliderEngine::delete`] in a loop checks the
 //! folder for a reference to reclaim after every key (a source guard in
-//! `src/lib.rs` refuses it).
+//! `src/guards/engine.rs` refuses it).
 
 use super::*;
 use crate::maintenance::gate::Counted;

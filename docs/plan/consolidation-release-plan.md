@@ -196,7 +196,7 @@ trait Census {
 - Client path: `check_client_store_allowed` (`object_helpers.rs:406`), `check_verified_request_q` (`maintenance/gate.rs:926`, from `api/s3s_hooks.rs:158`), `store_client_write` (`:86`), quota at `api/body_ingest.rs:250`.
 - Admin bulk path: three checks listed by hand (`api/admin/objects.rs:536,587,604`, called at `:629-635`, `:1038-1052`, `:1285-1290`). Source reading shows no backend-health check there (not verified at runtime).
 - Background path: `admit_buckets` (`gate.rs:658`) returns the `Admitted` proof and `WriteRefusal`.
-- 13 source guards exist only to check that a call site calls a gate (for example `background_writers_are_admitted` `gate.rs:1565`, `every_storing_verb_asks_the_store_gate_and_no_delete_does` `engine/disk_gate_tests.rs:390`, `client_entry_points_use_the_client_write_gate` `lib.rs:4867`).
+- 13 source guards exist only to check that a call site calls a gate (for example `background_writers_are_admitted` `gate.rs:1565`, `every_storing_verb_asks_the_store_gate_and_no_delete_does` `engine/disk_gate_tests.rs:390`, `client_entry_points_use_the_client_write_gate` `src/guards/auth.rs`).
 - `MaintenanceGate` is the general bucket write gate. The name hides that.
 
 **Abstraction.**

@@ -1,0 +1,880 @@
+//! Source guards of identity, authorization, rate limits and the write gates.
+
+use crate::source_scan::rust_files;
+
+/// Review B1: what S3 does with no IAM user has ONE derivation
+/// (`Config::empty_iam_outcome` → `IamState::from_outcome`). Production
+/// code outside `iam/mod.rs` may match on `IamState::Disabled` /
+/// `IamState::Legacy`, never build one: a hand-built `Disabled` was how
+/// "no pair" turned into open access (N1).
+#[test]
+fn open_or_legacy_iam_state_is_built_in_one_place() {
+    let bad = crate::source_scan::ast::outside(&["src/iam/mod.rs"], |src| {
+        open_or_legacy_state_values(&src.prod)
+            .into_iter()
+            .map(|(n, what)| format!("{n}: {what}"))
+            .collect()
+    });
+    assert!(
+        bad.is_empty(),
+        "IamState built by hand:\n{}",
+        bad.join("\n")
+    );
+}
+
+/// `(line, what)` of every VALUE `IamState::Disabled` or
+/// `IamState::Legacy` in `f`: a unit use, a call (`Legacy(pair)`), a
+/// function pointer (`.map(IamState::Legacy)`). A pattern (a `match`
+/// arm, `if let`, `let .. else`, `matches!`) is no value, wherever it
+/// stands in the file; the old scan told them apart by `=>` and a few
+/// words on the same line.
+fn open_or_legacy_state_values(f: &crate::source_scan::ast::Facts) -> Vec<(usize, String)> {
+    f.paths
+        .iter()
+        .filter(|p| p.expr && p.segs.len() >= 2)
+        .filter(|p| {
+            let n = p.segs.len();
+            p.segs[n - 2] == "IamState" && matches!(p.segs[n - 1].as_str(), "Disabled" | "Legacy")
+        })
+        .map(|p| (p.line, p.segs[p.segs.len() - 2..].join("::")))
+        .collect()
+}
+
+#[test]
+fn the_iam_state_guard_sees_an_arm_that_builds_open_access() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| open_or_legacy_state_values(&parse("f.rs", t).prod).len();
+    assert_eq!(
+        n("fn f() { let s = match k { None => IamState::Disabled, _ => x }; }"),
+        1
+    );
+    assert_eq!(n("fn f() { let s = IamState::Legacy(pair); }"), 1);
+    assert_eq!(
+        n("fn f() { let s = pair.map(IamState::Legacy); }"),
+        1,
+        "function pointer"
+    );
+    // The old scan skipped any line with `if let` or `matches!(`, so a
+    // value built on such a line passed.
+    assert_eq!(
+        n("fn f() { let s = if let Some(p) = pair { IamState::Legacy(p) } else { IamState::Disabled }; }"),
+        2
+    );
+    assert_eq!(n("fn f() { let b = matches!(s, IamState::Disabled); }"), 0);
+    assert_eq!(
+        n("fn f() { match s { IamState::Disabled => 1, IamState::Legacy(_) => 2, _ => 3 }; }"),
+        0
+    );
+    assert_eq!(n("fn f() { if let IamState::Legacy(a) = &s {} }"), 0);
+    assert_eq!(n("fn f() { // IamState::Disabled\n }"), 0);
+}
+
+/// A lockout answer names the wait (`Blocked`: 429, `Retry-After`, the
+/// reason). A guard site that drops it with `Err(_)` sends a bare page.
+#[test]
+fn a_rate_limit_guard_site_keeps_the_lockout_answer() {
+    let needle = ["RateLimitGuard::", "enter"].concat();
+    let dropped = ["Err(", "_)"].concat();
+    let files = rust_files("src");
+    let (mut sites, mut offenders) = (0, Vec::new());
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains(needle.as_str()) || line.trim_start().starts_with("//") {
+                continue;
+            }
+            sites += 1;
+            let window = &lines[i..(i + 15).min(lines.len())];
+            if window.iter().any(|l| l.contains(dropped.as_str())) {
+                offenders.push(format!("{}:{}", file.display(), i + 1));
+            }
+        }
+    }
+    assert!(sites >= 8, "scan found the guard sites ({sites})");
+    assert!(
+        offenders.is_empty(),
+        "answer a lockout with the Blocked value (into_response / \
+         into_html_response), not a hand-written page:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// P7.1: the request principal is an `Arc<AuthenticatedUser>` in the
+/// request extensions, read and written only through
+/// `iam::request_principal` / `iam::insert_request_principal`. A reader
+/// that names another type (`get::<AuthenticatedUser>()`) finds nothing,
+/// and "no principal" means "not checked" to the authorization
+/// middleware and the s3s identity hook. Production and test code alike:
+/// a test that read the wrong slot compared nothing.
+#[test]
+fn the_request_principal_slot_has_one_reader_and_one_writer() {
+    let mut bad = Vec::new();
+    for src in crate::source_scan::ast::src()
+        .iter()
+        .chain(crate::source_scan::ast::tests())
+    {
+        if src.rel == "src/iam/types.rs" {
+            continue;
+        }
+        for f in [&src.prod, &src.test] {
+            for n in typed_principal_slot_uses(f) {
+                bad.push(format!("{}:{n}", src.rel));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "read the principal through iam::request_principal:\n{}",
+        bad.join("\n")
+    );
+}
+
+/// Lines of `get::<..AuthenticatedUser..>` / `get_mut` / `remove` /
+/// `insert` calls in `f`: a typed access of the extensions slot that
+/// names the wrong type. The turbofish may hold a path
+/// (`crate::iam::AuthenticatedUser`), sit on its own line, or be an
+/// `Arc<..>` of it. The old scan was a regex over one line.
+fn typed_principal_slot_uses(f: &crate::source_scan::ast::Facts) -> Vec<usize> {
+    f.calls
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.segs.last().unwrap_or(&c.name).as_str(),
+                "get" | "get_mut" | "remove" | "insert"
+            )
+        })
+        .filter(|c| c.generics.iter().any(|g| g == "AuthenticatedUser"))
+        .map(|c| c.line)
+        .collect()
+}
+
+#[test]
+fn the_principal_slot_guard_sees_paths_and_split_turbofish() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| typed_principal_slot_uses(&parse("f.rs", t).prod).len();
+    assert_eq!(
+        n("fn f() { req.extensions.get::<AuthenticatedUser>(); }"),
+        1
+    );
+    assert_eq!(
+        n("fn f() { cx.extensions_mut().get::<crate::iam::AuthenticatedUser>(); }"),
+        1
+    );
+    // A split turbofish and an Arc: the one-line regex passed both.
+    assert_eq!(
+        n("fn f() { e.get::<\n    std::sync::Arc<AuthenticatedUser>,\n>(); }"),
+        1
+    );
+    assert_eq!(
+        n("fn f() { crate::iam::request_principal(&req.extensions); }"),
+        0
+    );
+    assert_eq!(n("fn f() { req.extensions.get::<Other>(); }"), 0);
+}
+
+/// P7.1: a request never deep-copies a principal. The IAM index builds
+/// one per user (`IamIndex::principal`) and the bootstrap principal is
+/// built once per key (`AuthenticatedUser::bootstrap_shared`); only the
+/// index build converts an `IamUser`.
+#[test]
+fn requests_share_principals_never_build_them() {
+    let mut bad = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        for (n, what) in principal_builds(src) {
+            bad.push(format!("{}:{n}: {what}", src.rel));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "per-request principal build:\n{}",
+        bad.join("\n")
+    );
+}
+
+/// `(line, what)` of the builds of an `AuthenticatedUser` in `src`
+/// outside their one home: `AuthenticatedUser::from(..)` (home
+/// `src/iam/mod.rs`) and `::bootstrap(..)` (home `src/iam/types.rs`).
+/// A path call under any name the type was imported as (`use .. as AU`),
+/// split over lines, or as `<AuthenticatedUser as From<_>>::from`, counts;
+/// the old scan took the text `AuthenticatedUser::from(` on one line.
+fn principal_builds(src: &crate::source_scan::ast::Source) -> Vec<(usize, String)> {
+    let f = &src.prod;
+    let mut names = vec!["AuthenticatedUser".to_string()];
+    names.extend(
+        f.paths
+            .iter()
+            .filter(|p| p.segs.last().is_some_and(|s| s == "AuthenticatedUser"))
+            .filter_map(|p| p.alias.clone()),
+    );
+    let mut out = Vec::new();
+    for c in f.calls.iter().filter(|c| !c.method && c.segs.len() >= 2) {
+        let ty = &c.segs[c.segs.len() - 2];
+        let leaf = &c.segs[c.segs.len() - 1];
+        if !names.contains(ty) {
+            continue;
+        }
+        let home = match leaf.as_str() {
+            "from" => "src/iam/mod.rs",
+            "bootstrap" => "src/iam/types.rs",
+            _ => continue,
+        };
+        if src.rel != home {
+            out.push((c.line, format!("{ty}::{leaf}(..)")));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_principal_guard_sees_aliases_and_qualified_forms() {
+    use crate::source_scan::ast::parse;
+    let n = |rel: &str, t: &str| principal_builds(&parse(rel, t)).len();
+    assert_eq!(n("src/x.rs", "fn f() { AuthenticatedUser::from(u); }"), 1);
+    assert_eq!(
+        n("src/iam/mod.rs", "fn f() { AuthenticatedUser::from(u); }"),
+        0
+    );
+    assert_eq!(
+        n(
+            "src/iam/mod.rs",
+            "fn f() { AuthenticatedUser::bootstrap(k); }"
+        ),
+        1
+    );
+    // Bypasses of the old one-line text scan: a line break, an alias,
+    // the qualified-trait form, a full path.
+    assert_eq!(
+        n("src/x.rs", "fn f() { AuthenticatedUser\n    ::from(u); }"),
+        1
+    );
+    assert_eq!(
+        n(
+            "src/x.rs",
+            "use crate::iam::AuthenticatedUser as AU;\nfn f() { AU::from(u); }"
+        ),
+        1
+    );
+    assert_eq!(
+        n(
+            "src/x.rs",
+            "fn f() { <AuthenticatedUser as From<IamUser>>::from(u); }"
+        ),
+        1
+    );
+    assert_eq!(
+        n(
+            "src/x.rs",
+            "fn f() { crate::iam::AuthenticatedUser::from(u); }"
+        ),
+        1
+    );
+    assert_eq!(
+        n("src/x.rs", "fn f() { // AuthenticatedUser::from(u)\n }"),
+        0
+    );
+}
+
+/// Review B5: a permission's condition block is parsed in ONE place,
+/// `iam::permissions::parse_conditions`, which save-time validation and
+/// the policy build share; a second parser would drift from it.
+#[test]
+fn condition_blocks_are_parsed_by_the_one_rule() {
+    let mut bad = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        for (n, func) in condition_block_parsers(src) {
+            if !(src.rel == "src/iam/permissions.rs" && func == "parse_conditions") {
+                bad.push(format!("{}:{n} (in fn {func})", src.rel));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "parse an iam-rs ConditionBlock only in iam::permissions::parse_conditions:\n{}",
+        bad.join("\n")
+    );
+}
+
+/// `(line, enclosing fn)` of every deserialisation into an iam-rs
+/// `ConditionBlock` in `src`: a `from_value`/`from_str`/`from_slice`/
+/// `from_reader`/`parse`/`deserialize` call that names the type in its
+/// turbofish, or any such call in a fn that spells the type (a typed
+/// `let`). The old scan counted the text `ConditionBlock>(` per file and
+/// allowed one, so a second parser in `permissions.rs` or a typed `let`
+/// elsewhere passed.
+fn condition_block_parsers(src: &crate::source_scan::ast::Source) -> Vec<(usize, String)> {
+    const PARSE: [&str; 6] = [
+        "from_value",
+        "from_str",
+        "from_slice",
+        "from_reader",
+        "parse",
+        "deserialize",
+    ];
+    let f = &src.prod;
+    let spells = |func: usize| {
+        f.paths
+            .iter()
+            .any(|p| p.func == func && p.segs.last().is_some_and(|s| s == "ConditionBlock"))
+    };
+    f.calls
+        .iter()
+        .filter(|c| PARSE.contains(&c.segs.last().unwrap_or(&c.name).as_str()))
+        .filter(|c| c.generics.iter().any(|g| g == "ConditionBlock") || spells(c.func))
+        .map(|c| (c.line, src.fn_name(c.func).to_string()))
+        .collect()
+}
+
+#[test]
+fn the_condition_block_guard_sees_a_second_parser() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| condition_block_parsers(&parse("f.rs", t)).len();
+    assert_eq!(
+        n("fn parse_conditions() { serde_json::from_value::<iam_rs::ConditionBlock>(v); }"),
+        1
+    );
+    // Bypasses of the text count: a typed `let` and a split turbofish.
+    assert_eq!(
+        n("fn other() { let b: ConditionBlock = serde_json::from_value(v).unwrap(); }"),
+        1
+    );
+    assert_eq!(
+        n("fn other() { serde_json::from_str::<\n    iam_rs::ConditionBlock,\n>(s); }"),
+        1
+    );
+    // The type named without a parse (an evaluation) is not a parser.
+    assert_eq!(n("fn eval(b: &ConditionBlock) { b.len(); }"), 0);
+}
+
+/// Review B2: a rate-limit success clears only the account whose
+/// secret the same fn proved: `record_proven()` follows an
+/// `enter_with_account(` and a secret check in its fn. Nothing clears a
+/// per-IP count (`RateLimiter::record_success` is gone).
+#[test]
+fn a_rate_limit_success_follows_a_proven_secret() {
+    let mut sites = 0;
+    let mut bad = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        if src.rel == "src/rate_limiter.rs" {
+            continue;
+        }
+        for c in src.prod.calls_named("record_proven") {
+            sites += 1;
+            if !proven_before(&src.prod, c) {
+                bad.push(format!("{}:{}", src.rel, c.line));
+            }
+        }
+    }
+    assert!(sites >= 3, "the scan found the proven sign-ins ({sites})");
+    assert!(
+        bad.is_empty(),
+        "record_proven() without an account guard and a secret check before it in its fn: {bad:?}"
+    );
+}
+
+/// Is there, in the fn of `c` and before it, an `enter_with_account(..)`
+/// AND a secret check (`bcrypt::verify`, `iam_user_secret_valid`,
+/// `probe_key`)? A mention in a comment or a string is no call, and a
+/// call in an earlier fn is no proof (the old scan took the text between
+/// the last `fn ` and the call).
+fn proven_before(f: &crate::source_scan::ast::Facts, c: &crate::source_scan::ast::Call) -> bool {
+    let before = |name: &str| {
+        f.calls_named(name)
+            .any(|o| o.func == c.func && o.pos < c.pos)
+    };
+    before("enter_with_account")
+        && (f.calls.iter().any(|o| {
+            o.func == c.func
+                && o.pos < c.pos
+                && o.segs.len() >= 2
+                && o.segs[o.segs.len() - 2] == "bcrypt"
+                && o.segs[o.segs.len() - 1] == "verify"
+        }) || before("iam_user_secret_valid")
+            || before("probe_key")
+            || before("prove_current_password"))
+}
+
+#[test]
+fn the_proven_secret_guard_needs_the_checks_in_the_same_fn() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| {
+        let s = parse("f.rs", t);
+        s.prod
+            .calls_named("record_proven")
+            .filter(|c| !proven_before(&s.prod, c))
+            .count()
+    };
+    let ok = "fn a() { g.enter_with_account(x); bcrypt::verify(p, h); g.record_proven(); }";
+    assert_eq!(n(ok), 0);
+    assert_eq!(
+        n("fn a() { g.enter_with_account(x); g.record_proven(); }"),
+        1,
+        "no secret check"
+    );
+    // The checks sit in the fn above: the text between `fn ` and the call held none.
+    assert_eq!(
+        n("fn a() { g.enter_with_account(x); bcrypt::verify(p, h); }\nfn b() { g.record_proven(); }"),
+        1
+    );
+    // A comment that names the checks.
+    assert_eq!(
+        n("fn a() { // enter_with_account( bcrypt::verify(\n g.record_proven(); }"),
+        1
+    );
+}
+
+/// E10/F8: an HTTP handler that checks a secret (`bcrypt::verify`,
+/// `iam_user_secret_valid`, `probe_key`) enters a `RateLimitGuard`
+/// BEFORE the check, in the same fn. A new password oracle without a
+/// lockout fails here. The check fns themselves are not handlers.
+#[test]
+fn every_secret_check_in_a_handler_enters_a_rate_limit_guard_first() {
+    let checks = ["bcrypt::verify(", "iam_user_secret_valid(", "probe_key("];
+    let mut sites = 0;
+    for (file, text) in crate::source_scan::prod_sources("src/api") {
+        let prod = crate::source_scan::prod_text(&text);
+        for check in checks {
+            for (at, _) in prod.match_indices(check) {
+                let fn_start = prod[..at].rfind("fn ").unwrap_or(0);
+                let head = &prod[fn_start..at];
+                if head.trim_end() == "fn" {
+                    continue; // the definition of the check fn
+                }
+                sites += 1;
+                // A guard taken as a parameter was entered by the caller.
+                assert!(
+                    head.contains("RateLimitGuard::enter") || head.contains("RateLimitGuard<"),
+                    "{file}: `{check}` without a RateLimitGuard before it in its fn"
+                );
+            }
+        }
+    }
+    assert!(sites >= 6, "the scan found the secret checks ({sites})");
+}
+
+/// E10/F35: `triggered_by` is a display label (a user name, an OIDC name
+/// claim: free text). No admin handler decides ownership by comparing it;
+/// they compare the stored principal (`maintenance::delete::may_cancel`).
+#[test]
+fn no_handler_authorises_by_a_display_name() {
+    let mut offenders = Vec::new();
+    for (file, text) in crate::source_scan::prod_sources("src/api") {
+        let prod = crate::source_scan::prod_text(&text);
+        for (i, line) in prod.lines().enumerate() {
+            let compares = line.contains("==") || line.contains("!=");
+            if compares && (line.contains("triggered_by") || line.contains(".label()")) {
+                offenders.push(format!("{file}:{}: {}", i + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "authorise by principal, not by display label:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// E10/F35, the page side: the browser shows Cancel from the server's
+/// `may_cancel`. It never compares `triggered_by` (a display label) with
+/// the name of the signed-in user.
+#[test]
+fn the_ui_never_authorises_by_a_display_name() {
+    let mut offenders = Vec::new();
+    for ext in ["ts", "tsx"] {
+        for path in crate::source_scan::files("demo/s3-browser/ui/src", ext) {
+            let file = crate::source_scan::rel(&path);
+            if file.contains("/__tests__/") || file.contains(".test.") {
+                continue;
+            }
+            for (i, line) in crate::source_scan::read(&file).lines().enumerate() {
+                let compares = line.contains("==") || line.contains("!=");
+                let names_a_user = line.contains("identity")
+                    || line.contains("user.name")
+                    || line.contains("canCancel");
+                if line.contains("triggered_by") && compares && names_a_user {
+                    offenders.push(format!("{file}:{}: {}", i + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "decide a cancel from the server's `may_cancel`, not from a name:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// Review A14: every admin path that can remove IAM users decides the
+/// lockout rule (`check_lockout`, or `allow_empty` for the restore)
+/// BEFORE the write, in the same function. A new path that deletes
+/// users without it fails here.
+#[test]
+fn every_user_removing_path_checks_the_lockout_rule_first() {
+    let mut sites = 0;
+    let mut bad = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        if !src.rel.starts_with("src/api/") {
+            continue;
+        }
+        for (n, what) in user_removals_without_lockout(src) {
+            bad.push(format!("{}:{n}: `{what}`", src.rel));
+        }
+        sites += user_removal_calls(&src.prod).count();
+    }
+    assert!(
+        sites >= 4,
+        "the scan found the user-removing sites ({sites})"
+    );
+    assert!(
+        bad.is_empty(),
+        "a user-removing call without a lockout decision before it in its fn:\n{}",
+        bad.join("\n")
+    );
+}
+
+fn user_removal_calls(
+    f: &crate::source_scan::ast::Facts,
+) -> impl Iterator<Item = &crate::source_scan::ast::Call> {
+    ["delete_user", "reconcile_declarative_iam", "restore_iam"]
+        .into_iter()
+        .flat_map(|w| f.calls_named(w))
+}
+
+/// `(line, call)` of the user-removing calls of `src` (`delete_user`,
+/// `reconcile_declarative_iam`, `restore_iam`) with no lockout decision
+/// before them in their fn: a call of `check_lockout` /
+/// `import_lockout_check`, or a use of `allow_empty`. The old scan took
+/// the text between the last `fn ` and the call, so a comment or a
+/// string that named the check passed.
+fn user_removals_without_lockout(src: &crate::source_scan::ast::Source) -> Vec<(usize, String)> {
+    let f = &src.prod;
+    user_removal_calls(f)
+        .filter(|c| {
+            let call = |name: &str| {
+                f.calls_named(name)
+                    .any(|o| o.func == c.func && o.pos < c.pos)
+            };
+            let allow = f.paths.iter().any(|p| {
+                p.func == c.func
+                    && p.line <= c.line
+                    && p.segs.last().is_some_and(|s| s == "allow_empty")
+            }) || f
+                .fields
+                .iter()
+                .any(|x| x.func == c.func && x.line <= c.line && x.name == "allow_empty");
+            !(call("check_lockout") || call("import_lockout_check") || allow)
+        })
+        .map(|c| (c.line, c.name.clone()))
+        .collect()
+}
+
+#[test]
+fn the_lockout_guard_ignores_comments_and_earlier_fns() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| user_removals_without_lockout(&parse("src/api/x.rs", t)).len();
+    assert_eq!(n("fn a() { check_lockout(&db)?; db.delete_user(1); }"), 0);
+    assert_eq!(n("fn a() { db.delete_user(1); }"), 1);
+    assert_eq!(n("fn a() { db.restore_iam(z, allow_empty); }"), 0);
+    // The text scan accepted a comment or a string that names the check.
+    assert_eq!(
+        n("fn a() { // check_lockout(\n db.delete_user(1); }"),
+        1,
+        "comment"
+    );
+    assert_eq!(
+        n("fn a() { let _s = \"check_lockout(\"; db.delete_user(1); }"),
+        1,
+        "string"
+    );
+    // The check sits in the fn above.
+    assert_eq!(
+        n("fn a() { check_lockout(&db); }\nfn b() { db.delete_user(1); }"),
+        1
+    );
+}
+
+/// A declarative reconcile writes the `auth_providers` table, and the
+/// login flow reads the in-memory `ExternalAuthManager`. Every admin
+/// file that reconciles must rebuild it, or a provider disabled in YAML
+/// keeps logging users in (B006).
+#[test]
+fn declarative_reconcile_rebuilds_the_live_providers() {
+    let mut reconcilers = 0;
+    let mut bad = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        if !src.rel.starts_with("src/api/admin/") {
+            continue;
+        }
+        let f = &src.prod;
+        if f.calls_named("reconcile_declarative_iam").next().is_some() {
+            reconcilers += 1;
+            if f.calls_named("rebuild_external_auth").next().is_none()
+                && f.calls_named("publish_provider_set").next().is_none()
+            {
+                bad.push(src.rel.clone());
+            }
+        }
+    }
+    assert!(reconcilers >= 2, "the scan found the reconcile call sites");
+    assert!(
+        bad.is_empty(),
+        "{bad:?} reconcile declarative IAM without rebuilding the providers"
+    );
+}
+
+/// The calls that ask IAM about a client resource.
+const IAM_CHECKS: [&str; 4] = [
+    "can_with_context",
+    "can",
+    "user_can_see_listed_key",
+    // The folder-wide read that gates the delta facts: a caller that may
+    // read the folder by policy still must not learn about a key that a rule refuses.
+    "can_read_whole_prefix",
+];
+
+/// The calls that ask the admission rules, with the files where each
+/// counts (`refusal` is also the name of other gates).
+const ADMISSION_CHECKS: [(&str, &[&str]); 5] = [
+    ("admission_refusal", &[]),
+    ("may_refuse_in_folder", &[]),
+    ("lists_key", &[]),
+    ("list_refusal", &[]),
+    (
+        "refusal",
+        &["src/api/admin/objects.rs", "src/api/handlers/form_post.rs"],
+    ),
+];
+
+/// (file, function, why it need not ask the rules in its own body).
+const NO_ADMISSION_CHECK: &[(&str, &str, &str)] = &[
+    (
+        "src/iam/middleware.rs",
+        "authorization_middleware",
+        "the key of the request line: the admission middleware ran the chain on it first",
+    ),
+    (
+        "src/iam/permissions.rs",
+        "can_list_prefix_with_context",
+        "a pure IAM predicate; the list filter (iam/listing.rs) adds the rules",
+    ),
+    (
+        "src/iam/permissions.rs",
+        "user_can_see_listed_key",
+        "a pure IAM predicate; its callers (list filter, ListMultipartUploads) add `lists_key`",
+    ),
+    (
+        "src/iam/permissions.rs",
+        "user_can_see_common_prefix",
+        "a pure IAM predicate; the list filter (iam/listing.rs) adds the rules",
+    ),
+    (
+        "src/iam/types.rs",
+        "can_read_whole_prefix",
+        "a pure IAM predicate; its one caller `Reader::narrow` also asks `may_refuse_in_folder`",
+    ),
+    (
+        "src/iam/permissions.rs",
+        "may_attempt_batch_delete",
+        "a bucket-level gate; DeleteObjects asks `admission_refusal` for each key",
+    ),
+];
+
+/// Functions that take the admission answer from their caller: every
+/// caller must ask the rules itself.
+const ASKED_BY_CALLER: &[(&str, &str, &str)] = &[
+    (
+        "src/s3_adapter_s3s/copy.rs",
+        "check_copy_source_access_s3s",
+        "takes the `Refusal` of the source as an argument",
+    ),
+    (
+        "src/api/handlers/form_post.rs",
+        "authenticate_form_post",
+        "its one caller asks `ResourceRules::refusal` for the form key right after",
+    ),
+];
+
+/// The functions of `src` that call an IAM check and no admission check.
+fn unasked_functions(src: &crate::source_scan::ast::Source) -> Vec<String> {
+    let callers: std::collections::BTreeSet<usize> = IAM_CHECKS
+        .iter()
+        .flat_map(|name| src.prod.calls_named(name).map(|c| c.func))
+        .collect();
+    callers
+        .into_iter()
+        .filter(|&func| {
+            !ADMISSION_CHECKS.iter().any(|(name, files)| {
+                (files.is_empty() || files.contains(&src.rel.as_str()))
+                    && src.prod.calls_named(name).any(|c| c.func == func)
+            })
+        })
+        .map(|func| src.fn_name(func).to_string())
+        .collect()
+}
+
+/// A function that asks IAM about a client resource also asks the
+/// admission rules in its own body, so a new authorization point cannot
+/// skip them. A function that must not is named with its reason.
+#[test]
+fn every_function_that_authorizes_a_resource_asks_the_admission_rules() {
+    let mut bad = Vec::new();
+    let mut named = std::collections::BTreeSet::new();
+    for src in crate::source_scan::ast::src() {
+        for name in unasked_functions(src) {
+            let known = NO_ADMISSION_CHECK
+                .iter()
+                .chain(ASKED_BY_CALLER)
+                .find(|(file, f, _)| *file == src.rel && *f == name);
+            match known {
+                Some(entry) => {
+                    named.insert(entry.1);
+                }
+                None => bad.push(format!("{}::{name}", src.rel)),
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "these functions ask IAM about a resource and never the admission rules (add the \
+         check, or name the function in NO_ADMISSION_CHECK / ASKED_BY_CALLER with the \
+         reason):\n{}",
+        bad.join("\n")
+    );
+    for (_, name, _) in NO_ADMISSION_CHECK.iter().chain(ASKED_BY_CALLER) {
+        assert!(
+            named.contains(name),
+            "`{name}` no longer asks IAM: remove it from the lists"
+        );
+    }
+    // A function that takes the answer from its caller: every caller asks.
+    for (_, callee, _) in ASKED_BY_CALLER {
+        let mut callers = 0;
+        for src in crate::source_scan::ast::src() {
+            for call in src.prod.calls_named(callee) {
+                callers += 1;
+                assert!(
+                    ADMISSION_CHECKS.iter().any(|(name, files)| {
+                        (files.is_empty() || files.contains(&src.rel.as_str()))
+                            && src.prod.calls_named(name).any(|c| c.func == call.func)
+                    }),
+                    "{}::{} calls {callee} and never asks the admission rules",
+                    src.rel,
+                    src.fn_name(call.func)
+                );
+            }
+        }
+        assert!(
+            callers > 0,
+            "{callee} has no caller: remove it from the list"
+        );
+    }
+    // LISTs (the S3 LIST, ListMultipartUploads) filter through the rules too.
+    for rel in [
+        "src/s3_adapter_s3s/list.rs",
+        "src/s3_adapter_s3s/multipart.rs",
+    ] {
+        let text =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/").to_string() + rel)
+                .expect("list file");
+        assert!(
+            text.contains("ResourceRules"),
+            "{rel} ignores the admission rules"
+        );
+    }
+}
+
+/// Files where a CLIENT writes: they take the strict key gate
+/// (`WriteOrigin::Client`), never the job gate.
+const CLIENT_WRITE_FILES: &[&str] = &[
+    "src/api/admin/objects.rs",
+    "src/api/handlers/form_post.rs",
+    "src/api/handlers/object_helpers.rs",
+    "src/cli/transfer_io.rs",
+    "src/deltaglider/engine/conditional.rs",
+    "src/s3_adapter_s3s/copy.rs",
+    "src/s3_adapter_s3s/multipart.rs",
+    "src/s3_adapter_s3s/object.rs",
+];
+
+/// Files of background jobs that copy keys that already exist: they take
+/// the destination's own rule (`WriteOrigin::Job`), never the client gate.
+const JOB_WRITE_FILES: &[&str] = &[
+    "src/deltaglider/engine/rewrite.rs",
+    "src/lifecycle/worker.rs",
+    "src/maintenance/backfill.rs",
+    "src/maintenance/migrate.rs",
+    "src/replication/event_consumer.rs",
+    "src/replication/parity.rs",
+    "src/replication/worker.rs",
+];
+
+/// The production text of `rel`: everything before its first `#[cfg(test)]`.
+fn production_text(rel: &str) -> String {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/").to_string() + rel)
+        .unwrap_or_else(|e| panic!("{rel}: {e}"));
+    text.split("#[cfg(test)]").next().unwrap().to_string()
+}
+
+/// The write gate of a key follows who writes: a client entry point never
+/// names the job gate and a job never names the client gate, so a client
+/// write cannot slip in through the lenient rule.
+#[test]
+fn client_entry_points_use_the_client_write_gate() {
+    for rel in CLIENT_WRITE_FILES {
+        let text = production_text(rel);
+        assert!(
+            !text.contains("WriteOrigin::Job"),
+            "{rel} is a client entry point: it takes `WriteOrigin::Client`"
+        );
+    }
+    for rel in [
+        "src/api/admin/objects.rs",
+        "src/api/handlers/object_helpers.rs",
+        "src/s3_adapter_s3s/multipart.rs",
+        "src/cli/transfer_io.rs",
+    ] {
+        assert!(
+            production_text(rel).contains("WriteOrigin::Client"),
+            "{rel} names no write gate"
+        );
+    }
+    for rel in JOB_WRITE_FILES {
+        let text = production_text(rel);
+        assert!(
+            !text.contains("WriteOrigin::Client"),
+            "{rel} is a background job: it takes `WriteOrigin::Job`"
+        );
+    }
+    for rel in [
+        "src/maintenance/migrate.rs",
+        "src/replication/worker.rs",
+        "src/lifecycle/worker.rs",
+    ] {
+        assert!(
+            production_text(rel).contains("WriteOrigin::Job"),
+            "{rel} names no write gate"
+        );
+    }
+}
+
+/// The scan flags a function that asks IAM and not the rules, and passes
+/// one that asks both.
+#[test]
+fn the_admission_scan_sees_a_missing_check() {
+    let missing = "fn delete_all(user: &U) { user.can_with_context(a, b, c, d); }\n\
+                   fn fine(user: &U, r: &R) { user.can_with_context(a, b, c, d); admission_refusal(r); }\n\
+                   fn other(g: &G) { g.refusal(); }\n\
+                   fn facts(u: &U) { u.can_read_whole_prefix(a, b); }\n\
+                   fn facts_ok(u: &U, r: &R) { u.can_read_whole_prefix(a, b); r.may_refuse_in_folder(c); }\n";
+    let src = crate::source_scan::ast::parse("src/s3_adapter_s3s/object.rs", missing);
+    assert_eq!(
+        unasked_functions(&src),
+        vec!["delete_all".to_string(), "facts".to_string()]
+    );
+    // `refusal` counts only in the files that use the rules' own method.
+    let wrong_file = "fn f(u: &U, g: &G) { u.can(a, b, c); g.refusal(); }";
+    let src = crate::source_scan::ast::parse("src/spool.rs", wrong_file);
+    assert_eq!(unasked_functions(&src), vec!["f".to_string()]);
+    let right_file = crate::source_scan::ast::parse("src/api/admin/objects.rs", wrong_file);
+    assert!(unasked_functions(&right_file).is_empty());
+}

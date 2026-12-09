@@ -329,6 +329,22 @@ pub(crate) fn src() -> &'static [Source] {
     })
 }
 
+/// The offenders of a "pattern X appears only in files Y" guard: `file:hit`
+/// for every hit that `hits` finds in a production source outside `allowed`
+/// (a file path, or a `dir/` prefix).
+pub(crate) fn outside(allowed: &[&str], hits: impl Fn(&Source) -> Vec<String>) -> Vec<String> {
+    let is_allowed = |rel: &str| {
+        allowed
+            .iter()
+            .any(|a| rel == *a || (a.ends_with('/') && rel.starts_with(a)))
+    };
+    src()
+        .iter()
+        .filter(|s| !is_allowed(&s.rel))
+        .flat_map(|s| hits(s).into_iter().map(move |h| format!("{}:{h}", s.rel)))
+        .collect()
+}
+
 /// Every `.rs` file under `tests/` (test code throughout), parsed once.
 pub(crate) fn tests() -> &'static [Source] {
     cached("tests".into(), || {

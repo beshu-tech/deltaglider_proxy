@@ -190,7 +190,7 @@ read-only at the next release, and every `If-Match` write would have reported a 
   uses the found dialect. `ProbeResult.if_match` + `profile()`. 7 requests quoted, 11 unquoted.
 - **One helper.** `IfMatchRequest::if_match_etag(etag, dialect)` on PutObject, DeleteObject,
   CopyObject and UploadPartCopy (`copy_source_if_match`), and GetObject (always quoted: RGW
-  unquotes reads, measured 200). Source guard `if_match_headers_go_through_one_helper` (src/lib.rs):
+  unquotes reads, measured 200). Source guard `if_match_headers_go_through_one_helper` (src/guards/storage.rs):
   no `.if_match(` / `.copy_source_if_match(` in production code outside `if_match.rs`.
 - **Where the dialect comes from.** Data backends: `if_match::record_for(def, profile)` from
   `establish_backend_verdict_within` (every S3 capability probe: boot gate, atomicity watch,

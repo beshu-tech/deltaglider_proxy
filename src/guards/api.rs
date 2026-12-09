@@ -1,0 +1,376 @@
+//! Source guards of the S3 and admin request path.
+
+/// DGP input limit, in two places. `api::input_limits` checks the key of the
+/// path (every method) and the query text of a LIST (one middleware,
+/// outside admission and SigV4), and the key field of a form POST. Every
+/// other key text (a copy source, the keys of a DeleteObjects body, the
+/// keys and prefixes of the admin bulk endpoints) reaches a policy only
+/// through `CompiledPolicy::evaluate`, which denies text over the limit
+/// for a principal that is not an unconditional admin
+/// (`text_over_the_limit_is_denied_for_everyone_but_an_unconditional_admin`;
+/// guard `iam_rs_evaluates_only_through_ask_iam_rs`). A new entry point
+/// with key text in the URL must be added here.
+#[test]
+fn every_s3_text_input_is_length_checked() {
+    for (file, function, call) in [
+        (
+            "src/api/handlers/form_post.rs",
+            "read_form_head",
+            "input_limits::check_key(",
+        ),
+        (
+            "src/api/input_limits.rs",
+            "input_limits_middleware",
+            "check_target(",
+        ),
+    ] {
+        let body = crate::source_scan::prod_fn_text(file, function);
+        assert!(body.contains(call), "{file}::{function} must call {call}");
+    }
+    let router = crate::source_scan::read("src/api/s3_router.rs");
+    let layers = router
+        .matches("input_limits::input_limits_middleware")
+        .count();
+    assert_eq!(layers, 1, "the S3 router layers the length check once");
+    assert!(
+        router.find("input_limits::input_limits_middleware")
+            > router.find("crate::admission::admission_middleware"),
+        "the length check is a layer outside admission (it comes after it in the chain)"
+    );
+}
+
+/// s3s replaces every header of an error response with the error's own
+/// header map, so a header map on an error with an XML body drops its
+/// `Content-Type` and, with it, the `<RequestId>`. s3s also writes an
+/// XML body for a 304; the S3 response layer removes it
+/// (`strip_forbidden_body`). Only `s3_adapter_s3s::error_with_headers`,
+/// which puts the `Content-Type` back for a status with a body, sets a
+/// header map. A 503's `Retry-After` comes from
+/// `api::errors::ensure_retry_after` on the response.
+#[test]
+fn s3s_error_headers_go_through_error_with_headers() {
+    let mut offenders = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        for c in src.prod.calls_named("set_headers") {
+            let in_helper = src.rel == "src/s3_adapter_s3s/mod.rs"
+                && src.fn_name(c.func) == "error_with_headers";
+            if !in_helper {
+                offenders.push(format!("{}:{}", src.rel, c.line));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "an s3s error header map replaces Content-Type; use \
+         s3_adapter_s3s::error_with_headers or the S3 response layer:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// The refusal texts that name a path and free-space figures
+/// (`spool_refusal_message`, `backend_refusal_message`) are log lines.
+/// A client text is the fixed `UPLOADS_PAUSED_MESSAGE`; only
+/// `log_new_refusals` reads the detail, so no `S3Error`, `AdminError` or
+/// `to_string()` can carry it to a client. `SpoolGate` and the critical
+/// set hold no free text (the type), so no stored message can leak it.
+#[test]
+fn refusal_detail_is_read_by_logging_only() {
+    let mut offenders = Vec::new();
+    let mut reads = 0;
+    for src in crate::source_scan::ast::src() {
+        for name in ["spool_refusal_message", "backend_refusal_message"] {
+            // Every path that names the fn: a call, and the fn as a value
+            // (`.map(spool_refusal_message)`).
+            for p in src
+                .prod
+                .paths
+                .iter()
+                .filter(|p| p.expr && p.segs.last().is_some_and(|s| s == name))
+            {
+                reads += 1;
+                if !(src.rel == "src/disk_watch.rs" && src.fn_name(p.func) == "log_new_refusals") {
+                    offenders.push(format!("{}:{} {name}", src.rel, p.line));
+                }
+            }
+        }
+    }
+    assert_eq!(reads, 2, "log_new_refusals reads each message once");
+    assert!(
+        offenders.is_empty(),
+        "a refusal's path and figures go to the log only; a client gets \
+         disk_watch::UPLOADS_PAUSED_MESSAGE:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// A request handler audits with the request's headers, so the entry
+/// names the client (user agent, forwarded IP). An empty header map
+/// dropped both (`backend_probe`, DeleteObjects/CopySource denials,
+/// the backup restore). Background tasks have no request and are out of
+/// scope (they live outside src/api and the adapter).
+#[test]
+fn request_audits_carry_the_request_headers() {
+    const ALLOWED: [(&str, &str); 0] = [];
+    let mut offenders = Vec::new();
+    let mut allowed_hits = std::collections::BTreeSet::new();
+    let mut audits = 0;
+    for src in crate::source_scan::ast::src() {
+        if !(src.rel.starts_with("src/s3_adapter_s3s/") || src.rel.starts_with("src/api/")) {
+            continue;
+        }
+        audits += src.prod.calls_named("audit_log").count();
+        for n in audits_with_empty_headers(src) {
+            if ALLOWED.iter().any(|(f, _)| *f == src.rel) {
+                allowed_hits.insert(src.rel.clone());
+            } else {
+                offenders.push(format!("{}:{n}", src.rel));
+            }
+        }
+    }
+    assert!(audits > 20, "scan found the audit calls ({audits})");
+    assert!(
+        offenders.is_empty(),
+        "pass the request's headers to audit_log, not an empty map:\n{}",
+        offenders.join("\n")
+    );
+    for (f, why) in ALLOWED {
+        assert!(
+            allowed_hits.contains(f),
+            "{f} ({why}) no longer audits with an empty map: drop it from ALLOWED"
+        );
+    }
+}
+
+/// Lines of the `audit_log(..)` calls of `src` that pass an empty
+/// `HeaderMap`: built in the argument (`&HeaderMap::new()`), or a local
+/// of the same fn bound to one (`let h = HeaderMap::new();`). The old
+/// scan balanced parentheses over lines of text and looked ten lines up
+/// for the `let`.
+fn audits_with_empty_headers(src: &crate::source_scan::ast::Source) -> Vec<usize> {
+    let f = &src.prod;
+    let empty = |c: &str| c.ends_with("HeaderMap::new") || c.ends_with("HeaderMap::default");
+    f.calls_named("audit_log")
+        .filter(|c| {
+            c.arg_calls.iter().any(|x| empty(x))
+                || c.arg_idents.iter().flatten().any(|name| {
+                    f.bindings.iter().any(|b| {
+                        b.func == c.func && &b.name == name && b.init_calls.iter().any(|x| empty(x))
+                    })
+                })
+        })
+        .map(|c| c.line)
+        .collect()
+}
+
+#[test]
+fn the_audit_guard_sees_a_far_binding_and_an_inline_map() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| audits_with_empty_headers(&parse("f.rs", t)).len();
+    assert_eq!(
+        n("fn f() { audit_log(\"a\", u, t, &HeaderMap::new()); }"),
+        1
+    );
+    assert_eq!(
+        n("fn f() { let h = HeaderMap::new(); audit_log(\"a\", u, t, &h); }"),
+        1
+    );
+    // The binding is 30 lines above: the ten-line look-back missed it.
+    let far = format!(
+        "fn f() {{ let h = HeaderMap::new();{}audit_log(\"a\", u, t, &h); }}",
+        "\n".repeat(30)
+    );
+    assert_eq!(n(&far), 1, "far binding");
+    assert_eq!(n("fn f(h: &HeaderMap) { audit_log(\"a\", u, t, h); }"), 0);
+    assert_eq!(n("fn f() { let h = HeaderMap::new(); }\nfn g(h: &HeaderMap) { audit_log(\"a\", u, t, h); }"), 0);
+}
+
+/// E10/F54: an outbound HTTP client that an operator-supplied URL can
+/// reach comes from ONE builder, `security::guarded_reqwest_builder`:
+/// the SSRF resolver, no redirects, and no system proxy (a proxy would
+/// resolve the target itself, so the connect-time address check would
+/// never run). Nothing else builds a reqwest client, and a failed build
+/// is an error, never a default client.
+#[test]
+fn outbound_http_clients_come_from_the_one_guarded_builder() {
+    // Clients that no operator-supplied URL reaches, with the reason.
+    const UNGUARDED: [(&str, &str); 2] = [
+        (
+            "src/cli/config.rs",
+            "the admin CLI signs in to the proxy URL the operator typed on the command line",
+        ),
+        (
+            "src/cli/engine_factory.rs",
+            "a 3 s health probe of the endpoint of the CLI verb the operator ran, before it connects",
+        ),
+    ];
+    const CONSTRUCTORS: [&str; 6] = [
+        "reqwest::Client::builder(",
+        "reqwest::ClientBuilder::new(",
+        "reqwest::Client::new(",
+        "reqwest::Client::default(",
+        "Client::builder(",
+        ".dns_resolver(",
+    ];
+    let mut users = 0;
+    for (file, text) in crate::source_scan::prod_sources("src") {
+        let prod = crate::source_scan::prod_text(&text);
+        if prod.contains("guarded_reqwest_") && file != "src/security.rs" {
+            users += 1;
+            // A `.build()` followed by a default: the failed build
+            // becomes a client without the resolver.
+            for (at, _) in prod.match_indices(".build()") {
+                let after: String = prod[at + 8..]
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .take(40)
+                    .collect();
+                assert!(
+                    !after.starts_with(".unwrap_or_default()")
+                        && !after.starts_with(".ok().unwrap_or_default()")
+                        && !after.starts_with(".unwrap_or_else(|_|")
+                        && !after.starts_with(".unwrap_or_else(|e|")
+                        && !after.starts_with(".ok()"),
+                    "{file}: a failed client build falls back to a default client"
+                );
+            }
+        }
+        if file == "src/security.rs" || UNGUARDED.iter().any(|(f, _)| *f == file) {
+            continue;
+        }
+        for c in CONSTRUCTORS {
+            assert!(
+                !prod.contains(c),
+                "{file} builds an HTTP client with `{c}`: use \
+                 `security::guarded_reqwest_builder`, or list the file in UNGUARDED with a reason"
+            );
+        }
+    }
+    assert!(users >= 2, "the scan found the guarded clients ({users})");
+    // The one builder keeps its three guards.
+    let security = crate::source_scan::prod_text(&crate::source_scan::read("src/security.rs"));
+    let at = security
+        .find("pub fn guarded_reqwest_builder")
+        .expect("the guarded builder exists");
+    let builder: String = security[at..].chars().take(900).collect();
+    for part in [".no_proxy()", ".redirect(", ".dns_resolver("] {
+        assert!(builder.contains(part), "the guarded builder lost `{part}`");
+    }
+}
+
+/// The `list_objects(..)` calls of `f` whose last argument (the
+/// `metadata` flag) is not the literal `false`, with their lines. A
+/// definition (`fn list_objects(`), a method of another name
+/// (`bulk_list_objects`) and a mention in a comment are no call. A
+/// variable (`metadata`) or `true` is a breach: the flag must be a
+/// literal `false`, or a reader cannot tell it from a HEAD per object.
+fn list_objects_with_metadata(f: &crate::source_scan::ast::Facts) -> Vec<(usize, String)> {
+    f.calls_named("list_objects")
+        .filter(|c| c.arg_bools.last() != Some(&Some(false)))
+        .map(|c| {
+            (
+                c.line,
+                "the last argument is not the literal `false`".to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_metadata_listing_guard_reads_multiline_calls() {
+    use crate::source_scan::ast::parse;
+    let src = "fn list_objects(a: u32, metadata: bool) {}\n\
+               // Cost: walks `engine.list_objects(prefix)` paginated.\n\
+               fn f() {\n\
+               let p = engine.list_objects(\n    b,\n    p,\n    None,\n    1000,\n    \
+               None,\n    true, // metadata=true\n);\n\
+               let q = engine.list_objects(&b, \"\", None, 10, t.as_deref(), false).await;\n\
+               let r = engine.list_objects(b, &f(x, y), None, n, None, metadata);\n\
+               let s = storage.bulk_list_objects(b, p).await;\n\
+               }";
+    let got: Vec<usize> = list_objects_with_metadata(&parse("f.rs", src).prod)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(got, [4, 13], "the `true` call and the variable one");
+}
+
+/// Cockroach scan (ui.md A, limits #5): the savings chip listed with
+/// `metadata=true`, so every folder view sent one HEAD per delta the
+/// metadata cache did not hold. An admin scan reads the sizes from the
+/// listing (the listing-size cache and the listing facts) and HEADs only
+/// what neither knows, through a call that says so. A handler that truly
+/// needs a HEAD per listed object goes in `ALLOWED` with its reason.
+#[test]
+fn admin_scans_never_list_with_metadata() {
+    const SCOPE: &[&str] = &["src/api/admin", "src/usage_scanner.rs"];
+    const ALLOWED: &[(&str, &str)] = &[];
+    let mut offenders = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        if !SCOPE.iter().any(|s| src.rel.starts_with(s))
+            || ALLOWED.iter().any(|(f, _)| *f == src.rel)
+        {
+            continue;
+        }
+        for (line, why) in list_objects_with_metadata(&src.prod) {
+            offenders.push(format!("{}:{line}: {why}", src.rel));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "an admin scan lists with metadata (a HEAD per object); read the \
+         sizes from the listing instead:\n{}",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+fn no_content_responses_carry_no_body() {
+    let mut offenders = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        for n in no_content_with_body(&src.prod) {
+            offenders.push(format!("{}:{n}", src.rel));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a 204 response with a JSON body: {offenders:?} (return StatusCode::NO_CONTENT alone)"
+    );
+}
+
+/// Lines of the tuple responses `(StatusCode::NO_CONTENT, .., Json(..))`
+/// in `f`: a `NO_CONTENT` status with a `Json` body, whatever sits
+/// between them and however the tuple is laid out. The old scan joined
+/// the file's code lines and looked for the text `NO_CONTENT, Json(`.
+fn no_content_with_body(f: &crate::source_scan::ast::Facts) -> Vec<usize> {
+    f.tuples
+        .iter()
+        .filter(|t| {
+            t.elems.iter().any(|e| e == "NO_CONTENT") && t.elems.iter().any(|e| e == "Json")
+        })
+        .map(|t| t.line)
+        .collect()
+}
+
+#[test]
+fn the_no_content_guard_sees_a_header_between_status_and_body() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| no_content_with_body(&parse("f.rs", t).prod).len();
+    assert_eq!(
+        n("fn f() { (StatusCode::NO_CONTENT, Json(x)).into_response(); }"),
+        1
+    );
+    assert_eq!(
+        n("fn f() { (StatusCode::NO_CONTENT, headers, Json(x)); }"),
+        1,
+        "a header between"
+    );
+    assert_eq!(
+        n("fn f() { (StatusCode::NO_CONTENT,\n    Json(\n x)); }"),
+        1,
+        "split"
+    );
+    assert_eq!(
+        n("fn f() { StatusCode::NO_CONTENT.into_response(); (StatusCode::OK, Json(x)); }"),
+        0
+    );
+}

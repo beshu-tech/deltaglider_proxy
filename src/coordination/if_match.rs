@@ -13,7 +13,7 @@
 //! CAS probe ([`super::cas_probe::probe_cas`]) finds, and a flag for
 //! whether DELETE enforces the condition. Every conditional request sets its
 //! ETag through [`IfMatchRequest::if_match_etag`]; the source guard
-//! `if_match_headers_go_through_one_helper` (src/lib.rs) refuses a raw
+//! `if_match_headers_go_through_one_helper` (src/guards/storage.rs) refuses a raw
 //! `.if_match(` or `.copy_source_if_match(` anywhere else.
 //!
 //! The data backends get their profile from the capability probe

@@ -31,7 +31,7 @@ field touches 10 to 16 files.
 | 15 | redactors: `redact_for_persist`, `redact_for_export`, `redact_all_secrets`, `BackendEncryptionConfig::redact_secrets` | `src/config/mod.rs` | secret removal | stays: lists the SECRET fields only, by design |
 | 16 | `init.rs` struct literal | `src/init.rs` | `--init` wizard | accidental: names every field |
 | 17 | TS section types, `advancedPanels.tsx`, `NO_GUI_CONTROL` | `demo/s3-browser/ui/src/` | GUI | stays (a different language); guarded by `envOverrides.test.ts` and the restart-chip test |
-| 18 | `deltaglider_proxy.example.yaml`, `docs/product/reference/configuration.md` | repo root, docs | documentation | stays; the example is guarded by a schema walk (`src/lib.rs`) |
+| 18 | `deltaglider_proxy.example.yaml`, `docs/product/reference/configuration.md` | repo root, docs | documentation | stays; the example is guarded by a schema walk (`src/guards/config.rs`) |
 | 19 | `PublicPrefixSnapshot`, `AdmissionChain`, `BucketPolicyRegistry` | runtime | derived indexes | stay: derived, rebuilt on apply |
 
 So two forms are real wire shapes (1, 2), one is a GUI contract (14), and
