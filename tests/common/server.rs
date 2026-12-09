@@ -299,15 +299,13 @@ impl TestServer {
         let port_lease = lease_free_port();
         let port = port_lease.port();
 
-        // A whole document (e.g. the sectioned prod-shape fixture) names
-        // its listen address with the placeholder; the flat shape gets it
-        // prepended.
-        let listen = format!("127.0.0.1:{port}");
-        let full_config = if config_body.contains(LISTEN_ADDR_PLACEHOLDER) {
-            config_body.replace(LISTEN_ADDR_PLACEHOLDER, &listen)
-        } else {
-            format!("listen_addr: \"{listen}\"\n{config_body}")
-        };
+        // Every document names its listen address with the placeholder.
+        assert!(
+            config_body.contains(LISTEN_ADDR_PLACEHOLDER),
+            "the config document must name its listen address as {LISTEN_ADDR_PLACEHOLDER}"
+        );
+        let full_config =
+            config_body.replace(LISTEN_ADDR_PLACEHOLDER, &format!("127.0.0.1:{port}"));
 
         // Write config to a temp file inside a per-instance directory.
         // config_db_path() derives the DB path from the config file's parent,
@@ -357,8 +355,8 @@ impl TestServer {
         server
     }
 
-    /// Spawn the proxy from a complete config document (any shape) instead
-    /// of the builder's generated flat one. The document must carry
+    /// Spawn the proxy from a complete config document instead of the
+    /// builder's generated one. The document must carry
     /// [`LISTEN_ADDR_PLACEHOLDER`] where the listen address goes;
     /// `data_dir` owns every filesystem backend path in it. `bucket` is
     /// created through the S3 API, signed with `auth`.
@@ -566,14 +564,12 @@ pub struct TestServerBuilder {
     /// DIFFERENT passwords (to verify the wrong-passphrase-rejection
     /// path).
     bootstrap_password: Option<String>,
-    /// Raw YAML fragment to append INSIDE the `storage:` section of the
+    /// YAML fragment merged INSIDE the `storage:` section of the
     /// generated config. Intended for tests that exercise features
     /// like replication rules.
     extra_storage_yaml: Option<String>,
-    /// Raw YAML appended at the document ROOT (flat shape). Used to seed a full
-    /// `iam_mode: declarative` + `iam_users` / `iam_groups` block so the proxy
-    /// reconciles it AT STARTUP — exercising the cold-start IaC path.
-    extra_root_yaml: Option<String>,
+    /// `(section, fragment)`: YAML merged inside that section.
+    extra_section_yaml: Vec<(String, String)>,
     /// Extra process environment variables for this test proxy.
     extra_env: Vec<(String, String)>,
     /// See [`Self::production_security_defaults`].
@@ -609,7 +605,7 @@ impl Default for TestServerBuilder {
             config_sync_object_key: None,
             bootstrap_password: None,
             extra_storage_yaml: None,
-            extra_root_yaml: None,
+            extra_section_yaml: Vec::new(),
             extra_env: Vec::new(),
             production_security: false,
             tls: None,
@@ -739,10 +735,6 @@ impl TestServerBuilder {
         self
     }
 
-    /// Append a raw YAML fragment at the document ROOT (flat shape) — e.g. a
-    /// full `iam_mode: declarative` + `iam_users:` block. The proxy reconciles
-    /// declarative IAM at startup, so this exercises the cold-start IaC path
-    /// (a fresh DB populated from YAML with no `config apply`).
     /// Serve HTTPS (YAML `tls:` block). [`TestServer::endpoint`] then
     /// returns an `https://` URL, and the builder does not create the
     /// test bucket (the SDK client does not trust the test certificate).
@@ -751,12 +743,17 @@ impl TestServerBuilder {
         self
     }
 
-    pub fn extra_yaml_root(mut self, yaml: &str) -> Self {
-        self.extra_root_yaml = Some(yaml.to_string());
+    /// Merge a YAML fragment inside `section` (`access`, `advanced`, …) —
+    /// e.g. `iam_mode: declarative` + `iam_users:` under `access`. The proxy
+    /// reconciles declarative IAM at startup, so this exercises the
+    /// cold-start IaC path (a fresh DB populated from YAML, no `config apply`).
+    pub fn extra_yaml_section(mut self, section: &str, yaml: &str) -> Self {
+        self.extra_section_yaml
+            .push((section.to_string(), yaml.to_string()));
         self
     }
 
-    /// Append a raw YAML fragment INSIDE the `storage:` section. Used
+    /// Merge a YAML fragment INSIDE the `storage:` section. Used
     /// by replication tests to seed rules without going through the
     /// section-apply dance.
     pub fn extra_yaml_storage_section(mut self, yaml: &str) -> Self {
@@ -814,124 +811,133 @@ impl TestServerBuilder {
         .await
     }
 
-    /// Assemble the YAML config string and, for filesystem-backend
-    /// tests, a TempDir holding the backing storage path.
-    ///
-    /// Emits the flat shape (field layout at the document root) — the
-    /// server's own apply path re-emits canonical sectioned YAML on
-    /// persist.
+    /// Assemble the sectioned YAML config document and, for
+    /// filesystem-backend tests, a TempDir holding the backing storage
+    /// path. The extra fragments merge into it (maps merge key by key).
     fn build_config(&self) -> (String, Option<TempDir>) {
-        let mut config = String::new();
-
         let bootstrap_hash = match self.bootstrap_password.as_deref() {
             Some(pw) => bcrypt::hash(pw, 4).expect("bcrypt hash failed"),
             None => TEST_BOOTSTRAP_PASSWORD_HASH.to_string(),
         };
-        config.push_str(&format!(
-            "bootstrap_password_hash: \"{}\"\n",
-            bootstrap_hash
-        ));
-
+        let mut advanced = format!(
+            "  listen_addr: \"{LISTEN_ADDR_PLACEHOLDER}\"\n  bootstrap_password_hash: \"{bootstrap_hash}\"\n"
+        );
         if let Some(ratio) = self.max_delta_ratio {
-            config.push_str(&format!("max_delta_ratio: {}\n", ratio));
+            advanced.push_str(&format!("  max_delta_ratio: {ratio}\n"));
         }
         if let Some(size) = self.max_object_size {
-            config.push_str(&format!("max_object_size: {}\n", size));
+            advanced.push_str(&format!("  max_object_size: {size}\n"));
         }
         if let Some(n) = self.codec_concurrency {
-            config.push_str(&format!("codec_concurrency: {}\n", n));
+            advanced.push_str(&format!("  codec_concurrency: {n}\n"));
         }
         if let Some(ref sync_bucket) = self.config_sync_bucket {
-            config.push_str(&format!("config_sync_bucket: \"{}\"\n", sync_bucket));
+            advanced.push_str(&format!("  config_sync_bucket: \"{sync_bucket}\"\n"));
         }
         if let Some(ref sync_key) = self.config_sync_object_key {
-            config.push_str(&format!(
-                "config_sync_object_key: \"{}\"\n",
+            advanced.push_str(&format!(
+                "  config_sync_object_key: \"{}\"\n",
                 sync_key.replace('\\', "\\\\").replace('"', "\\\"")
             ));
         }
         match &self.tls {
             None => {}
-            Some(TestTls::SelfSigned) => config.push_str("tls:\n  enabled: true\n"),
+            Some(TestTls::SelfSigned) => advanced.push_str("  tls:\n    enabled: true\n"),
             Some(TestTls::Pem {
                 cert_path,
                 key_path,
-            }) => config.push_str(&format!(
-                "tls:\n  enabled: true\n  cert_path: \"{cert_path}\"\n  key_path: \"{key_path}\"\n"
+            }) => advanced.push_str(&format!(
+                "  tls:\n    enabled: true\n    cert_path: \"{cert_path}\"\n    key_path: \"{key_path}\"\n"
             )),
         }
-        if self.omit_bootstrap_creds {
+        let access = if self.omit_bootstrap_creds {
             // Neither a bootstrap pair nor `authentication: none`.
+            String::new()
         } else if let Some((ref key_id, ref secret)) = self.auth_creds {
-            config.push_str(&format!(
-                "access_key_id: \"{}\"\nsecret_access_key: \"{}\"\n",
-                key_id, secret
-            ));
+            format!("  access_key_id: \"{key_id}\"\n  secret_access_key: \"{secret}\"\n")
         } else {
-            config.push_str("authentication: \"none\"\n");
-        }
+            "  authentication: \"none\"\n".to_string()
+        };
 
+        let mut storage = String::new();
         if !self.bucket_policies.is_empty() {
-            config.push_str("buckets:\n");
+            storage.push_str("  buckets:\n");
             for (bucket, body) in &self.bucket_policies {
-                config.push_str(&format!("  {}:\n", bucket));
-                // Each line of the YAML body (`key: value`) is re-emitted
-                // with a 4-space indent under the bucket key.
-                for line in body.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    config.push_str(&format!("    {}\n", trimmed));
+                storage.push_str(&format!("    {bucket}:\n"));
+                // Each `key: value` line of the body goes under the bucket key.
+                for line in body.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                    storage.push_str(&format!("      {line}\n"));
                 }
             }
         }
-
-        if let Some(ref endpoint) = self.s3_endpoint {
-            config.push_str(&format!(
+        let data_dir = if let Some(ref endpoint) = self.s3_endpoint {
+            storage.push_str(&format!(
                 concat!(
-                    "backend:\n",
-                    "  type: s3\n",
-                    "  endpoint: \"{}\"\n",
-                    "  region: \"us-east-1\"\n",
-                    "  force_path_style: true\n",
-                    "  access_key_id: \"{}\"\n",
-                    "  secret_access_key: \"{}\"\n",
+                    "  backend:\n",
+                    "    type: s3\n",
+                    "    endpoint: \"{}\"\n",
+                    "    region: \"us-east-1\"\n",
+                    "    force_path_style: true\n",
+                    "    access_key_id: \"{}\"\n",
+                    "    secret_access_key: \"{}\"\n",
                 ),
                 endpoint, MINIO_ACCESS_KEY, MINIO_SECRET_KEY,
             ));
             if let Some(ref mode) = self.native_sse_mode {
-                config.push_str(&format!("backend_encryption:\n  mode: {}\n", mode));
+                storage.push_str(&format!("  backend_encryption:\n    mode: {mode}\n"));
             } else if self.encryption_key.is_some() {
-                config.push_str("backend_encryption:\n  mode: aes256-gcm-proxy\n");
+                storage.push_str("  backend_encryption:\n    mode: aes256-gcm-proxy\n");
             }
-            if let Some(ref yaml) = self.extra_storage_yaml {
-                config.push_str(yaml);
-            }
-            if let Some(ref yaml) = self.extra_root_yaml {
-                config.push_str(yaml);
-            }
-            (config, None)
+            None
         } else {
             let data_dir = TempDir::new().expect("Failed to create temp dir");
-            config.push_str(&format!(
-                "backend:\n  type: filesystem\n  path: \"{}\"\n",
+            storage.push_str(&format!(
+                "  backend:\n    type: filesystem\n    path: \"{}\"\n",
                 data_dir.path().display()
             ));
             if self.encryption_key.is_some() {
-                config.push_str("backend_encryption:\n  mode: aes256-gcm-proxy\n");
+                storage.push_str("  backend_encryption:\n    mode: aes256-gcm-proxy\n");
             }
-            // Append any extra storage-level YAML (replication rules
-            // etc). Emitted at root because the generated config is
-            // the flat shape where `replication:` is a root key.
-            if let Some(ref yaml) = self.extra_storage_yaml {
-                config.push_str(yaml);
-            }
-            if let Some(ref yaml) = self.extra_root_yaml {
-                config.push_str(yaml);
-            }
-            (config, Some(data_dir))
+            Some(data_dir)
+        };
+
+        let mut config = format!("advanced:\n{advanced}storage:\n{storage}");
+        if !access.is_empty() {
+            config.push_str(&format!("access:\n{access}"));
         }
+        let parse = |what: &str, text: &str| -> serde_yaml::Value {
+            serde_yaml::from_str(text).unwrap_or_else(|e| panic!("{what}: {e}\n{text}"))
+        };
+        let mut doc = parse("generated config", &config);
+        if let Some(ref yaml) = self.extra_storage_yaml {
+            let mut wrapped = serde_yaml::Mapping::new();
+            wrapped.insert("storage".into(), parse("storage fragment", yaml));
+            merge_yaml(&mut doc, serde_yaml::Value::Mapping(wrapped));
+        }
+        for (section, yaml) in &self.extra_section_yaml {
+            let mut wrapped = serde_yaml::Mapping::new();
+            wrapped.insert(section.as_str().into(), parse(section, yaml));
+            merge_yaml(&mut doc, serde_yaml::Value::Mapping(wrapped));
+        }
+        let text = serde_yaml::to_string(&doc).expect("serialize the test config");
+        (text, data_dir)
+    }
+}
+
+/// Merge `add` into `base`: mappings key by key, anything else replaces.
+fn merge_yaml(base: &mut serde_yaml::Value, add: serde_yaml::Value) {
+    match (base, add) {
+        (serde_yaml::Value::Mapping(b), serde_yaml::Value::Mapping(a)) => {
+            for (k, v) in a {
+                match b.get_mut(&k) {
+                    Some(slot) => merge_yaml(slot, v),
+                    None => {
+                        b.insert(k, v);
+                    }
+                }
+            }
+        }
+        (slot, v) => *slot = v,
     }
 }
 
@@ -1276,6 +1282,39 @@ pub fn root_skip(test: &str) {
         panic!("{test} needs a non-root user (DGP_TEST_REQUIRE_NONROOT is set): root ignores mode bits");
     }
     eprintln!("SKIPPED AS ROOT: {test} injects its fault with mode bits and checks nothing here");
+}
+
+/// Edit the config document `text` as YAML.
+pub fn edit_config_text(text: &str, edit: impl FnOnce(&mut serde_yaml::Value)) -> String {
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(text).expect("the config parses");
+    edit(&mut doc);
+    serde_yaml::to_string(&doc).expect("serialize the config")
+}
+
+/// Edit the config file at `path` as YAML.
+pub fn edit_config_file(path: &std::path::Path, edit: impl FnOnce(&mut serde_yaml::Value)) {
+    let text = std::fs::read_to_string(path).expect("read the config file");
+    std::fs::write(path, edit_config_text(&text, edit)).expect("write the config file");
+}
+
+/// Set (`Some`) or remove (`None`) the encryption block of the default
+/// backend of a generated config document.
+pub fn set_default_backend_encryption(doc: &mut serde_yaml::Value, encryption: Option<&str>) {
+    let storage = doc
+        .get_mut("storage")
+        .and_then(serde_yaml::Value::as_mapping_mut)
+        .expect("a storage section");
+    match encryption {
+        Some(yaml) => {
+            storage.insert(
+                "backend_encryption".into(),
+                serde_yaml::from_str(yaml).expect("the encryption block parses"),
+            );
+        }
+        None => {
+            storage.remove("backend_encryption");
+        }
+    }
 }
 
 #[cfg(test)]

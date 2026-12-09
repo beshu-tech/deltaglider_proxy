@@ -32,6 +32,11 @@ fn aes() -> Value {
 }
 
 /// A 409 for lack of atomic writes, with the structured part.
+/// The default backend's encryption block with the test key.
+fn encrypting_block() -> String {
+    format!("{{ mode: aes256-gcm-proxy, key: \"{KEY}\", key_id: {KEY_ID} }}")
+}
+
 fn assert_refused(code: u16, v: &Value, what: &str) {
     assert_eq!(code, 409, "{what}: {v}");
     let a = &v["atomic_writes"];
@@ -208,9 +213,9 @@ async fn config_writes_that_encrypt_are_refused() {
     assert_refused(code, &v, "section PUT of a bucket block");
 
     let file = std::fs::read_to_string(env.server.config_path()).unwrap();
-    let doc = format!(
-        "{file}\nbackend_encryption:\n  mode: aes256-gcm-proxy\n  key: \"{KEY}\"\n  key_id: {KEY_ID}\n"
-    );
+    let doc = crate::common::edit_config_text(&file, |d| {
+        crate::common::set_default_backend_encryption(d, Some(&encrypting_block()))
+    });
     for path in ["validate", "apply"] {
         let (code, v) = send(
             env.admin
@@ -282,14 +287,9 @@ async fn the_boot_conversion_is_refused_without_atomic_writes() {
     for i in 0..3 {
         assert_eq!(env.put("atomboot", &format!("p-{i}.txt")).await, 200);
     }
-    let file = std::fs::read_to_string(env.server.config_path()).unwrap();
-    std::fs::write(
-        env.server.config_path(),
-        format!(
-            "{file}\nbackend_encryption:\n  mode: aes256-gcm-proxy\n  key: \"{KEY}\"\n  key_id: {KEY_ID}\n"
-        ),
-    )
-    .unwrap();
+    crate::common::edit_config_file(env.server.config_path(), |d| {
+        crate::common::set_default_backend_encryption(d, Some(&encrypting_block()))
+    });
     env.server
         .respawn_with_env(&[FORCED, ("DGP_BOOT_PLAINTEXT_CHECK", "true")])
         .await;

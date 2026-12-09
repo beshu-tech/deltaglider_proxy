@@ -792,39 +792,6 @@ blocks:
     assert_eq!(trace["admission"]["matched"], "public-prefix:docs");
 }
 
-/// M4 from deep correctness review (sub-case c): a mixed-shape YAML
-/// (flat root key `listen_addr:` alongside sectioned `storage:`)
-/// POSTed to `/apply` should produce a 400 with a named classifier
-/// error — not a silent accept.
-#[tokio::test]
-async fn test_apply_rejects_mixed_flat_plus_sectioned_yaml() {
-    let server = TestServer::builder().auth("MIXEDK", "MIXEDS").build().await;
-    let admin = admin_http_client(&server.endpoint()).await;
-
-    let mixed = r#"
-listen_addr: "127.0.0.1:9000"
-storage:
-  filesystem: /var/dgp
-"#;
-    let resp = admin
-        .post(format!("{}/_/api/admin/config/apply", server.endpoint()))
-        .json(&json!({ "yaml": mixed }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(
-        resp.status(),
-        StatusCode::BAD_REQUEST,
-        "mixed flat+sectioned YAML must be rejected via /apply"
-    );
-    let body: serde_json::Value = resp.json().await.unwrap();
-    let err = body["error"].as_str().unwrap_or("");
-    assert!(
-        err.contains("listen_addr") && err.contains("storage"),
-        "error must name both conflicting keys, got: {err}"
-    );
-}
-
 // ── review second pass (failing tests for findings) ──────────────────────
 
 /// Review-2 (ee7bbb98): admission uses the resolved client IP. A client

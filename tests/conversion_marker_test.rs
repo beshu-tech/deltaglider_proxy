@@ -336,13 +336,14 @@ impl Conv {
             let (status, _) = conv.put(&format!("h-{i:02}.txt"), &body_of(i)).await;
             assert_eq!(status, 200);
         }
-        let path = conv.server.config_path().to_path_buf();
-        let mut doc = std::fs::read_to_string(&path).unwrap();
-        doc.push_str(&format!(
-            "backend_encryption:\n  mode: aes256-gcm-proxy\n  key: \"{TEST_KEY}\"\n  \
-             key_id: {KEY_ID}\n"
-        ));
-        std::fs::write(&path, doc).unwrap();
+        common::edit_config_file(conv.server.config_path(), |doc| {
+            common::set_default_backend_encryption(
+                doc,
+                Some(&format!(
+                    "{{ mode: aes256-gcm-proxy, key: \"{TEST_KEY}\", key_id: {KEY_ID} }}"
+                )),
+            )
+        });
         conv.server.respawn_with_env(&[]).await;
         conv.admin = common::admin_http_client(&conv.server.endpoint()).await;
         conv

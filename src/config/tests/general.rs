@@ -361,11 +361,10 @@ fn test_print_env_vars_output() {
 #[test]
 fn test_authentication_field_deserializes() {
     let yaml = r#"
-listen_addr: "127.0.0.1:9000"
-authentication: "none"
-backend:
-  type: filesystem
-  path: /tmp/test
+access:
+  authentication: "none"
+storage:
+  filesystem: /tmp/test
 "#;
     let config = Config::from_yaml_str(yaml).unwrap();
     assert_eq!(
@@ -378,10 +377,8 @@ backend:
 #[test]
 fn test_authentication_field_absent_is_none() {
     let yaml = r#"
-listen_addr: "127.0.0.1:9000"
-backend:
-  type: filesystem
-  path: /tmp/test
+storage:
+  filesystem: /tmp/test
 "#;
     let config = Config::from_yaml_str(yaml).unwrap();
     assert!(
@@ -509,19 +506,23 @@ fn test_yaml_round_trip_default() {
 fn test_from_file_parses_yaml_for_any_non_toml_extension() {
     let dir = tempfile::tempdir().unwrap();
     let yaml_path = dir.path().join("b.yaml");
-    std::fs::write(&yaml_path, "listen_addr: \"127.0.0.1:9200\"\n").unwrap();
+    std::fs::write(&yaml_path, "advanced:\n  listen_addr: \"127.0.0.1:9200\"\n").unwrap();
     let cfg = Config::from_file(yaml_path.to_str().unwrap()).unwrap();
     assert_eq!(cfg.listen_addr.port(), 9200);
 
     // .yml also parses as YAML
     let yml_path = dir.path().join("c.yml");
-    std::fs::write(&yml_path, "listen_addr: \"127.0.0.1:9300\"\n").unwrap();
+    std::fs::write(&yml_path, "advanced:\n  listen_addr: \"127.0.0.1:9300\"\n").unwrap();
     let cfg = Config::from_file(yml_path.to_str().unwrap()).unwrap();
     assert_eq!(cfg.listen_addr.port(), 9300);
 
     // Unknown extensions parse as YAML too (YAML is the only format).
     let other_path = dir.path().join("d.conf");
-    std::fs::write(&other_path, "listen_addr: \"127.0.0.1:9400\"\n").unwrap();
+    std::fs::write(
+        &other_path,
+        "advanced:\n  listen_addr: \"127.0.0.1:9400\"\n",
+    )
+    .unwrap();
     let cfg = Config::from_file(other_path.to_str().unwrap()).unwrap();
     assert_eq!(cfg.listen_addr.port(), 9400);
 }
@@ -790,10 +791,6 @@ fn test_global_encryption_key_field_no_longer_accepted() {
     let yaml = r#"
 encryption_key: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 "#;
-    // Flat-root Config with serde's default (no deny_unknown_fields):
-    // silently ignored. That's fine — the flat shape is legacy-reading
-    // surface, and after this refactor it just drops the field.
-    // The point is the field is NOT present on the parsed struct.
     let cfg: Config = serde_yaml::from_str(yaml).unwrap_or_default();
     // No top-level encryption_key field exists anymore; the only
     // encryption surfaces are `backend_encryption` (singleton) and
@@ -1785,20 +1782,6 @@ fn test_buckets_field_is_ordered() {
 // ── Phase 3a: dual-shape deserialize ────────────────────────────────
 
 #[test]
-fn test_from_yaml_str_accepts_flat_shape() {
-    // Legacy shape: keys at the document root. Still works.
-    let yaml = r#"
-listen_addr: "127.0.0.1:9123"
-max_delta_ratio: 0.3
-cache_size_mb: 256
-"#;
-    let cfg = Config::from_yaml_str(yaml).unwrap();
-    assert_eq!(cfg.listen_addr.port(), 9123);
-    assert!((cfg.max_delta_ratio - 0.3).abs() < f32::EPSILON);
-    assert_eq!(cfg.cache_size_mb, 256);
-}
-
-#[test]
 fn test_from_yaml_str_accepts_sectioned_shape() {
     // Phase 3 canonical shape: four top-level sections.
     let yaml = r#"
@@ -1827,10 +1810,7 @@ fn test_from_yaml_str_empty_document_yields_default() {
 }
 
 #[test]
-fn test_from_yaml_str_bare_defaults_key_is_flat_compatible() {
-    // `defaults: v1` is valid at the root of BOTH shapes — looks_sectioned
-    // returns false (no section keys, no flat-only keys), and the flat
-    // deserializer handles it.
+fn test_from_yaml_str_bare_defaults_key_loads() {
     let yaml = "defaults: v1\n";
     let cfg = Config::from_yaml_str(yaml).unwrap();
     assert_eq!(cfg.defaults_version, DefaultsVersion::V1);
@@ -1864,25 +1844,6 @@ fn test_from_yaml_str_sectioned_roundtrips_canonical_output() {
 }
 
 #[test]
-fn test_from_yaml_str_mixed_shape_is_hard_error() {
-    // A doc with BOTH a flat key (`listen_addr:`) AND a section key
-    // (`storage:`) must be rejected — picking either shape would drop
-    // half of what the operator wrote.
-    let yaml = r#"
-listen_addr: "127.0.0.1:9125"
-storage:
-  default_backend: "hetzner"
-"#;
-    let err = Config::from_yaml_str(yaml)
-        .expect_err("mixed flat+sectioned must be rejected, not silently merged");
-    let msg = format!("{err}");
-    assert!(
-        msg.contains("listen_addr") && msg.contains("storage"),
-        "error must name BOTH the flat and the section key that collided, got: {msg}"
-    );
-}
-
-#[test]
 fn test_from_yaml_str_typo_inside_section_is_hard_error() {
     // Typo inside a section — `default_backnd` instead of
     // `default_backend` — must be rejected loudly, not silently
@@ -1901,49 +1862,12 @@ storage:
     );
 }
 
-/// Review 4 config-11: the flat shape has no `deny_unknown_fields`
-/// (tightening it would stop an existing file from booting), so a typo
-/// such as `cache_size_mbb` loaded silently as the default. It is now
-/// named: in the load log and in `config lint`.
-#[test]
-fn unknown_flat_root_keys_are_named() {
-    let doc: serde_yaml::Value =
-        serde_yaml::from_str("cache_size_mbb: 5\nlisten_addr: 0.0.0.0:9000\ndefaults: v1\n")
-            .unwrap();
-    assert_eq!(
-        unknown_flat_root_keys(&doc),
-        vec!["cache_size_mbb".to_string()]
-    );
-    // Sectioned documents are strict already: nothing to report.
-    let doc: serde_yaml::Value = serde_yaml::from_str("advanced: {}\n").unwrap();
-    assert!(unknown_flat_root_keys(&doc).is_empty());
-}
-
 #[test]
 fn test_from_yaml_str_unknown_section_is_hard_error() {
-    // Typo at the root: `storge:` instead of `storage:`. Because the
-    // doc lacks any known section OR flat key, it classifies as flat,
-    // and `Config` has a permissive serde… but we DO want the root-
-    // level section-key typo to surface in practice. Right now this
-    // is accepted silently (the classifier routes to flat and flat
-    // lacks deny_unknown_fields). We document the current behavior
-    // so a future tightening of `Config` to `deny_unknown_fields`
-    // has a test anchor.
-    let yaml = r#"
-storge:
-  default_backend: "hetzner"
-"#;
-    // Currently: classified as flat, silently accepted as default.
-    // This is NOT ideal but matches pre-Phase-3a behavior for any
-    // unknown top-level key. Tightening requires a one-release
-    // deprecation window to avoid breaking operators who've been
-    // relying on silently-ignored fields.
-    let cfg = Config::from_yaml_str(yaml).unwrap();
-    assert_eq!(
-        cfg,
-        Config::default(),
-        "unknown root key currently silently ignored (pre-existing Config behavior)"
-    );
+    // A typo at the root (`storge:`) is refused and named.
+    let err = Config::from_yaml_str("storge:\n  default_backend: hetzner-fsn1\n")
+        .expect_err("an unknown root key must be refused");
+    assert!(err.to_string().contains("storge"), "{err}");
 }
 
 #[test]
@@ -2227,53 +2151,6 @@ fn test_admission_empty_omitted_on_default_export() {
     );
 }
 
-// ── Phase 3b.2.a hardening: flat-shape + classifier coverage ──────
-
-#[test]
-fn test_admission_blocks_flat_shape_also_validates() {
-    // H1 from adversarial review: the flat-shape load path must
-    // ALSO run AdmissionSpec::validate so duplicate names / bad
-    // reject status don't slip through.
-    let yaml = r#"
-listen_addr: "127.0.0.1:9000"
-admission_blocks:
-  - name: same
-    match: {}
-    action: deny
-  - name: same
-    match: {}
-    action: continue
-"#;
-    let err =
-        Config::from_yaml_str(yaml).expect_err("duplicate block name on flat-shape path must fail");
-    assert!(
-        format!("{err}").contains("duplicate"),
-        "error must say duplicate, got: {err}"
-    );
-}
-
-#[test]
-fn test_admission_blocks_flat_only_keys_coverage() {
-    // M2 from adversarial review: `admission_blocks:` at flat root
-    // is valid (flat shape preservation), but mixing it with the
-    // sectioned `admission:` must be rejected as a mixed doc.
-    let yaml = r#"
-admission_blocks:
-  - name: x
-    match: {}
-    action: continue
-admission:
-  blocks: []
-"#;
-    let err = Config::from_yaml_str(yaml)
-        .expect_err("mixed admission_blocks + admission must be rejected");
-    let msg = format!("{err}");
-    assert!(
-        msg.contains("mix") || msg.contains("flat") || msg.contains("section"),
-        "error must explain the mixed-shape, got: {msg}"
-    );
-}
-
 // ── Phase 3c.1: iam_mode enum ──────────────────────────────────────
 
 #[test]
@@ -2312,16 +2189,6 @@ access:
 }
 
 #[test]
-fn test_iam_mode_flat_shape_also_accepts() {
-    let yaml = r#"
-listen_addr: "127.0.0.1:9000"
-iam_mode: declarative
-"#;
-    let cfg = Config::from_yaml_str(yaml).unwrap();
-    assert_eq!(cfg.iam_mode, crate::config_sections::IamMode::Declarative);
-}
-
-#[test]
 fn test_iam_mode_unknown_variant_rejected() {
     let yaml = r#"
 access:
@@ -2333,23 +2200,6 @@ access:
         msg.contains("wat") || msg.contains("iam_mode"),
         "error must explain the offending value, got: {msg}"
     );
-}
-
-#[test]
-fn test_admission_blocks_flat_shape_loads_without_sectioned_wrapper() {
-    // Flat-shape YAML with only `admission_blocks:` at root must
-    // parse without error (classifier routes to Flat because there
-    // are no section keys).
-    let yaml = r#"
-admission_blocks:
-  - name: deny-bad
-    match:
-      source_ip_list: ["203.0.113.5"]
-    action: deny
-"#;
-    let cfg = Config::from_yaml_str(yaml).unwrap();
-    assert_eq!(cfg.admission_blocks.len(), 1);
-    assert_eq!(cfg.admission_blocks[0].name, "deny-bad");
 }
 
 #[test]
@@ -2535,20 +2385,6 @@ fn the_old_admin_password_hash_alias_is_ignored() {
     };
     cfg.apply_env_overrides_with(&env);
     assert_eq!(cfg.bootstrap_password_hash, None);
-}
-
-/// A root key missing from `FLAT_ROOT_KEYS` makes a mixed document fail with
-/// "unknown field" instead of the mixed-shape error that names both halves.
-#[test]
-fn flat_only_keys_cover_every_config_key() {
-    let schema = serde_json::to_value(crate::config::root_schema::<Config>()).unwrap();
-    let props = schema["properties"].as_object().expect("Config properties");
-    let missing: Vec<&str> = props
-        .keys()
-        .map(String::as_str)
-        .filter(|k| *k != "defaults" && !FLAT_ROOT_KEYS.contains(k))
-        .collect();
-    assert!(missing.is_empty(), "add to FLAT_ROOT_KEYS: {missing:?}");
 }
 
 /// F38 (#145): what the first-run banner says depends on the hash file write

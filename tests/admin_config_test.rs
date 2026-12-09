@@ -431,11 +431,11 @@ async fn test_config_validate_accepts_valid_yaml() {
     let admin = admin_http_client(&server.endpoint()).await;
 
     let yaml = r#"
-listen_addr: "127.0.0.1:9999"
-max_delta_ratio: 0.5
-backend:
-  type: filesystem
-  path: /tmp/dgp-validate-test
+storage:
+  filesystem: /tmp/dgp-validate-test
+advanced:
+  listen_addr: "127.0.0.1:9999"
+  max_delta_ratio: 0.5
 "#;
 
     let resp = admin
@@ -461,7 +461,7 @@ async fn test_config_validate_rejects_malformed_yaml() {
     // Structurally invalid: max_delta_ratio must be a number, not a mapping.
     let resp = admin
         .post(format!("{}/_/api/admin/config/validate", server.endpoint()))
-        .json(&json!({ "yaml": "max_delta_ratio:\n  not: a number\n" }))
+        .json(&json!({ "yaml": "advanced:\n  max_delta_ratio:\n    not: a number\n" }))
         .send()
         .await
         .unwrap();
@@ -481,11 +481,11 @@ async fn test_config_validate_reports_warnings_for_suspicious_values() {
 
     // Valid YAML but max_delta_ratio out of [0, 1] — should warn, not fail.
     let yaml = r#"
-listen_addr: "127.0.0.1:9000"
-max_delta_ratio: 1.5
-backend:
-  type: filesystem
-  path: /tmp/dgp-warn-test
+storage:
+  filesystem: /tmp/dgp-warn-test
+advanced:
+  listen_addr: "127.0.0.1:9000"
+  max_delta_ratio: 1.5
 "#;
     let resp = admin
         .post(format!("{}/_/api/admin/config/validate", server.endpoint()))
@@ -519,22 +519,22 @@ async fn test_config_validate_rejects_lifecycle_delete_without_expire_after() {
     let admin = admin_http_client(&server.endpoint()).await;
 
     let yaml = r#"
-listen_addr: "127.0.0.1:9000"
-backend:
-  type: filesystem
-  path: /tmp/dgp-lifecycle-validate-test
-lifecycle:
-  enabled: true
-  tick_interval: "1h"
-  rules:
-    - name: expire-old
-      enabled: true
-      bucket: b
-      prefix: ""
-      # delete action, NO expire_after — fatal.
-      batch_size: 100
-      include_globs: ["old/**"]
-      exclude_globs: []
+advanced:
+  listen_addr: "127.0.0.1:9000"
+storage:
+  filesystem: /tmp/dgp-lifecycle-validate-test
+  lifecycle:
+    enabled: true
+    tick_interval: "1h"
+    rules:
+      - name: expire-old
+        enabled: true
+        bucket: b
+        prefix: ""
+        # delete action, NO expire_after — fatal.
+        batch_size: 100
+        include_globs: ["old/**"]
+        exclude_globs: []
 "#;
 
     // /validate: dry-run → 400 + error naming the missing field.
@@ -592,22 +592,22 @@ async fn test_config_validate_refusal_keeps_the_apply_warnings() {
         .await;
     let admin = admin_http_client(&server.endpoint()).await;
     let yaml = r#"
-listen_addr: "127.0.0.1:9000"
-max_delta_ratio: 1.5
-backend:
-  type: filesystem
-  path: /tmp/dgp-validate-warn-refusal
-lifecycle:
-  enabled: true
-  tick_interval: "1h"
-  rules:
-    - name: expire-old
-      enabled: true
-      bucket: b
-      prefix: ""
-      batch_size: 100
-      include_globs: ["old/**"]
-      exclude_globs: []
+advanced:
+  listen_addr: "127.0.0.1:9000"
+  max_delta_ratio: 1.5
+storage:
+  filesystem: /tmp/dgp-validate-warn-refusal
+  lifecycle:
+    enabled: true
+    tick_interval: "1h"
+    rules:
+      - name: expire-old
+        enabled: true
+        bucket: b
+        prefix: ""
+        batch_size: 100
+        include_globs: ["old/**"]
+        exclude_globs: []
 "#;
     let mut answers = Vec::new();
     for route in ["validate", "apply"] {
@@ -711,7 +711,7 @@ async fn test_config_apply_rejects_bad_yaml_without_state_change() {
     // fails at typed-deserialization time.
     let resp = admin
         .post(format!("{}/_/api/admin/config/apply", server.endpoint()))
-        .json(&json!({ "yaml": "max_delta_ratio:\n  not: a number\n" }))
+        .json(&json!({ "yaml": "advanced:\n  max_delta_ratio:\n    not: a number\n" }))
         .send()
         .await
         .unwrap();
@@ -1145,13 +1145,13 @@ async fn test_apply_rejects_bootstrap_password_hash_change() {
     // generated and not exposed via any read endpoint, so any operator-
     // provided hash is by definition different from the runtime one.
     let yaml = r#"
-listen_addr: "127.0.0.1:9000"
-max_delta_ratio: 0.5
-bootstrap_password_hash: "$2b$12$abcdefghijklmnopqrstuvAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-backend:
-  type: filesystem
-  path: /tmp/dgp-bootstrap-reject
-log_level: "info"
+storage:
+  filesystem: /tmp/dgp-bootstrap-reject
+advanced:
+  listen_addr: "127.0.0.1:9000"
+  max_delta_ratio: 0.5
+  bootstrap_password_hash: "$2b$12$abcdefghijklmnopqrstuvAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  log_level: "info"
 "#;
 
     let resp = admin
@@ -1580,28 +1580,21 @@ async fn test_export_apply_roundtrip_is_noop_sectioned_shape() {
     );
 }
 
-/// The apply handler also accepts the legacy **flat** shape. Covers the
-/// transition window where an operator has a pre-Phase-3 YAML file
-/// checked into GitOps and hasn't re-exported it yet.
+/// The apply refuses a document in the removed flat shape and names the
+/// section of each root field; the running config stays.
 #[tokio::test]
-async fn test_apply_accepts_legacy_flat_shape() {
+async fn test_apply_refuses_the_flat_shape() {
     let server = TestServer::builder()
         .auth("LEGACY", "LEGACYSECRET")
         .max_delta_ratio(0.75)
         .build()
         .await;
     let admin = admin_http_client(&server.endpoint()).await;
-
-    // Build a flat-shape YAML (pre-Phase-3) with a non-default delta ratio.
-    // Minimally reproduces what an existing operator's checked-in file
-    // looks like: root-level keys, no section wrappers.
     let flat_yaml = r#"
-listen_addr: "127.0.0.1:19000"
 max_delta_ratio: 0.2
 access_key_id: "LEGACY"
 secret_access_key: "LEGACYSECRET"
 "#;
-
     let resp = admin
         .post(format!("{}/_/api/admin/config/apply", server.endpoint()))
         .json(&json!({ "yaml": flat_yaml }))
@@ -1610,13 +1603,12 @@ secret_access_key: "LEGACYSECRET"
         .unwrap();
     let status = resp.status();
     let text = resp.text().await.unwrap();
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "flat-shape apply must succeed, body: {text}"
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(
+        text.contains("`max_delta_ratio` → `advanced.max_delta_ratio`")
+            && text.contains("`access_key_id` → `access.access_key_id`"),
+        "{text}"
     );
-
-    // Verify the flat shape took effect.
     let cfg: serde_json::Value = admin
         .get(format!("{}/_/api/admin/config", server.endpoint()))
         .send()
@@ -1625,11 +1617,7 @@ secret_access_key: "LEGACYSECRET"
         .json()
         .await
         .unwrap();
-    assert!(
-        (cfg["max_delta_ratio"].as_f64().unwrap() - 0.2).abs() < 1e-6,
-        "max_delta_ratio must come through from flat-shape apply, got {}",
-        cfg["max_delta_ratio"]
-    );
+    assert!((cfg["max_delta_ratio"].as_f64().unwrap() - 0.75).abs() < 1e-6);
 }
 
 /// Full-document validate and apply split warnings like the section

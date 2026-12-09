@@ -1328,24 +1328,21 @@ async fn test_migrate_moves_a_read_only_bucket_with_plaintext_history() {
     seed(&server.http(), &endpoint, bucket, 3).await;
 
     // Both backends now encrypt with the proxy; `src` has no atomic writes.
-    let cfg = std::fs::read_to_string(server.config_path()).unwrap();
-    let mut out = String::new();
-    for line in cfg.lines() {
-        out.push_str(line);
-        out.push('\n');
-        for (dir, key, id) in [
-            (dir_a.path(), KEY_A, "mig-a"),
-            (dir_b.path(), KEY_B, "mig-b"),
-        ] {
-            if line.trim() == format!("path: \"{}\"", dir.display()) {
-                out.push_str(&format!(
-                    "    encryption:\n      mode: aes256-gcm-proxy\n      key: \"{key}\"\n      key_id: {id}\n"
-                ));
-            }
+    crate::common::edit_config_file(server.config_path(), |doc| {
+        let backends = doc["storage"]["backends"].as_sequence_mut().unwrap();
+        for (b, (key, id)) in backends
+            .iter_mut()
+            .zip([(KEY_A, "mig-a"), (KEY_B, "mig-b")])
+        {
+            b.as_mapping_mut().unwrap().insert(
+                "encryption".into(),
+                serde_yaml::from_str(&format!(
+                    "{{ mode: aes256-gcm-proxy, key: \"{key}\", key_id: {id} }}"
+                ))
+                .unwrap(),
+            );
         }
-    }
-    assert_eq!(out.matches("aes256-gcm-proxy").count(), 2, "{out}");
-    std::fs::write(server.config_path(), out).unwrap();
+    });
     server
         .respawn_with_env(&[("DGP_TEST_FORCE_NONCAS_BACKEND", "src")])
         .await;

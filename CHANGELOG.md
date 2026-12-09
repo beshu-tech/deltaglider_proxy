@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Removed (breaking)
+
+- **The flat config shape no longer loads.** Earlier releases also loaded a config file with its fields at the root of the document, such as `listen_addr:`, `backend:` or `buckets:`. Only the sectioned document (`admission`, `access`, `storage`, `advanced`) loads now. A file with a field at the root fails to load, and the error names each field and the section that it belongs in (for example, `listen_addr` goes to `advanced.listen_addr`, and `admission_blocks` goes to `admission.blocks`). The admin API refuses such a document in an apply in the same way. **Upgrade note:** run `deltaglider_proxy config lint <file>` with the new binary. On a flat file, the command prints the converted document on standard output, with every `${env:NAME}` reference kept but without the comments.
+
 ### Changed
 
 - **Dependencies are at their current major versions.** The proxy moves to `axum` 0.8, `s3s` 0.17, `reqwest` 0.13, `schemars` 1, `jsonwebtoken` 12, `rand` 0.10 and the current RustCrypto crates; the operator moves to `kube` 5 and `k8s-openapi` 0.29; the admin UI and the website use the latest versions of their packages. Four changes are visible:

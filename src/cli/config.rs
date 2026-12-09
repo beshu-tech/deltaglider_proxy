@@ -144,6 +144,28 @@ pub fn lint(file: &str) -> i32 {
         }
     };
 
+    // A removed shape: the error, then the converted document on stdout
+    // (from the raw text, so `${env:…}` references stay).
+    if let Some(converted) = crate::config::upgrade::converted_text(&content) {
+        if let Some(e) = serde_yaml::from_str(&content)
+            .ok()
+            .and_then(|doc| crate::config::upgrade::removed_shape_error(&doc))
+        {
+            eprintln!("error: {file}: {e}");
+        }
+        return match converted {
+            Ok(text) => {
+                eprintln!("{file}: the converted document follows (comments are not kept)");
+                print!("{text}");
+                EXIT_PARSE
+            }
+            Err(e) => {
+                eprintln!("error: {file}: cannot convert: {e}");
+                EXIT_PARSE
+            }
+        };
+    }
+
     // Expand ${VAR} / ${VAR:-default} exactly as the server does on load
     // (Config::from_yaml_file), so lint validates the RENDERED config and fails
     // loudly on an unset variable — catching the deploy-time hole here instead
@@ -208,20 +230,6 @@ pub fn lint(file: &str) -> i32 {
             errors.len()
         );
         return EXIT_REJECTED;
-    }
-
-    // The flat shape ignores unknown root keys at load (no
-    // deny_unknown_fields, so old files still boot). Lint refuses them, as
-    // the sectioned shape refuses an unknown field: a typo keeps the
-    // default silently otherwise.
-    if let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&content) {
-        let unknown = crate::config::unknown_flat_root_keys(&doc);
-        if !unknown.is_empty() {
-            for k in &unknown {
-                eprintln!("error: unknown root key '{k}' (the proxy ignores it at load)");
-            }
-            return EXIT_PARSE;
-        }
     }
 
     for w in &warnings {
@@ -905,16 +913,25 @@ storage:
         assert_eq!(code, EXIT_PARSE);
     }
 
-    /// The flat shape loads with an unknown root key (old files must
-    /// boot), but lint refuses it, as the sectioned shape refuses an
-    /// unknown field: a typo keeps the default silently otherwise.
+    /// A file in the removed flat shape fails lint (the converted document
+    /// goes to stdout); an unknown root key fails it too.
     #[test]
-    fn lint_refuses_an_unknown_flat_root_key() {
+    fn lint_refuses_the_flat_shape_and_an_unknown_root_key() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cfg.yaml");
-        std::fs::write(&path, "listen_addr: \"0.0.0.0:9000\"\ncache_size_mbb: 64\n").unwrap();
-        assert_eq!(lint(path.to_str().unwrap()), EXIT_PARSE);
         std::fs::write(&path, "listen_addr: \"0.0.0.0:9000\"\ncache_size_mb: 64\n").unwrap();
+        assert_eq!(lint(path.to_str().unwrap()), EXIT_PARSE);
+        std::fs::write(
+            &path,
+            "advanced:\n  cache_size_mb: 64\ncache_size_mbb: 64\n",
+        )
+        .unwrap();
+        assert_eq!(lint(path.to_str().unwrap()), EXIT_PARSE);
+        std::fs::write(
+            &path,
+            "advanced:\n  listen_addr: \"0.0.0.0:9000\"\n  cache_size_mb: 64\n",
+        )
+        .unwrap();
         assert_eq!(lint(path.to_str().unwrap()), EXIT_OK);
     }
 

@@ -344,26 +344,24 @@ fn a_reference_in_a_numeric_field_loads() {
     );
 }
 
-/// A flat boot file, a sectioned export and a storage shorthand name one
-/// field by one path.
+/// A sectioned file and a storage shorthand record the flat paths.
 #[test]
-fn the_flat_shape_and_a_shorthand_record_the_flat_paths() {
+fn a_shorthand_records_the_flat_paths() {
     let env = |n: &str| match n {
         "AK" => Some("AKFLAT0000000000001".to_string()),
         "SK" => Some("flat-secret-000000000000001".to_string()),
         _ => None,
     };
-    let flat = Config::from_template_with(
-        "access_key_id: ${env:AK}\nsecret_access_key: ${env:SK}\n",
-        &env,
-    )
-    .unwrap();
     let sectioned = Config::from_template_with(
         "access:\n  access_key_id: ${env:AK}\n  secret_access_key: ${env:SK}\n",
         &env,
     )
     .unwrap();
-    assert_eq!(flat.env_refs, sectioned.env_refs);
+    assert!(sectioned
+        .env_refs
+        .frozen
+        .templates
+        .contains_key("/secret_access_key"));
     let shorthand = Config::from_template_with(
         "storage:\n  s3: https://s3.example.test\n  access_key_id: ${env:AK}\n  secret_access_key: ${env:SK}\n",
         &env,

@@ -753,23 +753,20 @@ pub type SharedPublicPrefixSnapshot = std::sync::Arc<arc_swap::ArcSwap<PublicPre
 #[cfg(test)]
 mod tests {
 
-    /// Issue #116 P0.3: an unknown bucket field fails the load (sectioned
-    /// and flat shapes) and names the field, so a binary older than a
+    /// Issue #116 P0.3: an unknown bucket field fails the load and names
+    /// the field, so a binary older than a
     /// future bucket field refuses it instead of dropping it.
     #[test]
     fn an_unknown_bucket_field_is_refused_and_named() {
         let sectioned = "storage:\n  filesystem: /tmp/p116\n  buckets:\n    db-archive:\n      \
                          retention_days: 30\n";
-        let flat = "buckets:\n  db-archive:\n    retention_days: 30\n";
-        for yaml in [sectioned, flat] {
-            let err = crate::config::Config::from_yaml_str(yaml)
-                .expect_err("an unknown bucket field must not load")
-                .to_string();
-            assert!(
-                err.contains("retention_days"),
-                "the error names the field: {err}"
-            );
-        }
+        let err = crate::config::Config::from_yaml_str(sectioned)
+            .expect_err("an unknown bucket field must not load")
+            .to_string();
+        assert!(
+            err.contains("retention_days"),
+            "the error names the field: {err}"
+        );
     }
 
     /// Every documented bucket field (and the `public: true` shorthand)

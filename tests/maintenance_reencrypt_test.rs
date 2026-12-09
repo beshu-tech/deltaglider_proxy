@@ -288,7 +288,7 @@ async fn test_reencrypt_full_cycle() {
     // for the whole test.
     let server = TestServer::builder()
         .bucket(bucket)
-        .extra_yaml_root(crate::common::OUTBOX_READER_YAML)
+        .extra_yaml_section("advanced", crate::common::OUTBOX_READER_YAML)
         .env(GATE_TEST_STALL.0, GATE_TEST_STALL.1)
         .env(GATE_KEPT.0, GATE_KEPT.1)
         .build()

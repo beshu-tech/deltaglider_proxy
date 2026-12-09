@@ -1400,16 +1400,17 @@ mod env_leak_tests {
     #[test]
     fn admin_doc_resolves_known_refs_and_scrubs_errors() {
         let known = running_with_log_level("/not/a/filter");
-        let err = parse_and_validate_yaml("log_level: \"${env:LOGF}\"\n", &known).unwrap_err();
+        let doc = "advanced:\n  log_level: \"${env:LOGF}\"\n";
+        let err = parse_and_validate_yaml(doc, &known).unwrap_err();
         assert!(!err.contains("/not/a/filter"), "{err}");
         assert!(err.contains("${env:LOGF}"), "{err}");
         let known = running_with_log_level("debug");
-        let (cfg, _) = parse_and_validate_yaml("log_level: \"${env:LOGF}\"\n", &known).unwrap();
+        let (cfg, _) = parse_and_validate_yaml(doc, &known).unwrap();
         assert_eq!(cfg.log_level, "debug");
         assert_eq!(cfg.env_refs.get("LOGF").map(String::as_str), Some("debug"));
         // The same reference anywhere else is refused.
         let err = parse_and_validate_yaml(
-            "log_level: \"${env:LOGF}\"\nconfig_sync_object_key: \"${env:LOGF}\"\n",
+            "advanced:\n  log_level: \"${env:LOGF}\"\n  config_sync_object_key: \"${env:LOGF}\"\n",
             &known,
         )
         .unwrap_err();
@@ -1432,7 +1433,7 @@ mod review2_tests {
     fn review2_foreign_export_ref_resolves_when_target_sets_the_var() {
         std::env::set_var("REVIEW2_S7_DR_SECRET", "dr-secret-value-0001");
         let doc = "access:\n  access_key_id: AKADMIN\n  secret_access_key: admin-secret\nstorage:\n  backends:\n  - name: dr\n    type: s3\n    endpoint: https://s3.example.test\n    region: eu\n    secret_access_key: \"${env:REVIEW2_S7_DR_SECRET}\"\n";
-        let elsewhere = "log_level: \"${env:REVIEW2_S7_DR_SECRET}\"\n";
+        let elsewhere = "advanced:\n  log_level: \"${env:REVIEW2_S7_DR_SECRET}\"\n";
         let refused = parse_and_validate_yaml(doc, &Default::default());
         std::env::set_var(crate::config::CONFIG_ENV_ALLOWLIST_VAR, "REVIEW2_S7_*");
         let r = parse_and_validate_yaml(doc, &Default::default());

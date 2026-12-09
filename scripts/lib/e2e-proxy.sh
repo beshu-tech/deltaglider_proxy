@@ -61,11 +61,12 @@ e2e_start_proxy() {
   case "$mode" in
     open)
       cat > "$config" <<YAML
-listen_addr: "127.0.0.1:$port"
-authentication: "none"
-backend:
-  type: filesystem
-  path: "$E2E_DIR/data"
+access:
+  authentication: "none"
+storage:
+  filesystem: "$E2E_DIR/data"
+advanced:
+  listen_addr: "127.0.0.1:$port"
 YAML
       ;;
     bootstrap)

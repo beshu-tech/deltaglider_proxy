@@ -19,17 +19,11 @@
 //!
 //! # How it works
 //!
-//! `Config::from_yaml_str` classifies the root keys: sectioned, flat
-//! (`FLAT_ROOT_KEYS`), or mixed (an error). Both shapes produce the same
-//! in-memory `Config`. Serialization always emits the sectioned shape
-//! (via [`SectionedConfig::from_flat`] + `to_string`). One field map
-//! (`config_projection!`) generates both projections.
-//!
-//! # Why not `#[serde(flatten)]`?
-//!
-//! The original plan suggested wrapping each section in a `#[serde(flatten)]`
-//! struct, but `flatten` only projects one wire shape onto one in-memory
-//! shape — it does not support "accept either flat OR sectioned YAML".
+//! `Config::from_yaml_str` loads only the sectioned shape; a field of the
+//! removed flat shape at the root is a load error that names its section
+//! (`config/upgrade.rs`). Serialization emits the sectioned shape (via
+//! [`SectionedConfig::from_flat`]). One field map (`config_projection!`)
+//! generates both projections.
 //!
 //! # Features layered on the section types
 //!
@@ -1640,15 +1634,15 @@ macro_rules! config_projection {
         advanced same: [$($adv:ident),* $(,)?],
         advanced elided: [$($eli:ident),* $(,)?] $(,)?
     ) => {
-        /// The root keys of the FLAT shape: any of them at the root makes a
-        /// document flat (`defaults` is shape-neutral, so it is not here).
-        pub(crate) const FLAT_ROOT_KEYS: &[&str] = &[
-            $(stringify!($acc),)*
-            $(stringify!($sto),)*
-            $(stringify!($adv),)*
-            $(stringify!($eli),)*
-            "buckets",
-            "admission_blocks",
+        /// Every field of the removed flat shape and its sectioned path:
+        /// the load error names it and `config lint` moves it.
+        pub(crate) const MOVED_ROOT_FIELDS: &[(&str, &str, &str)] = &[
+            $((stringify!($acc), "access", stringify!($acc)),)*
+            $((stringify!($sto), "storage", stringify!($sto)),)*
+            $((stringify!($adv), "advanced", stringify!($adv)),)*
+            $((stringify!($eli), "advanced", stringify!($eli)),)*
+            ("buckets", "storage", "buckets"),
+            ("admission_blocks", "admission", "blocks"),
         ];
 
         impl SectionedConfig {
@@ -1705,10 +1699,8 @@ macro_rules! config_projection {
                     },
                     access: AccessSection {
                         $($acc,)*
-                        // Not represented in the flat Config — the flat shape
-                        // is operator-authored YAML; bindings only ride the
-                        // full-IAM import path (document_level.rs parses the
-                        // sectioned shape directly).
+                        // Not in `Config`: bindings ride only the full-IAM
+                        // import path (document_level.rs).
                         external_identities: Vec::new(),
                     },
                     storage: StorageSection {

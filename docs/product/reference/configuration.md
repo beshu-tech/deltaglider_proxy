@@ -34,7 +34,7 @@ advanced:    # process-level tunables
 
 Every section is optional. Canonical exports (`GET /api/admin/config/export`) leave out every field that equals its default, so GitOps diffs stay small.
 
-The flat (pre-Phase-3) shape, with root-level keys such as `listen_addr:` and `backend:`, still loads unchanged. A document that mixes the two shapes is a hard parse error, and the error names the conflicting keys. The sectioned shape refuses an unknown key. The flat shape ignores an unknown root key, so a typo such as `cache_size_mbb` keeps the default value. For this reason, the proxy logs a warning that names every unknown root key of a flat document, and `config lint` refuses the document with exit code `4`.
+The sectioned document is the only shape that loads. The proxy refuses an unknown key at every level, so a typo such as `cache_size_mbb` stops the start instead of keeping the default value. Earlier releases also loaded a flat shape, with fields such as `listen_addr:` and `backend:` at the root of the document. A file in that shape no longer loads: the error names each root field and the section that it belongs in. Run `deltaglider_proxy config lint <file>` on such a file, and the command prints the converted document on standard output.
 
 The same document is editable from the admin UI. The form shows which section owns each field, and it shows the YAML path of a field on hover. A field that an environment variable sets is read-only, and it shows a "from env" badge that names the `DGP_*` variable.
 
@@ -43,7 +43,7 @@ The same document is editable from the admin UI. The form shows which section ow
 When you apply a change in the admin UI, the proxy writes the whole configuration file again. It does not edit the file in place. The proxy serializes its running configuration into the canonical form and replaces the file with the result, in one atomic rename. As a consequence, the saved file differs from a file that you wrote by hand in these ways:
 
 - Your comments and your blank lines are not kept, because the running configuration does not hold them.
-- The keys appear in the canonical order, and the file uses the four-section layout even when you wrote the flat layout.
+- The keys appear in the canonical order.
 - A field that equals its default value is left out of the file.
 - A shorthand such as `public_prefixes: [""]` can come back as `public: true`.
 
@@ -123,7 +123,7 @@ HTTP listen address.
 | | |
 |---|---|
 | **Env var** | `DGP_LISTEN_ADDR` |
-| **YAML** | `advanced.listen_addr` (sectioned) or root `listen_addr:` (flat) |
+| **YAML** | `advanced.listen_addr` |
 | **Default** | `0.0.0.0:9000` |
 | **Hot-reload** | No (restart required) |
 
@@ -140,7 +140,7 @@ The public base URL of the proxy, as users and the identity provider reach it. W
 | | |
 |---|---|
 | **Env var** | `DGP_PUBLIC_URL` |
-| **YAML** | `advanced.public_url` (sectioned) or root `public_url:` (flat) |
+| **YAML** | `advanced.public_url` |
 | **Default** | not set (the callback URL follows the `Host` header) |
 | **Hot-reload** | Yes (read on each OAuth request) |
 
@@ -904,7 +904,7 @@ storage:
 
 An entry is an extension without the dot: letters, digits, `-`, `_` and inner dots, at most 32 characters. The proxy refuses a config with an entry in both lists, and with `sha1`, `sha256` or `sha512`, because checksum sidecars are always stored as they are. An eligible file still needs a delta that is small enough (`max_delta_ratio`), and an eligible file that is larger than `max_object_size` is stored whole. `GET /_/api/admin/config` returns the built-in list as `delta_extensions_default`.
 
-A bucket policy refuses an unknown field, in the sectioned shape and in the flat shape. The proxy does not start, `config lint` exits with code `4`, and an apply is refused, and each error names the field. Before this release, the proxy ignored an unknown bucket field and kept running without it. The refusal is deliberate: when a later release adds a bucket field, an older binary refuses a config that uses it, instead of running without the setting after a downgrade. A release without per-bucket encryption therefore refuses a config with a bucket `encryption` block.
+A bucket policy refuses an unknown field. The proxy does not start, `config lint` exits with code `4`, and an apply is refused, and each error names the field. Before this release, the proxy ignored an unknown bucket field and kept running without it. The refusal is deliberate: when a later release adds a bucket field, an older binary refuses a config that uses it, instead of running without the setting after a downgrade. A release without per-bucket encryption therefore refuses a config with a bucket `encryption` block.
 
 ### Public prefixes
 

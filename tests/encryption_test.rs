@@ -50,9 +50,10 @@ fn yaml_keyed_builder() -> common::TestServerBuilder {
     TestServer::builder()
         .bucket(BUCKET)
         .auth("ENCKEY", "ENCSECRET")
-        .extra_yaml_root(&format!(
-            "backend_encryption:\n  mode: aes256-gcm-proxy\n  key: \"{TEST_KEY}\"\n"
-        ))
+        .extra_yaml_section(
+            "storage",
+            &format!("backend_encryption:\n  mode: aes256-gcm-proxy\n  key: \"{TEST_KEY}\"\n"),
+        )
 }
 
 // ═══════════════════════════════════════════════════
@@ -340,10 +341,9 @@ async fn keyless_proxy_refuses_to_write(builder: common::TestServerBuilder, buck
     assert!(sealed.status().is_success(), "{}", sealed.status());
     // The second proxy: no encryption block at all (a proxy whose mode is
     // aes256-gcm-proxy without a key refuses every write anyway).
-    let yaml = std::fs::read_to_string(server.config_path()).unwrap();
-    let keyless = yaml.replace("backend_encryption:\n  mode: aes256-gcm-proxy\n", "");
-    assert_ne!(yaml, keyless, "the generated config changed its shape");
-    std::fs::write(server.config_path(), keyless).unwrap();
+    common::edit_config_file(server.config_path(), |d| {
+        common::set_default_backend_encryption(d, None)
+    });
     server.respawn_without_encryption_key().await;
 
     let http = server.http();

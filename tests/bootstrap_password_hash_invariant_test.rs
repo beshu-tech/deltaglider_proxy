@@ -8,14 +8,12 @@ use crate::common;
 
 use common::TestServer;
 
-fn extract_bootstrap_hash_line(cfg: &str) -> &str {
-    for line in cfg.lines() {
-        let t = line.trim();
-        if let Some(v) = t.strip_prefix("bootstrap_password_hash: \"") {
-            return v.trim_end_matches('"');
-        }
-    }
-    panic!("bootstrap_password_hash not found in config:\n{cfg}");
+fn extract_bootstrap_hash_line(cfg: &str) -> String {
+    let doc: serde_yaml::Value = serde_yaml::from_str(cfg).unwrap();
+    doc["advanced"]["bootstrap_password_hash"]
+        .as_str()
+        .unwrap_or_else(|| panic!("bootstrap_password_hash not found in config:\n{cfg}"))
+        .to_string()
 }
 
 #[test]

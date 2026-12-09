@@ -39,6 +39,7 @@ mod registry;
 pub use registry::*;
 pub mod test_seams;
 pub mod tuning;
+pub mod upgrade;
 pub use tuning::RuntimeTuning;
 
 /// Default YAML config filename.
@@ -1219,69 +1220,6 @@ impl AuthConfigOutcome {
     }
 }
 
-/// Classification of a parsed YAML document's top-level shape.
-///
-/// The [`ConfigShape::Mixed`] variant is a hard error: silently picking
-/// one shape over the other would drop half of what the operator wrote.
-/// We surface the conflicting keys in the error message so they can tell
-/// at a glance which half was accidental.
-enum ConfigShape {
-    Sectioned,
-    Flat,
-    /// The doc mixes root-level flat keys (`listen_addr:`, `backend:`,
-    /// …) and at least one Phase 3+ section header (`admission:`,
-    /// `access:`, `storage:`, `advanced:`). Operator error — reject.
-    Mixed {
-        flat_keys: Vec<String>,
-        section_keys: Vec<String>,
-    },
-}
-
-// The flat-shape-only root keys: any of them at the root disqualifies
-// "sectioned". Generated from the field map that also generates the
-// projections (test `flat_only_keys_cover_every_config_key`).
-use crate::config_sections::FLAT_ROOT_KEYS;
-
-/// Classify a parsed YAML document as sectioned (Phase 3+ canonical shape)
-/// vs. flat (legacy) vs. mixed (reject).
-///
-/// The classifier treats `defaults:` as shape-neutral — it is a
-/// document-level version pin permitted at the root in both shapes.
-/// A doc with *only* `defaults:` (or nothing at all) is classified as
-/// flat by default, which is correct because the flat deserializer is
-/// the superset.
-fn classify_shape(doc: &serde_yaml::Value) -> ConfigShape {
-    let Some(map) = doc.as_mapping() else {
-        // Sequences, scalars, and null end up here. The flat deserializer
-        // will produce a precise error with the path, so just route that
-        // way.
-        return ConfigShape::Flat;
-    };
-    const SECTION_KEYS: &[&str] = &["admission", "access", "storage", "advanced"];
-
-    let mut flat_keys = Vec::new();
-    let mut section_keys = Vec::new();
-    for key in map.keys().filter_map(|k| k.as_str()) {
-        if SECTION_KEYS.contains(&key) {
-            section_keys.push(key.to_string());
-        } else if FLAT_ROOT_KEYS.contains(&key) {
-            flat_keys.push(key.to_string());
-        }
-        // Unknown keys (e.g. `storge:`) are ignored here — they'll be
-        // caught by `deny_unknown_fields` on whichever shape we
-        // eventually dispatch to.
-    }
-
-    match (flat_keys.is_empty(), section_keys.is_empty()) {
-        (true, false) => ConfigShape::Sectioned,
-        (false, true) | (true, true) => ConfigShape::Flat,
-        (false, false) => ConfigShape::Mixed {
-            flat_keys,
-            section_keys,
-        },
-    }
-}
-
 /// THE bucket-policy normalize rule of every write path (YAML load, section
 /// PUT, document apply via [`Config::normalize_shorthands`], and the PATCH):
 /// expand shorthands, and refuse a policy that cannot be normalized (for
@@ -1304,26 +1242,6 @@ pub fn root_schema<T: JsonSchema>() -> schemars::Schema {
         .into_root_schema_for::<T>()
 }
 
-/// Root keys of a FLAT-shape document that `Config` does not know. The flat
-/// shape keeps serde's lenient default (review 4 config-11: a
-/// `deny_unknown_fields` there would stop an existing file from booting), so
-/// the loader and `config lint` name them instead. Empty for any other shape.
-pub fn unknown_flat_root_keys(doc: &serde_yaml::Value) -> Vec<String> {
-    if !matches!(classify_shape(doc), ConfigShape::Flat) {
-        return Vec::new();
-    }
-    let Some(map) = doc.as_mapping() else {
-        return Vec::new();
-    };
-    let schema = root_schema::<Config>();
-    let known = schema.get("properties").and_then(|p| p.as_object());
-    map.keys()
-        .filter_map(|k| k.as_str())
-        .filter(|k| !known.is_some_and(|p| p.contains_key(*k)))
-        .map(str::to_string)
-        .collect()
-}
-
 impl Config {
     /// Load configuration from a file. YAML is the only supported format;
     /// a `.toml` path fails loudly with [`TOML_REMOVED_MSG`] (operators
@@ -1336,20 +1254,10 @@ impl Config {
         Self::from_yaml_file(path)
     }
 
-    /// Load configuration from a YAML file explicitly.
-    ///
-    /// Accepts two on-disk shapes transparently:
-    ///   * **Sectioned** (Phase 3+ canonical) — top-level `admission:` /
-    ///     `access:` / `storage:` / `advanced:` keys. Parsed via
-    ///     [`crate::config_sections::SectionedConfig`] then collapsed into the
-    ///     flat in-memory `Config`.
-    ///   * **Flat** (legacy) — fields like `listen_addr:`, `backend:`,
-    ///     `buckets:` directly at the document root. Still works verbatim.
-    ///
-    /// Shape detection is explicit (key-presence check, not a silent untagged-
-    /// enum fallthrough) so that when a sectioned document has a typo inside
-    /// e.g. `storage:`, the error message names the section — not a cryptic
-    /// "unknown variant" coming from the flat-shape attempt.
+    /// Load configuration from a YAML file: the sectioned document
+    /// (`admission:` / `access:` / `storage:` / `advanced:`), parsed via
+    /// [`crate::config_sections::SectionedConfig`] and collapsed into the
+    /// in-memory `Config`. A removed shape is an error ([`upgrade`]).
     pub fn from_yaml_file(path: &str) -> Result<Self, ConfigError> {
         let content = std::fs::read_to_string(path).map_err(|e| ConfigError::Io(e.to_string()))?;
         // Expand ${VAR} / ${VAR:-default} against the environment BEFORE parsing
@@ -1372,8 +1280,7 @@ impl Config {
         Ok(cfg)
     }
 
-    /// Parse a YAML string into a `Config`. See [`Self::from_yaml_file`]
-    /// for the dual-shape contract.
+    /// Parse a YAML string into a `Config`. See [`Self::from_yaml_file`].
     pub fn from_yaml_str(content: &str) -> Result<Self, ConfigError> {
         // Accept empty documents as "use defaults entirely" — matters for
         // wizard-generated files and for round-trips where the canonical
@@ -1383,9 +1290,6 @@ impl Config {
             return Ok(Config::default());
         }
 
-        // First pass: peek at the top-level keys to classify shape. This is
-        // O(document size) but only runs on config load (startup / explicit
-        // apply), never per-request.
         let doc: serde_yaml::Value =
             serde_yaml::from_str(content).map_err(|e| ConfigError::Parse(e.to_string()))?;
         // The removed encryption field: name where it is (the deserializer
@@ -1398,41 +1302,16 @@ impl Config {
 
         if doc.get("admin_password_hash").is_some() {
             return Err(ConfigError::Parse(
-                "`admin_password_hash` was removed: use `advanced.bootstrap_password_hash` \
-                 (flat shape: `bootstrap_password_hash`)"
-                    .into(),
+                "`admin_password_hash` was removed: use `advanced.bootstrap_password_hash`".into(),
             ));
         }
+        if let Some(e) = upgrade::removed_shape_error(&doc) {
+            return Err(ConfigError::Parse(e));
+        }
 
-        let mut cfg = match classify_shape(&doc) {
-            ConfigShape::Sectioned => {
-                let sectioned: crate::config_sections::SectionedConfig =
-                    lenient::from_value(doc).map_err(|e| ConfigError::Parse(e.to_string()))?;
-                sectioned.into_flat().map_err(ConfigError::Parse)?
-            }
-            ConfigShape::Flat => {
-                let unknown = unknown_flat_root_keys(&doc);
-                if !unknown.is_empty() {
-                    tracing::warn!(
-                        "config: unknown root key(s) ignored: {} (a typo keeps the default)",
-                        unknown.join(", ")
-                    );
-                }
-                lenient::from_value(doc).map_err(|e| ConfigError::Parse(e.to_string()))?
-            }
-            ConfigShape::Mixed {
-                flat_keys,
-                section_keys,
-            } => {
-                return Err(ConfigError::Parse(format!(
-                    "config YAML mixes legacy flat keys ({}) with Phase 3+ section headers ({}); \
-                     pick one shape. The canonical export (the admin API `/config/export`) \
-                     always emits the sectioned shape.",
-                    flat_keys.join(", "),
-                    section_keys.join(", "),
-                )));
-            }
-        };
+        let sectioned: crate::config_sections::SectionedConfig =
+            lenient::from_value(doc).map_err(|e| ConfigError::Parse(e.to_string()))?;
+        let mut cfg = sectioned.into_flat().map_err(ConfigError::Parse)?;
         cfg.normalize_shorthands()?;
         Ok(cfg)
     }
@@ -1464,11 +1343,7 @@ impl Config {
     /// call it explicitly.
     pub(crate) fn normalize_shorthands(&mut self) -> Result<(), ConfigError> {
         normalize_bucket_policies(&mut self.buckets).map_err(ConfigError::Parse)?;
-        // Validate admission blocks on EVERY load path — the sectioned
-        // loader also calls `AdmissionSpec::validate` inside
-        // `into_flat`, but that bypasses flat-shape YAML.
-        // Running validation here (after both paths converge) closes
-        // the gap.
+        // Every write path, not only `into_flat`, validates admission blocks.
         if !self.admission_blocks.is_empty() {
             let spec = crate::admission::AdmissionSpec {
                 blocks: self.admission_blocks.clone(),

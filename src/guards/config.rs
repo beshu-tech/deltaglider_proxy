@@ -636,3 +636,56 @@ fn request_path_reads_no_env() {
         );
     }
 }
+
+/// The removed config shapes (P2a): their names appear only where a load
+/// error or the conversion names them, never as code or docs.
+#[test]
+fn removed_config_shapes_do_not_exist() {
+    use crate::source_scan::{files, rel};
+    // Built at runtime, so that this file does not match itself.
+    let removed: Vec<String> = [("FLAT_ROOT", "_KEYS")]
+        .iter()
+        .map(|(a, b)| format!("{a}{b}"))
+        .collect();
+    let is_word = |line: &str, w: &str| {
+        line.match_indices(w).any(|(i, _)| {
+            let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            !line[..i].ends_with(ident) && !line[i + w.len()..].starts_with(ident)
+        })
+    };
+    let allowed = |rel: &str| {
+        matches!(
+            rel,
+            "src/config/upgrade.rs"
+                | "docs/product/how-to/upgrade.md"
+                | "docs/product/changelog.md"
+        )
+    };
+    let mut bad = Vec::new();
+    for (dir, exts) in [
+        ("src", &["rs"][..]),
+        ("tests", &["rs"][..]),
+        ("demo/s3-browser/ui/src", &["ts", "tsx"][..]),
+        ("docs/product", &["md"][..]),
+    ] {
+        for ext in exts {
+            for path in files(dir, ext) {
+                let rel = rel(&path);
+                if allowed(&rel) {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for (n, line) in text.lines().enumerate() {
+                    if removed.iter().any(|w| is_word(line, w)) {
+                        bad.push(format!("{rel}:{}: {line}", n + 1));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "a removed config shape is named:\n{}",
+        bad.join("\n")
+    );
+}

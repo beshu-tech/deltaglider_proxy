@@ -183,7 +183,7 @@ async fn test_delete_job_is_idempotent_on_missing_keys() {
 #[tokio::test]
 async fn test_delete_job_records_an_event_per_key() {
     let server = TestServer::builder()
-        .extra_yaml_root(common::OUTBOX_READER_YAML)
+        .extra_yaml_section("advanced", common::OUTBOX_READER_YAML)
         .build()
         .await;
     let http = server.http();
@@ -754,7 +754,7 @@ async fn test_move_into_own_subfolder_is_refused() {
 async fn test_bulk_ops_honour_quota_and_record_events_and_audit() {
     let server = TestServer::builder()
         .bucket_policy("frozen-bkt", "quota_bytes: 0")
-        .extra_yaml_root(common::OUTBOX_READER_YAML)
+        .extra_yaml_section("advanced", common::OUTBOX_READER_YAML)
         .build()
         .await;
     let http = server.http();
@@ -1263,7 +1263,7 @@ async fn move_between_two_aliases_of_one_bucket_keeps_the_object() {
 async fn folder_listing_of_a_scoped_user_stops_at_the_list_budget() {
     let server = TestServer::builder()
         .auth("BUDGETLIFT", "BUDGETLIFTSECRET")
-        .extra_yaml_root("filtered_list_max_engine_pages: 1\n")
+        .extra_yaml_section("advanced", "filtered_list_max_engine_pages: 1\n")
         .build()
         .await;
     let ep = server.endpoint();

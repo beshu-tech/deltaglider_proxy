@@ -443,6 +443,18 @@ A coordination bucket that the boot probe proves to have no atomic conditional w
 
 Three of these reasons stop a configuration that started before: the spool directory, the backend name that resolves to a refused address, and the coordination bucket that the backend refuses. They stay fatal. The proxy lists the buckets of every backend, so a backend that cannot be reached fails requests in another place if the start does not stop. A coordination bucket that the backend refuses leaves the lease, the reference lock and the config sync without a store. If you see no safe way to change one of them, start the previous version and report the case.
 
+## The config file must use the sectioned shape (next release)
+
+Earlier releases loaded a config file in two shapes. The sectioned shape puts every field in one of four sections: `admission`, `access`, `storage` and `advanced`. The flat shape put the fields at the root of the document, for example `listen_addr:` and `buckets:`. The next release loads only the sectioned shape. A flat file stops the start, and the error names each root field and the section that it belongs in.
+
+Convert the file before you upgrade:
+
+1. Run `deltaglider_proxy config lint deltaglider_proxy.yaml` with the new binary.
+2. The command prints the converted document on standard output. Every `${env:NAME}` reference stays as you wrote it, but the comments are not kept.
+3. Save the output as the new config file, and run `config lint` again. It now reports `ok`.
+
+A file that the admin UI saved is already sectioned, because every save writes the canonical shape.
+
 ## A key below a `.dg` directory is hidden and refused (2.2.0, next release)
 
 The proxy keeps its own files in directories named `.dg`: the delta baselines and, on an S3 backend, the listing facts. Since 2.2.0, a request that writes a key with a directory named `.dg` at any depth, or a file named `.dg`, gets `400 InvalidArgument`. Release 2.2.1 listed a key that an older release had stored there, such as `releases/.dg/notes.txt`, and allowed a read and a delete of it. The next release removes that exception. A key below a `.dg` directory is the proxy's own, whoever stored it.

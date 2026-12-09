@@ -28,16 +28,19 @@ async fn server() -> TestServer {
         .env("AUDIT_CACHE", "256")
         .env("AUDIT_HOOK_TOKEN", HOOK_TOKEN)
         .env("DGP_CONFIG_DB_KEY", DB_KEY)
-        .extra_yaml_root(concat!(
-            "public_url: http://h.example/\n",
-            "cache_size_mb: ${env:AUDIT_CACHE}\n",
-            "event_delivery:\n",
-            "  enabled: false\n",
-            "  format: slack\n",
-            "  webhook_url: \"https://hooks.slack.com/services/${env:AUDIT_PUB}\"\n",
-            "  webhook_headers:\n",
-            "    Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n",
-        ))
+        .extra_yaml_section(
+            "advanced",
+            concat!(
+                "public_url: http://h.example/\n",
+                "cache_size_mb: ${env:AUDIT_CACHE}\n",
+                "event_delivery:\n",
+                "  enabled: false\n",
+                "  format: slack\n",
+                "  webhook_url: \"https://hooks.slack.com/services/${env:AUDIT_PUB}\"\n",
+                "  webhook_headers:\n",
+                "    Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n",
+            ),
+        )
         .build()
         .await
 }
@@ -135,15 +138,18 @@ async fn hook_server() -> TestServer {
         .env("AUDIT_S3_SECRET", S3_SECRET)
         .env("AUDIT_CACHE", "256")
         .env("AUDIT_HOOK_TOKEN", HOOK_TOKEN)
-        .extra_yaml_root(concat!(
-            "public_url: http://h.example/\n",
-            "cache_size_mb: ${env:AUDIT_CACHE}\n",
-            "event_delivery:\n",
-            "  enabled: false\n",
-            "  webhook_url: https://hooks.example.com/a\n",
-            "  webhook_headers:\n",
-            "    Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n",
-        ))
+        .extra_yaml_section(
+            "advanced",
+            concat!(
+                "public_url: http://h.example/\n",
+                "cache_size_mb: ${env:AUDIT_CACHE}\n",
+                "event_delivery:\n",
+                "  enabled: false\n",
+                "  webhook_url: https://hooks.example.com/a\n",
+                "  webhook_headers:\n",
+                "    Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n",
+            ),
+        )
         .build()
         .await
 }
@@ -425,14 +431,17 @@ async fn the_frozen_header_and_its_url_never_change_in_any_sequence() {
 async fn a_webhook_url_with_no_env_credential_beside_it_moves_freely() {
     let server = TestServer::builder()
         .env("AUDIT_CACHE", "256")
-        .extra_yaml_root(concat!(
-            "cache_size_mb: ${env:AUDIT_CACHE}\n",
-            "event_delivery:\n",
-            "  enabled: false\n",
-            "  webhook_url: https://hooks.example.com/a\n",
-            "  webhook_headers:\n",
-            "    Authorization: Bearer typed-by-the-operator\n",
-        ))
+        .extra_yaml_section(
+            "advanced",
+            concat!(
+                "cache_size_mb: ${env:AUDIT_CACHE}\n",
+                "event_delivery:\n",
+                "  enabled: false\n",
+                "  webhook_url: https://hooks.example.com/a\n",
+                "  webhook_headers:\n",
+                "    Authorization: Bearer typed-by-the-operator\n",
+            ),
+        )
         .build()
         .await;
     let admin = admin_http_client(&server.endpoint()).await;
@@ -494,24 +503,27 @@ const CORP_SECRET: &str = "corp-oidc-secret-77aa88bb99cc";
 async fn provider_server() -> TestServer {
     TestServer::builder()
         .env("CORP_OIDC_SECRET", CORP_SECRET)
-        .extra_yaml_root(concat!(
-            "iam_mode: declarative\n",
-            "iam_users:\n",
-            "  - name: dana\n",
-            "    access_key_id: AKDANA0001\n",
-            "    secret_access_key: dana-secret-literal-0001\n",
-            "    enabled: true\n",
-            "    permissions:\n",
-            "      - effect: Allow\n",
-            "        actions: [read]\n",
-            "        resources: [\"*\"]\n",
-            "auth_providers:\n",
-            "  - name: corp\n",
-            "    provider_type: oidc\n",
-            "    client_id: dgp\n",
-            "    client_secret: ${env:CORP_OIDC_SECRET}\n",
-            "    issuer_url: https://idp.example.com\n",
-        ))
+        .extra_yaml_section(
+            "access",
+            concat!(
+                "iam_mode: declarative\n",
+                "iam_users:\n",
+                "  - name: dana\n",
+                "    access_key_id: AKDANA0001\n",
+                "    secret_access_key: dana-secret-literal-0001\n",
+                "    enabled: true\n",
+                "    permissions:\n",
+                "      - effect: Allow\n",
+                "        actions: [read]\n",
+                "        resources: [\"*\"]\n",
+                "auth_providers:\n",
+                "  - name: corp\n",
+                "    provider_type: oidc\n",
+                "    client_id: dgp\n",
+                "    client_secret: ${env:CORP_OIDC_SECRET}\n",
+                "    issuer_url: https://idp.example.com\n",
+            ),
+        )
         .build()
         .await
 }
@@ -740,7 +752,7 @@ async fn an_allowlisted_name_is_accepted_only_in_a_secret_that_nothing_reads_bac
         .env("DGP_CONFIG_ENV_ALLOWLIST", "AUDIT_ALLOWED_*")
         .env("AUDIT_ALLOWED_ID", ALLOWED_ID)
         .env("AUDIT_ALLOWED_SECRET", ALLOWED_SECRET)
-        .extra_yaml_root("cache_size_mb: ${env:AUDIT_CACHE}\n")
+        .extra_yaml_section("advanced", "cache_size_mb: ${env:AUDIT_CACHE}\n")
         .build()
         .await;
     let admin = admin_http_client(&server.endpoint()).await;
@@ -1412,7 +1424,7 @@ async fn one_secret_value_at_two_paths_blocks_no_save() {
     let server = TestServer::builder()
         .auth("AKTESTENV", "${env:AUDIT_S3_SECRET}")
         .env("AUDIT_S3_SECRET", S3_SECRET)
-        .extra_yaml_root(&format!(
+        .extra_yaml_section("access", &format!(
             "iam_mode: declarative\niam_users:\n  - name: dana\n    access_key_id: AKDANA0001\n    secret_access_key: {S3_SECRET}\n    enabled: true\n    permissions:\n      - effect: Allow\n        actions: [read]\n        resources: [\"*\"]\n"
         ))
         .build()

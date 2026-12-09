@@ -455,7 +455,7 @@ fn the_resolver_finds_the_override_by_real_bucket() {
 /// is `storage.backend_encryption`) was dropped without a word, so the
 /// backend stored plaintext. An unknown field in a backend definition or
 /// an encryption block is a load error that names it, also in a named
-/// backend (where the definition is flattened) and in the flat shape.
+/// backend (where the definition is flattened).
 #[test]
 fn an_unknown_backend_or_encryption_field_is_a_load_error() {
     let cases = [
@@ -465,7 +465,6 @@ fn an_unknown_backend_or_encryption_field_is_a_load_error() {
         "storage:\n  backends:\n    - name: local-disk\n      type: filesystem\n      path: /tmp/x\n      encrypton: { mode: none }\n".to_string(),
         "storage:\n  backends:\n    - name: aws-dr\n      type: s3\n      regoin: eu-west-1\n".to_string(),
         "storage:\n  backend_encryption:\n    mode: sse-kms\n    kms_key: alias/x\n".to_string(),
-        "backend:\n  type: filesystem\n  path: /tmp/x\n  encryption: { mode: none }\n".to_string(),
     ];
     for yaml in &cases {
         let err = Config::from_yaml_str(yaml)

@@ -33,6 +33,17 @@ fn b2sim_yaml(local: &std::path::Path) -> String {
     )
 }
 
+/// A boot document: the sync bucket, the bootstrap pair and `storage` (its
+/// lines indented under the section).
+fn boot_doc(storage: &str) -> String {
+    let storage: String = storage.lines().map(|l| format!("  {l}\n")).collect();
+    format!(
+        "access:\n  access_key_id: \"k\"\n  secret_access_key: \"s\"\n\
+         storage:\n{storage}\
+         advanced:\n  listen_addr: \"127.0.0.1:0\"\n  config_sync_bucket: \"dgp-sync\"\n"
+    )
+}
+
 /// Spawn the proxy binary directly with a config that must FAIL boot, and
 /// return (exit_ok, combined_output). TestServer can't be used here — it
 /// panics when the child exits before ready.
@@ -75,17 +86,10 @@ fn spawn_expect_exit_with_db_key(
 #[test]
 fn test_noncas_backend_with_client_writable_bucket_fails_boot() {
     let dir = tempfile::tempdir().expect("data dir");
-    let config = format!(
-        "listen_addr: \"127.0.0.1:0\"\n\
-         access_key_id: \"k\"\n\
-         secret_access_key: \"s\"\n\
-         config_sync_bucket: \"dgp-sync\"\n\
-         backend:\n  type: filesystem\n  path: \"{}\"\n\
-         {}\
-         buckets:\n  mirror:\n    backend: b2sim\n",
-        dir.path().display(),
+    let config = boot_doc(&format!(
+        "{}buckets:\n  mirror:\n    backend: b2sim\n",
         b2sim_yaml(&dir.path().join("local"))
-    );
+    ));
     let (status, output) = spawn_expect_exit(&config);
     assert!(
         !status.success(),
@@ -111,14 +115,7 @@ fn test_noncas_backend_with_client_writable_bucket_fails_boot() {
 #[test]
 fn test_sync_bucket_without_config_db_key_fails_boot() {
     let dir = tempfile::tempdir().expect("data dir");
-    let config = format!(
-        "listen_addr: \"127.0.0.1:0\"\n\
-         access_key_id: \"k\"\n\
-         secret_access_key: \"s\"\n\
-         config_sync_bucket: \"dgp-sync\"\n\
-         backend:\n  type: filesystem\n  path: \"{}\"\n",
-        dir.path().display(),
-    );
+    let config = boot_doc(&format!("filesystem: \"{}\"\n", dir.path().display()));
     let (status, output) = spawn_expect_exit_with_db_key(&config, None);
     assert!(!status.success(), "boot must FAIL, output:\n{output}");
     assert!(
@@ -138,7 +135,7 @@ async fn test_single_instance_and_marked_bucket_boot_fine() {
     let server = TestServer::builder()
         .auth("k", "s")
         .bucket_policy("mirror", "backend: b2sim")
-        .extra_yaml_root(&b2sim_yaml(local.path()))
+        .extra_yaml_section("storage", &b2sim_yaml(local.path()))
         .env("DGP_TEST_FORCE_NONCAS_BACKEND", "b2sim")
         .env("DGP_BACKEND_ALLOW_LOCAL", "true")
         .build()
@@ -152,7 +149,7 @@ async fn test_single_instance_and_marked_bucket_boot_fine() {
         .auth("k", "s")
         .config_sync_bucket("dgp-sync")
         .bucket_policy("mirror", "backend: b2sim\nreplication_target_only: true")
-        .extra_yaml_root(&b2sim_yaml(local.path()))
+        .extra_yaml_section("storage", &b2sim_yaml(local.path()))
         .env("DGP_TEST_FORCE_NONCAS_BACKEND", "b2sim")
         .env("DGP_BACKEND_ALLOW_LOCAL", "true")
         .build()
@@ -172,7 +169,7 @@ async fn test_hot_apply_rejects_routing_client_writable_bucket_to_noncas_backend
     let server = TestServer::builder()
         .auth("k", "s")
         .bucket_policy("mirror", "backend: b2sim")
-        .extra_yaml_root(&b2sim_yaml(local.path()))
+        .extra_yaml_section("storage", &b2sim_yaml(local.path()))
         .env("DGP_TEST_FORCE_NONCAS_BACKEND", "b2sim")
         .env("DGP_BACKEND_ALLOW_LOCAL", "true")
         // Enabling config_sync_bucket needs the shared DB key (S8), else the
@@ -242,7 +239,7 @@ async fn test_create_bucket_on_noncas_backend_is_refused_multi_instance() {
     let server = TestServer::builder()
         .auth("k", "s")
         .config_sync_bucket("dgp-sync")
-        .extra_yaml_root(&b2sim_yaml(local.path()))
+        .extra_yaml_section("storage", &b2sim_yaml(local.path()))
         .env("DGP_TEST_FORCE_NONCAS_BACKEND", "b2sim")
         .env("DGP_BACKEND_ALLOW_LOCAL", "true")
         .build()
@@ -283,19 +280,13 @@ async fn test_create_bucket_on_noncas_backend_is_refused_multi_instance() {
 #[test]
 fn test_noncas_default_backend_without_policies_fails_boot() {
     let dir = tempfile::tempdir().expect("data dir");
-    let config = format!(
-        "listen_addr: \"127.0.0.1:0\"\n\
-         access_key_id: \"k\"\n\
-         secret_access_key: \"s\"\n\
-         config_sync_bucket: \"dgp-sync\"\n\
-         backend:\n  type: filesystem\n  path: \"{}\"\n\
-         backends:\n  - name: b2sim\n    type: s3\n    endpoint: \"http://127.0.0.1:1\"\n    \
+    let config = boot_doc(&format!(
+        "backends:\n  - name: b2sim\n    type: s3\n    endpoint: \"http://127.0.0.1:1\"\n    \
          region: \"us-east-1\"\n    force_path_style: true\n    access_key_id: \"x\"\n    \
          secret_access_key: \"y\"\n  - name: local-disk\n    type: filesystem\n    \
          path: \"{}\"\n",
-        dir.path().display(),
         dir.path().join("local").display()
-    );
+    ));
     let (status, output) = spawn_expect_exit(&config);
     assert!(
         !status.success(),

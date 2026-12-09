@@ -2118,7 +2118,7 @@ async fn outbox(admin: &reqwest::Client, ep: &str, query: &str) -> (StatusCode, 
 async fn object_created_payload_is_the_same_for_put_and_multipart() {
     use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
     let server = TestServer::builder()
-        .extra_yaml_root(common::OUTBOX_READER_YAML)
+        .extra_yaml_section("advanced", common::OUTBOX_READER_YAML)
         .build()
         .await;
     let ep = server.endpoint();
@@ -2237,7 +2237,7 @@ async fn object_events_are_recorded_only_while_something_reads_them() {
 #[tokio::test]
 async fn event_outbox_list_filters_requeue_and_purge() {
     let server = TestServer::builder()
-        .extra_yaml_root(
+        .extra_yaml_section("advanced", 
             "event_delivery:\n  enabled: true\n  webhook_urls:\n    - \"https://hooks.dgp-test.invalid/in?token=s3cr3t-token\"\n    - \"http://127.0.0.1:9/local\"\n  tick_interval: 1s\n  max_attempts: 1\n  retry_base: 1s\n",
         )
         .build()

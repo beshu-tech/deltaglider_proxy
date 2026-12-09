@@ -3610,7 +3610,8 @@ async fn production_defaults_refuse_a_loopback_backend() {
 async fn declarative_iam_users_without_a_bootstrap_pair_boot() {
     let server = TestServer::builder()
         .client_credentials_only("iac-boot-key", "iac-boot-secret-123")
-        .extra_yaml_root(
+        .extra_yaml_section(
+            "access",
             "iam_mode: declarative\n\
              iam_users:\n\
              \x20 - name: iac-boot\n\
@@ -3834,7 +3835,7 @@ async fn trust_proxy_headers_without_cidrs_refuses_to_boot() {
 async fn bootstrap_login_stores_only_s3_credentials_the_proxy_accepts() {
     let server = TestServer::builder()
         .auth("AKBOOT", "SECRETBOOT")
-        .extra_yaml_root(
+        .extra_yaml_section("access", 
             "iam_mode: declarative\niam_users:\n  - name: ci-uploader\n    access_key_id: AKCI\n    secret_access_key: SECRETCI\n    permissions:\n      - effect: Allow\n        actions: [\"*\"]\n        resources: [\"*\"]\n",
         )
         .build()
@@ -4156,7 +4157,7 @@ async fn unsigned_put_status_and_mode(server: &TestServer, key: &str) -> (Status
 async fn review_n1_emptying_users_and_the_pair_keeps_s3_closed() {
     let server = TestServer::builder()
         .auth(ALICE_AK, ALICE_SK)
-        .extra_yaml_root(&declarative_alice_yaml())
+        .extra_yaml_section("access", &declarative_alice_yaml())
         .build()
         .await;
     let ep = server.endpoint();
@@ -4217,7 +4218,7 @@ async fn review_b1_removing_authentication_none_then_the_last_user_keeps_s3_clos
 async fn review_b1_authentication_none_applies_at_once() {
     let server = TestServer::builder()
         .client_credentials_only(ALICE_AK, ALICE_SK)
-        .extra_yaml_root(&declarative_alice_yaml())
+        .extra_yaml_section("access", &declarative_alice_yaml())
         .build()
         .await;
     let ep = server.endpoint();
@@ -4335,7 +4336,7 @@ async fn review_a14_the_last_user_delete_without_a_credential_is_refused() {
 async fn review_a14_an_apply_that_leaves_no_credential_is_refused() {
     let server = TestServer::builder()
         .auth(ALICE_AK, ALICE_SK)
-        .extra_yaml_root(&declarative_alice_yaml())
+        .extra_yaml_section("access", &declarative_alice_yaml())
         .build()
         .await;
     let ep = server.endpoint();
@@ -4458,7 +4459,7 @@ async fn review_a13_a_contained_rule_does_not_stop_the_boot() {
     );
     let server = TestServer::builder()
         .client_credentials_only(ALICE_AK, ALICE_SK)
-        .extra_yaml_root(&yaml)
+        .extra_yaml_section("access", &yaml)
         .build()
         .await;
     let users = user_names(

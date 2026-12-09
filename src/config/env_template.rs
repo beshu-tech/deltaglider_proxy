@@ -271,9 +271,9 @@ pub fn escape_literal(text: &str, escape: Escape, before_ref: bool) -> String {
 
 // ── Paths ───────────────────────────────────────────────────────────────
 
-/// How a document is laid out: the four sections, or flat. Paths are always
-/// the flat ones (the shape of `Config` serialized), so a sectioned export,
-/// a flat boot file and a storage shorthand name one field one way.
+/// How a document is laid out: the four sections (a file), or flat (a
+/// serialized `Config`). Paths are always the flat ones, so a sectioned
+/// export, a serialized tree and a storage shorthand name one field one way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     Sectioned,
@@ -281,10 +281,18 @@ pub enum Shape {
 }
 
 impl Shape {
+    /// A file is sectioned; a serialized `Config` tree is flat.
     pub fn of(doc: &Value) -> Self {
-        match super::classify_shape(doc) {
-            super::ConfigShape::Sectioned => Shape::Sectioned,
-            _ => Shape::Flat,
+        const SECTIONS: &[&str] = &["admission", "access", "storage", "advanced"];
+        let sectioned = doc.as_mapping().is_some_and(|m| {
+            m.keys()
+                .filter_map(Value::as_str)
+                .any(|k| SECTIONS.contains(&k))
+        });
+        if sectioned {
+            Shape::Sectioned
+        } else {
+            Shape::Flat
         }
     }
 }

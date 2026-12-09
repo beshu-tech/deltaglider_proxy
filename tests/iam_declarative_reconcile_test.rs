@@ -76,7 +76,8 @@ async fn declarative_iam_is_reconciled_at_startup_no_apply() {
     // Boot a brand-new server (fresh DB) whose config already declares an IAM
     // user with a known key/secret + a scoped permission. No apply is made.
     let server = TestServer::builder()
-        .extra_yaml_root(
+        .extra_yaml_section(
+            "access",
             "iam_mode: declarative\n\
              iam_users:\n\
              \x20 - name: iac-user\n\
@@ -1161,7 +1162,8 @@ async fn reconcile_rejects_gui_to_declarative_with_only_a_provider() {
 #[tokio::test]
 async fn an_access_section_round_trip_keeps_declarative_secrets() {
     let server = TestServer::builder()
-        .extra_yaml_root(
+        .extra_yaml_section(
+            "access",
             "iam_mode: declarative\n\
              iam_users:\n\
              \x20 - name: alice\n\
