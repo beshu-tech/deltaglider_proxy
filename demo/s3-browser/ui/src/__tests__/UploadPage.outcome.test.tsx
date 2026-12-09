@@ -10,6 +10,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi, beforeEach } from 'vitest';
 import { renderWithQuery, testQueryClient } from '../test/render';
+import { mockLayout } from '../test/layout';
 import { ApiError } from '../errorHandling';
 
 const uploadObject = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<Record<string, string>> => ({})));
@@ -24,8 +25,7 @@ import UploadPage from '../components/UploadPage';
 beforeEach(() => {
   uploadObject.mockReset();
   // jsdom has no layout: give the virtual queue list a size so it renders rows.
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(520);
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(800);
+  mockLayout();
 });
 afterEach(() => vi.restoreAllMocks());
 

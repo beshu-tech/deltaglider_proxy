@@ -4,6 +4,7 @@
  * only the rows in view.
  */
 import { render, screen } from '@testing-library/react';
+import { mockLayout } from '../test/layout';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import UploadProgressList from '../components/UploadProgressList';
 import type { UploadQueueItem } from '../useUploadQueue';
@@ -35,11 +36,7 @@ function item(i: number): UploadQueueItem {
 
 // jsdom has no layout: give the scroll box and each row a size.
 beforeEach(() => {
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(520);
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(800);
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
-    x: 0, y: 0, top: 0, left: 0, bottom: 84, right: 800, width: 800, height: 84, toJSON: () => ({}),
-  } as DOMRect);
+  mockLayout(84);
 });
 afterEach(() => vi.restoreAllMocks());
 

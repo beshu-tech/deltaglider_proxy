@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { LogEntry } from '../adminApi';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
+import { mockLayout } from '../test/layout';
 import LogsPanel from '../components/LogsPanel';
 
 const LOGS = '/_/api/admin/logs';
@@ -23,11 +24,7 @@ const entry: LogEntry = {
 // jsdom has no layout: give the scroll box and each row a size so the
 // virtualizer renders rows.
 beforeEach(() => {
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(520);
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(800);
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
-    x: 0, y: 0, top: 0, left: 0, bottom: 30, right: 800, width: 800, height: 30, toJSON: () => ({}),
-  } as DOMRect);
+  mockLayout(30);
   mockFetch().on('GET', LOGS, json({ entries: [entry], limit: 2000 }));
 });
 afterEach(() => {
