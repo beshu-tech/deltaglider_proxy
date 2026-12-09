@@ -229,7 +229,9 @@ mod tests {
         assert!(err.contains("another DeltaGlider Proxy process"), "{err}");
         assert!(err.contains(&dir.path().display().to_string()), "{err}");
         drop(first);
-        acquire(dir.path(), NO_WAIT, || {}).expect("the lock is free after the holder drops");
+        // A sibling test's fork shares the lock's file description until its exec: wait for it.
+        acquire(dir.path(), Duration::from_secs(20), || {})
+            .expect("the lock is free after the holder drops");
     }
 
     #[test]
