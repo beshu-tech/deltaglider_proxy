@@ -75,3 +75,5 @@ pub(crate) mod source_scan;
 /// The source guards, one file per area (`src/guards/`).
 #[cfg(test)]
 mod guards;
+#[cfg(test)]
+mod selection_pin_tests;

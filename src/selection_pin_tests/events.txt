@@ -1,0 +1,81 @@
+[raw-two-urls]
+  active=true concurrency=8 save_each=false
+  #1 ObjectCreated releases/ror/builds/app.zip: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
+  #2 ObjectCreated releases/ror/builds/app.tmp: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
+  #3 ObjectDeleted releases/ror/builds/app.zip: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
+  #4 ObjectCreated downloads/builds/x.zip: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
+  #5 ObjectCopied downloads/docs/readme.txt: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
+  #6 LifecycleExpired releases/.deltaglider/config.db: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
+  #7 ObjectCreated releases/docs/a.txt: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
+[raw-with-ignored-slack-fields]
+  active=true concurrency=8 save_each=false
+  #1 ObjectCreated releases/ror/builds/app.zip: POST https://a.example/hook bearer=- headers=[] raw
+  #2 ObjectCreated releases/ror/builds/app.tmp: POST https://a.example/hook bearer=- headers=[] raw
+  #3 ObjectDeleted releases/ror/builds/app.zip: POST https://a.example/hook bearer=- headers=[] raw
+  #4 ObjectCreated downloads/builds/x.zip: POST https://a.example/hook bearer=- headers=[] raw
+  #5 ObjectCopied downloads/docs/readme.txt: POST https://a.example/hook bearer=- headers=[] raw
+  #6 LifecycleExpired releases/.deltaglider/config.db: POST https://a.example/hook bearer=- headers=[] raw
+  #7 ObjectCreated releases/docs/a.txt: POST https://a.example/hook bearer=- headers=[] raw
+[raw-without-url]
+  active=false concurrency=8 save_each=false
+  #1 ObjectCreated releases/ror/builds/app.zip: error: event delivery enabled without webhook endpoint
+  #2 ObjectCreated releases/ror/builds/app.tmp: error: event delivery enabled without webhook endpoint
+  #3 ObjectDeleted releases/ror/builds/app.zip: error: event delivery enabled without webhook endpoint
+  #4 ObjectCreated downloads/builds/x.zip: error: event delivery enabled without webhook endpoint
+  #5 ObjectCopied downloads/docs/readme.txt: error: event delivery enabled without webhook endpoint
+  #6 LifecycleExpired releases/.deltaglider/config.db: error: event delivery enabled without webhook endpoint
+  #7 ObjectCreated releases/docs/a.txt: error: event delivery enabled without webhook endpoint
+[raw-disabled]
+  active=false concurrency=8 save_each=false
+  #1 ObjectCreated releases/ror/builds/app.zip: POST https://a.example/hook bearer=- headers=[] raw
+  #2 ObjectCreated releases/ror/builds/app.tmp: POST https://a.example/hook bearer=- headers=[] raw
+  #3 ObjectDeleted releases/ror/builds/app.zip: POST https://a.example/hook bearer=- headers=[] raw
+  #4 ObjectCreated downloads/builds/x.zip: POST https://a.example/hook bearer=- headers=[] raw
+  #5 ObjectCopied downloads/docs/readme.txt: POST https://a.example/hook bearer=- headers=[] raw
+  #6 LifecycleExpired releases/.deltaglider/config.db: POST https://a.example/hook bearer=- headers=[] raw
+  #7 ObjectCreated releases/docs/a.txt: POST https://a.example/hook bearer=- headers=[] raw
+[slack-incoming]
+  active=true concurrency=1 save_each=true
+  #1 ObjectCreated releases/ror/builds/app.zip: POST https://hooks.slack.com/services/T/B/ONE bearer=- headers=[] slack[username=dgp,icon_emoji=:package:] | POST https://hooks.slack.com/services/T/B/TWO bearer=- headers=[] slack[username=dgp,icon_emoji=:package:]
+  #2 ObjectCreated releases/ror/builds/app.tmp: consumed, no post
+  #3 ObjectDeleted releases/ror/builds/app.zip: consumed, no post
+  #4 ObjectCreated downloads/builds/x.zip: POST https://hooks.slack.com/services/T/B/ONE bearer=- headers=[] slack[username=dgp,icon_emoji=:package:] | POST https://hooks.slack.com/services/T/B/TWO bearer=- headers=[] slack[username=dgp,icon_emoji=:package:]
+  #5 ObjectCopied downloads/docs/readme.txt: consumed, no post
+  #6 LifecycleExpired releases/.deltaglider/config.db: consumed, no post
+  #7 ObjectCreated releases/docs/a.txt: consumed, no post
+[slack-incoming-kinds]
+  active=true concurrency=1 save_each=true
+  #1 ObjectCreated releases/ror/builds/app.zip: POST https://hooks.slack.com/services/T/B/ONE bearer=- headers=[] slack[]
+  #2 ObjectCreated releases/ror/builds/app.tmp: POST https://hooks.slack.com/services/T/B/ONE bearer=- headers=[] slack[]
+  #3 ObjectDeleted releases/ror/builds/app.zip: POST https://hooks.slack.com/services/T/B/ONE bearer=- headers=[] slack[]
+  #4 ObjectCreated downloads/builds/x.zip: POST https://hooks.slack.com/services/T/B/ONE bearer=- headers=[] slack[]
+  #5 ObjectCopied downloads/docs/readme.txt: consumed, no post
+  #6 LifecycleExpired releases/.deltaglider/config.db: consumed, no post
+  #7 ObjectCreated releases/docs/a.txt: POST https://hooks.slack.com/services/T/B/ONE bearer=- headers=[] slack[]
+[slack-bot-channel]
+  active=true concurrency=1 save_each=true
+  #1 ObjectCreated releases/ror/builds/app.zip: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#general]
+  #2 ObjectCreated releases/ror/builds/app.tmp: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#general]
+  #3 ObjectDeleted releases/ror/builds/app.zip: consumed, no post
+  #4 ObjectCreated downloads/builds/x.zip: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#general]
+  #5 ObjectCopied downloads/docs/readme.txt: consumed, no post
+  #6 LifecycleExpired releases/.deltaglider/config.db: consumed, no post
+  #7 ObjectCreated releases/docs/a.txt: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#general]
+[slack-bot-routes]
+  active=true concurrency=1 save_each=true
+  #1 ObjectCreated releases/ror/builds/app.zip: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#rel] | POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#zips]
+  #2 ObjectCreated releases/ror/builds/app.tmp: consumed, no post
+  #3 ObjectDeleted releases/ror/builds/app.zip: consumed, no post
+  #4 ObjectCreated downloads/builds/x.zip: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#zips] | POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#dl]
+  #5 ObjectCopied downloads/docs/readme.txt: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#dl]
+  #6 LifecycleExpired releases/.deltaglider/config.db: consumed, no post
+  #7 ObjectCreated releases/docs/a.txt: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#rel]
+[slack-bot-route-globs-with-global-include]
+  active=true concurrency=1 save_each=true
+  #1 ObjectCreated releases/ror/builds/app.zip: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#zips]
+  #2 ObjectCreated releases/ror/builds/app.tmp: consumed, no post
+  #3 ObjectDeleted releases/ror/builds/app.zip: consumed, no post
+  #4 ObjectCreated downloads/builds/x.zip: consumed, no post
+  #5 ObjectCopied downloads/docs/readme.txt: consumed, no post
+  #6 LifecycleExpired releases/.deltaglider/config.db: consumed, no post
+  #7 ObjectCreated releases/docs/a.txt: consumed, no post

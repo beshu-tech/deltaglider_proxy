@@ -15,7 +15,7 @@ mod error;
 mod event_outbox;
 pub mod external_auth;
 mod extract;
-mod filter_preview;
+pub(crate) mod filter_preview;
 mod job_runs;
 pub use filter_preview::filter_preview as jobs_filter_preview;
 pub use job_runs::list_runs as jobs_run_list;

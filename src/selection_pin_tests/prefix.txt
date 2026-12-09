@@ -1,0 +1,9 @@
+  route src/ror/builds/a.zip = true
+  route src/ror/tmp/x.zip = true
+  route src/rorx/a.zip = false
+  route src/a.zip = false
+  route other/ror/builds/a.zip = false
+  mirror backup/ror/builds/a.zip = true
+  mirror backup/ror/tmp/x.zip = false
+  mirror backup/other/a.zip = false
+  mirror ror/builds/a.zip = false

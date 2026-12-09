@@ -477,16 +477,90 @@ impl EventDeliveryClient for HttpWebhookDeliveryClient {
             MIN_TIMEOUT,
             "event_delivery.request_timeout",
         );
+        let req = post_request(config, event, target);
         match (config.format, target) {
-            (EventDeliveryFormat::Raw, DeliveryTarget::Webhook { url, .. }) => {
-                self.post_raw(config, event, url, timeout).await
+            (EventDeliveryFormat::Raw, DeliveryTarget::Webhook { .. }) => {
+                self.post_raw(config, req, timeout).await
             }
-            (EventDeliveryFormat::Slack, DeliveryTarget::Webhook { url, .. }) => {
-                self.post_slack_webhook(config, event, url, timeout).await
+            (EventDeliveryFormat::Slack, DeliveryTarget::Webhook { .. }) => {
+                self.post_slack_webhook(config, req, timeout).await
             }
             (_, DeliveryTarget::SlackChannel(channel)) => {
-                self.post_slack_channel(config, event, channel, timeout)
-                    .await
+                self.post_slack_channel(config, req, channel, timeout).await
+            }
+        }
+    }
+}
+
+/// The Slack Web API method that bot-token posts go to.
+const SLACK_POST_MESSAGE_URL: &str = "https://slack.com/api/chat.postMessage";
+
+/// One delivery request, built before it is sent: the pure half of a post.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PostRequest {
+    pub url: String,
+    /// The bearer token (Slack bot-token mode).
+    pub bearer: Option<String>,
+    /// Static headers, in config order.
+    pub headers: Vec<(String, String)>,
+    pub body: Value,
+}
+
+/// Pure: the request that delivers `event` to `target` under `config`.
+pub(crate) fn post_request(
+    config: &EventDeliveryConfig,
+    event: &EventOutboxRecord,
+    target: &DeliveryTarget,
+) -> PostRequest {
+    match (config.format, target) {
+        (EventDeliveryFormat::Raw, DeliveryTarget::Webhook { url, .. }) => PostRequest {
+            url: url.clone(),
+            bearer: None,
+            headers: config
+                .webhook_headers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            body: serde_json::to_value(EventWebhookPayload {
+                schema: "deltaglider.event.v1",
+                event,
+            })
+            .unwrap_or(Value::Null),
+        },
+        (EventDeliveryFormat::Slack, DeliveryTarget::Webhook { url, .. }) => {
+            let mut body = crate::slack_format::slack_message(event, config);
+            if let Value::Object(ref mut map) = body {
+                if let Some(u) = config.slack_username.as_deref().filter(|s| !s.is_empty()) {
+                    map.insert("username".to_string(), Value::String(u.to_string()));
+                }
+                if let Some(i) = config.slack_icon_emoji.as_deref().filter(|s| !s.is_empty()) {
+                    map.insert("icon_emoji".to_string(), Value::String(i.to_string()));
+                }
+            }
+            PostRequest {
+                url: url.clone(),
+                bearer: None,
+                headers: Vec::new(),
+                body,
+            }
+        }
+        (_, DeliveryTarget::SlackChannel(channel)) => {
+            let mut body = crate::slack_format::slack_message(event, config);
+            if let Value::Object(ref mut map) = body {
+                map.insert("channel".to_string(), Value::String(channel.to_string()));
+            }
+            PostRequest {
+                url: SLACK_POST_MESSAGE_URL.to_string(),
+                bearer: Some(
+                    config
+                        .slack_bot_token
+                        .as_deref()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string(),
+                ),
+                headers: Vec::new(),
+                body,
             }
         }
     }
@@ -498,14 +572,10 @@ impl HttpWebhookDeliveryClient {
     async fn post_raw(
         &self,
         config: &EventDeliveryConfig,
-        event: &EventOutboxRecord,
-        endpoint: &str,
+        req: PostRequest,
         timeout: Duration,
     ) -> Result<(), String> {
-        let payload = EventWebhookPayload {
-            schema: "deltaglider.event.v1",
-            event,
-        };
+        let endpoint = req.url.as_str();
         // SSRF guard: reject private/loopback/metadata targets before any
         // outbound request (the client also refuses to follow redirects).
         self.check_ssrf(config, endpoint, "webhook endpoint")?;
@@ -516,7 +586,7 @@ impl HttpWebhookDeliveryClient {
             .post(url)
             .timeout(timeout)
             .header("user-agent", "deltaglider-proxy-event-outbox");
-        for (name, value) in &config.webhook_headers {
+        for (name, value) in &req.headers {
             let name = HeaderName::from_bytes(name.as_bytes())
                 .map_err(|e| permanent(format!("invalid webhook header name {name:?}: {e}")))?;
             let value = HeaderValue::from_str(value)
@@ -524,7 +594,7 @@ impl HttpWebhookDeliveryClient {
             request = request.header(name, value);
         }
         let response = request
-            .json(&payload)
+            .json(&req.body)
             .send()
             .await
             .map_err(|e| format!("{}: {}", redact_url_for_error(endpoint), e.without_url()))?;
@@ -543,27 +613,17 @@ impl HttpWebhookDeliveryClient {
     async fn post_slack_channel(
         &self,
         config: &EventDeliveryConfig,
-        event: &EventOutboxRecord,
+        req: PostRequest,
         channel: &str,
         timeout: Duration,
     ) -> Result<(), String> {
-        let token = config
-            .slack_bot_token
-            .as_deref()
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        let mut msg = crate::slack_format::slack_message(event, config);
-        if let Value::Object(ref mut map) = msg {
-            map.insert("channel".to_string(), Value::String(channel.to_string()));
-        }
         let result: Result<(), String> = async {
             let response = self
                 .http(config)?
-                .post("https://slack.com/api/chat.postMessage")
+                .post(&req.url)
                 .timeout(timeout)
-                .bearer_auth(&token)
-                .json(&msg)
+                .bearer_auth(req.bearer.as_deref().unwrap_or_default())
+                .json(&req.body)
                 .send()
                 .await
                 .map_err(|e| format!("{e}"))?;
@@ -585,19 +645,10 @@ impl HttpWebhookDeliveryClient {
     async fn post_slack_webhook(
         &self,
         config: &EventDeliveryConfig,
-        event: &EventOutboxRecord,
-        endpoint: &str,
+        req: PostRequest,
         timeout: Duration,
     ) -> Result<(), String> {
-        let mut body = crate::slack_format::slack_message(event, config);
-        if let Value::Object(ref mut map) = body {
-            if let Some(u) = config.slack_username.as_deref().filter(|s| !s.is_empty()) {
-                map.insert("username".to_string(), Value::String(u.to_string()));
-            }
-            if let Some(i) = config.slack_icon_emoji.as_deref().filter(|s| !s.is_empty()) {
-                map.insert("icon_emoji".to_string(), Value::String(i.to_string()));
-            }
-        }
+        let endpoint = req.url.as_str();
         self.check_ssrf(config, endpoint, "slack webhook URL")?;
         let url = Url::parse(endpoint)
             .map_err(|e| permanent(format!("invalid slack webhook URL: {e}")))?;
@@ -605,7 +656,7 @@ impl HttpWebhookDeliveryClient {
             .http(config)?
             .post(url)
             .timeout(timeout)
-            .json(&body)
+            .json(&req.body)
             .send()
             .await
             .map_err(|e| format!("{}: {}", redact_url_for_error(endpoint), e.without_url()))?;
@@ -1094,7 +1145,7 @@ fn settlement(
 /// second post is a second message. A raw webhook carries `event.id`, and
 /// its receiver deduplicates on it, so its outcome waits for the batch
 /// commit.
-fn saves_each_success(config: &EventDeliveryConfig) -> bool {
+pub(crate) fn saves_each_success(config: &EventDeliveryConfig) -> bool {
     config.format == EventDeliveryFormat::Slack
 }
 
