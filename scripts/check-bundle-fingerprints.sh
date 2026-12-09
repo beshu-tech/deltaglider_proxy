@@ -56,8 +56,13 @@ hits=$(find "$dist" -type f \( -name '*.js' -o -name '*.html' -o -name '*.css' -
   done)
 [ -z "$hits" ] || report "crate version ${version} baked into: $(echo "$hits" | tr '\n' ' ')"
 
-# 2. Build timestamp literals.
-hits=$(hits_of '20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z')
+# 2. Build timestamp literals. `2000-01-01T00:00:00.000Z` is d3-time-format's
+#    Date-parse probe, a library constant: removed before the match.
+hits=$(find "$dist" -type f \( -name '*.js' -o -name '*.html' -o -name '*.css' -o -name '*.json' \) -print0 |
+  while IFS= read -r -d '' f; do
+    if sed 's/2000-01-01T00:00:00\.000Z//g' "$f" |
+      grep -qE '20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z'; then echo "$f"; fi
+  done)
 [ -z "$hits" ] || report "build timestamp literal in: $(echo "$hits" | tr '\n' ' ')"
 
 # 3. Product docs inlined: these strings exist only under docs/product/.
