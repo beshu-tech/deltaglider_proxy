@@ -26,7 +26,7 @@
 //! `reconcile_on_boot` flips the running row to `failed` but the token
 //! stays — next legitimate run resumes from the saved cursor.
 
-use super::planner::{compile_rule_globs, normalize_prefix};
+use super::planner::{normalize_prefix, rule_selector};
 use super::walk;
 use super::{current_unix_seconds, RunTotals};
 use crate::config_db::job_store::{FailureInsert, RuleKind, RunStatus};
@@ -515,13 +515,13 @@ pub async fn run_rule_gated(
         warn!("{msg}");
         let _ = log_failure(&db, &rule.name, run_id, "", "", msg, max_failures_retained).await;
     }
-    let mut machine = match compile_rule_globs(rule) {
+    let mut machine = match rule_selector(rule) {
         _ if overlap.is_some() => {
             totals.errors += 1;
             flags.hit_fatal_error = true;
             None
         }
-        Ok((include_globs, exclude_globs)) => Some(walk::WalkMachine::new(
+        Ok(selector) => Some(walk::WalkMachine::new(
             walk::WalkConfig {
                 scope,
                 rule_name: rule.name.clone(),
@@ -531,8 +531,7 @@ pub async fn run_rule_gated(
                 strict_content_diff: rule.strict_content_diff,
                 replicate_deletes: rule.replicate_deletes,
                 same_storage,
-                include_globs,
-                exclude_globs,
+                selector,
                 regime,
                 page_size: cap,
                 max_pages,
@@ -1194,7 +1193,7 @@ fn compute_next_due(rule: &ReplicationRule, finished_at: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config_sections::{ConflictPolicy, ReplicationEndpoint, ReplicationRule};
+    use crate::config_sections::{BucketPrefix, ConflictPolicy, ReplicationRule};
     use crate::coordination::DynCoordinationLease;
     use crate::storage::DynStorageBackend;
 
@@ -1315,11 +1314,11 @@ mod tests {
         ReplicationRule {
             name: "r".to_string(),
             enabled: true,
-            source: ReplicationEndpoint {
+            source: BucketPrefix {
                 bucket: "a".into(),
                 prefix: String::new(),
             },
-            destination: ReplicationEndpoint {
+            destination: BucketPrefix {
                 bucket: "b".into(),
                 prefix: String::new(),
             },
@@ -1474,11 +1473,11 @@ mod tests {
             .await
             .unwrap();
         let mut rule = mk_rule();
-        rule.source = ReplicationEndpoint {
+        rule.source = BucketPrefix {
             bucket: "releases".into(),
             prefix: "builds/nightly/".into(),
         };
-        rule.destination = ReplicationEndpoint {
+        rule.destination = BucketPrefix {
             bucket: "releases".into(),
             prefix: "builds/".into(),
         };
@@ -1833,7 +1832,7 @@ mod tests {
 #[cfg(test)]
 mod request_count_tests {
     use super::*;
-    use crate::config_sections::{ConflictPolicy, ReplicationEndpoint};
+    use crate::config_sections::{BucketPrefix, ConflictPolicy};
     use crate::storage::{DynStorageBackend, FakeS3};
 
     async fn s3_engine() -> (Arc<DynEngine>, Arc<FakeS3>) {
@@ -1854,11 +1853,11 @@ mod request_count_tests {
         ReplicationRule {
             name: "r".to_string(),
             enabled: true,
-            source: ReplicationEndpoint {
+            source: BucketPrefix {
                 bucket: "src".into(),
                 prefix: String::new(),
             },
-            destination: ReplicationEndpoint {
+            destination: BucketPrefix {
                 bucket: "dst".into(),
                 prefix: String::new(),
             },

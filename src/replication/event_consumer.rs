@@ -50,9 +50,7 @@ use crate::transfer::{
     CopyClass, ObjectTransferRequest, TransferProvenance, REPLICATION_RULE_METADATA_KEY,
 };
 
-use super::planner::{
-    compile_rule_globs, normalize_prefix, rewrite_key, should_replicate, Decision,
-};
+use super::planner::{normalize_prefix, rewrite_key, rule_selector, should_replicate, Decision};
 
 /// The listener name under which event-driven replication tracks its outbox
 /// cursor (independent of the webhook dispatcher).
@@ -169,25 +167,7 @@ pub fn compact_key_events(kinds: &[&str]) -> KeyAction {
     }
 }
 
-/// `true` for keys that represent a real user object — i.e. NOT a directory
-/// marker, DeltaGlider config-sync internal, or storage-layer delta artifact
-/// (`reference.bin`, `*.delta`). Shared by the write-path emit filter and the
-/// consumer's routing so DG internals never generate replication work.
-///
-/// Mirrors the guard set in `planner::should_replicate` (`:186-201`) so the
-/// emit filter and the planner agree on what's a user object.
-pub fn is_user_object_key(key: &str) -> bool {
-    if key.ends_with('/') {
-        return false; // directory marker
-    }
-    if key.starts_with(".deltaglider/") || key.contains("/.deltaglider/") {
-        return false; // config-sync internal
-    }
-    // Storage-layer delta artifacts. The engine listing usually hides these,
-    // but filter defensively at the source boundary.
-    let filename = key.rsplit('/').next().unwrap_or(key);
-    !(crate::types::is_reference_key(key) || filename.ends_with(".delta"))
-}
+use crate::storage::listing_facts::is_user_object_key;
 
 /// `true` iff the destination object carries THIS rule's provenance marker —
 /// i.e. replication wrote it. The delete-pass (event-driven and reconcile)
@@ -1666,10 +1646,9 @@ fn key_attempts_exhausted(consecutive_failures: u32) -> bool {
     consecutive_failures >= MAX_EVENT_KEY_ATTEMPTS
 }
 
-/// Whether `key` (a source key) is inside `rule`'s include/exclude filters.
+/// Whether the rule selects `key` (a source key).
 fn key_in_rule_scope(rule: &ReplicationRule, key: &str) -> bool {
-    compile_rule_globs(rule)
-        .is_ok_and(|(include, exclude)| crate::glob_filter::in_scope(key, &include, &exclude))
+    rule_selector(rule).is_ok_and(|s| s.selects_key(key))
 }
 
 /// Apply a Copy action for one (rule, key): the planner + a destination
@@ -1704,15 +1683,14 @@ async fn apply_copy(
         .head_with_counter_prior(&rule.destination.bucket, &dest_key)
         .await
         .map_err(classify_engine_error)?;
-    let (include_globs, exclude_globs) = compile_rule_globs(rule)?;
+    let selector = rule_selector(rule)?;
     let decision = should_replicate(
         key,
         &src_meta,
         dest_meta.as_ref(),
         rule.conflict,
         rule.strict_content_diff,
-        &include_globs,
-        &exclude_globs,
+        &selector,
     );
     match decision {
         // `should_replicate` echoes the SOURCE key in `dest_key` (it never
@@ -1845,17 +1823,17 @@ mod rule_gate_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config_sections::{ConflictPolicy, ReplicationEndpoint, ReplicationRule};
+    use crate::config_sections::{BucketPrefix, ConflictPolicy, ReplicationRule};
 
     fn rule(name: &str, src_bucket: &str, src_prefix: &str, enabled: bool) -> ReplicationRule {
         ReplicationRule {
             name: name.to_string(),
             enabled,
-            source: ReplicationEndpoint {
+            source: BucketPrefix {
                 bucket: src_bucket.to_string(),
                 prefix: src_prefix.to_string(),
             },
-            destination: ReplicationEndpoint {
+            destination: BucketPrefix {
                 bucket: "dest".to_string(),
                 prefix: String::new(),
             },
@@ -1961,43 +1939,6 @@ mod tests {
             compact_key_events(&["SomethingElse", "ObjectDeleted"]),
             KeyAction::Delete
         );
-    }
-
-    // ── is_user_object_key ──────────────────────────────────────────────────
-    #[test]
-    fn user_object_key_filters_internals() {
-        assert!(is_user_object_key("ror/builds/x.zip"));
-        assert!(is_user_object_key("a"));
-        assert!(!is_user_object_key("ror/builds/")); // dir marker
-        assert!(!is_user_object_key(".deltaglider/state.json"));
-        assert!(!is_user_object_key("bucket/.deltaglider/x"));
-        assert!(!is_user_object_key("ror/.dg/reference.bin"));
-        assert!(!is_user_object_key("reference.bin"));
-        assert!(!is_user_object_key("ror/libs/foo.delta"));
-        // a key that merely CONTAINS "reference.bin" as a substring is fine
-        assert!(is_user_object_key("ror/reference.bin.bak"));
-    }
-
-    /// The baseline rule is the last path segment, whole (`types::
-    /// is_reference_key`): a table over its shapes. A suffix test would take
-    /// `myreference.bin`, and a substring test `x/reference.bin/y`.
-    #[test]
-    fn user_object_key_takes_only_a_whole_reference_segment_as_a_baseline() {
-        let table: &[(&str, bool)] = &[
-            ("reference.bin", false),
-            ("a/reference.bin", false),
-            ("a/b/reference.bin", false),
-            ("myreference.bin", true),
-            ("a/myreference.bin", true),
-            ("a/api-reference.bin", true),
-            ("x/reference.bin/y", true),
-            ("reference.bin.delta", false), // a delta artifact, by its suffix
-            ("a/reference.bin.delta", false),
-            ("reference.bin.bak", true),
-        ];
-        for (key, want) in table {
-            assert_eq!(is_user_object_key(key), *want, "{key}");
-        }
     }
 
     // ── group_events_by_key ────────────────────────────────────────────────

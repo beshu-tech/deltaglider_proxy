@@ -50,7 +50,7 @@ pub(crate) async fn enqueue_object_events(state: &Arc<AppState>, events: &[NewEv
     // webhook could fire for a `.dg/reference.bin` write. Idempotent double-filter.
     let filtered: Vec<NewEvent> = events
         .iter()
-        .filter(|e| crate::replication::event_consumer::is_user_object_key(&e.key))
+        .filter(|e| crate::storage::listing_facts::is_user_object_key(&e.key))
         .cloned()
         .collect();
     let Some(jobs_db) = state.jobs_db.as_ref() else {

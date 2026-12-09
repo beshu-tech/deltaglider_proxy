@@ -15,9 +15,10 @@
 //! single-string resume cursor — even mid-directory.
 
 use crate::config_sections::ConflictPolicy;
+use crate::glob_filter::CompiledSelector;
 use crate::replication::planner::{should_replicate, Decision};
+use crate::storage::listing_facts::is_user_object_key;
 use crate::types::FileMetadata;
-use globset::GlobSet;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -447,8 +448,8 @@ pub struct WalkConfig {
     /// never a delete candidate (NEW-09: the run start refuses a
     /// destination that contains its source; this is the second guard).
     pub same_storage: bool,
-    pub include_globs: GlobSet,
-    pub exclude_globs: GlobSet,
+    /// The rule's source selector (`planner::rule_selector`).
+    pub selector: CompiledSelector,
     pub regime: FactRegime,
     pub page_size: u32,
     /// Run-global listing budget (all sides, all dirs, flat or delimited).
@@ -1070,7 +1071,7 @@ impl WalkMachine {
             stream.last_seen = Some(e.path.clone());
             let counts = match e.kind {
                 EntryKind::Dir => !skip_dir(&e.path),
-                EntryKind::Obj(_) => !e.path.ends_with('/') && !is_dg_internal(&e.path),
+                EntryKind::Obj(_) => is_user_object_key(&e.path),
             };
             listed += u64::from(counts);
             stream.buf.push_back(e);
@@ -1267,8 +1268,7 @@ impl WalkMachine {
                         None,
                         self.cfg.conflict,
                         self.cfg.strict_content_diff,
-                        &self.cfg.include_globs,
-                        &self.cfg.exclude_globs,
+                        &self.cfg.selector,
                     );
                     self.emit_decision(key, e.path, &src_lite, d);
                 }
@@ -1296,8 +1296,7 @@ impl WalkMachine {
                 Some(&dest_lite),
                 self.cfg.conflict,
                 self.cfg.strict_content_diff,
-                &self.cfg.include_globs,
-                &self.cfg.exclude_globs,
+                &self.cfg.selector,
             );
             self.emit_decision(key, rel, &src_lite, d);
             return;
@@ -1345,7 +1344,7 @@ impl WalkMachine {
                     return;
                 }
                 let abs_dest = format!("{}{}", self.cfg.dest_prefix, e.path);
-                if e.path.ends_with('/') || is_dg_internal(&abs_dest) {
+                if e.path.ends_with('/') || !is_user_object_key(&abs_dest) {
                     return; // markers and DG internals are never candidates
                 }
                 if self.is_source_object(&abs_dest) {
@@ -1355,11 +1354,7 @@ impl WalkMachine {
                 // too: a key whose source key it excludes (or does not
                 // include) is never deleted (as rclone keeps excluded files).
                 let abs_src = format!("{}{}", self.cfg.src_prefix, e.path);
-                if !crate::glob_filter::in_scope(
-                    &abs_src,
-                    &self.cfg.include_globs,
-                    &self.cfg.exclude_globs,
-                ) {
+                if !self.cfg.selector.selects_key(&abs_src) {
                     return;
                 }
                 // Faithful mirror: a dest key absent at source (and inside
@@ -1383,11 +1378,7 @@ impl WalkMachine {
     fn is_source_object(&self, abs_dest: &str) -> bool {
         self.cfg.same_storage
             && abs_dest.starts_with(&self.cfg.src_prefix)
-            && crate::glob_filter::in_scope(
-                abs_dest,
-                &self.cfg.include_globs,
-                &self.cfg.exclude_globs,
-            )
+            && self.cfg.selector.selects_key(abs_dest)
     }
 
     fn discover_child(&mut self, parent_key: &str, child_rel: String, mode: DirMode) {
@@ -1569,8 +1560,7 @@ impl WalkMachine {
             dest_cmp,
             self.cfg.conflict,
             self.cfg.strict_content_diff,
-            &self.cfg.include_globs,
-            &self.cfg.exclude_globs,
+            &self.cfg.selector,
         );
         let src_size = src_meta.file_size;
         // The pair's tracker entry transfers to the emitted decision.
@@ -1715,12 +1705,6 @@ fn skip_dir(rel_dir: &str) -> bool {
         .rsplit('/')
         .next()
         .is_some_and(|seg| seg == ".deltaglider")
-}
-
-/// Mirror of should_replicate's DG-internal gate, applied to DEST keys
-/// (delete candidates) — replication never writes these, never delete them.
-fn is_dg_internal(key: &str) -> bool {
-    super::planner::is_internal_key(key)
 }
 
 // ---------------------------------------------------------------------------
@@ -2193,7 +2177,7 @@ mod machine_tests {
     // -- reference implementation (naive global diff) -------------------------
 
     fn is_marker_or_internal(key: &str) -> bool {
-        key.ends_with('/') || is_dg_internal(key)
+        !is_user_object_key(key)
     }
 
     fn reference_diff(
@@ -2202,7 +2186,7 @@ mod machine_tests {
         strict: bool,
         replicate_deletes: bool,
     ) -> (BTreeSet<String>, BTreeSet<String>) {
-        let empty = GlobSet::empty();
+        let empty = CompiledSelector::all();
         let need_src = side_facts_need_head(conflict, world.regime.src_lite_authoritative);
         let need_dest = side_facts_need_head(conflict, world.regime.dest_lite_authoritative);
 
@@ -2217,7 +2201,7 @@ mod machine_tests {
                 }
             });
             if let Decision::Copy { .. } =
-                should_replicate(k, src_meta, dest_meta, conflict, strict, &empty, &empty)
+                should_replicate(k, src_meta, dest_meta, conflict, strict, &empty)
             {
                 copies.insert(k.clone());
             }
@@ -2429,8 +2413,7 @@ mod machine_tests {
                 strict_content_diff: strict,
                 replicate_deletes,
                 same_storage: false,
-                include_globs: GlobSet::empty(),
-                exclude_globs: GlobSet::empty(),
+                selector: CompiledSelector::all(),
                 regime: world.regime,
                 page_size,
                 max_pages,
@@ -2513,8 +2496,7 @@ mod machine_tests {
                 strict_content_diff: false,
                 replicate_deletes: false,
                 same_storage: false,
-                include_globs: GlobSet::empty(),
-                exclude_globs: GlobSet::empty(),
+                selector: CompiledSelector::all(),
                 regime: world.regime,
                 page_size: 100,
                 max_pages: 10_000,
@@ -2560,8 +2542,7 @@ mod machine_tests {
                 strict_content_diff: false,
                 replicate_deletes: true,
                 same_storage: same,
-                include_globs: GlobSet::empty(),
-                exclude_globs: GlobSet::empty(),
+                selector: CompiledSelector::all(),
                 regime: world.regime,
                 page_size: 3,
                 max_pages: 10_000,
@@ -2918,10 +2899,7 @@ mod machine_tests {
         let kept = world_obj(mk_meta(1, "s", "e", 100, false), true);
         w.dest.insert("kept.zip".into(), copied_from(&kept, true));
         w.src.insert("kept.zip".into(), kept);
-        let globs = |g: &[&str]| {
-            crate::glob_filter::compile(&g.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-                .unwrap()
-        };
+        let globs = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut machine = mk_machine(
             &w,
             ConflictPolicy::NewerWins,
@@ -2934,8 +2912,13 @@ mod machine_tests {
             usize::MAX,
             None,
         );
-        machine.cfg.include_globs = globs(&["*.zip", "archive/**"]);
-        machine.cfg.exclude_globs = globs(&["archive/**"]);
+        machine.cfg.selector = CompiledSelector::new(
+            None,
+            "",
+            &globs(&["*.zip", "archive/**"]),
+            &globs(&["archive/**"]),
+        )
+        .unwrap();
         let mut sim = Sim {
             world: w.clone(),
             page_size: 3,

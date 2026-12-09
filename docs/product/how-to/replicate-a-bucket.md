@@ -22,7 +22,7 @@ In the admin UI:
 
    ![The Definition tab of the releases-to-dr replication rule; callout 3 marks Rule name, callout 4 marks Enabled, callout 5 marks Source, set to releases, and callout 6 marks Destination, set to releases-dr.](/_/screenshots/replicate-rule-fields.webp)
 
-7. In **Which objects**, leave **Exclude** at `.deltaglider/**`. In **Interval**, type `1h`, and leave **Delete replication** off. Then click **Advanced**, which holds the conflict policy and the batch size. Leave **Conflict policy** at **Newer wins — safest default**. Sections 3 to 5 explain these choices.
+7. In **Which objects**, leave **Include** and **Exclude** empty. In **Interval**, type `1h`, and leave **Delete replication** off. Then click **Advanced**, which holds the conflict policy and the batch size. Leave **Conflict policy** at **Newer wins — safest default**. Sections 3 to 5 explain these choices.
 
    ![The Advanced part of the releases-to-dr rule is open; one box marks Batch size, and the other box marks the Conflict policy choices.](/_/screenshots/replicate-rule-advanced.webp)
 
@@ -37,7 +37,7 @@ Every copy goes through the engine, so each side applies its own encryption and 
 ## 3. Scope what replicates
 
 - If only part of the bucket matters, give **Source** a prefix, for example `firmware/`. To narrow the scope further, add a pattern to **Include** in **Which objects**, for example `firmware/widget-3000/**`. When the include list is not empty, only the matching keys replicate.
-- If some keys must never leave the source (scratch files, temporary uploads), add them to **Exclude**. An exclude wins over an include. With delete replication on, an exclude also keeps the destination copies of those keys. Keep `.deltaglider/**` in the list, because it protects the config-sync prefix when the bucket also holds user data. A new rule that you create in the admin UI starts with `.deltaglider/**` in this field.
+- If some keys must never leave the source (scratch files, temporary uploads), add them to **Exclude**. An exclude wins over an include. With delete replication on, an exclude also keeps the destination copies of those keys. A rule never copies the files of the proxy itself, folder markers, or the config-sync folder `.deltaglider/`, so the list needs no entry for them.
 - A glob matches the whole key from the bucket root, so the source prefix is part of it: write `firmware/widget-3000/**`, not `widget-3000/**`. `*` also matches `/`, so `*.tmp` matches a `.tmp` file in any folder.
 - Check the globs before you apply the rule. Under each list, every glob shows how many objects under the source prefix it matches. A glob that matches nothing because the prefix is missing offers a button that adds the prefix. Click **Preview objects** to see the keys by verdict, and type a key in **Test a key** to see what the rule does with it.
 - If the destination must use a different layout, give **Destination** a prefix. The rule then places the source keys under that prefix.
@@ -89,7 +89,6 @@ storage:
         batch_size: 100
         replicate_deletes: false
         conflict: newer-wins
-        exclude_globs: [".deltaglider/**"]
 ```
 
 `storage.replication.enabled` is the global switch of replication, and it is `true` by default. On the Replication page, it is the switch **Run replication rules**. When it is off, no rule copies on schedule or on events, and **Run now** is refused. The field **Check for due rules every** on the same page is `storage.replication.tick_interval`: how often the scheduler looks for a rule whose interval has passed.
@@ -202,7 +201,6 @@ storage:
         interval: "1h"
         conflict: newer-wins
         replicate_deletes: false
-        exclude_globs: [".deltaglider/**"]
       - name: downloads-to-dr
         enabled: true
         source: { bucket: downloads, prefix: "" }
@@ -210,7 +208,6 @@ storage:
         interval: "1h"
         conflict: newer-wins
         replicate_deletes: false
-        exclude_globs: [".deltaglider/**"]
 ```
 
 After you edit the file, restart the proxy, or apply the file to the running proxy with `POST /_/api/admin/config/apply` or with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`.

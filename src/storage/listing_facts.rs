@@ -653,6 +653,17 @@ mod tests {
         ] {
             assert_eq!(super::is_user_object_key(key), want, "{key}");
         }
+        // The baseline rule is the last path segment, whole.
+        for (key, want) in [
+            ("a/b/reference.bin", false),
+            ("a/myreference.bin", true),
+            ("a/api-reference.bin", true),
+            ("x/reference.bin/y", true),
+            ("reference.bin.delta", false),
+            ("a/reference.bin.delta", false),
+        ] {
+            assert_eq!(super::is_user_object_key(key), want, "{key}");
+        }
         assert!(crate::config_db_sync::DEFAULT_CONFIG_SYNC_OBJECT_KEY
             .starts_with(&format!("{}/", super::CONFIG_SYNC_DIR)));
     }

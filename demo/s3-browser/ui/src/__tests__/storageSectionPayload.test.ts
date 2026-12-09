@@ -374,7 +374,7 @@ test('normalizeLifecycle backfills defaults from emptyRule for partial rules, no
   const norm = normalizeLifecycle({ rules: [{ name: 'r', bucket: 'b' } as unknown as LifecycleRuleConfig] });
   const r = norm.rules[0];
   assert.equal(r.expire_after, '30d');
-  assert.deepEqual(r.exclude_globs, ['.deltaglider/**']);
+  assert.deepEqual(r.exclude_globs, []);
   assert.equal(r.batch_size, 100);
   assert.equal(r.action, 'delete'); // normalizeAction('delete') === 'delete'
 
@@ -461,6 +461,6 @@ test('normalizeReplication backfills defaults + nested source/destination', () =
   const r = norm.rules[0];
   assert.deepEqual(r.source, { bucket: '', prefix: '' });
   assert.deepEqual(r.destination, { bucket: '', prefix: '' });
-  assert.deepEqual(r.exclude_globs, ['.deltaglider/**']);
+  assert.deepEqual(r.exclude_globs, []);
   assert.equal(r.conflict, 'newer-wins');
 });

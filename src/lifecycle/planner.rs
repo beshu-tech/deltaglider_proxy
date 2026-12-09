@@ -3,10 +3,10 @@
 //! Pure lifecycle planning functions.
 
 use crate::config_sections::{LifecycleAction, LifecycleConfig, LifecycleRule};
+use crate::glob_filter::{CompiledSelector, SelectorVerdict};
 use crate::replication::{normalize_prefix, rewrite_key};
 use crate::types::FileMetadata;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use globset::GlobSet;
 
 /// FATAL per-rule config errors: conditions under which the rule can NEVER run
 /// successfully, so it must be REJECTED at config time (apply / lint / validate)
@@ -92,7 +92,7 @@ pub fn lifecycle_rule_errors(rule: &LifecycleRule) -> Vec<String> {
     // Globs apply to every action (the worker compiles them for delete /
     // transition / retain-newest alike). A bad glob fails at run time today;
     // surface it at config time here so the rule is rejected before it runs.
-    if let Err(e) = compile_rule_globs(rule) {
+    if let Err(e) = rule_selector(rule) {
         errs.push(format!("{e}"));
     }
     errs
@@ -275,15 +275,15 @@ impl std::fmt::Display for PlanError {
 
 impl std::error::Error for PlanError {}
 
-pub fn compile_rule_globs(rule: &LifecycleRule) -> Result<(GlobSet, GlobSet), PlanError> {
-    Ok((
-        build_globset(&rule.include_globs)?,
-        build_globset(&rule.exclude_globs)?,
-    ))
-}
-
-fn build_globset(patterns: &[String]) -> Result<GlobSet, PlanError> {
-    crate::glob_filter::compile(patterns).map_err(|e| PlanError::InvalidGlob {
+/// The rule's selector: its bucket, its (normalized) prefix and its globs.
+pub fn rule_selector(rule: &LifecycleRule) -> Result<CompiledSelector, PlanError> {
+    CompiledSelector::new(
+        Some(&rule.bucket),
+        &lifecycle_prefix(rule),
+        &rule.include_globs,
+        &rule.exclude_globs,
+    )
+    .map_err(|e| PlanError::InvalidGlob {
         pattern: e.pattern,
         reason: e.reason,
     })
@@ -337,8 +337,7 @@ pub fn plan_object(
     key: &str,
     meta: &FileMetadata,
     expire_before: DateTime<Utc>,
-    include_globs: &GlobSet,
-    exclude_globs: &GlobSet,
+    selector: &CompiledSelector,
 ) -> Result<Decision, PlanError> {
     if key.ends_with('/') {
         return Ok(Decision::Skip {
@@ -346,16 +345,8 @@ pub fn plan_object(
         });
     }
 
-    if is_internal_key(key) {
-        return Ok(Decision::Skip {
-            reason: SkipReason::DgInternal,
-        });
-    }
-
-    if !crate::glob_filter::in_scope(key, include_globs, exclude_globs) {
-        return Ok(Decision::Skip {
-            reason: SkipReason::Excluded,
-        });
+    if let Some(reason) = selector_skip(selector, key) {
+        return Ok(Decision::Skip { reason });
     }
 
     if meta.created_at <= expire_before {
@@ -417,20 +408,17 @@ pub fn next_due_at<'a>(
         })
 }
 
-/// Defense-in-depth for keys that should never be lifecycle targets.
-///
-/// Engine listings normally expose user objects, not storage artifacts. This
-/// still protects config-sync data and any legacy/raw artifact that might leak
-/// through a backend-specific listing path.
-pub fn is_internal_key(key: &str) -> bool {
-    key == ".deltaglider"
-        || key.starts_with(".deltaglider/")
-        || key.contains("/.deltaglider/")
-        || key == ".dg"
-        || key.starts_with(".dg/")
-        || key.contains("/.dg/")
-        || crate::types::is_reference_key(key)
-        || key.ends_with(".delta")
+/// Why the rule's selector leaves `key` out (after the folder-marker check),
+/// or `None` when it selects it. Shared by the age and the retain-newest paths.
+pub fn selector_skip(selector: &CompiledSelector, key: &str) -> Option<SkipReason> {
+    if key.ends_with('/') {
+        return Some(SkipReason::DirectoryMarker);
+    }
+    match selector.key_verdict(key) {
+        SelectorVerdict::Included(_) => None,
+        SelectorVerdict::Internal => Some(SkipReason::DgInternal),
+        _ => Some(SkipReason::Excluded),
+    }
 }
 
 // ───────────────────────── retain-newest (count-based) ─────────────────────────
@@ -562,32 +550,6 @@ pub fn plan_retain_newest(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The storage artifacts a lifecycle rule never touches. The baseline
-    /// rule is the last path segment, whole (`types::is_reference_key`): a
-    /// suffix test would take the client key `myreference.bin`, and a
-    /// substring test `x/reference.bin/y`.
-    #[test]
-    fn is_internal_key_takes_only_a_whole_reference_segment_as_a_baseline() {
-        let table: &[(&str, bool)] = &[
-            ("reference.bin", true),
-            ("a/reference.bin", true),
-            ("a/b/reference.bin", true),
-            ("myreference.bin", false),
-            ("a/api-reference.bin", false),
-            ("x/reference.bin/y", false),
-            ("reference.bin.delta", true), // a delta artifact, by its suffix
-            ("a/x.zip.delta", true),
-            ("reference.bin.bak", false),
-            (".dg/x", true),
-            ("a/.dg/x", true),
-            (".deltaglider/x", true),
-            ("a/x.txt", false),
-        ];
-        for (key, want) in table {
-            assert_eq!(is_internal_key(key), *want, "{key}");
-        }
-    }
 
     #[test]
     fn claimed_rule_is_current_truth_table() {
@@ -723,10 +685,10 @@ mod tests {
     fn transition_without_expire_after_is_fatal() {
         // Transition shares the expire_after arm with Delete but writes to a
         // SECOND bucket — the riskier action, so cover it explicitly.
-        use crate::config_sections::{LifecycleDestination, LifecycleTransitionAction};
+        use crate::config_sections::{BucketPrefix, LifecycleTransitionAction};
         let mut r = rule(&["old/**"], &[]);
         r.action = LifecycleAction::Transition(LifecycleTransitionAction {
-            destination: LifecycleDestination {
+            destination: BucketPrefix {
                 bucket: "archive".to_string(),
                 prefix: String::new(),
             },
@@ -746,10 +708,10 @@ mod tests {
         // C5: an empty transition dest bucket fails every object at run time →
         // fatal at config time (was advisory-only). expire_after is set so this
         // is the ONLY error.
-        use crate::config_sections::{LifecycleDestination, LifecycleTransitionAction};
+        use crate::config_sections::{BucketPrefix, LifecycleTransitionAction};
         let mut r = rule(&["old/**"], &[]);
         r.action = LifecycleAction::Transition(LifecycleTransitionAction {
-            destination: LifecycleDestination {
+            destination: BucketPrefix {
                 bucket: "   ".to_string(), // whitespace-only → empty
                 prefix: String::new(),
             },
@@ -829,11 +791,11 @@ mod tests {
         // Untrimmed names must not dodge the maintenance write gate: the planner
         // trims the destination at action build, so the gate must see " archive"
         // as "archive" (and dedup " b" against "b").
-        use crate::config_sections::{LifecycleDestination, LifecycleTransitionAction};
+        use crate::config_sections::{BucketPrefix, LifecycleTransitionAction};
         let mut r = rule(&[], &[]);
         r.bucket = " b ".to_string();
         r.action = LifecycleAction::Transition(LifecycleTransitionAction {
-            destination: LifecycleDestination {
+            destination: BucketPrefix {
                 bucket: " archive".to_string(),
                 prefix: String::new(),
             },
@@ -845,7 +807,7 @@ mod tests {
         let mut same = rule(&[], &[]);
         same.bucket = "b".to_string();
         same.action = LifecycleAction::Transition(LifecycleTransitionAction {
-            destination: LifecycleDestination {
+            destination: BucketPrefix {
                 bucket: " b ".to_string(),
                 prefix: "cold/".to_string(),
             },
@@ -859,14 +821,14 @@ mod tests {
     /// expires stores nothing.
     #[test]
     fn rule_write_targets_store_only_into_a_transition_destination() {
-        use crate::config_sections::{LifecycleDestination, LifecycleTransitionAction};
+        use crate::config_sections::{BucketPrefix, LifecycleTransitionAction};
         use crate::maintenance::gate::WriteKind::{FreesSpace, Store};
         let mut r = rule(&[], &[]);
         r.bucket = " b ".to_string();
         assert_eq!(rule_write_targets(&r), vec![("b", FreesSpace)], "expire");
         let transition = |dest: &str| {
             LifecycleAction::Transition(LifecycleTransitionAction {
-                destination: LifecycleDestination {
+                destination: BucketPrefix {
                     bucket: dest.to_string(),
                     prefix: String::new(),
                 },
@@ -956,10 +918,10 @@ mod tests {
         );
     }
 
-    fn globs(include: &[&str], exclude: &[&str]) -> (LifecycleRule, GlobSet, GlobSet) {
+    fn globs(include: &[&str], exclude: &[&str]) -> (LifecycleRule, CompiledSelector) {
         let rule = rule(include, exclude);
-        let sets = compile_rule_globs(&rule).unwrap();
-        (rule, sets.0, sets.1)
+        let sel = rule_selector(&rule).unwrap();
+        (rule, sel)
     }
 
     fn assert_delete(decision: Result<Decision, PlanError>) {
@@ -977,18 +939,11 @@ mod tests {
 
     #[test]
     fn expires_objects_older_than_cutoff() {
-        let (rule, inc, exc) = globs(&[], &[]);
+        let (rule, sel) = globs(&[], &[]);
         let cutoff = Utc.timestamp_opt(1_000, 0).unwrap();
-        assert_delete(plan_object(
-            &rule,
-            "old.txt",
-            &meta_at(999),
-            cutoff,
-            &inc,
-            &exc,
-        ));
+        assert_delete(plan_object(&rule, "old.txt", &meta_at(999), cutoff, &sel));
         assert_skip(
-            plan_object(&rule, "new.txt", &meta_at(1_001), cutoff, &inc, &exc),
+            plan_object(&rule, "new.txt", &meta_at(1_001), cutoff, &sel),
             SkipReason::NotExpired,
         );
     }
@@ -997,13 +952,13 @@ mod tests {
     /// that does not match now will match.
     #[test]
     fn next_due_at_is_the_earliest_not_expired_object_plus_expire_after() {
-        let (rule, inc, exc) = globs(&["logs/**"], &[]);
+        let (rule, sel) = globs(&["logs/**"], &[]);
         let thirty_days = Duration::days(30);
         let now = Utc.timestamp_opt(100 * 86_400, 0).unwrap();
         let cutoff = now - thirty_days;
         let judge = |key: &str, ts: i64| {
             (
-                plan_object(&rule, key, &meta_at(ts), cutoff, &inc, &exc).unwrap(),
+                plan_object(&rule, key, &meta_at(ts), cutoff, &sel).unwrap(),
                 Utc.timestamp_opt(ts, 0).unwrap(),
             )
         };
@@ -1047,29 +1002,22 @@ mod tests {
 
     #[test]
     fn honors_include_and_exclude_globs() {
-        let (rule, inc, exc) = globs(&["logs/**"], &["logs/keep/**"]);
+        let (rule, sel) = globs(&["logs/**"], &["logs/keep/**"]);
         let cutoff = Utc.timestamp_opt(1_000, 0).unwrap();
-        assert_delete(plan_object(
-            &rule,
-            "logs/a.txt",
-            &meta_at(1),
-            cutoff,
-            &inc,
-            &exc,
-        ));
+        assert_delete(plan_object(&rule, "logs/a.txt", &meta_at(1), cutoff, &sel));
         assert_skip(
-            plan_object(&rule, "tmp/a.txt", &meta_at(1), cutoff, &inc, &exc),
+            plan_object(&rule, "tmp/a.txt", &meta_at(1), cutoff, &sel),
             SkipReason::Excluded,
         );
         assert_skip(
-            plan_object(&rule, "logs/keep/a.txt", &meta_at(1), cutoff, &inc, &exc),
+            plan_object(&rule, "logs/keep/a.txt", &meta_at(1), cutoff, &sel),
             SkipReason::Excluded,
         );
     }
 
     #[test]
     fn skips_internal_keys_and_directory_markers() {
-        let (rule, inc, exc) = globs(&[], &[]);
+        let (rule, sel) = globs(&[], &[]);
         let cutoff = Utc.timestamp_opt(1_000, 0).unwrap();
         for key in [
             ".deltaglider/config.db",
@@ -1081,29 +1029,22 @@ mod tests {
             "object.delta",
         ] {
             assert_skip(
-                plan_object(&rule, key, &meta_at(1), cutoff, &inc, &exc),
+                plan_object(&rule, key, &meta_at(1), cutoff, &sel),
                 SkipReason::DgInternal,
             );
         }
         assert_skip(
-            plan_object(&rule, "folder/", &meta_at(1), cutoff, &inc, &exc),
+            plan_object(&rule, "folder/", &meta_at(1), cutoff, &sel),
             SkipReason::DirectoryMarker,
         );
     }
 
     #[test]
     fn lifecycle_prefix_normalizes_slashes() {
-        let (rule, inc, exc) = globs(&[], &[]);
+        let (rule, sel) = globs(&[], &[]);
         let cutoff = Utc::now() - Duration::days(30);
         assert!(matches!(
-            plan_object(
-                &rule,
-                "a",
-                &meta_at(cutoff.timestamp() - 1),
-                cutoff,
-                &inc,
-                &exc
-            ),
+            plan_object(&rule, "a", &meta_at(cutoff.timestamp() - 1), cutoff, &sel),
             Ok(Decision::Apply {
                 action: PlannedLifecycleAction::Delete
             })
@@ -1130,7 +1071,7 @@ mod tests {
         rule.prefix = "/live//builds".into();
         rule.action =
             LifecycleAction::Transition(crate::config_sections::LifecycleTransitionAction {
-                destination: crate::config_sections::LifecycleDestination {
+                destination: crate::config_sections::BucketPrefix {
                     bucket: "archive".into(),
                     prefix: "/cold//2026".into(),
                 },
@@ -1154,7 +1095,7 @@ mod tests {
         rule.prefix = "same".into();
         rule.action =
             LifecycleAction::Transition(crate::config_sections::LifecycleTransitionAction {
-                destination: crate::config_sections::LifecycleDestination {
+                destination: crate::config_sections::BucketPrefix {
                     bucket: "b".into(),
                     prefix: "same".into(),
                 },

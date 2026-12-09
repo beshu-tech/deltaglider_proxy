@@ -12,17 +12,17 @@
 //! config, and `should_notify` decides whether an event posts at all. Both are
 //! unit-tested without any HTTP.
 
-use globset::GlobSet;
+use crate::glob_filter::Globs;
 use serde_json::{json, Value};
 
 use crate::config_sections::EventDeliveryConfig;
 use crate::event_outbox::EventOutboxRecord;
-use crate::replication::event_consumer::is_user_object_key;
+use crate::storage::listing_facts::is_user_object_key;
 
 /// Build a globset from patterns; an empty pattern list yields an empty set
 /// (matches nothing — callers treat "empty include" as "match all").
-fn build_globset(patterns: &[String]) -> Result<GlobSet, String> {
-    crate::glob_filter::compile(patterns).map_err(|e| format!("slack: {e}"))
+fn build_globset(patterns: &[String]) -> Result<Globs, String> {
+    Globs::compile(patterns).map_err(|e| format!("slack: {e}"))
 }
 
 /// Whether `event` should post to Slack under `cfg`'s filters: the kind must be
@@ -33,8 +33,8 @@ fn build_globset(patterns: &[String]) -> Result<GlobSet, String> {
 pub fn should_notify(
     event: &EventOutboxRecord,
     cfg: &EventDeliveryConfig,
-    include: &GlobSet,
-    exclude: &GlobSet,
+    include: &Globs,
+    exclude: &Globs,
 ) -> bool {
     if !cfg.slack_notify_kinds.iter().any(|k| k == &event.kind) {
         return false;
@@ -50,7 +50,7 @@ pub fn should_notify(
 
 /// Compile the (include, exclude) globsets for a Slack config. Done once per
 /// delivery batch by the caller.
-pub fn compile_slack_globs(cfg: &EventDeliveryConfig) -> Result<(GlobSet, GlobSet), String> {
+pub fn compile_slack_globs(cfg: &EventDeliveryConfig) -> Result<(Globs, Globs), String> {
     Ok((
         build_globset(&cfg.slack_include_globs)?,
         build_globset(&cfg.slack_exclude_globs)?,

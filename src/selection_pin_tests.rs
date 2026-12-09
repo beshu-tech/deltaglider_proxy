@@ -80,16 +80,15 @@ fn lifecycle_rule(prefix: &str, filters: &str) -> LifecycleRule {
 // ── Adapters: the one place that names the API under test ──────────────────
 
 fn replication_decision(rule: &ReplicationRule, key: &str) -> String {
-    use crate::replication::planner::{compile_rule_globs, should_replicate, Decision};
-    let (inc, exc) = compile_rule_globs(rule).unwrap();
+    use crate::replication::planner::{rule_selector, should_replicate, Decision};
+    let sel = rule_selector(rule).unwrap();
     match should_replicate(
         key,
         &meta(),
         None,
         rule.conflict,
         rule.strict_content_diff,
-        &inc,
-        &exc,
+        &sel,
     ) {
         Decision::Copy { .. } => "copy".into(),
         Decision::Skip { reason } => format!("{reason:?}"),
@@ -104,17 +103,15 @@ fn replication_routes(rule: &ReplicationRule, bucket: &str, key: &str) -> bool {
 /// A destination key that a mirror delete (walk) or Verify (parity) may
 /// count as the rule's.
 fn mirror_in_scope(rule: &ReplicationRule, dest_key: &str) -> bool {
-    let (inc, exc) = crate::replication::planner::compile_rule_globs(rule).unwrap();
-    !dest_key.ends_with('/')
-        && !crate::replication::planner::is_internal_key(dest_key)
-        && crate::replication::planner::dest_key_in_scope(rule, &inc, &exc, dest_key)
+    let sel = crate::replication::planner::rule_selector(rule).unwrap();
+    crate::replication::planner::dest_key_in_scope(rule, &sel, dest_key)
 }
 
 fn lifecycle_decision(rule: &LifecycleRule, key: &str) -> String {
-    use crate::lifecycle::planner::{compile_rule_globs, plan_object, Decision};
-    let (inc, exc) = compile_rule_globs(rule).unwrap();
+    use crate::lifecycle::planner::{plan_object, rule_selector, Decision};
+    let sel = rule_selector(rule).unwrap();
     let far_future = chrono::Utc::now() + chrono::Duration::days(3650);
-    match plan_object(rule, key, &meta(), far_future, &inc, &exc).unwrap() {
+    match plan_object(rule, key, &meta(), far_future, &sel).unwrap() {
         Decision::Apply { .. } => "apply".into(),
         Decision::Skip { reason } => format!("{reason:?}"),
     }
@@ -428,155 +425,5 @@ mod events {
     #[ignore]
     fn print_report() {
         print!("{}", report());
-    }
-}
-
-/// The selector against the four matchers it replaces, on generated keys and
-/// globs. Keys that no client can create (`ObjectKey::validate_object`
-/// refuses them) and the listed differences are left out.
-mod differential {
-    use crate::glob_filter::CompiledSelector;
-    use crate::types::ObjectKey;
-    use proptest::prelude::*;
-
-    const SEGMENTS: &[&str] = &[
-        "a",
-        "ror",
-        "builds",
-        "tmp",
-        ".deltaglider",
-        ".deltaglider-x",
-        ".dg",
-        "reference.bin",
-        "x.zip",
-        "y.tmp",
-        "z.delta",
-        "b.zip",
-    ];
-    const GLOBS: &[&str] = &[
-        "*.zip",
-        "ror/**",
-        "**/*.tmp",
-        "builds/**",
-        "*",
-        "**",
-        ".deltaglider/**",
-        "ror/*",
-        "a/**/x.zip",
-        "*.{zip,tmp}",
-        "?.zip",
-        "[ab]/**",
-        "ror/tmp/**",
-    ];
-
-    fn key() -> impl Strategy<Value = String> {
-        (
-            proptest::collection::vec(proptest::sample::select(SEGMENTS), 1..4),
-            any::<bool>(),
-        )
-            .prop_map(|(segs, marker)| {
-                let mut k = segs.join("/");
-                if marker {
-                    k.push('/');
-                }
-                k
-            })
-    }
-
-    fn globs() -> impl Strategy<Value = Vec<String>> {
-        proptest::collection::vec(
-            proptest::sample::select(GLOBS).prop_map(str::to_string),
-            0..3,
-        )
-    }
-
-    fn client_creatable(key: &str) -> bool {
-        ObjectKey::parse("b", key).validate_object().is_ok()
-    }
-
-    proptest! {
-        #![proptest_config(ProptestConfig { cases: 4000, max_global_rejects: 100_000, ..ProptestConfig::default() })]
-
-        #[test]
-        fn the_selector_decides_as_the_old_matchers(
-            key in key(),
-            include in globs(),
-            exclude in globs(),
-        ) {
-            prop_assume!(client_creatable(&key));
-            let new = CompiledSelector::new(None, "", &include, &exclude).unwrap();
-            let selected = new.selects("b", &key);
-
-            // Replication copy.
-            let repl: crate::config_sections::ReplicationRule = serde_yaml::from_str(&format!(
-                "name: r\nsource: {{ bucket: b }}\ndestination: {{ bucket: d, prefix: m/ }}\n\
-                 include_globs: {include:?}\nexclude_globs: {exclude:?}\n"
-            )).unwrap();
-            let old_repl = super::replication_decision(&repl, &key) == "copy";
-            prop_assert_eq!(old_repl, selected, "replication {}", key);
-
-            // Lifecycle (differs on the root file `.deltaglider` only).
-            if key != ".deltaglider" {
-                let life: crate::config_sections::LifecycleRule = serde_yaml::from_str(&format!(
-                    "name: l\nbucket: b\nexpire_after: 1d\n\
-                     include_globs: {include:?}\nexclude_globs: {exclude:?}\n"
-                )).unwrap();
-                let old_life = super::lifecycle_decision(&life, &key) == "apply";
-                prop_assert_eq!(old_life, selected, "lifecycle {}", key);
-            }
-
-            // Event routing (bucket + prefix + user object).
-            prop_assert_eq!(
-                super::replication_routes(&repl, "b", &key),
-                !matches!(new.verdict("b", &key), crate::glob_filter::SelectorVerdict::Internal),
-                "routing {}", key
-            );
-
-            // Mirror delete / Verify on the destination key.
-            let dest = format!("m/{key}");
-            let new_mirror = crate::storage::listing_facts::is_user_object_key(&dest)
-                && new.selects_key(&key);
-            prop_assert_eq!(super::mirror_in_scope(&repl, &dest), new_mirror, "mirror {}", dest);
-
-            // Slack filter.
-            let mut cfg = crate::config_sections::EventDeliveryConfig {
-                slack_include_globs: include.clone(),
-                slack_exclude_globs: exclude.clone(),
-                ..Default::default()
-            };
-            cfg.slack_notify_kinds = vec!["ObjectCreated".into()];
-            let (inc, exc) = crate::slack_format::compile_slack_globs(&cfg).unwrap();
-            let event = crate::event_outbox::EventOutboxRecord {
-                id: 1,
-                kind: "ObjectCreated".into(),
-                bucket: "b".into(),
-                key: key.clone(),
-                source: "s3_api".into(),
-                occurred_at: 0,
-                payload: serde_json::json!({}),
-                status: "pending".into(),
-                attempts: 0,
-                next_attempt_at: None,
-                claimed_by: None,
-                claimed_at: None,
-                delivered_at: None,
-                last_error: None,
-                created_at: 0,
-            };
-            prop_assert_eq!(
-                crate::slack_format::should_notify(&event, &cfg, &inc, &exc),
-                selected,
-                "slack {}", key
-            );
-
-            // Filter preview (a folder marker is `internal` now).
-            if !key.ends_with('/') {
-                let old = crate::api::admin::filter_preview::preview(
-                    "", &include, &exclude, std::slice::from_ref(&key), false,
-                );
-                let old_included = old.included == 1;
-                prop_assert_eq!(old_included, selected, "preview {}", key);
-            }
-        }
     }
 }

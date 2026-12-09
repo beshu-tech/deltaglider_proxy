@@ -37,7 +37,7 @@ export function emptyRule(existing: LifecycleRuleConfig[]): LifecycleRuleConfig 
     action: 'delete',
     expire_after: '30d',
     include_globs: [],
-    exclude_globs: ['.deltaglider/**'],
+    exclude_globs: [],
     batch_size: 100,
   });
 }
@@ -112,7 +112,7 @@ export function normalizeLifecycle(
       action: normalizeAction(rule.action),
       prefix: rule.prefix || '',
       include_globs: rule.include_globs || [],
-      exclude_globs: rule.exclude_globs || ['.deltaglider/**'],
+      exclude_globs: rule.exclude_globs || [],
       batch_size: rule.batch_size || 100,
     })),
   };

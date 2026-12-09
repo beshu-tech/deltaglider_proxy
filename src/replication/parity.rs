@@ -29,8 +29,7 @@ use tracing::warn;
 use super::event_consumer;
 use super::parity_store::{ObjectFailure, ParityCacheEntry, ParitySide};
 use super::planner::{
-    compile_rule_globs, dest_key_in_scope, normalize_prefix, rewrite_key, should_replicate,
-    Decision,
+    dest_key_in_scope, normalize_prefix, rewrite_key, rule_selector, should_replicate, Decision,
 };
 use super::remediation::{analyze_finding, FindingFacts, Remediation};
 
@@ -949,12 +948,6 @@ fn objects(n: u64) -> String {
     format!("{} object{}", fmt_count(n), if n == 1 { "" } else { "s" })
 }
 
-/// True when an object listed under a prefix is an internal/marker key we
-/// never replicate (so we never count it as an orphan on the dest side).
-fn is_skippable_key(key: &str) -> bool {
-    key.ends_with('/') || key.starts_with(".deltaglider/") || key.contains("/.deltaglider/")
-}
-
 /// True when the LITE list entry can't be trusted for parity and a logical
 /// resolution (cache or HEAD) is needed: a delta object (lite carries the
 /// delta-blob size/etag, not logical) or a delta-ELIGIBLE key (it MIGHT be
@@ -1580,7 +1573,7 @@ pub async fn parity_audit(
     progress: Option<ParityProgress<'_>>,
 ) -> Result<ParityOutcome, String> {
     let progress = progress.as_ref();
-    let (inc, exc) = compile_rule_globs(rule).map_err(|e| e.to_string())?;
+    let selector = rule_selector(rule).map_err(|e| e.to_string())?;
     let source_prefix = normalize_prefix(&rule.source.prefix);
     let dest_prefix = normalize_prefix(&rule.destination.prefix);
 
@@ -1630,15 +1623,7 @@ pub async fn parity_audit(
             // ("would this key replicate at all"); the conflict policy is
             // irrelevant because every policy copies a missing destination.
             if !matches!(
-                should_replicate(
-                    key,
-                    meta,
-                    None,
-                    ConflictPolicy::NewerWins,
-                    false,
-                    &inc,
-                    &exc
-                ),
+                should_replicate(key, meta, None, ConflictPolicy::NewerWins, false, &selector),
                 Decision::Copy { .. }
             ) {
                 return Ok(false);
@@ -1681,12 +1666,9 @@ pub async fn parity_audit(
         progress,
         0,
         |key, meta| {
-            if is_skippable_key(key) {
-                return Ok(false);
-            }
-            // A destination key outside the rule's filters is not the rule's:
-            // no run copies or deletes it, so it is no orphan.
-            if !dest_key_in_scope(rule, &inc, &exc, key) {
+            // A destination key outside the rule's filters (or no client
+            // object) is not the rule's: no run copies or deletes it.
+            if !dest_key_in_scope(rule, &selector, key) {
                 return Ok(false);
             }
             let mut st = ObjState::from_metadata(meta);

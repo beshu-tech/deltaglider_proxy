@@ -15,6 +15,12 @@
 
 ### Changed
 
+- **One selector decides which objects a rule acts on.** Replication (the walk, the event consumer, the mirror delete and Verify), lifecycle (the age path and `retain-newest`) and the filter preview now ask one selector, which checks the bucket, the prefix, whether the key is a client object, and then the globs. One rule says which keys are client objects: a key that is no folder marker (`folder/`), no file of the proxy itself (`.dg/` at any depth, `reference.bin`, `*.delta`) and not below the config-sync folder `.deltaglider/` at any depth. Four differences come with it:
+  - **The default of `exclude_globs` is now empty** for replication and lifecycle rules. It was `[".deltaglider/**"]`. A rule never selects a key below `.deltaglider/`, whatever its globs say, so the selected set of a rule does not change. A rule that already lists `.deltaglider/**` keeps the entry, and the entry now does nothing. A new rule in the admin UI starts with an empty exclude list.
+  - **A lifecycle rule now acts on a client object named exactly `.deltaglider`** at the root of a bucket, as replication already did. Before, lifecycle skipped it.
+  - **The filter preview counts folder markers as `internal`.** No rule acts on a folder marker, but `POST /_/api/admin/jobs/filter-preview` counted it as `included` (or `not_included`).
+  - **Replication and the filter preview skip the files of the proxy itself**, as lifecycle already did. No client can create such a key, and no listing shows one, so nothing changes in practice.
+
 - **One table declares every env-only setting.** The 80 or so `DGP_*` variables that only the environment sets (limits, timeouts, ring sizes, probes, shares) now have one row each in `src/config/tuning.rs`. A row holds the default, the bounds and the help text. `--show-env` and the "from env" badge of the admin UI read the same rows. The value of every variable, its default and its warning text stay the same, with three differences:
   - **A junk value warns once for each config load.** Before, a setting that an owner read at its use (for example `DGP_SESSION_TTL_HOURS=abc`) printed its warning at each read. Now the warning is printed when the config loads or applies.
   - **The log ring level applies from the first config load.** `DGP_LOG_RING_LEVEL` was read for each event. A log line that comes before the config loads is kept at `info`.

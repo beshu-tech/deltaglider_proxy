@@ -15,7 +15,7 @@ pub mod scheduler;
 pub mod worker;
 
 pub use planner::{
-    compile_rule_globs, plan_object, Decision, PlanError, PlannedLifecycleAction, SkipReason,
+    plan_object, rule_selector, Decision, PlanError, PlannedLifecycleAction, SkipReason,
 };
 pub use worker::{
     begin_run, preview_rule, preview_status, run_begun_rule, run_rule, LifecycleFailure,

@@ -36,7 +36,7 @@ impl std::fmt::Display for InvalidGlob {
 
 /// Compile one list of globs; the first glob that does not compile is the
 /// error. An empty list compiles to an empty set.
-pub fn compile(patterns: &[String]) -> Result<GlobSet, InvalidGlob> {
+fn compile(patterns: &[String]) -> Result<GlobSet, InvalidGlob> {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
         let glob = Glob::new(pattern).map_err(|e| InvalidGlob {
@@ -49,37 +49,6 @@ pub fn compile(patterns: &[String]) -> Result<GlobSet, InvalidGlob> {
         pattern: patterns.join(", "),
         reason: e.to_string(),
     })
-}
-
-/// What the filters say about one key. The index names the glob that
-/// decided: its position in the include or the exclude list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    /// In scope: no include list (`None`), or this include matched.
-    Included(Option<usize>),
-    /// This exclude matched (it wins over any include).
-    Excluded(usize),
-    /// There is an include list and no include matched.
-    NotIncluded,
-}
-
-/// The verdict of `include`/`exclude` on `key`.
-pub fn verdict(key: &str, include: &GlobSet, exclude: &GlobSet) -> Verdict {
-    if let Some(i) = first_match(exclude, key) {
-        return Verdict::Excluded(i);
-    }
-    if include.is_empty() {
-        return Verdict::Included(None);
-    }
-    match first_match(include, key) {
-        Some(i) => Verdict::Included(Some(i)),
-        None => Verdict::NotIncluded,
-    }
-}
-
-/// Whether the filters keep `key` in scope.
-pub fn in_scope(key: &str, include: &GlobSet, exclude: &GlobSet) -> bool {
-    matches!(verdict(key, include, exclude), Verdict::Included(_))
 }
 
 fn first_match(set: &GlobSet, key: &str) -> Option<usize> {
@@ -268,14 +237,14 @@ impl CompiledSelector {
 mod tests {
     use super::*;
 
-    fn set(globs: &[&str]) -> GlobSet {
-        compile(&globs.iter().map(|g| g.to_string()).collect::<Vec<_>>()).unwrap()
+    fn sel(include: &[&str], exclude: &[&str]) -> CompiledSelector {
+        let v = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        CompiledSelector::new(None, "", &v(include), &v(exclude)).unwrap()
     }
 
     /// The semantics the docs and the preview promise.
     #[test]
     fn the_glob_semantics() {
-        let none = set(&[]);
         for (glob, key, hit) in [
             // `*` crosses `/`.
             ("*.tmp", "logs/a.tmp", true),
@@ -289,36 +258,52 @@ mod tests {
             ("[ab].zip", "c.zip", false),
             ("*.{zip,tar}", "x/y.tar", true),
         ] {
-            assert_eq!(in_scope(key, &set(&[glob]), &none), hit, "{glob} vs {key}");
+            assert_eq!(sel(&[glob], &[]).selects_key(key), hit, "{glob} vs {key}");
         }
     }
 
     #[test]
     fn an_exclude_wins_and_the_deciding_glob_is_named() {
-        let include = set(&["ror/**", "*.zip"]);
-        let exclude = set(&["*.tmp", "ror/tmp/**"]);
+        let s = sel(&["ror/**", "*.zip"], &["*.tmp", "ror/tmp/**"]);
+        assert_eq!(s.key_verdict("ror/tmp/a.tmp"), SelectorVerdict::Excluded(0));
         assert_eq!(
-            verdict("ror/tmp/a.tmp", &include, &exclude),
-            Verdict::Excluded(0)
+            s.key_verdict("ror/a.zip"),
+            SelectorVerdict::Included(Some(0))
         );
+        assert_eq!(s.key_verdict("x/a.zip"), SelectorVerdict::Included(Some(1)));
+        assert_eq!(s.key_verdict("x/a.txt"), SelectorVerdict::NotIncluded);
         assert_eq!(
-            verdict("ror/a.zip", &include, &exclude),
-            Verdict::Included(Some(0))
+            sel(&[], &[]).key_verdict("x/a.txt"),
+            SelectorVerdict::Included(None)
         );
+    }
+
+    /// Bucket, then prefix, then client object, then the globs.
+    #[test]
+    fn the_verdict_order() {
+        let v = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let s = CompiledSelector::new(Some("releases"), "ror/", &v(&[]), &v(&["**"])).unwrap();
+        assert_eq!(s.verdict("other", "ror/a"), SelectorVerdict::OtherBucket);
+        assert_eq!(s.verdict("releases", "x/a"), SelectorVerdict::OutsidePrefix);
+        assert_eq!(s.verdict("releases", "ror/"), SelectorVerdict::Internal);
         assert_eq!(
-            verdict("x/a.zip", &include, &exclude),
-            Verdict::Included(Some(1))
+            s.verdict("releases", "ror/.deltaglider/config.db"),
+            SelectorVerdict::Internal
         );
-        assert_eq!(verdict("x/a.txt", &include, &exclude), Verdict::NotIncluded);
-        assert_eq!(
-            verdict("x/a.txt", &set(&[]), &set(&[])),
-            Verdict::Included(None)
-        );
+        assert_eq!(s.verdict("releases", "ror/a"), SelectorVerdict::Excluded(0));
+        // An empty bucket name is no bucket constraint.
+        let any = CompiledSelector::new(Some(" "), "", &[], &[]).unwrap();
+        assert!(any.selects("whatever", "a"));
+        // The prefix is matched as written: `ror` also takes `rorx/`.
+        let raw = CompiledSelector::new(None, "ror", &[], &[]).unwrap();
+        assert!(raw.selects_key("rorx/a"));
     }
 
     #[test]
     fn a_bad_glob_is_named() {
-        let err = compile(&["ok/**".into(), "bad[".into()]).unwrap_err();
+        let err = Globs::compile(&["ok/**".into(), "bad[".into()]).unwrap_err();
         assert_eq!(err.pattern, "bad[");
+        assert_eq!(check("bad[").unwrap_err().pattern, "bad[");
+        assert!(check("ok/**").is_ok());
     }
 }

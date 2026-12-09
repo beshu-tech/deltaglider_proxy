@@ -10,7 +10,7 @@ use crate::config::Config;
 use crate::config_db::job_store::{RuleKind, RunStatus};
 use crate::config_db::JobsDb;
 use crate::config_sections::{
-    LifecycleAction, LifecycleDestination, LifecycleRetainNewestAction, LifecycleRule,
+    BucketPrefix, LifecycleAction, LifecycleRetainNewestAction, LifecycleRule,
     LifecycleTransitionAction,
 };
 use crate::deltaglider::{DeltaGliderEngine, DynEngine};
@@ -161,7 +161,7 @@ async fn each_failed_object_is_recorded_in_key_order() {
     store(&engine, &KEYS).await;
     let mut rule = rule("to-missing");
     rule.action = LifecycleAction::Transition(LifecycleTransitionAction {
-        destination: LifecycleDestination {
+        destination: BucketPrefix {
             bucket: "missing".into(),
             prefix: "cold/".into(),
         },

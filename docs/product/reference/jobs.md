@@ -129,7 +129,7 @@ While a migrate or backfill job is active, S3 writes (PUT, DELETE, POST, multipa
 The proxy lists every object under the prefix, up to 200,000 objects (`limit` sets a lower number), and classifies each one. Keys sort by name, so a sample of the first objects would miss globs for names that sort late, such as pre-release builds. A request with `keys` classifies those keys (at most 100) instead of a listing. The answer holds:
 
 - `sampled`, and `truncated` when the prefix holds more objects than the sample.
-- The counts `included`, `excluded`, `not_included` and `internal`. An `internal` key is a `.deltaglider/` key, on which no rule acts.
+- The counts `included`, `excluded`, `not_included` and `internal`. An `internal` key is no client object, and no rule acts on it: a folder marker (`folder/`), a key below the config-sync folder `.deltaglider/`, or a file of the proxy itself.
 - `globs`: for each glob, its `list` (`include` or `exclude`), the number of sampled keys that it `matches`, its `error` when it does not compile, and a `suggestion` when it matches nothing but the glob with the prefix in front of it matches.
 - `keys`: each key with its `verdict` and the `glob` that decided it, at most 500 keys of each verdict. The counts cover every key.
 

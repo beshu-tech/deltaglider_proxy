@@ -16,13 +16,12 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::Json;
-use globset::GlobSet;
 use serde::{Deserialize, Serialize};
 
 use super::extract::AdminJson;
 use super::path_guard::{AdminBucket, AdminObjectPath};
 use super::{AdminError, AdminState};
-use crate::glob_filter::{self, Verdict};
+use crate::glob_filter::{self, CompiledSelector, Globs, SelectorVerdict};
 
 /// The most keys one preview reads under the prefix. A first-N sample
 /// lied: keys sort by name, so a glob for later names (`*-pre*` builds)
@@ -58,7 +57,8 @@ pub enum KeyVerdict {
     Included,
     Excluded,
     NotIncluded,
-    /// A proxy-internal key (`.deltaglider/`): no rule acts on it.
+    /// No client object (a folder marker, a proxy or config-sync file): no
+    /// rule acts on it.
     Internal,
 }
 
@@ -104,7 +104,8 @@ pub struct FilterPreviewResponse {
 /// One list of globs: the set of the ones that compile, and per glob its
 /// index in that set or its error.
 struct GlobList {
-    set: GlobSet,
+    set: Globs,
+    valid: Vec<String>,
     entries: Vec<(String, Result<usize, String>)>,
 }
 
@@ -113,7 +114,7 @@ impl GlobList {
         let mut valid = Vec::new();
         let entries = globs
             .iter()
-            .map(|g| match glob_filter::compile(std::slice::from_ref(g)) {
+            .map(|g| match glob_filter::check(g) {
                 Ok(_) => {
                     valid.push(g.clone());
                     (g.clone(), Ok(valid.len() - 1))
@@ -122,8 +123,12 @@ impl GlobList {
             })
             .collect();
         // Each one compiled alone, so the set compiles.
-        let set = glob_filter::compile(&valid).unwrap_or_else(|_| GlobSet::empty());
-        Self { set, entries }
+        let set = Globs::compile(&valid).unwrap_or_else(|_| Globs::empty());
+        Self {
+            set,
+            valid,
+            entries,
+        }
     }
 
     /// The glob at `index` of the set.
@@ -145,6 +150,9 @@ pub fn preview(
 ) -> FilterPreviewResponse {
     let inc = GlobList::compile(include);
     let exc = GlobList::compile(exclude);
+    // The keys are the listing under the prefix: the selector judges the rest.
+    let selector = CompiledSelector::new(None, "", &inc.valid, &exc.valid)
+        .unwrap_or_else(|_| CompiledSelector::all());
     let mut inc_hits = vec![0usize; inc.entries.len()];
     let mut exc_hits = vec![0usize; exc.entries.len()];
     let mut out = FilterPreviewResponse {
@@ -160,14 +168,13 @@ pub fn preview(
     for key in keys {
         count_hits(&inc, key, &mut inc_hits);
         count_hits(&exc, key, &mut exc_hits);
-        let (verdict, glob) = if crate::replication::planner::is_internal_key(key) {
-            (KeyVerdict::Internal, None)
-        } else {
-            match glob_filter::verdict(key, &inc.set, &exc.set) {
-                Verdict::Included(by) => (KeyVerdict::Included, by.and_then(|i| inc.name(i))),
-                Verdict::Excluded(i) => (KeyVerdict::Excluded, exc.name(i)),
-                Verdict::NotIncluded => (KeyVerdict::NotIncluded, None),
-            }
+        let (verdict, glob) = match selector.key_verdict(key) {
+            SelectorVerdict::Included(by) => (KeyVerdict::Included, by.and_then(|i| inc.name(i))),
+            SelectorVerdict::Excluded(i) => (KeyVerdict::Excluded, exc.name(i)),
+            SelectorVerdict::Internal => (KeyVerdict::Internal, None),
+            SelectorVerdict::NotIncluded
+            | SelectorVerdict::OtherBucket
+            | SelectorVerdict::OutsidePrefix => (KeyVerdict::NotIncluded, None),
         };
         let n = match verdict {
             KeyVerdict::Included => &mut out.included,
@@ -227,7 +234,7 @@ fn with_prefix_suggestion(prefix: &str, glob: &str, keys: &[String]) -> Option<S
         prefix.trim_end_matches('/'),
         glob.trim_start_matches('/')
     );
-    let set = glob_filter::compile(std::slice::from_ref(&joined)).ok()?;
+    let set = Globs::compile(std::slice::from_ref(&joined)).ok()?;
     keys.iter().any(|k| set.is_match(k)).then_some(joined)
 }
 

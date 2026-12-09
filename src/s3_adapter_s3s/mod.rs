@@ -127,7 +127,7 @@ impl DeltaGliderS3Service {
         key: &str,
         payload: serde_json::Value,
     ) {
-        if !crate::replication::event_consumer::is_user_object_key(key) {
+        if !crate::storage::listing_facts::is_user_object_key(key) {
             return;
         }
         crate::api::handlers::object_helpers::enqueue_object_event(

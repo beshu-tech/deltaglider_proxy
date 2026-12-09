@@ -264,7 +264,7 @@ fn served_schema_accepts_every_lifecycle_action_form() {
     let actions = [
         LifecycleAction::Delete,
         LifecycleAction::Transition(LifecycleTransitionAction {
-            destination: LifecycleDestination {
+            destination: BucketPrefix {
                 bucket: "releases".into(),
                 prefix: "cold/".into(),
             },

@@ -72,7 +72,7 @@ storage:
   #       action: delete
   #       expire_after: "30d"
   #       include_globs: ["builds/**/*.zip"]
-  #       exclude_globs: [".deltaglider/**", "builds/golden/**"]
+  #       exclude_globs: ["builds/golden/**"]
   #
   #     - name: archive-old-builds
   #       enabled: false
@@ -86,7 +86,7 @@ storage:
   #         delete_source_after_success: false
   #       expire_after: "90d"
   #       include_globs: ["builds/**/*.zip"]
-  #       exclude_globs: [".deltaglider/**"]
+  #       exclude_globs: []
   #
   #     # Count-based retention: keep the newest `count` qualifying objects.
   #     - name: keep-last-nightlies
@@ -169,7 +169,7 @@ storage:
   #       conflict: newer-wins       # or content-diff, skip-if-dest-exists
   #       strict_content_diff: false
   #       include_globs: []
-  #       exclude_globs: [".deltaglider/**"]
+  #       exclude_globs: []
 
 
 # ── access — SigV4 credentials + IAM source-of-truth mode ──────────

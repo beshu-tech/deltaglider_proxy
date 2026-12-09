@@ -6,18 +6,18 @@
   ror/e2e/reports/x.png            repl=copy             route=true  mirror=true  life=apply            preview=Included
   logs/a.tmp                       repl=copy             route=true  mirror=true  life=apply            preview=Included
   x/a.txt                          repl=copy             route=true  mirror=true  life=apply            preview=Included
-  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=Included
+  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=Internal
   .deltaglider/config.db           repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   nested/.deltaglider/config.db    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
-  .deltaglider                     repl=copy             route=true  mirror=true  life=DgInternal       preview=Included
+  .deltaglider                     repl=copy             route=true  mirror=true  life=apply            preview=Included
   a/.deltaglider                   repl=copy             route=true  mirror=true  life=apply            preview=Included
   .deltaglider-x/y                 repl=copy             route=true  mirror=true  life=apply            preview=Included
-  ror/.dg/reference.bin            repl=copy             route=false mirror=true  life=DgInternal       preview=Included
-  .dg/x                            repl=copy             route=true  mirror=true  life=DgInternal       preview=Included
-  reference.bin                    repl=copy             route=false mirror=true  life=DgInternal       preview=Included
+  ror/.dg/reference.bin            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  .dg/x                            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  reference.bin                    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   ror/reference.bin.bak            repl=copy             route=true  mirror=true  life=apply            preview=Included
   myreference.bin                  repl=copy             route=true  mirror=true  life=apply            preview=Included
-  ror/x.zip.delta                  repl=copy             route=false mirror=true  life=DgInternal       preview=Included
+  ror/x.zip.delta                  repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
 [no-filters]
   a.zip                            repl=copy             route=true  mirror=true  life=apply            preview=Included
   ror/builds/a.zip                 repl=copy             route=true  mirror=true  life=apply            preview=Included
@@ -26,18 +26,18 @@
   ror/e2e/reports/x.png            repl=copy             route=true  mirror=true  life=apply            preview=Included
   logs/a.tmp                       repl=copy             route=true  mirror=true  life=apply            preview=Included
   x/a.txt                          repl=copy             route=true  mirror=true  life=apply            preview=Included
-  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=Included
+  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=Internal
   .deltaglider/config.db           repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   nested/.deltaglider/config.db    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
-  .deltaglider                     repl=copy             route=true  mirror=true  life=DgInternal       preview=Included
+  .deltaglider                     repl=copy             route=true  mirror=true  life=apply            preview=Included
   a/.deltaglider                   repl=copy             route=true  mirror=true  life=apply            preview=Included
   .deltaglider-x/y                 repl=copy             route=true  mirror=true  life=apply            preview=Included
-  ror/.dg/reference.bin            repl=copy             route=false mirror=true  life=DgInternal       preview=Included
-  .dg/x                            repl=copy             route=true  mirror=true  life=DgInternal       preview=Included
-  reference.bin                    repl=copy             route=false mirror=true  life=DgInternal       preview=Included
+  ror/.dg/reference.bin            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  .dg/x                            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  reference.bin                    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   ror/reference.bin.bak            repl=copy             route=true  mirror=true  life=apply            preview=Included
   myreference.bin                  repl=copy             route=true  mirror=true  life=apply            preview=Included
-  ror/x.zip.delta                  repl=copy             route=false mirror=true  life=DgInternal       preview=Included
+  ror/x.zip.delta                  repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
 [ror-but-tmp]
   a.zip                            repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   ror/builds/a.zip                 repl=copy             route=true  mirror=true  life=apply            preview=Included
@@ -46,18 +46,18 @@
   ror/e2e/reports/x.png            repl=copy             route=true  mirror=true  life=apply            preview=Included
   logs/a.tmp                       repl=Excluded         route=true  mirror=false life=Excluded         preview=Excluded
   x/a.txt                          repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
-  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=Included
+  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=Internal
   .deltaglider/config.db           repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   nested/.deltaglider/config.db    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
-  .deltaglider                     repl=Excluded         route=true  mirror=false life=DgInternal       preview=NotIncluded
+  .deltaglider                     repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   a/.deltaglider                   repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   .deltaglider-x/y                 repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
-  ror/.dg/reference.bin            repl=copy             route=false mirror=true  life=DgInternal       preview=Included
-  .dg/x                            repl=Excluded         route=true  mirror=false life=DgInternal       preview=NotIncluded
-  reference.bin                    repl=Excluded         route=false mirror=false life=DgInternal       preview=NotIncluded
+  ror/.dg/reference.bin            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  .dg/x                            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  reference.bin                    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   ror/reference.bin.bak            repl=copy             route=true  mirror=true  life=apply            preview=Included
   myreference.bin                  repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
-  ror/x.zip.delta                  repl=copy             route=false mirror=true  life=DgInternal       preview=Included
+  ror/x.zip.delta                  repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
 [zips-but-ror-tmp]
   a.zip                            repl=copy             route=true  mirror=true  life=apply            preview=Included
   ror/builds/a.zip                 repl=copy             route=true  mirror=true  life=apply            preview=Included
@@ -66,18 +66,18 @@
   ror/e2e/reports/x.png            repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   logs/a.tmp                       repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   x/a.txt                          repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
-  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=NotIncluded
+  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=Internal
   .deltaglider/config.db           repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   nested/.deltaglider/config.db    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
-  .deltaglider                     repl=Excluded         route=true  mirror=false life=DgInternal       preview=NotIncluded
+  .deltaglider                     repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   a/.deltaglider                   repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   .deltaglider-x/y                 repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
-  ror/.dg/reference.bin            repl=Excluded         route=false mirror=false life=DgInternal       preview=NotIncluded
-  .dg/x                            repl=Excluded         route=true  mirror=false life=DgInternal       preview=NotIncluded
-  reference.bin                    repl=Excluded         route=false mirror=false life=DgInternal       preview=NotIncluded
+  ror/.dg/reference.bin            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  .dg/x                            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  reference.bin                    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   ror/reference.bin.bak            repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   myreference.bin                  repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
-  ror/x.zip.delta                  repl=Excluded         route=false mirror=false life=DgInternal       preview=NotIncluded
+  ror/x.zip.delta                  repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
 [relative-glob]
   a.zip                            repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   ror/builds/a.zip                 repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
@@ -86,18 +86,18 @@
   ror/e2e/reports/x.png            repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   logs/a.tmp                       repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   x/a.txt                          repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
-  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=NotIncluded
+  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=Internal
   .deltaglider/config.db           repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   nested/.deltaglider/config.db    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
-  .deltaglider                     repl=Excluded         route=true  mirror=false life=DgInternal       preview=NotIncluded
+  .deltaglider                     repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   a/.deltaglider                   repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   .deltaglider-x/y                 repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
-  ror/.dg/reference.bin            repl=Excluded         route=false mirror=false life=DgInternal       preview=NotIncluded
-  .dg/x                            repl=Excluded         route=true  mirror=false life=DgInternal       preview=NotIncluded
-  reference.bin                    repl=Excluded         route=false mirror=false life=DgInternal       preview=NotIncluded
+  ror/.dg/reference.bin            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  .dg/x                            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  reference.bin                    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   ror/reference.bin.bak            repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
   myreference.bin                  repl=Excluded         route=true  mirror=false life=Excluded         preview=NotIncluded
-  ror/x.zip.delta                  repl=Excluded         route=false mirror=false life=DgInternal       preview=NotIncluded
+  ror/x.zip.delta                  repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
 [all-explicit]
   a.zip                            repl=copy             route=true  mirror=true  life=apply            preview=Included
   ror/builds/a.zip                 repl=copy             route=true  mirror=true  life=apply            preview=Included
@@ -106,15 +106,15 @@
   ror/e2e/reports/x.png            repl=copy             route=true  mirror=true  life=apply            preview=Included
   logs/a.tmp                       repl=copy             route=true  mirror=true  life=apply            preview=Included
   x/a.txt                          repl=copy             route=true  mirror=true  life=apply            preview=Included
-  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=Included
+  ror/builds/                      repl=DirectoryMarker  route=false mirror=false life=DirectoryMarker  preview=Internal
   .deltaglider/config.db           repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   nested/.deltaglider/config.db    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
-  .deltaglider                     repl=copy             route=true  mirror=true  life=DgInternal       preview=Included
+  .deltaglider                     repl=copy             route=true  mirror=true  life=apply            preview=Included
   a/.deltaglider                   repl=copy             route=true  mirror=true  life=apply            preview=Included
   .deltaglider-x/y                 repl=copy             route=true  mirror=true  life=apply            preview=Included
-  ror/.dg/reference.bin            repl=copy             route=false mirror=true  life=DgInternal       preview=Included
-  .dg/x                            repl=copy             route=true  mirror=true  life=DgInternal       preview=Included
-  reference.bin                    repl=copy             route=false mirror=true  life=DgInternal       preview=Included
+  ror/.dg/reference.bin            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  .dg/x                            repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
+  reference.bin                    repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal
   ror/reference.bin.bak            repl=copy             route=true  mirror=true  life=apply            preview=Included
   myreference.bin                  repl=copy             route=true  mirror=true  life=apply            preview=Included
-  ror/x.zip.delta                  repl=copy             route=false mirror=true  life=DgInternal       preview=Included
+  ror/x.zip.delta                  repl=DgInternal       route=false mirror=false life=DgInternal       preview=Internal

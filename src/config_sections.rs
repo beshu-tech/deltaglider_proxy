@@ -632,7 +632,7 @@ impl LifecycleAction {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LifecycleTransitionAction {
-    pub destination: LifecycleDestination,
+    pub destination: BucketPrefix,
     #[serde(default)]
     pub delete_source_after_success: bool,
 }
@@ -678,8 +678,10 @@ pub struct LifecycleQualifySpec {
     pub min_age: Option<String>,
 }
 
+/// A bucket and a key prefix: a replication source or destination, a
+/// lifecycle transition destination.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct LifecycleDestination {
+pub struct BucketPrefix {
     pub bucket: String,
     #[serde(default)]
     pub prefix: String,
@@ -691,7 +693,7 @@ struct LifecycleActionMap {
     #[serde(rename = "type")]
     kind: String,
     #[serde(default)]
-    destination: Option<LifecycleDestination>,
+    destination: Option<BucketPrefix>,
     #[serde(default, deserialize_with = "crate::config::lenient::bool_or_string")]
     delete_source_after_success: bool,
     // retain-newest fields
@@ -710,7 +712,7 @@ struct LifecycleActionMap {
 struct LifecycleTransitionActionWire<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
-    destination: &'a LifecycleDestination,
+    destination: &'a BucketPrefix,
     delete_source_after_success: bool,
 }
 
@@ -763,7 +765,7 @@ impl JsonSchema for LifecycleAction {
     }
 
     fn json_schema(gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let destination = gen.subschema_for::<LifecycleDestination>();
+        let destination = gen.subschema_for::<BucketPrefix>();
         let qualify = gen.subschema_for::<LifecycleQualifySpec>();
         serde_json::from_value(serde_json::json!({
             "oneOf": [
@@ -912,18 +914,14 @@ pub struct LifecycleRule {
     #[serde(default)]
     pub include_globs: Vec<String>,
 
-    /// Optional globset: keys matching any pattern are skipped. Defaults
-    /// protect DeltaGlider's config-sync prefix.
-    #[serde(default = "default_lifecycle_exclude_globs")]
+    /// Optional globset: keys matching any pattern are skipped. Empty by
+    /// default: config-sync files are never selected (`is_user_object_key`).
+    #[serde(default)]
     pub exclude_globs: Vec<String>,
 
     /// Objects per listing page / worker batch. Defaults to 100.
     #[serde(default = "default_lifecycle_batch_size")]
     pub batch_size: u32,
-}
-
-fn default_lifecycle_exclude_globs() -> Vec<String> {
-    vec![".deltaglider/**".to_string()]
 }
 
 fn default_lifecycle_batch_size() -> u32 {
@@ -1283,8 +1281,8 @@ pub struct ReplicationRule {
     #[serde(default = "default_rule_enabled")]
     pub enabled: bool,
 
-    pub source: ReplicationEndpoint,
-    pub destination: ReplicationEndpoint,
+    pub source: BucketPrefix,
+    pub destination: BucketPrefix,
 
     /// How often the **full reconcile sweep** runs for this rule. Replication
     /// is event-driven — object mutations are replicated in near-real time by
@@ -1326,9 +1324,9 @@ pub struct ReplicationRule {
     pub include_globs: Vec<String>,
 
     /// Optional globset: keys matching any of these patterns are
-    /// skipped. Defaults exclude DeltaGlider-managed config-sync prefix
-    /// (`.deltaglider/**`).
-    #[serde(default = "default_exclude_globs")]
+    /// skipped. Empty by default: config-sync files are never selected
+    /// (`listing_facts::is_user_object_key`).
+    #[serde(default)]
     pub exclude_globs: Vec<String>,
 }
 
@@ -1344,17 +1342,6 @@ fn default_batch_size() -> u32 {
 /// full list-and-diff only needs to run infrequently as a safety net.
 fn default_reconcile_interval() -> String {
     "24h".to_string()
-}
-
-fn default_exclude_globs() -> Vec<String> {
-    vec![".deltaglider/**".to_string()]
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct ReplicationEndpoint {
-    pub bucket: String,
-    #[serde(default)]
-    pub prefix: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1933,7 +1920,7 @@ pub fn replication_gate(
     // A glob that does not compile fails every run of the rule: refuse it
     // now, as lifecycle does.
     for rule in &new.rules {
-        if let Err(e) = crate::replication::planner::compile_rule_globs(rule) {
+        if let Err(e) = crate::replication::planner::rule_selector(rule) {
             errors.push(format!("replication rule '{}': {e}", rule.name));
         }
     }
@@ -1995,7 +1982,7 @@ pub fn replication_scope_overlap_error(
 /// revisits the same key and is not reported here (`detect_replication_cycles`
 /// warns about it).
 pub fn replication_nesting_errors(rules: &[ReplicationRule]) -> Vec<String> {
-    use crate::replication::planner::compile_rule_globs;
+    use crate::replication::planner::rule_selector;
     use crate::replication::{normalize_prefix, rewrite_key};
     const MAX_KEY_LEN: usize = 1024; // the S3 key limit
     const MAX_STATES: usize = 10_000;
@@ -2006,34 +1993,32 @@ pub fn replication_nesting_errors(rules: &[ReplicationRule]) -> Vec<String> {
         src_prefix: String,
         dst_bucket: &'a str,
         dst_prefix: String,
-        include: globset::GlobSet,
-        exclude: globset::GlobSet,
+        /// The rule has include globs (its probe key is ambiguous).
+        includes: bool,
+        selector: crate::glob_filter::CompiledSelector,
     }
     let hops: Vec<Hop> = rules
         .iter()
         .filter(|r| r.enabled)
         .filter_map(|r| {
-            let (include, exclude) = compile_rule_globs(r).ok()?;
+            let selector = rule_selector(r).ok()?;
             Some(Hop {
                 name: &r.name,
                 src_bucket: &r.source.bucket,
                 src_prefix: normalize_prefix(&r.source.prefix),
                 dst_bucket: &r.destination.bucket,
                 dst_prefix: normalize_prefix(&r.destination.prefix),
-                include,
-                exclude,
+                includes: !r.include_globs.is_empty(),
+                selector,
             })
         })
         .collect();
     let applies = |h: &Hop, bucket: &str, key: &str| {
-        h.src_bucket == bucket
-            && key.starts_with(&h.src_prefix)
-            && (h.include.is_empty() || h.include.is_match(key))
-            && !h.exclude.is_match(key)
+        h.src_bucket == bucket && key.starts_with(&h.src_prefix) && h.selector.selects_key(key)
     };
 
     let mut errors = Vec::new();
-    for start in hops.iter().filter(|h| h.include.is_empty()) {
+    for start in hops.iter().filter(|h| !h.includes) {
         let probe = format!("{}probe", start.src_prefix);
         let mut stack: Vec<(String, String, Vec<&str>)> =
             vec![(start.src_bucket.to_string(), probe, Vec::new())];
@@ -2400,7 +2385,7 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
         }
 
         for glob in rule.include_globs.iter().chain(rule.exclude_globs.iter()) {
-            if globset::Glob::new(glob).is_err() {
+            if crate::glob_filter::check(glob).is_err() {
                 warnings.push(format!(
                     "lifecycle rule '{}' glob pattern {:?} is invalid",
                     rule.name, glob
@@ -2511,7 +2496,7 @@ pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
                 ));
             }
             for p in &route.prefix_globs {
-                if globset::Glob::new(p).is_err() {
+                if crate::glob_filter::check(p).is_err() {
                     warnings.push(format!(
                         "event_delivery.slack_routes[{i}].prefix_globs has invalid glob {p:?}"
                     ));
@@ -2523,7 +2508,7 @@ pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
             ("slack_exclude_globs", &cfg.slack_exclude_globs),
         ] {
             for p in patterns {
-                if globset::Glob::new(p).is_err() {
+                if crate::glob_filter::check(p).is_err() {
                     warnings.push(format!("event_delivery.{label} has invalid glob {p:?}"));
                 }
             }
@@ -3052,11 +3037,11 @@ mod tests {
         ReplicationRule {
             name: name.to_string(),
             enabled: true,
-            source: ReplicationEndpoint {
+            source: BucketPrefix {
                 bucket: src.0.to_string(),
                 prefix: src.1.to_string(),
             },
-            destination: ReplicationEndpoint {
+            destination: BucketPrefix {
                 bucket: dst.0.to_string(),
                 prefix: dst.1.to_string(),
             },
@@ -3066,7 +3051,7 @@ mod tests {
             conflict: ConflictPolicy::NewerWins,
             strict_content_diff: false,
             include_globs: Vec::new(),
-            exclude_globs: default_exclude_globs(),
+            exclude_globs: Vec::new(),
         }
     }
 
@@ -3434,7 +3419,7 @@ mod tests {
             action,
             expire_after: None,
             include_globs: vec![],
-            exclude_globs: default_lifecycle_exclude_globs(),
+            exclude_globs: Vec::new(),
             batch_size: default_lifecycle_batch_size(),
         }
     }
@@ -3633,14 +3618,14 @@ mod ui_rule_default_parity_tests {
             let want = format!("  {field}: {},", quoted(&value));
             assert!(src.contains(&want), "replicationPayload.ts lacks `{want}`");
         }
-        let globs = default_exclude_globs()
-            .iter()
-            .map(|g| quoted(g))
-            .collect::<Vec<_>>()
-            .join(", ");
+        // The server default of `exclude_globs` is empty.
         assert!(
-            src.contains(&format!("exclude_globs: [{globs}],")),
-            "replicationPayload.ts: exclude_globs must default to [{globs}]"
+            src.contains("exclude_globs: [],"),
+            "replicationPayload.ts: exclude_globs must default to []"
+        );
+        assert!(
+            !src.contains("'.deltaglider/**'"),
+            "a stale default is left"
         );
         assert!(!src.contains("'.dg/*'"), "a stale '.dg/*' default is left");
     }
@@ -3653,11 +3638,10 @@ mod ui_rule_default_parity_tests {
             quoted(&default_lifecycle_tick_interval())
         );
         assert!(src.contains(&want), "lifecyclePayload.ts lacks `{want}`");
-        let globs = default_lifecycle_exclude_globs()
-            .iter()
-            .map(|g| quoted(g))
-            .collect::<Vec<_>>()
-            .join(", ");
-        assert!(src.contains(&format!("exclude_globs: [{globs}],")));
+        assert!(src.contains("exclude_globs: [],"));
+        assert!(
+            !src.contains("'.deltaglider/**'"),
+            "a stale default is left"
+        );
     }
 }

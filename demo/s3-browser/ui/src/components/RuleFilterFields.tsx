@@ -206,8 +206,8 @@ function GlobReports({
             {r.error ? (
               <span style={{ color: colors.ACCENT_RED }}>is not a valid glob: {r.error}</span>
             ) : (
-              // Amber only when a fix is offered: a safety glob such as
-              // `.deltaglider/**` is meant to match nothing.
+              // Amber only when a fix is offered: a safety glob may be
+              // meant to match nothing.
               <span style={{ color: r.suggestion ? colors.ACCENT_AMBER : colors.TEXT_SECONDARY }}>
                 {r.matches > 0
                   ? `matches ${r.matches.toLocaleString('en-US')}`

@@ -27,7 +27,7 @@ storage:
         expire_after: "90d"        # humantime
         batch_size: 100
         include_globs: ["nightly/**/*.dump"]
-        exclude_globs: [".deltaglider/**", "nightly/golden/**"]
+        exclude_globs: ["nightly/golden/**"]
 ```
 
 In the admin UI, the rules are on **Storage → Lifecycle** (`/_/admin/storage/lifecycle`). On that page, `enabled` is the switch **Run lifecycle rules on schedule**, and `tick_interval` is the field **Run each lifecycle rule every**.
@@ -114,8 +114,7 @@ A run whose first 20 writes (copies and deletes) all fail stops with an error th
 Lifecycle skips:
 
 - Directory markers (`folder/`).
-- DeltaGlider config-sync/internal prefixes (`.deltaglider/**`, `.dg/**`).
-- Storage artifacts if they ever leak through a backend listing (`reference.bin`, `*.delta`).
+- The config-sync folder `.deltaglider/` and the files of the proxy itself (`.dg/` at any depth, `reference.bin`, `*.delta`), at any depth.
 - Keys excluded by `exclude_globs`.
 - Keys outside `include_globs` when includes are configured.
 

@@ -10,8 +10,8 @@
 //! object so they stay allocation-minimal.
 
 use crate::config_sections::{ConflictPolicy, ReplicationRule};
+use crate::glob_filter::{CompiledSelector, SelectorVerdict};
 use crate::types::FileMetadata;
-use globset::GlobSet;
 
 /// Decision for a single listed object.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +35,7 @@ pub enum SkipReason {
     DestExists,
     /// Object excluded by glob patterns.
     Excluded,
-    /// Key is a DeltaGlider-managed internal (`.deltaglider/`).
+    /// No client object (`listing_facts::is_user_object_key`).
     DgInternal,
     /// Directory marker (zero-byte key ending in `/`). We don't
     /// replicate these — the dest recreates them on-demand.
@@ -62,17 +62,16 @@ pub fn source_key_of(source_prefix: &str, dest_prefix: &str, dest_key: &str) -> 
     Some(format!("{source_prefix}{rest}"))
 }
 
-/// Whether a destination key is inside the rule's filters: its source key
-/// is one the rule includes and does not exclude. A mirror deletes, and
-/// Verify reports, only such keys.
+/// Whether a destination key is the rule's: a client object whose source
+/// key the rule selects. A mirror deletes, and Verify reports, only such keys.
 pub fn dest_key_in_scope(
     rule: &ReplicationRule,
-    include: &GlobSet,
-    exclude: &GlobSet,
+    selector: &CompiledSelector,
     dest_key: &str,
 ) -> bool {
-    source_key_of(&rule.source.prefix, &rule.destination.prefix, dest_key)
-        .is_some_and(|k| crate::glob_filter::in_scope(&k, include, exclude))
+    crate::storage::listing_facts::is_user_object_key(dest_key)
+        && source_key_of(&rule.source.prefix, &rule.destination.prefix, dest_key)
+            .is_some_and(|k| selector.selects_key(&k))
 }
 
 /// Rewrite a source key into the destination's namespace.
@@ -172,21 +171,16 @@ impl std::fmt::Display for PlanError {
 
 impl std::error::Error for PlanError {}
 
-/// Build a combined include/exclude GlobSet for a rule.
-///
-/// - Returns `(include, exclude)` globsets. Empty include = "include
-///   everything" (only excludes apply).
-/// - Compiles lazily per planning operation; callers should reuse
-///   across batches where possible.
-pub fn compile_rule_globs(rule: &ReplicationRule) -> Result<(GlobSet, GlobSet), PlanError> {
-    Ok((
-        build_globset(&rule.include_globs)?,
-        build_globset(&rule.exclude_globs)?,
-    ))
-}
-
-fn build_globset(patterns: &[String]) -> Result<GlobSet, PlanError> {
-    crate::glob_filter::compile(patterns).map_err(|e| PlanError::InvalidGlob {
+/// The rule's source selector: its bucket, its (normalized) source prefix
+/// and its globs. Compile once per run and reuse it across batches.
+pub fn rule_selector(rule: &ReplicationRule) -> Result<CompiledSelector, PlanError> {
+    CompiledSelector::new(
+        Some(&rule.source.bucket),
+        &normalize_prefix(&rule.source.prefix),
+        &rule.include_globs,
+        &rule.exclude_globs,
+    )
+    .map_err(|e| PlanError::InvalidGlob {
         pattern: e.pattern,
         reason: e.reason,
     })
@@ -226,15 +220,10 @@ fn have_comparable_hash(
     both_sha || both_etag
 }
 
-/// A DeltaGlider config-sync internal (`.deltaglider/`): no rule acts on it.
-pub fn is_internal_key(key: &str) -> bool {
-    key.starts_with(".deltaglider/") || key.contains("/.deltaglider/")
-}
-
 /// Pure predicate: should we copy `source_key` from `src_meta` to
 /// destination, given optional `dest_meta`?
 ///
-/// The globs must be pre-compiled (cheap if cached across a batch).
+/// The selector must be pre-compiled (cheap if cached across a batch).
 #[allow(clippy::too_many_arguments)]
 pub fn should_replicate(
     source_key: &str,
@@ -242,8 +231,7 @@ pub fn should_replicate(
     dest_meta: Option<&FileMetadata>,
     conflict: ConflictPolicy,
     strict_content_diff: bool,
-    include_globs: &GlobSet,
-    exclude_globs: &GlobSet,
+    selector: &CompiledSelector,
 ) -> Decision {
     // Directory markers: never replicate. Destination will recreate
     // them on-demand when a nested key lands.
@@ -253,19 +241,19 @@ pub fn should_replicate(
         };
     }
 
-    // DeltaGlider config-sync internals: never leak across replication.
-    // Storage-layer delta artifacts (`reference.bin`, `*.delta`) are
-    // filtered before planner input by the engine listing.
-    if is_internal_key(source_key) {
-        return Decision::Skip {
-            reason: SkipReason::DgInternal,
-        };
-    }
-
-    if !crate::glob_filter::in_scope(source_key, include_globs, exclude_globs) {
-        return Decision::Skip {
-            reason: SkipReason::Excluded,
-        };
+    match selector.key_verdict(source_key) {
+        SelectorVerdict::Included(_) => {}
+        // Config-sync internals and proxy files never leak across replication.
+        SelectorVerdict::Internal => {
+            return Decision::Skip {
+                reason: SkipReason::DgInternal,
+            }
+        }
+        _ => {
+            return Decision::Skip {
+                reason: SkipReason::Excluded,
+            }
+        }
     }
 
     match (dest_meta, conflict) {
@@ -353,7 +341,7 @@ where
     F: Fn(&str) -> Fut,
     Fut: std::future::Future<Output = Option<FileMetadata>>,
 {
-    let (includes, excludes) = compile_rule_globs(rule)?;
+    let selector = rule_selector(rule)?;
     let mut plan = BatchPlan::default();
     for (src_key, src_meta) in objects {
         let dest_key = rewrite_key(&rule.source.prefix, &rule.destination.prefix, src_key)?;
@@ -364,8 +352,7 @@ where
             dest_meta.as_ref(),
             rule.conflict,
             rule.strict_content_diff,
-            &includes,
-            &excludes,
+            &selector,
         ) {
             Decision::Copy { .. } => {
                 plan.to_copy
@@ -382,7 +369,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config_sections::{ConflictPolicy, ReplicationEndpoint, ReplicationRule};
+    use crate::config_sections::{BucketPrefix, ConflictPolicy, ReplicationRule};
     use chrono::{TimeZone, Utc};
 
     #[test]
@@ -425,11 +412,11 @@ mod tests {
         ReplicationRule {
             name: "r".to_string(),
             enabled: true,
-            source: ReplicationEndpoint {
+            source: BucketPrefix {
                 bucket: "a".into(),
                 prefix: String::new(),
             },
-            destination: ReplicationEndpoint {
+            destination: BucketPrefix {
                 bucket: "b".into(),
                 prefix: String::new(),
             },
@@ -454,7 +441,7 @@ mod tests {
             m.md5 = String::new();
             m.multipart_etag = None;
         }
-        let (inc, exc) = (GlobSet::empty(), GlobSet::empty());
+        let sel = CompiledSelector::all();
         assert!(matches!(
             should_replicate(
                 "f.txt",
@@ -462,8 +449,7 @@ mod tests {
                 Some(&dst),
                 ConflictPolicy::ContentDiff,
                 false,
-                &inc,
-                &exc
+                &sel
             ),
             Decision::Skip {
                 reason: SkipReason::DestIdentical
@@ -476,8 +462,7 @@ mod tests {
                 Some(&dst),
                 ConflictPolicy::ContentDiff,
                 true,
-                &inc,
-                &exc
+                &sel
             ),
             Decision::Copy { .. }
         ));
@@ -491,8 +476,7 @@ mod tests {
                 Some(&dst),
                 ConflictPolicy::ContentDiff,
                 true,
-                &inc,
-                &exc
+                &sel
             ),
             Decision::Skip {
                 reason: SkipReason::DestIdentical
@@ -579,27 +563,19 @@ mod tests {
     #[test]
     fn should_replicate_missing_dest_copies() {
         let rule = default_rule();
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let src = make_meta("file.txt", 1, Utc.timestamp_opt(0, 0).unwrap());
-        let d = should_replicate("file.txt", &src, None, rule.conflict, false, &inc, &exc);
+        let d = should_replicate("file.txt", &src, None, rule.conflict, false, &sel);
         assert!(matches!(d, Decision::Copy { .. }));
     }
 
     #[test]
     fn should_replicate_newer_wins_skips_when_dest_newer() {
         let rule = default_rule();
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let src = make_meta("file.txt", 1, Utc.timestamp_opt(100, 0).unwrap());
         let dst = make_meta("file.txt", 1, Utc.timestamp_opt(200, 0).unwrap());
-        let d = should_replicate(
-            "file.txt",
-            &src,
-            Some(&dst),
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("file.txt", &src, Some(&dst), rule.conflict, false, &sel);
         assert!(matches!(
             d,
             Decision::Skip {
@@ -611,18 +587,10 @@ mod tests {
     #[test]
     fn should_replicate_newer_wins_copies_when_source_newer() {
         let rule = default_rule();
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let src = make_meta("file.txt", 1, Utc.timestamp_opt(300, 0).unwrap());
         let dst = make_meta("file.txt", 1, Utc.timestamp_opt(100, 0).unwrap());
-        let d = should_replicate(
-            "file.txt",
-            &src,
-            Some(&dst),
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("file.txt", &src, Some(&dst), rule.conflict, false, &sel);
         assert!(matches!(d, Decision::Copy { .. }));
     }
 
@@ -633,20 +601,12 @@ mod tests {
         // recurring rule eventually copies nothing.
         let mut rule = default_rule();
         rule.conflict = ConflictPolicy::ContentDiff;
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         // Identical content, but the source timestamp is NEWER (would have
         // copied under newer-wins / source-wins) — content-diff still skips.
         let src = make_meta("file.txt", 10, Utc.timestamp_opt(900, 0).unwrap());
         let dst = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
-        let d = should_replicate(
-            "file.txt",
-            &src,
-            Some(&dst),
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("file.txt", &src, Some(&dst), rule.conflict, false, &sel);
         assert!(
             matches!(
                 d,
@@ -662,18 +622,10 @@ mod tests {
     fn should_replicate_content_diff_copies_on_size_difference() {
         let mut rule = default_rule();
         rule.conflict = ConflictPolicy::ContentDiff;
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let src = make_meta("file.txt", 20, Utc.timestamp_opt(100, 0).unwrap());
         let dst = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
-        let d = should_replicate(
-            "file.txt",
-            &src,
-            Some(&dst),
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("file.txt", &src, Some(&dst), rule.conflict, false, &sel);
         assert!(
             matches!(d, Decision::Copy { .. }),
             "size diff must copy: {d:?}"
@@ -684,21 +636,13 @@ mod tests {
     fn should_replicate_content_diff_copies_on_sha_difference() {
         let mut rule = default_rule();
         rule.conflict = ConflictPolicy::ContentDiff;
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         // Same size, but the logical SHA-256 differs on both sides present.
         let mut src = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
         let mut dst = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
         src.file_sha256 = "aaaa".to_string();
         dst.file_sha256 = "bbbb".to_string();
-        let d = should_replicate(
-            "file.txt",
-            &src,
-            Some(&dst),
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("file.txt", &src, Some(&dst), rule.conflict, false, &sel);
         assert!(
             matches!(d, Decision::Copy { .. }),
             "sha diff must copy: {d:?}"
@@ -712,20 +656,12 @@ mod tests {
         // parity tier-3; avoids re-shipping every sweep).
         let mut rule = default_rule();
         rule.conflict = ConflictPolicy::ContentDiff;
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let mut src = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
         let mut dst = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
         src.file_sha256 = String::new(); // foreign: no logical sha
         dst.file_sha256 = "bbbb".to_string();
-        let d = should_replicate(
-            "file.txt",
-            &src,
-            Some(&dst),
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("file.txt", &src, Some(&dst), rule.conflict, false, &sel);
         assert!(
             matches!(
                 d,
@@ -744,22 +680,14 @@ mod tests {
         // tier-2 mismatch; content-diff must agree (it used to wrongly skip).
         let mut rule = default_rule();
         rule.conflict = ConflictPolicy::ContentDiff;
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let mut src = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
         let mut dst = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
         src.file_sha256 = String::new();
         dst.file_sha256 = String::new();
         src.md5 = "aaaaaaaa".to_string();
         dst.md5 = "bbbbbbbb".to_string();
-        let d = should_replicate(
-            "file.txt",
-            &src,
-            Some(&dst),
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("file.txt", &src, Some(&dst), rule.conflict, false, &sel);
         assert!(
             matches!(d, Decision::Copy { .. }),
             "differing etag must copy: {d:?}"
@@ -771,22 +699,14 @@ mod tests {
         // Same foreign shape but equal ETag → identical bytes → SKIP (converge).
         let mut rule = default_rule();
         rule.conflict = ConflictPolicy::ContentDiff;
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let mut src = make_meta("file.txt", 10, Utc.timestamp_opt(900, 0).unwrap());
         let mut dst = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
         src.file_sha256 = String::new();
         dst.file_sha256 = String::new();
         src.md5 = "samesame".to_string();
         dst.md5 = "samesame".to_string();
-        let d = should_replicate(
-            "file.txt",
-            &src,
-            Some(&dst),
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("file.txt", &src, Some(&dst), rule.conflict, false, &sel);
         assert!(
             matches!(
                 d,
@@ -805,22 +725,14 @@ mod tests {
         // tier-3 (a multipart `-N` etag is md5-of-md5s, not the object md5).
         let mut rule = default_rule();
         rule.conflict = ConflictPolicy::ContentDiff;
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let mut src = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
         let mut dst = make_meta("file.txt", 10, Utc.timestamp_opt(100, 0).unwrap());
         src.file_sha256 = String::new();
         dst.file_sha256 = String::new();
         src.multipart_etag = Some("abc-3".to_string()); // 3 parts
         dst.multipart_etag = Some("def-5".to_string()); // 5 parts
-        let d = should_replicate(
-            "file.txt",
-            &src,
-            Some(&dst),
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("file.txt", &src, Some(&dst), rule.conflict, false, &sel);
         assert!(
             matches!(
                 d,
@@ -836,18 +748,10 @@ mod tests {
     fn should_replicate_skip_if_dest_exists() {
         let mut rule = default_rule();
         rule.conflict = ConflictPolicy::SkipIfDestExists;
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let src = make_meta("file.txt", 1, Utc.timestamp_opt(300, 0).unwrap());
         let dst = make_meta("file.txt", 1, Utc.timestamp_opt(100, 0).unwrap());
-        let d = should_replicate(
-            "file.txt",
-            &src,
-            Some(&dst),
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("file.txt", &src, Some(&dst), rule.conflict, false, &sel);
         assert!(matches!(
             d,
             Decision::Skip {
@@ -859,10 +763,10 @@ mod tests {
     #[test]
     fn should_replicate_excludes_deltaglider_config_sync_prefix() {
         let rule = default_rule();
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let src = make_meta("x", 1, Utc.timestamp_opt(0, 0).unwrap());
         for key in [".deltaglider/config.db", "nested/.deltaglider/config.db"] {
-            let d = should_replicate(key, &src, None, rule.conflict, false, &inc, &exc);
+            let d = should_replicate(key, &src, None, rule.conflict, false, &sel);
             assert!(matches!(
                 d,
                 Decision::Skip {
@@ -875,9 +779,9 @@ mod tests {
     #[test]
     fn should_replicate_skips_directory_markers() {
         let rule = default_rule();
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let src = make_meta("x", 0, Utc.timestamp_opt(0, 0).unwrap());
-        let d = should_replicate("folder/", &src, None, rule.conflict, false, &inc, &exc);
+        let d = should_replicate("folder/", &src, None, rule.conflict, false, &sel);
         assert!(matches!(
             d,
             Decision::Skip {
@@ -890,9 +794,9 @@ mod tests {
     fn should_replicate_honors_exclude_globs() {
         let mut rule = default_rule();
         rule.exclude_globs.push("*.tmp".into());
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let src = make_meta("scratch.tmp", 1, Utc.timestamp_opt(0, 0).unwrap());
-        let d = should_replicate("scratch.tmp", &src, None, rule.conflict, false, &inc, &exc);
+        let d = should_replicate("scratch.tmp", &src, None, rule.conflict, false, &sel);
         assert!(matches!(
             d,
             Decision::Skip {
@@ -905,29 +809,13 @@ mod tests {
     fn should_replicate_honors_include_globs() {
         let mut rule = default_rule();
         rule.include_globs.push("releases/*".into());
-        let (inc, exc) = compile_rule_globs(&rule).unwrap();
+        let sel = rule_selector(&rule).unwrap();
         let src = make_meta("x", 1, Utc.timestamp_opt(0, 0).unwrap());
         // In includes → copy.
-        let d = should_replicate(
-            "releases/v1.zip",
-            &src,
-            None,
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("releases/v1.zip", &src, None, rule.conflict, false, &sel);
         assert!(matches!(d, Decision::Copy { .. }));
         // Outside includes → skip.
-        let d = should_replicate(
-            "staging/v1.zip",
-            &src,
-            None,
-            rule.conflict,
-            false,
-            &inc,
-            &exc,
-        );
+        let d = should_replicate("staging/v1.zip", &src, None, rule.conflict, false, &sel);
         assert!(matches!(
             d,
             Decision::Skip {

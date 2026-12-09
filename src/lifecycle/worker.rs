@@ -3,8 +3,8 @@
 //! Lifecycle execution through the DeltaGlider engine.
 
 use super::planner::{
-    compile_rule_globs, earlier_due, is_internal_key, lifecycle_prefix, plan_object,
-    plan_retain_newest, Candidate, Decision, PlannedLifecycleAction, QualifySpec, SkipReason,
+    earlier_due, lifecycle_prefix, plan_object, plan_retain_newest, rule_selector, selector_skip,
+    Candidate, Decision, PlannedLifecycleAction, QualifySpec, SkipReason,
 };
 use super::LifecycleRunTotals;
 use crate::config_db::job_store::{FailureInsert, RuleKind, RunStatus};
@@ -588,7 +588,7 @@ async fn run_or_preview(
     let expire_after = ChronoDuration::from_std(expire_after)
         .map_err(|err| format!("expire_after={expire_after_str} out of range: {err}"))?;
     let expire_before = Utc::now() - expire_after;
-    let (include_globs, exclude_globs) = compile_rule_globs(rule).map_err(|err| err.to_string())?;
+    let selector = rule_selector(rule).map_err(|err| err.to_string())?;
     let prefix = lifecycle_prefix(rule);
     let page_size = rule.batch_size.clamp(1, 10_000);
     // EXECUTE runs resume from the persisted cursor (a crash/restart no
@@ -656,8 +656,7 @@ async fn run_or_preview(
         progress,
         expire_before,
         expire_after,
-        include_globs: &include_globs,
-        exclude_globs: &exclude_globs,
+        selector: &selector,
         out,
         next_due: None,
         deletes: Vec::new(),
@@ -789,8 +788,7 @@ struct AgeStep<'a, 'c> {
     progress: Option<&'a PreviewProgress>,
     expire_before: chrono::DateTime<Utc>,
     expire_after: ChronoDuration,
-    include_globs: &'a globset::GlobSet,
-    exclude_globs: &'a globset::GlobSet,
+    selector: &'a crate::glob_filter::CompiledSelector,
     out: LifecycleRunOutcome,
     next_due: Option<chrono::DateTime<Utc>>,
     /// This page's deletes, run as ONE engine batch after its objects.
@@ -887,15 +885,8 @@ impl WalkStep for AgeStep<'_, '_> {
     }
 
     async fn object(&self, (key, meta): &Self::Item) -> AgeDone {
-        let decision = plan_object(
-            self.rule,
-            key,
-            meta,
-            self.expire_before,
-            self.include_globs,
-            self.exclude_globs,
-        )
-        .map_err(|err| err.to_string());
+        let decision = plan_object(self.rule, key, meta, self.expire_before, self.selector)
+            .map_err(|err| err.to_string());
         let acted = match &decision {
             Ok(Decision::Apply { action }) if self.execute => {
                 // ONE admission per object (counted, then the gate asked): a
@@ -1189,7 +1180,7 @@ async fn run_or_preview_retain_newest(
         ));
     }
 
-    let (include_globs, exclude_globs) = compile_rule_globs(rule).map_err(|err| err.to_string())?;
+    let selector = rule_selector(rule).map_err(|err| err.to_string())?;
     let prefix = lifecycle_prefix(rule);
     let page_size = rule.batch_size.clamp(1, 10_000);
 
@@ -1229,8 +1220,7 @@ async fn run_or_preview_retain_newest(
         db: &db,
         ctx,
         progress,
-        include_globs: &include_globs,
-        exclude_globs: &exclude_globs,
+        selector: &selector,
         response_cap,
         out,
         metas: std::collections::HashMap::new(),
@@ -1465,8 +1455,7 @@ struct Collect<'a, 'c> {
     db: &'a Option<Arc<Mutex<JobsDb>>>,
     ctx: Option<RunContext<'c>>,
     progress: Option<&'a PreviewProgress>,
-    include_globs: &'a globset::GlobSet,
-    exclude_globs: &'a globset::GlobSet,
+    selector: &'a crate::glob_filter::CompiledSelector,
     response_cap: usize,
     out: LifecycleRunOutcome,
     metas: std::collections::HashMap<String, crate::types::FileMetadata>,
@@ -1512,11 +1501,7 @@ impl WalkStep for Collect<'_, '_> {
     async fn settle(&mut self, (key, meta): &Self::Item, _done: ()) -> Result<(), Stop> {
         // Same structural guards as the age path (the pure plan_object's
         // first three checks), BEFORE the size/age qualify ranking.
-        if key.ends_with('/')
-            || is_internal_key(key)
-            || self.exclude_globs.is_match(key)
-            || (!self.include_globs.is_empty() && !self.include_globs.is_match(key))
-        {
+        if selector_skip(self.selector, key).is_some() {
             self.out.objects_skipped += 1;
             self.out.objects_excluded += 1;
             return Ok(());
@@ -2829,7 +2814,7 @@ mod tests {
             expire_after: Some("1ms".into()),
             action: crate::config_sections::LifecycleAction::Transition(
                 crate::config_sections::LifecycleTransitionAction {
-                    destination: crate::config_sections::LifecycleDestination {
+                    destination: crate::config_sections::BucketPrefix {
                         bucket: "dst".into(),
                         prefix: "cold/".into(),
                     },
@@ -2948,7 +2933,7 @@ mod tests {
             expire_after: Some("1ms".into()),
             action: crate::config_sections::LifecycleAction::Transition(
                 crate::config_sections::LifecycleTransitionAction {
-                    destination: crate::config_sections::LifecycleDestination {
+                    destination: crate::config_sections::BucketPrefix {
                         bucket: "dst".into(),
                         prefix: "cold/".into(),
                     },
@@ -3010,7 +2995,7 @@ mod tests {
             expire_after: Some("1ms".into()),
             action: crate::config_sections::LifecycleAction::Transition(
                 crate::config_sections::LifecycleTransitionAction {
-                    destination: crate::config_sections::LifecycleDestination {
+                    destination: crate::config_sections::BucketPrefix {
                         bucket: "dst".into(),
                         prefix: "cold/".into(),
                     },

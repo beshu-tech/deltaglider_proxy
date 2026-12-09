@@ -41,7 +41,7 @@ export function emptyRule(existing: ReplicationRuleConfig[]): ReplicationRuleCon
     replicate_deletes: false,
     conflict: 'newer-wins',
     include_globs: [],
-    exclude_globs: ['.deltaglider/**'],
+    exclude_globs: [],
   });
 }
 
@@ -60,7 +60,7 @@ export function normalizeReplication(
         prefix: r.destination?.prefix || '',
       },
       include_globs: r.include_globs || [],
-      exclude_globs: r.exclude_globs || ['.deltaglider/**'],
+      exclude_globs: r.exclude_globs || [],
     })),
   };
 }

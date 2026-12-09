@@ -22,6 +22,8 @@ mod jobs;
 #[cfg(test)]
 mod schema;
 #[cfg(test)]
+mod selection;
+#[cfg(test)]
 mod storage;
 #[cfg(test)]
 mod tests_harness;
