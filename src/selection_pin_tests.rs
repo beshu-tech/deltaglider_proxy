@@ -219,7 +219,7 @@ fn diff(expected: &str, actual: &str) -> String {
 /// Prints the current reports (run with `--ignored --nocapture` to refresh
 /// a snapshot after a deliberate change).
 #[test]
-#[ignore]
+#[ignore = "manual: cargo test --lib selection_pin_tests::print_reports -- --ignored --nocapture"]
 fn print_reports() {
     print!("{}", rules_report());
     print!("{}", prefix_report());
@@ -430,7 +430,7 @@ mod events {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "manual: cargo test --lib selection_pin_tests::events::print_report -- --ignored --nocapture"]
     fn print_report() {
         print!("{}", report());
     }
