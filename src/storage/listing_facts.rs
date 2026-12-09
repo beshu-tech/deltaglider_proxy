@@ -162,6 +162,23 @@ pub fn is_hidden_key(key: &str) -> bool {
     has_internal_segment(key)
 }
 
+/// The config-sync directory (`.deltaglider/config.db`, the coordination
+/// witness): no rule, event or preview acts on a key below it.
+pub const CONFIG_SYNC_DIR: &str = ".deltaglider";
+
+/// THE rule of which keys are client objects that a rule, an event
+/// destination and the filter preview act on: not a folder marker, not one
+/// of the proxy's own files, not below the config-sync directory at any
+/// depth, and not a delta artifact (`*.delta`).
+pub fn is_user_object_key(key: &str) -> bool {
+    if key.ends_with('/') || is_own_file(key) {
+        return false;
+    }
+    let mut segments = key.split('/');
+    let file = segments.next_back().unwrap_or(key);
+    !segments.any(|s| s == CONFIG_SYNC_DIR) && !file.ends_with(crate::types::DELTA_SUFFIX)
+}
+
 /// Does a raw backend key make an entry of a LIST? Not one of the proxy's own
 /// files ([`is_own_file`]).
 pub fn shows_in_listing(key: &str) -> bool {
@@ -613,6 +630,33 @@ pub fn plan_cleanup(stored_keys: impl IntoIterator<Item = String>) -> Vec<Cleanu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_user_object_is_no_marker_no_own_file_no_config_sync_and_no_delta() {
+        for (key, want) in [
+            ("a.zip", true),
+            ("ror/builds/a.zip", true),
+            ("ror/builds/", false),
+            (".deltaglider/config.db", false),
+            ("nested/.deltaglider/config.db", false),
+            (".deltaglider", true),
+            ("a/.deltaglider", true),
+            (".deltaglider-x/y", true),
+            ("ror/.dg/reference.bin", false),
+            (".dg/x", false),
+            (".dg", false),
+            ("reference.bin", false),
+            ("a/reference.bin", false),
+            ("ror/reference.bin.bak", true),
+            ("myreference.bin", true),
+            ("ror/x.zip.delta", false),
+            ("x.delta/y", true),
+        ] {
+            assert_eq!(super::is_user_object_key(key), want, "{key}");
+        }
+        assert!(crate::config_db_sync::DEFAULT_CONFIG_SYNC_OBJECT_KEY
+            .starts_with(&format!("{}/", super::CONFIG_SYNC_DIR)));
+    }
+
     use super::*;
 
     fn facts(size: u64, etag: &str) -> LogicalFacts {
