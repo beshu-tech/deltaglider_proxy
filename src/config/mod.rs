@@ -955,7 +955,7 @@ pub enum BackendConfig {
         allow_local: bool,
 
         /// Session token of temporary (STS) credentials. Runtime only:
-        /// the CLI sets it from `AWS_SESSION_TOKEN` / the profile. Never
+        /// never set by the proxy itself. Never
         /// read from or written to config, so no format change.
         #[serde(skip)]
         #[schemars(skip)]

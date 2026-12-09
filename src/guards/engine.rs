@@ -68,9 +68,8 @@ fn the_engine_delete_guard_sees_a_long_receiver_chain() {
 /// compiler refuses them elsewhere.)
 #[test]
 fn deletes_of_many_keys_go_through_delete_batch() {
-    // A request that names one key: S3 DeleteObject, and the CLI's
-    // `rm s3://b/k` without `-r`.
-    const SINGLE_KEY: &[&str] = &["src/s3_adapter_s3s/object.rs", "src/cli/rm.rs"];
+    // A request that names one key: S3 DeleteObject.
+    const SINGLE_KEY: &[&str] = &["src/s3_adapter_s3s/object.rs"];
     let allowed: Vec<&str> = SINGLE_KEY.to_vec();
     let (files, offenders) = per_key_engine_deletes(&allowed);
     assert!(
@@ -84,16 +83,14 @@ fn deletes_of_many_keys_go_through_delete_batch() {
         stale.is_empty(),
         "these files no longer delete per key; remove them from the allow-list: {stale:?}"
     );
-    // The scan sees a real site: the single-key `rm s3://b/k`.
-    let without_rm: Vec<&str> = allowed
-        .iter()
-        .copied()
-        .filter(|f| *f != "src/cli/rm.rs")
-        .collect();
-    let (_, caught) = per_key_engine_deletes(&without_rm);
+    // The scan sees a real site: the single-key S3 DeleteObject.
+    let (_, caught) = per_key_engine_deletes(&[]);
     eprintln!("without its allow-list entry:\n{}", caught.join("\n"));
     assert!(
-        !caught.is_empty() && caught.iter().all(|o| o.starts_with("src/cli/rm.rs:")),
+        !caught.is_empty()
+            && caught
+                .iter()
+                .all(|o| o.starts_with("src/s3_adapter_s3s/object.rs:")),
         "{caught:?}"
     );
 }
@@ -218,12 +215,6 @@ fn every_door_that_reads_large_objects_sets_a_spool_scope() {
             "src/background.rs",
             "spool::as_background",
         ),
-        (
-            "src/cli/transfer_io.rs",
-            "src/main.rs",
-            "spool::as_background",
-        ),
-        ("src/cli/stats.rs", "src/main.rs", "spool::as_background"),
     ];
     // Tasks that read and that a handler or a loop spawns: they enter the
     // scope themselves (a spawned task inherits nothing).

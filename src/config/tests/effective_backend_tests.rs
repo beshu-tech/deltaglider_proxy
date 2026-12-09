@@ -174,7 +174,7 @@ fn effective_backend_rule_has_one_home() {
     let mut offenders = Vec::new();
     for path in crate::source_scan::rust_files("src") {
         let rel = crate::source_scan::rel(&path);
-        if allowed.contains(&rel.as_str()) || rel.starts_with("src/cli/") {
+        if allowed.contains(&rel.as_str()) {
             continue;
         }
         let text: String = std::fs::read_to_string(&path)

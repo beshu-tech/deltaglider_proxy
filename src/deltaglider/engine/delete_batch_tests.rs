@@ -26,7 +26,7 @@ fn deleted(outcomes: &[DeleteOutcome]) -> usize {
 }
 
 /// A folder of N keys costs one reclaim check, after its last key. A loop
-/// of per-key `delete` (replication, lifecycle, migrate, the CLI) checked
+/// of per-key `delete` (replication, lifecycle, migrate) checked
 /// after every key: N LISTs for a folder of N.
 #[tokio::test]
 async fn a_batch_checks_each_folder_once() {

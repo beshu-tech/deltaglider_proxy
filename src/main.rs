@@ -75,19 +75,8 @@ struct Cli {
     command: Option<Command>,
 }
 
-/// Top-level subcommands. The `config` and `admission` families
-/// operate on the proxy's own config / request pipeline. The `s3`
-/// family hosts the AWS-CLI-shaped client commands (`cp`, `ls`, `rm`,
-/// `stats`, `verify`, `sync`, `migrate`, `purge`, `get-bucket-acl`,
-/// `put-bucket-acl`) that talk directly to an S3 endpoint and apply
-/// the same delta-storage layout the proxy uses — same toolchain, no
-/// Python deltaglider dependency.
-///
-/// All client verbs nest under `s3` to keep the top-level `--help`
-/// uncluttered and to leave room for future top-level proxy flags
-/// (`init`, `set-bootstrap-password`, etc.) without colliding.
-/// Operators preferring the Python-style invocation can alias
-/// `dg='deltaglider_proxy s3'`.
+/// Top-level subcommands: tooling for the proxy's own config and request
+/// pipeline. The `s3` family was removed; a hidden stub names its replacement.
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Configuration-file tooling (lint, schema, apply, ...).
@@ -105,51 +94,12 @@ enum Command {
         #[command(subcommand)]
         action: WitnessCommand,
     },
-    /// AWS-CLI-shaped S3 client commands. See `s3 --help`.
+    /// Removed. Prints what replaces it and exits with the usage code.
+    #[command(hide = true)]
     S3 {
-        #[command(subcommand)]
-        action: S3Command,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<String>,
     },
-}
-
-/// AWS-CLI-shaped client verbs. Each runs in-process against a remote
-/// S3 endpoint without needing a running `deltaglider_proxy` server;
-/// metadata written here is bit-compatible with what the proxy emits.
-#[derive(Subcommand, Debug)]
-enum S3Command {
-    /// List S3 buckets or objects (AWS-CLI-shaped output).
-    Ls(deltaglider_proxy::cli::ls::LsArgs),
-    /// Remove S3 objects (single-key or recursive prefix-delete).
-    ///
-    /// Do not run it on prefixes that a running proxy writes: each process
-    /// locks a prefix only in its own memory (see `docs/product/reference/cli.md`).
-    Rm(deltaglider_proxy::cli::rm::RmArgs),
-    /// Copy files between local paths and S3 with transparent delta compression.
-    ///
-    /// Do not run it on prefixes that a running proxy writes: each process
-    /// locks a prefix only in its own memory (see `docs/product/reference/cli.md`).
-    Cp(deltaglider_proxy::cli::cp::CpArgs),
-    /// Bucket statistics: original/stored bytes, savings %, deltaspace health.
-    Stats(deltaglider_proxy::cli::stats::StatsArgs),
-    /// Verify the integrity of a DeltaGlider-stored object (SHA256 round-trip).
-    Verify(deltaglider_proxy::cli::verify::VerifyArgs),
-    /// Get a bucket's ACL (AWS-CLI shape).
-    GetBucketAcl(deltaglider_proxy::cli::bucket_acl::GetArgs),
-    /// Update a bucket's ACL (canned-ACL or grant-* flags).
-    PutBucketAcl(deltaglider_proxy::cli::bucket_acl::PutArgs),
-    /// Migrate a deltaspace between buckets / accounts via the engine.
-    ///
-    /// Do not run it on prefixes that a running proxy writes: each process
-    /// locks a prefix only in its own memory (see `docs/product/reference/cli.md`).
-    Migrate(deltaglider_proxy::cli::migrate::MigrateArgs),
-    /// Sync a directory between local and S3 (or between two S3 prefixes).
-    ///
-    /// Do not run it on prefixes that a running proxy writes: each process
-    /// locks a prefix only in its own memory (see `docs/product/reference/cli.md`).
-    Sync(deltaglider_proxy::cli::sync::SyncArgs),
-    /// Purge expired Python-toolchain rehydration cache entries
-    /// (`.deltaglider/tmp/*` with past `dg-expires-at`).
-    Purge(deltaglider_proxy::cli::purge::PurgeArgs),
 }
 
 #[derive(Subcommand, Debug)]
@@ -350,35 +300,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 }
             },
-            // S3 subcommands are async — each owns its own tokio
-            // runtime so the proxy-startup path stays cold when the
-            // binary is invoked purely as a CLI.
-            Command::S3 { action } => match action {
-                S3Command::Ls(args) => run_cli_async(deltaglider_proxy::cli::ls::run(args.clone())),
-                S3Command::Rm(args) => run_cli_async(deltaglider_proxy::cli::rm::run(args.clone())),
-                S3Command::Cp(args) => run_cli_async(deltaglider_proxy::cli::cp::run(args.clone())),
-                S3Command::Stats(args) => {
-                    run_cli_async(deltaglider_proxy::cli::stats::run(args.clone()))
-                }
-                S3Command::Verify(args) => {
-                    run_cli_async(deltaglider_proxy::cli::verify::run(args.clone()))
-                }
-                S3Command::GetBucketAcl(args) => {
-                    run_cli_async(deltaglider_proxy::cli::bucket_acl::get_run(args.clone()))
-                }
-                S3Command::PutBucketAcl(args) => {
-                    run_cli_async(deltaglider_proxy::cli::bucket_acl::put_run(args.clone()))
-                }
-                S3Command::Migrate(args) => {
-                    run_cli_async(deltaglider_proxy::cli::migrate::run(args.clone()))
-                }
-                S3Command::Sync(args) => {
-                    run_cli_async(deltaglider_proxy::cli::sync::run(args.clone()))
-                }
-                S3Command::Purge(args) => {
-                    run_cli_async(deltaglider_proxy::cli::purge::run(args.clone()))
-                }
-            },
+            Command::S3 { .. } => {
+                eprintln!(
+                    "error: the `s3` commands were removed. Use an S3 client against the proxy, \
+                     for example `aws s3 cp <file> s3://<bucket>/ --endpoint-url <proxy URL>`. \
+                     The admin UI shows the statistics, and the delete, migrate and heal jobs \
+                     run on the server."
+                );
+                2
+            }
         };
         std::process::exit(code);
     }
@@ -515,24 +445,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     drop(state_lock);
     Ok(())
-}
-
-/// Run a single async CLI subcommand on its own small tokio runtime.
-/// The proxy's full runtime is heavyweight (blocking threads, the
-/// scheduler-monitor task, etc.); CLI commands need a one-off tokio
-/// runtime that exits with the process.
-fn run_cli_async<F: std::future::Future<Output = i32>>(fut: F) -> i32 {
-    match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        // A CLI command is a background job: its reads pay no share.
-        Ok(rt) => rt.block_on(deltaglider_proxy::deltaglider::spool::as_background(fut)),
-        Err(e) => {
-            eprintln!("error: failed to start tokio runtime: {e}");
-            deltaglider_proxy::cli::config::EXIT_IO
-        }
-    }
 }
 
 async fn async_main(

@@ -501,7 +501,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// `list_objects` deliberately hides references from S3-compatible
     /// callers (a `reference.bin` is an implementation detail, not a
     /// user-visible object). Anything reporting "true storage cost" or
-    /// "honest savings" — the admin dashboard, the CLI `stats` command,
+    /// "honest savings" — the admin dashboard,
     /// the SPA's per-prefix savings chip — must add reference bytes to
     /// the on-disk total. This helper is the supported way to do that
     /// without re-implementing per-backend listing details at the call

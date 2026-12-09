@@ -58,24 +58,6 @@ mod bucket_keyring_test;
 mod bucket_usage_test;
 #[path = "cli_admin_test.rs"]
 mod cli_admin_test;
-#[path = "cli_s3_bucket_acl_test.rs"]
-mod cli_s3_bucket_acl_test;
-#[path = "cli_s3_cp_test.rs"]
-mod cli_s3_cp_test;
-#[path = "cli_s3_ls_test.rs"]
-mod cli_s3_ls_test;
-#[path = "cli_s3_migrate_test.rs"]
-mod cli_s3_migrate_test;
-#[path = "cli_s3_purge_test.rs"]
-mod cli_s3_purge_test;
-#[path = "cli_s3_rm_test.rs"]
-mod cli_s3_rm_test;
-#[path = "cli_s3_stats_test.rs"]
-mod cli_s3_stats_test;
-#[path = "cli_s3_sync_test.rs"]
-mod cli_s3_sync_test;
-#[path = "cli_s3_verify_test.rs"]
-mod cli_s3_verify_test;
 #[path = "concurrency_test.rs"]
 mod concurrency_test;
 #[path = "conditional_rewrite_test.rs"]

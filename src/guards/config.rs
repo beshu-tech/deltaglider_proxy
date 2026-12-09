@@ -373,7 +373,7 @@ fn example_config_names_every_field() {
 /// lock, plus two reads that are not config.
 #[test]
 fn test_modules_do_not_read_process_env() {
-    const ALLOWED: [(&str, &str); 8] = [
+    const ALLOWED: [(&str, &str); 7] = [
         (
             "src/test_root.rs",
             "reads DGP_TEST_REQUIRE_NONROOT (read-only flag of the non-root CI job)",
@@ -389,10 +389,6 @@ fn test_modules_do_not_read_process_env() {
         (
             "src/coordination/health.rs",
             "unsets the SSRF override, under SSRF_ENV_LOCK",
-        ),
-        (
-            "src/cli/aws_creds.rs",
-            "the AWS env credential chain, under ENV_LOCK",
         ),
         (
             "src/config/tests/general.rs",
@@ -506,7 +502,7 @@ fn a_new_request_path_file_is_in_scope_of_the_env_guard() {
     use crate::source_scan::ast::parse;
     assert!(in_request_path("src/api/handlers/brand_new.rs"));
     assert!(in_request_path("src/deltaglider/engine/brand_new.rs"));
-    assert!(!in_request_path("src/cli/cp.rs"));
+    assert!(!in_request_path("src/cli/config.rs"));
     let read = "fn f() { crate::config::env_parse_with_default(\"X\", 1); }";
     assert_eq!(
         env_reads(&parse("src/api/handlers/brand_new.rs", read).prod, true).len(),

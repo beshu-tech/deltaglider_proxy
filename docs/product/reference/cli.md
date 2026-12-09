@@ -16,7 +16,7 @@ The `deltaglider_proxy` binary is both the server and its CLI. With no subcomman
 
 ## Exit codes
 
-All subcommands share one set of exit codes: `0` OK, `2` usage, `3` I/O error, `4` parse error, `5` HTTP error, `6` rejected by validation/server, `7` authentication failure, `8` S3 not found, `9` integrity (hash mismatch), `10` partial success in a recursive operation.
+All subcommands share one set of exit codes: `0` OK, `2` usage, `3` I/O error, `4` parse error, `5` HTTP error, `6` rejected by validation/server, `7` authentication failure.
 
 ## `config lint`
 
@@ -83,62 +83,3 @@ Sends a synthetic request through the admission chain of the running server as a
 ## `--set-bootstrap-password`
 
 Reads one line from stdin, validates password quality, and writes the bcrypt hash to `.deltaglider_bootstrap_hash` in the working directory. It also prints the base64-encoded hash for `DGP_BOOTSTRAP_PASSWORD_HASH` (avoids `$` escaping in Docker/env files). The flag does not change the IAM database, because the key of the database is `DGP_CONFIG_DB_KEY` or the key file next to the database. If the database is still encrypted with the old hash (a database from a release before the config DB key), the flag first re-encrypts it with the config DB key. Exit: `0`, or `1` on empty/weak password, or when the database opens with neither the config DB key nor the current hash (the hash is then not changed).
-
-## `s3` client command family
-
-The `s3` verbs are client commands shaped like the AWS CLI. They talk directly to an S3 endpoint (no running proxy is required), and they read and write the same delta-storage layout that the proxy uses. The metadata that these verbs write is bit-compatible with the metadata that the proxy writes.
-
-**Point these verbs at the storage backend, not at the proxy.** Each verb runs its own copy of the delta engine, so it writes and reads the delta-storage layout (`reference.bin` baselines and `.delta` objects) itself. The proxy refuses requests for these internal key names from S3 clients, and it already applies delta compression to every object that it stores. For these two reasons, the `s3` verbs cannot work through the proxy. Before a verb (`ls`, `cp`, `rm`, `sync`, `stats`, `verify`, `migrate`, `purge`, `get-bucket-acl`, `put-bucket-acl`) sends a request, it sends one unauthenticated `GET /_/health` to `--endpoint-url`. When the answer comes from a DeltaGlider Proxy, the verb stops with exit code `2` and a message that says so. To store objects through the proxy, use any plain S3 client, for example `aws s3 --endpoint-url https://s3.acme.example`.
-
-**Do not run the write and delete verbs on prefixes that a running proxy writes.** The verbs `cp`, `sync`, `rm` and `migrate` change the same `reference.bin` baselines and `.delta` objects that the proxy changes. The proxy locks a prefix while it writes there, but it keeps that lock in its own memory, and a CLI process keeps its own lock in the same way. Neither process can see the lock of the other one. So when `rm` deletes the last object of a prefix, it also deletes the `reference.bin` of that prefix, and a delta that the proxy stores at the same moment can lose the baseline that it needs. The proxy can then not rebuild that object. Run these verbs on a prefix only when no proxy writes to it, for example on a backend before you put a proxy in front of it, or during a maintenance window. Before a write or delete verb sends its first request, it prints this rule once to stderr. The `--quiet` flag hides the note, and a `--dryrun` (for `migrate`, `--dry-run`) does not print it.
-
-| Command | Purpose |
-|---|---|
-| `s3 ls` | List buckets or objects |
-| `s3 cp` | Copy between local paths and S3 with transparent delta compression |
-| `s3 rm` | Remove objects (single key or recursive prefix delete) |
-| `s3 sync` | Sync a directory between local and S3, or between two S3 prefixes |
-| `s3 stats` | Bucket statistics: original/stored bytes, savings %, deltaspace health |
-| `s3 verify` | SHA256 round-trip integrity check of a stored object |
-| `s3 migrate` | Migrate a deltaspace between buckets/accounts through the engine |
-| `s3 purge` | Purge expired Python-toolchain rehydration cache entries (`.deltaglider/tmp/*`) |
-| `s3 get-bucket-acl` / `s3 put-bucket-acl` | Read / update a bucket ACL (canned-ACL or grant flags) |
-
-Exit codes `8` (not found), `9` (integrity), and `10` (partial) are specific to this family. `--help` on each verb lists its flags.
-
-### Credentials
-
-The `s3` verbs read credentials in this order: the `--access-key-id` and `--secret-access-key` flags, then the `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` environment variables, then the profile in `~/.aws/credentials` (selected by `--profile`, then `AWS_PROFILE`, then `default`). A session token from the environment or from the profile's `aws_session_token` is sent with every request, so temporary (STS) credentials work. The `--secret-access-key` flag is deprecated, because other users on the same host can read a command line (for example with `ps`). When you use the flag, the verb prints a warning to stderr. The next major release removes the flag, so set `AWS_SECRET_ACCESS_KEY` or use a profile instead.
-
-### Recursive prefixes
-
-`cp -r`, `rm -r`, `sync`, and `migrate` treat a non-empty source prefix as a directory. `s3://releases/v2` and `s3://releases/v2/` both select only the keys under `v2/`. They do not select keys under a sibling such as `v2-rc/`, and they do not select an object whose key is exactly `v2`. This rule is stricter than `aws s3 rm --recursive`, which matches the raw prefix.
-
-`rm -r` deletes each key with its own request, folder markers (keys that end with `/`) included. It also deletes the folder marker of the directory itself, such as the key `v2/`, when no `--include` or `--exclude` glob narrows the delete.
-
-A download (`cp -r` or `sync` from S3 to a local directory) writes only below the destination directory. The CLI skips a key that contains an empty path segment (for example a leading `/` or `//`), a `.` or `..` segment, a backslash, a drive letter such as `C:`, or a NUL byte. It prints a warning for each skipped key, and the command exits with `10` (partial) or `5`. The CLI also skips folder markers (keys that end with `/`) without a warning.
-
-### Include and exclude globs
-
-`--include` and `--exclude` match the key relative to the source prefix, in `cp -r`, `rm -r`, `sync`, and `migrate`. A glob without a `/` matches the last path segment of the key (`*.zip`). A glob with a `/` matches the whole relative key: `rm -r s3://releases/v2/ --exclude 'tmp/*'` keeps `v2/tmp/`. When a key matches both an include and an exclude glob, the exclude glob wins.
-
-### S3-to-S3 copies
-
-`cp`, `sync`, and `migrate` between two S3 locations keep the source object's Content-Type and user metadata. A `--metadata K=V` flag on `cp` replaces the value of that key. Cache-Control, Content-Disposition, and Content-Encoding are not copied.
-
-### Object size and memory
-
-`cp`, `sync`, `migrate`, and `verify` do not hold a large object in memory. An object of 8 MiB or less is read into memory, because a spool copy costs more than it saves for a small file. A larger upload is first copied into a spool file (in `DGP_SPOOL_DIR`, within the `DGP_SPOOL_MAX_BYTES` budget) and then stored from that file. A download writes the object to a temporary file beside the destination and renames the file into place at the end, so a failed download does not leave a truncated file. An S3-to-S3 copy writes the source into a spool file first. `verify` hashes the object while it reads it. The engine itself reconstructs a delta object in memory when the object is 16 MiB or smaller, and in a spool file when it is larger. The verbs do not read `DGP_SPOOL_THRESHOLD_BYTES` or the proxy config file, so this threshold is fixed; it is lower only when `--max-object-size-mb` is lower. The verbs do read `DGP_SPOOL_DIR` and `DGP_SPOOL_MAX_BYTES`.
-
-`--no-delta` on `cp`, `sync`, and `migrate` stores each object as a plain object, without a delta against the `reference.bin` baseline. The verb sends the user metadata `dg-no-delta: true`, and the engine does not store this hint with the object. An S3 client that stores through the proxy can send the same hint as the header `x-amz-meta-dg-no-delta: true`.
-
-`--max-object-size-mb` sets the size limit of a delta (default 100 MiB), because the xdelta3 work grows with the object size. A delta-eligible file that is larger is stored whole, like any other file, up to 64 GiB, the default of `max_passthrough_object_size`. The verbs do not read the proxy config file, so no setting changes this limit.
-
-### `s3 verify` results
-
-| Output | Exit code | Meaning |
-|---|---|---|
-| `OK` | `0` | The SHA-256 of the downloaded bytes matches the checksum that DeltaGlider stored with the object. |
-| `UNVERIFIABLE` | `0` | The object has no DeltaGlider checksum, because another tool wrote it. The download succeeded, and the line shows the SHA-256 of the bytes. |
-| `MISMATCH` | `9` | The SHA-256 of the downloaded bytes differs from the stored checksum, or the engine found a checksum error while it reconstructed a delta. |
-| `error: object not found` or `error: bucket not found` | `8` | The key or the bucket does not exist. |

@@ -72,7 +72,7 @@ pub mod meta_keys {
     /// derive listing facts from it.
     pub const SEALED: &str = "dg-sealed";
     /// Store hint, not stored: `true` stores a delta-eligible object as
-    /// passthrough (the CLI `--no-delta` flag, `x-amz-meta-dg-no-delta`).
+    /// passthrough (`x-amz-meta-dg-no-delta`).
     pub const NO_DELTA: &str = "dg-no-delta";
 }
 

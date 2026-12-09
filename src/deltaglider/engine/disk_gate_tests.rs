@@ -138,9 +138,6 @@ enum Spool {
     Admitted,
     /// The primitive that the gated, small and read callers share.
     Primitive,
-    /// A write of the CLI (`cp`): the CLI process runs no disk monitor, so
-    /// its spool gate never leaves level ok.
-    NoMonitor,
     /// The space of files that are on the disk already (the kept reference
     /// files of an earlier run): it writes no new bytes.
     OnDisk,
@@ -211,7 +208,6 @@ const SPOOL_SITES: &[(&str, &str, Spool)] = &[
         "rewrite_passthrough",
         Spool::Gated,
     ),
-    ("src/cli/transfer_io.rs", "upload_file", Spool::NoMonitor),
     ("src/deltaglider/range_spool.rs", "adopt", Spool::OnDisk),
 ];
 
@@ -295,13 +291,7 @@ fn every_spool_acquisition_is_classified() {
             Spool::Gated if !asks => {
                 problems.push(format!("{file}::{name} is a write and must ask the gate"))
             }
-            Spool::SmallCodec
-            | Spool::Primitive
-            | Spool::NoMonitor
-            | Spool::Admitted
-            | Spool::OnDisk
-                if asks =>
-            {
+            Spool::SmallCodec | Spool::Primitive | Spool::Admitted | Spool::OnDisk if asks => {
                 problems.push(format!(
                     "{file}::{name} is {class:?} and must not ask the gate"
                 ))

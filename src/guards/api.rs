@@ -195,16 +195,10 @@ fn the_audit_guard_sees_a_far_binding_and_an_inline_map() {
 #[test]
 fn outbound_http_clients_come_from_the_one_guarded_builder() {
     // Clients that no operator-supplied URL reaches, with the reason.
-    const UNGUARDED: [(&str, &str); 2] = [
-        (
-            "src/cli/config.rs",
-            "the admin CLI signs in to the proxy URL the operator typed on the command line",
-        ),
-        (
-            "src/cli/engine_factory.rs",
-            "a 3 s health probe of the endpoint of the CLI verb the operator ran, before it connects",
-        ),
-    ];
+    const UNGUARDED: [(&str, &str); 1] = [(
+        "src/cli/config.rs",
+        "the admin CLI signs in to the proxy URL the operator typed on the command line",
+    )];
     const CONSTRUCTORS: [&str; 6] = [
         "reqwest::Client::builder(",
         "reqwest::ClientBuilder::new(",

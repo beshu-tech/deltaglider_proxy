@@ -145,7 +145,7 @@ HTTP request (axum Router; cross-cutting layers: TraceLayer, body limit, timeout
                              phrase; source guard `no_caller_judges_an_unresolved_bucket`), boot probes + `spawn_watch` (unknown
                              re-probed 5 s→60 s and on health recovery, CAS/non-CAS never on a timer; one 15 s deadline per probe)
   → glob_filter.rs          THE include/exclude glob matcher of replication, lifecycle and Slack (`compile`, `verdict`, `in_scope`; a glob matches the whole key from the bucket root, `*` crosses `/`, exclude wins). A replication rule's filters bound its copies, its mirror deletes (walk + event consumer, via `planner::dest_key_in_scope`) AND Verify; `POST /jobs/filter-preview` (api/admin/filter_preview.rs) runs it on a sample for the editor's Which-objects preview
-  → security.rs             Pure security primitives (validate_bucket_name, bucket_name_is_ip_like, outbound-URL SSRF policy) — unit + proptest, shared by CLI URL parser
+  → security.rs             Pure security primitives (validate_bucket_name, bucket_name_is_ip_like, outbound-URL SSRF policy) — unit + proptest
   → demo.rs                 Embedded UI + admin API router, mounted under /_/
   → session.rs              In-memory session store (OsRng tokens, 4h default TTL)
   → admission/              Admission chain (pre-auth gating):

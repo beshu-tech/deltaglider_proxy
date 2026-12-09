@@ -191,12 +191,10 @@ fn no_v1_encryption_format_remains() {
 
 /// Every object HEAD the server sends is counted in
 /// `deltaglider_backend_head_requests_total`, so the counter can prove
-/// that a path (a client LIST, the folder-size scan) sends none. The CLI
-/// runs in its own process and has no metrics endpoint.
+/// that a path (a client LIST, the folder-size scan) sends none.
 #[test]
 fn every_server_head_request_is_counted() {
-    // The CLI runs in its own process: no metrics endpoint.
-    let offenders = crate::source_scan::ast::outside(&["src/cli/"], |src| {
+    let offenders = crate::source_scan::ast::outside(&[], |src| {
         uncounted_heads(src)
             .into_iter()
             .map(|n| n.to_string())
@@ -336,8 +334,8 @@ fn the_s3_body_guard_sees_a_destructuring_and_a_file_outside_storage() {
     // A file outside `src/storage` that uses the SDK is in scope; one
     // that does not is not (axum and s3s have bodies of their own).
     let sdk = "use aws_sdk_s3::Client;\nfn f(o: O) { let b = o.body; }";
-    assert_eq!(n("src/cli/new.rs", sdk), 1);
-    assert_eq!(n("src/cli/new.rs", "fn f(o: O) { let b = o.body; }"), 0);
+    assert_eq!(n("src/api/new.rs", sdk), 1);
+    assert_eq!(n("src/api/new.rs", "fn f(o: O) { let b = o.body; }"), 0);
 }
 
 /// Conversion marker P1: `FileMetadata::stored_last_modified` is the

@@ -406,44 +406,34 @@ async fn test_admission_trace_matches_public_prefix_after_apply() {
     assert_eq!(body["admission"]["matched"], "public-prefix:dogfood-bucket");
 }
 
-/// Explore #15: the `s3` verbs write the delta layout themselves, so
-/// pointed at the proxy they fail with the proxy's "reserved for internal
-/// use" 400 (or double-encode). The CLI now probes the endpoint and says
-/// that it is a DeltaGlider Proxy, before it sends any object request.
-#[tokio::test]
-async fn test_s3_verbs_refuse_a_deltaglider_proxy_endpoint() {
-    let server = TestServer::builder()
-        .auth("CLIPROXYK", "CLIPROXYS")
-        .bucket("releases")
-        .build()
-        .await;
-    let dir = tempfile::TempDir::new().unwrap();
-    let file = dir.path().join("app.zip");
-    std::fs::write(&file, b"payload").unwrap();
+/// The `s3` command family was removed. Any form of it is a usage error
+/// (exit 2) that names the replacement, and it sends no request.
+#[test]
+fn test_the_removed_s3_commands_name_aws_s3() {
     for args in [
-        vec!["s3", "cp", file.to_str().unwrap(), "s3://releases/app.zip"],
         vec!["s3", "ls", "s3://releases/"],
-        // The raw-SDK verbs take the same probe and message.
-        vec!["s3", "purge", "releases", "--dry-run"],
+        vec![
+            "s3",
+            "cp",
+            "app.zip",
+            "s3://releases/app.zip",
+            "--endpoint-url",
+            "http://x",
+        ],
         vec!["s3", "get-bucket-acl", "s3://releases"],
-        vec!["s3", "put-bucket-acl", "s3://releases", "--acl", "private"],
+        vec!["s3"],
     ] {
         let out = common::proxy_binary()
             .args(&args)
-            .args(["--endpoint-url", &server.endpoint()])
-            .env("AWS_ACCESS_KEY_ID", "CLIPROXYK")
-            .env("AWS_SECRET_ACCESS_KEY", "CLIPROXYS")
-            .env("AWS_REGION", "us-east-1")
             .current_dir(std::env::temp_dir())
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
         assert!(
-            stderr.contains("is a DeltaGlider Proxy"),
+            stderr.contains("were removed") && stderr.contains("aws s3"),
             "{args:?}: {stderr}"
         );
-        assert!(stderr.contains("storage backend"), "{args:?}: {stderr}");
     }
 }
 

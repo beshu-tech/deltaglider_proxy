@@ -584,7 +584,7 @@ fn test_every_root_skip_runs_in_the_nonroot_ci_job() {
             names.push((rel.clone(), c[1].to_string()));
         }
     }
-    assert!(names.len() >= 6, "scan found the root skips ({names:?})");
+    assert!(names.len() >= 5, "scan found the root skips ({names:?})");
     let missing: Vec<_> = names
         .iter()
         .filter(|(_, n)| !job.contains(n.as_str()))
@@ -607,7 +607,7 @@ fn test_every_root_skip_runs_in_the_nonroot_ci_job() {
 /// `dg-no-delta` store hint (not stored).
 #[test]
 fn test_fixtures_come_from_the_write_path() {
-    const ALLOWED: [(&str, &str); 4] = [
+    const ALLOWED: [(&str, &str); 3] = [
         (
             "tests/broken_reference_metadata_test.rs",
             "plants reference metadata that a copy outside the proxy broke (#187)",
@@ -615,10 +615,6 @@ fn test_fixtures_come_from_the_write_path() {
         (
             "tests/replication_test.rs",
             "plants a foreign writer's partial dg-* metadata on purpose",
-        ),
-        (
-            "tests/cli_s3_purge_test.rs",
-            "dg-expires-at is written only by the Python toolchain",
         ),
         (
             "tests/metadata_validation_test.rs",

@@ -69,7 +69,7 @@ pub(crate) const LIFECYCLE_RULE_METADATA_KEY: &str = "dg-lifecycle-rule";
 
 /// Drop the rule provenance markers from metadata a CLIENT copy carries
 /// over. A marker says "this rule wrote the object", and the rule's delete
-/// paths act on it; a copy made by a client (CopyObject, the CLI) was not
+/// paths act on it; a copy made by a client (CopyObject) was not
 /// written by the rule.
 pub(crate) fn strip_rule_provenance(meta: &mut std::collections::HashMap<String, String>) {
     for key in [
@@ -249,8 +249,8 @@ where
 }
 
 /// [`detached_commit`] for a writer that holds no maintenance count and
-/// need not outlive its caller (the CLI, a test): runs `commit` inline with
-/// its ticket.
+/// need not outlive its caller (a test): runs `commit` inline with its ticket.
+#[cfg(test)]
 pub(crate) async fn inline_commit<T, Fut>(commit: impl FnOnce(CommitTicket) -> Fut) -> T
 where
     Fut: std::future::Future<Output = T>,

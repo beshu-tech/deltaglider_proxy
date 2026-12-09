@@ -38,8 +38,8 @@ pub struct BootLimits {
 
 static SHARED: std::sync::OnceLock<SpoolDir> = std::sync::OnceLock::new();
 
-/// Set by the boot ([`SpoolDir::claim_shared`]). A spool that a unit test or
-/// the CLI built on first use also measures its disk, but only the boot's
+/// Set by the boot ([`SpoolDir::claim_shared`]). A spool that a unit test
+/// built on first use also measures its disk, but only the boot's
 /// measure drives the limits of a [`crate::config::Config`]: a test must not
 /// see its limits change with the order of the tests.
 static CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -99,7 +99,7 @@ pub async fn scoped_in<F: std::future::Future>(scope: Option<Arc<str>>, fut: F) 
 pub enum Payer {
     /// A client: its reads count against its share of the budget.
     Principal(Arc<str>),
-    /// A background job (replication, lifecycle, maintenance, the CLI): not
+    /// A background job (replication, lifecycle, maintenance): not
     /// a client, so no share. Only those roots enter this scope.
     Background,
 }

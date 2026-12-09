@@ -221,7 +221,7 @@ pub struct ReferenceScan {
 ///
 /// [`DeltaGliderEngine::list_deltaspace_references`] takes it as its
 /// recommended cap: that walk sends one `get_reference_metadata` (a HEAD
-/// on S3) per baseline. The CLI `stats` command passes no cap.
+/// on S3) per baseline.
 ///
 /// Module-level (rather than associated const on `DeltaGliderEngine`)
 /// so callers can refer to it without specifying the storage backend

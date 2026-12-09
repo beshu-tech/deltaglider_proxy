@@ -533,8 +533,8 @@ impl CommitCount {
 /// The count a write holds while it runs, passed to every write point (a
 /// client or admin write, a copy, a delete): required, so a path cannot
 /// leave it out. A server request path passes [`request_counted`]; only
-/// the CLI and the maintenance jobs can say [`Counted::NoGate`] (source
-/// guard `no_gate_is_named_only_by_the_cli_and_the_jobs`).
+/// the maintenance jobs can say [`Counted::NoGate`] (source guard
+/// `no_gate_is_named_only_by_the_jobs`).
 #[derive(Debug, Clone)]
 pub enum Counted {
     /// The write runs in a task that holds this count to its end.
@@ -543,23 +543,17 @@ pub enum Counted {
     NoGate(NoGateReason),
 }
 
-/// Why a writer holds no count. Built only in the CLI and the maintenance
-/// jobs (see [`Counted`]).
+/// Why a writer holds no count. Built only in the maintenance jobs (see
+/// [`Counted`]).
 #[derive(Debug, Clone, Copy)]
 pub struct NoGateReason(NoGate);
 
 #[derive(Debug, Clone, Copy)]
 enum NoGate {
-    Cli,
     MaintenanceJob,
 }
 
 impl NoGateReason {
-    /// The command line: no server, no gate.
-    pub(crate) fn cli() -> Self {
-        Self(NoGate::Cli)
-    }
-
     /// A maintenance job whose admission supplies the count
     /// (`transfer::admitted`) or that holds the bucket itself.
     pub(crate) fn maintenance_job() -> Self {
@@ -569,7 +563,6 @@ impl NoGateReason {
     /// Who runs without a count, for a log line.
     pub fn label(&self) -> &'static str {
         match self.0 {
-            NoGate::Cli => "the command line",
             NoGate::MaintenanceJob => "a maintenance job",
         }
     }
@@ -1328,7 +1321,7 @@ mod tests {
     )];
 
     /// Code exempt from [`background_writers_are_admitted`], with why.
-    const ADMISSION_EXEMPT: [(&str, &str); 5] = [
+    const ADMISSION_EXEMPT: [(&str, &str); 4] = [
         ("src/deltaglider/", "the engine: its callers are admitted"),
         ("src/storage/", "the backends: below the engine"),
         (
@@ -1339,7 +1332,6 @@ mod tests {
             "src/maintenance/",
             "the jobs that hold the gate and drain it",
         ),
-        ("src/cli/", "offline CLI commands: no server, no gate"),
     ];
 
     /// Is `name` a writer the gate must count: a `transfer::copy_object_*`
@@ -1508,19 +1500,18 @@ mod tests {
         assert!(Counted::By(Arc::new(admitted.commit_count())).reads_ahead());
     }
 
-    /// Source guard (D1, D2): only the CLI and the background jobs build a
+    /// Source guard (D1, D2): only the background jobs build a
     /// `NoGateReason`, or name `BY_ADMISSION` or `inline_commit`; a server
     /// request path passes `request_counted` and `detached_commit`.
     #[test]
-    fn no_gate_is_named_only_by_the_cli_and_the_jobs() {
-        const ALLOWED: [&str; 5] = [
-            "src/cli/",
+    fn no_gate_is_named_only_by_the_jobs() {
+        const ALLOWED: [&str; 4] = [
             "src/maintenance/",
             "src/lifecycle/",
             "src/replication/",
             "src/transfer.rs",
         ];
-        const NAMES: [&str; 3] = ["cli", "maintenance_job", "inline_commit"];
+        const NAMES: [&str; 2] = ["maintenance_job", "inline_commit"];
         let named = |src: &crate::source_scan::ast::Source| {
             NAMES
                 .iter()

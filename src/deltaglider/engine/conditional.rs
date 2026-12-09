@@ -451,7 +451,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     }
 
     /// THE store of an ingested body under its object's write `lock`
-    /// (client writes, engine-routed copies, the CLI): a body in memory is
+    /// (client writes, engine-routed copies): a body in memory is
     /// stored from its buffer (shared, never copied, down to the storage
     /// write), a spooled one from its file with the reservation that its
     /// ingest took for the storage writes. `multipart_etag`: the ETag of a

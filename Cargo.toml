@@ -247,10 +247,6 @@ rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 iam-rs = "0.0.23"
 tower = { version = "0.5", features = ["limit"] }
 s3s = "0.17"
-# Recursive directory walker for `cli::cp -r` (local→s3 path). Also
-# used by tests that walk the filesystem backend tree.
-walkdir = "3"
-
 # #87: the schedule-latency histogram. Tokio refuses the `schedule-latency`
 # feature without `--cfg tokio_unstable` (compile_error!) and on 32-bit
 # targets, so the feature is switched on only where both hold. Cargo reads
@@ -259,6 +255,8 @@ walkdir = "3"
 tokio = { version = "1.53", features = ["schedule-latency"] }
 
 [dev-dependencies]
+# Walks the filesystem backend tree in tests.
+walkdir = "3"
 tokio-test = "0.4"
 # `util` brings ServiceExt::oneshot so cors.rs can drive a request through the
 # CorsLayer and assert the real Access-Control-* response headers (not Debug).

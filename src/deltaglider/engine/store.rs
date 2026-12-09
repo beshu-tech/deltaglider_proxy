@@ -2557,8 +2557,7 @@ mod counter_tests {
     }
 }
 
-/// N1: `dg-no-delta: true` user metadata (the `--no-delta` flag of the CLI,
-/// or `x-amz-meta-dg-no-delta` from an S3 client) stores a delta-eligible
+/// N1: `dg-no-delta: true` user metadata (`x-amz-meta-dg-no-delta` from an S3 client) stores a delta-eligible
 /// object passthrough, and the hint itself is not stored.
 #[cfg(test)]
 mod no_delta_hint_tests {

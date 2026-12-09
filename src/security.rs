@@ -292,9 +292,7 @@ pub fn unknown_access_key_label(attempted: &str) -> String {
     format!("unknown-key:{}", &digest[..12])
 }
 
-/// Canonical S3 bucket-name validator. The CLI URL parser
-/// (`cli/s3_url.rs`) collapses to `validate_bucket_name(name).is_ok()`;
-/// the live S3 request path delegates bucket-name syntax to the upstream
+/// Canonical S3 bucket-name validator. The live S3 request path delegates bucket-name syntax to the upstream
 /// `s3s` framework, so this is the single in-crate source of the rule.
 ///
 /// Enforces the S3 DNS-compatible naming rules — 3-63 chars, lowercase
