@@ -1371,8 +1371,8 @@ mod tests {
     }
 
     /// H18-adjacent: the form-POST write check must honor an IP-scoped Deny.
-    /// Mirrors the exact decision the handler now makes (can_with_context with
-    /// aws:SourceIp), proving a context-free can() would wrongly admit the write.
+    /// Mirrors the exact decision the handler makes (can_with_context with
+    /// aws:SourceIp): an outside IP is refused, an inside IP is allowed.
     #[test]
     fn form_post_write_check_honors_source_ip_scoped_deny() {
         use crate::iam::permissions::permission_to_iam_policy;
@@ -1407,11 +1407,11 @@ mod tests {
             ],
         );
 
-        // Context-free (the OLD, buggy path): the conditioned Deny doesn't fire
-        // because aws:SourceIp is absent → the Allow wins. This is the bypass.
+        // Context-free: aws:SourceIp is absent, and AWS reads a negated operator
+        // on an absent key as true (iam-rs 0.15), so the Deny fires.
         assert!(
-            user.can(S3Action::Write, bucket, key),
-            "context-free can() admits the write (the bug the fix closes)"
+            !user.can(S3Action::Write, bucket, key),
+            "an absent aws:SourceIp must trip the NotIpAddress Deny"
         );
 
         // External IP in context (the FIXED path): the Deny fires → blocked.

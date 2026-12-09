@@ -22,12 +22,13 @@
 //! - **Pattern conditions** (`StringLike`, `StringNotLike`, `ArnLike`,
 //!   `ArnNotLike`, their `IfExists` and set-operator forms) are evaluated here
 //!   with the linear matcher ([`crate::linear_glob`]), with iam-rs's rules for
-//!   missing keys, multi-valued keys and non-string values. iam-rs matches
-//!   them with a recursive search whose cost grows with the text to the power
-//!   of the number of `*`.
+//!   missing keys (a negated operator holds), multi-valued keys, the AWS null
+//!   dataset of a set operator and non-string values. A value with a `${…}`
+//!   variable is left to iam-rs, which interpolates it per request.
 //! - **Policy variables** in a resource (`${iam:username}`, ...) are
-//!   interpolated per request here, with iam-rs's own `interpolate_variables`,
-//!   and the result is matched with the linear matcher like any other glob.
+//!   interpolated per request here, with iam-rs's own `interpolate_variables`;
+//!   a variable with no value matches no resource, and `${*}`, `${?}`, `${$}`
+//!   (literal characters) leave the statement to iam-rs.
 //! - **Other conditions** and anything unusual (`NotAction`, `NotResource`, a
 //!   principal): the statement, or its other conditions, are evaluated by
 //!   iam-rs, alone, against a request that is built once per evaluation and
@@ -44,7 +45,7 @@
 use iam_rs::{
     Arn, ArnMatcher, ConditionBlock, Context, ContextValue, Decision, EvaluationError,
     EvaluationOptions, IAMAction, IAMEffect, IAMOperator, IAMPolicy, IAMRequest, IAMResource,
-    IAMStatement, PolicyEvaluator, Principal, PrincipalId,
+    IAMStatement, PolicyEvaluator, PolicyVariable, Principal, PrincipalId,
 };
 use std::collections::HashMap;
 
@@ -129,27 +130,27 @@ impl ResourcePattern {
     }
 
     /// The shape of a pattern text, as iam-rs reads it (after it interpolated
-    /// the variables, for a templated one). A text that still holds `${` is a
-    /// variable that iam-rs could not resolve: the evaluation errs.
+    /// the variables, for a templated one).
     fn of_text(pattern: &str) -> Self {
         if pattern == "*" {
             return Self::Any;
         }
-        if pattern.contains("${") {
-            return Self::Invalid(format!("unresolved variable in {pattern:?}"));
-        }
-        // iam-rs: `interpolate_variables` (a no-op without `${`), then
-        // `ArnMatcher::from_pattern`, whose error ends the evaluation.
-        if let Err(e) = ArnMatcher::from_pattern(pattern) {
+        // iam-rs: `ArnMatcher::from_resource_pattern` completes a short ARN
+        // with `*` components; its error ends the evaluation.
+        let completed = match Arn::complete_resource_pattern(pattern) {
+            Ok(c) => c,
+            Err(e) => return Self::Invalid(e.to_string()),
+        };
+        if let Err(e) = ArnMatcher::from_pattern(&completed) {
             return Self::Invalid(e.to_string());
         }
-        let Ok(arn) = Arn::parse(pattern) else {
+        let Ok(arn) = Arn::parse(&completed) else {
             return Self::Invalid(format!("unparsable pattern {pattern:?}"));
         };
         let wild = |s: &str| s.contains('*') || s.contains('?');
         // The request ARN's fixed components: partition `aws`, service `s3`,
         // empty region and account.
-        let fixed_match = if !wild(pattern) {
+        let fixed_match = if !wild(&completed) {
             arn.partition == "aws"
                 && arn.service == "s3"
                 && arn.region.is_empty()
@@ -187,6 +188,12 @@ impl ResourcePattern {
         Ok(match self {
             Self::Templated(template) => {
                 let text = iam_rs::interpolate_variables(template, context)?;
+                // iam-rs: a variable with no value matches no resource.
+                if template_variables(template).any(|v| {
+                    PolicyVariable::parse(v).is_ok_and(|v| v.resolve_checked(context).is_none())
+                }) {
+                    return Ok(false);
+                }
                 return Self::of_text(&text).matches(resource, context);
             }
             Self::Any => true,
@@ -197,6 +204,25 @@ impl ResourcePattern {
             Self::Invalid(e) => return Err(EvaluationError::InvalidArn(e.clone())),
         })
     }
+}
+
+/// The `${…}` variables of a template, in iam-rs's scan order.
+fn template_variables(template: &str) -> impl Iterator<Item = &str> {
+    let mut rest = template;
+    std::iter::from_fn(move || {
+        let start = rest.find("${")?;
+        let len = rest[start..].find('}')? + 1;
+        let variable = &rest[start..start + len];
+        rest = &rest[start + len..];
+        Some(variable)
+    })
+}
+
+/// Does a template hold `${*}`, `${?}` or `${$}`? iam-rs matches those as
+/// literal characters, which the linear matcher cannot express.
+fn has_literal_variable(template: &str) -> bool {
+    template_variables(template)
+        .any(|v| PolicyVariable::parse(v).is_ok_and(|v| matches!(v.key.as_str(), "*" | "?" | "$")))
 }
 
 /// How a pattern condition reads a multi-valued context key.
@@ -280,34 +306,65 @@ impl PatternCondition {
         wildcard_match(pattern, text) != self.negated
     }
 
-    /// iam-rs's answer for this condition: true when any value holds.
+    /// iam-rs's answer for this condition (iam-rs 0.15 `evaluate_condition`):
+    /// a positive operator holds when any value holds, a negated one when all do.
     fn holds(&self, context: &Context) -> Result<bool, EvaluationError> {
+        let not_a_string = || {
+            EvaluationError::ConditionError("String condition value must be a string".to_string())
+        };
+        if self.set != SetOperator::None {
+            return self.set_holds(context);
+        }
         for pattern in &self.patterns {
-            let pattern = pattern.as_deref().ok_or_else(|| {
-                EvaluationError::ConditionError(
-                    "String condition value must be a string".to_string(),
-                )
-            })?;
+            let pattern = pattern.as_deref().ok_or_else(not_a_string)?;
             let held = match context.get(&self.key) {
                 Some(ContextValue::String(text)) => self.test(pattern, text),
-                Some(ContextValue::StringList(list)) => match self.set {
-                    SetOperator::ForAnyValue => list.iter().any(|v| self.test(pattern, v)),
-                    SetOperator::ForAllValues => list.iter().all(|v| self.test(pattern, v)),
-                    SetOperator::None => {
-                        return Err(EvaluationError::ConditionError(
-                            "Multivalued context keys require a condition set operator."
-                                .to_string(),
-                        ))
-                    }
-                },
-                Some(_) => false,
-                None => self.if_exists,
+                Some(ContextValue::StringList(list)) => list.iter().any(|v| self.test(pattern, v)),
+                Some(_) => self.negated,
+                None => self.if_exists || self.negated,
             };
-            if held {
+            if self.negated && !held {
+                return Ok(false);
+            }
+            if !self.negated && held {
                 return Ok(true);
             }
         }
-        Ok(false)
+        Ok(self.negated)
+    }
+
+    /// `ForAllValues` / `ForAnyValue` over the whole value set (iam-rs 0.15
+    /// `evaluate_set_operator`); no request value counts as AWS's null dataset.
+    fn set_holds(&self, context: &Context) -> Result<bool, EvaluationError> {
+        let patterns: Vec<&str> = self
+            .patterns
+            .iter()
+            .map(|p| {
+                p.as_deref().ok_or_else(|| {
+                    EvaluationError::ConditionError(
+                        "String condition value must be a string".to_string(),
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let for_all = self.set == SetOperator::ForAllValues;
+        let no_values = for_all && !self.negated;
+        let satisfies = |text: &String| {
+            if self.negated {
+                patterns.iter().all(|p| self.test(p, text))
+            } else {
+                patterns.iter().any(|p| self.test(p, text))
+            }
+        };
+        Ok(match context.get(&self.key) {
+            Some(ContextValue::StringList(list)) if list.is_empty() => no_values,
+            Some(ContextValue::StringList(list)) if for_all => list.iter().all(satisfies),
+            Some(ContextValue::StringList(list)) => list.iter().any(satisfies),
+            Some(ContextValue::String(text)) if text.is_empty() => no_values,
+            Some(ContextValue::String(text)) => satisfies(text),
+            Some(_) => false,
+            None => no_values,
+        })
     }
 }
 
@@ -326,13 +383,17 @@ impl CompiledCondition {
         let mut patterns = Vec::new();
         let mut rest: HashMap<_, _> = HashMap::new();
         for (operator, keys) in &block.conditions {
-            match pattern_operator(operator) {
-                Some(negated) => patterns.extend(
-                    keys.iter()
-                        .map(|(key, value)| PatternCondition::new(operator, negated, key, value)),
-                ),
-                None => {
-                    rest.insert(operator.clone(), keys.clone());
+            for (key, value) in keys {
+                // iam-rs interpolates a `${…}` value per request: it decides those.
+                match pattern_operator(operator) {
+                    Some(negated) if !value.to_json_value().to_string().contains("${") => {
+                        patterns.push(PatternCondition::new(operator, negated, key, value))
+                    }
+                    _ => {
+                        rest.entry(operator.clone())
+                            .or_insert_with(HashMap::new)
+                            .insert(key.clone(), value.clone());
+                    }
                 }
             }
         }
@@ -423,6 +484,9 @@ impl CompiledStatement {
             IAMResource::Single(r) => vec![r.as_str()],
             IAMResource::Multiple(rs) => rs.iter().map(String::as_str).collect(),
         };
+        if patterns.iter().any(|p| has_literal_variable(p)) {
+            return delegated();
+        }
         let resources = patterns.into_iter().map(ResourcePattern::compile).collect();
         Self {
             effect: statement.effect,
@@ -678,6 +742,11 @@ mod tests {
         "arn:aws:s3:::b/${aws:SourceIp}",
         "arn:aws:s3:::b/${s3:prefix, 'k'}*",
         "arn:aws:s3:::b/${unclosed",
+        "arn:aws:s3:::b/${aws:username}/*",
+        "arn:aws:s3:::b/${*}",
+        "arn:aws:s3:::b/${iam:username, '*'}",
+        "arn:aws:s3",
+        "arn:aws:s3:::",
         "arn:aws:s3:::b/${iam:username}/*",
         "arn:aws:s3:::b/${iam:username}",
         "arn:aws:s3:::${iam:username}/*",
@@ -721,6 +790,14 @@ mod tests {
             json!({"ForAnyValue:StringLike": {"s3:prefix": "a*"}}),
             json!({"StringLike": {"s3:prefix": "a*"}, "IpAddress": {"aws:SourceIp": "10.0.0.0/8"}}),
             json!({"StringNotLike": {"s3:prefix": ["a*", "b"], "s3:delimiter": "?"}}),
+            json!({"ForAllValues:StringLike": {"s3:prefix": "a*"}}),
+            json!({"ForAnyValue:StringNotLike": {"s3:prefix": ["a*", "b"]}}),
+            json!({"ForAllValues:StringNotLike": {"s3:prefix": "a*"}}),
+            json!({"StringNotLike": {"s3:max-keys": "1*"}}),
+            json!({"StringLike": {"aws:Tags": ["a*", "c"]}}),
+            json!({"StringLike": {"s3:prefix": "${iam:username}*"}}),
+            json!({"StringNotLike": {"s3:prefix": "${aws:username}*"}}),
+            json!({"StringLike": {"s3:prefix": "${*}"}}),
         ]
     }
 
@@ -989,6 +1066,85 @@ mod tests {
     /// An unparsable pattern errs only when the walk reaches it: an
     /// earlier pattern of the same statement that matches, or a Deny
     /// before it, decides first.
+    /// Every listed condition, as an Allow and as a Deny next to an Allow, in
+    /// contexts with each key absent, empty, single and multi-valued: the
+    /// compiled evaluator equals iam-rs on each (the proptest samples these).
+    #[test]
+    fn every_listed_condition_matches_iam_rs_in_every_listed_context() {
+        let list = |v: &[&str]| ContextValue::StringList(v.iter().map(|s| s.to_string()).collect());
+        let mut contexts = vec![Context::new()];
+        for (key, value) in [
+            ("s3:prefix", ContextValue::String(String::new())),
+            ("s3:prefix", ContextValue::String("a/".into())),
+            ("s3:prefix", ContextValue::String("b".into())),
+            ("s3:prefix", list(&[])),
+            ("s3:prefix", list(&["a/", "b"])),
+            ("s3:max-keys", ContextValue::Number(10.0)),
+            ("aws:Tags", list(&["a", "c"])),
+            ("aws:Tags", list(&["ab", "b"])),
+            ("aws:Tags", ContextValue::String(String::new())),
+            ("aws:SourceIp", ContextValue::String("10.1.2.3".into())),
+            ("s3:delimiter", ContextValue::String("/".into())),
+        ] {
+            let mut ctx = Context::new();
+            ctx.insert(key.into(), value);
+            contexts.push(ctx.clone());
+            ctx.insert("iam:username".into(), ContextValue::String("a".into()));
+            contexts.push(ctx);
+        }
+        for condition in conditions() {
+            let block: iam_rs::ConditionBlock = serde_json::from_value(condition.clone()).unwrap();
+            for deny in [false, true] {
+                let mut conditioned = statement(
+                    if deny {
+                        IAMEffect::Deny
+                    } else {
+                        IAMEffect::Allow
+                    },
+                    "s3:*",
+                    "arn:aws:s3:::b/*",
+                );
+                conditioned.condition = Some(block.clone());
+                let policies = [IAMPolicy::new()
+                    .add_statement(statement(IAMEffect::Allow, "s3:GetObject", "*"))
+                    .add_statement(conditioned)];
+                let compiled = CompiledPolicy::new(&policies);
+                for ctx in &contexts {
+                    for action in [S3Action::Read, S3Action::List] {
+                        let want = reference(&policies, action, "b/k", ctx);
+                        let got = compiled.evaluate(action, "b/k", ctx);
+                        assert!(
+                            same(&want, &got),
+                            "{condition} deny={deny} {action:?} {ctx:?}: iam-rs {want:?}, compiled {got:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// `${*}` in a resource is a literal `*` for iam-rs, so its statement
+    /// goes to iam-rs: the linear matcher would read a wildcard.
+    #[test]
+    fn a_literal_variable_matches_only_its_character() {
+        let policies = [IAMPolicy::new().add_statement(statement(
+            IAMEffect::Allow,
+            "s3:GetObject",
+            "arn:aws:s3:::b/${*}",
+        ))];
+        let compiled = CompiledPolicy::new(&policies);
+        for (resource, want) in [
+            ("b/*", Decision::Allow),
+            ("b/k", Decision::NotApplicable),
+            ("b/", Decision::NotApplicable),
+        ] {
+            let got = compiled.evaluate(S3Action::Read, resource, &Context::new());
+            assert_eq!(got, Ok(want), "{resource}");
+            let reference = reference(&policies, S3Action::Read, resource, &Context::new());
+            assert!(same(&got, &reference), "{resource}");
+        }
+    }
+
     #[test]
     fn an_invalid_pattern_errs_in_iam_rs_order() {
         let ctx = Context::new();
@@ -1170,20 +1326,31 @@ mod tests {
     }
 
     /// A templated resource decides as iam-rs decides, on a user name and on
-    /// a name with no variable value (iam-rs reads it as empty).
+    /// a name with no variable value (AWS: it matches no resource).
     #[test]
     fn a_templated_resource_matches_the_interpolated_text() {
-        let policy = CompiledPolicy::new(&[IAMPolicy::new().add_statement(statement(
+        let policies = [IAMPolicy::new().add_statement(statement(
             IAMEffect::Allow,
             "s3:GetObject",
             "arn:aws:s3:::b/home/${iam:username}/*",
-        ))]);
+        ))];
+        let policy = CompiledPolicy::new(&policies);
         let mut dana = Context::new();
         dana.insert("iam:username".into(), ContextValue::String("dana".into()));
-        let got = |resource: &str, ctx: &Context| policy.evaluate(S3Action::Read, resource, ctx);
+        let got = |resource: &str, ctx: &Context| {
+            let decision = policy.evaluate(S3Action::Read, resource, ctx);
+            assert!(same(
+                &decision,
+                &reference(&policies, S3Action::Read, resource, ctx)
+            ));
+            decision
+        };
         assert_eq!(got("b/home/dana/x", &dana), Ok(Decision::Allow));
         assert_eq!(got("b/home/bob/x", &dana), Ok(Decision::NotApplicable));
-        assert_eq!(got("b/home//x", &Context::new()), Ok(Decision::Allow));
+        assert_eq!(
+            got("b/home//x", &Context::new()),
+            Ok(Decision::NotApplicable)
+        );
     }
 
     /// THE bound of client text: a principal that is not an unconditional

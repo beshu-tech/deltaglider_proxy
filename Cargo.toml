@@ -244,7 +244,7 @@ uuid = { version = "1", features = ["v4"] }
 # tree — saves one full thiserror compile per build).
 prometheus = { version = "0.14", default-features = false, features = ["process"] }
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
-iam-rs = "0.0.23"
+iam-rs = "0.15"
 tower = { version = "0.5", features = ["limit"] }
 s3s = "0.17"
 # #87: the schedule-latency histogram. Tokio refuses the `schedule-latency`

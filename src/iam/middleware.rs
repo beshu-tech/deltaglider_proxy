@@ -161,8 +161,8 @@ pub async fn authorization_middleware(mut request: Request<Body>, next: Next) ->
     // aws:SourceIp — the TCP peer, or the XFF client when the peer is in
     // `DGP_TRUSTED_PROXY_CIDRS` (`extract_client_ip_with_peer`). Without a CIDR
     // list the XFF header is client-written, and a forged one would satisfy
-    // an IP condition. Always set (peer fallback): a `null` value makes
-    // `iam-rs` skip the condition silently.
+    // an IP condition. Always set (peer fallback): an absent key makes a
+    // positive IP condition false and a negated one true.
     let peer_ip = request
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()

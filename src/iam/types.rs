@@ -306,9 +306,9 @@ impl AuthenticatedUser {
         self.name == ANONYMOUS_USER_NAME && self.access_key_id.is_empty()
     }
 
-    /// Context-free check, for TESTS only. With no request context iam-rs
-    /// skips every conditioned statement, so an `aws:SourceIp` Deny never
-    /// fires; on an authz path that is a bypass (S14, class 2). Production
+    /// Context-free check, for TESTS only. With no request context every
+    /// positive condition is false, so an `IpAddress` Deny never fires; on
+    /// an authz path that is a bypass (S14, class 2). Production
     /// code must call [`Self::can_with_context`]; `cfg(test)` makes the
     /// compiler refuse any other use.
     #[cfg(test)]

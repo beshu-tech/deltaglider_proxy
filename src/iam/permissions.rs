@@ -202,7 +202,7 @@ fn resource_to_arn(resource: &str) -> String {
 }
 
 /// Put `aws:SourceIp` into a policy context so IP-scoped conditions fire. With
-/// no IP the key stays absent (iam-rs then skips the condition).
+/// no IP the key stays absent (a positive operator is false, a negated one true).
 pub fn insert_source_ip(context: &mut iam_rs::Context, ip: Option<std::net::IpAddr>) {
     if let Some(ip) = ip {
         context.insert(
@@ -291,7 +291,9 @@ pub(crate) const PROXY_CONTEXT_KEYS: &[(&str, KeyType)] = &[
 /// refuses on `Err`; the policy build contains it. Checks, in order:
 /// - an empty value list (never matches; a Deny with it never fires);
 /// - a negated operator with several values, set-qualified ones too
-///   (AWS: "none of the values"; iam-rs: "misses one", nearly always true);
+///   (iam-rs before 0.15 read "misses one"; stored rules stay contained);
+/// - a positive `ForAllValues:` operator (AWS: true with no request value,
+///   and the proxy sets no multivalued key);
 /// - a `${…}` template in an operator that does not compare text;
 /// - each value, asked of iam-rs itself in a one-condition statement with
 ///   an empty context (iam-rs type-checks a value before the key lookup, so
@@ -308,6 +310,12 @@ pub(crate) fn parse_conditions(c: &serde_json::Value) -> Result<iam_rs::Conditio
             };
             if list.is_some_and(|v| v.is_empty()) {
                 return Err(format!("`{op}` on {key} has no value"));
+            }
+            if op.to_string().starts_with("ForAllValues:") && !op.is_negated_operator() {
+                return Err(format!(
+                    "`{op}` on {key} is true for every request without the key (AWS), and the \
+                     proxy sets no multivalued key: use the operator without `ForAllValues:`"
+                ));
             }
             if op.is_negated_operator() && list.is_some_and(|v| v.len() > 1) {
                 return Err(format!(
@@ -340,6 +348,9 @@ pub(crate) fn parse_conditions(c: &serde_json::Value) -> Result<iam_rs::Conditio
                     false
                 } else if op.is_ip_operator() {
                     *ty == KeyType::Ip
+                } else if op.is_string_operator() || op.is_arn_operator() {
+                    // iam-rs 0.15 reads a negated text operator on a number as true.
+                    *ty != KeyType::Number
                 } else {
                     true
                 };
@@ -415,14 +426,10 @@ fn probe_one_condition_value(
     else {
         return Err(format!("`{op}` on {key} could not be checked"));
     };
-    evaluator.evaluate(&request).map(|_| ()).map_err(|e| {
-        let hint = if *op == iam_rs::IAMOperator::Null {
-            " (`Null` takes true or false without quotes)"
-        } else {
-            ""
-        };
-        format!("`{op}` on {key}: {e}{hint}")
-    })
+    evaluator
+        .evaluate(&request)
+        .map(|_| ())
+        .map_err(|e| format!("`{op}` on {key}: {e}"))
 }
 
 /// Build the S3 resource ARN string from bucket and key.
@@ -945,7 +952,13 @@ fn hidden_by_list_deny(
     name: &str,
     context: &Context,
 ) -> bool {
-    user.is_explicitly_denied(S3Action::List, bucket, name, context)
+    // A LIST of the name itself: without `s3:prefix`, a negated prefix condition hides every name.
+    let mut context = context.clone();
+    context.insert(
+        "s3:prefix".to_string(),
+        iam_rs::ContextValue::String(name.to_string()),
+    );
+    user.is_explicitly_denied(S3Action::List, bucket, name, &context)
 }
 
 /// Can this Deny statement hide some key of `bucket` under `prefix` from a
@@ -2039,6 +2052,154 @@ mod tests {
             !evaluate_iam(&policies, S3Action::List, "b", "", &ctx),
             "StringNotLike [secret/*, private/*] let secret/x through"
         );
+    }
+
+    /// AWS: a negated operator holds when the request has no value for its
+    /// key (iam-rs 0.15); `Null` takes "true" as text.
+    #[test]
+    fn a_negated_condition_holds_when_the_key_is_absent() {
+        let cases = [
+            (
+                "Allow",
+                serde_json::json!({"StringNotLike": {"s3:prefix": "secret/*"}}),
+                S3Action::Read,
+                true,
+            ),
+            (
+                "Allow",
+                serde_json::json!({"StringNotEquals": {"s3:delimiter": "/"}}),
+                S3Action::List,
+                true,
+            ),
+            (
+                "Allow",
+                serde_json::json!({"StringLike": {"s3:prefix": "secret/*"}}),
+                S3Action::Read,
+                false,
+            ),
+            (
+                "Allow",
+                serde_json::json!({"StringNotLikeIfExists": {"s3:prefix": "a*"}}),
+                S3Action::Read,
+                true,
+            ),
+            (
+                "Allow",
+                serde_json::json!({"Null": {"s3:delimiter": "true"}}),
+                S3Action::Read,
+                true,
+            ),
+            (
+                "Allow",
+                serde_json::json!({"Null": {"s3:delimiter": "false"}}),
+                S3Action::Read,
+                false,
+            ),
+            (
+                "Deny",
+                serde_json::json!({"NotIpAddress": {"aws:SourceIp": "10.0.0.0/8"}}),
+                S3Action::Read,
+                false,
+            ),
+        ];
+        for (effect, cond, action, want) in cases {
+            let rule = with_cond(p(effect, &["read", "list"], &["b/*"]), cond.clone());
+            assert!(
+                validate_permissions(std::slice::from_ref(&rule)).is_ok(),
+                "{cond}"
+            );
+            let mut rules = vec![rule];
+            if effect == "Deny" {
+                rules.push(p("Allow", &["read", "list"], &["b/*"]));
+            }
+            let policies: Vec<_> = rules.iter().map(permission_to_iam_policy).collect();
+            assert_eq!(
+                evaluate_iam(&policies, action, "b", "k", &Context::new()),
+                want,
+                "{effect} {cond} {action:?}"
+            );
+        }
+    }
+
+    /// A positive `ForAllValues:` operator is true for a request without the
+    /// key or with an empty one (AWS, iam-rs 0.15): refused, and a stored
+    /// Allow with it grants nothing, so a root LIST stays refused.
+    #[test]
+    fn for_all_values_grants_nothing_on_an_absent_or_empty_key() {
+        let rule = with_cond(
+            p("Allow", &["read", "list"], &["b/*"]),
+            serde_json::json!({"ForAllValues:StringLike": {"s3:prefix": "home/*"}}),
+        );
+        assert!(validate_permissions(std::slice::from_ref(&rule)).is_err());
+        let policies = vec![permission_to_iam_policy(&rule)];
+        let root = Context::new().with_string("s3:prefix", "");
+        assert!(!evaluate_iam(&policies, S3Action::List, "b", "", &root));
+        assert!(!evaluate_iam(
+            &policies,
+            S3Action::Read,
+            "b",
+            "k",
+            &Context::new()
+        ));
+    }
+
+    /// iam-rs 0.15 reads a negated text operator on a number key as true:
+    /// refused, and a stored Allow with it grants nothing.
+    #[test]
+    fn a_text_operator_on_a_number_key_grants_nothing() {
+        let rule = with_cond(
+            p("Allow", &["list"], &["b"]),
+            serde_json::json!({"StringNotEquals": {"s3:max-keys": "5"}}),
+        );
+        assert!(validate_permissions(std::slice::from_ref(&rule)).is_err());
+        let policies = vec![permission_to_iam_policy(&rule)];
+        let mut ctx = Context::new();
+        ctx.insert("s3:max-keys".into(), iam_rs::ContextValue::Number(5.0));
+        assert!(!evaluate_iam(&policies, S3Action::List, "b", "", &ctx));
+    }
+
+    /// The documented recipe: a Deny on `list` with `StringNotLike` on
+    /// `s3:prefix` hides only the names outside its pattern in a filtered
+    /// LIST, which evaluates each name as the prefix of a LIST.
+    #[test]
+    fn a_negated_prefix_list_deny_hides_only_names_outside_its_pattern() {
+        let user = user_of(vec![
+            p(
+                "Allow",
+                &["read", "write", "list", "delete"],
+                &["db-archive/home/dana/*"],
+            ),
+            p("Allow", &["read"], &["db-archive/shared/*"]),
+            with_cond(
+                p("Deny", &["list"], &["db-archive/*"]),
+                serde_json::json!({"StringNotLike": {"s3:prefix": "home/dana/*"}}),
+            ),
+        ]);
+        let ctx = Context::new();
+        assert!(user_can_see_listed_key(
+            &user,
+            "db-archive",
+            "home/dana/reports/x",
+            &ctx
+        ));
+        assert!(user_can_see_common_prefix(
+            &user,
+            "db-archive",
+            "home/dana/reports/",
+            &ctx
+        ));
+        assert!(!user_can_see_listed_key(
+            &user,
+            "db-archive",
+            "shared/x",
+            &ctx
+        ));
+        assert!(!user_can_see_common_prefix(
+            &user,
+            "db-archive",
+            "shared/",
+            &ctx
+        ));
     }
 
     /// B075: a condition value iam-rs cannot evaluate (a /33 network) must
@@ -3343,10 +3504,13 @@ mod review_b5_tests {
     #[test]
     fn validate_refuses_values_iam_rs_cannot_read() {
         let bad = [
-            serde_json::json!({"Null": {"aws:SourceIp": "true"}}),
-            serde_json::json!({"Null": {"aws:SourceIp": ["true"]}}),
+            serde_json::json!({"Null": {"aws:SourceIp": "yes"}}),
+            serde_json::json!({"Null": {"aws:SourceIp": 1}}),
+            serde_json::json!({"ForAllValues:StringLike": {"s3:prefix": "home/*"}}),
+            serde_json::json!({"ForAllValues:StringEquals": {"aws:Tags": "a"}}),
+            serde_json::json!({"StringNotEquals": {"s3:max-keys": "5"}}),
             serde_json::json!({"StringEquals": {"s3:prefix": 5}}),
-            serde_json::json!({"DateLessThan": {"aws:CurrentTime": 1700000000}}),
+            serde_json::json!({"DateLessThan": {"aws:CurrentTime": "soon"}}),
             serde_json::json!({"ArnLike": {"aws:SourceArn": 5}}),
             serde_json::json!({"StringEqualsIfExists": {"s3:prefix": 5}}),
             serde_json::json!({"StringLike": {"s3:prefix": []}}),
@@ -3362,6 +3526,11 @@ mod review_b5_tests {
         // The shapes that work stay accepted.
         let good = [
             serde_json::json!({"Null": {"aws:SourceIp": false}}),
+            serde_json::json!({"Null": {"aws:SourceIp": "true"}}),
+            serde_json::json!({"Null": {"aws:SourceIp": ["true"]}}),
+            serde_json::json!({"DateLessThan": {"aws:CurrentTime": 1700000000}}),
+            serde_json::json!({"ForAllValues:StringNotLike": {"s3:prefix": "a/*"}}),
+            serde_json::json!({"ForAnyValue:StringLike": {"s3:prefix": "a/*"}}),
             serde_json::json!({"StringLike": {"s3:prefix": ["a/*", "b/*"]}}),
             serde_json::json!({"StringLike": {"s3:prefix": "home/${iam:username}/*"}}),
             serde_json::json!({"NotIpAddress": {"aws:SourceIp": "10.0.0.0/8"}}),
@@ -3578,7 +3747,7 @@ mod review_b5_tests {
                     &["b/*"],
                     Some(serde_json::json!({
                         "StringLike": {"s3:prefix": "zzz*"},
-                        "Null": {"aws:SourceIp": "true"}
+                        "IpAddress": {"aws:SourceIp": "10.0.0.0/33"}
                     })),
                 ),
             ];
