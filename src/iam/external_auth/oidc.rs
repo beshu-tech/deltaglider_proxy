@@ -8,7 +8,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use jsonwebtoken::{decode, DecodingKey, Validation};
 use parking_lot::RwLock;
-use rand::Rng;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
 use crate::security::{jwt_alg_is_allowed, validate_outbound_url, UrlKind};
@@ -365,7 +365,7 @@ impl OidcProvider {
 
         // Generate PKCE code verifier (43-128 chars of URL-safe random)
         let mut verifier_bytes = [0u8; 32];
-        rand::rngs::OsRng.fill(&mut verifier_bytes);
+        crate::security::os_rng().fill(&mut verifier_bytes);
         let pkce_verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
 
         // S256 code challenge
@@ -374,7 +374,7 @@ impl OidcProvider {
 
         // Generate nonce
         let mut nonce_bytes = [0u8; 16];
-        rand::rngs::OsRng.fill(&mut nonce_bytes);
+        crate::security::os_rng().fill(&mut nonce_bytes);
         let nonce = hex::encode(nonce_bytes);
 
         let prompt = prompt_param(&self.issuer_url, &self.extra_config);
@@ -801,7 +801,7 @@ mod tests {
     fn test_pkce_verifier_format() {
         // Verify PKCE verifier is URL-safe base64, correct length
         let mut verifier_bytes = [0u8; 32];
-        rand::thread_rng().fill(&mut verifier_bytes);
+        rand::rng().fill(&mut verifier_bytes);
         let verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
         assert!(verifier.len() >= 43, "PKCE verifier should be >= 43 chars");
         // Verify it only contains URL-safe chars
@@ -828,20 +828,20 @@ mod tests {
     /// `iss`. The token check must accept it too, or every login fails.
     #[test]
     fn id_token_issuer_tolerates_the_trailing_slash_discovery_accepts() {
-        let enc = |v: serde_json::Value| URL_SAFE_NO_PAD.encode(v.to_string());
+        // A real HS256 signature: only the issuer check can refuse the token.
+        const SECRET: &[u8] = b"0123456789abcdef0123456789abcdef";
         let token_with_iss = |iss: &str| {
-            format!(
-                "{}.{}.{}",
-                enc(serde_json::json!({"alg": "RS256", "kid": "k"})),
-                enc(serde_json::json!({"iss": iss, "aud": "dgp", "exp": 4_000_000_000u64})),
-                URL_SAFE_NO_PAD.encode(b"sig")
+            jsonwebtoken::encode(
+                &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+                &serde_json::json!({"iss": iss, "aud": "dgp", "exp": 4_000_000_000u64}),
+                &jsonwebtoken::EncodingKey::from_secret(SECRET).unwrap(),
             )
+            .unwrap()
         };
         let check = |configured: &str, iss: &str| {
-            let mut v = id_token_validation(jsonwebtoken::Algorithm::RS256, "dgp", configured);
-            v.insecure_disable_signature_validation();
-            decode::<serde_json::Value>(&token_with_iss(iss), &DecodingKey::from_secret(b""), &v)
-                .is_ok()
+            let v = id_token_validation(jsonwebtoken::Algorithm::HS256, "dgp", configured);
+            let key = DecodingKey::from_secret(SECRET).unwrap();
+            decode::<serde_json::Value>(&token_with_iss(iss), &key, &v).is_ok()
         };
         assert!(check("https://idp.example.com", "https://idp.example.com/"));
         assert!(check("https://idp.example.com/", "https://idp.example.com"));

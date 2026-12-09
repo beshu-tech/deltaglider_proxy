@@ -623,7 +623,7 @@ advanced:
                 protect_younger_than: Some("1d".into()),
             }),
         ];
-        let schema = serde_json::to_value(schemars::schema_for!(LifecycleAction)).unwrap();
+        let schema = serde_json::to_value(crate::config::root_schema::<LifecycleAction>()).unwrap();
         for a in actions {
             let v = serde_json::to_value(&a).unwrap();
             let errs = check(&schema, &schema, &v, "action");
@@ -2326,10 +2326,10 @@ mod source_guards {
             AccessSection, AdmissionSection, AdvancedSection, StorageSection,
         };
         let schemas = [
-            serde_json::to_value(schemars::schema_for!(AdmissionSection)).unwrap(),
-            serde_json::to_value(schemars::schema_for!(AccessSection)).unwrap(),
-            serde_json::to_value(schemars::schema_for!(StorageSection)).unwrap(),
-            serde_json::to_value(schemars::schema_for!(AdvancedSection)).unwrap(),
+            serde_json::to_value(crate::config::root_schema::<AdmissionSection>()).unwrap(),
+            serde_json::to_value(crate::config::root_schema::<AccessSection>()).unwrap(),
+            serde_json::to_value(crate::config::root_schema::<StorageSection>()).unwrap(),
+            serde_json::to_value(crate::config::root_schema::<AdvancedSection>()).unwrap(),
         ];
         let mut names = std::collections::BTreeSet::new();
         schemas.iter().for_each(|s| property_names(s, &mut names));

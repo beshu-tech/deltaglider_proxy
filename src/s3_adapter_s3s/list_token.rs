@@ -77,12 +77,12 @@ static TOKEN_KEYS: std::sync::OnceLock<Vec<TokenKey>> = std::sync::OnceLock::new
 fn hkdf_sha256_32(salt: &[u8], ikm: &[u8], info: &[u8]) -> [u8; 32] {
     let zeros = [0u8; 32];
     let salt = if salt.is_empty() { &zeros[..] } else { salt };
-    let mut extract =
-        <Hmac<Sha256> as Mac>::new_from_slice(salt).expect("HMAC takes a key of any size");
+    let mut extract = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(salt)
+        .expect("HMAC takes a key of any size");
     extract.update(ikm);
     let prk = extract.finalize().into_bytes();
-    let mut expand =
-        <Hmac<Sha256> as Mac>::new_from_slice(&prk).expect("HMAC takes a key of any size");
+    let mut expand = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&prk)
+        .expect("HMAC takes a key of any size");
     expand.update(info);
     expand.update(&[1]);
     expand.finalize().into_bytes().into()
@@ -110,9 +110,9 @@ pub fn install_list_token_keys(keys: &crate::config_db::ConfigDbKeys) {
 
 fn token_keys() -> &'static [TokenKey] {
     TOKEN_KEYS.get_or_init(|| {
-        use rand::RngCore;
+        use rand::Rng;
         let mut k = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut k);
+        crate::security::os_rng().fill_bytes(&mut k);
         vec![k]
     })
 }
@@ -216,9 +216,9 @@ pub(super) fn seal_cursor_with(
     binding: TokenBinding<'_>,
 ) -> String {
     use base64::Engine as _;
-    use rand::RngCore;
+    use rand::Rng;
     let mut nonce = [0u8; NONCE_LEN];
-    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    crate::security::os_rng().fill_bytes(&mut nonce);
     let cipher = Aes256Gcm::new(key.into());
     let aad = binding.aad(cursor.proof.is_some());
     let plain = match &cursor.proof {
@@ -227,7 +227,7 @@ pub(super) fn seal_cursor_with(
     };
     let sealed = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &Nonce::try_from(&(&nonce)[..]).expect("a 12-byte nonce"),
             Payload {
                 msg: &plain,
                 aad: &aad,
@@ -283,7 +283,7 @@ pub(super) fn open_with(
         keys.iter().find_map(|key| {
             Aes256Gcm::new(key.into())
                 .decrypt(
-                    Nonce::from_slice(nonce),
+                    &Nonce::try_from(nonce).expect("a 12-byte nonce"),
                     Payload {
                         msg: sealed,
                         aad: &aad,
@@ -483,7 +483,7 @@ mod tests {
             let aad = B.aad(proof);
             let sealed = Aes256Gcm::new((&key).into())
                 .encrypt(
-                    Nonce::from_slice(&nonce),
+                    &Nonce::try_from(&(&nonce)[..]).expect("a 12-byte nonce"),
                     Payload {
                         msg: plain,
                         aad: &aad,

@@ -63,7 +63,7 @@ async fn create_user(
 // ============================================================================
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut mac = HmacSha256::new_from_slice(key).unwrap();
+    let mut mac = <HmacSha256 as hmac::KeyInit>::new_from_slice(key).unwrap();
     mac.update(data);
     mac.finalize().into_bytes().to_vec()
 }

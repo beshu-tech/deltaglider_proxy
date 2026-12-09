@@ -316,7 +316,7 @@ mod released_2_1_0 {
         let aad = aad(b.bucket, b.prefix, b.delimiter);
         Aes256Gcm::new(key.into())
             .decrypt(
-                Nonce::from_slice(nonce),
+                &Nonce::try_from(nonce).expect("a 12-byte nonce"),
                 Payload {
                     msg: sealed,
                     aad: &aad,

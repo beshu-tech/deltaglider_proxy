@@ -2,9 +2,9 @@
 
 //! In-memory session store for admin GUI authentication.
 
+use crate::security::os_rng;
 use parking_lot::RwLock;
-use rand::rngs::OsRng;
-use rand::Rng;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -290,7 +290,7 @@ impl SessionStore {
         kind: SessionKind,
     ) -> String {
         let mut bytes = [0u8; 32];
-        OsRng.fill(&mut bytes);
+        os_rng().fill(&mut bytes);
         let token = hex::encode(bytes);
 
         let mut sessions = self.sessions.write();

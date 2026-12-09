@@ -299,10 +299,10 @@ fn repair_key_file_mode(_path: &Path) {}
 /// Write a new random key (32 bytes, hex) with mode 0600. `create_new` makes
 /// sure that a concurrent writer never replaces a key file.
 fn generate_key_file(path: &Path) -> Result<DbSecret, String> {
-    use rand::RngCore;
+    use rand::Rng;
     use std::io::Write;
     let mut bytes = Zeroizing::new([0u8; 32]);
-    rand::rngs::OsRng.fill_bytes(bytes.as_mut());
+    crate::security::os_rng().fill_bytes(bytes.as_mut());
     let key = DbSecret::new(hex::encode(bytes.as_ref()));
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);

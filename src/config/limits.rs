@@ -14,7 +14,7 @@
 //! config apply only derives the per-upload values again from it.
 
 use super::EnvLookup;
-use schemars::{gen::SchemaGenerator, schema::Schema, JsonSchema};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::path::{Path, PathBuf};
 
@@ -150,31 +150,14 @@ impl<'de> Deserialize<'de> for BytesOrAuto {
 }
 
 impl JsonSchema for BytesOrAuto {
-    fn schema_name() -> String {
-        "BytesOrAuto".to_string()
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "BytesOrAuto".into()
     }
     fn json_schema(gen: &mut SchemaGenerator) -> Schema {
-        use schemars::schema::{InstanceType, Metadata, SchemaObject, SubschemaValidation};
-        let word = SchemaObject {
-            instance_type: Some(InstanceType::String.into()),
-            enum_values: Some(vec![serde_json::json!("auto")]),
-            ..Default::default()
-        };
-        SchemaObject {
-            metadata: Some(Box::new(Metadata {
-                description: Some(
-                    "A number of bytes, or the word auto (derived from the disk at boot)."
-                        .to_string(),
-                ),
-                ..Default::default()
-            })),
-            subschemas: Some(Box::new(SubschemaValidation {
-                any_of: Some(vec![gen.subschema_for::<u64>(), word.into()]),
-                ..Default::default()
-            })),
-            ..Default::default()
-        }
-        .into()
+        schemars::json_schema!({
+            "description": "A number of bytes, or the word auto (derived from the disk at boot).",
+            "anyOf": [gen.subschema_for::<u64>(), { "type": "string", "enum": ["auto"] }]
+        })
     }
 }
 

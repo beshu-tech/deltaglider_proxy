@@ -6,10 +6,9 @@
 //! an admin gets the full [`CapacityStatus`], every other session the
 //! separate [`BrowserView`] (no path, no backend name, no free-space figure).
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::extract::{ConnectInfo, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -36,7 +35,7 @@ fn status_now(state: &AdminState) -> CapacityStatus {
 
 pub async fn storage_status(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     headers: HeaderMap,
 ) -> Response {
     let status = status_now(&state);

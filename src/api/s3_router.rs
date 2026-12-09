@@ -519,7 +519,7 @@ where
 
     // Form-POST upload interceptor (`POST /<bucket>` with
     // `Content-Type: multipart/form-data`). The pre-fix `2abe031`
-    // attempt used `.route("/:bucket", post(...))` which broke the s3s
+    // attempt used `.route("/{bucket}", post(...))` which broke the s3s
     // parity tests catastrophically — `.route` claims the slot for ALL
     // methods, so `PUT /:bucket` (CreateBucket) and other POSTs (?delete
     // batch, CreateMultipartUpload) returned 405. The right shape is a
@@ -937,7 +937,7 @@ mod backend_share_tests {
                 }
             };
         let app = Router::new()
-            .route("/:bucket/:key", axum::routing::get(handler))
+            .route("/{bucket}/{key}", axum::routing::get(handler))
             .layer(middleware::from_fn_with_state(
                 RequestSlots {
                     global: Arc::new(tokio::sync::Semaphore::new(

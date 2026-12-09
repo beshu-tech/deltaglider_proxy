@@ -4,13 +4,12 @@
 
 use crate::api::admin::extract::{AdminJson, AdminQuery};
 use axum::{
-    extract::{ConnectInfo, Path, State},
+    extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -159,7 +158,7 @@ fn extract_oauth_state_cookie(headers: &HeaderMap) -> Option<String> {
 /// Accepts optional `?next=/path` for post-login deep linking.
 pub async fn oauth_authorize(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     Path(provider_name): Path<String>,
     AdminQuery(params): AdminQuery<OAuthAuthorizeQuery>,
     req_headers: HeaderMap,
@@ -287,7 +286,7 @@ pub async fn oauth_authorize(
 /// creates a session, and redirects to the admin UI.
 pub async fn oauth_callback(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     AdminQuery(params): AdminQuery<OAuthCallbackQuery>,
     req_headers: HeaderMap,
 ) -> Response {

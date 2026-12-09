@@ -415,7 +415,7 @@ fn derive_v4_signing_key(secret_access_key: &str, date: &str, region: &str) -> [
 }
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC key init");
+    let mut mac = <HmacSha256 as hmac::KeyInit>::new_from_slice(key).expect("HMAC key init");
     mac.update(data);
     let out = mac.finalize().into_bytes();
     let mut arr = [0u8; 32];

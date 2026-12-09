@@ -920,7 +920,7 @@ pub(crate) async fn start() -> (String, Arc<FakeS3>) {
         };
     let app = axum::Router::new()
         .route(
-            "/:bucket/*key",
+            "/{bucket}/{*key}",
             axum::routing::any(
                 move |method: Method,
                       uri: Uri,
@@ -1137,8 +1137,8 @@ pub(crate) async fn start() -> (String, Arc<FakeS3>) {
                 }
             }),
         )
-        .route("/:bucket", axum::routing::any(on_bucket_handler.clone()))
-        .route("/:bucket/", axum::routing::any(on_bucket_handler))
+        .route("/{bucket}", axum::routing::any(on_bucket_handler.clone()))
+        .route("/{bucket}/", axum::routing::any(on_bucket_handler))
         // S3 takes bodies of any size; axum's 2 MiB default refused a
         // streamed object PUT with 413.
         .layer(axum::extract::DefaultBodyLimit::disable())

@@ -735,7 +735,7 @@ impl SigV4Params {
 /// The `x-amz-*` headers that stay unsigned although they are allowed:
 /// CloudFront adds `x-amz-cf-id` to every request it forwards, and it has no
 /// S3 meaning.
-const UNSIGNED_AMZ_EXEMPT: [&str; 1] = ["x-amz-cf-id"];
+pub(crate) const UNSIGNED_AMZ_EXEMPT: [&str; 1] = ["x-amz-cf-id"];
 
 /// Refuse a request with an `x-amz-*` header that its signed-header list
 /// (`X-Amz-SignedHeaders`, or `SignedHeaders=` of the `Authorization`

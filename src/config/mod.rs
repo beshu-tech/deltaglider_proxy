@@ -901,6 +901,7 @@ pub struct TlsConfig {
 // so a backend meant to encrypt stored plaintext. The JSON schema stays
 // open: a named backend flattens this enum next to `name` and `encryption`.
 #[serde(tag = "type", rename_all = "lowercase", from = "StrictBackendConfig")]
+#[schemars(!from)]
 pub enum BackendConfig {
     /// Filesystem backend for local storage/development
     Filesystem {
@@ -1296,6 +1297,13 @@ pub(crate) fn normalize_bucket_policies(
     Ok(())
 }
 
+/// THE root schema of a config type: draft-07, the dialect the admin YAML editor reads.
+pub fn root_schema<T: JsonSchema>() -> schemars::Schema {
+    schemars::generate::SchemaSettings::draft07()
+        .into_generator()
+        .into_root_schema_for::<T>()
+}
+
 /// Root keys of a FLAT-shape document that `Config` does not know. The flat
 /// shape keeps serde's lenient default (review 4 config-11: a
 /// `deny_unknown_fields` there would stop an existing file from booting), so
@@ -1307,8 +1315,8 @@ pub fn unknown_flat_root_keys(doc: &serde_yaml::Value) -> Vec<String> {
     let Some(map) = doc.as_mapping() else {
         return Vec::new();
     };
-    let schema = schemars::schema_for!(Config);
-    let known = schema.schema.object.as_ref().map(|o| &o.properties);
+    let schema = root_schema::<Config>();
+    let known = schema.get("properties").and_then(|p| p.as_object());
     map.keys()
         .filter_map(|k| k.as_str())
         .filter(|k| !known.is_some_and(|p| p.contains_key(*k)))
@@ -2515,11 +2523,11 @@ impl Config {
         }
 
         // Generate a random 16-character password
-        use rand::Rng;
-        let mut rng = rand::thread_rng();
+        use rand::RngExt;
+        let mut rng = rand::rng();
         let password: String = (0..16)
             .map(|_| {
-                let idx = rng.gen_range(0..62);
+                let idx = rng.random_range(0..62);
                 match idx {
                     0..=9 => (b'0' + idx) as char,
                     10..=35 => (b'a' + idx - 10) as char,
@@ -3101,8 +3109,8 @@ pub fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> Result<(), ConfigEr
     // more ceremony. OsRng is strictly overkill for a name suffix; a pid +
     // nanos + random u64 is collision-resistant enough for config files
     // written O(once per human action).
-    use rand::Rng as _;
-    let suffix: u64 = rand::thread_rng().gen();
+    use rand::RngExt as _;
+    let suffix: u64 = rand::rng().random();
     let tmp_name = format!(".{}.tmp.{:x}", filename, suffix);
     let tmp_path = parent.join(tmp_name);
 

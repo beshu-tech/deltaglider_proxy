@@ -216,10 +216,10 @@ impl<'de> Deserialize<'de> for SourceIpEntry {
 }
 
 impl schemars::JsonSchema for SourceIpEntry {
-    fn schema_name() -> String {
-        "SourceIpEntry".to_string()
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SourceIpEntry".into()
     }
-    fn json_schema(gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+    fn json_schema(gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         // Reads as a string in the schema — the parse-time validation
         // is a serde concern, not a schema concern.
         <String as schemars::JsonSchema>::json_schema(gen)

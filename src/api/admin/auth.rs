@@ -606,7 +606,7 @@ fn request_client_ip(
 /// POST /api/admin/login — verify password, set session cookie.
 pub async fn login(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     req_headers: HeaderMap,
     AdminJson(body): AdminJson<LoginRequest>,
 ) -> impl IntoResponse {
@@ -735,7 +735,7 @@ pub async fn logout(State(state): State<Arc<AdminState>>, headers: HeaderMap) ->
 /// GET /api/admin/session — check if current session is valid.
 pub async fn check_session(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     headers: HeaderMap,
 ) -> impl IntoResponse {
     let client_ip = request_client_ip(&headers, connect_info.as_ref());
@@ -790,7 +790,7 @@ pub(crate) fn whoami_mode(state: &IamState) -> &'static str {
 /// GET /api/whoami — returns current auth mode and (if session exists) the logged-in user.
 pub async fn whoami(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     headers: HeaderMap,
 ) -> Json<WhoamiResponse> {
     let mode = whoami_mode(&state.iam_state.load());
@@ -851,7 +851,7 @@ pub async fn whoami(
 /// which mints a **S3BrowserLift** cookie for hard-refresh credential restore).
 pub async fn resolve_iam_identity(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     req_headers: HeaderMap,
     AdminJson(body): AdminJson<ResolveIamIdentityRequest>,
 ) -> Result<Json<WhoamiResponse>, AuthReject> {
@@ -1000,7 +1000,7 @@ fn resolve_effective_iam_user_from_parts(
 /// Requires both access_key_id AND secret_access_key for authentication.
 pub async fn login_as(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     req_headers: HeaderMap,
     AdminJson(body): AdminJson<LoginAsRequest>,
 ) -> Result<impl IntoResponse, AuthReject> {
@@ -1111,7 +1111,7 @@ pub async fn login_as(
 /// IAM admins should continue to use `login-as` + `PUT session/s3-credentials`.
 pub async fn browser_session_connect(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     req_headers: HeaderMap,
     AdminJson(body): AdminJson<BrowserSessionConnectRequest>,
 ) -> Result<impl IntoResponse, AuthReject> {
@@ -1225,7 +1225,7 @@ pub async fn browser_session_connect(
 /// Mints **S3BrowserLift** + anonymous S3 creds so open-mode UI survives hard refresh.
 pub async fn open_browser_connect(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     req_headers: HeaderMap,
     AdminJson(body): AdminJson<OpenBrowserConnectRequest>,
 ) -> Result<impl IntoResponse, AuthReject> {
@@ -1759,7 +1759,7 @@ fn iam_declarative_refusal() -> axum::response::Response {
 /// the browser's bfcache from retaining the secret.
 pub async fn get_s3_session_creds(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     headers: HeaderMap,
 ) -> Result<Response, AdminError> {
     let token = extract_session_token(&state.sessions, &headers)

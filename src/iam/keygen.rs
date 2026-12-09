@@ -2,15 +2,15 @@
 
 //! Cryptographic key generation for IAM users.
 
-use rand::rngs::OsRng;
-use rand::Rng;
+use crate::security::os_rng;
+use rand::RngExt;
 
 /// Generate an AWS-like access key ID (20 chars: "AK" + 18 uppercase alphanumeric).
 pub fn generate_access_key_id() -> String {
-    let mut rng = OsRng;
+    let mut rng = os_rng();
     let chars: Vec<char> = (0..18)
         .map(|_| {
-            let idx = rng.gen_range(0..36);
+            let idx = rng.random_range(0..36);
             if idx < 10 {
                 (b'0' + idx) as char
             } else {
@@ -23,10 +23,10 @@ pub fn generate_access_key_id() -> String {
 
 /// Generate an AWS-like secret access key (40 chars, base64-alphabet).
 pub fn generate_secret_access_key() -> String {
-    let mut rng = OsRng;
+    let mut rng = os_rng();
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     (0..40)
-        .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
+        .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
         .collect()
 }
 

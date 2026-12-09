@@ -142,9 +142,9 @@ async fn observe_env_secret(client: &Client, ns: &str, cr: &DeltaGliderProxy) ->
 
 /// A random config DB key: 32 bytes, hex.
 fn generate_db_key() -> String {
-    use rand::RngCore;
+    use rand::Rng;
     let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -176,8 +176,9 @@ async fn ensure_bootstrap_secret(
         }
         return Ok(());
     }
-    use rand::distributions::{Alphanumeric, DistString};
-    let password = Alphanumeric.sample_string(&mut rand::rngs::OsRng, 32);
+    use rand::distr::{Alphanumeric, SampleString};
+    let password =
+        Alphanumeric.sample_string(&mut rand::rand_core::UnwrapErr(rand::rngs::SysRng), 32);
     let hash = bcrypt::hash(&password, 12).expect("bcrypt with fixed cost cannot fail");
     let hash_b64 = {
         use base64::Engine;

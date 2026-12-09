@@ -38,8 +38,8 @@ static VERSION_KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
 
 /// Pure: the version key for a config DB key (domain-separated HMAC).
 fn derive_version_key(db_key: &str) -> [u8; 32] {
-    let mut mac =
-        Hmac::<Sha256>::new_from_slice(db_key.as_bytes()).expect("HMAC takes a key of any size");
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(db_key.as_bytes())
+        .expect("HMAC takes a key of any size");
     mac.update(b"deltaglider config version key v1");
     mac.finalize().into_bytes().into()
 }
@@ -51,9 +51,9 @@ pub fn install_version_key(db_key: &str) {
 
 fn version_key() -> &'static [u8; 32] {
     VERSION_KEY.get_or_init(|| {
-        use rand::RngCore;
+        use rand::Rng;
         let mut k = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut k);
+        crate::security::os_rng().fill_bytes(&mut k);
         k
     })
 }
@@ -79,8 +79,8 @@ pub(super) fn config_version(cfg: &Config, section: Option<SectionName>) -> Stri
         Some(SectionName::Advanced) => serde_json::to_value(&sectioned.advanced),
     }
     .unwrap_or_default();
-    let mut mac =
-        Hmac::<Sha256>::new_from_slice(version_key()).expect("HMAC takes a key of any size");
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(version_key())
+        .expect("HMAC takes a key of any size");
     mac.update(section.map_or("document", SectionName::as_str).as_bytes());
     mac.update(&serde_json::to_vec(&value).unwrap_or_default());
     hex::encode(&mac.finalize().into_bytes()[..16])

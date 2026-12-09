@@ -2,7 +2,7 @@
 
 //! Test data: deterministic generators and the filesystem xattr reader.
 
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 // === Data generators ===
 
@@ -35,11 +35,11 @@ pub fn big_passthrough_body(len: usize) -> Vec<u8> {
 pub fn mutate_binary(data: &[u8], change_ratio: f64) -> Vec<u8> {
     let mut result = data.to_vec();
     let changes = (data.len() as f64 * change_ratio) as usize;
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     for _ in 0..changes {
-        let idx = rng.gen_range(0..result.len());
-        result[idx] = rng.gen();
+        let idx = rng.random_range(0..result.len());
+        result[idx] = rng.random();
     }
 
     result

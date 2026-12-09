@@ -892,7 +892,12 @@ pub(super) fn apply_get_response_overrides(
         output.cache_control = Some(v.clone());
     }
     if let Some(v) = input.response_expires.as_ref() {
-        output.expires = Some(v.clone());
+        let mut text = Vec::new();
+        if v.format(s3s::dto::TimestampFormat::HttpDate, &mut text)
+            .is_ok()
+        {
+            output.expires = String::from_utf8(text).ok();
+        }
     }
 }
 

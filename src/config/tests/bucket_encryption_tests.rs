@@ -644,7 +644,8 @@ fn a_removed_plaintext_reads_fails_the_load_and_says_what_to_do() {
     let err = serde_yaml::from_str::<BackendEncryptionConfig>("{ mode: sse-kms, kms_key: x }")
         .unwrap_err();
     assert!(err.to_string().contains("unknown field `kms_key`"), "{err}");
-    let schema = serde_json::to_value(schemars::schema_for!(BackendEncryptionConfig)).unwrap();
+    let schema =
+        serde_json::to_value(crate::config::root_schema::<BackendEncryptionConfig>()).unwrap();
     assert!(!schema.to_string().contains("plaintext_reads"));
     assert_eq!(schema["title"], "BackendEncryptionConfig");
 }

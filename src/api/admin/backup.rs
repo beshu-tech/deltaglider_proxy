@@ -39,14 +39,13 @@
 
 use crate::api::admin::extract::AdminQuery;
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, State};
+use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 use crate::config::{BackendConfig, Config};
@@ -701,7 +700,7 @@ async fn export_zip(
 ///     legacy IAM-only flow (same shape as v0.8.0).
 pub async fn import_backup(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     AdminQuery(query): AdminQuery<ImportQuery>,
     headers: HeaderMap,
     body: Bytes,

@@ -58,7 +58,7 @@ pub async fn build_rustls_config(
     } else {
         let subject_alt_names = vec!["localhost".to_string(), "127.0.0.1".to_string()];
         let cert_params = rcgen::CertificateParams::new(subject_alt_names)?;
-        let key_pair = rcgen::KeyPair::generate()?;
+        let key_pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
         let cert = cert_params.self_signed(&key_pair)?;
         let cert_pem = cert.pem();
         let key_pem = key_pair.serialize_pem();

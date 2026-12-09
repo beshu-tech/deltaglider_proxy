@@ -2245,7 +2245,7 @@ fn part_bytes_return_on_abort_complete_and_expiry() {
     let id = fill(&store);
     assert!(full(&store));
     let parts: Vec<_> = (1..=6)
-        .map(|n| (n, format!("\"{:x}\"", Md5::digest(b"x"))))
+        .map(|n| (n, format!("\"{}\"", hex::encode(Md5::digest(b"x")))))
         .collect();
     store.complete_parts(&id, "b", "k", &parts).unwrap();
     store.finish_upload(&id);

@@ -751,7 +751,7 @@ pub async fn cancel_job(
 /// GET /_/api/admin/jobs/bucket/:bucket — session-light tier.
 pub async fn bucket_status(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     headers: axum::http::HeaderMap,
     Path(bucket): Path<super::path_guard::AdminBucket>,
 ) -> Result<Json<serde_json::Value>, AdminError> {

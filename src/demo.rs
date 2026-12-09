@@ -51,30 +51,30 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             get(admin::list_users).post(admin::create_user),
         )
         .route(
-            "/_/api/admin/users/:id",
+            "/_/api/admin/users/{id}",
             put(admin::update_user).delete(admin::delete_user),
         )
         .route(
-            "/_/api/admin/users/:id/rotate-keys",
+            "/_/api/admin/users/{id}/rotate-keys",
             post(admin::rotate_user_keys),
         )
-        .route("/_/api/admin/users/:id/clone", post(admin::clone_user))
+        .route("/_/api/admin/users/{id}/clone", post(admin::clone_user))
         // IAM group management — POST/PUT/DELETE are gated.
         .route(
             "/_/api/admin/groups",
             get(admin::list_groups).post(admin::create_group),
         )
         .route(
-            "/_/api/admin/groups/:id",
+            "/_/api/admin/groups/{id}",
             put(admin::update_group).delete(admin::delete_group),
         )
-        .route("/_/api/admin/groups/:id/clone", post(admin::clone_group))
+        .route("/_/api/admin/groups/{id}/clone", post(admin::clone_group))
         .route(
-            "/_/api/admin/groups/:id/members",
+            "/_/api/admin/groups/{id}/members",
             post(admin::add_group_member),
         )
         .route(
-            "/_/api/admin/groups/:id/members/:user_id",
+            "/_/api/admin/groups/{id}/members/{user_id}",
             delete(admin::remove_group_member),
         )
         // IAM backup restore — export (GET) allowed; import (POST) gated.
@@ -94,7 +94,7 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             get(admin::external_auth::list_providers).post(admin::external_auth::create_provider),
         )
         .route(
-            "/_/api/admin/ext-auth/providers/:id",
+            "/_/api/admin/ext-auth/providers/{id}",
             put(admin::external_auth::update_provider)
                 .delete(admin::external_auth::delete_provider),
         )
@@ -104,7 +104,7 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             get(admin::external_auth::list_mappings).post(admin::external_auth::create_mapping),
         )
         .route(
-            "/_/api/admin/ext-auth/mappings/:id",
+            "/_/api/admin/ext-auth/mappings/{id}",
             put(admin::external_auth::update_mapping).delete(admin::external_auth::delete_mapping),
         )
         // External identities — read-only listing (no mutation), but
@@ -146,7 +146,7 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         // status/phase/counts — no config detail — and only to a principal
         // that may list the bucket (`bucket_view_session`).
         .route(
-            "/_/api/admin/jobs/bucket/:bucket",
+            "/_/api/admin/jobs/bucket/{bucket}",
             get(admin::maintenance_bucket_status),
         )
         // Two views behind ONE admin check (`storage_status`): an admin gets
@@ -173,7 +173,7 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             post(admin::external_auth::test_unsaved_provider),
         )
         .route(
-            "/_/api/admin/ext-auth/providers/:id/test",
+            "/_/api/admin/ext-auth/providers/{id}/test",
             post(admin::external_auth::test_provider),
         )
         .route(
@@ -218,11 +218,11 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         // Gives the UI a per-section scope between the field-level PATCH
         // (too granular) and the document-level APPLY (too coarse).
         .route(
-            "/_/api/admin/config/section/:name",
+            "/_/api/admin/config/section/{name}",
             get(admin::get_section).put(admin::put_section),
         )
         .route(
-            "/_/api/admin/config/section/:name/validate",
+            "/_/api/admin/config/section/{name}/validate",
             post(admin::validate_section),
         )
         .route("/_/api/admin/password", put(admin::change_password))
@@ -247,17 +247,20 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             "/_/api/admin/backends",
             get(admin::list_backends).post(admin::create_backend),
         )
-        .route("/_/api/admin/backends/:name", delete(admin::delete_backend))
         .route(
-            "/_/api/admin/backends/:name/probe",
+            "/_/api/admin/backends/{name}",
+            delete(admin::delete_backend),
+        )
+        .route(
+            "/_/api/admin/backends/{name}/probe",
             post(admin::probe_backend),
         )
         .route(
-            "/_/api/admin/backends/:name/capability-probe",
+            "/_/api/admin/backends/{name}/capability-probe",
             post(admin::probe_backend_capability),
         )
         .route(
-            "/_/api/admin/backends/:name/legacy-key-usage",
+            "/_/api/admin/backends/{name}/legacy-key-usage",
             get(admin::legacy_key_usage),
         )
         .route(
@@ -265,18 +268,18 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             get(admin::list_bucket_origins).post(admin::create_bucket_on_backend),
         )
         .route(
-            "/_/api/admin/buckets/:bucket/migrate",
+            "/_/api/admin/buckets/{bucket}/migrate",
             post(admin::maintenance_start_migrate),
         )
         .route(
-            "/_/api/admin/buckets/:bucket/encryption-preview",
+            "/_/api/admin/buckets/{bucket}/encryption-preview",
             get(admin::bucket_encryption_preview),
         )
         // Usage scanner
         .route("/_/api/admin/usage/scan", post(admin::scan_usage))
         .route("/_/api/admin/usage", get(admin::get_usage))
         .route(
-            "/_/api/admin/usage/bucket/:bucket",
+            "/_/api/admin/usage/bucket/{bucket}",
             get(admin::get_bucket_usage),
         )
         .route(
@@ -368,7 +371,7 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         // Live admin session list + force-logout (revoke a stolen cookie / all
         // sessions of a compromised IAM key) without restarting the proxy.
         .route("/_/api/admin/sessions", get(admin::list_sessions))
-        .route("/_/api/admin/sessions/:id", delete(admin::revoke_session))
+        .route("/_/api/admin/sessions/{id}", delete(admin::revoke_session))
         .route(
             "/_/api/admin/sessions/revoke-user",
             post(admin::revoke_user_sessions),
@@ -382,7 +385,7 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             post(admin::event_outbox_requeue_many),
         )
         .route(
-            "/_/api/admin/event-outbox/:id/requeue",
+            "/_/api/admin/event-outbox/{id}/requeue",
             post(admin::event_outbox_requeue_one),
         )
         .route(
@@ -408,30 +411,30 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         )
         // Every run, newest first (a literal segment: it wins over `:id`).
         .route("/_/api/admin/jobs/runs", get(admin::jobs_run_list))
-        .route("/_/api/admin/jobs/:id", get(admin::jobs_get))
-        .route("/_/api/admin/jobs/:id/runs", get(admin::jobs_runs))
-        .route("/_/api/admin/jobs/:id/failures", get(admin::jobs_failures))
+        .route("/_/api/admin/jobs/{id}", get(admin::jobs_get))
+        .route("/_/api/admin/jobs/{id}/runs", get(admin::jobs_runs))
+        .route("/_/api/admin/jobs/{id}/failures", get(admin::jobs_failures))
         // `verify` is a LITERAL segment handling BOTH GET (poll status) and POST
         // (kick off the background audit). It must carry the POST too: a literal
         // path segment shadows the `:action` param at this position, so routing
         // POST through `:action` here would 405. pause/resume/run-now still go
         // via `:action`.
         .route(
-            "/_/api/admin/jobs/:id/verify",
+            "/_/api/admin/jobs/{id}/verify",
             get(admin::jobs_verify_status).post(admin::jobs_verify_start),
         )
         .route(
-            "/_/api/admin/jobs/:id/verify/cancel",
+            "/_/api/admin/jobs/{id}/verify/cancel",
             post(admin::jobs_verify_cancel),
         )
         // `preview`: GET polls the progress of a running preview walk, POST
         // is the preview action (a literal segment shadows `:action`, as
         // for `verify` above).
         .route(
-            "/_/api/admin/jobs/:id/preview",
+            "/_/api/admin/jobs/{id}/preview",
             get(admin::jobs_preview_status).post(admin::jobs_preview),
         )
-        .route("/_/api/admin/jobs/:id/:action", post(admin::jobs_action))
+        .route("/_/api/admin/jobs/{id}/{action}", post(admin::jobs_action))
         // The mapping preview is a POST but reads only (which groups would an
         // email get?), so it stays outside `iam_gated`: in declarative mode it
         // answers too.
@@ -473,7 +476,7 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             post(admin::start_delete_job),
         )
         .route(
-            "/_/api/admin/objects/delete-jobs/:id/cancel",
+            "/_/api/admin/objects/delete-jobs/{id}/cancel",
             post(admin::cancel_delete_job),
         )
         .route("/_/api/admin/objects/zip", get(admin::download_zip))
@@ -537,7 +540,7 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         .route("/_/api/whoami", get(admin::whoami))
         // OAuth flow (public — browser redirects back here)
         .route(
-            "/_/api/admin/oauth/authorize/:provider",
+            "/_/api/admin/oauth/authorize/{provider}",
             get(admin::external_auth::oauth_authorize),
         )
         .route(
@@ -601,8 +604,8 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         // mistyped admin path with `405 Allow: GET,HEAD`, which tells a client
         // (and a scanner) that the resource exists. Registered routes win
         // over this catch-all, so real endpoints keep their own 405s.
-        .route("/_/api/*rest", any(api_not_found))
-        .route("/_/*path", get(static_or_fallback))
+        .route("/_/api/{*rest}", any(api_not_found))
+        .route("/_/{*path}", get(static_or_fallback))
         // gzip / br for the SPA shell and its JS/CSS (several MB raw). Only
         // these routes: S3 responses must stay byte-exact, and the admin
         // API's SSE streams must not be buffered by an encoder.

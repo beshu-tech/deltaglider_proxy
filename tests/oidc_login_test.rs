@@ -155,7 +155,7 @@ async fn start_idp_inner(
     let leaf_key = rcgen::KeyPair::generate().unwrap();
     let leaf = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string()])
         .unwrap()
-        .signed_by(&leaf_key, &ca, &ca_key)
+        .signed_by(&leaf_key, &rcgen::Issuer::from_params(&ca_params, &ca_key))
         .unwrap();
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -165,8 +165,9 @@ async fn start_idp_inner(
         listener.local_addr().unwrap().port()
     );
 
-    let signing = rcgen::KeyPair::generate().unwrap(); // P-256
-    let rotated = rcgen::KeyPair::generate().unwrap();
+    // ES256 signs with P-256 (the rcgen default curve is another one).
+    let p256 = || rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let (signing, rotated) = (p256(), p256());
     let jwk_of = |key: &rcgen::KeyPair, kid: &str| {
         let raw = key.public_key_raw(); // 0x04 || X || Y
         json!({
@@ -201,6 +202,7 @@ async fn start_idp_inner(
     .unwrap();
     tokio::spawn(async move {
         axum_server::from_tcp_rustls(listener, tls)
+            .unwrap()
             .serve(app.into_make_service())
             .await
             .unwrap();

@@ -76,8 +76,7 @@ async fn user_pem_listener_serves_https_with_a_verified_certificate() {
     // Full verification: the client trusts only this certificate.
     let client = reqwest::Client::builder()
         .no_proxy()
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(reqwest::Certificate::from_pem(cert.pem().as_bytes()).unwrap())
+        .tls_certs_only([reqwest::Certificate::from_pem(cert.pem().as_bytes()).unwrap()])
         .build()
         .unwrap();
     let health = client

@@ -105,8 +105,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)'] }
 
 [dependencies]
 # Web framework
-axum = "0.7"
-axum-server = { version = "0.7", features = ["tls-rustls"] }
+axum = "0.8"
+axum-server = { version = "0.9", features = ["tls-rustls"] }
 # Direct only for `rt::TokioTimer`: hyper applies the listener's header read
 # timeout only with a timer (serve.rs). Already in the tree via axum-server.
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -122,7 +122,7 @@ serde_yaml = { package = "serde_norway", version = "0.9" }
 # Field-path context on config deserialization errors ("storage.buckets.x.public_prefixes:
 # expected a sequence") — operators must never see a path-less serde error.
 serde_path_to_error = "0.1"
-schemars = "0.8"
+schemars = "1"
 # IP + CIDR parsing for admission block source_ip_list authoring.
 ipnet = { version = "2.11", features = ["serde"] }
 # Glob patterns for admission block path_glob matcher.
@@ -155,34 +155,34 @@ dynosaur = "0.3"
 # Delta compression (uses xdelta3 CLI binary, no Rust crate needed)
 
 # TLS certificate generation
-rcgen = "0.13"
+rcgen = "0.14"
 
 # Password hashing
-bcrypt = "0.15"
+bcrypt = "0.19"
 
 # Random number generation
-rand = { version = "0.8", features = ["std_rng"] }
+rand = { version = "0.10", features = ["std_rng"] }
 
 # Hashing & HMAC (sha2 + hmac used for SigV4 verification)
-sha2 = "0.10"
-hmac = "0.12"
-md-5 = "0.10"
+sha2 = "0.11"
+hmac = "0.13"
+md-5 = "0.11"
 hex = "0.4"
 subtle = "2"
 zeroize = "1"
-base64 = "0.22"
+base64 = "0.23"
 
 # Encryption at rest (AES-256-GCM). `zeroize` wipes the GHASH key and (through
 # the direct `aes` entry, which unifies the feature) the AES key schedule on
 # drop. `hkdf` derives the per-object keys of format v2 (issue #120).
-aes-gcm = { version = "0.10", features = ["zeroize"] }
-aes = { version = "0.8", features = ["zeroize"] }
-hkdf = "0.12"
+aes-gcm = { version = "0.11", features = ["zeroize"] }
+aes = { version = "0.9", features = ["zeroize"] }
+hkdf = "0.13"
 # Deterministic AEAD for the v2 listing tokens (a marker is an object name,
 # so the same facts must give the same token). `polyval` only to turn on its
 # zeroize feature (GHASH/POLYVAL key and state).
-aes-gcm-siv = "0.11"
-polyval = { version = "0.6", features = ["zeroize"] }
+aes-gcm-siv = "0.12"
+polyval = { version = "0.7", features = ["zeroize"] }
 
 # ZIP archive (Full Backup). Pure-Rust deflate via flate2 (no system
 # zlib). Used by the backup export/import handlers to bundle
@@ -195,7 +195,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-parking_lot = "0.12"
+parking_lot = "0.13"
 dashmap = "6"
 moka = { version = "0.12", features = ["sync", "future"] }
 bytes = "1"
@@ -204,7 +204,7 @@ multer = "3"
 crc32fast = "1"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 # compression-*: gzip/br for the embedded UI assets only (see demo.rs).
-tower-http = { version = "0.6", features = ["trace", "cors", "timeout", "compression-gzip", "compression-br"] }
+tower-http = { version = "0.7", features = ["trace", "cors", "timeout", "compression-gzip", "compression-br"] }
 # The no-content body of a 304/204 (api/s3_router.rs). Already in the
 # lockfile through axum and hyper.
 http-body = "1"
@@ -215,8 +215,8 @@ libc = "0.2"
 xattr = "1"
 
 # External auth (OIDC/OAuth)
-jsonwebtoken = "9"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "cookies"] }
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "cookies", "query", "form"] }
 serde_urlencoded = "0.7"
 # regex-lite: subset of `regex`'s API — enough for our
 # `Regex::new(pattern).ok().is_match(s)` usage on user-supplied email
@@ -243,13 +243,13 @@ uuid = { version = "1", features = ["v4"] }
 # (newer prometheus uses thiserror v2, which matches the rest of the
 # tree — saves one full thiserror compile per build).
 prometheus = { version = "0.14", default-features = false, features = ["process"] }
-rusqlite = { version = "0.42.0", features = ["bundled-sqlcipher"] }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 iam-rs = "0.0.23"
 tower = { version = "0.5", features = ["limit"] }
-s3s = "0.14.0"
+s3s = "0.17"
 # Recursive directory walker for `cli::cp -r` (local→s3 path). Also
 # used by tests that walk the filesystem backend tree.
-walkdir = "2"
+walkdir = "3"
 
 # #87: the schedule-latency histogram. Tokio refuses the `schedule-latency`
 # feature without `--cfg tokio_unstable` (compile_error!) and on 32-bit
@@ -263,7 +263,7 @@ tokio-test = "0.4"
 # `util` brings ServiceExt::oneshot so cors.rs can drive a request through the
 # CorsLayer and assert the real Access-Control-* response headers (not Debug).
 tower = { version = "0.5", features = ["util"] }
-reqwest = { version = "0.12", features = ["json", "cookies", "multipart"] }
+reqwest = { version = "0.13", features = ["json", "cookies", "multipart", "query", "form"] }
 # Already transitive via aws-sdk-s3; named here so storage/s3.rs unit
 # tests can construct `SdkError::service_error(...)` values directly
 # for the error-classification test battery. Pinned to a version range
@@ -280,7 +280,7 @@ proptest = "1"
 # Local/manual signal only — NOT wired into the CI merge gate (benches
 # are slow + machine-dependent, treated like coverage). Run with
 # `cargo bench --bench codec`.
-criterion = "0.5"
+criterion = "0.8"
 # HMAC-SHA1 for crafting SigV2 requests in auth regression tests. Already in
 # the lockfile through rustls; hmac 0.12 cannot pair with the sha1 0.11 in tree.
 ring = "0.17"
@@ -292,7 +292,7 @@ http = "1"
 # guard sees calls, paths and literals, not text lines. Already in the build
 # graph through the derive macros; dev-only. `span-locations` gives the
 # line numbers of an AST node outside a proc macro.
-syn = { version = "2", features = ["full", "visit"] }
+syn = { version = "3", features = ["full", "visit"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 
 [[bench]]

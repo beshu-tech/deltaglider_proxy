@@ -374,8 +374,8 @@ async fn test_50mb_single_put_byte_exact_roundtrip() {
     // buffering layer, this surfaces it. Compare via sha256 instead
     // of a full slice-equality so the diff message is bounded.
     use sha2::{Digest, Sha256};
-    let put_hash = format!("{:x}", Sha256::digest(&payload));
-    let got_hash = format!("{:x}", Sha256::digest(&body[..]));
+    let put_hash = hex::encode(Sha256::digest(&payload));
+    let got_hash = hex::encode(Sha256::digest(&body[..]));
     assert_eq!(
         put_hash, got_hash,
         "50MB round-trip sha256 mismatch: put={} got={} \

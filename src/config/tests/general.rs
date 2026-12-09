@@ -2541,7 +2541,7 @@ fn the_old_admin_password_hash_alias_is_ignored() {
 /// "unknown field" instead of the mixed-shape error that names both halves.
 #[test]
 fn flat_only_keys_cover_every_config_key() {
-    let schema = serde_json::to_value(schemars::schema_for!(Config)).unwrap();
+    let schema = serde_json::to_value(crate::config::root_schema::<Config>()).unwrap();
     let props = schema["properties"].as_object().expect("Config properties");
     let missing: Vec<&str> = props
         .keys()

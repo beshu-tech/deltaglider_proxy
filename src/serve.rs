@@ -175,7 +175,7 @@ where
         shutdown.await;
         on_shutdown.graceful_shutdown(Some(GRACEFUL_SHUTDOWN_DEADLINE));
     });
-    let mut server = axum_server::from_tcp(listener.into_std()?)
+    let mut server = axum_server::from_tcp(listener.into_std()?)?
         .acceptor(Capped::new(NoDelayAcceptor::new(), limits.clone()))
         .handle(handle);
     configure(server.http_builder(), &limits);
@@ -191,11 +191,11 @@ where
 pub async fn serve_tls(
     listener: TcpListener,
     config: RustlsConfig,
-    handle: axum_server::Handle,
+    handle: axum_server::Handle<SocketAddr>,
     app: Router,
     limits: ListenerLimits,
 ) -> io::Result<()> {
-    let mut server = axum_server::from_tcp(listener.into_std()?)
+    let mut server = axum_server::from_tcp(listener.into_std()?)?
         .acceptor(
             RustlsAcceptor::new(config)
                 .acceptor(Capped::new(NoDelayAcceptor::new(), limits.clone())),
@@ -1436,7 +1436,7 @@ mod tests {
         limits: ListenerLimits,
     ) -> (
         SocketAddr,
-        axum_server::Handle,
+        axum_server::Handle<SocketAddr>,
         tokio::task::JoinHandle<io::Result<()>>,
     ) {
         crate::tls::install_crypto_provider();

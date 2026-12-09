@@ -128,7 +128,10 @@ mod tests {
             let body = axum::body::to_bytes(response.into_body(), 1 << 20)
                 .await
                 .unwrap();
-            assert!(String::from_utf8_lossy(&body).contains("<Code>KeyTooLongError</Code>"));
+            // A HEAD answer has no body (axum removes it).
+            if method != "HEAD" {
+                assert!(String::from_utf8_lossy(&body).contains("<Code>KeyTooLongError</Code>"));
+            }
         }
         let ok = "a".repeat(1024);
         assert_eq!(status(format!("/b/{ok}")).await.status(), StatusCode::OK);

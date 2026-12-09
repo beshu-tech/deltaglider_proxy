@@ -72,7 +72,7 @@
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine as _;
-use rand::RngCore;
+use rand::Rng;
 use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -219,7 +219,7 @@ impl SiteKey {
     /// that encrypts a body.
     pub fn fresh_object(&self) -> (ContentSealer, ObjectMeta) {
         let mut salt = [0u8; SALT_LEN];
-        rand::rngs::OsRng.fill_bytes(&mut salt);
+        crate::security::os_rng().fill_bytes(&mut salt);
         let meta = self.object(salt);
         let mut header = [0u8; HEADER_LEN];
         header[..4].copy_from_slice(&MAGIC);
@@ -286,7 +286,7 @@ impl SiteKey {
         let ct = self
             .list
             .encrypt(
-                aes_gcm_siv::Nonce::from_slice(&[0u8; NONCE_LEN]),
+                &aes_gcm_siv::Nonce::try_from(&(&[0u8; NONCE_LEN])[..]).expect("a 12-byte nonce"),
                 aes_gcm_siv::aead::Payload { msg: &pt, aad: &ad },
             )
             .map_err(|e| enc_err(format!("listing token: {e}")))?;
@@ -308,7 +308,7 @@ impl SiteKey {
         let pt = self
             .list
             .decrypt(
-                aes_gcm_siv::Nonce::from_slice(&[0u8; NONCE_LEN]),
+                &aes_gcm_siv::Nonce::try_from(&(&[0u8; NONCE_LEN])[..]).expect("a 12-byte nonce"),
                 aes_gcm_siv::aead::Payload {
                     msg: &blob[FP_LEN..],
                     aad: &ad,
@@ -336,11 +336,11 @@ impl SiteKey {
     pub fn seal_conversion(&self, ad: &[u8], pt: &[u8]) -> Result<Vec<u8>, StorageError> {
         use aes_gcm_siv::aead::Aead as _;
         let mut nonce = [0u8; NONCE_LEN];
-        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        crate::security::os_rng().fill_bytes(&mut nonce);
         let ct = self
             .conversion_cipher()
             .encrypt(
-                aes_gcm_siv::Nonce::from_slice(&nonce),
+                &aes_gcm_siv::Nonce::try_from(&(&nonce)[..]).expect("a 12-byte nonce"),
                 aes_gcm_siv::aead::Payload { msg: pt, aad: ad },
             )
             .map_err(|e| enc_err(format!("conversion marker: {e}")))?;
@@ -360,7 +360,7 @@ impl SiteKey {
         let (nonce, ct) = sealed.split_at(NONCE_LEN);
         self.conversion_cipher()
             .decrypt(
-                aes_gcm_siv::Nonce::from_slice(nonce),
+                &aes_gcm_siv::Nonce::try_from(nonce).expect("a 12-byte nonce"),
                 aes_gcm_siv::aead::Payload { msg: ct, aad: ad },
             )
             .ok()
@@ -432,7 +432,7 @@ impl ContentSealer {
         let ct = self
             .cipher
             .encrypt(
-                Nonce::from_slice(&frame_nonce(self.index)),
+                &Nonce::try_from(&(&frame_nonce(self.index))[..]).expect("a 12-byte nonce"),
                 Payload {
                     msg: plaintext,
                     aad: &frame_aad(self.index, is_final),
@@ -538,7 +538,7 @@ impl ContentOpener {
     ) -> Result<Vec<u8>, StorageError> {
         self.cipher
             .decrypt(
-                Nonce::from_slice(&frame_nonce(index)),
+                &Nonce::try_from(&(&frame_nonce(index))[..]).expect("a 12-byte nonce"),
                 Payload {
                     msg: wire,
                     aad: &frame_aad(index, is_final),
@@ -733,11 +733,11 @@ impl ObjectMeta {
     pub fn seal(&self, at: &Location<'_>, facts: &SealedFacts) -> Result<String, StorageError> {
         let plain = Zeroizing::new(facts.encode());
         let mut nonce = [0u8; NONCE_LEN];
-        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        crate::security::os_rng().fill_bytes(&mut nonce);
         let ct = self
             .cipher
             .encrypt(
-                Nonce::from_slice(&nonce),
+                &Nonce::try_from(&(&nonce)[..]).expect("a 12-byte nonce"),
                 Payload {
                     msg: &plain,
                     aad: &self.ad(at),
@@ -767,7 +767,7 @@ impl ObjectMeta {
         let plain = Zeroizing::new(
             self.cipher
                 .decrypt(
-                    Nonce::from_slice(&sealed.nonce),
+                    &Nonce::try_from(&(&sealed.nonce)[..]).expect("a 12-byte nonce"),
                     Payload {
                         msg: &sealed.ct,
                         aad: &self.ad(at),

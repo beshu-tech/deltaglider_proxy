@@ -15,7 +15,7 @@ use aws_credential_types::Credentials;
 use aws_sdk_s3::config::BehaviorVersion;
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::Client;
-use rand::Rng;
+use rand::RngExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -1760,7 +1760,7 @@ pub async fn upload_with_reconcile(
             }
         }
         if attempt < MAX_UPLOAD_ATTEMPTS {
-            let jitter_ms = rand::thread_rng().gen_range(100..=300);
+            let jitter_ms = rand::rng().random_range(100..=300);
             tokio::time::sleep(std::time::Duration::from_millis(jitter_ms)).await;
         }
     }

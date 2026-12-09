@@ -1842,7 +1842,7 @@ mod form {
     use sha2::Sha256;
 
     fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
-        let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
+        let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(key).unwrap();
         mac.update(data);
         mac.finalize().into_bytes().to_vec()
     }

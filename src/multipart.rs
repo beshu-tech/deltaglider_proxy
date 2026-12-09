@@ -43,7 +43,7 @@ pub struct UploadInfo {
 }
 use md5::{Digest, Md5};
 use parking_lot::RwLock;
-use rand::Rng;
+use rand::RngExt;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -798,7 +798,7 @@ impl MultipartStore {
 
         // Cryptographically random upload ID (matches AWS S3 behavior).
         let mut random_bytes = [0u8; 16];
-        rand::rngs::OsRng.fill(&mut random_bytes);
+        crate::security::os_rng().fill(&mut random_bytes);
         let upload_id = hex::encode(random_bytes); // 32 hex chars
 
         let mut uploads = self.uploads.write();

@@ -11,7 +11,7 @@ pub mod oidc;
 pub mod types;
 
 use parking_lot::RwLock;
-use rand::Rng;
+use rand::RngExt;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -299,7 +299,7 @@ impl ExternalAuthManager {
 
         // Generate state token (32 bytes = 64 hex chars)
         let mut state_bytes = [0u8; 32];
-        rand::rngs::OsRng.fill(&mut state_bytes);
+        crate::security::os_rng().fill(&mut state_bytes);
         let state = hex::encode(state_bytes);
 
         let auth_req = provider.authorization_url(redirect_uri, &state)?;

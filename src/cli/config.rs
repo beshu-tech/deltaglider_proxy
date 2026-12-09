@@ -46,9 +46,9 @@ pub fn schema_string() -> Result<String, ConfigError> {
 /// persist and every doc example write. The flat runtime `Config` is only a
 /// legacy input shape; a YAML LSP fed its schema flags every canonical file.
 pub fn canonical_schema() -> serde_json::Value {
-    served(schemars::schema_for!(
-        crate::config_sections::SectionedConfig
-    ))
+    served(crate::config::root_schema::<
+        crate::config_sections::SectionedConfig,
+    >())
 }
 
 /// JSON Schema of one section (`admission` / `access` / `storage` /
@@ -57,10 +57,10 @@ pub fn canonical_schema() -> serde_json::Value {
 pub fn section_schema(section: &str) -> Option<serde_json::Value> {
     use crate::config_sections::*;
     let root = match section {
-        "admission" => schemars::schema_for!(AdmissionSection),
-        "access" => schemars::schema_for!(AccessSection),
-        "storage" => schemars::schema_for!(StorageSection),
-        "advanced" => schemars::schema_for!(AdvancedSection),
+        "admission" => crate::config::root_schema::<AdmissionSection>(),
+        "access" => crate::config::root_schema::<AccessSection>(),
+        "storage" => crate::config::root_schema::<StorageSection>(),
+        "advanced" => crate::config::root_schema::<AdvancedSection>(),
         _ => return None,
     };
     Some(served(root))
@@ -69,7 +69,7 @@ pub fn section_schema(section: &str) -> Option<serde_json::Value> {
 /// Every served schema goes through here: the loader's leniency (a
 /// whole-value `${env:NAME}` in a bool, number or enum field) is not in
 /// the derives, so it is added once, after generation.
-fn served(root: schemars::schema::RootSchema) -> serde_json::Value {
+fn served(root: schemars::Schema) -> serde_json::Value {
     let mut v = serde_json::to_value(root).expect("a schemars schema serializes");
     crate::config::accept_env_refs_in_schema(&mut v);
     v

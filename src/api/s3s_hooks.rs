@@ -235,6 +235,13 @@ pub fn s3s_config(clock_skew_secs: u32) -> std::sync::Arc<s3s::config::StaticCon
     config.presigned_url_max_skew_time_secs = clock_skew_secs;
     config.xml_max_body_size = S3S_XML_MAX_BODY_SIZE;
     config.post_object_max_file_size = S3S_POST_OBJECT_MAX_FILE_SIZE;
+    // The ingest owns the object size limit (`max_object_size`, may exceed 5 GiB).
+    config.put_object_max_size = None;
+    // ONE list of headers that may stay unsigned: ours.
+    config.unsigned_amz_header_allowlist = crate::api::auth::UNSIGNED_AMZ_EXEMPT
+        .iter()
+        .map(|h| h.to_string())
+        .collect();
     std::sync::Arc::new(s3s::config::StaticConfigProvider::new(std::sync::Arc::new(
         config,
     )))

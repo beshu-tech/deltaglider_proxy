@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- **Dependencies are at their current major versions.** The proxy moves to `axum` 0.8, `s3s` 0.17, `reqwest` 0.13, `schemars` 1, `jsonwebtoken` 12, `rand` 0.10 and the current RustCrypto crates; the operator moves to `kube` 5 and `k8s-openapi` 0.29; the admin UI and the website use the latest versions of their packages. Four changes are visible:
+  - **Outbound HTTPS trusts the certificate store of the system.** Webhook, Slack and OIDC requests used a list of root certificates that was built into the binary. They now use the certificate store of the operating system, so a host without one (the official image has `ca-certificates`) refuses every public HTTPS endpoint. A CA that you configure for an OIDC provider still works.
+  - **A request with an `x-id` query parameter must name the operation that it sends.** The AWS SDKs add this parameter. The proxy now answers `InvalidRequest` when the parameter names another operation than the request is.
+  - **A SigV4 request must be signed for the `s3` or the `sts` service.** A request that is signed for another service name gets `NotImplemented`.
+  - **The self-signed TLS certificate and the JSON schema.** The certificate that the proxy generates when no certificate is configured still uses a P-256 key. The descriptions in the output of `config schema` keep their line breaks, and a field with one allowed value is written as `const`.
+- **The operator is built for the Kubernetes 1.33 API.** `k8s-openapi` 0.29 has no 1.32 API set. The operator uses only stable APIs, so it still runs on older clusters.
+
 ### Added
 
 - **A best-vs-worst figure on the file formats page.** The top of [File formats and delta compression](docs/product/reference/file-formats.md) shows what four versions cost to store (one full copy plus the changes for a `.tar`, four full copies for a `.tar.xz`) and the typical formats on each side. A test checks every extension in the figure against its row in the table. The home page shows the same figure under the workload table.

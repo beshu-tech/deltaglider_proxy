@@ -34,15 +34,20 @@ pub fn secret_eq(a: &[u8], b: &[u8]) -> bool {
     Sha256::digest(a).ct_eq(&Sha256::digest(b)).into()
 }
 
+/// THE operating-system random source (keys, nonces, tokens); a failed read panics.
+pub fn os_rng() -> rand::rand_core::UnwrapErr<rand::rngs::SysRng> {
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng)
+}
+
 /// A secret that no client knows: random per process, never logged. The
 /// signature check of an unknown, disabled or mismatched access key id runs
 /// against it, so it fails like a wrong secret of a known key and the answer
 /// does not tell which key ids exist.
 pub fn unmatchable_secret() -> &'static str {
     static SECRET: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        use rand::Rng;
+        use rand::RngExt;
         let mut bytes = [0u8; 32];
-        rand::rngs::OsRng.fill(&mut bytes);
+        crate::security::os_rng().fill(&mut bytes);
         hex::encode(bytes)
     });
     SECRET.as_str()

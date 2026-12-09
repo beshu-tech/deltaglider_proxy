@@ -2041,7 +2041,7 @@ mod lost_response_tests {
         let f = fake.clone();
         let f2 = fake.clone();
         let app = axum::Router::new().route(
-            "/:bucket/*key",
+            "/{bucket}/{*key}",
             put(
                 move |axum::extract::Path((b, k)): axum::extract::Path<(String, String)>,
                       headers: HeaderMap,
@@ -2376,7 +2376,7 @@ mod conditional_delete_tests {
         let fake = Arc::new(Fake::default());
         let f = fake.clone();
         let app = axum::Router::new().route(
-            "/:bucket/*key",
+            "/{bucket}/{*key}",
             axum::routing::any(
                 move |method: axum::http::Method,
                       axum::extract::Path((b, k)): axum::extract::Path<(String, String)>,
@@ -2556,7 +2556,7 @@ mod declared_bucket_tests {
         let (b1, b2, c) = (buckets.clone(), buckets.clone(), creates.clone());
         // Path-style bucket requests carry a trailing slash.
         let app = axum::Router::new().route(
-            "/:bucket/",
+            "/{bucket}/",
             put(move |axum::extract::Path(b): axum::extract::Path<String>| {
                 let (b1, c) = (b1.clone(), c.clone());
                 async move {
@@ -2731,7 +2731,7 @@ mod body_resume_tests {
         *fake.plan.lock() = plan.into();
         let f = fake.clone();
         let app = axum::Router::new().route(
-            "/:bucket/*key",
+            "/{bucket}/{*key}",
             axum::routing::get(move |headers: HeaderMap| serve(f.clone(), headers)),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

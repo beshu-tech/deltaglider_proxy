@@ -1248,7 +1248,7 @@ mod tests {
         fake.clear();
         list(&engine, "sealed/").await;
         assert!(wait_count(&fake, 1, delta_heads).await);
-        let stored_etag = format!("{:x}", <md5::Md5 as md5::Digest>::digest([1u8; 333]));
+        let stored_etag = hex::encode(<md5::Md5 as md5::Digest>::digest([1u8; 333]));
         let id = StoredObjectId {
             scope: &scope,
             bucket: "b",

@@ -90,7 +90,6 @@ fn query_rejection(rej: QueryRejection) -> AdminInputRejection {
     )
 }
 
-#[axum::async_trait]
 impl<T, S> FromRequest<S> for AdminJson<T>
 where
     T: DeserializeOwned,
@@ -106,7 +105,6 @@ where
     }
 }
 
-#[axum::async_trait]
 impl<T, S> FromRequestParts<S> for AdminQuery<T>
 where
     T: DeserializeOwned,
@@ -119,6 +117,17 @@ where
             .await
             .map(|axum::extract::Query(v)| AdminQuery(v))
             .map_err(query_rejection)
+    }
+}
+
+/// The peer address when the listener gives one (unit-test routers do not).
+pub struct PeerInfo(pub Option<axum::extract::ConnectInfo<std::net::SocketAddr>>);
+
+impl<S: Send + Sync> FromRequestParts<S> for PeerInfo {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(PeerInfo(parts.extensions.get().copied()))
     }
 }
 

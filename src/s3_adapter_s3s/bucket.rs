@@ -143,6 +143,7 @@ pub(super) async fn create_bucket(
     svc.state.engine.load().create_bucket(&bucket).await?;
     Ok(s3s::S3Response::new(s3s::dto::CreateBucketOutput {
         location: Some(format!("/{bucket}")),
+        bucket_arn: None,
     }))
 }
 
@@ -295,6 +296,7 @@ pub(super) fn list_buckets_output_from_rows(
             name: Some(name),
             creation_date: Some(SystemTime::from(created_at).into()),
             bucket_region: Some("us-east-1".to_string()),
+            bucket_arn: None,
         })
         .collect();
     s3s::dto::ListBucketsOutput {

@@ -35,7 +35,7 @@ use super::seal::Keyring;
 use super::v2::{SiteKey, FP_LEN};
 use crate::storage::{ClaimOutcome, ConversionMarker, MarkerRead, MarkerWrite, StorageError};
 use base64::Engine as _;
-use rand::RngCore;
+use rand::Rng;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -70,7 +70,7 @@ pub fn run_label(run: &RunId) -> String {
 /// A fresh random run id.
 pub fn fresh_run() -> RunId {
     let mut run = [0u8; 16];
-    rand::rngs::OsRng.fill_bytes(&mut run);
+    crate::security::os_rng().fill_bytes(&mut run);
     run
 }
 

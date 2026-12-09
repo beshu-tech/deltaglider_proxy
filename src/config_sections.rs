@@ -775,11 +775,11 @@ impl Serialize for LifecycleAction {
 /// schema described the Rust variants (`Transition: {...}`), so the admin
 /// YAML editor flagged every valid lifecycle action.
 impl JsonSchema for LifecycleAction {
-    fn schema_name() -> String {
-        "LifecycleAction".to_string()
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "LifecycleAction".into()
     }
 
-    fn json_schema(gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+    fn json_schema(gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let destination = gen.subschema_for::<LifecycleDestination>();
         let qualify = gen.subschema_for::<LifecycleQualifySpec>();
         serde_json::from_value(serde_json::json!({

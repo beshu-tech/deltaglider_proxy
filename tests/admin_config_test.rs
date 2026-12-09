@@ -2892,7 +2892,7 @@ fn refusal_form_post(server: &TestServer, key: &str, len: usize) -> reqwest::Req
     use base64::Engine;
     use hmac::{Hmac, Mac};
     fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
-        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key).unwrap();
+        let mut mac = <Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(key).unwrap();
         mac.update(data);
         mac.finalize().into_bytes().to_vec()
     }

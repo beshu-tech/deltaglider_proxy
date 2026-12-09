@@ -94,9 +94,7 @@ where
 /// `schema_with` for a [`bool_or_string`] field: the schema accepts what
 /// the deserializer accepts: a bool, or a `true` / `false` string
 /// (the three spellings of [`parse_bool`], surrounding spaces allowed).
-pub(crate) fn bool_or_string_schema(
-    _: &mut schemars::gen::SchemaGenerator,
-) -> schemars::schema::Schema {
+pub(crate) fn bool_or_string_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     serde_json::from_value(serde_json::json!({
         "anyOf": [
             { "type": "boolean" },
@@ -144,9 +142,10 @@ pub(crate) fn accept_env_refs_in_schema(schema: &mut serde_json::Value) {
     }
 
     fn is_tag(s: &J) -> bool {
-        s.get("enum")
-            .and_then(J::as_array)
-            .is_some_and(|e| e.len() == 1)
+        s.get("const").is_some()
+            || s.get("enum")
+                .and_then(J::as_array)
+                .is_some_and(|e| e.len() == 1)
     }
 
     fn wrap(s: &mut J) {
@@ -690,5 +689,24 @@ mod tests {
             offenders.is_empty(),
             "add deserialize_with = lenient::bool_or_string / num_or_string: {offenders:?}"
         );
+    }
+
+    /// A variant tag stays literal in the served schema, whichever keyword
+    /// the generator writes it with (`const`, or a one-value `enum`).
+    #[test]
+    fn a_variant_tag_takes_no_env_branch() {
+        let schema = crate::cli::config::canonical_schema();
+        let variants = schema["definitions"]["BackendConfig"]["oneOf"]
+            .as_array()
+            .expect("BackendConfig is a oneOf");
+        assert!(!variants.is_empty());
+        for variant in variants {
+            let tag = &variant["properties"]["type"];
+            assert!(tag.get("anyOf").is_none(), "tag takes an env ref: {tag}");
+            assert!(
+                tag.get("const").is_some() || tag.get("enum").is_some(),
+                "{tag}"
+            );
+        }
     }
 }

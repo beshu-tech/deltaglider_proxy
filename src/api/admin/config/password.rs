@@ -9,12 +9,11 @@
 //! parked config DB.
 
 use crate::api::admin::extract::AdminJson;
-use axum::extract::{ConnectInfo, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 use super::super::{audit_log, validate_password, AdminState};
@@ -114,7 +113,7 @@ pub(crate) async fn install_bootstrap_hash(
 /// key does not depend on the password.
 pub async fn change_password(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     headers: HeaderMap,
     AdminJson(body): AdminJson<PasswordChangeRequest>,
 ) -> impl IntoResponse {
@@ -241,7 +240,7 @@ pub struct RecoverDbResponse {
 /// operator sets it and restarts, and the boot promotes the parked DB.
 pub async fn recover_db(
     State(state): State<Arc<AdminState>>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
     headers: HeaderMap,
     AdminJson(body): AdminJson<RecoverDbRequest>,
 ) -> impl IntoResponse {

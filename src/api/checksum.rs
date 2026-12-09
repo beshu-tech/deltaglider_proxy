@@ -243,6 +243,7 @@ impl ChecksumPlan {
             sha1: on(ChecksumAlgorithm::Sha1).then(Default::default),
             sha256: on(ChecksumAlgorithm::Sha256).then(Default::default),
             crc64nvme: on(ChecksumAlgorithm::Crc64Nvme).then(Default::default),
+            ..Default::default()
         }
     }
 }

@@ -2013,7 +2013,7 @@ mod tests {
     ) -> axum::Router {
         axum::Router::new()
             .route(
-                "/:bucket/:key",
+                "/{bucket}/{key}",
                 axum::routing::put({
                     let gate = gate.clone();
                     move |request: Request<Body>| {
