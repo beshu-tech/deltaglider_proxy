@@ -42,18 +42,18 @@ The same job with the admin API:
 
 ```bash
 curl -b cookies -X POST \
-  https://s3.acme.example/_/api/admin/buckets/db-archive/migrate \
+  https://s3.acme.example/_/api/admin/jobs \
   -H 'Content-Type: application/json' \
-  -d '{"target_backend": "hetzner-fsn1", "delete_source": false}'
+  -d '{"kind": "migrate", "params": {"bucket": "db-archive", "target_backend": "hetzner-fsn1", "delete_source": false}}'
 ```
 
-The response is `202 Accepted` with a `maintenance:<n>` job id. `delete_source` defaults to `false`. For mirror mode, add `"target": "mirror"`:
+The response is `202 Accepted` with a `maintenance:<n>` job id. `delete_source` defaults to `false`. For mirror mode, add `"target": "mirror"` to the `params`:
 
 ```bash
 curl -b cookies -X POST \
-  https://s3.acme.example/_/api/admin/buckets/db-archive/migrate \
+  https://s3.acme.example/_/api/admin/jobs \
   -H 'Content-Type: application/json' \
-  -d '{"target_backend": "local-disk", "target": "mirror"}'
+  -d '{"kind": "migrate", "params": {"bucket": "db-archive", "target_backend": "local-disk", "target": "mirror"}}'
 ```
 
 The job stages the destination, copies every object through the engine, verifies the copies, switches the route of the bucket to the new backend, and cleans up.

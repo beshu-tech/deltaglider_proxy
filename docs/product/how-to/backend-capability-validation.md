@@ -166,9 +166,9 @@ A migrate job has no YAML form, because it is a one-off job and not configuratio
 
 ```bash
 curl -b cookies -X POST \
-  https://s3.acme.example/_/api/admin/buckets/releases/migrate \
+  https://s3.acme.example/_/api/admin/jobs \
   -H 'Content-Type: application/json' \
-  -d '{"target_backend": "hetzner-fsn1", "delete_source": false}'
+  -d '{"kind": "migrate", "params": {"bucket": "releases", "target_backend": "hetzner-fsn1", "delete_source": false}}'
 ```
 
 The other way out is to turn proxy encryption off for the bucket. That change is a downgrade, so it needs the confirmation header `X-DGP-Confirm-Encryption-Downgrade: releases` (see [A downgrade needs a confirmation](../reference/encryption.md#a-downgrade-needs-a-confirmation)). The new objects are then plaintext. A decrypt job converts the old objects. On a backend without atomic writes, that job keeps the bucket's write gate, so uploads and deletes on the instance that runs it get a temporary `503 SlowDown`.

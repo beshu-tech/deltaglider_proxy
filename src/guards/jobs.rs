@@ -335,15 +335,13 @@ fn rule_leases_are_taken_through_the_coordination_lease() {
 
 /// THE paged loop of a job is `jobs::ObjectWalk` (the replication walk is
 /// the other driver): no production loop pages with a `Pager` or retries a
-/// listing on its own. `replication/parity.rs` moves in P6d; the engine's
-/// plaintext scan is a scan, not a job.
+/// listing on its own. The engine's plaintext scan is a scan, not a job.
 #[test]
 fn job_loops_page_only_through_the_walk() {
     let offenders = crate::source_scan::ast::outside(
         &[
             "src/job_loop.rs",
             "src/jobs/walk.rs",
-            "src/replication/parity.rs",
             "src/deltaglider/engine/plaintext_scan.rs",
         ],
         pager_uses,

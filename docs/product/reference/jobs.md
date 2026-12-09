@@ -31,13 +31,13 @@ Rules are recurring and YAML-authored; maintenance jobs are one-offs born in the
 | `GET` | `/_/api/admin/jobs/:id/preview` | Progress of the running preview walk of a lifecycle rule |
 | `GET` | `/_/api/admin/jobs/:id/verify` | State of the parity audit of a replication rule |
 | `POST` | `/_/api/admin/jobs/:id/verify/cancel` | Stop a running parity audit |
-| `POST` | `/_/api/admin/jobs/reencrypt` | Create re-encrypt jobs: `{"buckets": [...], "open_window": false, "purge_plaintext_versions": false}` (max 100), one job per bucket. See [the admin API reference](admin-api.md#jobs--one-surface-for-everything-background) for the two options |
-| `POST` | `/_/api/admin/jobs/backfill-metadata` | Create metadata-backfill jobs: `{"buckets": [...], "refresh_last_modified": false}` (max 100), one job per bucket |
-| `POST` | `/_/api/admin/buckets/:bucket/migrate` | Create a migrate job: `{"target_backend", "delete_source", "target"}` → `202` + `maintenance:<n>`. `target` is `empty` (default: the job fails in `stage` when the destination holds objects) or `mirror` (destination objects absent at the source are deleted before the flip, audited). `409` while `config_sync_bucket` is set: the routing flip is per-instance |
+| `POST` | `/_/api/admin/jobs` | Start a job: `{"kind": "...", "params": {...}}`. The kinds and their `params` are in [Starting a job](#starting-a-job) |
+| `GET` | `/_/api/admin/objects/jobs/:id` | One delete, copy or move job of the session's user, and its first 100 failures; `404` for a job of another user |
+| `POST` | `/_/api/admin/objects/jobs/:id/cancel` | Stop a delete, copy or move job of the session's user after its current page; `404` for a job of another user |
 | `POST` | `/_/api/admin/jobs/filter-preview` | What include/exclude globs select, on real keys ([below](#filter-preview)) |
-| `GET` | `/_/api/admin/jobs/bucket/:bucket` | Busy state for one bucket: `active` is the active job row that holds the bucket (until it settles), `writes_blocked` says whether the write gate refuses writes now, and `deletes` lists the bucket's running delete jobs. Readable by non-admin browser sessions that may list the bucket (`403` otherwise) |
+| `GET` | `/_/api/admin/jobs/bucket/:bucket` | Busy state for one bucket: `active` is the active job row that holds the bucket (until it settles), `writes_blocked` says whether the write gate refuses writes now, and `bulk` lists the running delete, copy and move jobs of the bucket that the session may stop. Readable by non-admin browser sessions that may list the bucket (`403` otherwise) |
 
-All routes except the last are session-gated admin routes.
+The routes of a job of the file browser (`POST /_/api/admin/jobs` with the kind `delete`, `copy` or `move`, and the two `objects/jobs` routes) and the last route also take the session of a user without admin rights. Every other route needs an admin session.
 
 ## The runs list
 
@@ -135,17 +135,42 @@ The proxy lists every object under the prefix, up to 200,000 objects (`limit` se
 
 The proxy keeps the listing for two minutes, and two previews of the same prefix share one listing, so a preview that runs on every edit lists the prefix once. A listing reads 1,000 keys per request, so a prefix of 100,000 objects costs 100 requests. The route needs an admin session.
 
+## Starting a job
+
+One request starts every kind of one-off job: `POST /_/api/admin/jobs` with the kind and its parameters. A replication or lifecycle rule does not start this way, because its runs come from its schedule and from **Run now**. A kind that the table does not name gets `400`, and a parameter that does not fit gets `400` with the field named as `params.<field>`.
+
+| `kind` | `params` | Who may start it | Answer |
+|---|---|---|---|
+| `reencrypt` | `{"buckets": [...], "open_window": false, "purge_plaintext_versions": false}` (max 100 buckets). See [the admin API reference](admin-api.md#jobs--one-surface-for-everything-background) for the two options | An admin session | `{started: [{bucket, job_id}], errors: [{bucket, error}]}`; `409` when no job starts because a backend has no atomic writes |
+| `backfill-metadata` | `{"buckets": [...], "refresh_last_modified": false}` (max 100 buckets) | An admin session | The same answer as `reencrypt` |
+| `migrate` | `{"bucket": "...", "target_backend": "...", "delete_source": false, "target": "empty"}`. `target` is `empty` (the default: the job fails in `stage` when the destination holds objects) or `mirror` (the destination objects that the source does not hold are deleted before the flip, and the deletes are audited) | An admin session | `202` with `{job_id, id: "maintenance:<n>", bucket, from_backend, to_backend, target}`; `409` while `config_sync_bucket` is set, because the routing flip is per instance |
+| `delete` | `{"bucket": "...", "prefixes": [...], "keys": [...], "expected": N}` | The file browser: an admin, or a user who may delete the keys | `202` with `{job_id, id}` |
+| `copy` | `{"source_bucket", "dest_bucket", "dest_prefix", "items": [{"source_key", "relative", "replace"}], "no_overwrite"}` (max 10,000 items) | The file browser: an admin, or a user who may read the sources and write the destinations | `202` with `{job_id, id}` |
+| `move` | The same as `copy` | The file browser: as for `copy`, and the user may also delete the sources | `202` with `{job_id, id}` |
+
+A job of the file browser acts as the user who started it, and the session of a user without admin rights sees and stops only its own jobs. The admin pages of the Jobs list show every job.
+
+## Copy and move jobs
+
+The file browser copies and moves a selection with a server job of the kind `copy` or `move`. The browser lists the selected folders, checks the destination for objects that already exist, and then starts ONE job with every item. The job copies on the proxy, so closing the browser tab does not stop it, and a restart of the proxy resumes it from its saved cursor.
+
+Each item names its source key and the part of the destination key that comes after `dest_prefix`. With `"no_overwrite": true`, the job writes no destination key that already holds an object. It checks each key while it holds the write lock of that key, so an object that appears after the browser checked the destination is never replaced. An item with `"replace": true` may replace the object at its destination: the browser sends it for the objects that the user chose to overwrite. An item that the job leaves out counts as skipped, not as a failure.
+
+The job works on pages of 500 items. Before each page, the proxy checks the user who started the job against the IAM state of that moment, in the same way as for a delete job. A user who is disabled or who lost the admin role therefore stops the job, and a key that the user may not read or write counts as a failure. A move deletes the sources of a page only after every copy of that page landed. When one copy of a page fails, the move keeps every source of that page, also the sources whose copies landed. A source that changed after the job copied it is not deleted either.
+
+A copy or move job holds no bucket and gates no writes, and it runs in the same lane as the delete jobs. When a job that gates writes starts on the destination bucket while a page runs, the page stops and runs again from its start when that job ends. A page that runs again finds its own work: with `no_overwrite`, a destination with the same bytes as its source counts as copied, and for a move, a source that is already gone while its destination exists counts as moved.
+
 ## Delete jobs
 
-The file browser deletes a selection with a server job of the kind `delete`. The browser starts the job with `POST /_/api/admin/objects/delete-jobs` (see [the admin API](admin-api.md#post-_apiadminobjectsdelete-jobs)), and the job then deletes on the proxy. Closing the browser tab therefore does not stop the delete, and a restart of the proxy resumes the job from its saved cursor.
+The file browser deletes a selection with a server job of the kind `delete`. The browser starts the job with `POST /_/api/admin/jobs` and the kind `delete` (see [Starting a job](#starting-a-job)), and the job then deletes on the proxy. Closing the browser tab therefore does not stop the delete, and a restart of the proxy resumes the job from its saved cursor.
 
 A delete job differs from the other maintenance jobs in three ways:
 
 - **It does not hold its bucket.** A re-encryption, a migration or a backfill holds its bucket, so the proxy refuses a second such job on the same bucket. A delete job holds nothing, so several delete jobs, and a delete job next to one of those jobs, can run on one bucket.
 - **It does not gate writes.** Clients can still upload to the bucket while a delete job runs. When a job that gates writes (a re-encryption, for example) starts on the bucket, the delete job waits until that job ends, and then it continues from its cursor.
-- **It runs in a lane of its own.** The other maintenance jobs run one at a time. Delete jobs run in a separate lane, four at a time, so deletes in buckets of different backends run in parallel, and a long re-encryption does not hold them up.
+- **It runs in a lane of its own.** The other maintenance jobs run one at a time. Delete, copy and move jobs run in a separate lane, four at a time, so deletes in buckets of different backends run in parallel, and a long re-encryption does not hold them up.
 
-Each page of a delete job lists up to 1,000 keys of one selected folder, in the same way as an S3 `LIST`, and deletes them. The job acts as the user who started it, and the proxy checks that user again for every page. A user who is disabled or who loses the permission therefore stops the job, and a key that the user may not delete counts as a failure. The job saves its cursor after every page, so a restart resumes it at the next page. An admin can cancel any delete job, and a user can cancel the delete jobs that the user started. The keys that the job deleted before the cancel stay deleted.
+Each page of a delete job lists up to 1,000 keys of one selected folder, in the same way as an S3 `LIST`, and deletes them. The job acts as the user who started it, and the proxy checks that user again for every page. A user who is disabled or who loses the permission therefore stops the job, and a key that the user may not delete counts as a failure. The job saves its cursor after every page, so a restart resumes it at the next page. An admin can cancel any delete job, and a user can cancel the delete jobs that the user started (`POST /_/api/admin/objects/jobs/:id/cancel`). The keys that the job deleted before the cancel stay deleted.
 
 ## Durability
 

@@ -84,7 +84,7 @@ storage:
 
 The UI writes the keys that you typed into `access_key_id` and `secret_access_key` of the backend. In YAML you can keep them out of the file with `${env:...}` references (for example `secret_access_key: "${env:AWS_DR_SECRET}"`), or you can omit both keys on AWS and let the SDK pick up the instance credentials, as in the block above. The admin UI cannot do either. The first backend that you add becomes `default_backend`, unless you select **Set as default backend** on another one.
 
-After you edit the file, restart the proxy, or apply the file to the running proxy with `POST /_/api/admin/config/apply` or with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`. The metadata backfill is a one-off job, not configuration, so it has no YAML. `POST /_/api/admin/jobs/backfill-metadata` starts it from a script.
+After you edit the file, restart the proxy, or apply the file to the running proxy with `POST /_/api/admin/config/apply` or with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`. The metadata backfill is a one-off job, not configuration, so it has no YAML. `POST /_/api/admin/jobs` with the kind `backfill-metadata` starts it from a script.
 
 ## Route 2: copy through the proxy
 

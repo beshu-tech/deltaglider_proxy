@@ -50,7 +50,7 @@ In the admin UI:
 4. When the line says that the encryption of the existing objects stopped with failures, open the **Failures** tab of the run, fix the cause, and click **Resume** in the line. When the line says that the conversion stopped before it finished, the window passed its deadline of 7 days, and reads of the objects that are not encrypted yet fail. Click **Resume** in that case too: it opens the window again with a new deadline and continues the job.
 5. When the line names objects stored after the cutoff, click it. The run's **Failures** tab lists objects that the backend stored after the apply without encryption. Clients could not read them, and the job converted them. Check that each of them is an object that you expect. An object that nobody wrote through the proxy can be an object that someone planted on the backend.
 
-The conversion is not configuration, so this section has no YAML. **Resume** is the same request as a new job for the bucket, and the job extends the window by itself: `POST /_/api/admin/jobs/reencrypt` with `{"buckets": ["db-archive"]}`.
+The conversion is not configuration, so this section has no YAML. **Resume** is the same request as a new job for the bucket, and the job extends the window by itself: `POST /_/api/admin/jobs` with `{"kind": "reencrypt", "params": {"buckets": ["db-archive"]}}`.
 
 ## 3. Create a bucket that is encrypted from its first object
 
@@ -96,7 +96,7 @@ Set the variable in the environment of the proxy, for example `DB_ARCHIVE_ENCRYP
 
 After you edit the file, apply it to the running proxy with `POST /_/api/admin/config/apply` or with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`. The apply does what the admin UI does: it opens the conversion window of `db-archive` and starts its re-encrypt job, and its response lists the bucket in `conversions` ([admin API](../reference/admin-api.md#starting-a-conversion)). On a backend that keeps old versions, the header `X-DGP-Purge-Plaintext-Versions: true` with `POST /_/api/admin/config/apply` makes the job delete the old plaintext versions. The apply is refused with `409` while another job, for example a migration, is active on the bucket.
 
-A restart from the edited file starts the conversion of `db-archive` too, when no proxy encrypted the bucket before: the proxy checks the bucket after it starts, opens its window and queues the re-encrypt job, and the log names both. The check runs in the background, so reads of old objects can fail for the first seconds after the start. When the log has a warning for `db-archive` instead, open the conversion yourself with `POST /_/api/admin/jobs/reencrypt` and `{"buckets": ["db-archive"], "open_window": true}`. A bucket that the create dialog of section 3 makes needs no conversion, because it holds no objects.
+A restart from the edited file starts the conversion of `db-archive` too, when no proxy encrypted the bucket before: the proxy checks the bucket after it starts, opens its window and queues the re-encrypt job, and the log names both. The check runs in the background, so reads of old objects can fail for the first seconds after the start. When the log has a warning for `db-archive` instead, open the conversion yourself with `POST /_/api/admin/jobs` and `{"kind": "reencrypt", "params": {"buckets": ["db-archive"], "open_window": true}}`. A bucket that the create dialog of section 3 makes needs no conversion, because it holds no objects.
 
 ## Rotate the bucket key, turn it off, and clear the old key
 

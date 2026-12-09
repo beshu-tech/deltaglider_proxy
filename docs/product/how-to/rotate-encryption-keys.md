@@ -152,8 +152,9 @@ A bucket can have its own key on a shared backend ([per-bucket encryption](../re
    - When `local-disk` encrypts with its own key, the response of the apply has a warning for `db-archive` that names the re-encrypt job. Start it yourself:
 
      ```bash
-     curl -b cookies.txt -X POST https://s3.acme.example/_/api/admin/jobs/reencrypt \
-       -H 'Content-Type: application/json' -d '{"buckets": ["db-archive"]}'
+     curl -b cookies.txt -X POST https://s3.acme.example/_/api/admin/jobs \
+       -H 'Content-Type: application/json' \
+       -d '{"kind": "reencrypt", "params": {"buckets": ["db-archive"]}}'
      ```
 
      Until the job is done, the objects that the backend key encrypted stay readable, because the proxy picks the key of each object by the key fingerprint that the object carries.

@@ -244,8 +244,6 @@ pub fn max_parity_objects() -> usize {
 }
 /// Objects per `list_objects` page.
 const PAGE_SIZE: u32 = 1000;
-/// Per-page list retries on a transient throttle (503) before giving up.
-const LIST_MAX_ATTEMPTS: u32 = 5;
 
 /// The comparable shape of one object, distilled from `FileMetadata`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1397,85 +1395,134 @@ async fn scan_prefix(
     // Objects scanned on the OTHER side already — so the reported running total
     // is cumulative across both side-scans, not reset per side.
     base_scanned: usize,
-    mut keep: impl FnMut(&str, &FileMetadata) -> Result<bool, String>,
+    keep: impl FnMut(&str, &FileMetadata) -> Result<bool, String>,
 ) -> Result<(bool, usize), String> {
-    let mut seen = 0usize;
-    let mut page_idx = 0usize;
-    let mut truncated = false;
-    let mut last_flush: Option<std::time::Instant> = None;
-    let mut pager = crate::job_loop::Pager::fresh();
-    'pages: while pager.begin_page().is_some() {
-        // Fast cancel check EVERY page — in-process AtomicBool, no lock.
-        if let Some(p) = progress {
+    use crate::jobs::{ObjectWalk, OnBudget, Stop};
+    let mut step = SideScan {
+        engine,
+        bucket,
+        prefix,
+        max,
+        progress,
+        base_scanned,
+        seen: 0,
+        page_idx: 0,
+        last_flush: None,
+        keep,
+    };
+    let name = format!("verify {bucket}/{prefix}");
+    let ended = ObjectWalk::new(&name, OnBudget::Report)
+        .run(&mut step)
+        .await;
+    // Final report for this side so the dest scan starts from the right base.
+    if let Some(p) = progress {
+        p.flush_scanned((base_scanned + step.seen) as u64).await;
+    }
+    match ended {
+        Ok(end) => Ok((end.budget_spent, step.seen)),
+        Err(Stop::Deferred(why)) if why == SCAN_CAP => Ok((true, step.seen)),
+        Err(Stop::Failed(e) | Stop::FailedTransient(e)) => Err(e),
+        Err(Stop::Cancelled) => Err(CANCELLED.to_string()),
+        Err(other) => Err(other.to_string()),
+    }
+}
+
+/// The stop of a side scan that reached its object cap: the scan is truncated, not failed.
+const SCAN_CAP: &str = "the verify object cap is reached";
+
+/// One side of a Verify as a [`crate::jobs::WalkStep`]: a LITE listing
+/// (no per-object HEAD), each object fed to `keep`, at most `max` visited.
+struct SideScan<'a, K> {
+    engine: &'a DynEngine,
+    bucket: &'a str,
+    prefix: &'a str,
+    max: usize,
+    progress: Option<&'a ParityProgress<'a>>,
+    base_scanned: usize,
+    seen: usize,
+    page_idx: usize,
+    last_flush: Option<std::time::Instant>,
+    keep: K,
+}
+
+impl<K> crate::jobs::WalkStep for SideScan<'_, K>
+where
+    K: FnMut(&str, &FileMetadata) -> Result<bool, String>,
+{
+    type Item = (String, FileMetadata);
+    type Done = ();
+
+    async fn begin_page(&mut self) -> Result<(), crate::jobs::Stop> {
+        use crate::jobs::Stop;
+        // More pages, and the cap is reached: stop before listing them.
+        if self.seen >= self.max {
+            return Err(Stop::Deferred(SCAN_CAP.into()));
+        }
+        if let Some(p) = self.progress {
+            // Fast cancel check every page: an in-process AtomicBool, no lock.
             if p.cancelled_local() {
-                return Err(CANCELLED.to_string());
+                return Err(Stop::Cancelled);
             }
-            // Progress write is throttled (lock-bearing) — flush when EITHER
-            // N pages OR 250ms have elapsed since the last flush, whichever
-            // comes first. On a fast scan (sub-second pages) the time arm
-            // fires; on a slow scan the page arm fires. Caps at ≤4 writes/s.
-            let elapsed_ms = last_flush
+            // A throttled progress write: after N pages or 250 ms, whichever comes first.
+            let elapsed_ms = self
+                .last_flush
                 .map(|t| t.elapsed().as_millis() as u64)
                 .unwrap_or(u64::MAX);
             if should_flush_now(
-                page_idx as u64,
+                self.page_idx as u64,
                 PROGRESS_FLUSH_EVERY_N_PAGES as u64,
                 elapsed_ms,
                 PROGRESS_FLUSH_MIN_INTERVAL_MS,
             ) {
-                p.flush_scanned((base_scanned + seen) as u64).await;
-                last_flush = Some(std::time::Instant::now());
+                p.flush_scanned((self.base_scanned + self.seen) as u64)
+                    .await;
+                self.last_flush = Some(std::time::Instant::now());
             }
         }
-        page_idx += 1;
-        // Retry transient list errors (Hetzner 503 throttle on a long scan)
-        // with backoff instead of failing the whole audit on one blip.
-        // LITE list (metadata=false) — no per-object HEAD; logical metadata for
-        // delta/eligible keys is resolved afterwards (cache, then HEAD on a miss).
-        let page = {
-            let mut attempt = 0u32;
-            loop {
-                match engine
-                    .list_objects(bucket, prefix, None, PAGE_SIZE, pager.token(), false)
-                    .await
-                {
-                    Ok(p) => break p,
-                    Err(e) => {
-                        let msg = e.to_string();
-                        attempt += 1;
-                        if attempt >= LIST_MAX_ATTEMPTS
-                            || !crate::transfer::CopyClass::of_engine(&e).retryable()
-                        {
-                            return Err(format!("list {bucket}/{prefix} page failed: {msg}"));
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(250 * attempt as u64))
-                            .await;
-                    }
-                }
-            }
-        };
-        for (key, meta) in &page.objects {
-            if seen >= max {
-                truncated = true;
-                break 'pages;
-            }
-            seen += 1;
-            keep(key, meta)?;
-        }
-        if !pager.advance(page.is_truncated, page.next_continuation_token) {
-            break;
-        }
-        // More pages, and the cap is reached: stop before listing them.
-        if seen >= max {
-            truncated = true;
-            break;
-        }
+        self.page_idx += 1;
+        Ok(())
     }
-    // Final report for this side so the dest scan starts from the right base.
-    if let Some(p) = progress {
-        p.flush_scanned((base_scanned + seen) as u64).await;
+
+    async fn list(
+        &mut self,
+        token: Option<&str>,
+    ) -> Result<crate::jobs::Page<Self::Item>, crate::jobs::ListError> {
+        // Logical metadata of delta/eligible keys is resolved afterwards (cache, then HEAD).
+        let page = self
+            .engine
+            .list_objects(self.bucket, self.prefix, None, PAGE_SIZE, token, false)
+            .await
+            .map_err(|e| {
+                crate::jobs::ListError::engine(
+                    &format!("list {}/{} page failed", self.bucket, self.prefix),
+                    &e,
+                )
+            })?;
+        Ok(crate::jobs::Page {
+            items: page.objects,
+            is_truncated: page.is_truncated,
+            next_token: page.next_continuation_token,
+        })
     }
-    Ok((truncated || pager.truncated_by_page_budget(), seen))
+
+    async fn save(&mut self, _token: Option<&str>) -> Result<(), crate::jobs::Stop> {
+        Ok(())
+    }
+
+    async fn object(&self, _item: &Self::Item) -> Self::Done {}
+
+    async fn settle(&mut self, item: &Self::Item, _done: ()) -> Result<(), crate::jobs::Stop> {
+        if self.seen >= self.max {
+            return Err(crate::jobs::Stop::Deferred(SCAN_CAP.into()));
+        }
+        self.seen += 1;
+        (self.keep)(&item.0, &item.1)
+            .map(|_| ())
+            .map_err(|e| match e.as_str() {
+                CANCELLED => crate::jobs::Stop::Cancelled,
+                _ => crate::jobs::Stop::Failed(e),
+            })
+    }
 }
 
 /// Evict cache rows that no verify and no walk will read: objects deleted
@@ -3355,6 +3402,36 @@ mod request_count_tests {
         let outcome = parity_audit(&engine, &r, 1_000, None, None).await.unwrap();
         assert_eq!(outcome.orphan_on_dest, 1, "{outcome:?}");
         assert_eq!(outcome.dest_objects, 1, "{outcome:?}");
+    }
+
+    /// A side scan on the job walk stops at its cap inside a page: it
+    /// visits exactly `max` objects and reports the scan truncated; a cap
+    /// equal to the object count is not truncated.
+    #[tokio::test]
+    async fn a_side_scan_stops_at_its_cap() {
+        let (engine, _fake) = s3_engine().await;
+        for i in 0..12 {
+            engine
+                .store(
+                    "src",
+                    &format!("k{i:02}.txt"),
+                    b"x",
+                    None,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+        }
+        let mut kept = 0usize;
+        let got = scan_prefix(&engine, "src", "", 5, None, 0, |_, _| {
+            kept += 1;
+            Ok(true)
+        })
+        .await;
+        assert_eq!(got, Ok((true, 5)));
+        assert_eq!(kept, 5);
+        let got = scan_prefix(&engine, "src", "", 12, None, 0, |_, _| Ok(true)).await;
+        assert_eq!(got, Ok((false, 12)));
     }
 
     /// Jobs finding 18: the cap counted objects KEPT by the rule's globs,
