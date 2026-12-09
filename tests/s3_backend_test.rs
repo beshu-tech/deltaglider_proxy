@@ -695,7 +695,8 @@ async fn deltas_without_facts(
         sizes.insert(format!("{prefix}/{name}"), body.len() as i64);
     }
     let raw = minio_client().await;
-    wait_for_facts(&raw, &format!("{prefix}/"), n).await;
+    // Every stored object (n + 1, the base too) has one facts write queued.
+    wait_for_facts(&raw, &format!("{prefix}/"), sizes.len()).await;
     drop_facts(&raw, &prefix).await;
     assert!(marker_keys(&raw, MINIO_BUCKET, &format!("{prefix}/"))
         .await
@@ -742,7 +743,7 @@ async fn a_page_of_many_deltas_without_facts_lists_only_original_sizes() {
     let node = s3_proxy().await;
     assert_eq!(listed_sizes(&node, &prefix).await, sizes);
     // Each delta was HEADed once, and each has its facts now.
-    wait_for_facts(&minio_client().await, &format!("{prefix}/"), N).await;
+    wait_for_facts(&minio_client().await, &format!("{prefix}/"), sizes.len()).await;
     let other = s3_proxy().await;
     let before = backend_heads(&other.endpoint()).await;
     assert_eq!(listed_sizes(&other, &prefix).await, sizes);
