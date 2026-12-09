@@ -326,7 +326,7 @@ async fn test_migrate_refused_when_a_coordination_bucket_is_set() {
     let dir_a = tempfile::TempDir::new().unwrap();
     let dir_b = tempfile::TempDir::new().unwrap();
     let bucket = "migmulti";
-    // config_sync on a filesystem singleton degrades to a warning at boot.
+    // config_sync on a filesystem backend degrades to a warning at boot.
     let server = TestServer::builder()
         .bucket(bucket)
         .config_sync_bucket("dgp-sync")

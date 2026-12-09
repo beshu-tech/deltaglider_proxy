@@ -200,13 +200,14 @@ async fn all_backends_dead_exits_on_boot_under_enforce() {
 access:
   authentication: none
 storage:
-  backend:
-    type: s3
-    endpoint: "http://127.0.0.1:1"
-    region: us-east-1
-    access_key_id: x
-    secret_access_key: y
-    allow_local: true
+  backends:
+    - name: default
+      type: s3
+      endpoint: "http://127.0.0.1:1"
+      region: us-east-1
+      access_key_id: x
+      secret_access_key: y
+      allow_local: true
 "#,
     )
     .expect("write config");

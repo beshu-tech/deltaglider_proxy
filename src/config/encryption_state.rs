@@ -270,8 +270,6 @@ impl Config {
             .into_iter()
             .filter_map(|(site, enc)| {
                 let name = match &site {
-                    // The singleton is the storage only without named backends.
-                    EncryptionSite::Singleton if self.backends.is_empty() => "default".to_string(),
                     EncryptionSite::Backend(name) => name.clone(),
                     _ => return None,
                 };
@@ -306,8 +304,7 @@ impl Config {
             }
         }
         // The buckets that no config names follow the default route: a new
-        // default backend (or the move from the singleton to named
-        // backends) changes their encryption with no backend subject.
+        // default backend changes their encryption with no backend subject.
         let (od, nd) = (old.default_backend_name(), self.default_backend_name());
         if od != nd {
             if let (Some(b), Some(a)) = (before.get(&od), after.get(&nd)) {
@@ -734,8 +731,7 @@ mod tests {
     }
 
     /// Review of P3: the buckets that no config names had no subject, so a
-    /// new default backend or the move from an encrypted singleton to
-    /// plaintext named backends passed with no change and no gate.
+    /// new default backend passed with no change and no gate.
     #[test]
     fn the_default_route_is_a_subject() {
         let enc_default = cfg(
@@ -757,14 +753,14 @@ mod tests {
         assert!(plain_default
             .unconfirmed_encryption_downgrades(&enc_default, Some(&["route:default".into()]))
             .is_empty());
-        // Singleton `backend_encryption: aes` → named plaintext backends.
-        let singleton = Config::from_yaml_str(&format!(
-            "storage:\n  filesystem: /tmp/dgp-enc-state-s\n  backend_encryption: {}\n",
+        // One encrypted backend `default` → named plaintext backends.
+        let only = Config::from_yaml_str(&format!(
+            "storage:\n  backends:\n    - name: default\n      type: filesystem\n      path: /tmp/dgp-enc-state-s\n      encryption: {}\n",
             aes(KA, "single-a")
         ))
         .unwrap();
         let named = cfg("", "    releases: { backend: local-disk }\n");
-        let errs = named.unconfirmed_encryption_downgrades(&singleton, Some(&[]));
+        let errs = named.unconfirmed_encryption_downgrades(&only, Some(&[]));
         assert!(errs.iter().any(|e| e.contains("route:default")), "{errs:?}");
     }
 

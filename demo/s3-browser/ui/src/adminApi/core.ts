@@ -158,12 +158,6 @@ export async function adminLogout(): Promise<void> {
 
 export interface AdminConfig {
   listen_addr: string;
-  backend_type: string;
-  backend_path: string | null;
-  backend_endpoint: string | null;
-  backend_region: string | null;
-  backend_force_path_style: boolean | null;
-  backend_has_credentials: boolean;
   // Compression
   max_delta_ratio: number;
   /** The effective `max_object_size` in bytes (for `auto`, the derived one). */
@@ -351,28 +345,8 @@ export interface BackendInfo {
   has_credentials: boolean;
   /** S3 access key id (an identifier; the secret is never returned). */
   access_key_id?: string;
-  /**
-   * Per-backend encryption status (Step 6/7 per-backend refactor).
-   * Always present — the server synthesises a "default" entry for
-   * the legacy singleton backend path so this field is uniform
-   * across both YAML shapes.
-   */
+  /** Per-backend encryption status. */
   encryption: BackendEncryptionSummary;
-  /**
-   * True when this entry was synthesised from the legacy singleton
-   * `cfg.backend`. The server surfaces it so the Backends panel
-   * doesn't claim "no named backends" while the proxy is actively
-   * serving from the singleton. UI must:
-   *   - disable Delete (no DB row to remove; the server returns 409
-   *     on a DELETE of a synthesised name).
-   *   - disable Encryption-mode changes that rely on a named target
-   *     (mode transitions on the singleton still work, but the
-   *     cleanest path is to migrate off the singleton first — add
-   *     a named backend alongside, then clear `storage.backend`).
-   *   - render a badge so operators understand what they're seeing.
-   * Omitted in the response when false.
-   */
-  is_synthesized?: boolean;
   /**
    * Conditional-write verdict from the startup backend-capability gate
    * (guard B). Absent when the gate didn't assess this backend

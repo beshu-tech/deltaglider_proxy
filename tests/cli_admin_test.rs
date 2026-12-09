@@ -99,12 +99,19 @@ async fn test_config_apply_prints_the_existing_warnings() {
     let admin = common::admin_http_client(&endpoint).await;
     let resp = admin
         .put(format!("{endpoint}/_/api/admin/config/section/storage"))
-        .json(&serde_json::json!({ "backend_encryption": {
-            "mode": "aes256-gcm-proxy",
-            "key": "11".repeat(32),
-            "key_id": "cli-warn",
-            "legacy_key_id": "cli-retired",
-        }}))
+        .json(
+            &common::default_encryption_patch(
+                &admin,
+                &endpoint,
+                serde_json::json!({
+                    "mode": "aes256-gcm-proxy",
+                    "key": "11".repeat(32),
+                    "key_id": "cli-warn",
+                    "legacy_key_id": "cli-retired",
+                }),
+            )
+            .await,
+        )
         .send()
         .await
         .unwrap();
@@ -154,7 +161,7 @@ async fn test_config_lint_and_apply_refuse_the_removed_plaintext_reads() {
     std::fs::write(
         yaml_path.path(),
         format!(
-            "storage:\n  filesystem: /tmp/dgp-cli-removed\n  backend_encryption:\n    mode: aes256-gcm-proxy\n    key: \"{}\"\n    plaintext_reads: serve\n",
+            "storage:\n  backends:\n    - name: default\n      type: filesystem\n      path: /tmp/dgp-cli-removed\n      encryption:\n        mode: aes256-gcm-proxy\n        key: \"{}\"\n        plaintext_reads: serve\n",
             "22".repeat(32)
         ),
     )

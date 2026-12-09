@@ -9,29 +9,124 @@ use serde_yaml::{Mapping, Value};
 /// The root keys of the sectioned document.
 const ROOT_KEYS: &[&str] = &["defaults", "admission", "access", "storage", "advanced"];
 
+/// The removed single backend: flat root fields that went to `storage`
+/// first, and from there into the backend `default` of `storage.backends`.
+const SINGLE_BACKEND_FIELDS: &[&str] = &["backend", "backend_encryption"];
+
+/// The shorthand companions of `storage.s3` and the backend field each sets.
+const S3_SHORTHAND: &[(&str, &str)] = &[
+    ("s3", "endpoint"),
+    ("region", "region"),
+    ("force_path_style", "force_path_style"),
+    ("access_key_id", "access_key_id"),
+    ("secret_access_key", "secret_access_key"),
+];
+
 /// Where a root field of the removed flat shape lives now: `(section, field)`.
 fn home_of(key: &str) -> Option<(&'static str, &'static str)> {
     MOVED_ROOT_FIELDS
         .iter()
+        .map(|(flat, section, field)| (*flat, *section, *field))
+        .chain(SINGLE_BACKEND_FIELDS.iter().map(|f| (*f, "storage", *f)))
         .find(|(flat, _, _)| *flat == key)
-        .map(|(_, section, field)| (*section, *field))
+        .map(|(_, section, field)| (section, field))
 }
 
 /// The load error of a document in a removed shape, or `None`.
 pub fn removed_shape_error(doc: &Value) -> Option<String> {
+    const LINT: &str = "`deltaglider_proxy config lint <file>` prints the converted document";
     let map = doc.as_mapping()?;
     let moved: Vec<String> = map
         .keys()
         .filter_map(Value::as_str)
         .filter_map(|k| home_of(k).map(|(s, f)| format!("`{k}` → `{s}.{f}`")))
         .collect();
-    (!moved.is_empty()).then(|| {
-        format!(
-            "the flat config shape was removed: move each field into its section ({}). \
-             `deltaglider_proxy config lint <file>` prints the converted document",
+    if !moved.is_empty() {
+        return Some(format!(
+            "the flat config shape was removed: move each field into its section ({}). {LINT}",
             moved.join(", ")
+        ));
+    }
+    let storage = map.get("storage").and_then(Value::as_mapping)?;
+    let single: Vec<String> = SINGLE_BACKEND_FIELDS
+        .iter()
+        .filter(|f| storage.contains_key(**f))
+        .map(|f| format!("`storage.{f}`"))
+        .collect();
+    (!single.is_empty()).then(|| {
+        format!(
+            "{} was removed: write the backend as the entry `name: default` of \
+             `storage.backends`, with its encryption as the `encryption` of that entry. {LINT}",
+            single.join(" and ")
         )
     })
+}
+
+/// Move `storage.backend` / `storage.backend_encryption` (and a shorthand
+/// beside `backend_encryption`) into the backend `default` of `backends`.
+fn convert_single_backend(storage: &mut Mapping) -> Result<(), String> {
+    let backend = storage.remove("backend");
+    let encryption = storage.remove("backend_encryption");
+    if backend.is_none() && encryption.is_none() {
+        return Ok(());
+    }
+    if storage
+        .get("backends")
+        .and_then(Value::as_sequence)
+        .is_some_and(|b| !b.is_empty())
+    {
+        return Err(
+            "`storage.backend` / `storage.backend_encryption` are set beside \
+             `storage.backends`: the proxy used them only as the backend of \
+             `advanced.config_sync_bucket` (an S3 `storage.backend`). Delete them; to keep \
+             that backend, add it to `storage.backends` under a new name and route the sync \
+             bucket to it with `storage.buckets.<bucket>.backend`"
+                .to_string(),
+        );
+    }
+    let mut entry = Mapping::new();
+    entry.insert("name".into(), crate::config::DEFAULT_BACKEND.into());
+    match (
+        backend,
+        storage.remove("filesystem"),
+        storage.contains_key("s3"),
+    ) {
+        (Some(Value::Mapping(def)), None, false) => entry.extend(def),
+        (Some(_), _, _) => {
+            return Err(
+                "`storage.backend` must be a mapping, and it cannot be combined with a \
+                 shorthand (`s3:` / `filesystem:`)"
+                    .to_string(),
+            )
+        }
+        (None, Some(path), false) => {
+            entry.insert("type".into(), "filesystem".into());
+            entry.insert("path".into(), path);
+        }
+        (None, None, true) => {
+            entry.insert("type".into(), "s3".into());
+            for (short, field) in S3_SHORTHAND {
+                if let Some(v) = storage.remove(*short) {
+                    entry.insert((*field).into(), v);
+                }
+            }
+        }
+        (None, None, false) => {
+            entry.insert("type".into(), "filesystem".into());
+            entry.insert("path".into(), "./data".into());
+        }
+        (None, Some(_), true) => {
+            return Err("`storage.s3` and `storage.filesystem` cannot both be set".to_string())
+        }
+    }
+    if let Some(enc) = encryption {
+        entry.insert("encryption".into(), enc);
+    }
+    storage.insert(
+        "backends".into(),
+        Value::Sequence(vec![Value::Mapping(entry)]),
+    );
+    Ok(())
 }
 
 /// The document in the current shape: each field of a removed shape moved
@@ -67,6 +162,9 @@ pub fn convert(doc: &Value) -> Result<Value, String> {
             ));
         }
         section_map.insert(Value::from(field), v.clone());
+    }
+    if let Some(Value::Mapping(storage)) = out.get_mut("storage") {
+        convert_single_backend(storage)?;
     }
     // The sections in their order, then what else the root holds.
     let mut ordered = Mapping::new();
@@ -124,6 +222,9 @@ mod tests {
             .keys()
             .filter(|k| *k != "defaults" && home_of(k).is_none())
             .collect();
+        assert!(SINGLE_BACKEND_FIELDS
+            .iter()
+            .all(|f| !props.contains_key(*f)));
         assert!(missing.is_empty(), "add to config_projection!: {missing:?}");
     }
 
@@ -154,6 +255,77 @@ mod tests {
         ))
         .unwrap_err();
         assert!(err.contains("max_delta_ratio"), "{err}");
+    }
+
+    #[test]
+    fn the_single_backend_is_a_load_error_that_names_backends() {
+        let err = Config::from_yaml_str(
+            "storage:\n  backend:\n    type: filesystem\n    path: /tmp/x\n  backend_encryption:\n    mode: none\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("`storage.backend` and `storage.backend_encryption` was removed")
+                && err.contains("`name: default` of `storage.backends`")
+                && err.contains("config lint"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn the_single_backend_converts_to_the_backend_default() {
+        const KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+        let enc =
+            format!("  backend_encryption:\n    mode: aes256-gcm-proxy\n    key: \"{KEY}\"\n");
+        for (doc, want) in [
+            (
+                format!("storage:\n  backend:\n    type: filesystem\n    path: /tmp/a\n{enc}"),
+                crate::config::BackendConfig::Filesystem {
+                    path: "/tmp/a".into(),
+                },
+            ),
+            (
+                format!("storage:\n  filesystem: /tmp/b\n{enc}"),
+                crate::config::BackendConfig::Filesystem {
+                    path: "/tmp/b".into(),
+                },
+            ),
+            (
+                format!("storage:\n{enc}"),
+                crate::config::BackendConfig::Filesystem {
+                    path: "./data".into(),
+                },
+            ),
+        ] {
+            let text = converted_text(&doc).expect("removed shape").unwrap();
+            let cfg = Config::from_yaml_str(&text).unwrap();
+            let [only] = cfg.backends.as_slice() else {
+                panic!("one backend: {text}")
+            };
+            assert_eq!(only.name, "default", "{text}");
+            assert_eq!(only.backend, want, "{text}");
+            assert_eq!(only.encryption.primary_key(), Some(KEY), "{text}");
+        }
+        let s3 = format!(
+            "storage:\n  s3: https://fsn1.example.com\n  region: eu-central\n  access_key_id: \"${{env:AK}}\"\n{enc}"
+        );
+        let text = converted_text(&s3).unwrap().unwrap();
+        assert!(text.contains("access_key_id: ${env:AK}"), "{text}");
+        let def: Value = serde_yaml::from_str(&text).unwrap();
+        let entry = &def["storage"]["backends"][0];
+        assert_eq!(entry["type"], "s3");
+        assert_eq!(entry["endpoint"], "https://fsn1.example.com");
+        assert_eq!(entry["region"], "eu-central");
+        assert_eq!(entry["encryption"]["mode"], "aes256-gcm-proxy");
+    }
+
+    #[test]
+    fn a_single_backend_beside_backends_is_refused() {
+        let err = convert(&yaml(
+            "storage:\n  backend_encryption: { mode: none }\n  backends:\n    - name: local-disk\n      type: filesystem\n      path: /tmp/x\n",
+        ))
+        .unwrap_err();
+        assert!(err.contains("beside `storage.backends`"), "{err}");
     }
 
     #[test]

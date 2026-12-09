@@ -639,7 +639,7 @@ fn request_path_reads_no_env() {
 fn removed_config_shapes_do_not_exist() {
     use crate::source_scan::{files, rel};
     // Built at runtime, so that this file does not match itself.
-    let removed: Vec<String> = [("FLAT_ROOT", "_KEYS")]
+    let removed: Vec<String> = [("FLAT_ROOT", "_KEYS"), ("backend", "_encryption")]
         .iter()
         .map(|(a, b)| format!("{a}{b}"))
         .collect();
@@ -653,6 +653,10 @@ fn removed_config_shapes_do_not_exist() {
         matches!(
             rel,
             "src/config/upgrade.rs"
+                // The refusal of an old backup's secrets.json.
+                | "src/api/admin/backup.rs"
+                // Pins that the converted removed forms keep their storage identity.
+                | "src/config/tests/storage_identity_pin_tests.rs"
                 | "docs/product/how-to/upgrade.md"
                 | "docs/product/changelog.md"
         )

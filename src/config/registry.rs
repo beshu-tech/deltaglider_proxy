@@ -766,13 +766,13 @@ pub const ENV_VAR_REGISTRY: &[EnvVarEntry] = &[
     },
     EnvVarEntry {
         name: "DGP_ENCRYPTION_KEY",
-        description: "Singleton-backend AES-256 key (64 hex chars). Named backends use DGP_BACKEND_<NAME>_ENCRYPTION_KEY",
+        description: "AES-256 key (64 hex chars) of the backend named `default`. Other backends use DGP_BACKEND_<NAME>_ENCRYPTION_KEY",
         example: "<64 hex chars>",
         category: "Storage",
     },
     EnvVarEntry {
         name: "DGP_SSE_KMS_KEY_ID",
-        description: "Singleton-backend SSE-KMS key ARN or alias. Named backends use DGP_BACKEND_<NAME>_SSE_KMS_KEY_ID",
+        description: "SSE-KMS key ARN or alias of the backend named `default`. Other backends use DGP_BACKEND_<NAME>_SSE_KMS_KEY_ID",
         example: "alias/dgp",
         category: "Storage",
     },

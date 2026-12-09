@@ -38,7 +38,7 @@ test('envOverrideText: the effective value shows; a secret never does', () => {
 test('block members and the badge/help wording', () => {
   const unsetMember: EnvOverride = {
     env: 'DGP_S3_REGION',
-    yaml_path: 'storage.backend.region',
+    yaml_path: 'storage.backends[default].region',
     secret: false,
     value: 'us-east-1',
     set: false,
@@ -51,7 +51,7 @@ test('block members and the badge/help wording', () => {
   assert.equal(envOverrideSource(list[0]), 'DGP_ACCESS_KEY_ID');
   assert.match(envOverrideHelp(unsetMember), /DGP_S3_ENDPOINT .*whole group.*set DGP_S3_REGION/);
   assert.match(envOverrideHelp(list[0]), /DGP_ACCESS_KEY_ID environment variable sets this value/);
-  assert.equal(backendEncryptionEnvPath(null, 'key'), 'storage.backend_encryption.key');
+  assert.equal(backendEncryptionEnvPath('default', 'key'), 'storage.backends[default].encryption.key');
   assert.equal(backendEncryptionEnvPath('eu-archive', 'kms_key_id'), 'storage.backends[eu-archive].encryption.kms_key_id');
 });
 
@@ -74,8 +74,6 @@ test('every env-controlled YAML path the server reports has a UI consumer', asyn
     'storage.replication.upload_concurrency',
     'advanced.config_sync_object_key',
     'advanced.public_url',
-    'storage.backend.force_path_style',
-    'storage.backend.allow_local',
   ]);
   async function sources(dir: URL): Promise<string[]> {
     const out: string[] = [];
@@ -89,7 +87,7 @@ test('every env-controlled YAML path the server reports has a UI consumer', asyn
   }
   const ui = (await sources(new URL('../', import.meta.url))).join('\n');
   for (const path of serverPaths) {
-    if (path.startsWith('storage.backend_encryption.') || path.startsWith('storage.backends[')) continue;
+    if (path.startsWith('storage.backends[')) continue;
     const consumed = ui.includes(`'${path}'`) || ui.includes(`"${path}"`);
     if (NO_GUI_CONTROL.has(path)) {
       assert.ok(!consumed, `${path} now has a UI consumer: remove it from NO_GUI_CONTROL`);

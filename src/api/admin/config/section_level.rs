@@ -542,8 +542,8 @@ where
     merge_into_typed_with(current, patch, label, |_, _| {})
 }
 
-/// The storage section's tagged objects: the singleton backend (`type`),
-/// the singleton's encryption and each bucket's `encryption` (`mode`). A
+/// The storage section's tagged objects: each bucket's `encryption`
+/// (`mode`); `backends` is a list, which a merge patch replaces whole. A
 /// patch that changes the tag of one replaces it, so the old variant's
 /// fields (`key` under `mode: none`) do not stay behind: those structs
 /// refuse unknown fields. Only these paths, and only a string tag: a bucket
@@ -561,12 +561,6 @@ pub(super) fn replace_retagged(target: &mut serde_json::Value, patch: &serde_jso
             }
         }
     }
-    retag(target.get_mut("backend"), patch.get("backend"), "type");
-    retag(
-        target.get_mut("backend_encryption"),
-        patch.get("backend_encryption"),
-        "mode",
-    );
     let names: Vec<String> = patch
         .get("buckets")
         .and_then(|b| b.as_object())
@@ -787,13 +781,6 @@ fn fingerprint_secrets_for_diff(cfg: &crate::config::Config) -> crate::config::C
     let mut out = cfg.clone();
     out.bootstrap_password_hash = None; // never diffed (dedicated endpoint)
     fp_opt(&mut out.secret_access_key);
-    if let crate::config::BackendConfig::S3 {
-        ref mut secret_access_key,
-        ..
-    } = out.backend
-    {
-        fp_opt(secret_access_key);
-    }
     for nb in &mut out.backends {
         if let crate::config::BackendConfig::S3 {
             ref mut secret_access_key,
@@ -948,7 +935,6 @@ pub(crate) struct BackendKeyPresence {
 /// preservation can correctly distinguish "preserve" from
 /// "explicitly clear".
 pub(crate) struct BackendEncryptionKeyProbe {
-    singleton: BackendKeyPresence,
     /// Per-backend-name probe results. `HashMap` keyed by backend
     /// name — matches the way preserve_backend_encryption_secrets
     /// walks the list.
@@ -962,17 +948,12 @@ impl BackendEncryptionKeyProbe {
     /// encryption fields; others return empty probes (no-op preservation
     /// rules).
     pub(crate) fn from_section(section: SectionName, body: &serde_json::Value) -> Self {
-        let mut singleton = BackendKeyPresence::default();
         let mut named: std::collections::HashMap<String, BackendKeyPresence> =
             std::collections::HashMap::new();
         let mut buckets: std::collections::HashMap<String, BackendKeyPresence> =
             std::collections::HashMap::new();
         if matches!(section, SectionName::Storage) {
             if let Some(obj) = body.as_object() {
-                // Singleton: storage.backend_encryption
-                if let Some(be) = obj.get("backend_encryption") {
-                    singleton = probe_enc_body(be);
-                }
                 // List: storage.backends[] — each with a `name` and
                 // optional `encryption` object.
                 if let Some(arr) = obj.get("backends").and_then(|v| v.as_array()) {
@@ -999,11 +980,7 @@ impl BackendEncryptionKeyProbe {
                 }
             }
         }
-        Self {
-            singleton,
-            named,
-            buckets,
-        }
+        Self { named, buckets }
     }
 
     pub(crate) fn for_named(&self, name: &str) -> BackendKeyPresence {
@@ -1013,7 +990,6 @@ impl BackendEncryptionKeyProbe {
     /// No body to probe: every field reads as absent (keep).
     pub(crate) fn empty() -> Self {
         Self {
-            singleton: BackendKeyPresence::default(),
             named: Default::default(),
             buckets: Default::default(),
         }
@@ -1023,7 +999,6 @@ impl BackendEncryptionKeyProbe {
     pub(crate) fn for_site(&self, site: &crate::config::EncryptionSite) -> BackendKeyPresence {
         use crate::config::EncryptionSite as S;
         match site {
-            S::Singleton => self.singleton,
             S::Backend(name) => self.for_named(name),
             S::Bucket(name) => self.buckets.get(name).copied().unwrap_or_default(),
         }
@@ -1063,8 +1038,7 @@ fn probe_enc_body(enc: &serde_json::Value) -> BackendKeyPresence {
 /// decrypted with the new key), or a rotation while the one legacy
 /// slot already holds a different key.
 ///
-/// `backend_name` feeds the key-id derivation (`"default"` for the
-/// singleton backend, as in the engine).
+/// `backend_name` feeds the key-id derivation, as in the engine.
 #[cfg(test)]
 pub(crate) fn preserve_backend_encryption_secrets(
     backend_name: &str,
@@ -1209,8 +1183,7 @@ fn preserve_encryption_secrets(
 }
 
 /// [`preserve_backend_encryption_secrets`] over every encryption site of
-/// the incoming config (the singleton, every named backend, every bucket
-/// override), matched to the running config's site of the same name.
+/// the incoming config (every backend, every bucket override), matched to the running config's site of the same name.
 /// Shared by the section PUT and the document apply so both write paths
 /// keep the same key rules. A bucket override's key id is explicit, so the
 /// derivation scope (the site name) only shapes the messages there.
@@ -1226,7 +1199,6 @@ pub(crate) fn preserve_all_backend_encryption(
             continue;
         };
         let scope = match &site {
-            S::Singleton => crate::config::KeyScope::Backend("default"),
             S::Backend(name) => crate::config::KeyScope::Backend(name),
             S::Bucket(name) => crate::config::KeyScope::Bucket(name),
         };

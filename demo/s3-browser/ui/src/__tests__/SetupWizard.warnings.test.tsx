@@ -17,7 +17,7 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/config', json({
     backends: [], default_backend: null,
     env_overrides: [
-      { env: 'DGP_BE_TYPE', yaml_path: 'storage.backend.type', secret: false, value: 'filesystem', active: true },
+      { env: 'DGP_BE_TYPE', yaml_path: 'storage.backends[default].type', secret: false, value: 'filesystem', active: true },
       { env: 'DGP_ACCESS_KEY_ID', yaml_path: 'access.access_key_id', secret: true, active: true },
       { env: 'DGP_SECRET_ACCESS_KEY', yaml_path: 'access.secret_access_key', secret: true, active: true },
     ],

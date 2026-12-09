@@ -34,7 +34,7 @@ test('a Switch inside FormField is named by the label', () => {
 
 test('a MaskedSecretInput inside FormField is named by the label', () => {
   const { container } = renderWithQuery(
-    <FormField label="Secret access key" yamlPath="storage.backend.secret_access_key">
+    <FormField label="Secret access key" yamlPath="storage.backends[default].secret_access_key">
       <MaskedSecretInput mode="new" value="" onChange={() => {}} />
     </FormField>,
   );

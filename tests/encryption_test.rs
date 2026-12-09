@@ -50,10 +50,9 @@ fn yaml_keyed_builder() -> common::TestServerBuilder {
     TestServer::builder()
         .bucket(BUCKET)
         .auth("ENCKEY", "ENCSECRET")
-        .extra_yaml_section(
-            "storage",
-            &format!("backend_encryption:\n  mode: aes256-gcm-proxy\n  key: \"{TEST_KEY}\"\n"),
-        )
+        .default_backend_encryption(&format!(
+            "{{ mode: aes256-gcm-proxy, key: \"{TEST_KEY}\" }}"
+        ))
 }
 
 // ═══════════════════════════════════════════════════
@@ -977,17 +976,13 @@ async fn test_chunked_truncation_detected() {
 // storage section. Replaces the three ignored-in-Step-1 tests that
 // targeted `advanced.encryption_key`; the field no longer exists.
 //
-// All tests PATCH the `storage` section with a `backend_encryption`
-// block (singleton path). A `backends[i].encryption` variant would
-// go through the same code but requires a richer test-server
-// fixture; the preservation logic is shared.
+// All tests PUT the `storage` section with the backend `default`
+// (`common::default_encryption_patch`).
 // ═══════════════════════════════════════════════════
 
-/// Snapshot of the singleton backend's encryption summary straight
-/// from `GET /api/admin/config` — the UI-authoritative view. The
-/// server synthesises a "default" entry in `backends` for the
-/// legacy singleton path so this works uniformly across YAML shapes.
-async fn get_singleton_encryption_summary(
+/// The encryption summary of the backend `default` from
+/// `GET /api/admin/config` (the view of the UI).
+async fn get_default_encryption_summary(
     http: &reqwest::Client,
     endpoint: &str,
 ) -> serde_json::Value {
@@ -1010,7 +1005,7 @@ async fn get_singleton_encryption_summary(
 }
 
 /// Convenience: extract the `encryption.mode` string from a backend
-/// entry returned by `get_singleton_encryption_summary`. Returns
+/// entry returned by `get_default_encryption_summary`. Returns
 /// `"none"` when the entry or field is absent.
 fn backend_mode(entry: &serde_json::Value) -> String {
     entry
@@ -1023,7 +1018,7 @@ fn backend_mode(entry: &serde_json::Value) -> String {
 
 /// B2 regression, per-backend shape: the admin-UI "Disable
 /// encryption" button now sends
-/// `{"backend_encryption": {"mode": "none"}}` (or explicit `key: null`
+/// `{"mode": "none"}` on the backend's encryption (or explicit `key: null`
 /// on the existing mode). RFC 7396 merge-patch collapses either form
 /// to "primary key None" after deserialization. The per-backend
 /// preservation check must distinguish "absent key field" from
@@ -1034,15 +1029,15 @@ async fn test_section_put_explicit_null_clears_per_backend_encryption_key() {
     let server = encrypted_builder().build().await;
     let http = common::admin_http_client(&server.endpoint()).await;
 
-    // Precondition: singleton is encrypted (proxy mode with a key).
-    let entry_before = get_singleton_encryption_summary(&http, &server.endpoint()).await;
+    // Precondition: the backend `default` is encrypted (proxy mode with a key).
+    let entry_before = get_default_encryption_summary(&http, &server.endpoint()).await;
     assert_eq!(
         backend_mode(&entry_before),
         "aes256-gcm-proxy",
-        "precondition: singleton must be in aes256-gcm-proxy mode; got entry: {entry_before:#}"
+        "precondition: the backend must be in aes256-gcm-proxy mode; got entry: {entry_before:#}"
     );
 
-    // Act: PATCH the storage section with backend_encryption mode:
+    // Act: PUT the storage section with the backend's encryption mode
     // "none" (the cleanest way to disable encryption via the API).
     // This is what the Step 7 BackendsPanel Disable button will send.
     let resp = http
@@ -1053,7 +1048,14 @@ async fn test_section_put_explicit_null_clears_per_backend_encryption_key() {
         // Disabling the backend's encryption is a downgrade for its buckets:
         // it needs the confirmation (issue #116 P3).
         .header("X-DGP-Confirm-Encryption-Downgrade", "backend:default")
-        .json(&serde_json::json!({ "backend_encryption": { "mode": "none" } }))
+        .json(
+            &common::default_encryption_patch(
+                &http,
+                &server.endpoint(),
+                serde_json::json!({ "mode": "none" }),
+            )
+            .await,
+        )
         .send()
         .await
         .expect("disable PUT");
@@ -1067,7 +1069,7 @@ async fn test_section_put_explicit_null_clears_per_backend_encryption_key() {
     );
 
     // Assert: encryption is now OFF.
-    let entry_after = get_singleton_encryption_summary(&http, &server.endpoint()).await;
+    let entry_after = get_default_encryption_summary(&http, &server.endpoint()).await;
     assert_eq!(
         backend_mode(&entry_after),
         "none",
@@ -1075,8 +1077,8 @@ async fn test_section_put_explicit_null_clears_per_backend_encryption_key() {
     );
 }
 
-/// B2 companion, per-backend shape: omitting the `backend_encryption`
-/// block entirely (e.g. editing an unrelated storage.buckets field)
+/// B2 companion, per-backend shape: omitting the `backends`
+/// list entirely (e.g. editing an unrelated storage.buckets field)
 /// must PRESERVE the existing encryption setup. Absent != null; the
 /// preservation guard must fire.
 #[tokio::test]
@@ -1106,16 +1108,16 @@ async fn test_section_put_absent_field_preserves_per_backend_encryption_key() {
     );
 
     // Assert: encryption is STILL on.
-    let entry_after = get_singleton_encryption_summary(&http, &server.endpoint()).await;
+    let entry_after = get_default_encryption_summary(&http, &server.endpoint()).await;
     assert_eq!(
         backend_mode(&entry_after),
         "aes256-gcm-proxy",
-        "absent backend_encryption field MUST preserve existing key. \
+        "an absent backends field MUST preserve the existing key. \
          Entry: {entry_after:#}"
     );
 }
 
-/// A storage-section PUT with `backend_encryption.mode: aes256-gcm-proxy`
+/// A storage-section PUT with `encryption.mode: aes256-gcm-proxy` on a backend
 /// and a malformed hex key must return 4xx. `Config::check` warnings
 /// catch this at the dry-run level; the handler surfaces them so the
 /// admin UI can show a clear rejection before the config lands.
@@ -1124,19 +1126,24 @@ async fn test_invalid_per_backend_encryption_key_rejected() {
     let server = yaml_keyed_builder().build().await;
     let http = common::admin_http_client(&server.endpoint()).await;
 
-    // Try to rotate the singleton backend to a key that isn't
+    // Try to rotate the backend `default` to a key that isn't
     // parseable as 32-byte hex.
     let resp = http
         .put(format!(
             "{}/_/api/admin/config/section/storage",
             server.endpoint()
         ))
-        .json(&serde_json::json!({
-            "backend_encryption": {
-                "mode": "aes256-gcm-proxy",
-                "key": "not-a-hex-key"
-            }
-        }))
+        .json(
+            &common::default_encryption_patch(
+                &http,
+                &server.endpoint(),
+                serde_json::json!({
+                    "mode": "aes256-gcm-proxy",
+                    "key": "not-a-hex-key"
+                }),
+            )
+            .await,
+        )
         .send()
         .await
         .expect("section PUT");
@@ -1159,13 +1166,18 @@ async fn test_invalid_per_backend_encryption_key_rejected() {
             "{}/_/api/admin/config/section/storage",
             server.endpoint()
         ))
-        .json(&serde_json::json!({
-            "backend_encryption": {
-                "mode": "aes256-gcm-proxy",
-                "key": good_key,
-                "key_id": "rotated-step6"
-            }
-        }))
+        .json(
+            &common::default_encryption_patch(
+                &http,
+                &server.endpoint(),
+                serde_json::json!({
+                    "mode": "aes256-gcm-proxy",
+                    "key": good_key,
+                    "key_id": "rotated-step6"
+                }),
+            )
+            .await,
+        )
         .send()
         .await
         .expect("section PUT (good key)");
@@ -1190,9 +1202,14 @@ async fn test_section_put_null_key_in_proxy_mode_keeps_the_key() {
             "{}/_/api/admin/config/section/storage",
             server.endpoint()
         ))
-        .json(&serde_json::json!({
-            "backend_encryption": { "mode": "aes256-gcm-proxy", "key": null }
-        }))
+        .json(
+            &common::default_encryption_patch(
+                &http,
+                &server.endpoint(),
+                serde_json::json!({ "mode": "aes256-gcm-proxy", "key": null }),
+            )
+            .await,
+        )
         .send()
         .await
         .expect("section PUT");
@@ -1202,7 +1219,7 @@ async fn test_section_put_null_key_in_proxy_mode_keeps_the_key() {
         status.is_client_error() && body.contains("no key"),
         "a keyless proxy backend must be refused, got {status} {body}"
     );
-    let entry = get_singleton_encryption_summary(&http, &server.endpoint()).await;
+    let entry = get_default_encryption_summary(&http, &server.endpoint()).await;
     assert_eq!(
         entry["encryption"]["has_key"].as_bool(),
         Some(true),
@@ -1222,7 +1239,7 @@ async fn test_get_config_exposes_per_backend_encryption_summary() {
     let server = encrypted_builder().build().await;
     let http = common::admin_http_client(&server.endpoint()).await;
 
-    let entry = get_singleton_encryption_summary(&http, &server.endpoint()).await;
+    let entry = get_default_encryption_summary(&http, &server.endpoint()).await;
     let enc = entry
         .get("encryption")
         .expect("BackendInfoResponse must carry encryption summary");
@@ -1251,7 +1268,7 @@ async fn test_get_config_exposes_per_backend_encryption_summary() {
     );
 }
 
-/// Step 6 — rotating the key on the singleton backend produces a
+/// Step 6 — rotating the key of the backend `default` produces a
 /// readable fingerprint diff in the Apply dialog's response. The
 /// diff must NOT leak the underlying key material.
 #[tokio::test]
@@ -1267,12 +1284,17 @@ async fn test_section_put_key_rotation_surfaces_fingerprint_diff() {
             "{}/_/api/admin/config/section/storage/validate",
             server.endpoint()
         ))
-        .json(&serde_json::json!({
-            "backend_encryption": {
-                "mode": "aes256-gcm-proxy",
-                "key": new_key
-            }
-        }))
+        .json(
+            &common::default_encryption_patch(
+                &http,
+                &server.endpoint(),
+                serde_json::json!({
+                    "mode": "aes256-gcm-proxy",
+                    "key": new_key
+                }),
+            )
+            .await,
+        )
         .send()
         .await
         .expect("validate")
@@ -1284,8 +1306,7 @@ async fn test_section_put_key_rotation_surfaces_fingerprint_diff() {
         .get("diff")
         .and_then(|v| v.get("storage"))
         .expect("validate response must include storage diff");
-    // The diff is keyed by dotted path; find the backend_encryption.key
-    // entry.
+    // The diff is keyed by dotted path.
     let raw = serde_json::to_string(diff).unwrap();
     assert!(
         raw.contains("fp:"),

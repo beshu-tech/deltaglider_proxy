@@ -103,8 +103,9 @@ impl Env {
     }
 
     async fn encrypt(&self, validate: bool) -> (u16, Value) {
-        self.storage(json!({ "backend_encryption": aes() }), validate)
-            .await
+        let ep = self.server.endpoint();
+        let body = common::default_encryption_patch(&self.admin, &ep, aes()).await;
+        self.storage(body, validate).await
     }
 
     fn marker_file(&self, bucket: &str) -> std::path::PathBuf {
@@ -332,8 +333,12 @@ async fn an_active_job_refuses_the_apply_and_leaves_no_marker() {
         .json()
         .await
         .unwrap();
+    let default = section["backends"]
+        .as_array()
+        .and_then(|b| b.iter().find(|b| b["name"] == "default"))
+        .expect("the backend `default`");
     assert!(
-        section["backend_encryption"].is_null() || section["backend_encryption"]["mode"] == "none",
+        default["encryption"].is_null() || default["encryption"]["mode"] == "none",
         "the config did not change: {section}"
     );
 
@@ -424,9 +429,9 @@ async fn an_apply_with_the_removed_plaintext_reads_fails_and_says_what_to_do() {
         let mut block = aes();
         block["plaintext_reads"] = json!(value);
         for validate in [true, false] {
-            let (code, v) = env
-                .storage(json!({ "backend_encryption": block.clone() }), validate)
-                .await;
+            let ep = env.server.endpoint();
+            let body = common::default_encryption_patch(&env.admin, &ep, block.clone()).await;
+            let (code, v) = env.storage(body, validate).await;
             assert_eq!(code, 400, "validate {validate}: {v}");
             says_what_to_do(&v);
         }
@@ -444,10 +449,12 @@ async fn an_apply_with_the_removed_plaintext_reads_fails_and_says_what_to_do() {
         .await
         .unwrap();
     let mut doc: serde_yaml::Value = serde_yaml::from_str(&export).unwrap();
-    doc["storage"]["backend_encryption"] = serde_yaml::from_str(&format!(
-        "{{ mode: aes256-gcm-proxy, key: {KEY}, key_id: {KEY_ID}, plaintext_reads: serve }}"
-    ))
-    .unwrap();
+    common::set_default_backend_encryption(
+        &mut doc,
+        Some(&format!(
+            "{{ mode: aes256-gcm-proxy, key: {KEY}, key_id: {KEY_ID}, plaintext_reads: serve }}"
+        )),
+    );
     let yaml = serde_yaml::to_string(&doc).unwrap();
     let resp = env
         .admin
@@ -739,7 +746,14 @@ async fn a_stale_marker_gets_a_new_cutoff_from_the_next_apply() {
             "x-dgp-confirm-encryption-downgrade",
             "backend:default,route:default,applystale",
         )
-        .json(&json!({ "backend_encryption": { "mode": "none" } }))
+        .json(
+            &common::default_encryption_patch(
+                &env.admin,
+                &env.server.endpoint(),
+                json!({ "mode": "none" }),
+            )
+            .await,
+        )
         .send()
         .await
         .unwrap();

@@ -203,7 +203,7 @@ where
 #[tokio::test]
 async fn config_writes_that_encrypt_are_refused() {
     let env = Env::new("atomcfg", &[FORCED]).await;
-    let body = json!({ "backend_encryption": aes() });
+    let body = common::default_encryption_patch(&env.admin, &env.ep(), aes()).await;
     let (code, v) = env.storage(body.clone(), true).await;
     assert_refused(code, &v, "section validate");
     let (code, v) = env.storage(body, false).await;
@@ -710,9 +710,8 @@ async fn writes_wait_with_503_until_the_first_verdict() {
 /// atomic writes.
 async fn backend_wide_read_only(name: &str) -> Env {
     let mut env = Env::new(name, &[]).await;
-    let (code, v) = env
-        .storage(json!({ "backend_encryption": aes() }), false)
-        .await;
+    let body = common::default_encryption_patch(&env.admin, &env.ep(), aes()).await;
+    let (code, v) = env.storage(body, false).await;
     assert_eq!(code, 200, "{v}");
     assert_eq!(env.put(name, "a.txt").await, 200);
     env.server.respawn_with_env(&[FORCED]).await;
@@ -771,16 +770,16 @@ async fn read_only_buckets_list_buckets_without_a_policy() {
     assert_eq!(env.put("atomnopol", "x.txt").await, 403);
 }
 
-/// Review: the synthesized single backend (`is_synthesized: true`, no named
-/// backends) without atomic writes. A plaintext bucket on it is not offered
-/// proxy AES: `bucket_modes` lacks `aes256-gcm-proxy`, `proxy_unavailable`
-/// says why, and the backend's `bucket_encryption_modes` lacks it too.
+/// Review: the only backend `default`, without atomic writes. A plaintext
+/// bucket on it is not offered proxy AES: `bucket_modes` lacks
+/// `aes256-gcm-proxy`, `proxy_unavailable` says why, and the backend's
+/// `bucket_encryption_modes` lacks it too.
 #[tokio::test]
-async fn the_synthesized_backend_without_atomic_writes_offers_no_proxy_aes() {
+async fn the_only_backend_without_atomic_writes_offers_no_proxy_aes() {
     let env = Env::new("atomsyn", &[FORCED]).await;
     let (_, v) = send(env.admin.get(format!("{}/_/api/admin/backends", env.ep()))).await;
     let b = &v["backends"][0];
-    assert_eq!(b["is_synthesized"], true, "{v}");
+    assert_eq!(b["name"], "default", "{v}");
     assert_eq!(b["capability"]["verdict"], "non-cas", "{v}");
     assert!(
         !b["bucket_encryption_modes"]

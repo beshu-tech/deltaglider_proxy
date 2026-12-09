@@ -120,28 +120,6 @@ pub struct Config {
     #[serde(default = "default_listen_addr")]
     pub listen_addr: SocketAddr,
 
-    /// Storage backend configuration (legacy singleton path).
-    ///
-    /// When `backends` (the multi-backend list) is non-empty this field
-    /// is ignored — the engine uses the list. When the list is empty,
-    /// this singleton is wrapped and registered as the sole backend
-    /// under the synthetic name `"default"`.
-    #[serde(default)]
-    pub backend: BackendConfig,
-
-    /// Per-backend encryption-at-rest config for the legacy singleton
-    /// `backend` field above. Ignored when `backends` (the list) is
-    /// non-empty — in that case each entry's own `encryption` field
-    /// applies.
-    ///
-    /// Lives at the flat root (not nested under `backend`) because
-    /// `BackendConfig` is a tagged enum (`type: s3|filesystem`) and
-    /// `#[serde(flatten)]` doesn't compose cleanly with enum tags; so
-    /// encryption rides as a sibling instead. The sectioned YAML shape
-    /// surfaces it under `storage.backend_encryption`.
-    #[serde(default, skip_serializing_if = "is_default_encryption")]
-    pub backend_encryption: BackendEncryptionConfig,
-
     /// Maximum delta ratio (store as delta only if ratio < this value)
     #[serde(default = "default_max_delta_ratio")]
     pub max_delta_ratio: f32,
@@ -263,9 +241,9 @@ pub struct Config {
     #[serde(default)]
     pub buckets: std::collections::BTreeMap<String, crate::bucket_policy::BucketPolicyConfig>,
 
-    /// Named backends for multi-backend routing.
-    /// When non-empty, the legacy `backend` field is ignored.
-    #[serde(default)]
+    /// THE storage backends. Never empty: a file without backends runs the
+    /// one backend `default` ([`default_backends`]).
+    #[serde(default = "default_backends")]
     pub backends: Vec<NamedBackendConfig>,
 
     /// Name of the default backend (used for buckets without explicit routing).
@@ -503,8 +481,7 @@ fn removed_encryption_field_message(at: Option<&str>) -> String {
 }
 
 /// Pure: where the first encryption block of `doc` that holds the removed
-/// field is ("backend 'x'", "bucket 'y'", "the default backend"), in the
-/// sectioned and in the flat shape. `None`: no such block.
+/// field is ("backend 'x'", "bucket 'y'"). `None`: no such block.
 fn removed_encryption_field_location(doc: &serde_yaml::Value) -> Option<String> {
     use serde_yaml::Value;
     let has_removed = |v: &Value| {
@@ -512,7 +489,7 @@ fn removed_encryption_field_location(doc: &serde_yaml::Value) -> Option<String> 
             .and_then(Value::as_mapping)
             .is_some_and(|m| m.contains_key(REMOVED))
     };
-    let storage = doc.get("storage").unwrap_or(doc);
+    let storage = doc.get("storage")?;
     if let Some(backends) = storage.get("backends").and_then(Value::as_sequence) {
         for b in backends {
             if has_removed(b) {
@@ -528,13 +505,7 @@ fn removed_encryption_field_location(doc: &serde_yaml::Value) -> Option<String> 
             }
         }
     }
-    let singleton = ["backend_encryption", "encryption"].iter().any(|k| {
-        storage
-            .get(*k)
-            .and_then(Value::as_mapping)
-            .is_some_and(|m| m.contains_key(REMOVED))
-    });
-    singleton.then(|| "the default backend".to_string())
+    None
 }
 
 impl Serialize for BackendEncryptionConfig {
@@ -753,10 +724,8 @@ pub fn kms_key_id_problem(id: &str) -> Option<&'static str> {
 /// `-`/`.` → `_`. So `"eu-archive"` → `"EU_ARCHIVE"` → env var
 /// `DGP_BACKEND_EU_ARCHIVE_ENCRYPTION_KEY`.
 ///
-/// The synthetic name `"default"` (used by the singleton backend
-/// path) gets the un-prefixed env-var names `DGP_ENCRYPTION_KEY` /
-/// `DGP_SSE_KMS_KEY_ID` so single-backend deployments keep the short
-/// names operators are used to.
+/// The backend named `"default"` gets the un-prefixed env-var names
+/// `DGP_ENCRYPTION_KEY` / `DGP_SSE_KMS_KEY_ID`.
 ///
 /// Used by `backend_encryption_env_names` (the
 /// `DGP_BACKEND_<NAME>_ENCRYPTION_KEY` formatter) so the char-mapping
@@ -773,8 +742,7 @@ pub(crate) fn env_suffix_for_backend_name(name: &str) -> String {
 
 /// Apply env-var overrides to a single backend's encryption config.
 /// Only touches the SECRET fields (`key`, `kms_key_id`) — the mode
-/// itself stays authoritative in YAML. Called once per backend
-/// (including the synthetic "default" for the singleton path).
+/// itself stays authoritative in YAML. Called once per backend.
 /// Apply the per-backend encryption env var to `enc`. Returns the name of
 /// the field it set (`key` or `kms_key_id`), or `None` when nothing applied.
 pub(crate) fn apply_backend_encryption_env(
@@ -802,10 +770,10 @@ pub(crate) fn apply_backend_encryption_env(
     }
 }
 
-/// `(encryption key var, SSE-KMS key id var)` for a backend. The singleton
-/// ("default") uses the unadorned names.
+/// `(encryption key var, SSE-KMS key id var)` for a backend. The backend
+/// `default` uses the unadorned names.
 pub(crate) fn backend_encryption_env_names(backend_name: &str) -> (String, String) {
-    if backend_name == "default" {
+    if backend_name == DEFAULT_BACKEND {
         (
             "DGP_ENCRYPTION_KEY".to_string(),
             "DGP_SSE_KMS_KEY_ID".to_string(),
@@ -896,11 +864,9 @@ pub struct TlsConfig {
 
 /// Storage backend configuration
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-// Deserialized through `StrictBackendConfig` (`from`): a misspelled or
-// misplaced field (`storage.backend.encryption`, whose singleton form is
-// `storage.backend_encryption`) is a load error. It was dropped silently,
-// so a backend meant to encrypt stored plaintext. The JSON schema stays
-// open: a named backend flattens this enum next to `name` and `encryption`.
+// Deserialized through `StrictBackendConfig` (`from`): a misspelled field is
+// a load error. The JSON schema stays open: a named backend flattens this
+// enum next to `name` and `encryption`.
 #[serde(tag = "type", rename_all = "lowercase", from = "StrictBackendConfig")]
 #[schemars(!from)]
 pub enum BackendConfig {
@@ -1114,12 +1080,43 @@ impl Default for BackendConfig {
     }
 }
 
+/// The backends of a file that names none: `default`, a filesystem
+/// backend in `./data`. A shorthand (`storage.s3` / `storage.filesystem`)
+/// sets its definition.
+pub fn default_backends() -> Vec<NamedBackendConfig> {
+    one_backend(BackendConfig::default())
+}
+
+/// The one backend `default` with `backend` as its definition, no encryption.
+pub fn one_backend(backend: BackendConfig) -> Vec<NamedBackendConfig> {
+    vec![NamedBackendConfig {
+        name: DEFAULT_BACKEND.to_string(),
+        backend,
+        encryption: BackendEncryptionConfig::default(),
+    }]
+}
+
+/// Every key that a [`BackendConfig`] of either type serializes: the env
+/// slots of a definition that `DGP_S3_*` / `DGP_DATA_DIR` replace.
+const BACKEND_DEFINITION_FIELDS: &[&str] = &[
+    "type",
+    "path",
+    "endpoint",
+    "region",
+    "force_path_style",
+    "access_key_id",
+    "secret_access_key",
+    "allow_local",
+];
+
+/// The name of the backend that a shorthand or a file without backends makes.
+pub const DEFAULT_BACKEND: &str = "default";
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             defaults_version: DefaultsVersion::default(),
             listen_addr: default_listen_addr(),
-            backend: BackendConfig::default(),
             max_delta_ratio: default_max_delta_ratio(),
             max_object_size: limits::BytesOrAuto::Auto,
             max_passthrough_object_size: default_max_passthrough_object_size(),
@@ -1139,9 +1136,8 @@ impl Default for Config {
             public_url: None,
             tls: None,
             buckets: std::collections::BTreeMap::new(),
-            backends: Vec::new(),
+            backends: default_backends(),
             default_backend: None,
-            backend_encryption: BackendEncryptionConfig::default(),
             replication: crate::config_sections::ReplicationConfig::default(),
             lifecycle: crate::config_sections::LifecycleConfig::default(),
             event_delivery: crate::config_sections::EventDeliveryConfig::default(),
@@ -1292,14 +1288,6 @@ impl Config {
 
         let doc: serde_yaml::Value =
             serde_yaml::from_str(content).map_err(|e| ConfigError::Parse(e.to_string()))?;
-        // The removed encryption field: name where it is (the deserializer
-        // of one block cannot know).
-        if let Some(at) = removed_encryption_field_location(&doc) {
-            return Err(ConfigError::Parse(removed_encryption_field_message(Some(
-                &at,
-            ))));
-        }
-
         if doc.get("admin_password_hash").is_some() {
             return Err(ConfigError::Parse(
                 "`admin_password_hash` was removed: use `advanced.bootstrap_password_hash`".into(),
@@ -1307,6 +1295,13 @@ impl Config {
         }
         if let Some(e) = upgrade::removed_shape_error(&doc) {
             return Err(ConfigError::Parse(e));
+        }
+        // The removed encryption field: name where it is (the deserializer
+        // of one block cannot know).
+        if let Some(at) = removed_encryption_field_location(&doc) {
+            return Err(ConfigError::Parse(removed_encryption_field_message(Some(
+                &at,
+            ))));
         }
 
         let sectioned: crate::config_sections::SectionedConfig =
@@ -1670,11 +1665,10 @@ impl Config {
         use env_shadow::slot;
         let mut applied = Vec::new();
 
-        // The legacy singleton backend: an S3 activator replaces the WHOLE
-        // block (unset members take their defaults), DGP_DATA_DIR replaces
-        // it with a filesystem backend.
-        if env("DGP_S3_ENDPOINT").is_some() || env("DGP_S3_REGION").is_some() {
-            self.backend = BackendConfig::S3 {
+        // The backend `default`: an S3 activator replaces its WHOLE definition
+        // (unset members take their defaults), DGP_DATA_DIR a filesystem one.
+        let env_backend = if env("DGP_S3_ENDPOINT").is_some() || env("DGP_S3_REGION").is_some() {
+            Some(BackendConfig::S3 {
                 session_token: None,
                 endpoint: env("DGP_S3_ENDPOINT"),
                 region: env("DGP_S3_REGION").unwrap_or_else(|| "us-east-1".to_string()),
@@ -1682,13 +1676,29 @@ impl Config {
                 access_key_id: env("DGP_BE_AWS_ACCESS_KEY_ID"),
                 secret_access_key: env("DGP_BE_AWS_SECRET_ACCESS_KEY"),
                 allow_local: lookup_bool(env, "DGP_BACKEND_ALLOW_LOCAL", false),
-            };
-            applied.push(slot(&["backend"]));
-        } else if let Some(dir) = env("DGP_DATA_DIR") {
-            self.backend = BackendConfig::Filesystem {
+            })
+        } else {
+            env("DGP_DATA_DIR").map(|dir| BackendConfig::Filesystem {
                 path: PathBuf::from(dir),
-            };
-            applied.push(slot(&["backend"]));
+            })
+        };
+        if let Some(definition) = env_backend {
+            match self.backends.iter_mut().find(|b| b.name == DEFAULT_BACKEND) {
+                Some(named) => {
+                    named.backend = definition;
+                    applied.extend(BACKEND_DEFINITION_FIELDS.iter().map(|f| {
+                        vec![
+                            env_shadow::SlotSeg::Key("backends".into()),
+                            env_shadow::SlotSeg::Named(DEFAULT_BACKEND.into()),
+                            env_shadow::SlotSeg::Key((*f).into()),
+                        ]
+                    }));
+                }
+                None => eprintln!(
+                    "Warning: ignoring DGP_S3_ENDPOINT / DGP_S3_REGION / DGP_DATA_DIR: \
+                     they set the backend named `default`, and no backend has that name"
+                ),
+            }
         }
 
         // Every single-field variable: THE table in `env_overrides`.
@@ -1750,14 +1760,6 @@ impl Config {
                     env_shadow::SlotSeg::Key(field.into()),
                 ]);
             }
-        }
-        // Singleton backend path: uses the unadorned `DGP_ENCRYPTION_KEY`
-        // / `DGP_SSE_KMS_KEY_ID` so single-backend deployments keep a
-        // short env-var name. The synthetic backend name is "default".
-        if let Some(field) =
-            apply_backend_encryption_env("default", &mut self.backend_encryption, env)
-        {
-            applied.push(slot(&["backend_encryption", field]));
         }
 
         // TLS: a truthy flag replaces the WHOLE block (unset paths → None,
@@ -1907,55 +1909,25 @@ impl Config {
     }
 
     /// Name of the backend that receives buckets without an explicit route:
-    /// `default_backend`, else the first named backend, else the synthesized
-    /// `"default"` singleton. The ONE copy of the rule the engine router uses.
+    /// `default_backend`, else the first backend. The ONE copy of the rule
+    /// the engine router uses.
     pub fn default_backend_name(&self) -> String {
-        match self.backends.first() {
-            None => "default".to_string(),
-            Some(first) => self
-                .default_backend
-                .clone()
-                .unwrap_or_else(|| first.name.clone()),
-        }
+        self.default_backend.clone().unwrap_or_else(|| {
+            self.backends
+                .first()
+                .map_or_else(|| DEFAULT_BACKEND.to_string(), |b| b.name.clone())
+        })
     }
 
-    /// Add the named backend `named`; with `set_default`, it becomes the
-    /// default. Adding a backend never moves an existing bucket:
-    ///
-    /// * The first named backend hides the legacy singleton
-    ///   (`storage.backend`) from the engine, and with it every bucket on
-    ///   it. So the singleton first becomes the named backend `"default"`
-    ///   (its synthesized name: routes to `default`, per-bucket encryption
-    ///   overrides and the `DGP_ENCRYPTION_KEY` env name stay valid), with
-    ///   its encryption. `storage.backend` itself stays: an S3 singleton
-    ///   keeps the coordination role ([`Self::coordination_backend`]) and
-    ///   the `DGP_S3_*` / `DGP_DATA_DIR` overrides still write it.
-    /// * Without `set_default`, the effective default before the add is
-    ///   pinned in `default_backend`, so the new backend never takes it.
-    ///
-    /// Refuses a duplicate name (the converted singleton counts).
+    /// Add the backend `named`; with `set_default`, it becomes the default.
+    /// Without it, the effective default before the add is pinned in
+    /// `default_backend`, so adding a backend never moves an existing bucket.
+    /// Refuses a duplicate name.
     pub fn add_named_backend(
         &mut self,
         named: NamedBackendConfig,
         set_default: bool,
     ) -> Result<(), String> {
-        if self.backends.is_empty() {
-            if named.name == "default" {
-                return Err("Backend 'default' already exists (it is the name of the \
-                     single backend under storage.backend)"
-                    .to_string());
-            }
-            self.backends.push(NamedBackendConfig {
-                name: "default".to_string(),
-                backend: self.backend.clone(),
-                encryption: self.backend_encryption.clone(),
-            });
-            // The copy keeps every `${env:…}` reference of the singleton.
-            self.env_refs
-                .derive_templates("/backend", "/backends/[default]");
-            self.env_refs
-                .derive_templates("/backend_encryption", "/backends/[default]/encryption");
-        }
         if self.backends.iter().any(|b| b.name == named.name) {
             return Err(format!("Backend '{}' already exists", named.name));
         }
@@ -1966,21 +1938,73 @@ impl Config {
         Ok(())
     }
 
-    /// Definition of a backend by NAME. `"default"` means the singleton only
-    /// while no named backends exist (the rule `check_fatal` enforces).
-    pub fn backend_by_name(&self, name: &str) -> Option<&BackendConfig> {
-        self.effective_backends()
-            .into_iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, backend)| backend)
+    /// The definition of the default backend, for tests that change it.
+    #[cfg(test)]
+    pub(crate) fn default_backend_mut(&mut self) -> &mut BackendConfig {
+        let name = self.default_backend_name();
+        &mut self
+            .backends
+            .iter_mut()
+            .find(|b| b.name == name)
+            .expect("the default backend exists")
+            .backend
     }
 
-    /// Encryption config of a backend by NAME (same `"default"` rule as
-    /// [`Self::backend_by_name`]).
-    pub fn backend_encryption_by_name(&self, name: &str) -> Option<&BackendEncryptionConfig> {
-        if self.backends.is_empty() {
-            return (name == "default").then_some(&self.backend_encryption);
+    /// Set the definition of the default backend (tests).
+    #[cfg(test)]
+    pub(crate) fn set_default_backend(&mut self, backend: BackendConfig) {
+        *self.default_backend_mut() = backend;
+    }
+
+    /// The definition of the default backend (tests).
+    #[cfg(test)]
+    pub(crate) fn default_backend_def(&self) -> &BackendConfig {
+        self.backend_by_name(&self.default_backend_name())
+            .expect("the default backend exists")
+    }
+
+    /// The encryption of the default backend (tests).
+    #[cfg(test)]
+    pub(crate) fn default_encryption_mut(&mut self) -> &mut BackendEncryptionConfig {
+        let name = self.default_backend_name();
+        &mut self
+            .backends
+            .iter_mut()
+            .find(|b| b.name == name)
+            .expect("the default backend exists")
+            .encryption
+    }
+
+    /// The encryption of the default backend (tests).
+    #[cfg(test)]
+    pub(crate) fn default_encryption(&self) -> &BackendEncryptionConfig {
+        let name = self.default_backend_name();
+        &self
+            .backends
+            .iter()
+            .find(|b| b.name == name)
+            .expect("the default backend exists")
+            .encryption
+    }
+
+    /// The region of the default backend when it is an S3 backend.
+    pub fn default_backend_region(&self) -> Option<String> {
+        match self.backend_by_name(&self.default_backend_name())? {
+            BackendConfig::S3 { region, .. } => Some(region.clone()),
+            BackendConfig::Filesystem { .. } => None,
         }
+    }
+
+    /// Definition of a backend by NAME.
+    pub fn backend_by_name(&self, name: &str) -> Option<&BackendConfig> {
+        self.backends
+            .iter()
+            .find(|b| b.name == name)
+            .map(|b| &b.backend)
+    }
+
+    /// Encryption config of a backend by NAME.
+    pub fn backend_encryption_by_name(&self, name: &str) -> Option<&BackendEncryptionConfig> {
         self.backends
             .iter()
             .find(|b| b.name == name)
@@ -2123,15 +2147,13 @@ impl Config {
     }
 
     /// Backend that hosts `config_sync_bucket` (IAM sync, leases, reference
-    /// locks). An S3 singleton keeps the role even beside named backends.
-    /// Otherwise the sync bucket resolves like any bucket.
+    /// locks): the backend that the bucket resolves to like any bucket (its
+    /// `backend:` route, else `default_backend`).
     pub fn coordination_backend(&self) -> Option<&BackendConfig> {
-        if self.backends.is_empty() || matches!(self.backend, BackendConfig::S3 { .. }) {
-            return Some(&self.backend);
+        match self.config_sync_bucket.as_deref() {
+            Some(bucket) => self.effective_backend_for_bucket(bucket).map(|(_, d)| d),
+            None => self.backend_by_name(&self.default_backend_name()),
         }
-        let bucket = self.config_sync_bucket.as_deref()?;
-        self.effective_backend_for_bucket(bucket)
-            .map(|(_, def)| def)
     }
 
     /// Returns true if SigV4 authentication is enabled (both credentials are set).
@@ -2207,21 +2229,12 @@ impl Config {
         }
     }
 
-    /// THE backends this config runs, as `(name, definition)`. The legacy
-    /// singleton (`storage.backend`, named `default`) counts only while no
-    /// named backend exists: beside named backends it is an unused default
-    /// that no bucket routes to and the engine never builds. Every reader
-    /// of "which backends exist" goes through here (the boot sweep, the
-    /// banner, the lookup by name).
+    /// THE backends this config runs, as `(name, definition)`.
     pub fn effective_backends(&self) -> Vec<(&str, &BackendConfig)> {
-        if self.backends.is_empty() {
-            vec![("default", &self.backend)]
-        } else {
-            self.backends
-                .iter()
-                .map(|b| (b.name.as_str(), &b.backend))
-                .collect()
-        }
+        self.backends
+            .iter()
+            .map(|b| (b.name.as_str(), &b.backend))
+            .collect()
     }
 
     /// Does an S3 backend host a bucket that the proxy encrypts
@@ -2251,8 +2264,7 @@ impl Config {
 
     /// The root folder of every filesystem backend that runs (see
     /// [`Self::effective_backends`]), for the startup sweep of stale temp
-    /// files. A proxy with only named S3 backends has no root: the sweep
-    /// must not walk the unused singleton's `./data`.
+    /// files.
     pub fn filesystem_roots(&self) -> Vec<std::path::PathBuf> {
         let mut roots = Vec::new();
         for (_, backend) in self.effective_backends() {
@@ -2266,9 +2278,7 @@ impl Config {
     }
 
     /// The startup banner's storage lines: EVERY backend with its type and
-    /// location, the default marked. (The banner used to print only the
-    /// legacy singleton, so a multi-backend proxy logged "Backend:
-    /// Filesystem" and nothing about its S3 backends.)
+    /// location, the default marked.
     pub fn backend_banner_lines(&self) -> Vec<String> {
         fn describe(b: &BackendConfig) -> String {
             match b {
@@ -2283,14 +2293,7 @@ impl Config {
                 },
             }
         }
-        if self.backends.is_empty() {
-            let (_, only) = self.effective_backends()[0];
-            return vec![format!("  Backend: {}", describe(only))];
-        }
-        let default = self
-            .default_backend
-            .clone()
-            .unwrap_or_else(|| self.backends[0].name.clone());
+        let default = self.default_backend_name();
         let mut out = vec![format!("  Backends ({}):", self.backends.len())];
         for (name, backend) in self.effective_backends() {
             let mark = if name == default { " (default)" } else { "" };
@@ -2645,7 +2648,7 @@ impl Config {
         export
     }
 
-    /// True if any backend (singleton or named) uses SSE-KMS. Used to
+    /// True if any backend uses SSE-KMS. Used to
     /// flag at export time that the (non-secret but account-revealing)
     /// `kms_key_id` ARN survives redaction.
     fn has_kms_encryption(&self) -> bool {
@@ -2655,7 +2658,7 @@ impl Config {
     }
 
     /// Export variant: strips infra secrets AND every per-backend
-    /// encryption key (singleton + named list). Intended for the admin
+    /// encryption key. Intended for the admin
     /// API download endpoint where operators read the YAML out of band.
     /// A persisted file pulled from the box might make it into GitOps
     /// or a bug report; we don't want encryption keys to follow it.
@@ -2731,13 +2734,6 @@ impl Config {
         // identifier, not a secret: the operator must see which key is
         // configured. The secret stays hidden; an unchanged id keeps it on
         // apply (`preserve_sigv4_pair`).
-        if let BackendConfig::S3 {
-            ref mut secret_access_key,
-            ..
-        } = export.backend
-        {
-            clear_unless_ref(secret_access_key);
-        }
         for named in &mut export.backends {
             if let BackendConfig::S3 {
                 ref mut secret_access_key,

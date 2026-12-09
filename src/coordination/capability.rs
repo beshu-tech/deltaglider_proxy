@@ -896,9 +896,7 @@ storage:
         );
     }
 
-    /// An unrouted bucket lands on the NAMED default backend. The gate once
-    /// skipped it as "the coordination gate covers the default", which is
-    /// true only for the legacy singleton.
+    /// An unrouted bucket lands on the default backend, and the gate covers it.
     #[test]
     fn projection_includes_unrouted_buckets_on_the_named_default() {
         let cfg = crate::config::Config::from_yaml_str(

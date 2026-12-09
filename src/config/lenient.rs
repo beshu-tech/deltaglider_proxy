@@ -696,9 +696,9 @@ mod tests {
     #[test]
     fn a_variant_tag_takes_no_env_branch() {
         let schema = crate::cli::config::canonical_schema();
-        let variants = schema["definitions"]["BackendConfig"]["oneOf"]
+        let variants = schema["definitions"]["NamedBackendConfig"]["oneOf"]
             .as_array()
-            .expect("BackendConfig is a oneOf");
+            .expect("NamedBackendConfig is a oneOf");
         assert!(!variants.is_empty());
         for variant in variants {
             let tag = &variant["properties"]["type"];

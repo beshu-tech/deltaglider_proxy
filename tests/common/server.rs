@@ -547,10 +547,8 @@ pub struct TestServerBuilder {
     bucket_policies: Vec<(String, String)>,
     /// AES-256 encryption key (64-char hex). When set, DGP_ENCRYPTION_KEY env var is passed.
     encryption_key: Option<String>,
-    /// Native SSE mode tag for the singleton backend (Step 4). When
-    /// set, emits `[backend_encryption] mode = "<value>"` into the
-    /// generated config; the S3Backend then applies SSE headers per
-    /// PutObject. `"sse-s3"` is tested against MinIO; `"sse-kms"`
+    /// Native SSE mode tag of the backend `default`: the S3Backend then
+    /// applies SSE headers per PutObject. `"sse-s3"` is tested against MinIO; `"sse-kms"`
     /// would need an ARN and is out of scope for the test harness.
     native_sse_mode: Option<String>,
     /// S3 bucket for config DB sync (multi-replica HA mode). When set,
@@ -570,6 +568,8 @@ pub struct TestServerBuilder {
     extra_storage_yaml: Option<String>,
     /// `(section, fragment)`: YAML merged inside that section.
     extra_section_yaml: Vec<(String, String)>,
+    /// The encryption block (YAML) of the backend `default`.
+    default_encryption_yaml: Option<String>,
     /// Extra process environment variables for this test proxy.
     extra_env: Vec<(String, String)>,
     /// See [`Self::production_security_defaults`].
@@ -606,6 +606,7 @@ impl Default for TestServerBuilder {
             bootstrap_password: None,
             extra_storage_yaml: None,
             extra_section_yaml: Vec::new(),
+            default_encryption_yaml: None,
             extra_env: Vec::new(),
             production_security: false,
             tls: None,
@@ -693,7 +694,7 @@ impl TestServerBuilder {
     }
 
     /// Enable S3 native SSE-S3 (AES256, AWS-managed keys) on the
-    /// singleton backend. Requires `s3_endpoint()` — the encryption
+    /// backend `default`. Requires `s3_endpoint()` — the encryption
     /// happens inside the S3 backend via `x-amz-server-side-encryption`
     /// headers.
     pub fn sse_s3(mut self) -> Self {
@@ -750,6 +751,12 @@ impl TestServerBuilder {
     pub fn extra_yaml_section(mut self, section: &str, yaml: &str) -> Self {
         self.extra_section_yaml
             .push((section.to_string(), yaml.to_string()));
+        self
+    }
+
+    /// Write `yaml` as the encryption block of the backend `default`.
+    pub fn default_backend_encryption(mut self, yaml: &str) -> Self {
+        self.default_encryption_yaml = Some(yaml.to_string());
         self
     }
 
@@ -870,10 +877,10 @@ impl TestServerBuilder {
                 }
             }
         }
+        storage.push_str("  backends:\n  - name: default\n");
         let data_dir = if let Some(ref endpoint) = self.s3_endpoint {
             storage.push_str(&format!(
                 concat!(
-                    "  backend:\n",
                     "    type: s3\n",
                     "    endpoint: \"{}\"\n",
                     "    region: \"us-east-1\"\n",
@@ -883,23 +890,20 @@ impl TestServerBuilder {
                 ),
                 endpoint, MINIO_ACCESS_KEY, MINIO_SECRET_KEY,
             ));
-            if let Some(ref mode) = self.native_sse_mode {
-                storage.push_str(&format!("  backend_encryption:\n    mode: {mode}\n"));
-            } else if self.encryption_key.is_some() {
-                storage.push_str("  backend_encryption:\n    mode: aes256-gcm-proxy\n");
-            }
             None
         } else {
             let data_dir = TempDir::new().expect("Failed to create temp dir");
             storage.push_str(&format!(
-                "  backend:\n    type: filesystem\n    path: \"{}\"\n",
+                "    type: filesystem\n    path: \"{}\"\n",
                 data_dir.path().display()
             ));
-            if self.encryption_key.is_some() {
-                storage.push_str("  backend_encryption:\n    mode: aes256-gcm-proxy\n");
-            }
             Some(data_dir)
         };
+        if let Some(ref mode) = self.native_sse_mode {
+            storage.push_str(&format!("    encryption:\n      mode: {mode}\n"));
+        } else if self.encryption_key.is_some() {
+            storage.push_str("    encryption:\n      mode: aes256-gcm-proxy\n");
+        }
 
         let mut config = format!("advanced:\n{advanced}storage:\n{storage}");
         if !access.is_empty() {
@@ -918,6 +922,9 @@ impl TestServerBuilder {
             let mut wrapped = serde_yaml::Mapping::new();
             wrapped.insert(section.as_str().into(), parse(section, yaml));
             merge_yaml(&mut doc, serde_yaml::Value::Mapping(wrapped));
+        }
+        if let Some(ref yaml) = self.default_encryption_yaml {
+            set_default_backend_encryption(&mut doc, Some(yaml));
         }
         let text = serde_yaml::to_string(&doc).expect("serialize the test config");
         (text, data_dir)
@@ -1297,22 +1304,25 @@ pub fn edit_config_file(path: &std::path::Path, edit: impl FnOnce(&mut serde_yam
     std::fs::write(path, edit_config_text(&text, edit)).expect("write the config file");
 }
 
-/// Set (`Some`) or remove (`None`) the encryption block of the default
-/// backend of a generated config document.
+/// Set (`Some`) or remove (`None`) the encryption block of the backend
+/// `default` of a config document.
 pub fn set_default_backend_encryption(doc: &mut serde_yaml::Value, encryption: Option<&str>) {
-    let storage = doc
-        .get_mut("storage")
+    let entry = doc["storage"]["backends"]
+        .as_sequence_mut()
+        .expect("a backend list")
+        .iter_mut()
+        .find(|b| b["name"] == "default")
         .and_then(serde_yaml::Value::as_mapping_mut)
-        .expect("a storage section");
+        .expect("the backend `default`");
     match encryption {
         Some(yaml) => {
-            storage.insert(
-                "backend_encryption".into(),
+            entry.insert(
+                "encryption".into(),
                 serde_yaml::from_str(yaml).expect("the encryption block parses"),
             );
         }
         None => {
-            storage.remove("backend_encryption");
+            entry.remove("encryption");
         }
     }
 }

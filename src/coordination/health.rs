@@ -1079,11 +1079,8 @@ fn failure_verdict(failure: ProbeFailure, detail: String) -> HealthVerdict {
     }
 }
 
-/// All backends to health-probe: the singleton under its synthesized name
-/// `"default"` (matching the admin backends API) while no named backends
-/// exist, else every named backend (the singleton is then unused). For each,
-/// a fallback HeadBucket target: the alias-resolved real name of the first
-/// bucket that routes to it (scoped-key disambiguation).
+/// All backends to health-probe. For each, a fallback HeadBucket target: the
+/// alias-resolved real name of the first bucket that routes to it.
 pub fn probe_targets(
     config: &crate::config::Config,
 ) -> Vec<(String, BackendConfig, Option<String>)> {
@@ -1098,13 +1095,6 @@ pub fn probe_targets(
             })
             .map(|(b, _)| config.real_bucket_name(b))
     };
-    if config.backends.is_empty() {
-        return vec![(
-            "default".to_string(),
-            config.backend.clone(),
-            fallback_for("default"),
-        )];
-    }
     config
         .backends
         .iter()
@@ -1517,7 +1507,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_targets_skips_unused_singleton_with_named_backends() {
+    fn probe_targets_are_the_configured_backends() {
         let cfg = crate::config::Config::from_yaml_str(
             r#"
 storage:
@@ -1535,8 +1525,7 @@ storage:
         )
         .expect("fixture parses");
         let targets = probe_targets(&cfg);
-        // Named backends exist → the unused legacy singleton is NOT probed,
-        // and the unrouted `plain` bucket belongs to the named default (b2).
+        // The unrouted `plain` bucket belongs to the default (b2).
         assert_eq!(targets.len(), 1, "{targets:?}");
         assert_eq!(targets[0].0, "b2");
         assert_eq!(
@@ -1547,7 +1536,7 @@ storage:
     }
 
     #[test]
-    fn probe_targets_singleton_is_default() {
+    fn probe_targets_of_the_built_in_backend_name_default() {
         let cfg = crate::config::Config::from_yaml_str(
             r#"
 storage:

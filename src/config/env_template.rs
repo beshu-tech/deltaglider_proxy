@@ -351,7 +351,7 @@ fn flat_label(shape: Shape, segs: &[Seg]) -> String {
                 ("access" | "advanced", f) => return render(&[f], rest),
                 ("storage", f) => {
                     return match shorthand_target(f) {
-                        Some(target) => render(&["backend", target], rest),
+                        Some(target) => render(&["backends", "[default]", target], rest),
                         None => render(&[f], rest),
                     }
                 }
@@ -557,10 +557,8 @@ pub fn is_allowlist_slot(path: &str) -> bool {
     let mut segs = path.rsplit('/');
     let leaf = segs.next().unwrap_or("");
     let parent = segs.next().unwrap_or("");
-    let backend_secret = leaf == "secret_access_key"
-        && (path == "/backend/secret_access_key" || path.starts_with("/backends/"));
-    let encryption_key = matches!(leaf, "key" | "legacy_key")
-        && (parent == "encryption" || path.starts_with("/backend_encryption/"));
+    let backend_secret = leaf == "secret_access_key" && path.starts_with("/backends/");
+    let encryption_key = matches!(leaf, "key" | "legacy_key") && parent == "encryption";
     backend_secret || encryption_key
 }
 
@@ -586,8 +584,7 @@ pub(super) fn is_key_material(path: &str) -> bool {
     let mut segs = path.rsplit('/');
     let leaf = segs.next().unwrap_or("");
     let parent = segs.next().unwrap_or("");
-    matches!(leaf, "key" | "legacy_key")
-        && (parent == "encryption" || path.starts_with("/backend_encryption/"))
+    matches!(leaf, "key" | "legacy_key") && parent == "encryption"
 }
 
 fn refusal(label: &str, name: &str, rule: &str) -> ConfigError {

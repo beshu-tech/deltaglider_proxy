@@ -41,7 +41,7 @@ function yamlScalar(v: string): string {
 export interface SetupEnvControl {
   adminAccessKeyId: boolean;
   adminSecretKey: boolean;
-  /** The environment sets the whole singleton backend (`storage.backend`). */
+  /** The environment sets the whole backend `default`. */
   backendKind: 'filesystem' | 's3' | null;
 }
 
@@ -53,7 +53,7 @@ const NO_ENV_CONTROL: SetupEnvControl = {
 
 export function setupEnvControl(overrides: readonly EnvOverride[] | undefined): SetupEnvControl {
   const at = (path: string) => overrides?.find((o) => o.yaml_path === path);
-  const kind = at('storage.backend.type')?.value;
+  const kind = at('storage.backends[default].type')?.value;
   return {
     adminAccessKeyId: at('access.access_key_id') !== undefined,
     adminSecretKey: at('access.secret_access_key') !== undefined,

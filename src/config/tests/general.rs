@@ -30,7 +30,10 @@ use crate::config::*;
 fn test_default_config() {
     let config = Config::default();
     assert_eq!(config.listen_addr.port(), 9000);
-    assert!(matches!(config.backend, BackendConfig::Filesystem { .. }));
+    assert!(matches!(
+        config.default_backend_def(),
+        BackendConfig::Filesystem { .. }
+    ));
 }
 
 /// End-to-end: `from_yaml_file` expands ${VAR} against the real process
@@ -109,16 +112,17 @@ fn banner_names_every_backend() {
         "{lines:?}"
     );
     let single = Config::default().backend_banner_lines();
-    assert_eq!(single.len(), 1);
-    assert!(single[0].starts_with("  Backend: "), "{single:?}");
+    assert_eq!(single[0], "  Backends (1):");
+    assert!(
+        single[1].contains("default (default): filesystem"),
+        "{single:?}"
+    );
 }
 
-/// The legacy singleton (`storage.backend`, a filesystem at `./data` by
-/// default) is a backend only while no named backend exists. A proxy with
-/// only named S3 backends has no filesystem root: the boot sweep must not
-/// walk `./data` and delete `.dg-tmp.*` files that the proxy does not own.
+/// A proxy with only S3 backends has no filesystem root: the boot sweep must
+/// not walk `./data` and delete `.dg-tmp.*` files that the proxy does not own.
 #[test]
-fn the_singleton_is_a_backend_only_without_named_backends() {
+fn only_filesystem_backends_are_roots() {
     let all_s3 = "storage:\n  backends:\n    - name: hetzner-fsn1\n      type: s3\n      endpoint: https://fsn1.example.com\n      region: eu-central\n    - name: aws-dr\n      type: s3\n      region: eu-west-1\n";
     let cfg = Config::from_yaml_str(all_s3).expect("parse");
     assert!(
@@ -138,7 +142,7 @@ fn the_singleton_is_a_backend_only_without_named_backends() {
         [std::path::PathBuf::from("/var/lib/dgp")]
     );
 
-    // No named backend: the singleton is the one backend, named `default`.
+    // No backends written: one filesystem backend named `default`.
     let cfg = Config::default();
     let names: Vec<&str> = cfg.effective_backends().iter().map(|(n, _)| *n).collect();
     assert_eq!(names, ["default"]);
@@ -450,16 +454,17 @@ fn test_yaml_parse_filesystem() {
     let yaml = r#"
 listen_addr: "0.0.0.0:8080"
 max_delta_ratio: 0.3
-backend:
-  type: filesystem
-  path: /var/lib/deltaglider_proxy
+backends:
+  - name: default
+    type: filesystem
+    path: /var/lib/deltaglider_proxy
 "#;
     let config: Config = serde_yaml::from_str(yaml).unwrap();
     assert_eq!(config.listen_addr.port(), 8080);
     assert_eq!(config.max_delta_ratio, 0.3);
-    match config.backend {
+    match config.default_backend_def() {
         BackendConfig::Filesystem { path } => {
-            assert_eq!(path, PathBuf::from("/var/lib/deltaglider_proxy"));
+            assert_eq!(path, &PathBuf::from("/var/lib/deltaglider_proxy"));
         }
         _ => panic!("Expected filesystem backend"),
     }
@@ -469,23 +474,24 @@ backend:
 fn test_yaml_parse_s3() {
     let yaml = r#"
 listen_addr: "0.0.0.0:8080"
-backend:
-  type: s3
-  endpoint: http://localhost:9000
-  region: us-east-1
-  force_path_style: true
+backends:
+  - name: default
+    type: s3
+    endpoint: http://localhost:9000
+    region: us-east-1
+    force_path_style: true
 "#;
     let config: Config = serde_yaml::from_str(yaml).unwrap();
-    match config.backend {
+    match config.default_backend_def() {
         BackendConfig::S3 {
             endpoint,
             region,
             force_path_style,
             ..
         } => {
-            assert_eq!(endpoint, Some("http://localhost:9000".to_string()));
+            assert_eq!(endpoint.as_deref(), Some("http://localhost:9000"));
             assert_eq!(region, "us-east-1");
-            assert!(force_path_style);
+            assert!(*force_path_style);
         }
         _ => panic!("Expected S3 backend"),
     }
@@ -580,17 +586,17 @@ fn test_canonical_yaml_omits_default_defaults_version() {
 fn test_canonical_yaml_strips_infra_secrets() {
     // to_canonical_yaml strips infra secrets only.
     // Full redaction (incl. SigV4 creds) goes through redact_all_secrets.
-    let cfg = Config {
+    let mut cfg = Config {
         access_key_id: Some("AKIAKEEPME".into()),
         secret_access_key: Some("kept-for-file-persistence".into()),
         bootstrap_password_hash: Some("$2b$12$xxxxxxxxxxxxxxxxxxxxxx".into()),
-        backend_encryption: BackendEncryptionConfig::Aes256GcmProxy {
-            key: Some("deadbeef-hex-encryption-key".into()),
-            key_id: Some("singleton-kid".into()),
-            legacy_key: None,
-            legacy_key_id: None,
-        },
         ..Config::default()
+    };
+    *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
+        key: Some("deadbeef-hex-encryption-key".into()),
+        key_id: Some("singleton-kid".into()),
+        legacy_key: None,
+        legacy_key_id: None,
     };
 
     let yaml = cfg.to_canonical_yaml().unwrap();
@@ -598,7 +604,7 @@ fn test_canonical_yaml_strips_infra_secrets() {
     assert!(!yaml.contains("$2b$"));
     assert!(
         !yaml.contains("deadbeef-hex-encryption-key"),
-        "singleton encryption key must be redacted from canonical YAML, got:\n{yaml}"
+        "default backend encryption key must be redacted from canonical YAML, got:\n{yaml}"
     );
     // Non-secret id survives so operators can still see encryption is on.
     assert!(
@@ -616,21 +622,24 @@ fn test_redact_all_secrets_full_paranoia() {
         access_key_id: Some("AKIASHOULDNOTAPPEAR".into()),
         secret_access_key: Some("secret-should-not-appear".into()),
         bootstrap_password_hash: Some("$2b$12$xxxxxxxxxxxxxxxxxxxxxx".into()),
-        backend_encryption: BackendEncryptionConfig::Aes256GcmProxy {
-            key: Some("deadbeef-hex-encryption-key".into()),
-            key_id: None,
-            legacy_key: Some("legacy-deadbeef-should-also-redact".into()),
-            legacy_key_id: Some("legacy-kid".into()),
-        },
-        backend: BackendConfig::S3 {
-            session_token: None,
-            endpoint: Some("http://minio:9000".into()),
-            region: "us-east-1".into(),
-            force_path_style: true,
-            access_key_id: Some("BACKEND-SECRET-ID".into()),
-            secret_access_key: Some("BACKEND-SECRET-KEY".into()),
-            allow_local: false,
-        },
+        backends: vec![NamedBackendConfig {
+            name: "default".into(),
+            backend: BackendConfig::S3 {
+                session_token: None,
+                endpoint: Some("http://minio:9000".into()),
+                region: "us-east-1".into(),
+                force_path_style: true,
+                access_key_id: Some("BACKEND-SECRET-ID".into()),
+                secret_access_key: Some("BACKEND-SECRET-KEY".into()),
+                allow_local: false,
+            },
+            encryption: BackendEncryptionConfig::Aes256GcmProxy {
+                key: Some("deadbeef-hex-encryption-key".into()),
+                key_id: None,
+                legacy_key: Some("legacy-deadbeef-should-also-redact".into()),
+                legacy_key_id: Some("legacy-kid".into()),
+            },
+        }],
         ..Config::default()
     };
     cfg.backends.push(NamedBackendConfig {
@@ -793,10 +802,9 @@ encryption_key: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 "#;
     let cfg: Config = serde_yaml::from_str(yaml).unwrap_or_default();
     // No top-level encryption_key field exists anymore; the only
-    // encryption surfaces are `backend_encryption` (singleton) and
-    // `backends[*].encryption` (list).
+    // encryption surfaces are `backends[*].encryption` and the buckets'.
     assert!(matches!(
-        cfg.backend_encryption,
+        cfg.default_encryption(),
         BackendEncryptionConfig::None { .. }
     ));
 }
@@ -2004,7 +2012,7 @@ storage:
   secret_access_key: SECRET
 "#;
     let cfg = Config::from_yaml_str(yaml).unwrap();
-    match &cfg.backend {
+    match &cfg.default_backend_def() {
         BackendConfig::S3 {
             endpoint,
             region,
@@ -2028,7 +2036,7 @@ storage:
   filesystem: /var/lib/dgp
 "#;
     let cfg = Config::from_yaml_str(yaml).unwrap();
-    match &cfg.backend {
+    match &cfg.default_backend_def() {
         BackendConfig::Filesystem { path } => {
             assert_eq!(path.to_str(), Some("/var/lib/dgp"));
         }

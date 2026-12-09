@@ -10,18 +10,10 @@
 #[test]
 fn every_encryption_site_goes_through_the_visitor() {
     use crate::source_scan::prod_lines;
-    // (file, enclosing type, field): the flat Config's singleton,
-    // NamedBackendConfig, the bucket policy; the sectioned wire shape's
-    // StorageSection collapses into the first (`into_flat`).
+    // (file, enclosing type, field): the backend entry and the bucket policy.
     let known: &[(&str, &str, &str)] = &[
-        ("src/config/mod.rs", "Config", "backend_encryption"),
         ("src/config/mod.rs", "NamedBackendConfig", "encryption"),
         ("src/bucket_policy.rs", "BucketPolicyConfig", "encryption"),
-        (
-            "src/config_sections.rs",
-            "StorageSection",
-            "backend_encryption",
-        ),
     ];
     // Request bodies that carry an encryption block into the config: the
     // handler writes it into a site (BucketPolicyConfig.encryption) before
@@ -191,15 +183,14 @@ fn encryption_config_fields() -> Vec<(String, String, String)> {
 }
 
 /// Review F, the serde level: a recognisable key in EVERY slot of every
-/// site (backend key and legacy key, singleton, named backend, bucket
-/// override) never reaches a redacted surface: GET /config's policies,
+/// site (backend key and legacy key, every backend, bucket override) never reaches a redacted surface: GET /config's policies,
 /// the redacted config, the canonical export.
 #[test]
 fn no_key_survives_a_redacted_surface() {
     let key = |n: u8| format!("{n:x}c0ffee{n:x}").repeat(8);
     let yaml = format!(
-        "storage:\n  backend_encryption: {{ mode: aes256-gcm-proxy, key: \"{}\", legacy_key: \"{}\" }}\n  \
-         backends:\n    - name: local-disk\n      type: filesystem\n      path: /tmp/p116-f\n      \
+        "storage:\n  backends:\n    - name: hetzner-fsn1\n      type: filesystem\n      path: /tmp/p116-f0\n      \
+         encryption: {{ mode: aes256-gcm-proxy, key: \"{}\", legacy_key: \"{}\" }}\n    - name: local-disk\n      type: filesystem\n      path: /tmp/p116-f\n      \
          encryption: {{ mode: aes256-gcm-proxy, key: \"{}\", legacy_key: \"{}\" }}\n    \
          - name: aws-dr\n      type: filesystem\n      path: /tmp/p116-f2\n      \
          encryption: {{ mode: none, legacy_key: \"{}\" }}\n  \

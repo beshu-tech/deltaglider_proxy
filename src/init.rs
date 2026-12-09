@@ -310,7 +310,7 @@ pub fn run_init_inner(
     // Only what the wizard asks; every other field keeps its default.
     let config = Config {
         listen_addr,
-        backend,
+        backends: crate::config::one_backend(backend),
         max_delta_ratio,
         max_object_size: (max_object_size_mb * 1024 * 1024).into(),
         cache_size_mb,
@@ -380,7 +380,7 @@ mod tests {
         let cfg = crate::config::Config::from_yaml_str(&file)
             .expect("wizard output must be loadable YAML");
         assert!(
-            matches!(cfg.backend, BackendConfig::Filesystem { .. }),
+            matches!(cfg.backends[0].backend, BackendConfig::Filesystem { .. }),
             "default backend must be filesystem, got: {file}"
         );
         // Wizard default (0.5) differs from the config default (0.75), so

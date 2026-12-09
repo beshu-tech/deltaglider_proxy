@@ -881,7 +881,7 @@ impl Env {
 async fn keep_the_write_gate(e: &Env) {
     // A backend that no probe reaches has no proven conditional writes
     // (`rewrites_are_conditional`), so the job keeps the gate.
-    e.config.write().await.backend = crate::config::BackendConfig::S3 {
+    *e.config.write().await.default_backend_mut() = crate::config::BackendConfig::S3 {
         endpoint: Some("http://127.0.0.1:9".into()),
         region: "us-east-1".into(),
         force_path_style: true,

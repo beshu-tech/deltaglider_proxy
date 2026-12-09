@@ -471,7 +471,6 @@ pub(super) fn preserve_runtime_secrets(
         "proxy-level",
         &mut warnings,
     );
-    preserve_primary_backend_creds(incoming, current, &mut warnings);
     preserve_named_backends_creds(incoming, current, &mut warnings);
     // Webhook header values are masked to REDACTED_SENTINEL on GET/export.
     preserve_event_delivery_secrets(&mut incoming.event_delivery, &current.event_delivery)?;
@@ -607,71 +606,7 @@ pub(crate) fn restore_masked_list(
     Ok(())
 }
 
-/// Preserve credentials on the PRIMARY backend across a config swap.
-///
-/// Cases handled:
-/// * S3 → S3: same-mode preservation via `preserve_sigv4_pair`.
-/// * S3 → Filesystem: type-flip drops creds; warns if old had any.
-/// * Filesystem → S3: warns if the operator supplied no creds in the
-///   new doc (relying on env / instance creds).
-/// * Filesystem → Filesystem: no creds to preserve.
-pub(super) fn preserve_primary_backend_creds(
-    incoming: &mut crate::config::Config,
-    current: &crate::config::Config,
-    warnings: &mut Vec<String>,
-) {
-    use crate::config::BackendConfig;
-    match (&mut incoming.backend, &current.backend) {
-        (
-            BackendConfig::S3 {
-                access_key_id: new_akid,
-                secret_access_key: new_sk,
-                ..
-            },
-            BackendConfig::S3 {
-                access_key_id: old_akid,
-                secret_access_key: old_sk,
-                ..
-            },
-        ) => {
-            preserve_sigv4_pair(
-                new_akid,
-                new_sk,
-                old_akid,
-                old_sk,
-                "primary backend",
-                warnings,
-            );
-        }
-        (
-            BackendConfig::Filesystem { .. },
-            BackendConfig::S3 {
-                access_key_id: old_akid,
-                secret_access_key: old_sk,
-                ..
-            },
-        ) if old_akid.is_some() || old_sk.is_some() => {
-            warnings.push(
-                "primary backend switched from S3 to filesystem — previous S3 credentials are dropped".to_string(),
-            );
-        }
-        (
-            BackendConfig::S3 {
-                access_key_id: new_akid,
-                secret_access_key: new_sk,
-                ..
-            },
-            BackendConfig::Filesystem { .. },
-        ) if new_akid.is_none() && new_sk.is_none() => {
-            warnings.push(
-                "primary backend switched from filesystem to S3 but incoming YAML has no credentials — the new backend will rely on instance / env credentials only".to_string(),
-            );
-        }
-        _ => {}
-    }
-}
-
-/// Preserve credentials on NAMED backends across a config swap.
+/// Preserve backend credentials across a config swap.
 ///
 /// Matches old → new entries by `name`. Type-flips drop creds with a
 /// warning. Vanished backends (renamed or removed) also warn so a GitOps
@@ -772,15 +707,16 @@ pub async fn test_s3_connection(
     let cfg = state.config.read().await;
 
     // Merge form values with saved config (form overrides, blanks fall back to saved)
-    let (saved_endpoint, saved_region, saved_fps, saved_key, saved_secret) = match &cfg.backend {
-        crate::config::BackendConfig::S3 {
+    let saved = cfg.backend_by_name(&cfg.default_backend_name());
+    let (saved_endpoint, saved_region, saved_fps, saved_key, saved_secret) = match saved {
+        Some(crate::config::BackendConfig::S3 {
             endpoint,
             region,
             force_path_style,
             access_key_id,
             secret_access_key,
             ..
-        } => (
+        }) => (
             endpoint.clone(),
             Some(region.clone()),
             Some(*force_path_style),
@@ -1618,13 +1554,13 @@ access:
   access_key_id: FILEAKID
   secret_access_key: file-secret-0001
 storage:
-  backend:
-    type: filesystem
-    path: /srv/file-data
-  backend_encryption:
-    mode: aes256-gcm-proxy
-    key: "1111111111111111111111111111111111111111111111111111111111111111"
   backends:
+    - name: default
+      type: filesystem
+      path: /srv/file-data
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "1111111111111111111111111111111111111111111111111111111111111111"
     - name: eu-archive
       type: s3
       endpoint: http://file-endpoint:9000
@@ -1757,7 +1693,7 @@ advanced:
     #[test]
     fn a_redacted_backend_round_trip_keeps_backend_secrets() {
         let mut run = Config {
-            backend: BackendConfig::S3 {
+            backends: crate::config::one_backend(BackendConfig::S3 {
                 session_token: None,
                 endpoint: Some("https://s3.example".into()),
                 region: "eu-central-1".into(),
@@ -1765,7 +1701,7 @@ advanced:
                 access_key_id: Some("AKPRIMARY".into()),
                 secret_access_key: Some("primary-secret".into()),
                 allow_local: false,
-            },
+            }),
             ..Config::default()
         };
         run.backends.push(crate::config::NamedBackendConfig {
@@ -1790,22 +1726,27 @@ advanced:
             } => (access_key_id.clone(), secret_access_key.clone()),
             _ => (None, None),
         };
-        assert_eq!(creds(&redacted.backend), (Some("AKPRIMARY".into()), None));
         assert_eq!(
-            creds(&redacted.backends[0].backend),
+            creds(redacted.default_backend_def()),
+            (Some("AKPRIMARY".into()), None)
+        );
+        assert_eq!(
+            creds(&redacted.backends[1].backend),
             (Some("AKNAMED".into()), None)
         );
         let mut e = crate::config_sections::SectionedConfig::from_flat(&redacted)
             .into_flat()
             .unwrap();
         let mut w = Vec::new();
-        super::preserve_primary_backend_creds(&mut e, &run, &mut w);
         super::preserve_named_backends_creds(&mut e, &run, &mut w);
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(creds(&e.backend), creds(&run.backend));
         assert_eq!(
-            creds(&e.backends[0].backend),
-            creds(&run.backends[0].backend)
+            creds(e.default_backend_def()),
+            creds(run.default_backend_def())
+        );
+        assert_eq!(
+            creds(&e.backends[1].backend),
+            creds(&run.backends[1].backend)
         );
     }
 
@@ -1829,16 +1770,8 @@ advanced:
             "proxy-level",
             &mut w,
         );
-        super::preserve_primary_backend_creds(new, old, &mut w);
         super::preserve_named_backends_creds(new, old, &mut w);
         let probe = super::section_level::BackendKeyPresence::default();
-        super::section_level::preserve_backend_encryption_secrets(
-            "default",
-            &mut new.backend_encryption,
-            &old.backend_encryption,
-            probe,
-        )
-        .unwrap();
         for n in &mut new.backends {
             if let Some(o) = old.backends.iter().find(|o| o.name == n.name) {
                 super::section_level::preserve_backend_encryption_secrets(
@@ -1853,7 +1786,7 @@ advanced:
     }
 
     fn set_region(cfg: &mut Config) {
-        if let BackendConfig::S3 { region, .. } = &mut cfg.backend {
+        if let BackendConfig::S3 { region, .. } = &mut *cfg.default_backend_mut() {
             *region = "eu-edit-1".into();
         }
     }
@@ -1892,7 +1825,8 @@ advanced:
         let req: super::ConfigUpdateRequest =
             serde_json::from_value(serde_json::json!({ "backend_region": "eu-edit-1" })).unwrap();
         let mut w = Vec::new();
-        super::field_level::apply_backend_patch(&mut e.backend, &req, &mut w).unwrap();
+        super::field_level::apply_backend_patch(&mut *e.default_backend_mut(), &req, &mut w)
+            .unwrap();
         assert_no_leak("field PATCH region", &run, e, &env, &check);
 
         // Document apply of the export (redacted secrets refilled from the
@@ -1907,9 +1841,9 @@ advanced:
         .unwrap();
         assert_no_leak("document apply", &run, e, &env, &check);
 
-        // Encryption mode flip away from proxy AES (singleton + named).
+        // Encryption mode flip away from proxy AES (every backend).
         let mut e = run.clone();
-        e.backend_encryption = BackendEncryptionConfig::default();
+        *e.default_encryption_mut() = BackendEncryptionConfig::default();
         for n in &mut e.backends {
             if n.name == "eu-archive" {
                 n.encryption = BackendEncryptionConfig::default();
@@ -1924,7 +1858,7 @@ advanced:
         let (env, _) = sentinel_env();
         let run = running(&env);
         let mut e = run.clone();
-        e.backend_encryption = BackendEncryptionConfig::default();
+        *e.default_encryption_mut() = BackendEncryptionConfig::default();
         preserve_all(&mut e, &run);
         let report = e
             .reapply_env_overrides(&run, &|n: &str| env.get(n).cloned())
@@ -1940,7 +1874,7 @@ advanced:
         let text = crate::config::expand_env_with(&file, lookup).unwrap();
         let back = Config::from_yaml_str(&text).unwrap();
         assert_eq!(
-            back.backend_encryption.legacy_key(),
+            back.default_encryption().legacy_key(),
             env.get("DGP_ENCRYPTION_KEY").map(String::as_str)
         );
     }

@@ -40,8 +40,7 @@ const { Text } = Typography;
 
 /**
  * Wire shape of one backend's encryption block as it appears inside
- * a section-PUT body under `storage.backend_encryption` (singleton
- * path) or `storage.backends[i].encryption` (list path).
+ * a section-PUT body under `storage.backends[i].encryption`.
  *
  * Optional fields match the server's `BackendEncryptionConfig` enum —
  * the operator sends only the fields their chosen mode uses; the

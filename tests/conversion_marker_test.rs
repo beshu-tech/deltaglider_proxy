@@ -18,8 +18,8 @@ use std::sync::Arc;
 const TEST_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const MARKER: &str = ".dg/facts/!!conversion";
 
-/// An encrypting wrapper on MinIO, named like the proxy's singleton
-/// backend (`default`), so it binds the same storage identity.
+/// An encrypting wrapper on MinIO, named like the proxy's backend `default`,
+/// so it binds the same storage identity.
 async fn wrapper() -> EncryptingBackend<S3Backend> {
     let cfg: deltaglider_proxy::config::BackendConfig = serde_yaml::from_str(&format!(
         "type: s3\nendpoint: \"{}\"\nregion: us-east-1\nforce_path_style: true\n\
@@ -356,7 +356,9 @@ impl Conv {
                 "{}/_/api/admin/config/section/storage",
                 self.server.endpoint()
             ))
-            .json(&serde_json::json!({ "backend_encryption": body }))
+            .json(
+                &common::default_encryption_patch(&self.admin, &self.server.endpoint(), body).await,
+            )
             .send()
             .await
             .unwrap();

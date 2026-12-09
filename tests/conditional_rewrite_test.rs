@@ -76,7 +76,9 @@ impl Node {
 
     /// Encrypt the whole (filesystem) backend.
     async fn encrypt_backend(&self) -> Option<i64> {
-        self.storage(json!({ "backend_encryption": aes() })).await
+        let ep = self.server.endpoint();
+        let body = common::default_encryption_patch(&self.admin, &ep, aes()).await;
+        self.storage(body).await
     }
 
     async fn storage(&self, body: Value) -> Option<i64> {

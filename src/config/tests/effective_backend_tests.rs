@@ -49,7 +49,7 @@ fn explicit_route_and_default_backend_win() {
 }
 
 #[test]
-fn singleton_is_default_and_only_while_no_named_backends() {
+fn a_file_without_backends_runs_the_backend_default() {
     let cfg = Config::from_yaml_str("storage:\n  buckets:\n    releases: {}\n").unwrap();
     assert_eq!(cfg.default_backend_name(), "default");
     assert_eq!(
@@ -67,8 +67,7 @@ fn undefined_route_is_none() {
     assert!(cfg.effective_backend_for_bucket("releases").is_none());
 }
 
-/// Production shape: named backends only, no singleton. The sync client
-/// must target the named S3 default, not the unused filesystem default.
+/// Production shape: the sync client targets the S3 default backend.
 #[test]
 fn coordination_backend_follows_named_default() {
     let mut cfg = Config::from_yaml_str(NAMED).unwrap();
@@ -89,22 +88,6 @@ fn coordination_backend_follows_named_default() {
         cfg.coordination_backend(),
         Some(BackendConfig::Filesystem { .. })
     ));
-}
-
-#[test]
-fn coordination_backend_keeps_an_s3_singleton() {
-    let mut cfg = Config::from_yaml_str(NAMED).unwrap();
-    cfg.backend = BackendConfig::S3 {
-        endpoint: Some("http://127.0.0.1:2".into()),
-        region: "us-east-1".into(),
-        force_path_style: true,
-        access_key_id: None,
-        secret_access_key: None,
-        session_token: None,
-        allow_local: true,
-    };
-    cfg.config_sync_bucket = Some("dgp-sync".into());
-    assert_eq!(cfg.coordination_backend(), Some(&cfg.backend));
 }
 
 #[test]
@@ -165,10 +148,6 @@ fn effective_backend_rule_has_one_home() {
         regex_lite::Regex::new(r"default_backend\.clone\(\)\.(unwrap_or|or_else)").unwrap(),
         regex_lite::Regex::new(r"or_else\(\|\|\w+\.default_backend\.clone\(\)\)").unwrap(),
         regex_lite::Regex::new(r#"unwrap_or_else\(\|\|"default"\.to_string\(\)\)"#).unwrap(),
-        // The coordination client must come from the resolver, not the
-        // singleton (unused once named backends exist).
-        regex_lite::Regex::new(r"build_client\(&(config|cfg)\.backend\)").unwrap(),
-        regex_lite::Regex::new(r"ConfigDbSync::new\(&(config|cfg)\.backend,").unwrap(),
     ];
     let allowed = ["src/config/mod.rs"];
     let mut offenders = Vec::new();
@@ -201,7 +180,7 @@ fn effective_backend_rule_has_one_home() {
 /// about a backend by name, each the given number of times.
 #[test]
 fn bucket_encryption_rule_has_one_home() {
-    let needle = concat!("backend_encryption", "_by_name(");
+    let needle = concat!("backend_", "encryption_by_name(");
     let allowed: &[(&str, usize, &str)] = &[
         // The definition and the resolver.
         ("src/config/mod.rs", 2, "home"),
@@ -259,25 +238,25 @@ fn fs_named(name: &str, path: &str) -> NamedBackendConfig {
     }
 }
 
-const SINGLETON: &str = r#"
+const ONE_BACKEND: &str = r#"
 storage:
-  backend:
-    type: filesystem
-    path: /tmp/dgp-singleton
-  backend_encryption:
-    mode: aes256-gcm-proxy
-    key: "0000000000000000000000000000000000000000000000000000000000000000"
+  backends:
+    - name: default
+      type: filesystem
+      path: /tmp/dgp-one-backend
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "0000000000000000000000000000000000000000000000000000000000000000"
   buckets:
     releases: {}
     db-archive: { backend: default }
 "#;
 
-/// The first named backend turns the singleton into the named backend
-/// `default` (definition and encryption), which stays the default: every
-/// bucket resolves where it did before.
+/// A second backend pins the first one as the default: every bucket
+/// resolves where it did before.
 #[test]
-fn first_named_backend_keeps_the_singleton_as_default() {
-    let mut cfg = Config::from_yaml_str(SINGLETON).unwrap();
+fn a_second_backend_keeps_the_first_as_default() {
+    let mut cfg = Config::from_yaml_str(ONE_BACKEND).unwrap();
     let resolve = |cfg: &Config, b: &str| {
         let (name, def) = cfg.effective_backend_for_bucket(b).unwrap();
         let enc = cfg.encryption_for_bucket(b).unwrap().config.clone();
@@ -296,11 +275,11 @@ fn first_named_backend_keeps_the_singleton_as_default() {
     }
 }
 
-/// `set_default` gives the new backend the default; a bucket routed to the
-/// singleton keeps its backend, now the named `default`.
+/// `set_default` gives the new backend the default; a bucket routed to
+/// `default` keeps its backend.
 #[test]
-fn first_named_backend_as_default_still_names_the_singleton() {
-    let mut cfg = Config::from_yaml_str(SINGLETON).unwrap();
+fn a_second_backend_as_default_keeps_the_routes() {
+    let mut cfg = Config::from_yaml_str(ONE_BACKEND).unwrap();
     cfg.add_named_backend(fs_named("local-disk", "/tmp/dgp-local"), true)
         .unwrap();
     assert_eq!(cfg.default_backend_name(), "local-disk");
@@ -323,12 +302,12 @@ fn a_later_named_backend_never_takes_the_implicit_default() {
 
 #[test]
 fn a_duplicate_backend_name_is_refused() {
-    let mut cfg = Config::from_yaml_str(SINGLETON).unwrap();
+    let mut cfg = Config::from_yaml_str(ONE_BACKEND).unwrap();
     let err = cfg
         .add_named_backend(fs_named("default", "/tmp/x"), false)
         .unwrap_err();
     assert!(err.contains("already exists"), "{err}");
-    assert!(cfg.backends.is_empty(), "a refused add changes nothing");
+    assert_eq!(cfg.backends.len(), 1, "a refused add changes nothing");
     let mut cfg = Config::from_yaml_str(NAMED).unwrap();
     let err = cfg
         .add_named_backend(fs_named("local-disk", "/tmp/x"), false)
@@ -337,9 +316,8 @@ fn a_duplicate_backend_name_is_refused() {
     assert_eq!(cfg.backends.len(), 2);
 }
 
-/// Production code adds a named backend only through
-/// `Config::add_named_backend`: a bare push onto an empty list hides the
-/// legacy singleton and every bucket on it.
+/// Production code adds a backend only through `Config::add_named_backend`
+/// (and the shorthand expansion): a bare push skips the default pin.
 #[test]
 fn named_backends_are_added_in_one_place() {
     let needle = concat!(".backends", ".push(");
@@ -358,8 +336,11 @@ fn named_backends_are_added_in_one_place() {
             .enumerate()
             .filter(|(i, l)| prod[*i] && l.contains(needle))
             .count();
-        // The two pushes of `Config::add_named_backend`.
-        let limit = if rel == "src/config/mod.rs" { 2 } else { 0 };
+        // `Config::add_named_backend` and `StorageSection::normalize`.
+        let limit = match rel.as_str() {
+            "src/config/mod.rs" | "src/config_sections.rs" => 1,
+            _ => 0,
+        };
         if hits > limit {
             offenders.push(format!("{rel}: {hits}"));
         }

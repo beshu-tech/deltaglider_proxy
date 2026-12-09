@@ -28,7 +28,7 @@ let http: ReturnType<typeof mockFetch>;
 function backend() {
   return {
     name: 'b2', backend_type: 's3', path: null, endpoint: 'https://b2.example', region: 'r',
-    force_path_style: true, has_credentials: true, is_synthesized: false,
+    force_path_style: true, has_credentials: true,
     encryption: { mode: 'aes256-gcm-proxy', has_key: true, key_id: 'k', shim_active: false },
     capability: cas ? { verdict: 'cas-verified', via: 'probe' } : { verdict: 'non-cas' },
     capability_words: cas ? 'the backend enforces conditional writes' : 'the backend does not support conditional writes',

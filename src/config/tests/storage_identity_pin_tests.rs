@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Storage identity pin (consolidation P2a): one deployment written as the
-//! singleton `storage.backend`, as the shorthand, or as `backends[]` with a
-//! backend named `default` names its storage the same way. The literals are
-//! the values of the singleton release; a change orphans locks, keys or markers.
+//! removed singleton `storage.backend` (converted by `config lint`), as the
+//! shorthand, or as `backends[]` with a backend named `default` names its
+//! storage the same way. The literals are the values of the singleton
+//! release; a change orphans locks, keys or markers.
 
 use crate::config::Config;
 use crate::deltaglider::DynEngine;
@@ -65,7 +66,12 @@ fn s3_forms() -> Vec<(&'static str, String)> {
 }
 
 fn load(form: &str, yaml: &str) -> Config {
-    Config::from_yaml_str(yaml).unwrap_or_else(|e| panic!("{form}: {e}"))
+    // A removed form loads as `config lint` converts it.
+    let text = match crate::config::upgrade::converted_text(yaml) {
+        Some(converted) => converted.unwrap_or_else(|e| panic!("{form}: {e}")),
+        None => yaml.to_string(),
+    };
+    Config::from_yaml_str(&text).unwrap_or_else(|e| panic!("{form}: {e}"))
 }
 
 #[tokio::test]

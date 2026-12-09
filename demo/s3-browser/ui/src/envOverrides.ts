@@ -15,7 +15,7 @@ export interface EnvOverride {
   /**
    * False when `env` itself is unset: the field is env-controlled only
    * because `activated_by` replaced its whole block (for example
-   * `DGP_S3_ENDPOINT` controls all of `storage.backend`).
+   * `DGP_S3_ENDPOINT` controls the whole backend `default`).
    */
   set?: boolean;
   activated_by?: string;
@@ -62,12 +62,9 @@ export function envOverrideHelp(o: EnvOverride): string {
 }
 
 /**
- * YAML path of a backend's encryption field in `env_overrides`. The
- * singleton backend (no named list) lives under `storage.backend_encryption`.
+ * YAML path of a backend's encryption field in `env_overrides`.
  * Mirrors `backend_encryption_path` in `src/config/env_overrides.rs`.
  */
-export function backendEncryptionEnvPath(backendName: string | null, field: 'key' | 'kms_key_id'): string {
-  return backendName === null
-    ? `storage.backend_encryption.${field}`
-    : `storage.backends[${backendName}].encryption.${field}`;
+export function backendEncryptionEnvPath(backendName: string, field: 'key' | 'kms_key_id'): string {
+  return `storage.backends[${backendName}].encryption.${field}`;
 }

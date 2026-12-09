@@ -115,13 +115,13 @@ test('env-controlled answers (#92): counted as given, left out of the YAML', () 
   const envList: EnvOverride[] = [
     { env: 'DGP_ACCESS_KEY_ID', yaml_path: 'access.access_key_id', secret: false, value: 'AKIAENV', set: true },
     { env: 'DGP_SECRET_ACCESS_KEY', yaml_path: 'access.secret_access_key', secret: true, set: true },
-    { env: 'DGP_S3_ENDPOINT', yaml_path: 'storage.backend.type', secret: false, value: 's3', set: true },
+    { env: 'DGP_S3_ENDPOINT', yaml_path: 'storage.backends[default].type', secret: false, value: 's3', set: true },
   ];
   const env = setupEnvControl(envList);
   assert.deepEqual(env, { adminAccessKeyId: true, adminSecretKey: true, backendKind: 's3' });
   assert.deepEqual(setupEnvControl(undefined), NO_ENV_CONTROL);
   assert.equal(
-    setupEnvControl([{ env: 'DGP_DATA_DIR', yaml_path: 'storage.backend.type', secret: false, value: 'filesystem' }])
+    setupEnvControl([{ env: 'DGP_DATA_DIR', yaml_path: 'storage.backends[default].type', secret: false, value: 'filesystem' }])
       .backendKind,
     'filesystem',
   );
@@ -141,7 +141,7 @@ test('setupStepComplete: step gating with and without env control', () => {
   const envList: EnvOverride[] = [
     { env: 'DGP_ACCESS_KEY_ID', yaml_path: 'access.access_key_id', secret: false, value: 'AKIAENV', set: true },
     { env: 'DGP_SECRET_ACCESS_KEY', yaml_path: 'access.secret_access_key', secret: true, set: true },
-    { env: 'DGP_S3_ENDPOINT', yaml_path: 'storage.backend.type', secret: false, value: 's3', set: true },
+    { env: 'DGP_S3_ENDPOINT', yaml_path: 'storage.backends[default].type', secret: false, value: 's3', set: true },
   ];
   const env = setupEnvControl(envList);
 

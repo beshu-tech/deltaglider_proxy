@@ -137,12 +137,7 @@ pub struct InheritedEncryption {
 
 /// The encryption of `backend` itself, through the site visitor.
 fn backend_own(cfg: &Config, backend: &str) -> Option<InheritedEncryption> {
-    let site = if cfg.backends.is_empty() {
-        EncryptionSite::Singleton
-    } else {
-        EncryptionSite::Backend(backend.to_string())
-    };
-    let enc = cfg.encryption_at(&site)?;
+    let enc = cfg.encryption_at(&EncryptionSite::Backend(backend.to_string()))?;
     let keys = resolve_site_keys(KeyScope::Backend(backend), enc);
     let encrypts = match enc {
         BackendEncryptionConfig::None { .. } => false,

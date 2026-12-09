@@ -877,6 +877,16 @@ impl RoutingBackend {
     /// not drop its buckets from every client's list for the cooldown (or,
     /// with one backend, fail every ListBuckets). A backend with no roster
     /// yet stays an error.
+    /// The home of `bucket` with no I/O: its route, or the only backend.
+    fn known_home(&self, bucket: &str) -> Option<crate::storage::BucketHome> {
+        let name = match self.routes.get(bucket) {
+            Some(route) => route.backend_name.clone(),
+            None if self.backends.len() == 1 => self.default_backend.clone(),
+            None => return None,
+        };
+        Some(crate::storage::BucketHome::Backend(name))
+    }
+
     fn with_last_known_rosters(&self, results: Vec<BackendListing>) -> Vec<BackendListing> {
         let h = self.health.lock();
         results
@@ -965,6 +975,33 @@ impl StorageBackend for RoutingBackend {
         let mut result: Vec<String> = all_buckets.into_iter().collect();
         result.sort();
         Ok(result)
+    }
+
+    /// Every backend asked now, past the rosters and the freshness window:
+    /// an error only when no backend answers.
+    async fn list_buckets_live(&self) -> Result<Vec<String>, StorageError> {
+        let mut names: Vec<&String> = self.backends.keys().collect();
+        names.sort();
+        let listed = futures::future::join_all(names.into_iter().map(|name| async move {
+            let res = self.backends[name].list_buckets().await;
+            (
+                name.clone(),
+                res.map(|b| b.into_iter().map(|r| (r, chrono::Utc::now())).collect()),
+            )
+        }))
+        .await;
+        if let Some(e) = Self::total_failure_error(&listed) {
+            return Err(e);
+        }
+        let mut all: Vec<String> = listed
+            .iter()
+            .filter_map(|(name, res)| res.as_ref().ok().map(|b| (name, b)))
+            .flat_map(|(name, b)| b.iter().flat_map(|(real, _)| self.listed_names(name, real)))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        all.sort();
+        Ok(all)
     }
 
     /// Aggregate buckets with dates across all backends.
@@ -1558,8 +1595,8 @@ impl StorageBackend for RoutingBackend {
 
     async fn bucket_home(&self, bucket: &str) -> crate::storage::BucketHome {
         use crate::storage::BucketHome;
-        if let Some(route) = self.routes.get(bucket) {
-            return BucketHome::Backend(route.backend_name.clone());
+        if let Some(home) = self.known_home(bucket) {
+            return home;
         }
         match self.resolver.resolve(bucket, Lookup::Cached).await {
             (_, Probed::Failed(_)) => BucketHome::Undetermined,
@@ -1569,8 +1606,8 @@ impl StorageBackend for RoutingBackend {
 
     fn bucket_home_now(&self, bucket: &str) -> crate::storage::BucketHome {
         use crate::storage::BucketHome;
-        if let Some(route) = self.routes.get(bucket) {
-            return BucketHome::Backend(route.backend_name.clone());
+        if let Some(home) = self.known_home(bucket) {
+            return home;
         }
         match self.resolver.cached(bucket) {
             Some((name, _)) => BucketHome::Backend(name),
@@ -2502,6 +2539,47 @@ mod tests {
         );
         assert!(routing.list_buckets_with_dates().await.is_err());
         assert!(routing.list_bucket_origins().await.is_err());
+    }
+
+    /// `/_/ready` asks every backend now: the roster that keeps ListBuckets
+    /// answering through an outage must not keep the node ready.
+    #[tokio::test]
+    async fn the_live_listing_sees_an_outage_that_the_roster_hides() {
+        let only = TestBackend::with_buckets(&["releases"]);
+        let mut backends = HashMap::new();
+        backends.insert(
+            "only".to_string(),
+            Arc::new(DynStorageBackend::new_box(only.clone())),
+        );
+        let routing = RoutingBackend::new(backends, HashMap::new(), "only".to_string()).unwrap();
+        assert_eq!(routing.list_buckets().await.unwrap(), ["releases"]);
+        *only.fail_list.lock().unwrap() = true;
+        assert_eq!(routing.list_buckets().await.unwrap(), ["releases"]);
+        assert!(routing.list_buckets_live().await.is_err());
+        *only.fail_list.lock().unwrap() = false;
+        assert_eq!(routing.list_buckets_live().await.unwrap(), ["releases"]);
+    }
+
+    /// With one backend, an unrouted bucket lives there: no HeadBucket round,
+    /// and never `Undetermined` (a disk or atomicity gate would wave it through).
+    #[tokio::test]
+    async fn one_backend_is_the_home_of_every_unrouted_bucket_without_a_probe() {
+        let only = TestBackend::with_buckets(&[]);
+        let mut backends = HashMap::new();
+        backends.insert(
+            "only".to_string(),
+            Arc::new(DynStorageBackend::new_box(only.clone())),
+        );
+        let routing = RoutingBackend::new(backends, HashMap::new(), "only".to_string()).unwrap();
+        assert!(matches!(
+            routing.bucket_home_now("releases"),
+            crate::storage::BucketHome::Backend(ref n) if n == "only"
+        ));
+        assert!(matches!(
+            routing.bucket_home("db-archive").await,
+            crate::storage::BucketHome::Backend(ref n) if n == "only"
+        ));
+        assert_eq!(only.head_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     /// The union requirement (user, 2026-07-05): when a backend fails its live

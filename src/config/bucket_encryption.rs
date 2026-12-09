@@ -3,8 +3,7 @@
 //! Per-bucket encryption at rest (issue #116): the config side.
 //!
 //! * [`EncryptionSite`] and the ONE visitor over every encryption config in
-//!   a [`Config`] (the singleton backend, each named backend, each bucket
-//!   override). Every secrets surface (redaction, preservation, backup,
+//!   a [`Config`] (each backend, each bucket override). Every secrets surface (redaction, preservation, backup,
 //!   the apply diff) walks the config through it, so a site cannot be
 //!   skipped (source guard `every_encryption_site_goes_through_the_visitor`).
 //! * Where a bucket's writes land ([`Config::bucket_storage`]): the real
@@ -19,8 +18,6 @@ use super::*;
 /// Where one encryption config lives in a [`Config`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EncryptionSite {
-    /// `storage.backend_encryption`: the singleton backend (`default`).
-    Singleton,
     /// `storage.backends[name].encryption`.
     Backend(String),
     /// `storage.buckets.<name>.encryption` (issue #116).
@@ -32,7 +29,6 @@ impl EncryptionSite {
     /// `env_template` gives its fields).
     pub fn template_path(&self) -> String {
         match self {
-            Self::Singleton => "/backend_encryption".to_string(),
             Self::Backend(name) => format!("/backends/[{name}]/encryption"),
             Self::Bucket(name) => format!("/buckets/{name}/encryption"),
         }
@@ -41,7 +37,6 @@ impl EncryptionSite {
     /// Operator-facing name, for messages.
     pub fn label(&self) -> String {
         match self {
-            Self::Singleton => "backend 'default'".to_string(),
             Self::Backend(name) => format!("backend '{name}'"),
             Self::Bucket(name) => format!("bucket '{name}'"),
         }
@@ -72,15 +67,14 @@ pub struct BucketOverride<'a> {
 }
 
 impl Config {
-    /// THE list of every encryption config in this config: the singleton,
-    /// every named backend, every bucket override. Read-only visitor.
+    /// THE list of every encryption config in this config: every backend,
+    /// every bucket override. Read-only visitor.
     pub fn encryption_sites(&self) -> Vec<(EncryptionSite, &BackendEncryptionConfig)> {
-        let mut out = vec![(EncryptionSite::Singleton, &self.backend_encryption)];
-        out.extend(
-            self.backends
-                .iter()
-                .map(|b| (EncryptionSite::Backend(b.name.clone()), &b.encryption)),
-        );
+        let mut out: Vec<_> = self
+            .backends
+            .iter()
+            .map(|b| (EncryptionSite::Backend(b.name.clone()), &b.encryption))
+            .collect();
         out.extend(self.buckets.iter().filter_map(|(name, p)| {
             p.encryption
                 .as_ref()
@@ -91,12 +85,11 @@ impl Config {
 
     /// [`Self::encryption_sites`], mutable.
     pub fn encryption_sites_mut(&mut self) -> Vec<(EncryptionSite, &mut BackendEncryptionConfig)> {
-        let mut out = vec![(EncryptionSite::Singleton, &mut self.backend_encryption)];
-        out.extend(
-            self.backends
-                .iter_mut()
-                .map(|b| (EncryptionSite::Backend(b.name.clone()), &mut b.encryption)),
-        );
+        let mut out: Vec<_> = self
+            .backends
+            .iter_mut()
+            .map(|b| (EncryptionSite::Backend(b.name.clone()), &mut b.encryption))
+            .collect();
         out.extend(self.buckets.iter_mut().filter_map(|(name, p)| {
             p.encryption
                 .as_mut()
@@ -124,7 +117,6 @@ impl Config {
     /// The encryption config at `site`, if this config has that site.
     pub fn encryption_at(&self, site: &EncryptionSite) -> Option<&BackendEncryptionConfig> {
         match site {
-            EncryptionSite::Singleton => Some(&self.backend_encryption),
             EncryptionSite::Backend(name) => self
                 .backends
                 .iter()
@@ -137,16 +129,17 @@ impl Config {
     }
 
     /// The `(raw backend, real bucket)` that a CONFIGURED bucket's writes
-    /// land on, when the config fixes it. Single backend: always the
-    /// singleton `default`, under the bucket's own name (an alias needs a
-    /// route, which a single backend does not build). Named backends: only
-    /// with an explicit `backend:`, under the alias or the name; an
-    /// unrouted bucket can live on any backend (the router probes).
+    /// land on, when the config fixes it: with an explicit `backend:`, under
+    /// the alias or the name. An unrouted bucket can live on any backend (the
+    /// router probes), so only the one backend of a one-backend config is
+    /// fixed for it, under the bucket's own name.
     pub fn bucket_storage(&self, bucket: &str) -> Option<(String, String)> {
         let name = bucket.to_ascii_lowercase();
         let policy = self.buckets.get(&name);
-        if self.backends.is_empty() {
-            return Some(("default".to_string(), name));
+        if let [only] = self.backends.as_slice() {
+            if policy.is_none_or(|p| p.backend.is_none()) {
+                return Some((only.name.clone(), name));
+            }
         }
         let policy = policy?;
         let backend = policy.backend.clone()?;
@@ -260,8 +253,8 @@ impl Config {
             }
             if self.bucket_storage(bucket).is_none() {
                 errors.push(format!(
-                    "{at} sets its own encryption but has no `backend:`. With named backends, \
-                     a bucket without a route can live on any backend, so the proxy cannot \
+                    "{at} sets its own encryption but has no `backend:`. With more than one \
+                     backend, a bucket without a route can live on any backend, so the proxy cannot \
                      tell which storage the override applies to. Add `backend: <name>` to the \
                      bucket"
                 ));
@@ -411,12 +404,7 @@ impl Config {
             .map(|(b, _)| b)
             .or_else(|| self.effective_backend_for_bucket(bucket).map(|(b, _)| b));
         if let Some(backend) = backend {
-            let site = if self.backends.is_empty() {
-                EncryptionSite::Singleton
-            } else {
-                EncryptionSite::Backend(backend.clone())
-            };
-            if let Some(enc) = self.encryption_at(&site) {
+            if let Some(enc) = self.encryption_at(&EncryptionSite::Backend(backend.clone())) {
                 let keys = resolve_site_keys(KeyScope::Backend(&backend), enc);
                 ids.extend(keys.primary_id().map(str::to_string));
                 ids.extend(keys.legacy_id().map(str::to_string));

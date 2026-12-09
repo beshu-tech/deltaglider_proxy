@@ -185,9 +185,8 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
   // every 2s while any job is active and goes quiet otherwise.
   const maintenanceJobs = useJobs().data?.jobs ?? [];
 
-  // Prefer the /api/admin/config `backends` array — it synthesises a
-  // "default" entry on the singleton path so encryption badges resolve
-  // uniformly. Fall back to /api/admin/backends for legacy shapes.
+  // Prefer the /api/admin/config `backends` array (it carries the encryption
+  // summaries); fall back to /api/admin/backends while it loads.
   const backends =
     cfg?.backends && cfg.backends.length > 0 ? cfg.backends : fallbackBackends;
   // `Config::default_backend_name`: the config's `default_backend`, else the

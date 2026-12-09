@@ -101,9 +101,8 @@ pub fn bucket_writes_plaintext(config: &Config, bucket: &str) -> bool {
 /// Resolve the bucket's desired at-rest state from the config.
 ///
 /// Reads the bucket's encryption through `Config::encryption_for_bucket`
-/// (the routing the engine uses; the singleton's synthetic name `default`
-/// is the name the engine mixes into the derived key id, so the ids match
-/// what the wrapper stamps).
+/// (the routing the engine uses, so the derived key ids match what the
+/// wrapper stamps).
 ///
 /// Returns `Err(reason)` for configurations the v1 job cannot verify or
 /// normalize: SSE modes (encryption happens AWS-side, no per-object
@@ -461,7 +460,7 @@ mod tests {
         );
 
         // Singleton proxy with explicit key_id.
-        cfg.backend_encryption = BackendEncryptionConfig::Aes256GcmProxy {
+        *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
             key: Some("00".repeat(32)),
             key_id: Some("explicit-id".into()),
             legacy_key: None,
@@ -475,7 +474,7 @@ mod tests {
         );
 
         // A derived key id is `fp-` and the key's fingerprint.
-        cfg.backend_encryption = BackendEncryptionConfig::Aes256GcmProxy {
+        *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
             key: Some("00".repeat(32)),
             key_id: None,
             legacy_key: None,
@@ -491,7 +490,7 @@ mod tests {
         );
 
         // Proxy without key = reject.
-        cfg.backend_encryption = BackendEncryptionConfig::Aes256GcmProxy {
+        *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
             key: None,
             key_id: None,
             legacy_key: None,
@@ -500,7 +499,7 @@ mod tests {
         assert!(resolve_desired(&cfg, "b").unwrap_err().contains("no key"));
 
         // SSE = unsupported.
-        cfg.backend_encryption = BackendEncryptionConfig::SseS3 {
+        *cfg.default_encryption_mut() = BackendEncryptionConfig::SseS3 {
             legacy_key: None,
             legacy_key_id: None,
         };

@@ -525,10 +525,9 @@ pub(super) async fn auto_populate_s3_creds(
     secret_access_key: String,
 ) {
     let config = state.config.read().await;
-    let region = match &config.backend {
-        crate::config::BackendConfig::S3 { region, .. } => region.clone(),
-        _ => "us-east-1".to_string(),
-    };
+    let region = config
+        .default_backend_region()
+        .unwrap_or_else(|| "us-east-1".to_string());
     state.sessions.set_s3_creds(
         token,
         S3SessionCredentials {
@@ -685,10 +684,9 @@ pub async fn login(
             Ok(view) => login_s3_creds(pair, view),
             Err(_) => LoginS3Creds::None,
         };
-        let region = match &config.backend {
-            crate::config::BackendConfig::S3 { region, .. } => region.clone(),
-            _ => "us-east-1".to_string(),
-        };
+        let region = config
+            .default_backend_region()
+            .unwrap_or_else(|| "us-east-1".to_string());
         drop(config);
         if let LoginS3Creds::Pair(ak, sk) = creds {
             auto_populate_s3_creds(&state, &token, ak, sk).await;
@@ -1170,10 +1168,7 @@ pub async fn browser_session_connect(
 
     let region = {
         let cfg = state.config.read().await;
-        let from_backend = match &cfg.backend {
-            crate::config::BackendConfig::S3 { region, .. } => Some(region.clone()),
-            _ => None,
-        };
+        let from_backend = cfg.default_backend_region();
         drop(cfg);
         body.region
             .filter(|r| !r.is_empty())
@@ -1254,10 +1249,7 @@ pub async fn open_browser_connect(
 
     let region = {
         let cfg = state.config.read().await;
-        let from_backend = match &cfg.backend {
-            crate::config::BackendConfig::S3 { region, .. } => Some(region.clone()),
-            _ => None,
-        };
+        let from_backend = cfg.default_backend_region();
         drop(cfg);
         body.region
             .filter(|r| !r.is_empty())

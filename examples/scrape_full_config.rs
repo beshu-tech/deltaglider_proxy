@@ -312,41 +312,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── storage ───────────────────────────────────────────────────────
     out.push_str("storage:\n");
     out.push_str("  backends:\n");
-    out.push_str("    - id: primary\n");
-    match &cfg.backend {
-        BackendConfig::Filesystem { path } => {
-            out.push_str(&format!(
-                "      type: filesystem\n\
-                 \x20     path: {}\n",
-                path.display(),
-            ));
-        }
-        BackendConfig::S3 {
-            endpoint,
-            region,
-            force_path_style,
-            access_key_id,
-            secret_access_key,
-            ..
-        } => {
-            out.push_str("      type: s3\n");
-            if let Some(ep) = endpoint {
-                out.push_str(&format!("      endpoint: {}\n", ep));
-            }
-            out.push_str(&format!("      region: {}\n", region));
-            if *force_path_style {
-                out.push_str("      force_path_style: true\n");
-            }
-            if let Some(ref k) = access_key_id {
-                out.push_str("      access_key_id: !secret DGP_BE_AWS_ACCESS_KEY_ID\n");
-                secrets.record("DGP_BE_AWS_ACCESS_KEY_ID", k);
-            }
-            if let Some(ref s) = secret_access_key {
-                out.push_str("      secret_access_key: !secret DGP_BE_AWS_SECRET_ACCESS_KEY\n");
-                secrets.record("DGP_BE_AWS_SECRET_ACCESS_KEY", s);
-            }
-        }
-    }
     for named in &cfg.backends {
         out.push_str(&format!("    - id: {}\n", named.name));
         match &named.backend {
@@ -437,14 +402,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(ref key) = cfg.config_sync_object_key {
         out.push_str(&format!("  config_sync_object_key: {:?}\n", key));
     }
-    // Per-backend encryption lives on `backend_encryption` (singleton)
-    // and `backends[*].encryption` (list). Each Aes256GcmProxy-mode
-    // entry gets its key recorded under the matching env-var name and
-    // emitted as a !secret reference in the summary.
-    if let BackendEncryptionConfig::Aes256GcmProxy { key: Some(k), .. } = &cfg.backend_encryption {
-        out.push_str("  backend_encryption.key: !secret DGP_ENCRYPTION_KEY\n");
-        secrets.record("DGP_ENCRYPTION_KEY", k);
-    }
+    // Per-backend encryption lives on `backends[*].encryption`. Each
+    // Aes256GcmProxy-mode entry gets its key recorded under the matching
+    // env-var name and emitted as a !secret reference in the summary.
     for named in &cfg.backends {
         if let BackendEncryptionConfig::Aes256GcmProxy { key: Some(k), .. } = &named.encryption {
             let env_name = format!(

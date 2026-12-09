@@ -317,6 +317,24 @@ struct ManifestEntry {
     sha256: String,
 }
 
+/// Parses `secrets.json`; the single-backend fields of older backups are refused.
+fn parse_backup_secrets(bytes: &[u8]) -> Result<BackupSecrets, String> {
+    let doc: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("malformed JSON: {e}"))?;
+    for (old, new) in [
+        ("storage", "storage_backends"),
+        ("backend_encryption", "backend_encryption_named"),
+    ] {
+        if doc.get(old).is_some() {
+            return Err(format!(
+                "`{old}` was removed with `storage.backend`: move its value to \
+                 `{new}.default`, and convert config.yaml with `deltaglider_proxy config lint`"
+            ));
+        }
+    }
+    serde_json::from_value(doc).map_err(|e| format!("malformed JSON: {e}"))
+}
+
 /// Plaintext secrets that the server intentionally redacts from
 /// `config.yaml` / `iam.json` exports. Written to `secrets.json`
 /// inside the zip so a zip-import can round-trip a fully-functional
@@ -335,12 +353,8 @@ struct BackupSecrets {
     /// `access.access_key_id` / `access.secret_access_key` in YAML.
     #[serde(skip_serializing_if = "Option::is_none")]
     access: Option<SecretsAccess>,
-    /// Storage backend credentials (S3 only — other backend types
+    /// S3 backend credentials, keyed by backend name (other backend types
     /// have no secrets to restore).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    storage: Option<SecretsStorage>,
-    /// Named S3 backend credentials, keyed by backend name. Added after
-    /// multi-backend routing shipped; old backups only have `storage`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     storage_backends: BTreeMap<String, SecretsStorage>,
     /// Per-OAuth-provider client secret, keyed by provider `name`.
@@ -356,13 +370,9 @@ struct BackupSecrets {
     /// would silently lose them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     event_delivery: Option<SecretsEventDelivery>,
-    /// Proxy AES keys of the singleton backend (`storage.backend_encryption`)
-    /// — D13. config.yaml has them redacted, so without these a DR restore
-    /// leaves encrypted objects unreadable. Optional: old backups lack it,
-    /// and old servers ignore it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    backend_encryption: Option<SecretsEncryption>,
-    /// Same, per named backend, keyed by backend name.
+    /// Proxy AES keys per backend, keyed by backend name — D13. config.yaml
+    /// has them redacted, so without these a DR restore leaves encrypted
+    /// objects unreadable.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     backend_encryption_named: BTreeMap<String, SecretsEncryption>,
     /// Same, per bucket `encryption` override (issue #116), keyed by bucket
@@ -916,12 +926,10 @@ fn harvest_config_secrets(
     let mut s = BackupSecrets {
         bootstrap_password_hash: cfg.bootstrap_password_hash.clone(),
         access: None,
-        storage: None,
         storage_backends: Default::default(),
         oauth_client_secrets: Default::default(),
         event_delivery: None,
         iam_user_secrets: Default::default(),
-        backend_encryption: None,
         backend_encryption_named: Default::default(),
         bucket_encryption: Default::default(),
     };
@@ -932,7 +940,6 @@ fn harvest_config_secrets(
             continue;
         };
         match site {
-            crate::config::EncryptionSite::Singleton => s.backend_encryption = Some(secrets),
             crate::config::EncryptionSite::Backend(name) => {
                 s.backend_encryption_named.insert(name, secrets);
             }
@@ -949,22 +956,8 @@ fn harvest_config_secrets(
             secret_access_key: sk,
         });
     }
-    // Storage-section backend credentials (S3 only — filesystem
-    // backends have no secrets to round-trip).
-    if let crate::config::BackendConfig::S3 {
-        access_key_id,
-        secret_access_key,
-        ..
-    } = &cfg.backend
-    {
-        let (ak, sk) = (literal(access_key_id), literal(secret_access_key));
-        if ak.is_some() || sk.is_some() {
-            s.storage = Some(SecretsStorage {
-                access_key_id: ak,
-                secret_access_key: sk,
-            });
-        }
-    }
+    // Backend credentials (S3 only — filesystem backends have no secrets
+    // to round-trip).
     for named in &cfg.backends {
         if let crate::config::BackendConfig::S3 {
             access_key_id,
@@ -1083,11 +1076,6 @@ fn hydrate_config_secrets(
             cfg.secret_access_key = Some(sk.clone());
         }
     }
-    if let Some(s) = &secrets.storage {
-        if !from_env("/backend/access_key_id") && !from_env("/backend/secret_access_key") {
-            hydrate_s3_backend_credentials(&mut cfg.backend, s);
-        }
-    }
     for named in &mut cfg.backends {
         let env_sourced = ["access_key_id", "secret_access_key"]
             .iter()
@@ -1152,10 +1140,6 @@ fn hydrate_config_with_backup_secrets(cfg: &mut Config, secrets: &BackupSecrets)
         fill_cleared(&mut cfg.secret_access_key, &a.secret_access_key);
     }
 
-    if let Some(s) = &secrets.storage {
-        fill_s3_backend_credentials(&mut cfg.backend, s);
-    }
-
     for named in &mut cfg.backends {
         if let Some(s) = secrets.storage_backends.get(&named.name) {
             fill_s3_backend_credentials(&mut named.backend, s);
@@ -1164,7 +1148,6 @@ fn hydrate_config_with_backup_secrets(cfg: &mut Config, secrets: &BackupSecrets)
 
     for (site, enc) in cfg.encryption_sites_mut() {
         let saved = match &site {
-            crate::config::EncryptionSite::Singleton => secrets.backend_encryption.as_ref(),
             crate::config::EncryptionSite::Backend(name) => {
                 secrets.backend_encryption_named.get(name)
             }
@@ -1707,13 +1690,8 @@ fn parse_backup_parts(
         None
     };
     let secrets: Option<BackupSecrets> = if let Some(sec_bytes) = files.get("secrets.json") {
-        Some(serde_json::from_slice(sec_bytes).map_err(|e| {
-            import_fail(
-                StatusCode::BAD_REQUEST,
-                "parse_secrets",
-                "secrets.json",
-                format!("malformed JSON: {e}"),
-            )
+        Some(parse_backup_secrets(sec_bytes).map_err(|e| {
+            import_fail(StatusCode::BAD_REQUEST, "parse_secrets", "secrets.json", e)
         })?)
     } else {
         None
@@ -1835,7 +1813,6 @@ async fn apply_backup_secrets(
             tracing::info!(
                 has_bootstrap_hash = secrets.bootstrap_password_hash.is_some(),
                 has_access = secrets.access.is_some(),
-                has_storage = secrets.storage.is_some(),
                 named_storage_backends = secrets.storage_backends.len(),
                 oauth_client_secret_count = secrets.oauth_client_secrets.len(),
                 "Full-backup import: applying secrets.json"
@@ -2148,8 +2125,26 @@ mod tests {
         assert_eq!(e.detail.as_deref(), Some("Internal Server Error"));
     }
 
-    /// D13: a full backup must carry the YAML-configured AES keys (singleton
-    /// and named), and a restore must put them back into the applied config.
+    /// A backup of a release with `storage.backend` keeps that backend's
+    /// secrets under removed names: a restore that dropped them would lose
+    /// the key of the encrypted objects.
+    #[test]
+    fn secrets_of_the_removed_single_backend_are_refused() {
+        for (field, new) in [
+            ("storage", "storage_backends"),
+            ("backend_encryption", "backend_encryption_named"),
+        ] {
+            let json = format!(r#"{{"{field}": {{}}}}"#);
+            let err = parse_backup_secrets(json.as_bytes())
+                .err()
+                .unwrap_or_else(|| panic!("{field} must be refused"));
+            assert!(err.contains(&format!("`{new}.default`")), "{err}");
+        }
+        assert!(parse_backup_secrets(br#"{"storage_backends": {}}"#).is_ok());
+    }
+
+    /// D13: a full backup must carry the YAML-configured AES keys of every
+    /// backend, and a restore must put them back into the applied config.
     /// Before, config.yaml had them redacted and secrets.json lacked them, so
     /// a DR restore left encrypted objects unreadable.
     #[test]
@@ -2158,7 +2153,7 @@ mod tests {
         const K2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
         const K3: &str = "3333333333333333333333333333333333333333333333333333333333333333";
         let yaml = format!(
-            "storage:\n  filesystem: /tmp/d13\n  backend_encryption:\n    mode: aes256-gcm-proxy\n    key: \"{K1}\"\n  backends:\n    - name: hetzner-fsn1\n      type: filesystem\n      path: /tmp/d13b\n      encryption:\n        mode: none\n        legacy_key: \"{K2}\"\n    - name: local-disk\n      type: filesystem\n      path: /tmp/d13c\n      encryption:\n        mode: aes256-gcm-proxy\n        key: \"{K3}\"\n"
+            "storage:\n  backends:\n    - name: default\n      type: filesystem\n      path: /tmp/d13\n      encryption:\n        mode: aes256-gcm-proxy\n        key: \"{K1}\"\n    - name: hetzner-fsn1\n      type: filesystem\n      path: /tmp/d13b\n      encryption:\n        mode: none\n        legacy_key: \"{K2}\"\n    - name: local-disk\n      type: filesystem\n      path: /tmp/d13c\n      encryption:\n        mode: aes256-gcm-proxy\n        key: \"{K3}\"\n"
         );
         let cfg = crate::config::Config::from_yaml_str(&yaml).unwrap();
         let secrets = harvest_config_secrets(&cfg).unwrap();
@@ -2531,50 +2526,6 @@ advanced:\n  event_delivery:\n    enabled: true\n    format: slack\n    webhook_
     }
 
     #[test]
-    fn restore_never_fills_a_named_backend_from_the_singleton_storage_secret() {
-        let yaml = r#"
-storage:
-  backends:
-    - name: local_fs
-      type: filesystem
-      path: ./data
-    - name: prod_s3
-      type: s3
-      endpoint: https://objects.example.test
-      region: eu-test-1
-      force_path_style: true
-  default_backend: prod_s3
-"#;
-        let secrets = BackupSecrets {
-            storage: Some(SecretsStorage {
-                access_key_id: Some("AKIA_BACKUP".into()),
-                secret_access_key: Some("SECRET_BACKUP".into()),
-            }),
-            ..BackupSecrets::default()
-        };
-
-        let hydrated =
-            config_yaml_hydrated_for_restore(yaml, Some(&secrets), &Default::default()).unwrap();
-        let cfg = Config::from_yaml_str(&hydrated).unwrap();
-        let prod = cfg
-            .backends
-            .iter()
-            .find(|b| b.name == "prod_s3")
-            .expect("named backend should survive");
-        match &prod.backend {
-            BackendConfig::S3 {
-                access_key_id,
-                secret_access_key,
-                ..
-            } => {
-                assert_eq!(access_key_id.as_deref(), None);
-                assert_eq!(secret_access_key.as_deref(), None);
-            }
-            other => panic!("expected S3 backend, got {other:?}"),
-        }
-    }
-
-    #[test]
     fn restore_hydrates_named_s3_backend_from_named_secret() {
         let yaml = r#"
 storage:
@@ -2592,10 +2543,6 @@ storage:
   default_backend: b
 "#;
         let secrets = BackupSecrets {
-            storage: Some(SecretsStorage {
-                access_key_id: Some("LEGACY_SHOULD_NOT_GUESS".into()),
-                secret_access_key: Some("LEGACY_SHOULD_NOT_GUESS".into()),
-            }),
             storage_backends: BTreeMap::from([(
                 "b".into(),
                 SecretsStorage {
@@ -2984,7 +2931,7 @@ mod review2_tests {
     fn review2_dr_restore_with_key_supplied_by_env_is_not_refused() {
         const K: &str = "4444444444444444444444444444444444444444444444444444444444444444";
         let yaml = format!(
-            "storage:\n  filesystem: /tmp/d13r\n  backends:\n    - name: d13-dr-probe\n      type: filesystem\n      path: /tmp/d13r2\n      encryption:\n        mode: aes256-gcm-proxy\n        key: \"{K}\"\n"
+            "storage:\n  backends:\n    - name: d13-dr-probe\n      type: filesystem\n      path: /tmp/d13r2\n      encryption:\n        mode: aes256-gcm-proxy\n        key: \"{K}\"\n"
         );
         let cfg = crate::config::Config::from_yaml_str(&yaml).unwrap();
         let secrets = harvest_config_secrets(&cfg).unwrap();

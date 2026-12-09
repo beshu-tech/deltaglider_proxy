@@ -376,7 +376,7 @@ async fn live_backend_readiness(engine: Arc<crate::deltaglider::DynEngine>) -> &
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        match tokio::time::timeout(per_attempt, engine.list_buckets()).await {
+        match tokio::time::timeout(per_attempt, engine.list_buckets_live()).await {
             Ok(Ok(_)) => {
                 list_ok = true;
                 break;
@@ -667,7 +667,7 @@ mod readiness_tests {
     ) {
         let (engine, fake) = crate::deltaglider::s3_engine().await;
         fake.clear();
-        let backend = crate::config::Config::default().backend;
+        let backend = crate::config::BackendConfig::default();
         (AppState::for_tests(engine), fake, backend)
     }
 
@@ -1836,7 +1836,7 @@ mod readiness_tests {
         }
         // The backend answers from a health-loop verdict and the spool check
         // from its cache: no other check waits in this test.
-        let default_backend = crate::config::Config::default().backend;
+        let default_backend = crate::config::BackendConfig::default();
         state
             .backend_health
             .set_loop_interval(Duration::from_secs(30));

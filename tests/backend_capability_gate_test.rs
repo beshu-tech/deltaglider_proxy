@@ -143,7 +143,7 @@ async fn test_single_instance_and_marked_bucket_boot_fine() {
     drop(server);
 
     // (b) Multi-instance BUT the bucket is replication_target_only: no client
-    //     writers → exempt → boots. (config_sync on a filesystem singleton
+    //     writers → exempt → boots. (config_sync on a filesystem backend
     //     degrades to a warning; only the capability gate is under test.)
     let server = TestServer::builder()
         .auth("k", "s")

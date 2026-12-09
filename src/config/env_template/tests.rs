@@ -125,9 +125,9 @@ fn one_field_has_one_path_in_every_shape() {
     assert_eq!(
         labels("storage:\n  s3: https://e\n  region: r\n  secret_access_key: a\n"),
         [
-            "/backend/endpoint",
-            "/backend/region",
-            "/backend/secret_access_key"
+            "/backends/[default]/endpoint",
+            "/backends/[default]/region",
+            "/backends/[default]/secret_access_key"
         ]
     );
     assert_eq!(
@@ -445,12 +445,9 @@ fn an_allowlisted_name_is_accepted_whole_in_a_backend_secret_only() {
 #[test]
 fn the_allowlist_slots_are_the_fields_that_nothing_reads_or_sends() {
     for yes in [
-        "/backend/secret_access_key",
         "/backends/[b]/secret_access_key",
         "/backends/[b]/encryption/key",
         "/backends/[b]/encryption/legacy_key",
-        "/backend_encryption/key",
-        "/backend_encryption/legacy_key",
         "/buckets/b/encryption/key",
     ] {
         assert!(is_allowlist_slot(yes), "{yes}");
@@ -458,7 +455,6 @@ fn the_allowlist_slots_are_the_fields_that_nothing_reads_or_sends() {
     for no in [
         "/secret_access_key",
         "/access_key_id",
-        "/backend/access_key_id",
         "/backends/[b]/access_key_id",
         "/iam_users/[u]/secret_access_key",
         "/auth_providers/[p]/client_secret",
@@ -710,9 +706,7 @@ access:
     client_secret: ${env:OIDC}
     issuer_url: https://id.example.com
 storage:
-  backend:
-    type: filesystem
-    path: ./data
+  filesystem: ./data
 advanced:
   cache_size_mb: ${env:CACHE}
   public_url: https://h/${env:P}

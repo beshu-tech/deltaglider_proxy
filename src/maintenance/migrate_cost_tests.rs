@@ -94,9 +94,9 @@ async fn env_with(phase: &str, objects: usize, in_target: bool) -> Env {
     // engine's metadata cache).
     engine.metadata_cache().invalidate_all();
     let mut cfg = crate::config::Config {
-        backend: crate::config::BackendConfig::Filesystem {
+        backends: crate::config::one_backend(crate::config::BackendConfig::Filesystem {
             path: dir.path().join("data"),
-        },
+        }),
         ..Default::default()
     };
     cfg.buckets.insert(

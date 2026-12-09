@@ -71,9 +71,13 @@ test('the target keeps its own non-encryption fields (allow_local, endpoint)', (
   assert.equal(entry?.force_path_style, false);
 });
 
-test('singleton (no backends list) uses backend_encryption', () => {
+test('no backends list is the built-in default backend', () => {
   const got = buildEncryptionSectionBody('default', { mode: 'aes256-gcm-proxy', key: 'k' }, {});
-  assert.deepEqual(got, { backend_encryption: { mode: 'aes256-gcm-proxy', key: 'k' } });
+  assert.deepEqual(got, {
+    backends: [
+      { name: 'default', type: 'filesystem', path: './data', encryption: { mode: 'aes256-gcm-proxy', key: 'k' } },
+    ],
+  });
 });
 
 test('a named backend that the section does not have is an error, not a list without it', () => {
@@ -82,7 +86,7 @@ test('a named backend that the section does not have is an error, not a list wit
 
 test('encryption-block field-inclusion truth table', () => {
   const encOf = (patch: Parameters<typeof buildEncryptionSectionBody>[1]) =>
-    buildEncryptionSectionBody('default', patch, {}).backend_encryption;
+    (buildEncryptionSectionBody('default', patch, {}).backends as Array<Record<string, unknown>>)[0].encryption;
   assert.deepEqual(encOf({ mode: 'none' }), { mode: 'none' });
   assert.deepEqual(
     encOf({ mode: 'sse-kms', kms_key_id: 'arn:x', bucket_key_enabled: true }),
@@ -114,9 +118,11 @@ test('a proxy-AES key patch on a proxy-AES backend names the retired key id', ()
   });
 });
 
-test('clearing the legacy key on the singleton nulls only the legacy fields', () => {
+test('clearing the legacy key on the built-in default nulls only the legacy fields', () => {
   assert.deepEqual(buildClearLegacySectionBody('default', {}), {
-    backend_encryption: { legacy_key: null, legacy_key_id: null },
+    backends: [
+      { name: 'default', type: 'filesystem', path: './data', encryption: { legacy_key: null, legacy_key_id: null } },
+    ],
   });
 });
 
@@ -148,8 +154,8 @@ test('encryptionKeyEnvVar matches the server env-var names', () => {
 });
 
 // The builders share one target rule (`withBackendEncryption`):
-// singleton → `backend_encryption`; named → the section's own list with only
-// the target's block changed; a missing name → an error; no input mutation.
+// the section's own list (or the built-in default) with only the target's
+// block changed; a missing name → an error; no input mutation.
 type Build = (name: string, storage: { backends?: Array<Record<string, unknown>> }) => Record<string, unknown>;
 const builders: Array<[string, Build]> = [
   ['encryption', (n, s) => buildEncryptionSectionBody(n, { mode: 'sse-s3' }, s)],
@@ -158,9 +164,9 @@ const builders: Array<[string, Build]> = [
 
 test('every builder follows the same target rule', () => {
   for (const [label, build] of builders) {
-    assert.deepEqual(Object.keys(build('default', {})), ['backend_encryption'], label);
+    assert.deepEqual(Object.keys(build('default', {})), ['backends'], label);
     assert.throws(() => build('gone', { backends: variants }), /Reload the page/, label);
-    // A non-default name with no list is a stale page, not a singleton patch.
+    // A non-default name with no list is a stale page.
     assert.throws(() => build('local-enc', {}), /Reload the page/, label);
     const before = JSON.parse(JSON.stringify(variants));
     const list = build('local-enc', { backends: variants }).backends as Array<Record<string, unknown>>;

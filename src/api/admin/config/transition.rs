@@ -184,8 +184,6 @@ pub(super) fn engine_affecting_fields_changed(
     }
     classify! {
         engine: [
-            backend,
-            backend_encryption,
             backends,
             default_backend,
             buckets,
@@ -1212,7 +1210,7 @@ mod keyless_proxy_gate_tests {
     fn an_apply_that_makes_a_keyless_proxy_backend_is_refused() {
         let old = Config::default();
         let mut keyless = old.clone();
-        keyless.backend_encryption = proxy(None);
+        *keyless.default_encryption_mut() = proxy(None);
         let err = static_transition_gates(&old, &keyless, &inputs(&[]))
             .expect_err("a keyless proxy backend must be refused");
         assert!(
@@ -1221,7 +1219,7 @@ mod keyless_proxy_gate_tests {
         );
 
         let mut keyed = old.clone();
-        keyed.backend_encryption = proxy(Some(&"ab".repeat(32)));
+        *keyed.default_encryption_mut() = proxy(Some(&"ab".repeat(32)));
         static_transition_gates(&old, &keyed, &inputs(&[])).expect("a keyed proxy backend applies");
 
         let mut unrelated = keyless.clone();
@@ -1243,21 +1241,5 @@ mod keyless_proxy_gate_tests {
             (n == "DGP_BACKEND_HETZNER_FSN1_ENCRYPTION_KEY").then(|| key.clone())
         });
         assert!(cfg.keyless_proxy_backends().is_empty());
-    }
-
-    /// Only the backends the engine wraps count: the singleton block is
-    /// unused once named backends exist.
-    #[test]
-    fn only_wrapped_backends_count_as_keyless() {
-        let mut cfg = Config {
-            backend_encryption: proxy(None),
-            ..Default::default()
-        };
-        cfg.backends.push(crate::config::NamedBackendConfig {
-            name: "local-disk".into(),
-            backend: cfg.backend.clone(),
-            encryption: proxy(None),
-        });
-        assert_eq!(cfg.keyless_proxy_backends(), ["local-disk"]);
     }
 }

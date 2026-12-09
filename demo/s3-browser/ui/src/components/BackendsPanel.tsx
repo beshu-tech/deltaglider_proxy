@@ -97,9 +97,7 @@ function healthLabel(h: BackendHealthEntry): string {
   return h.status === 'healthy' ? 'Connected' : backendHealthSentence(h.status, h.detail);
 }
 
-/** The status pills after a backend's name: default and health. The
- *  unnamed YAML backend has no pill ("Legacy singleton" was an internal
- *  word): the section description says what it is. */
+/** The status pills after a backend's name: default and health. */
 function backendPills(b: BackendInfo, isDefault: boolean, colors: ReturnType<typeof useColors>): BackendPill[] {
   const pills: BackendPill[] = [];
   if (isDefault) {
@@ -380,8 +378,8 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
 
   /**
    * Apply a per-backend encryption change via a targeted `storage`
-   * section PUT. The wire body (singleton vs named-list shape) is
-   * composed by the pure `buildEncryptionSectionBody` builder; this
+   * section PUT. The wire body is composed by the pure
+   * `buildEncryptionSectionBody` builder; this
    * handler owns only the I/O + result-message bookkeeping around it.
    */
   const handleEncryptionApply = async (
@@ -484,16 +482,12 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
   const globalCompressionOn = (config?.max_delta_ratio ?? 0.75) > 0;
   // DGP_MAX_DELTA_RATIO controls the switch's field: show it read-only.
   const ratioEnv = findEnvOverride(config?.env_overrides, 'advanced.max_delta_ratio');
-  // The singleton backend's type/path, when DGP_S3_* or DGP_DATA_DIR sets it.
-  const singletonEnv = findEnvOverride(config?.env_overrides, 'storage.backend.type');
+  // The definition of the backend `default`, when DGP_S3_* or DGP_DATA_DIR sets it.
+  const defaultEnv = findEnvOverride(config?.env_overrides, 'storage.backends[default].type');
   /** The env override for a backend's encryption key or KMS key id, if any. */
-  const encryptionEnv = (b: { name: string; is_synthesized?: boolean }) => {
-    const name = b.is_synthesized ? null : b.name;
-    return (
-      findEnvOverride(config?.env_overrides, backendEncryptionEnvPath(name, 'key')) ??
-      findEnvOverride(config?.env_overrides, backendEncryptionEnvPath(name, 'kms_key_id'))
-    );
-  };
+  const encryptionEnv = (b: { name: string }) =>
+    findEnvOverride(config?.env_overrides, backendEncryptionEnvPath(b.name, 'key')) ??
+    findEnvOverride(config?.env_overrides, backendEncryptionEnvPath(b.name, 'kms_key_id'));
 
   if (loading || listError) {
     return (
@@ -544,9 +538,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
             description={
               backends.length === 0
                 ? 'No backend configured.'
-                : backends.every((b) => b.is_synthesized)
-                  ? 'The proxy uses one unnamed backend, from storage.backend in the YAML (below). You cannot delete it. When you add a named backend, this one becomes the named backend "default" and keeps its buckets.'
-                  : `${backends.length} backend${backends.length !== 1 ? 's' : ''} configured.`
+                : `${backends.length} backend${backends.length !== 1 ? 's' : ''} configured.`
             }
           />
 
@@ -593,7 +585,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
               // Remove sits in a "⋯" menu, not as a red icon on every card:
               // a destructive action should take a deliberate second step.
               menu={
-                !b.is_synthesized && (
+                backends.length > 1 && (
                   <RowActionsMenu
                     label={`More actions for backend ${b.name}`}
                     actions={[
@@ -610,9 +602,9 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                 )
               }
             >
-              {b.is_synthesized && singletonEnv && (
+              {b.name === 'default' && defaultEnv && (
                 <div data-testid="backend-env-note" style={{ fontSize: 12, color: colors.TEXT_MUTED, marginTop: 8 }}>
-                  {envOverrideHelp(singletonEnv).replace('this value', 'this backend')}
+                  {envOverrideHelp(defaultEnv).replace('this value', 'this backend')}
                 </div>
               )}
               {testResult?.name === b.name && (

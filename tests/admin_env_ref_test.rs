@@ -118,7 +118,7 @@ async fn post_doc(
 fn doc(server: &TestServer, secret: &str, extra: &str) -> String {
     format!(
         "access:\n  access_key_id: AKTESTENV\n  secret_access_key: {secret}\n\
-         storage:\n  backend:\n    type: filesystem\n    path: {}\n\
+         storage:\n  backends:\n    - name: default\n      type: filesystem\n      path: {}\n\
          advanced:\n  listen_addr: 127.0.0.1:{}\n  public_url: http://h.example/\n  cache_size_mb: ${{env:AUDIT_CACHE}}\n\
          {extra}",
         server.data_dir().unwrap().display(),
@@ -448,7 +448,7 @@ async fn a_webhook_url_with_no_env_credential_beside_it_moves_freely() {
     let events = "  event_delivery:\n    enabled: false\n    webhook_url: https://elsewhere.example.com/b\n    webhook_headers:\n      Authorization: Bearer typed-by-the-admin\n";
     let yaml = format!(
         "access:\n  access_key_id: test\n  secret_access_key: test\n\
-         storage:\n  backend:\n    type: filesystem\n    path: {}\n\
+         storage:\n  backends:\n    - name: default\n      type: filesystem\n      path: {}\n\
          advanced:\n  listen_addr: 127.0.0.1:{}\n  cache_size_mb: ${{env:AUDIT_CACHE}}\n{events}",
         server.data_dir().unwrap().display(),
         server.endpoint().rsplit(':').next().unwrap(),
@@ -759,7 +759,7 @@ async fn an_allowlisted_name_is_accepted_only_in_a_secret_that_nothing_reads_bac
     let s3_doc = |id: &str, secret: &str, header: &str| {
         format!(
             "access:\n  access_key_id: test\n  secret_access_key: test\n\
-             storage:\n  backend:\n    type: s3\n    endpoint: http://127.0.0.1:1\n    region: us-east-1\n    access_key_id: {id}\n    secret_access_key: {secret}\n\
+             storage:\n  backends:\n    - name: default\n      type: s3\n      endpoint: http://127.0.0.1:1\n      region: us-east-1\n      access_key_id: {id}\n      secret_access_key: {secret}\n\
              advanced:\n  listen_addr: 127.0.0.1:{}\n  cache_size_mb: ${{env:AUDIT_CACHE}}\n{header}",
             server.endpoint().rsplit(':').next().unwrap(),
         )
@@ -773,7 +773,7 @@ async fn an_allowlisted_name_is_accepted_only_in_a_secret_that_nothing_reads_bac
     for (doc, path) in [
         (
             s3_doc("${env:AUDIT_ALLOWED_ID}", "literal-secret", ""),
-            "/backend/access_key_id",
+            "/backends/[default]/access_key_id",
         ),
         (
             s3_doc(
@@ -1064,7 +1064,7 @@ async fn a_rotation_keeps_an_allowlisted_old_key_as_a_reference() {
     let admin = admin_http_client(&server.endpoint()).await;
     let with_key = |key: &str, id: &str| {
         format!(
-            "{}storage:\n  backend:\n    type: filesystem\n    path: {}\n  buckets:\n    keyed:\n      encryption:\n        mode: aes256-gcm-proxy\n        key: {key}\n        key_id: {id}\n",
+            "{}storage:\n  backends:\n    - name: default\n      type: filesystem\n      path: {}\n  buckets:\n    keyed:\n      encryption:\n        mode: aes256-gcm-proxy\n        key: {key}\n        key_id: {id}\n",
             "access:\n  access_key_id: test\n  secret_access_key: test\n",
             server.data_dir().unwrap().display(),
         ) + &format!(
@@ -1094,9 +1094,9 @@ async fn a_rotation_keeps_an_allowlisted_old_key_as_a_reference() {
     assert!(!backup_text(&admin, &server).await.contains(OLD));
 }
 
-// ── The singleton backend becomes the named backend `default` ────────────
+// ── Adding a backend keeps the references of the backend `default` ───────
 
-async fn singleton_server(
+async fn one_backend_server(
     backend_yaml: &str,
     env: Vec<(String, String)>,
 ) -> (TestServer, tempfile::TempDir) {
@@ -1116,7 +1116,7 @@ async fn singleton_server(
 }
 
 /// Add a backend and check that no read path or file holds the mask text or
-/// a secret; the new backend `default` keeps the references.
+/// a secret; the backend `default` keeps the references.
 async fn add_backend_and_check(server: &TestServer, extra: &std::path::Path, secrets: &[&str]) {
     let admin = admin_http_client(&server.endpoint()).await;
     let resp = admin
@@ -1151,9 +1151,9 @@ const SINGLE_SECRET: &str = "SINGLETON-S3-SECRET-4f5e6d7c";
 const SINGLE_KEY: &str = "f1f2f3f4f5f6f7f8f9fafbfcfdfeff00f1f2f3f4f5f6f7f8f9fafbfcfdfeff00";
 
 #[tokio::test]
-async fn adding_a_backend_keeps_the_env_secret_of_an_s3_singleton_as_a_reference() {
-    let (server, extra) = singleton_server(
-        "  backend:\n    type: s3\n    endpoint: http://127.0.0.1:1\n    region: us-east-1\n    force_path_style: true\n    access_key_id: AKSINGLETON\n    secret_access_key: ${env:SINGLE_SK}\n",
+async fn adding_a_backend_keeps_the_env_secret_of_an_s3_default_as_a_reference() {
+    let (server, extra) = one_backend_server(
+        "  backends:\n    - name: default\n      type: s3\n      endpoint: http://127.0.0.1:1\n      region: us-east-1\n      force_path_style: true\n      access_key_id: AKSINGLETON\n      secret_access_key: ${env:SINGLE_SK}\n",
         vec![
             ("SINGLE_SK".into(), SINGLE_SECRET.into()),
             ("DGP_BOOT_BACKEND_PROBE".into(), "off".into()),
@@ -1162,28 +1162,28 @@ async fn adding_a_backend_keeps_the_env_secret_of_an_s3_singleton_as_a_reference
     .await;
     add_backend_and_check(&server, extra.path(), &[SINGLE_SECRET]).await;
     let file = std::fs::read_to_string(server.config_path()).unwrap();
-    assert_eq!(file.matches("${env:SINGLE_SK}").count(), 2, "{file}");
+    assert_eq!(file.matches("${env:SINGLE_SK}").count(), 1, "{file}");
 }
 
 #[tokio::test]
-async fn adding_a_backend_keeps_the_env_path_of_a_filesystem_singleton() {
+async fn adding_a_backend_keeps_the_env_path_of_a_filesystem_default() {
     let dir = tempfile::TempDir::new().unwrap();
-    let (server, extra) = singleton_server(
-        "  backend:\n    type: filesystem\n    path: ${env:SINGLE_DATA}\n",
+    let (server, extra) = one_backend_server(
+        "  backends:\n    - name: default\n      type: filesystem\n      path: ${env:SINGLE_DATA}\n",
         vec![("SINGLE_DATA".into(), dir.path().display().to_string())],
     )
     .await;
     add_backend_and_check(&server, extra.path(), &[]).await;
     let file = std::fs::read_to_string(server.config_path()).unwrap();
-    assert_eq!(file.matches("${env:SINGLE_DATA}").count(), 2, "{file}");
+    assert_eq!(file.matches("${env:SINGLE_DATA}").count(), 1, "{file}");
 }
 
 #[tokio::test]
-async fn adding_a_backend_keeps_the_env_key_of_a_singleton_encryption() {
+async fn adding_a_backend_keeps_the_env_key_of_the_default_encryption() {
     let dir = tempfile::TempDir::new().unwrap();
-    let (server, extra) = singleton_server(
+    let (server, extra) = one_backend_server(
         &format!(
-            "  backend:\n    type: filesystem\n    path: {}\n  backend_encryption:\n    mode: aes256-gcm-proxy\n    key: ${{env:SINGLE_KEY}}\n    key_id: single\n",
+            "  backends:\n    - name: default\n      type: filesystem\n      path: {}\n      encryption:\n        mode: aes256-gcm-proxy\n        key: ${{env:SINGLE_KEY}}\n        key_id: single\n",
             dir.path().display()
         ),
         vec![("SINGLE_KEY".into(), SINGLE_KEY.into())],
@@ -1191,7 +1191,7 @@ async fn adding_a_backend_keeps_the_env_key_of_a_singleton_encryption() {
     .await;
     add_backend_and_check(&server, extra.path(), &[SINGLE_KEY]).await;
     let file = std::fs::read_to_string(server.config_path()).unwrap();
-    assert_eq!(file.matches("${env:SINGLE_KEY}").count(), 2, "{file}");
+    assert_eq!(file.matches("${env:SINGLE_KEY}").count(), 1, "{file}");
 }
 
 // ── A failed restore puts the config back ────────────────────────────────

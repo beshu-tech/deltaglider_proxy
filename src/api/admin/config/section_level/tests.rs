@@ -479,7 +479,7 @@ fn a_bucket_rotation_with_the_same_id_asks_for_a_new_id() {
 }
 
 /// A storage patch that changes the tag of a tagged object (`mode` of an
-/// encryption block, `type` of the singleton backend) replaces it: the old
+/// encryption block) replaces it: the old
 /// variant's fields would be unknown fields. Second review, finding 5
 /// (probe-verified): the first version did this for ANY object with a
 /// `type`/`mode` key, so a bucket NAMED `type` wiped its sibling buckets.
@@ -505,13 +505,6 @@ fn a_storage_patch_replaces_only_a_retagged_tagged_object() {
             json!({"buckets": {"releases": {"encryption": {"mode": "aes256-gcm-proxy", "key_id": "j"}}}})
         ),
         json!({"buckets": {"releases": {"encryption": {"mode": "aes256-gcm-proxy", "key": "k", "key_id": "j"}}}})
-    );
-    assert_eq!(
-        merged(
-            json!({"backend": {"type": "s3", "region": "eu"}}),
-            json!({"backend": {"type": "filesystem", "path": "/x"}})
-        ),
-        json!({"backend": {"type": "filesystem", "path": "/x"}})
     );
     // Buckets named `type` and `mode` are bucket names, not tags.
     let t = json!({"buckets": {"releases": {"quota_bytes": 1}, "type": {"quota_bytes": 2}}});

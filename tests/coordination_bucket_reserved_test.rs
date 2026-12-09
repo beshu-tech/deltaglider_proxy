@@ -6,7 +6,7 @@
 //! key on every peer) or a lease. Every S3 request to it is refused, for
 //! every identity, and ListBuckets hides it.
 //!
-//! Filesystem backend: config sync on a filesystem singleton degrades to a
+//! Filesystem backend: config sync on a filesystem backend degrades to a
 //! warning, and the reservation does not depend on the sync running.
 
 use crate::common::{self, TestServer};

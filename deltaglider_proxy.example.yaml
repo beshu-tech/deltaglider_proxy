@@ -101,13 +101,18 @@ storage:
   #           min_age: "1h"
   #         protect_younger_than: "24h"
   #
-  # Encryption at rest of the single-backend shorthand above. Modes:
+  # Encryption at rest belongs to a backend entry, so it needs the list
+  # form instead of the shorthand above. Modes:
   # none | aes256-gcm-proxy | sse-kms | sse-s3. `legacy_key` /
   # `legacy_key_id` keep old objects readable after a key or mode change.
-  # backend_encryption:
-  #   mode: aes256-gcm-proxy
-  #   key: "${env:DGP_ENCRYPTION_KEY}"   # 64 hex characters
-  #   key_id: releases-2026
+  # backends:
+  #   - name: default
+  #     type: filesystem
+  #     path: /var/lib/deltaglider
+  #     encryption:
+  #       mode: aes256-gcm-proxy
+  #       key: "${env:DGP_ENCRYPTION_KEY}"   # 64 hex characters
+  #       key_id: releases-2026
   #   legacy_key: "..."
   #   legacy_key_id: releases-2025
   #

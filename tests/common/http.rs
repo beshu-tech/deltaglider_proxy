@@ -35,6 +35,41 @@ pub async fn admin_http_client_with_password(endpoint: &str, password: &str) -> 
     client
 }
 
+/// A storage-section body that sets the fields of `encryption` on the backend
+/// `default`, as the running config holds it. A `null` field stays in the body
+/// (the server reads it as "clear"); a new `mode` replaces the block.
+pub async fn default_encryption_patch(
+    admin: &reqwest::Client,
+    endpoint: &str,
+    encryption: serde_json::Value,
+) -> serde_json::Value {
+    let mut section: serde_json::Value = admin
+        .get(format!("{endpoint}/_/api/admin/config/section/storage"))
+        .send()
+        .await
+        .expect("storage section GET")
+        .json()
+        .await
+        .expect("storage section JSON");
+    let mut backends = section["backends"].take();
+    let entry = backends
+        .as_array_mut()
+        .expect("a backend list")
+        .iter_mut()
+        .find(|b| b["name"] == "default")
+        .expect("the backend `default`");
+    let retag = encryption
+        .get("mode")
+        .is_some_and(|m| *m != entry["encryption"]["mode"]);
+    if retag || !entry["encryption"].is_object() {
+        entry["encryption"] = serde_json::json!({});
+    }
+    for (k, v) in encryption.as_object().expect("an encryption object") {
+        entry["encryption"][k] = v.clone();
+    }
+    serde_json::json!({ "backends": backends })
+}
+
 // === Shared HTTP helpers (raw S3 requests) ===
 //
 // Each takes `&impl S3Requests`: `server.http()` (signed when auth is on) or

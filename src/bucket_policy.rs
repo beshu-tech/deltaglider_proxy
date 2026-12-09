@@ -773,7 +773,7 @@ mod tests {
     /// still loads.
     #[test]
     fn every_documented_bucket_field_loads() {
-        let yaml = "storage:\n  filesystem: /tmp/p116\n  backends:\n  - name: local-disk\n    \
+        let yaml = "storage:\n  backends:\n  - name: local-disk\n    \
                     type: filesystem\n    path: /tmp/p116b\n  buckets:\n    releases:\n      \
                     compression: false\n      max_delta_ratio: 0.5\n      backend: local-disk\n      \
                     alias: releases-2026\n      public_prefixes: [builds/]\n      \

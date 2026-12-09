@@ -9,8 +9,8 @@
 //! never the value of a secret.
 //!
 //! Some variables control a whole block, not one field: an S3 activator
-//! (`DGP_S3_ENDPOINT` / `DGP_S3_REGION`) replaces the whole
-//! `storage.backend` block, and `DGP_TLS_ENABLED=true` replaces the whole
+//! (`DGP_S3_ENDPOINT` / `DGP_S3_REGION`) replaces the whole definition of
+//! the backend `default`, and `DGP_TLS_ENABLED=true` replaces the whole
 //! `advanced.tls` block. Members whose own variable is unset are reported
 //! too (`set: false`, `activated_by` names the activator), with the default
 //! the override puts there.
@@ -263,47 +263,47 @@ pub(super) fn flat_slot(yaml_path: &str) -> super::env_shadow::EnvSlot {
     super::env_shadow::slot(&keys)
 }
 
-/// The legacy singleton backend when an S3 activator is set: the WHOLE
-/// `storage.backend` block comes from the environment.
+/// The backend `default` when an S3 activator is set: its WHOLE definition
+/// comes from the environment.
 pub const S3_BLOCK: &[EnvBlockMember] = &[
     member(
         "DGP_S3_ENDPOINT",
-        "storage.backend.endpoint",
+        "storage.backends[default].endpoint",
         EnvValueKind::Text,
         false,
         None,
     ),
     member(
         "DGP_S3_REGION",
-        "storage.backend.region",
+        "storage.backends[default].region",
         EnvValueKind::Text,
         false,
         Some("us-east-1"),
     ),
     member(
         "DGP_S3_PATH_STYLE",
-        "storage.backend.force_path_style",
+        "storage.backends[default].force_path_style",
         EnvValueKind::Bool { default: true },
         false,
         Some("true"),
     ),
     member(
         "DGP_BE_AWS_ACCESS_KEY_ID",
-        "storage.backend.access_key_id",
+        "storage.backends[default].access_key_id",
         EnvValueKind::Text,
         false,
         None,
     ),
     member(
         "DGP_BE_AWS_SECRET_ACCESS_KEY",
-        "storage.backend.secret_access_key",
+        "storage.backends[default].secret_access_key",
         EnvValueKind::Text,
         true,
         None,
     ),
     member(
         "DGP_BACKEND_ALLOW_LOCAL",
-        "storage.backend.allow_local",
+        "storage.backends[default].allow_local",
         EnvValueKind::Bool { default: false },
         false,
         Some("false"),
@@ -328,8 +328,8 @@ pub const TLS_BLOCK: &[EnvBlockMember] = &[
     ),
 ];
 
-pub const BACKEND_TYPE_PATH: &str = "storage.backend.type";
-pub const BACKEND_PATH_PATH: &str = "storage.backend.path";
+pub const BACKEND_TYPE_PATH: &str = "storage.backends[default].type";
+pub const BACKEND_PATH_PATH: &str = "storage.backends[default].path";
 pub const DATA_DIR: &str = "DGP_DATA_DIR";
 
 /// Variables `apply_env_overrides_with` reads that the GUI never shows,
@@ -339,13 +339,9 @@ pub const NOT_GUI_VISIBLE: &[(&str, &str)] = &[(
     "infra secret; never persisted, rotated with PUT /api/admin/password",
 )];
 
-/// YAML path of a backend's encryption field. The singleton backend
-/// ("default" with no named list) lives under `storage.backend_encryption`.
-pub fn backend_encryption_path(backend_name: Option<&str>, field: &str) -> String {
-    match backend_name {
-        None => format!("storage.backend_encryption.{field}"),
-        Some(name) => format!("storage.backends[{name}].encryption.{field}"),
-    }
+/// YAML path of a backend's encryption field.
+pub fn backend_encryption_path(backend_name: &str, field: &str) -> String {
+    format!("storage.backends[{backend_name}].encryption.{field}")
 }
 
 /// One field whose value currently comes from the environment.
@@ -461,8 +457,16 @@ pub fn env_overrides(cfg: &Config, env: EnvLookup) -> Vec<EnvOverride> {
         }
     }
 
-    // Legacy singleton backend block.
-    if let Some(activator) = S3_ACTIVATORS.iter().find(|v| env(v).is_some()) {
+    // The definition of the backend `default` (no such backend: ignored).
+    let has_default = cfg
+        .backends
+        .iter()
+        .any(|b| b.name == super::DEFAULT_BACKEND);
+    if let Some(activator) = S3_ACTIVATORS
+        .iter()
+        .find(|v| env(v).is_some())
+        .filter(|_| has_default)
+    {
         block(&mut out, S3_BLOCK, activator, env);
         out.push(EnvOverride {
             env: activator.to_string(),
@@ -481,7 +485,7 @@ pub fn env_overrides(cfg: &Config, env: EnvLookup) -> Vec<EnvOverride> {
             set: false,
             activated_by: Some(activator.to_string()),
         });
-    } else if let Some(dir) = env(DATA_DIR) {
+    } else if let Some(dir) = env(DATA_DIR).filter(|_| has_default) {
         for (path, value) in [
             (BACKEND_TYPE_PATH, "filesystem"),
             (BACKEND_PATH_PATH, dir.as_str()),
@@ -514,12 +518,10 @@ pub fn env_overrides(cfg: &Config, env: EnvLookup) -> Vec<EnvOverride> {
     // Walks every encryption site; a bucket override has no DGP_* variable
     // (its key is a literal or a `${env:NAME}` reference, issue #116).
     for (site, enc) in cfg.encryption_sites() {
-        let (path_name, env_name) = match &site {
-            super::EncryptionSite::Singleton => (None, "default"),
-            super::EncryptionSite::Backend(name) => (Some(name.as_str()), name.as_str()),
-            super::EncryptionSite::Bucket(_) => continue,
+        let super::EncryptionSite::Backend(name) = &site else {
+            continue;
         };
-        let (key_env, kms_env) = backend_encryption_env_names(env_name);
+        let (key_env, kms_env) = backend_encryption_env_names(name);
         let (var, field, secret) = match enc {
             BackendEncryptionConfig::Aes256GcmProxy { .. } => (key_env, "key", true),
             BackendEncryptionConfig::SseKms { .. } => (kms_env, "kms_key_id", false),
@@ -528,7 +530,7 @@ pub fn env_overrides(cfg: &Config, env: EnvLookup) -> Vec<EnvOverride> {
         if let Some(raw) = env(&var).filter(|v| !v.is_empty()) {
             out.push(EnvOverride {
                 env: var,
-                yaml_path: Some(backend_encryption_path(path_name, field)),
+                yaml_path: Some(backend_encryption_path(name, field)),
                 secret,
                 value: shown(secret, raw),
                 set: true,
@@ -594,9 +596,12 @@ mod tests {
     fn encrypted_config() -> Config {
         let yaml = r#"
 storage:
-  backend_encryption:
-    mode: aes256-gcm-proxy
   backends:
+    - name: default
+      type: filesystem
+      path: /tmp/d
+      encryption:
+        mode: aes256-gcm-proxy
     - name: eu-archive
       type: filesystem
       path: /tmp/a
@@ -696,21 +701,21 @@ storage:
     #[test]
     fn s3_activator_puts_the_whole_backend_block_under_env_control() {
         let out = run(&[("DGP_S3_ENDPOINT", "http://minio:9000")]);
-        let region = at(&out, "storage.backend.region").unwrap();
+        let region = at(&out, "storage.backends[default].region").unwrap();
         assert_eq!(region.value.as_deref(), Some("us-east-1"));
         assert!(!region.set);
         assert_eq!(region.activated_by.as_deref(), Some("DGP_S3_ENDPOINT"));
-        let secret = at(&out, "storage.backend.secret_access_key").unwrap();
+        let secret = at(&out, "storage.backends[default].secret_access_key").unwrap();
         assert!(secret.secret && !secret.set && secret.value.is_none());
         assert_eq!(
-            at(&out, "storage.backend.force_path_style")
+            at(&out, "storage.backends[default].force_path_style")
                 .unwrap()
                 .value
                 .as_deref(),
             Some("true")
         );
         assert_eq!(
-            at(&out, "storage.backend.allow_local")
+            at(&out, "storage.backends[default].allow_local")
                 .unwrap()
                 .value
                 .as_deref(),
@@ -721,7 +726,7 @@ storage:
             Some("s3")
         );
         assert!(at(&out, BACKEND_PATH_PATH).is_some());
-        let endpoint = at(&out, "storage.backend.endpoint").unwrap();
+        let endpoint = at(&out, "storage.backends[default].endpoint").unwrap();
         assert!(endpoint.set && endpoint.activated_by.is_none());
     }
 
@@ -772,7 +777,11 @@ storage:
                 ("DGP_BACKEND_KMS_ONE_ENCRYPTION_KEY", "k2"),
             ]),
         );
-        assert!(at(&out, "storage.backend_encryption.key").unwrap().secret);
+        assert!(
+            at(&out, "storage.backends[default].encryption.key")
+                .unwrap()
+                .secret
+        );
         assert!(at(&out, "storage.backends[eu-archive].encryption.key").is_some());
         assert_eq!(
             at(&out, "storage.backends[kms-one].encryption.kms_key_id")

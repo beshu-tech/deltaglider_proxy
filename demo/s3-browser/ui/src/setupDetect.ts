@@ -14,7 +14,6 @@ export interface BackendSummary {
   endpoint: string | null;
   region: string | null;
   force_path_style: boolean | null;
-  is_synthesized?: boolean;
 }
 
 /** The four configuration sections, as `GET /config/section/:name` returns them. */
@@ -48,6 +47,17 @@ function leafPaths(value: unknown, path: string, out: string[]): void {
     return;
   }
   if (Array.isArray(value) && value.length === 0) return;
+  // A list of named entries (`storage.backends`) is matched per entry, as the
+  // server names env paths: `storage.backends[default].endpoint`. The name is no setting.
+  if (Array.isArray(value) && value.every((e) => typeof e === 'object' && e !== null && 'name' in e)) {
+    for (const e of value as Array<Record<string, unknown>>) {
+      const { name, ...rest } = e;
+      const before = out.length;
+      leafPaths(rest, `${path}[${String(name)}]`, out);
+      if (out.length === before) out.push(`${path}[${String(name)}]`);
+    }
+    return;
+  }
   out.push(path);
 }
 
@@ -65,7 +75,9 @@ export function settingsAtRisk(sections: ConfigSections, envYamlPaths: readonly 
   const labels = new Set<string>();
   for (const leaf of leaves) {
     if (envYamlPaths.some((e) => leaf === e || leaf.startsWith(`${e}.`))) continue;
-    const hit = LOST_LABELS.find(([prefix]) => leaf === prefix || leaf.startsWith(`${prefix}.`));
+    const hit = LOST_LABELS.find(
+      ([prefix]) => leaf === prefix || leaf.startsWith(`${prefix}.`) || leaf.startsWith(`${prefix}[`),
+    );
     labels.add(hit ? hit[1] : 'other settings');
   }
   const order = [...LOST_LABELS.map(([, l]) => l), 'other settings'];

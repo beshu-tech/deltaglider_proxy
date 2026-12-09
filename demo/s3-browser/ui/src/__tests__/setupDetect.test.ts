@@ -29,16 +29,17 @@ test('settingsAtRisk: what applying the wizard (a WHOLE document) would lose', (
   // …but a listen address written in the file would be dropped.
   assert.deepEqual(settingsAtRisk({ ...fresh, advanced: { listen_addr: '0.0.0.0:9000' } }, []), ['the listen address']);
 
-  // Issue #92 round-2 review: a single legacy backend (no named backends, no
-  // bucket settings, no request rules) got no warning, and Apply dropped the
-  // rest of the file.
+  // Issue #92 round-2 review: a single backend (no bucket settings, no
+  // request rules) got no warning, and Apply dropped the rest of the file.
+  const s3Default = { name: 'default', type: 's3', endpoint: 'http://minio:9000', region: 'us-east-1' };
+  assert.deepEqual(settingsAtRisk({ ...fresh, storage: { backends: [s3Default] } }, []), ['storage backends']);
+  // …unless the environment sets that backend: each env path names one field.
+  const envPaths = ['type', 'endpoint', 'region'].map((f) => `storage.backends[default].${f}`);
+  assert.deepEqual(settingsAtRisk({ ...fresh, storage: { backends: [s3Default] } }, envPaths), []);
   assert.deepEqual(
-    settingsAtRisk({ ...fresh, storage: { s3: { endpoint: 'http://minio:9000', region: 'us-east-1' } } }, []),
-    ['the storage backend settings'],
+    settingsAtRisk({ ...fresh, storage: { backends: [{ ...s3Default, path_style: 1 }] } }, envPaths),
+    ['storage backends'],
   );
-  assert.deepEqual(settingsAtRisk({ ...fresh, storage: { filesystem: '/srv/dgp' } }, []), ['the storage backend settings']);
-  // …unless the environment sets that backend.
-  assert.deepEqual(settingsAtRisk({ ...fresh, storage: { backend: { type: 's3' } } }, ['storage.backend']), []);
   assert.deepEqual(settingsAtRisk({ ...fresh, access: { iam_mode: 'declarative' } }, []), ['the declarative IAM mode']);
   assert.deepEqual(settingsAtRisk({ ...fresh, access: { access_key_id: 'ak' } }, []), ['access settings']);
   assert.deepEqual(settingsAtRisk({ ...fresh, advanced: { config_sync_bucket: 'dgp-sync' } }, []), ['the configuration sync bucket']);
@@ -75,8 +76,8 @@ test('settingsAtRisk: the hunt proxy — everything named, in a stable order, de
 });
 
 test('describeExistingSetup: configured = anything at risk; seeding', () => {
-  assert.equal(describeExistingSetup([fs('default', './data', { is_synthesized: true })], [], null).configured, false);
-  assert.equal(describeExistingSetup([fs('default', './data', { is_synthesized: true })], ['access settings'], null).configured, true);
+  assert.equal(describeExistingSetup([fs('default', './data')], [], null).configured, false);
+  assert.equal(describeExistingSetup([fs('default', './data')], ['access settings'], null).configured, true);
 });
 
 test('describeExistingSetup: named backends, S3 default (issue #92 item 20)', () => {

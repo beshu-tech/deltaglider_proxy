@@ -6,15 +6,10 @@
  * and assert the wire body exactly: the composed body is what the admin
  * API receives.
  *
- * Path:
- *   * Singleton (the storage section has no `backends` list; the server
- *     surfaces the synthetic "default" backend) →
- *     `{ backend_encryption: <patch> }`, merged by RFC 7396 onto the
- *     running block.
- *   * Named entry → `{ backends: [...] }`. A section PUT replaces the
- *     `backends` array as a whole, so the list is the storage section's
- *     OWN list (from its GET), every entry copied as-is, and only the
- *     target's `encryption` swapped. A list rebuilt from the summary
+ * The body is `{ backends: [...] }`. A section PUT replaces the
+ * `backends` array as a whole, so the list is the storage section's
+ * OWN list (from its GET), every entry copied as-is, and only the
+ * target's `encryption` swapped. A list rebuilt from the summary
  *     `BackendInfo` dropped every field it does not carry (`allow_local`,
  *     the siblings' `encryption`), and the server applied that loss.
  */
@@ -63,31 +58,32 @@ export function buildEncryptionSectionBody(
   storage: StorageSectionBackends,
 ): Record<string, unknown> {
   const encBody = encryptionBody(patch);
-  return withBackendEncryption(backendName, storage, encBody, () => encBody);
+  return withBackendEncryption(backendName, storage, () => encBody);
 }
 
+/** The server writes no `backends` list only for its built-in default:
+ *  one filesystem backend `default` at `./data` (`Config::default_backends`). */
+const BUILT_IN_BACKENDS: ReadonlyArray<Record<string, unknown>> = [
+  { name: 'default', type: 'filesystem', path: './data' },
+];
+
 /**
- * The storage-section body that changes one backend's encryption block.
- * Singleton: `{ backend_encryption: singleton }`, a merge-patch. Named:
+ * The storage-section body that changes one backend's encryption block:
  * the section's own `backends` list, every entry as-is, with the target's
- * `encryption` replaced by `named(entry)`. Throws when a named target is
+ * `encryption` replaced by `encryption(entry)`. Throws when the target is
  * not in the section (a stale page).
  */
 function withBackendEncryption(
   backendName: string,
   storage: StorageSectionBackends,
-  singleton: Record<string, unknown>,
-  named: (entry: Record<string, unknown>) => Record<string, unknown>,
+  encryption: (entry: Record<string, unknown>) => Record<string, unknown>,
 ): Record<string, unknown> {
-  const list = storage.backends ?? [];
-  if (list.length === 0 && backendName === 'default') {
-    return { backend_encryption: singleton };
-  }
+  const list = storage.backends?.length ? storage.backends : BUILT_IN_BACKENDS;
   if (!list.some((b) => b.name === backendName)) {
     throw new Error(`Backend "${backendName}" is not in the storage configuration. Reload the page.`);
   }
   return {
-    backends: list.map((b) => (b.name === backendName ? { ...b, encryption: named(b) } : b)),
+    backends: list.map((b) => (b.name === backendName ? { ...b, encryption: encryption(b) } : b)),
   };
 }
 
@@ -114,9 +110,8 @@ export function aesKeyPatch(
 /**
  * The `storage` section-PUT payload that drops a backend's decrypt-only
  * legacy key (`legacy_key: null`, `legacy_key_id: null`). Nothing else of
- * the encryption block changes: the singleton is a merge-patch of the two
- * fields; a named entry keeps its own block (mode, `key_id`, KMS id) and
- * only the two fields are nulled. An absent `key` keeps the current key.
+ * the encryption block changes: the entry keeps its own block (mode,
+ * `key_id`, KMS id) and only the two fields are nulled. An absent `key` keeps the current key.
  */
 export function buildClearLegacySectionBody(
   backendName: string,
@@ -125,14 +120,14 @@ export function buildClearLegacySectionBody(
   return buildEncryptionFieldsSectionBody(backendName, { legacy_key: null, legacy_key_id: null }, storage);
 }
 
-/** Change only `fields` of a backend's encryption block: a merge-patch on
- *  the singleton; the entry's own block with `fields` on a named backend. */
+/** Change only `fields` of a backend's encryption block: the entry's own
+ *  block with `fields` set. */
 function buildEncryptionFieldsSectionBody(
   backendName: string,
   fields: Record<string, unknown>,
   storage: StorageSectionBackends,
 ): Record<string, unknown> {
-  return withBackendEncryption(backendName, storage, fields, (b) => ({
+  return withBackendEncryption(backendName, storage, (b) => ({
     ...((b.encryption as Record<string, unknown> | undefined) ?? {}),
     ...fields,
   }));

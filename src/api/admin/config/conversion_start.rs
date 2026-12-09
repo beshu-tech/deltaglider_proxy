@@ -136,9 +136,7 @@ pub(crate) fn purge_requested(headers: &HeaderMap) -> bool {
 /// all? Only a change of the storage layout or of an encryption block
 /// can, so every other apply skips the listing.
 fn may_start(old: &Config, new: &Config) -> bool {
-    old.backend != new.backend
-        || old.backend_encryption != new.backend_encryption
-        || old.backends != new.backends
+    old.backends != new.backends
         || old.default_backend != new.default_backend
         || old.buckets != new.buckets
 }

@@ -9,9 +9,8 @@ impl DynEngine {
     /// Create a new engine with the appropriate backend based on configuration.
     /// Pass `metrics` to enable Prometheus instrumentation (None disables it).
     ///
-    /// When `config.backends` is non-empty, constructs a `RoutingBackend` that
-    /// routes calls to the correct underlying backend per bucket. Otherwise,
-    /// uses the legacy single-backend path from `config.backend`.
+    /// Constructs a `RoutingBackend` that routes calls to the correct
+    /// underlying backend per bucket.
     pub async fn new(config: &Config, metrics: Option<Arc<Metrics>>) -> Result<Self, StorageError> {
         let engine = Self::new_sharing(config, metrics, Arc::default()).await?;
         // The engine of a boot replaces none: it is the installed one.
@@ -67,37 +66,10 @@ impl DynEngine {
                 .cloned()
                 .collect()
         };
-        let storage: Box<DynStorageBackend<'static>> = if config.backends.is_empty() {
-            // Singleton backend path. Synthetic name "default" matches
-            // what `apply_backend_encryption_env` uses for this entry.
-            let cfg = resolve_encryption_config(
-                "default",
-                &config.backend_encryption,
-                &on("default"),
-                &mut KeyIdCollisionCheck::new(),
-            )?;
-            refuse_native_overrides_off_s3("default", &config.backend, &on("default"))?;
-            let slot_key = policy_slot_key("default", &config.backend, &config.backend_encryption);
-            let slot = policies.slot(&slot_key, cfg, &mut published);
-            let built = built_of(&published);
-            let raw = build_raw_backend_native(
-                "default",
-                &config.backend,
-                native_policy(&config.backend_encryption, &slot),
-            )
-            .await?;
-            DynStorageBackend::new_box(
-                crate::storage::EncryptingBackend::new(raw, slot)
-                    .with_built(built)
-                    .with_witness("default", policies.witness_gate())
-                    .with_record(policies.encrypts_record())
-                    .with_sentinel(policies.sentinel(&slot_key)),
-            )
-        } else {
-            // Multi-backend routing. Each named entry is constructed
-            // raw (with native-SSE config already baked in), wrapped
-            // with its own proxy-AES config if any, then handed to
-            // the router.
+        // Each backend is constructed raw (with native-SSE config already
+        // baked in), wrapped with its own proxy-AES config if any, then
+        // handed to the router.
+        let storage: Box<DynStorageBackend<'static>> = {
             let mut backends = std::collections::HashMap::new();
             let mut kid_collisions = KeyIdCollisionCheck::new();
             for named in &config.backends {

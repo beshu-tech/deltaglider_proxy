@@ -1,6 +1,6 @@
 # Encryption reference
 
-Encryption at rest is configured per backend, and a bucket can replace the encryption of its backend with its own. Each backend in `storage.backends[]` (or the singleton `storage.backend`, via the top-level `storage.backend_encryption`) carries one `encryption` block with exactly one of four modes. The modes are mutually exclusive on a given backend; the `BackendEncryptionConfig` enum enforces this by construction. A bucket in `storage.buckets` can carry an `encryption` block of the same schema. The rules of that block are in [Per-bucket encryption](#per-bucket-encryption).
+Encryption at rest is configured per backend, and a bucket can replace the encryption of its backend with its own. Each backend in `storage.backends[]` carries one `encryption` block with exactly one of four modes. The modes are mutually exclusive on a given backend; the `BackendEncryptionConfig` enum enforces this by construction. A bucket in `storage.buckets` can carry an `encryption` block of the same schema. The rules of that block are in [Per-bucket encryption](#per-bucket-encryption).
 
 ## Modes
 
@@ -32,8 +32,8 @@ Env vars override only the secret fields (`key`, `kms_key_id`); the mode itself 
 |---|---|
 | `DGP_BACKEND_<NAME>_ENCRYPTION_KEY` | `key` on the named backend (e.g. `DGP_BACKEND_HETZNER_FSN1_ENCRYPTION_KEY` for backend `hetzner-fsn1`) |
 | `DGP_BACKEND_<NAME>_SSE_KMS_KEY_ID` | `kms_key_id` on the named backend |
-| `DGP_ENCRYPTION_KEY` | `key` on the singleton backend |
-| `DGP_SSE_KMS_KEY_ID` | `kms_key_id` on the singleton backend |
+| `DGP_ENCRYPTION_KEY` | `key` on the backend named `default` |
+| `DGP_SSE_KMS_KEY_ID` | `kms_key_id` on the backend named `default` |
 
 ### A proxy-AES backend with no key
 
@@ -63,18 +63,19 @@ storage:
 DGP_BACKEND_HETZNER_FSN1_ENCRYPTION_KEY=$(openssl rand -hex 32)
 ```
 
-Proxy-AES on a singleton filesystem backend:
+Proxy-AES on one filesystem backend:
 
 ```yaml
 # validate
 storage:
-  backend:
-    type: filesystem
-    path: /var/lib/deltaglider_proxy/data
-  backend_encryption:
-    mode: aes256-gcm-proxy
-    key: "${env:DGP_ENCRYPTION_KEY}"
-    key_id: local-2026-06
+  backends:
+    - name: local-disk
+      type: filesystem
+      path: /var/lib/deltaglider_proxy/data
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "${env:DGP_BACKEND_LOCAL_DISK_ENCRYPTION_KEY}"
+        key_id: local-2026-06
 ```
 
 SSE-KMS on an AWS backend:
@@ -151,7 +152,7 @@ The proxy refuses to start with a config that breaks one of these rules, and it 
 | `kms_key_id` has the shape of a KMS key. | See [Configuration fields](#configuration-fields). A malformed value would fail every write to the bucket. |
 | `key_id` is set explicitly. | The admin UI, the audit log and the legacy-key scan show a bucket's key under this id, so the proxy asks for a readable name. A backend key without an id gets the generated id `fp-<hex>` instead. |
 | `legacy_key_id` is set explicitly when `legacy_key` is set. | The same reason. |
-| The bucket has `backend:` when `storage.backends` is used. | A bucket without a route can live on any backend, so the proxy cannot tell which storage the block applies to. With a single backend (`storage.backend`), the bucket is always on that backend, and `backend:` is not needed. |
+| The bucket has `backend:` when `storage.backends` has more than one backend. | A bucket without a route can live on any backend, so the proxy cannot tell which storage the block applies to. With one backend, the bucket is always on that backend, and `backend:` is not needed. |
 | Every name of one stored bucket has the same effective encryption. | The encryption belongs to the stored bucket (the backend and the real bucket name), not to a name. When two bucket names reach the same real bucket through `alias`, they must carry the same `encryption` block, or none. |
 | A key id names one key. | Two keys with the same `key_id` and different key bytes are refused, across all backends and all buckets. The same key with the same id in two places is allowed. |
 | A key has one id on a backend. | An object stores only the fingerprint of its key, and the proxy shows the key by the id that this fingerprint maps to. When one key had two ids on one backend (for example the backend key and a bucket key with the same bytes but another `key_id`), the id of an object would depend on the order of a lookup. The proxy refuses to start with such a config: `backend 'X': one key has two ids, 'A' and 'B'`. |
@@ -186,7 +187,7 @@ A change that makes a bucket store new objects in plaintext, where it encrypted 
 - The bucket's block is removed, and the backend of the bucket stores plaintext.
 - The bucket moves to a backend that stores plaintext (a changed `backend:`, or a migrate).
 - The backend's own encryption becomes `mode: none`. This is a downgrade for every bucket on that backend without its own block.
-- `default_backend` changes to a backend that stores plaintext, or the config moves from an encrypting `storage.backend` to named backends that store plaintext. This is a downgrade for every bucket that the config does not name. Its subject is `route:default`.
+- `default_backend` changes to a backend that stores plaintext, or the backend list changes so that the default backend stores plaintext where it encrypted before. This is a downgrade for every bucket that the config does not name. Its subject is `route:default`.
 
 To confirm, send the header `X-DGP-Confirm-Encryption-Downgrade: <subject>` with the request (comma-separated for several subjects), or use `config apply --confirm-encryption-downgrade <subject>`. The subject is the bucket name. For a backend's own downgrade, the subject is `backend:<name>`, and that one confirmation covers every bucket that inherits the backend's encryption. The refusal names the subject that it needs. Every config write runs this gate: the document apply, a section PUT, a field PATCH, the backend endpoints, a backup restore, and `config apply`. The migrate start (`POST /_/api/admin/buckets/<bucket>/migrate`) runs it too, and answers `400` without the confirmation; the flip at the end of the migrate is then not checked again. Objects stored before a downgrade keep their encryption, and they stay readable.
 

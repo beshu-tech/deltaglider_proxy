@@ -1449,12 +1449,12 @@ mod tests {
     // ── The mask view of an internal writer ──
 
     const SK: &str = "bootstrap-secret-0001";
-    const SSK: &str = "s3-singleton-secret-0002";
+    const SSK: &str = "s3-backend-secret-0002";
     const EK: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
-    fn singleton() -> Config {
+    fn referenced() -> Config {
         let text = "access:\n  access_key_id: AKB\n  secret_access_key: ${env:SK}\n\
-            storage:\n  backend:\n    type: s3\n    endpoint: http://127.0.0.1:1\n    region: us-east-1\n    access_key_id: AKS\n    secret_access_key: ${env:SSK}\n  backend_encryption:\n    mode: aes256-gcm-proxy\n    key: ${env:EK}\n    key_id: k\n";
+            storage:\n  backends:\n  - name: default\n    type: s3\n    endpoint: http://127.0.0.1:1\n    region: us-east-1\n    access_key_id: AKS\n    secret_access_key: ${env:SSK}\n    encryption:\n      mode: aes256-gcm-proxy\n      key: ${env:EK}\n      key_id: k\n";
         let env = |n: &str| match n {
             "SK" => Some(SK.to_string()),
             "SSK" => Some(SSK.to_string()),
@@ -1482,7 +1482,7 @@ mod tests {
     /// the path, whether it stands alone, inside a longer text or in a key.
     #[test]
     fn a_mask_that_lands_outside_its_frozen_path_is_refused() {
-        let cfg = singleton();
+        let cfg = referenced();
         for (label, edit) in [
             (
                 "/public_url",
@@ -1509,69 +1509,25 @@ mod tests {
         }
     }
 
-    /// The singleton's references go with its copy: the new backend `default`
-    /// holds the real values, and no mask is left.
-    #[test]
-    fn the_singleton_copy_gets_the_real_values_and_the_templates() {
-        let cfg = singleton();
-        let made = build_over_masked_frozen(&cfg, internal(), |masked| {
-            let mut c = masked.clone();
-            c.add_named_backend(
-                crate::config::NamedBackendConfig {
-                    name: "second".into(),
-                    backend: crate::config::BackendConfig::Filesystem {
-                        path: "/data/second".into(),
-                    },
-                    encryption: Default::default(),
-                },
-                false,
-            )
-            .unwrap();
-            made(c)
-        })
-        .unwrap()
-        .incoming;
-        let default = &made.backends[0];
-        assert_eq!(default.name, "default");
-        match &default.backend {
-            crate::config::BackendConfig::S3 {
-                secret_access_key, ..
-            } => assert_eq!(secret_access_key.as_deref(), Some(SSK)),
-            other => panic!("{other:?}"),
-        }
-        assert_eq!(default.encryption.primary_key(), Some(EK));
-        for path in [
-            "/backends/[default]/secret_access_key",
-            "/backends/[default]/encryption/key",
-        ] {
-            assert!(made.env_refs.template_at(path).is_some(), "{path}");
-        }
-        assert!(!serde_yaml::to_string(&made).unwrap().contains("frozen-"));
-        // Persist writes the references at the copy, never the values.
-        let text = made.to_canonical_yaml_for_persist_with(&|_| None).unwrap();
-        assert!(!text.contains(SSK) && !text.contains(EK), "{text}");
-        assert_eq!(text.matches("${env:SSK}").count(), 2, "{text}");
-    }
-
     const AL: &str = "ALLOWED-SECRET-0003";
 
     /// A running config whose S3 secret comes from an allowlisted reference
     /// that an admin request added: a holder that is not frozen.
     fn allowlisted() -> Config {
         let text = format!(
-            "access:\n  access_key_id: AKB\n  secret_access_key: plain-bootstrap-0001\nstorage:\n  backend:\n    type: s3\n    endpoint: http://127.0.0.1:1\n    region: us-east-1\n    access_key_id: AKS\n    secret_access_key: {AL}\n"
+            "access:\n  access_key_id: AKB\n  secret_access_key: plain-bootstrap-0001\nstorage:\n  backends:\n  - name: default\n    type: s3\n    endpoint: http://127.0.0.1:1\n    region: us-east-1\n    access_key_id: AKS\n    secret_access_key: {AL}\n"
         );
         let mut cfg = Config::from_yaml_str(&text).unwrap();
         cfg.env_refs.insert("AL".into(), AL.into());
         cfg.env_refs.templates.insert(
-            "/backend/secret_access_key".into(),
+            "/backends/[default]/secret_access_key".into(),
             crate::config::env_template::Template::parse("${env:AL}").unwrap(),
         );
         cfg
     }
 
     fn backend_secret(c: &Config) -> String {
-        match &c.backend {
+        match &c.default_backend_def() {
             crate::config::BackendConfig::S3 {
                 secret_access_key, ..
             } => secret_access_key.clone().unwrap(),
@@ -1590,7 +1546,7 @@ mod tests {
         let as_key: Edit = |c, m| {
             c.buckets.insert(m.to_string(), Default::default());
         };
-        for (cfg, from) in [(singleton(), true), (allowlisted(), false)] {
+        for (cfg, from) in [(referenced(), true), (allowlisted(), false)] {
             for (label, edit) in [
                 ("/public_url", to_url),
                 ("/public_url", inside),
@@ -1656,7 +1612,7 @@ mod tests {
             let mut c = masked.clone();
             if let crate::config::BackendConfig::S3 {
                 secret_access_key, ..
-            } = &mut c.backend
+            } = &mut *c.default_backend_mut()
             {
                 *secret_access_key = Some("a-new-secret-0004".into());
             }
@@ -1748,12 +1704,12 @@ mod tests {
     /// parses as a key: nothing it does with a mask can reach a credential.
     #[test]
     fn the_edit_sees_masks_and_only_masks() {
-        let cfg = singleton();
+        let cfg = referenced();
         let mut seen = false;
         build_over_masked_frozen(&cfg, internal(), |masked| {
             seen = true;
             assert_ne!(masked.secret_access_key.as_deref(), Some(SK));
-            let key = masked.backend_encryption.primary_key().unwrap();
+            let key = masked.default_encryption().primary_key().unwrap();
             assert_ne!(key, EK);
             assert!(crate::storage::EncryptionKey::from_hex(key).is_ok());
             made(masked.clone())

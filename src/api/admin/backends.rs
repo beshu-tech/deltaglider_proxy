@@ -148,19 +148,7 @@ fn build_backend_config(req: &CreateBackendRequest) -> Result<BackendConfig, Str
     }
 }
 
-/// GET /api/admin/backends — list all named backends.
-///
-/// When `cfg.backends` is empty but `cfg.backend` holds a configured
-/// singleton, we synthesise a `"default"` entry (`is_synthesized:
-/// true`) so the admin UI's Backends panel reflects the operator's
-/// working backend regardless of whether their YAML uses the legacy
-/// singleton `backend:` shape or the named-list `backends:` shape.
-///
-/// Without this synthesis the panel shows "no named backends" while
-/// the proxy is happily serving from the configured singleton — an
-/// inconsistency operators have reported as a phantom "where did my
-/// backend go?" moment. The same synthesis also lives in
-/// `GET /config`'s `backends[]` projection; both endpoints now agree.
+/// GET /api/admin/backends — list all backends.
 pub async fn list_backends(State(state): State<Arc<AdminState>>) -> impl IntoResponse {
     // Backend I/O (the bucket listing) before the config read lock.
     let mut read_only = crate::coordination::atomicity::read_only_buckets(&state.s3_state).await;
@@ -173,16 +161,11 @@ pub async fn list_backends(State(state): State<Arc<AdminState>>) -> impl IntoRes
         .map(|(name, _)| name)
         .collect();
     let cfg = state.config.read().await;
-    let mut backends: Vec<super::config::BackendInfoResponse> = if cfg.backends.is_empty() {
-        vec![super::config::BackendInfoResponse::synthesized_default(
-            &cfg,
-        )]
-    } else {
-        cfg.backends
-            .iter()
-            .map(super::config::BackendInfoResponse::from)
-            .collect()
-    };
+    let mut backends: Vec<super::config::BackendInfoResponse> = cfg
+        .backends
+        .iter()
+        .map(super::config::BackendInfoResponse::from)
+        .collect();
     // Stamp the startup capability-gate verdicts (guard B) so the panel can
     // render a per-backend conditional-write banner. Absent = not assessed.
     // Stamp connectivity/auth health (boot probe + re-probe loop) — drives
@@ -213,14 +196,10 @@ pub async fn list_backends(State(state): State<Arc<AdminState>>) -> impl IntoRes
         // The conditional CompleteMultipartUpload of an S3 backend: what the
         // capability probe found (absent: not probed in this process).
         if b.backend_type == "s3" {
-            let def = cfg
-                .backends
-                .iter()
-                .find(|n| n.name == b.name)
-                .map(|n| &n.backend)
-                .unwrap_or(&cfg.backend);
-            b.conditional_complete =
-                crate::coordination::if_match::lookup_for(def).and_then(|p| p.conditional_complete);
+            b.conditional_complete = cfg
+                .backend_by_name(&b.name)
+                .and_then(crate::coordination::if_match::lookup_for)
+                .and_then(|p| p.conditional_complete);
             b.conditional_complete_words =
                 Some(crate::coordination::if_match::complete_words(b.conditional_complete).into());
         }
@@ -230,8 +209,8 @@ pub async fn list_backends(State(state): State<Arc<AdminState>>) -> impl IntoRes
 
     Json(BackendListResponse {
         backends,
-        // The effective default (the first named backend when the key is
-        // unset, the synthesized `default` for the singleton), so the panel
+        // The effective default (the first backend when the key is unset),
+        // so the panel
         // marks the backend that unrouted buckets use and confirms an add
         // that takes the default from an encrypting backend.
         default_backend: Some(cfg.default_backend_name()),
@@ -327,16 +306,11 @@ pub async fn list_bucket_origins(
     State(state): State<Arc<AdminState>>,
 ) -> Result<Json<BucketOriginListResponse>, AdminError> {
     let cfg = state.config.read().await;
-    let backend_infos: Vec<super::config::BackendInfoResponse> = if cfg.backends.is_empty() {
-        vec![super::config::BackendInfoResponse::synthesized_default(
-            &cfg,
-        )]
-    } else {
-        cfg.backends
-            .iter()
-            .map(super::config::BackendInfoResponse::from)
-            .collect()
-    };
+    let backend_infos: Vec<super::config::BackendInfoResponse> = cfg
+        .backends
+        .iter()
+        .map(super::config::BackendInfoResponse::from)
+        .collect();
     let default_backend = Some(cfg.default_backend_name());
     drop(cfg);
 
@@ -594,20 +568,14 @@ fn route_bucket(
     backend_name: &str,
     encryption: Option<&crate::config::BackendEncryptionConfig>,
 ) -> Result<(), AdminError> {
-    let backend_exists = if cfg.backends.is_empty() {
-        backend_name == "default"
-    } else {
-        cfg.backends.iter().any(|b| b.name == backend_name)
-    };
-    if !backend_exists {
+    if !cfg.backends.iter().any(|b| b.name == backend_name) {
         return Err(AdminError::invalid(format!(
             "Unknown backend '{}'",
             backend_name
         )));
     }
-    let named = !cfg.backends.is_empty();
     let policy = cfg.buckets.entry(bucket_key.to_string()).or_default();
-    policy.backend = named.then(|| backend_name.to_string());
+    policy.backend = Some(backend_name.to_string());
     if let Some(enc) = encryption {
         policy.encryption = Some(enc.clone());
     }
@@ -792,28 +760,13 @@ pub async fn delete_backend(
     .await
 }
 
-/// The edit of `DELETE /backends/:name`: refuse the synthesised singleton,
-/// an unknown name, the default backend and a backend that buckets route
+/// The edit of `DELETE /backends/:name`: refuse an unknown name, the default backend and a backend that buckets route
 /// to; else remove it.
 fn delete_backend_edit(
     cfg: &mut crate::config::Config,
     name: &str,
 ) -> Result<(), (StatusCode, String)> {
     let refuse = |status: StatusCode, error: String| Err((status, error));
-    // Guard: the synthesised "default" entry surfaced by list_backends
-    // when `cfg.backends` is empty is NOT a real named backend — it's
-    // a virtual projection of `cfg.backend`. A DELETE on it would
-    // otherwise fall into the generic "not found" branch below with
-    // a misleading error; surface the specific shape issue instead.
-    if name == "default" && cfg.backends.iter().all(|b| b.name != name) {
-        return refuse(
-            StatusCode::CONFLICT,
-            "Cannot delete the synthesised 'default' backend — it represents the \
-             legacy singleton `cfg.backend`. To move off the singleton, add a named \
-             backend alongside it, then clear the singleton via section PUT on `storage`."
-                .into(),
-        );
-    }
     if !cfg.backends.iter().any(|b| b.name == name) {
         return refuse(
             StatusCode::NOT_FOUND,

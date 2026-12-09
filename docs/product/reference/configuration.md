@@ -428,7 +428,7 @@ Maximum time for an xdelta3 subprocess. The proxy kills a hung process after thi
 
 ### Filesystem backend
 
-Local filesystem. The proxy uses it when you set `DGP_DATA_DIR` or a `backend:` block with `type = "filesystem"`.
+Local filesystem. A backend entry in `storage.backends` with `type: filesystem` uses it. The `storage.filesystem` shorthand and the `DGP_DATA_DIR` variable set the backend named `default` to a filesystem backend.
 
 The data directory and its bucket directories must be on ONE filesystem. At start the proxy probes only the root of the data directory to find out whether the filesystem ignores letter case, and it applies that result to every bucket directory below it. A bucket directory that is a mount point of another filesystem, with another letter case mode, gets the wrong rule.
 
@@ -438,7 +438,7 @@ The data directory and its bucket directories must be on ONE filesystem. At star
 |---|---|
 | **Env var** | `DGP_DATA_DIR` |
 | **YAML (shorthand)** | `storage.filesystem: <path>` |
-| **YAML (canonical)** | `storage.backend.path` |
+| **YAML (canonical)** | `storage.backends[].path` |
 | **Default** | `./data` |
 | **Hot-reload** | Yes (triggers engine rebuild) |
 
@@ -450,27 +450,32 @@ storage:
 
 # Canonical (equivalent)
 storage:
-  backend:
-    type: filesystem
-    path: /var/lib/deltaglider
+  backends:
+    - name: default
+      type: filesystem
+      path: /var/lib/deltaglider
 ```
+
+The shorthand is a short way to write one backend that is named `default`. You cannot write the shorthand and `storage.backends` in the same file.
 
 The proxy rejects a path that contains `..` components at load time.
 
 ### S3 backend
 
-AWS S3, MinIO, Hetzner, Backblaze, or any other S3-compatible service. The proxy uses it when you set `DGP_S3_ENDPOINT` or `DGP_S3_REGION`, or a `backend:` block with `type = "s3"`. When one of these two variables is set, the proxy replaces the whole singleton backend with an S3 backend built from the `DGP_S3_*` and `DGP_BE_AWS_*` variables, and a member without a variable takes its default. Without one of the two variables, the proxy ignores `DGP_S3_PATH_STYLE` and the `DGP_BE_AWS_*` keys. `DGP_BACKEND_ALLOW_LOCAL=true` applies to every S3 backend, named backends included, as if each one set `allow_local: true`.
+AWS S3, MinIO, Hetzner, Backblaze, or any other S3-compatible service. A backend entry in `storage.backends` with `type: s3` uses it. When you set `DGP_S3_ENDPOINT` or `DGP_S3_REGION`, the proxy replaces the definition of the backend named `default` with an S3 backend built from the `DGP_S3_*` and `DGP_BE_AWS_*` variables, and a member without a variable takes its default. The encryption of that backend stays as the file writes it. When no backend is named `default`, the proxy ignores these variables and prints a warning at start. Without one of the two variables, the proxy ignores `DGP_S3_PATH_STYLE` and the `DGP_BE_AWS_*` keys. `DGP_BACKEND_ALLOW_LOCAL=true` applies to every S3 backend, named backends included, as if each one set `allow_local: true`.
 
 #### `endpoint` / `region` / `force_path_style` / `access_key_id` / `secret_access_key`
 
 | Field | Env var | YAML shorthand | YAML canonical | Default |
 |-------|---------|----------------|----------------|---------|
-| endpoint | `DGP_S3_ENDPOINT` | `storage.s3: <url>` | `storage.backend.endpoint` | — (AWS default) |
-| region | `DGP_S3_REGION` | `storage.region` | `storage.backend.region` | `us-east-1` |
-| force_path_style | `DGP_S3_PATH_STYLE` | `storage.force_path_style` | `storage.backend.force_path_style` | `true` |
-| allow_local | `DGP_BACKEND_ALLOW_LOCAL` | — | `storage.backend.allow_local` (also on each named backend) | `false` (allow `http://`, private-IP and loopback endpoints, for MinIO, development and CI; a name that resolves to loopback needs it as well; cloud-metadata, container-credential and link-local addresses are never allowed) |
-| access_key_id | `DGP_BE_AWS_ACCESS_KEY_ID` | `storage.access_key_id` | `storage.backend.access_key_id` | — |
-| secret_access_key | `DGP_BE_AWS_SECRET_ACCESS_KEY` | `storage.secret_access_key` | `storage.backend.secret_access_key` | — |
+| endpoint | `DGP_S3_ENDPOINT` | `storage.s3: <url>` | `storage.backends[].endpoint` | — (AWS default) |
+| region | `DGP_S3_REGION` | `storage.region` | `storage.backends[].region` | `us-east-1` |
+| force_path_style | `DGP_S3_PATH_STYLE` | `storage.force_path_style` | `storage.backends[].force_path_style` | `true` |
+| allow_local | `DGP_BACKEND_ALLOW_LOCAL` | — | `storage.backends[].allow_local` | `false` (allow `http://`, private-IP and loopback endpoints, for MinIO, development and CI; a name that resolves to loopback needs it as well; cloud-metadata, container-credential and link-local addresses are never allowed) |
+| access_key_id | `DGP_BE_AWS_ACCESS_KEY_ID` | `storage.access_key_id` | `storage.backends[].access_key_id` | — |
+| secret_access_key | `DGP_BE_AWS_SECRET_ACCESS_KEY` | `storage.secret_access_key` | `storage.backends[].secret_access_key` | — |
+
+The environment variables in this table set the backend named `default`.
 
 ```yaml
 # fragment
@@ -483,13 +488,14 @@ storage:
 
 # Canonical
 storage:
-  backend:
-    type: s3
-    endpoint: https://hel1.your-objectstorage.com
-    region: hel1
-    force_path_style: true
-    access_key_id: AKIAIOSFODNN7EXAMPLE
-    secret_access_key: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+  backends:
+    - name: default
+      type: s3
+      endpoint: https://hel1.your-objectstorage.com
+      region: hel1
+      force_path_style: true
+      access_key_id: AKIAIOSFODNN7EXAMPLE
+      secret_access_key: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
 ```
 
 Endpoint URLs must start with `http://` or `https://`. The proxy rejects a value without a scheme at load time.
@@ -790,10 +796,7 @@ advanced:
 
 Every instance that shares the bucket must set `DGP_CONFIG_DB_KEY` to the same value, because the proxy encrypts the synced DB with that key. The proxy refuses to start with a sync bucket but without the variable. For the same reason, the admin API refuses a configuration change that sets or changes `config_sync_bucket` when the instance runs without `DGP_CONFIG_DB_KEY`. An instance whose key does not open the synced DB refuses to merge it and logs an error that names `DGP_CONFIG_DB_KEY`.
 
-The sync bucket lives on an S3 backend, and the proxy uses the endpoint and the credentials of that backend. The proxy picks the backend in this order:
-
-- When no named backends exist, or when the singleton backend (`storage.backend`) is S3, the sync bucket is on the singleton backend.
-- Otherwise, the proxy routes the sync bucket like any other bucket: a `backend:` route under `storage.buckets.<sync bucket>` names its backend, otherwise `default_backend` hosts it. For this reason, a filesystem singleton beside a named S3 backend also works.
+The sync bucket lives on an S3 backend, and the proxy uses the endpoint and the credentials of that backend. The proxy routes the sync bucket like any other bucket: a `backend:` route under `storage.buckets.<sync bucket>` names its backend, and without a route the backend in `default_backend` hosts it.
 
 Sync needs that backend to be S3, because a filesystem backend is local to one node. On every IAM mutation, the proxy uploads the DB to `s3://<bucket>/.deltaglider/config.db` (`advanced.config_sync_object_key` or `DGP_CONFIG_SYNC_KEY` changes the key). The other instances poll the ETag of that object every 5 minutes and download the DB when the ETag changes.
 
@@ -1071,24 +1074,27 @@ storage:
         bucket_key_enabled: true
 ```
 
-YAML for the singleton-backend path (`backends:` empty):
+YAML for a backend named `default`, whose key comes from `DGP_ENCRYPTION_KEY`:
 
 ```yaml
-# fragment
+# validate
 storage:
-  backend: { ... }
-  backend_encryption:
-    mode: aes256-gcm-proxy
-    key: "${env:DGP_ENCRYPTION_KEY}"
+  backends:
+    - name: default
+      type: filesystem
+      path: /var/lib/deltaglider
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "${env:DGP_ENCRYPTION_KEY}"
 ```
 
 Environment variables (infra secrets) are the recommended key source. Canonical exports strip every `key` / `kms_key_id` field from the YAML.
 
 | Env var | Binds to |
 |---|---|
-| `DGP_ENCRYPTION_KEY` | `backend_encryption.key` (singleton path) |
+| `DGP_ENCRYPTION_KEY` | `backends[name=default].encryption.key` |
 | `DGP_BACKEND_<NAME>_ENCRYPTION_KEY` | `backends[name=<NAME>].encryption.key` |
-| `DGP_SSE_KMS_KEY_ID` | `backend_encryption.kms_key_id` (singleton SSE-KMS) |
+| `DGP_SSE_KMS_KEY_ID` | `backends[name=default].encryption.kms_key_id` |
 | `DGP_BACKEND_<NAME>_SSE_KMS_KEY_ID` | named SSE-KMS override |
 
 Name normalisation: the proxy uppercases `<NAME>` and replaces `-` and `.` with `_`. For example, `hetzner-fsn1` becomes `DGP_BACKEND_HETZNER_FSN1_ENCRYPTION_KEY`.
@@ -1388,8 +1394,8 @@ These variables tune the streaming multipart copy of large objects (replication 
 | `DGP_REFERENCE_LOCK_ACQUIRE_TIMEOUT_SECS` | 30 | How long a PUT waits for the cross-instance reference lock before it fails |
 | `DGP_NODE_ID` | `HOSTNAME`, else generated | Stable node label for coordination leases. When `DGP_NODE_ID` is unset, the proxy uses the `HOSTNAME` variable. When that is unset too, the proxy generates an id and saves it in the `node-id` file next to the config database. A restarted instance takes back its own live lease at once only when the `boot-id` file next to the config database names the process that wrote the lease, so two live instances with one node id never take a lease from each other |
 | `DGP_BUCKET_USAGE_FLUSH_SECS` | 10 | How often the per-bucket usage counters are written to their own file (`deltaglider_usage.db`), in seconds |
-| `DGP_ENCRYPTION_KEY` | — | Singleton-backend AES-256 key (64-char hex). Named backends use `DGP_BACKEND_<NAME>_ENCRYPTION_KEY`. |
-| `DGP_SSE_KMS_KEY_ID` | — | Singleton-backend SSE-KMS ARN/alias. Named backends use `DGP_BACKEND_<NAME>_SSE_KMS_KEY_ID`. |
+| `DGP_ENCRYPTION_KEY` | — | The AES-256 key (64 hex characters) of the backend named `default`. Other backends use `DGP_BACKEND_<NAME>_ENCRYPTION_KEY`. |
+| `DGP_SSE_KMS_KEY_ID` | — | The SSE-KMS key ARN or alias of the backend named `default`. Other backends use `DGP_BACKEND_<NAME>_SSE_KMS_KEY_ID`. |
 
 ### Consumed only by tests / build
 

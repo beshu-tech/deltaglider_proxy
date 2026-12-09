@@ -30,7 +30,7 @@ async fn put_storage_encryption(
         // A disable is a downgrade: confirmed (issue #116 P3). The header
         // changes nothing for a change that is not one.
         .header("X-DGP-Confirm-Encryption-Downgrade", "backend:default")
-        .json(&serde_json::json!({ "backend_encryption": body }))
+        .json(&common::default_encryption_patch(admin, endpoint, body).await)
         .send()
         .await
         .expect("section PUT failed");
@@ -783,9 +783,14 @@ async fn test_rotation_without_legacy_in_body_keeps_old_objects_readable() {
     const KEY_C: &str = "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc1";
     let resp = admin
         .put(format!("{endpoint}/_/api/admin/config/section/storage"))
-        .json(&serde_json::json!({
-            "backend_encryption": { "mode": "aes256-gcm-proxy", "key": KEY_C }
-        }))
+        .json(
+            &common::default_encryption_patch(
+                &admin,
+                &endpoint,
+                serde_json::json!({ "mode": "aes256-gcm-proxy", "key": KEY_C }),
+            )
+            .await,
+        )
         .send()
         .await
         .unwrap();

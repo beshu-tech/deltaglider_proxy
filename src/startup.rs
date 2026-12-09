@@ -258,10 +258,7 @@ pub fn init_metrics(config: &Config) -> Arc<Metrics> {
     metrics
 }
 
-/// `build_info`'s `backend_type` label. With named `backends` configured the
-/// legacy singleton `backend` is ignored at runtime, so reading it labelled a
-/// two-backend (S3 + filesystem) deployment "filesystem" — and the dashboard
-/// header repeated it. Mixed types report "mixed".
+/// `build_info`'s `backend_type` label: the type of every backend, or "mixed".
 fn backend_type_label(config: &Config) -> &'static str {
     fn kind(b: &BackendConfig) -> &'static str {
         match b {
@@ -270,10 +267,11 @@ fn backend_type_label(config: &Config) -> &'static str {
         }
     }
     let mut kinds = config.backends.iter().map(|b| kind(&b.backend));
-    match kinds.next() {
-        None => kind(&config.backend),
-        Some(first) if kinds.all(|k| k == first) => first,
-        Some(_) => "mixed",
+    let first = kinds.next().unwrap_or("filesystem");
+    if kinds.all(|k| k == first) {
+        first
+    } else {
+        "mixed"
     }
 }
 
@@ -1241,10 +1239,11 @@ pub type CoordinationVerdict = Option<
 >;
 
 /// The coordination bucket's backend (see [`Config::coordination_backend`]).
-/// Falls back to the singleton only for a sync bucket routed to an undefined
-/// backend, which `check_fatal` refuses before this runs.
+/// `check_fatal` refuses a route to an undefined backend before this runs.
 fn coordination_backend(config: &Config) -> &BackendConfig {
-    config.coordination_backend().unwrap_or(&config.backend)
+    config
+        .coordination_backend()
+        .expect("check_fatal refuses a sync bucket on an undefined backend")
 }
 
 /// Record a proven profile: the shared cell (every writer reads it from its
@@ -2722,9 +2721,7 @@ mod tests {
         assert!(denies_all(&init_iam_state(&cfg)), "half-configured creds");
     }
 
-    /// A named-backends deployment ignores the legacy singleton `backend`, so
-    /// the label must come from `backends` (an S3 + filesystem pair used to be
-    /// labelled "filesystem" from the unused default singleton).
+    /// The label comes from every backend: an S3 + filesystem pair is "mixed".
     #[test]
     fn backend_type_label_follows_named_backends() {
         use deltaglider_proxy::config::NamedBackendConfig;
@@ -2749,7 +2746,7 @@ mod tests {
             encryption: Default::default(),
         };
         let mut cfg = Config::default();
-        assert_eq!(backend_type_label(&cfg), "filesystem", "singleton default");
+        assert_eq!(backend_type_label(&cfg), "filesystem", "built-in default");
         cfg.backends = vec![s3("a")];
         assert_eq!(backend_type_label(&cfg), "s3");
         cfg.backends = vec![s3("a"), s3("b")];

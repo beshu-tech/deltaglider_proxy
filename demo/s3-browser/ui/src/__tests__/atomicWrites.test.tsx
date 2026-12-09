@@ -137,7 +137,7 @@ test('the synthesized single backend without atomic writes: the bucket card offe
       backends={[
         {
           name: 'default', backend_type: 'filesystem', path: '/data', endpoint: null, region: null,
-          force_path_style: null, has_credentials: false, is_synthesized: true,
+          force_path_style: null, has_credentials: false,
           encryption: { mode: 'none', has_key: false, shim_active: false },
         },
       ]}

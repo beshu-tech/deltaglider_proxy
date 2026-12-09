@@ -899,7 +899,7 @@ fn a_native_bucket_on_a_filesystem_backend_names_it_in_one_sentence() {
     .unwrap();
     let err = super::construction::refuse_native_overrides_off_s3(
         "default",
-        &cfg.backend,
+        cfg.backend_by_name("default").unwrap(),
         &cfg.bucket_encryption_overrides(),
     )
     .unwrap_err()

@@ -110,15 +110,13 @@ impl Config {
     /// The key-id scope of an encryption site.
     pub(crate) fn key_scope<'a>(&self, site: &'a EncryptionSite) -> KeyScope<'a> {
         match site {
-            EncryptionSite::Singleton => KeyScope::Backend("default"),
             EncryptionSite::Backend(n) => KeyScope::Backend(n),
             EncryptionSite::Bucket(n) => KeyScope::Bucket(n),
         }
     }
 
-    /// Every key the config holds (through [`resolve_site_keys`]). The singleton counts only while it is the engine's
-    /// backend (no named backends); a bucket counts when the config fixes
-    /// its storage. The engine builds its keyrings and runs its collision
+    /// Every key the config holds (through [`resolve_site_keys`]). A bucket
+    /// counts when the config fixes its storage. The engine builds its keyrings and runs its collision
     /// check on exactly these keys.
     pub(crate) fn resolved_keys(&self) -> KeyResolution {
         let mut out = KeyResolution {
@@ -126,9 +124,6 @@ impl Config {
             errors: Vec::new(),
         };
         for (site, enc) in self.encryption_sites() {
-            if site == EncryptionSite::Singleton && !self.backends.is_empty() {
-                continue;
-            }
             if let EncryptionSite::Bucket(n) = &site {
                 if self.bucket_storage(n).is_none() {
                     continue;

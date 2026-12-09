@@ -31,7 +31,7 @@ async fn test_config_get_returns_current_state() {
 
     let cfg: serde_json::Value = resp.json().await.unwrap();
     assert!(cfg["max_delta_ratio"].is_number());
-    assert!(cfg["backend_type"].is_string());
+    assert!(cfg["backends"].is_array());
     assert!(cfg["auth_enabled"].is_boolean());
     assert!(cfg["bucket_policies"].is_object());
 }

@@ -16,10 +16,10 @@ access:
   access_key_id: FILEKEY
   secret_access_key: file-secret
 storage:
-  backend:
-    type: filesystem
-    path: /srv/file-data
   backends:
+    - name: default
+      type: filesystem
+      path: /srv/file-data
     - name: eu-archive
       type: filesystem
       path: /srv/eu
@@ -63,7 +63,10 @@ fn runtime_holds_env_values_and_the_file_view_holds_file_values() {
     let cfg = loaded(ENV);
     assert_eq!(cfg.secret_access_key.as_deref(), Some("env-secret"));
     assert_eq!(cfg.cache_size_mb, 777);
-    assert!(matches!(cfg.backend, BackendConfig::S3 { .. }));
+    assert!(matches!(
+        cfg.default_backend_def(),
+        BackendConfig::S3 { .. }
+    ));
     assert!(cfg.tls.is_some());
 
     let file = cfg.file_view().unwrap();
@@ -71,14 +74,19 @@ fn runtime_holds_env_values_and_the_file_view_holds_file_values() {
     assert_eq!(file.access_key_id.as_deref(), Some("FILEKEY"));
     assert_eq!(file.cache_size_mb, 100);
     assert_eq!(
-        file.backend,
-        BackendConfig::Filesystem {
+        file.default_backend_def(),
+        &BackendConfig::Filesystem {
             path: "/srv/file-data".into()
         }
     );
     assert!(file.tls.is_none());
     assert!(file.env_shadow.is_empty());
-    match &file.backends[0].encryption {
+    let eu = file
+        .backends
+        .iter()
+        .find(|b| b.name == "eu-archive")
+        .unwrap();
+    match &eu.encryption {
         BackendEncryptionConfig::Aes256GcmProxy { key, .. } => assert_eq!(*key, None),
         other => panic!("{other:?}"),
     }
@@ -100,7 +108,7 @@ fn persist_and_every_export_write_the_file_view() {
     let mut again = Config::from_yaml_str(&on_disk).unwrap();
     again.apply_env_overrides_tracked(&lookup(ENV));
     assert_eq!(again.secret_access_key, cfg.secret_access_key);
-    assert_eq!(again.backend, cfg.backend);
+    assert_eq!(again.default_backend_def(), cfg.default_backend_def());
 }
 
 #[test]
@@ -125,7 +133,10 @@ fn reapply_keeps_env_winning_and_the_file_view_stable() {
     assert_eq!(file.secret_access_key.as_deref(), Some("file-secret"));
     assert_eq!(file.cache_size_mb, 50);
     assert_eq!(file.max_delta_ratio, 0.5);
-    assert!(matches!(file.backend, BackendConfig::Filesystem { .. }));
+    assert!(matches!(
+        file.default_backend_def(),
+        BackendConfig::Filesystem { .. }
+    ));
 }
 
 #[test]

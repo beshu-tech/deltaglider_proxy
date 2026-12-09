@@ -15,7 +15,7 @@
 //!
 //! without changing [`crate::config::Config`]'s in-memory field layout —
 //! which has hundreds of call sites across the codebase reading
-//! `cfg.max_delta_ratio`, `cfg.backend`, etc.
+//! `cfg.max_delta_ratio`, `cfg.backends`, etc.
 //!
 //! # How it works
 //!
@@ -205,8 +205,8 @@ impl IamMode {
 ///
 /// # Shorthand forms (Phase 3b.1)
 ///
-/// The section accepts two compact forms in addition to the full-length
-/// `backend:` sub-map. Operators who run a single backend can write:
+/// The section accepts two compact forms in addition to the `backends:`
+/// list. Operators who run a single backend can write:
 ///
 /// ```yaml
 /// storage:
@@ -225,25 +225,14 @@ impl IamMode {
 ///   buckets: { ... }
 /// ```
 ///
-/// The shorthand fields expand into [`BackendConfig`] at load time via
-/// [`StorageSection::normalize`]. Only one of `backend:` / `s3:` /
+/// A shorthand expands at load time into the one backend `default`
+/// ([`StorageSection::normalize`]). Only one of `backends:` / `s3:` /
 /// `filesystem:` may be set; mixing them is rejected as operator error.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct StorageSection {
-    /// Default (legacy) single backend. Compatible with existing
-    /// one-backend deployments.
-    #[serde(default, skip_serializing_if = "is_backend_default")]
-    pub backend: BackendConfig,
-
-    /// Per-backend encryption config for the singleton `backend` above.
-    /// Ignored when `backends` (the list) is non-empty — in that case
-    /// each named entry's own `encryption` field applies.
-    #[serde(default, skip_serializing_if = "crate::config::is_default_encryption")]
-    pub backend_encryption: crate::config::BackendEncryptionConfig,
-
-    /// Named backends for multi-backend routing. When non-empty, the
-    /// legacy `backend` field is ignored at runtime.
+    /// The storage backends. Empty (and no shorthand): the one backend
+    /// `default`, a filesystem backend in `./data`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub backends: Vec<NamedBackendConfig>,
 
@@ -259,14 +248,14 @@ pub struct StorageSection {
     //
     // These never appear in the canonical export — they are operator-
     // authoring conveniences only. [`normalize`] empties them after
-    // expanding into [`backend`].
-    /// Shorthand: S3 endpoint URL. Expanding this sets `backend` to a
-    /// `BackendConfig::S3` with this endpoint.
+    // expanding into [`backends`].
+    /// Shorthand: S3 endpoint URL. Expanding this makes the backend
+    /// `default` a `BackendConfig::S3` with this endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub s3: Option<String>,
 
-    /// Shorthand: filesystem path. Expanding this sets `backend` to a
-    /// `BackendConfig::Filesystem` with this path.
+    /// Shorthand: filesystem path. Expanding this makes the backend
+    /// `default` a `BackendConfig::Filesystem` with this path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filesystem: Option<std::path::PathBuf>,
 
@@ -1391,32 +1380,24 @@ pub enum ConflictPolicy {
 }
 
 impl StorageSection {
-    /// Expand shorthand forms (`s3:` / `filesystem:`) into a full
-    /// [`BackendConfig`]. Leaves the canonical `backend:` untouched when
-    /// no shorthand is present.
-    ///
-    /// Errors when multiple shorthand+backend combinations are
-    /// ambiguous — the operator should set exactly one. Also validates
-    /// shorthand inputs at the cheap points (non-empty URL, syntactic
-    /// `http[s]://` prefix) so typos surface as load errors rather than
-    /// opaque AWS SDK failures much later. The long-form
-    /// `backend: { type: S3, endpoint }` has no such validation today
-    /// for back-compat; Phase 6 can tighten it symmetrically.
+    /// Expand a shorthand (`s3:` / `filesystem:`) into the one backend
+    /// `default`. Errors when a shorthand meets `backends:` or the other
+    /// shorthand. Also validates shorthand inputs at the cheap points
+    /// (non-empty URL, syntactic `http[s]://` prefix) so typos surface as
+    /// load errors rather than opaque AWS SDK failures much later.
     pub fn normalize(&mut self) -> Result<(), String> {
-        let has_s3 = self.s3.is_some();
-        let has_fs = self.filesystem.is_some();
-        let has_backend = !is_backend_default(&self.backend);
-
-        match (has_s3, has_fs, has_backend) {
-            (false, false, _) => {
-                // No shorthand — nothing to expand. `backend` may or may
-                // not be default; either is fine.
+        let backend = match (self.s3.is_some(), self.filesystem.is_some()) {
+            (false, false) => None,
+            (true, true) => {
+                return Err(
+                    "storage: `s3:` and `filesystem:` cannot both be set — a single backend \
+                     shorthand must pick one"
+                        .to_string(),
+                );
             }
-            (true, false, false) => {
-                // S3 shorthand, no explicit backend. Validate endpoint
-                // then expand.
-                validate_s3_endpoint(self.s3.as_deref().expect("has_s3 asserted above"))?;
-                self.backend = BackendConfig::S3 {
+            (true, false) => {
+                validate_s3_endpoint(self.s3.as_deref().expect("s3 is set"))?;
+                Some(BackendConfig::S3 {
                     session_token: None,
                     endpoint: self.s3.take(),
                     region: self
@@ -1427,30 +1408,31 @@ impl StorageSection {
                     access_key_id: self.access_key_id.take(),
                     secret_access_key: self.secret_access_key.take(),
                     allow_local: false,
-                };
+                })
             }
-            (false, true, false) => {
-                // Filesystem shorthand, no explicit backend. Validate
-                // path then expand.
-                validate_filesystem_path(self.filesystem.as_ref().expect("has_fs asserted above"))?;
-                self.backend = BackendConfig::Filesystem {
-                    path: self.filesystem.take().expect("has_fs asserted above"),
-                };
+            (false, true) => {
+                validate_filesystem_path(self.filesystem.as_ref().expect("filesystem is set"))?;
+                Some(BackendConfig::Filesystem {
+                    path: self.filesystem.take().expect("filesystem is set"),
+                })
             }
-            (true, true, _) => {
-                return Err(
-                    "storage: `s3:` and `filesystem:` cannot both be set — a single backend \
-                     shorthand must pick one"
-                        .to_string(),
-                );
-            }
-            (_, _, true) => {
+        };
+        if let Some(backend) = backend {
+            if !self.backends.is_empty() {
                 return Err(format!(
-                    "storage: shorthand ({}) cannot be combined with an explicit `backend:` \
-                     — pick one form",
-                    if has_s3 { "`s3:`" } else { "`filesystem:`" }
+                    "storage: the shorthand ({}) cannot be combined with `backends:` — pick one \
+                     form",
+                    match backend {
+                        BackendConfig::S3 { .. } => "`s3:`",
+                        BackendConfig::Filesystem { .. } => "`filesystem:`",
+                    }
                 ));
             }
+            self.backends.push(NamedBackendConfig {
+                name: crate::config::DEFAULT_BACKEND.to_string(),
+                backend,
+                encryption: Default::default(),
+            });
         }
 
         // Stray companion fields without the anchor are operator error —
@@ -1531,8 +1513,8 @@ fn validate_filesystem_path(path: &std::path::Path) -> Result<(), String> {
 /// infrastructure-only secret (`bootstrap_password_hash`,
 /// `config_sync_bucket`, `config_sync_object_key`).
 ///
-/// Per-backend encryption lives under `storage.backends[*].encryption`
-/// (and `storage.backend_encryption` for the singleton path), NOT here.
+/// Per-backend encryption lives under `storage.backends[*].encryption`,
+/// NOT here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct AdvancedSection {
@@ -1614,10 +1596,6 @@ fn is_advanced_default(s: &AdvancedSection) -> bool {
     s == &AdvancedSection::default()
 }
 
-fn is_backend_default(b: &BackendConfig) -> bool {
-    b == &BackendConfig::default()
-}
-
 /// THE field map between the flat [`Config`](crate::config::Config) and the
 /// four sections (docs/plan/config-model.md). Each flat field is named once,
 /// under its section. `same`: one type on both sides. `elided`: `T` flat,
@@ -1642,6 +1620,7 @@ macro_rules! config_projection {
             $((stringify!($adv), "advanced", stringify!($adv)),)*
             $((stringify!($eli), "advanced", stringify!($eli)),)*
             ("buckets", "storage", "buckets"),
+            ("backends", "storage", "backends"),
             ("admission_blocks", "admission", "blocks"),
         ];
 
@@ -1659,14 +1638,9 @@ macro_rules! config_projection {
             ///   exact 1:1 with the expanded form (exactly one prefix, exactly
             ///   the empty string), so round-tripping is lossless and the GUI's
             ///   "Public read" toggle maps directly to the YAML.
-            /// - **Storage-level `s3:` / `filesystem:`** are NOT collapsed.
-            ///   Reason: the expanded `backend: { type: S3, endpoint, region,
-            ///   force_path_style, ... }` form carries fields (`force_path_style`,
-            ///   named backends, etc.) that the shorthand can't express without
-            ///   ambiguity, and collapsing selectively would make the exporter
-            ///   non-deterministic. Operators who want the compact form should
-            ///   keep it in their GitOps source-of-truth file; the server's
-            ///   persisted artifact is explicit by contract.
+            /// - **Storage-level `s3:` / `filesystem:`** are NOT collapsed: the
+            ///   export writes the `backends:` list. The implicit list (the one
+            ///   backend `default` in `./data`) is omitted.
             ///
             /// This asymmetry is intentional. Don't "fix" it by adding a
             /// `collapse_backend_to_shorthand()` without a hard contract that
@@ -1682,6 +1656,7 @@ macro_rules! config_projection {
                     $($eli,)*
                     buckets,
                     admission_blocks,
+                    backends,
                     env_refs: _,
                     env_shadow: _,
                     tuning: _,
@@ -1705,6 +1680,13 @@ macro_rules! config_projection {
                     },
                     storage: StorageSection {
                         $($sto,)*
+                        backends: if flat.default_backend.is_none()
+                            && backends == crate::config::default_backends()
+                        {
+                            Vec::new()
+                        } else {
+                            backends
+                        },
                         // Prefer the compact shorthand form (`public: true`)
                         // when the canonical expansion is unambiguous.
                         buckets: buckets
@@ -1712,7 +1694,7 @@ macro_rules! config_projection {
                             .map(|(name, policy)| (name, policy.collapse_to_shorthand()))
                             .collect(),
                         // Shorthand fields never appear in the canonical
-                        // export — the expanded `backend:` carries them.
+                        // export — `backends:` carries them.
                         s3: None,
                         filesystem: None,
                         region: None,
@@ -1743,7 +1725,8 @@ macro_rules! config_projection {
                     storage: StorageSection {
                         $($sto,)*
                         buckets,
-                        // Expanded into `backend` by `StorageSection::normalize`.
+                        backends,
+                        // Expanded into `backends` by `StorageSection::normalize`.
                         s3: _,
                         filesystem: _,
                         region: _,
@@ -1763,6 +1746,11 @@ macro_rules! config_projection {
                     $($adv,)*
                     $($eli: $eli.unwrap_or(defaults.$eli),)*
                     buckets,
+                    backends: if backends.is_empty() {
+                        crate::config::default_backends()
+                    } else {
+                        backends
+                    },
                     admission_blocks: admission.map(|s| s.blocks).unwrap_or_default(),
                     env_refs: Default::default(),
                     env_shadow: Default::default(),
@@ -1786,9 +1774,6 @@ config_projection! {
         group_mapping_rules,
     ],
     storage: [
-        backend,
-        backend_encryption,
-        backends,
         default_backend,
         replication,
         lifecycle,
@@ -2824,7 +2809,9 @@ mod tests {
             ..Default::default()
         };
         storage.normalize().unwrap();
-        match &storage.backend {
+        let names: Vec<&str> = storage.backends.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["default"]);
+        match &storage.backends[0].backend {
             BackendConfig::S3 {
                 endpoint,
                 region,
@@ -2855,7 +2842,7 @@ mod tests {
             ..Default::default()
         };
         storage.normalize().unwrap();
-        match &storage.backend {
+        match &storage.backends[0].backend {
             BackendConfig::S3 { region, .. } => assert_eq!(region, "us-east-1"),
             other => panic!("expected S3 backend, got {other:?}"),
         }
@@ -2868,7 +2855,7 @@ mod tests {
             ..Default::default()
         };
         storage.normalize().unwrap();
-        match &storage.backend {
+        match &storage.backends[0].backend {
             BackendConfig::Filesystem { path } => {
                 assert_eq!(path.to_str(), Some("/var/dgp"));
             }
@@ -2894,28 +2881,27 @@ mod tests {
     }
 
     #[test]
-    fn storage_shorthand_combined_with_explicit_backend_is_error() {
+    fn storage_shorthand_combined_with_backends_is_error() {
         let mut storage = StorageSection {
             s3: Some("https://example.com".into()),
-            backend: BackendConfig::Filesystem {
+            backends: crate::config::one_backend(BackendConfig::Filesystem {
                 path: "/explicit".into(),
-            },
+            }),
             ..Default::default()
         };
         let err = storage
             .normalize()
-            .expect_err("s3: together with explicit backend: must be rejected");
+            .expect_err("s3: together with backends: must be rejected");
         assert!(
-            err.contains("shorthand") && err.contains("backend"),
+            err.contains("shorthand") && err.contains("backends"),
             "error must explain the conflict, got: {err}"
         );
     }
 
     #[test]
     fn storage_shorthand_companion_without_anchor_is_error() {
-        // `region:` alone has nothing to attach to — it's not valid on
-        // the canonical `backend: { type: S3, ... }` form either. Make
-        // sure the operator sees a clear error.
+        // `region:` alone has nothing to attach to. Make sure the operator
+        // sees a clear error.
         let mut storage = StorageSection {
             region: Some("eu-central-1".into()),
             ..Default::default()
@@ -2931,13 +2917,12 @@ mod tests {
 
     #[test]
     fn storage_no_shorthand_is_noop() {
-        // A storage section with only the canonical `backend:` must not
-        // be modified by normalize. This is the hot path for legacy
-        // configs.
+        // A storage section with only `backends:` must not be modified by
+        // normalize.
         let original = StorageSection {
-            backend: BackendConfig::Filesystem {
+            backends: crate::config::one_backend(BackendConfig::Filesystem {
                 path: "/data".into(),
-            },
+            }),
             ..Default::default()
         };
         let mut storage = original.clone();

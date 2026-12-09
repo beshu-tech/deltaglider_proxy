@@ -638,7 +638,7 @@ function ConfigureBackendStep({
         </Text>
         <FormField
           label="Data directory"
-          yamlPath="storage.backend.path"
+          yamlPath="storage.backends[default].path"
           helpText="Must be writable by the proxy user."
           examples={['/var/lib/deltaglider', '/mnt/fast-nvme/dgp']}
           onExampleClick={(v) => update({ fsPath: String(v) })}
@@ -668,7 +668,7 @@ function ConfigureBackendStep({
       </Text>
       <FormField
         label="Endpoint URL"
-        yamlPath="storage.backend.endpoint"
+        yamlPath="storage.backends[default].endpoint"
         helpText={env.backendKind !== null ? undefined : 'Leave empty for AWS default. Include http(s):// scheme.'}
         examples={[
           'https://s3.us-east-1.amazonaws.com',
@@ -686,7 +686,7 @@ function ConfigureBackendStep({
       </FormField>
       <FormField
         label="Region"
-        yamlPath="storage.backend.region"
+        yamlPath="storage.backends[default].region"
         helpText="Region of the S3 endpoint. Required by AWS SigV4; many S3-compatible stores accept any value."
         examples={['us-east-1', 'eu-central-1', 'hel1']}
         onExampleClick={(v) => update({ s3Region: String(v) })}
@@ -701,7 +701,7 @@ function ConfigureBackendStep({
         <FormField
           style={{ flex: '1 1 220px', minWidth: 0 }}
           label="Access key ID"
-          yamlPath="storage.backend.access_key_id"
+          yamlPath="storage.backends[default].access_key_id"
           helpText="Access key the proxy uses to reach the upstream S3 backend."
         >
           <Input
@@ -714,7 +714,7 @@ function ConfigureBackendStep({
         <FormField
           style={{ flex: '1 1 220px', minWidth: 0 }}
           label="Secret access key"
-          yamlPath="storage.backend.secret_access_key"
+          yamlPath="storage.backends[default].secret_access_key"
           helpText="Secret paired with the access key ID. Stored in the backend config; never exposed to S3 clients."
         >
           <MaskedSecretInput

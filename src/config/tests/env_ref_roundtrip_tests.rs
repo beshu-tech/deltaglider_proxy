@@ -371,7 +371,7 @@ fn a_shorthand_records_the_flat_paths() {
         .env_refs
         .frozen
         .templates
-        .contains_key("/backend/secret_access_key"));
+        .contains_key("/backends/[default]/secret_access_key"));
 }
 
 /// The boot file has a whole reference in a typed field (an enum). A map key

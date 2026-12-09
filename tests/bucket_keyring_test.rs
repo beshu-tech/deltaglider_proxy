@@ -67,11 +67,9 @@ async fn spawn(
     };
     let storage = match shape {
         Shape::Single => format!(
-            "  filesystem: {}\n{}",
+            "  backends:\n    - name: default\n      type: filesystem\n      path: {}\n{}",
             local.display(),
-            backend_enc
-                .map(|e| format!("  backend_encryption: {e}\n"))
-                .unwrap_or_default()
+            enc("      ")
         ),
         Shape::NamedFs | Shape::NamedMinio => {
             let local_def = match shape {
@@ -1424,34 +1422,34 @@ async fn a_migrate_onto_plaintext_needs_confirmation() {
 
 // ── Scenario: the multi-instance encryption witness (issue #116 P3) ─────
 
-/// One instance of a two-instance deployment: the singleton S3 backend on
+/// One instance of a two-instance deployment: one S3 backend `default` on
 /// the test MinIO, the coordination bucket `coord`, and the data bucket
 /// `data` with the bucket policy `policy` (a YAML flow map).
 async fn ha_node(node: &str, coord: &str, data: &str, policy: &str) -> Env {
     ha_node_with(node, coord, data, policy, "").await
 }
 
-/// [`ha_node`] with extra `storage:` lines (2-space indented).
-async fn ha_node_with(node: &str, coord: &str, data: &str, policy: &str, storage: &str) -> Env {
+/// [`ha_node`] with extra lines of the backend entry (6-space indented).
+async fn ha_node_with(node: &str, coord: &str, data: &str, policy: &str, backend: &str) -> Env {
     ha_node_raw(
         node,
         coord,
         data,
         &format!("    {data}: {policy}\n"),
-        storage,
+        backend,
     )
     .await
 }
 
 /// One instance whose `storage.buckets` is `buckets` (4-space indented
 /// lines); `data` is the bucket the harness creates.
-async fn ha_node_raw(node: &str, coord: &str, data: &str, buckets: &str, storage: &str) -> Env {
+async fn ha_node_raw(node: &str, coord: &str, data: &str, buckets: &str, backend: &str) -> Env {
     let tmp = tempfile::TempDir::new().unwrap();
     let doc = format!(
         "access:\n  access_key_id: {}\n  secret_access_key: {}\n\
-         storage:\n  backend:\n    type: s3\n    endpoint: \"{}\"\n    region: us-east-1\n    \
-         force_path_style: true\n    access_key_id: {}\n    secret_access_key: {}\n{storage}  \
-         buckets:\n{buckets}\
+         storage:\n  backends:\n    - name: default\n      type: s3\n      endpoint: \"{}\"\n      \
+         region: us-east-1\n      force_path_style: true\n      access_key_id: {}\n      \
+         secret_access_key: {}\n{backend}  buckets:\n{buckets}\
          advanced:\n  listen_addr: {}\n  bootstrap_password_hash: \"{}\"\n  config_sync_bucket: {coord}\n",
         AUTH.0,
         AUTH.1,
@@ -1757,15 +1755,13 @@ async fn the_witness_never_lets_a_downgrade_win_by_boot_minio() {
         .await
         .expect("create the coordination bucket");
     let data = common::unique_bucket("enc-data");
-    // A: the bucket inherits an encrypting singleton backend.
+    // A: the bucket inherits an encrypting backend.
     let a = ha_node_with(
         "node-a",
         &coord,
         &data,
         "{}",
-        &format!(
-            "  backend_encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: ha-b }}\n"
-        ),
+        &format!("      encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: ha-b }}\n"),
     )
     .await;
     a.wait_witness("agree").await;
@@ -1775,9 +1771,7 @@ async fn the_witness_never_lets_a_downgrade_win_by_boot_minio() {
         &coord,
         &data,
         &format!("{{ encryption: {{ mode: none, legacy_key: \"{KB}\", legacy_key_id: ha-b }} }}"),
-        &format!(
-            "  backend_encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: ha-b }}\n"
-        ),
+        &format!("      encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: ha-b }}\n"),
     )
     .await;
     b.wait_witness("mismatch").await;
@@ -1857,7 +1851,7 @@ async fn a_lagging_instance_never_reverts_a_rotation_minio() {
 }
 
 /// Second review, finding 1 (probe-verified): A encrypts the bucket only
-/// through the singleton's `backend_encryption` (the `*` entry; A does not
+/// through the encryption of its backend (the `*` entry; A does not
 /// name the bucket). B boots with `buckets.<b>.encryption: {mode: none}`.
 /// Both agreed and B wrote plaintext; now B is judged against `*` and
 /// refuses.
@@ -1874,9 +1868,8 @@ async fn a_bucket_block_downgrade_against_the_backends_star_refuses_minio() {
         .await
         .expect("create the coordination bucket");
     let data = common::unique_bucket("enc-data");
-    let backend_aes = format!(
-        "  backend_encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: ha-b }}\n"
-    );
+    let backend_aes =
+        format!("      encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: ha-b }}\n");
     let a = ha_node_raw(
         "node-a",
         &coord,

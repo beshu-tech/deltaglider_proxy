@@ -197,7 +197,7 @@ impl Config {
         // not warnings: see `check_fatal`, which `check_all` runs first.
 
         if let Some(ref default) = self.default_backend {
-            if !self.backends.is_empty() && !self.backends.iter().any(|b| &b.name == default) {
+            if !self.backends.iter().any(|b| &b.name == default) {
                 warnings.push(format!(
                     "default_backend='{}' not found in backends list {:?} — clearing",
                     default,
@@ -311,8 +311,7 @@ impl Config {
             }
         }
 
-        // Per-backend encryption validation. Each named backend + the
-        // legacy singleton gets checked against:
+        // Per-backend encryption validation. Each backend is checked against:
         //   * native modes (SseKms / SseS3) on filesystem backends → error.
         //   * Aes256GcmProxy with no key configured (after env-var
         //     resolution) → warning: the engine refuses every write to
@@ -392,12 +391,6 @@ impl Config {
                 }
             }
         };
-        validate_entry(
-            "default",
-            &self.backend,
-            &self.backend_encryption,
-            &mut warnings,
-        );
         for named in &self.backends {
             validate_entry(
                 &named.name,
@@ -500,16 +493,7 @@ impl Config {
         }
         for (bucket, policy) in &self.buckets {
             if let Some(ref backend) = policy.backend {
-                // "default" is the SYNTHESIZED name of the singleton
-                // `storage.backend` (what the GUI displays and the admin API
-                // accepts). It exists only while `backends[]` is empty; with
-                // named backends, `RoutingBackend::new` refuses it.
-                let routable = if self.backends.is_empty() {
-                    backend == "default"
-                } else {
-                    self.backends.iter().any(|b| &b.name == backend)
-                };
-                if !routable {
+                if !self.backends.iter().any(|b| &b.name == backend) {
                     errors.push(format!(
                         "bucket '{bucket}' routes to undefined backend '{backend}' — \
                          define the backend under storage.backends or remove the route \
@@ -649,9 +633,7 @@ impl Config {
         errors
     }
 
-    /// Backends that the engine wraps (the singleton `default` only while
-    /// no named backends exist) whose mode is `aes256-gcm-proxy` with no
-    /// key, after the `DGP_*` env overrides. The engine refuses every write
+    /// Backends whose mode is `aes256-gcm-proxy` with no key, after the `DGP_*` env overrides. The engine refuses every write
     /// to them (`WriteMode::Refuse`) so that they never store plaintext.
     pub fn keyless_proxy_backends(&self) -> Vec<String> {
         let keyless = |enc: &BackendEncryptionConfig| {
@@ -660,13 +642,6 @@ impl Config {
                 BackendEncryptionConfig::Aes256GcmProxy { key: None, .. }
             )
         };
-        if self.backends.is_empty() {
-            return if keyless(&self.backend_encryption) {
-                vec!["default".to_string()]
-            } else {
-                Vec::new()
-            };
-        }
         self.backends
             .iter()
             .filter(|b| keyless(&b.encryption))
@@ -793,7 +768,7 @@ mod object_size_tests {
         let warns = |size: u64| {
             let mut c = Config {
                 max_object_size: limits::BytesOrAuto::Bytes(size),
-                backend: BackendConfig::S3 {
+                backends: crate::config::one_backend(BackendConfig::S3 {
                     endpoint: Some("https://s3.example".into()),
                     region: "us-east-1".into(),
                     force_path_style: true,
@@ -801,7 +776,7 @@ mod object_size_tests {
                     access_key_id: None,
                     secret_access_key: None,
                     session_token: None,
-                },
+                }),
                 ..Config::default()
             };
             c.check()
@@ -979,7 +954,7 @@ mod backend_resolution_tests {
     #[tokio::test]
     async fn a_backend_host_that_resolves_to_loopback_is_refused_at_check_time() {
         let mut cfg = Config {
-            backend: s3("https://localhost:9000", false),
+            backends: crate::config::one_backend(s3("https://localhost:9000", false)),
             ..Default::default()
         };
         let errors = cfg.backend_resolution_errors_with(None, false).await;
@@ -991,20 +966,20 @@ mod backend_resolution_tests {
             "{}",
             errors[0]
         );
-        cfg.backend = s3("https://localhost:9000", true);
+        cfg.set_default_backend(s3("https://localhost:9000", true));
         assert!(cfg
             .backend_resolution_errors_with(None, false)
             .await
             .is_empty());
         // A literal address is judged by the text check, not here.
-        cfg.backend = s3("https://127.0.0.1:9000", false);
+        cfg.set_default_backend(s3("https://127.0.0.1:9000", false));
         assert!(cfg
             .backend_resolution_errors_with(None, false)
             .await
             .is_empty());
-        cfg.backend = BackendConfig::Filesystem {
+        cfg.set_default_backend(BackendConfig::Filesystem {
             path: "/data".into(),
-        };
+        });
         assert!(cfg
             .backend_resolution_errors_with(None, false)
             .await

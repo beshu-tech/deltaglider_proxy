@@ -270,8 +270,8 @@ async fn listed_buckets(server: &TestServer) -> Vec<String> {
     names
 }
 
-/// The checks of [`first_named_backend_case`].
-async fn singleton_buckets_still_served(
+/// The checks of [`second_backend_case`].
+async fn first_backend_buckets_still_served(
     server: &TestServer,
     before: &[String],
     default: &str,
@@ -309,13 +309,11 @@ async fn singleton_buckets_still_served(
     assert_eq!(list["default_backend"], default, "{when}: {list}");
 }
 
-/// The first named backend added to a proxy that runs on the legacy
-/// singleton (`storage.backend`) must not hide the singleton's buckets: the
-/// singleton becomes the named backend `default` and stays the default, in
-/// the running config, in the persisted YAML and after a restart. With
-/// `set_default` the new backend takes the default, and the old buckets are
-/// still served.
-async fn first_named_backend_case(set_default: bool) {
+/// A second backend added to a proxy with one backend `default` must not
+/// hide its buckets: `default` stays the default, in the running config, in
+/// the persisted YAML and after a restart. With `set_default` the new
+/// backend takes the default, and the old buckets are still served.
+async fn second_backend_case(set_default: bool) {
     let extra = tempfile::tempdir().unwrap();
     let mut server = TestServer::builder().build().await;
     let ep = server.endpoint();
@@ -351,7 +349,7 @@ async fn first_named_backend_case(set_default: bool) {
     assert_eq!(code, StatusCode::CREATED, "{v}");
     let default = if set_default { "local-disk" } else { "default" };
 
-    singleton_buckets_still_served(&server, &before, default, "after the create").await;
+    first_backend_buckets_still_served(&server, &before, default, "after the create").await;
     let persisted = std::fs::read_to_string(server.config_path()).unwrap();
     assert!(
         persisted.contains("local-disk") && persisted.contains("name: default"),
@@ -365,17 +363,17 @@ async fn first_named_backend_case(set_default: bool) {
             common::TEST_BOOTSTRAP_PASSWORD_HASH,
         )])
         .await;
-    singleton_buckets_still_served(&server, &before, default, "after a restart").await;
+    first_backend_buckets_still_served(&server, &before, default, "after a restart").await;
 }
 
 #[tokio::test]
-async fn first_named_backend_keeps_the_singleton_buckets() {
-    first_named_backend_case(false).await;
+async fn a_second_backend_keeps_the_first_backends_buckets() {
+    second_backend_case(false).await;
 }
 
 #[tokio::test]
-async fn first_named_backend_as_default_keeps_the_singleton_buckets() {
-    first_named_backend_case(true).await;
+async fn a_second_default_backend_keeps_the_first_backends_buckets() {
+    second_backend_case(true).await;
 }
 
 #[tokio::test]
@@ -802,7 +800,7 @@ async fn rule_delete_that_cannot_persist_changes_nothing() {
 }
 
 #[tokio::test]
-async fn backends_the_synthesised_default_cannot_be_deleted() {
+async fn backends_the_default_backend_cannot_be_deleted() {
     let server = TestServer::filesystem().await;
     let ep = server.endpoint();
     let admin = admin_http_client(&ep).await;
@@ -824,7 +822,10 @@ async fn backends_the_synthesised_default_cannot_be_deleted() {
     )
     .await;
     assert_eq!(code, StatusCode::CONFLICT, "{v}");
-    assert!(v["error"].as_str().unwrap().contains("synthesised"), "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("default backend"),
+        "{v}"
+    );
 }
 
 // ── Bootstrap password and config DB recovery ───────────────────────────

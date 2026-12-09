@@ -2258,7 +2258,7 @@ mod request_count_tests {
         assert_eq!(gate.inflight_writes("dst"), 0);
     }
 
-    /// A filesystem engine (singleton backend `default`, so its encrypting
+    /// A filesystem engine (backend `default`, so its encrypting
     /// wrapper consults the witness gate) with buckets `src` and `dst`.
     async fn witnessed_engine() -> (Arc<DynEngine>, tempfile::TempDir) {
         witnessed_engine_with(None).await

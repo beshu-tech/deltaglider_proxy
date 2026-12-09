@@ -165,9 +165,8 @@ pub fn multi_replica_problems(cr: &DeltaGliderProxy, env_secret: &EnvSecret) -> 
     problems
 }
 
-/// True when the config YAML declares any filesystem storage backend — the root
-/// `storage.filesystem` shorthand, `storage.backend.type: filesystem`, or any entry
-/// of `storage.backends` with `type: filesystem`.
+/// True when the config YAML declares any filesystem storage backend: the
+/// `storage.filesystem` shorthand or an entry of `storage.backends` with `type: filesystem`.
 fn uses_filesystem_backend(yaml: &serde_yaml::Value) -> bool {
     let Some(storage) = yaml.get("storage") else {
         return false;
@@ -177,9 +176,6 @@ fn uses_filesystem_backend(yaml: &serde_yaml::Value) -> bool {
     }
     let is_fs =
         |v: &serde_yaml::Value| v.get("type").and_then(|t| t.as_str()) == Some("filesystem");
-    if storage.get("backend").is_some_and(is_fs) {
-        return true;
-    }
     storage
         .get("backends")
         .and_then(|b| b.as_sequence())
@@ -251,7 +247,6 @@ mod tests {
     fn filesystem_backends_block_in_every_shape() {
         for yaml in [
             "storage:\n  filesystem: /data/storage\nadvanced:\n  config_sync_bucket: b\n",
-            "storage:\n  backend:\n    type: filesystem\n    path: /d\nadvanced:\n  config_sync_bucket: b\n",
             "storage:\n  backends:\n  - name: x\n    type: filesystem\n    path: /d\nadvanced:\n  config_sync_bucket: b\n",
         ] {
             let c = cr(2, Some(yaml), false);

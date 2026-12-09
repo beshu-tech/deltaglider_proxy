@@ -37,12 +37,6 @@ use super::write::{
 #[derive(Serialize)]
 pub struct ConfigResponse {
     listen_addr: String,
-    backend_type: String,
-    // Backend details
-    backend_path: Option<String>,
-    backend_endpoint: Option<String>,
-    backend_region: Option<String>,
-    backend_force_path_style: Option<bool>,
     // Compression
     max_delta_ratio: f32,
     /// The effective `max_object_size` in bytes (for `auto`, the derived one).
@@ -85,8 +79,6 @@ pub struct ConfigResponse {
     delta_extensions_default: &'static [&'static str],
     // Log level
     log_level: String,
-    // Backend credentials indicator
-    backend_has_credentials: bool,
     // Multi-backend
     backends: Vec<BackendInfoResponse>,
     default_backend: Option<String>,
@@ -220,17 +212,6 @@ pub struct BackendInfoResponse {
     pub access_key_id: Option<String>,
     /// Per-backend encryption status. Step 6.
     pub encryption: BackendEncryptionSummary,
-    /// `true` when this entry was synthesised from the legacy
-    /// singleton `cfg.backend` (the "no named backends — using legacy
-    /// single-backend mode" config shape). The UI renders these as
-    /// non-deletable: they don't exist in `cfg.backends[]` so a DELETE
-    /// would 404, and the only way to "remove" the singleton is to
-    /// add a named backend alongside it.
-    ///
-    /// Always `false` for entries that come from `cfg.backends[]`.
-    /// Omitted when `false` to keep the payload compact.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_synthesized: bool,
     /// Conditional-write verdict from the startup capability gate. `None`
     /// when the gate didn't assess this backend (single-instance, or a
     /// backend with no client-writable routed buckets). Populated by
@@ -288,7 +269,6 @@ impl From<&crate::config::NamedBackendConfig> for BackendInfoResponse {
                 has_credentials: false,
                 access_key_id: None,
                 encryption,
-                is_synthesized: false,
                 capability: None,
                 health: None,
                 bucket_encryption_modes: None,
@@ -315,7 +295,6 @@ impl From<&crate::config::NamedBackendConfig> for BackendInfoResponse {
                 has_credentials: access_key_id.is_some(),
                 access_key_id: access_key_id.clone(),
                 encryption,
-                is_synthesized: false,
                 capability: None,
                 health: None,
                 bucket_encryption_modes: None,
@@ -327,24 +306,6 @@ impl From<&crate::config::NamedBackendConfig> for BackendInfoResponse {
                 conditional_complete_words: None,
             },
         }
-    }
-}
-
-impl BackendInfoResponse {
-    /// Build the synthesised `"default"` entry that represents
-    /// `cfg.backend` when `cfg.backends[]` is empty. Used by the
-    /// admin API so both `GET /config` and `GET /backends` surface
-    /// the operator's working backend regardless of which YAML shape
-    /// was used (legacy singleton `backend:` vs named-list `backends:`).
-    pub(crate) fn synthesized_default(cfg: &crate::config::Config) -> Self {
-        let named = crate::config::NamedBackendConfig {
-            name: "default".into(),
-            backend: cfg.backend.clone(),
-            encryption: cfg.backend_encryption.clone(),
-        };
-        let mut out: Self = (&named).into();
-        out.is_synthesized = true;
-        out
     }
 }
 
@@ -428,54 +389,6 @@ fn compute_tainted_fields(runtime: &crate::config::Config, path: &str) -> Vec<St
         tainted.push("metadata_cache_mb".to_string());
     }
 
-    // Backend type
-    let runtime_type = match &runtime.backend {
-        crate::config::BackendConfig::Filesystem { .. } => "filesystem",
-        crate::config::BackendConfig::S3 { .. } => "s3",
-    };
-    let disk_type = match &disk.backend {
-        crate::config::BackendConfig::Filesystem { .. } => "filesystem",
-        crate::config::BackendConfig::S3 { .. } => "s3",
-    };
-    if runtime_type != disk_type {
-        tainted.push("backend_type".to_string());
-    }
-
-    // Backend details (only compare within same type)
-    match (&runtime.backend, &disk.backend) {
-        (
-            crate::config::BackendConfig::Filesystem { path: rp },
-            crate::config::BackendConfig::Filesystem { path: dp },
-        ) if rp != dp => {
-            tainted.push("backend_path".to_string());
-        }
-        (
-            crate::config::BackendConfig::S3 {
-                endpoint: re,
-                region: rr,
-                force_path_style: rf,
-                ..
-            },
-            crate::config::BackendConfig::S3 {
-                endpoint: de,
-                region: dr,
-                force_path_style: df,
-                ..
-            },
-        ) => {
-            if re != de {
-                tainted.push("backend_endpoint".to_string());
-            }
-            if rr != dr {
-                tainted.push("backend_region".to_string());
-            }
-            if rf != df {
-                tainted.push("backend_force_path_style".to_string());
-            }
-        }
-        _ => {} // Different backend types already flagged above
-    }
-
     // Auth
     if runtime.access_key_id != disk.access_key_id {
         tainted.push("access_key_id".to_string());
@@ -507,7 +420,7 @@ fn compute_tainted_fields(runtime: &crate::config::Config, path: &str) -> Vec<St
             .backends
             .iter()
             .zip(disk.backends.iter())
-            .any(|(r, d)| r.name != d.name)
+            .any(|(r, d)| r.name != d.name || r.backend != d.backend)
     {
         tainted.push("backends".to_string());
     }
@@ -527,38 +440,6 @@ pub async fn get_config(State(state): State<Arc<AdminState>>) -> impl IntoRespon
         super::version::etag(&super::version::config_version(&cfg, None)),
     )];
 
-    let (
-        backend_type,
-        backend_path,
-        backend_endpoint,
-        backend_region,
-        backend_force_path_style,
-        backend_has_credentials,
-    ) = match &cfg.backend {
-        crate::config::BackendConfig::Filesystem { path } => (
-            "filesystem",
-            Some(path.display().to_string()),
-            None,
-            None,
-            None,
-            false,
-        ),
-        crate::config::BackendConfig::S3 {
-            endpoint,
-            region,
-            force_path_style,
-            access_key_id,
-            ..
-        } => (
-            "s3",
-            None,
-            endpoint.clone(),
-            Some(region.clone()),
-            Some(*force_path_style),
-            access_key_id.is_some(),
-        ),
-    };
-
     // Read the current log filter from the reload handle
     let log_level = state
         .log_reload
@@ -575,29 +456,13 @@ pub async fn get_config(State(state): State<Arc<AdminState>>) -> impl IntoRespon
     let config_file_writable =
         crate::config::config_file_writable(std::path::Path::new(&config_file_path));
 
-    // Assemble the per-backend response list. When the operator is on
-    // the legacy singleton path (no `backends:` in YAML), synthesise
-    // a "default" entry that reflects `cfg.backend` + `cfg.backend_encryption`
-    // so the UI's per-backend rendering works uniformly across both
-    // configurations. Step 7 consumes this.
-    let backends_info: Vec<BackendInfoResponse> = if cfg.backends.is_empty() {
-        // Singleton path — synthesise a "default" entry via the
-        // shared helper so the Backends panel and `GET /config`
-        // surface the operator's working backend uniformly.
-        vec![BackendInfoResponse::synthesized_default(&cfg)]
-    } else {
-        cfg.backends.iter().map(BackendInfoResponse::from).collect()
-    };
+    let backends_info: Vec<BackendInfoResponse> =
+        cfg.backends.iter().map(BackendInfoResponse::from).collect();
 
     (
         etag,
         Json(ConfigResponse {
             listen_addr: cfg.listen_addr.to_string(),
-            backend_type: backend_type.to_string(),
-            backend_path,
-            backend_endpoint,
-            backend_region,
-            backend_force_path_style,
             // Compression
             max_delta_ratio: cfg.max_delta_ratio,
             max_object_size: cfg.max_object_size_bytes(),
@@ -630,7 +495,6 @@ pub async fn get_config(State(state): State<Arc<AdminState>>) -> impl IntoRespon
             delta_extensions_default: crate::deltaglider::DEFAULT_DELTA_EXTENSIONS,
             // Logging
             log_level,
-            backend_has_credentials,
             backends: backends_info,
             default_backend: cfg.default_backend.clone(),
             // Admission chain (Phase 3b.2) — forwarded verbatim so the UI
@@ -799,9 +663,12 @@ fn build_patch(
     }
 
     // Backend-config patch — translate the flattened PATCH fields into a
-    // `BackendConfig` mutation on `cfg.backend`.
-    if let Err(msg) = apply_backend_patch(&mut cfg.backend, body, &mut warnings) {
-        warnings.push(msg);
+    // `BackendConfig` mutation on the default backend.
+    let default = cfg.default_backend_name();
+    if let Some(named) = cfg.backends.iter_mut().find(|b| b.name == default) {
+        if let Err(msg) = apply_backend_patch(&mut named.backend, body, &mut warnings) {
+            warnings.push(msg);
+        }
     }
 
     // Restart-required scalar that needs parse-error handling.
@@ -869,7 +736,7 @@ fn build_patch(
 
 /// Translate the flattened backend-field patch (`backend_type`,
 /// `backend_endpoint`, `backend_region`, …) into a mutation on
-/// `cfg.backend`. Factored out of `update_config` so the handler body
+/// the default backend. Factored out of `update_config` so the handler body
 /// stays focused on the patch/transition composition.
 ///
 /// Returns `Err(msg)` only when the operator specified an unknown
@@ -997,7 +864,7 @@ pub(super) fn apply_backend_patch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{BackendConfig, Config};
+    use crate::config::Config;
 
     /// Issue #116 review B: `GET /config` redacts bucket keys; a PATCH that
     /// sends those policies back keeps the keys (before: the patch replaced
@@ -1047,66 +914,5 @@ mod tests {
         assert!(!compute_tainted_fields(&same, path).contains(&"max_delta_ratio".to_string()));
         // No file at the persist target: nothing is tainted.
         assert!(compute_tainted_fields(&runtime, &format!("{path}.missing")).is_empty());
-    }
-
-    #[test]
-    fn synthesized_default_flags_and_projects_singleton() {
-        // Regression for the Backends-panel "No named backends"
-        // inconsistency: when the operator runs with the legacy
-        // singleton `storage.backend` and NO named list, the admin
-        // API must still surface the backend so the UI can show
-        // what's actually serving traffic.
-        let cfg = Config {
-            backend: BackendConfig::S3 {
-                session_token: None,
-                endpoint: Some("https://fsn1.your-objectstorage.com".into()),
-                region: "fsn1".into(),
-                force_path_style: true,
-                access_key_id: Some("AKIA_OP".into()),
-                secret_access_key: Some("sk-op".into()),
-                allow_local: false,
-            },
-            backends: Vec::new(),
-            ..Config::default()
-        };
-
-        let info = BackendInfoResponse::synthesized_default(&cfg);
-        assert_eq!(info.name, "default");
-        assert_eq!(info.backend_type, "s3");
-        assert_eq!(
-            info.endpoint.as_deref(),
-            Some("https://fsn1.your-objectstorage.com")
-        );
-        assert_eq!(info.region.as_deref(), Some("fsn1"));
-        assert!(
-            info.has_credentials,
-            "credentials on the singleton must surface as has_credentials=true"
-        );
-        assert!(info.is_synthesized, "synthesized flag must be true");
-    }
-
-    #[test]
-    fn real_named_backend_has_is_synthesized_false() {
-        // Sanity: entries coming from `cfg.backends[]` via the
-        // existing `From` impl must carry the flag FALSE (not
-        // omitted-because-None, actually false). This pins the
-        // default so a future refactor doesn't accidentally flip
-        // every backend to synthesized: true.
-        let named = crate::config::NamedBackendConfig {
-            name: "hetzner".into(),
-            backend: BackendConfig::S3 {
-                session_token: None,
-                endpoint: Some("https://example".into()),
-                region: "fsn1".into(),
-                force_path_style: true,
-                access_key_id: None,
-                secret_access_key: None,
-                allow_local: false,
-            },
-            encryption: crate::config::BackendEncryptionConfig::default(),
-        };
-        let info: BackendInfoResponse = (&named).into();
-        assert_eq!(info.name, "hetzner");
-        assert!(!info.is_synthesized);
     }
 }

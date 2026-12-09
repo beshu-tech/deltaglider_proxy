@@ -109,7 +109,7 @@ export DGP_BE_AWS_SECRET_ACCESS_KEY=hetzner-backend-secret
 export DGP_S3_ENDPOINT=https://fsn1.your-objectstorage.com
 ```
 
-YAML equivalents are `storage.access_key_id` / `storage.secret_access_key` (shorthand) or `storage.backend.*` (canonical). With multiple named backends (for example `hetzner-fsn1`, `aws-dr`), each entry in `storage.backends[]` carries its own `access_key_id` / `secret_access_key`. Filesystem backends such as `local-disk` require no credentials. See [Configuration](configuration.md) for the full field table.
+YAML equivalents are `storage.access_key_id` / `storage.secret_access_key` (shorthand) or the fields of the backend `default` in `storage.backends` (canonical). With multiple named backends (for example `hetzner-fsn1`, `aws-dr`), each entry in `storage.backends[]` carries its own `access_key_id` / `secret_access_key`. Filesystem backends such as `local-disk` require no credentials. See [Configuration](configuration.md) for the full field table.
 
 ## Client configuration
 

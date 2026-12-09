@@ -832,8 +832,7 @@ impl<B: StorageBackend> EncryptingBackend<B> {
 
     /// The storage identity that a conversion marker of the real bucket
     /// `bucket` binds: `backend \0 bucket`, with this raw backend's name
-    /// (the name that [`Self::with_witness`] gave; `default`, the name of
-    /// the singleton backend, without one).
+    /// (the name that [`Self::with_witness`] gave; `default` without one).
     fn conversion_identity(&self, bucket: &str) -> String {
         let backend = self.witness.as_ref().map_or("default", |(n, _)| n.as_str());
         crate::storage::routing::backend_storage_identity(backend, bucket)

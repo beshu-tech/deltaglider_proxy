@@ -1216,7 +1216,7 @@ async fn the_running_tick_names_the_default_backend() {
     );
     let state = crate::api::handlers::AppState::for_tests(engine);
     let mut config = crate::config::Config::default();
-    config.backend = crate::config::BackendConfig::Filesystem { path: data.clone() };
+    *config.default_backend_mut() = crate::config::BackendConfig::Filesystem { path: data.clone() };
     let watch = DiskWatch::new(state.engine.load().spool_dir().gate().clone());
     let probe = FakeProbe::new();
     probe.set(data.to_str().unwrap(), 7, 3); // the backend disk: 3% free

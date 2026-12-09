@@ -147,7 +147,7 @@ If you keep both `.toml` and `.yaml` in the same directory, `.yaml` wins. Still,
 **5. Feed the stripped secrets back in.** The migrator strips only the infrastructure secrets:
 
 - Move `advanced.bootstrap_password_hash` to the `DGP_BOOTSTRAP_PASSWORD_HASH` env var. The base64-wrapped form avoids `$` escaping issues in Docker.
-- Move the per-backend encryption keys to `DGP_ENCRYPTION_KEY` (singleton backend) or `DGP_BACKEND_<NAME>_ENCRYPTION_KEY` (named backends).
+- Move the per-backend encryption keys to `DGP_ENCRYPTION_KEY` (the backend named `default`) or `DGP_BACKEND_<NAME>_ENCRYPTION_KEY` (every other backend).
 
 OAuth `client_secret` values live in the encrypted config DB, not in the YAML, so the migration does not touch them.
 
@@ -455,6 +455,24 @@ Convert the file before you upgrade:
 
 A file that the admin UI saved is already sectioned, because every save writes the canonical shape.
 
+## One list of backends (next release)
+
+Earlier releases had two ways to write a backend. The single backend was `storage.backend`, with its encryption in `storage.backend_encryption`. The list was `storage.backends`, with the encryption of each backend in its own `encryption` field. When the list had an entry, the proxy ignored the single backend. The next release has only the list. A file with `storage.backend` or `storage.backend_encryption` stops the start, and the error says where the fields go.
+
+The shorthand stays. `storage.filesystem: <path>` and `storage.s3: <url>` with their companion fields are a short way to write one backend that is named `default`. The shorthand cannot carry an encryption block, and you cannot write it beside `storage.backends`.
+
+Convert the file before you upgrade:
+
+1. Run `deltaglider_proxy config lint deltaglider_proxy.yaml` with the new binary.
+2. The command prints the converted document on standard output. The single backend becomes the entry `name: default` of `storage.backends`, and its encryption becomes the `encryption` of that entry. The name `default` keeps the storage identity of the backend: the reference locks, the key ids and the conversion markers stay the same. Every `${env:NAME}` reference stays as you wrote it, but the comments are not kept.
+3. Save the output as the new config file, and run `config lint` again. It now reports `ok`.
+
+A file that has `storage.backend` or `storage.backend_encryption` beside a non-empty `storage.backends` cannot be converted. The proxy stored no data on that single backend: it used an S3 `storage.backend` only to host `advanced.config_sync_bucket`. The next release finds the backend of the sync bucket like the backend of any other bucket: a `backend:` route under `storage.buckets.<sync bucket>`, otherwise `default_backend`. If the sync bucket lived on the single backend, add that backend to `storage.backends` under a new name, such as `aws-dr`, and route the sync bucket to it. Then delete `storage.backend` and `storage.backend_encryption`, and convert the file again.
+
+The environment variables keep their names. `DGP_ENCRYPTION_KEY` and `DGP_SSE_KMS_KEY_ID` set the encryption of the backend named `default`. `DGP_DATA_DIR`, `DGP_S3_ENDPOINT` and `DGP_S3_REGION` replace the definition of the backend named `default`. When no backend has that name, the proxy ignores these three variables and prints a warning at start.
+
+A backup that a release before this one made can hold the secrets of the single backend under the names `storage` and `backend_encryption` in `secrets.json`. The next release refuses to restore such a backup, because it would lose the key of the encrypted objects. To restore it, unzip the backup, move the value of `storage` to `storage_backends.default` and the value of `backend_encryption` to `backend_encryption_named.default` in `secrets.json`, convert `config.yaml` with `config lint`, and update the SHA-256 hashes of both files in `manifest.json`. Then zip the files again. You can also restore the backup with the earlier release, upgrade, and make a new backup.
+
 ## A key below a `.dg` directory is hidden and refused (2.2.0, next release)
 
 The proxy keeps its own files in directories named `.dg`: the delta baselines and, on an S3 backend, the listing facts. Since 2.2.0, a request that writes a key with a directory named `.dg` at any depth, or a file named `.dg`, gets `400 InvalidArgument`. Release 2.2.1 listed a key that an older release had stored there, such as `releases/.dg/notes.txt`, and allowed a read and a delete of it. The next release removes that exception. A key below a `.dg` directory is the proxy's own, whoever stored it.
@@ -574,8 +592,8 @@ The changes:
 
 | Before (pre-v0.9) | After (v0.9) |
 |---|---|
-| `advanced.encryption_key: <hex>` | `storage.backend_encryption: { mode: aes256-gcm-proxy, key: <hex> }` (singleton) or `storage.backends[*].encryption: { ... }` (list) |
-| `DGP_ENCRYPTION_KEY` env var | Same name for singleton path; `DGP_BACKEND_<NAME>_ENCRYPTION_KEY` for named backends |
+| `advanced.encryption_key: <hex>` | `storage.backends[*].encryption: { mode: aes256-gcm-proxy, key: <hex> }` (v0.9 also had `storage.backend_encryption`, which the next release removes) |
+| `DGP_ENCRYPTION_KEY` env var | The same name for the backend named `default`; `DGP_BACKEND_<NAME>_ENCRYPTION_KEY` for every other backend |
 | Global `encryption_enabled` in `GET /config` | Per-backend `encryption` summary on each `BackendInfoResponse` |
 | Dedicated `EncryptionPanel` page | Subsection inside each backend card on the `BackendsPanel` |
 
@@ -592,11 +610,15 @@ becomes:
 
 ```yaml
 # validate
-# NEW (v0.9+)
+# NEW (the current shape)
 storage:
-  backend_encryption:
-    mode: aes256-gcm-proxy
-    key: "${env:DGP_ENCRYPTION_KEY}"   # move the hex to the env
+  backends:
+    - name: default
+      type: filesystem
+      path: /var/lib/deltaglider
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "${env:DGP_ENCRYPTION_KEY}"   # move the hex to the env
 ```
 
 Keep `DGP_ENCRYPTION_KEY` in the environment unchanged.

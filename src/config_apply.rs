@@ -446,7 +446,7 @@ mod tests {
 
     fn boot_with(data: &std::path::Path, extra: &str) -> Config {
         let text = format!(
-            "access:\n  access_key_id: AK\n  secret_access_key: ${{env:SK}}\nstorage:\n  backend:\n    type: filesystem\n    path: {}\n{extra}",
+            "access:\n  access_key_id: AK\n  secret_access_key: ${{env:SK}}\nstorage:\n  filesystem: {}\n{extra}",
             data.display()
         );
         let env = |n: &str| match n {

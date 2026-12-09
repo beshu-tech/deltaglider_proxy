@@ -1060,6 +1060,11 @@ pub trait StorageBackend: Send + Sync {
     /// List all buckets
     fn list_buckets(&self) -> impl Future<Output = Result<Vec<String>, StorageError>> + Send;
 
+    /// ListBuckets that asks the storage now: no cached roster (readiness).
+    fn list_buckets_live(&self) -> impl Future<Output = Result<Vec<String>, StorageError>> + Send {
+        self.list_buckets()
+    }
+
     /// List all buckets with their creation dates.
     /// Default implementation falls back to `list_buckets()` with current time.
     fn list_buckets_with_dates(

@@ -1177,6 +1177,14 @@ access:
         assert!(!s.no_changes);
     }
 
+    fn with_default_encryption(
+        enc: crate::config::BackendEncryptionConfig,
+    ) -> crate::config::Config {
+        let mut cfg = crate::config::Config::default();
+        *cfg.default_encryption_mut() = enc;
+        cfg
+    }
+
     /// Doc-apply CRITICAL: a redacted export→apply (backend key masked to
     /// None, no `key:` in the YAML) must PRESERVE the running key, not wipe it
     /// (which would make historical objects unreadable + write plaintext).
@@ -1184,32 +1192,26 @@ access:
     fn doc_apply_preserves_redacted_backend_encryption_key() {
         use crate::config::BackendEncryptionConfig as E;
         let real_key = "a".repeat(64);
-        let current = crate::config::Config {
-            backend_encryption: E::Aes256GcmProxy {
-                key: Some(real_key.clone()),
-                key_id: Some("k1".into()),
-                legacy_key: None,
-                legacy_key_id: None,
-            },
-            ..Default::default()
-        };
+        let current = with_default_encryption(E::Aes256GcmProxy {
+            key: Some(real_key.clone()),
+            key_id: Some("k1".into()),
+            legacy_key: None,
+            legacy_key_id: None,
+        });
         // Incoming: same mode, key redacted to None; YAML has no `key:` field.
-        let mut incoming = crate::config::Config {
-            backend_encryption: E::Aes256GcmProxy {
-                key: None,
-                key_id: Some("k1".into()),
-                legacy_key: None,
-                legacy_key_id: None,
-            },
-            ..Default::default()
-        };
-        let yaml = "storage:\n  backend_encryption:\n    mode: aes256-gcm-proxy\n    key_id: k1\n";
+        let mut incoming = with_default_encryption(E::Aes256GcmProxy {
+            key: None,
+            key_id: Some("k1".into()),
+            legacy_key: None,
+            legacy_key_id: None,
+        });
+        let yaml = "storage:\n  backends:\n  - name: default\n    type: filesystem\n    path: ./data\n    encryption:\n      mode: aes256-gcm-proxy\n      key_id: k1\n";
         super::super::preserve_runtime_secrets(&mut incoming, &current, &document_probe(yaml))
             .unwrap();
-        match incoming.backend_encryption {
+        match incoming.default_encryption() {
             E::Aes256GcmProxy { key, .. } => assert_eq!(
-                key,
-                Some(real_key),
+                key.as_deref(),
+                Some(real_key.as_str()),
                 "redacted key must be restored from the running config"
             ),
             other => panic!("mode changed unexpectedly: {other:?}"),
@@ -1221,35 +1223,29 @@ access:
     #[test]
     fn doc_apply_explicit_null_key_is_not_preserved() {
         use crate::config::BackendEncryptionConfig as E;
-        let current = crate::config::Config {
-            backend_encryption: E::Aes256GcmProxy {
-                key: Some("b".repeat(64)),
-                key_id: None,
-                legacy_key: None,
-                legacy_key_id: None,
-            },
-            ..Default::default()
-        };
-        let mut incoming = crate::config::Config {
-            backend_encryption: E::Aes256GcmProxy {
-                key: None,
-                key_id: None,
-                legacy_key: None,
-                legacy_key_id: None,
-            },
-            ..Default::default()
-        };
-        let yaml = "storage:\n  backend_encryption:\n    mode: aes256-gcm-proxy\n    key: null\n";
+        let current = with_default_encryption(E::Aes256GcmProxy {
+            key: Some("b".repeat(64)),
+            key_id: None,
+            legacy_key: None,
+            legacy_key_id: None,
+        });
+        let mut incoming = with_default_encryption(E::Aes256GcmProxy {
+            key: None,
+            key_id: None,
+            legacy_key: None,
+            legacy_key_id: None,
+        });
+        let yaml = "storage:\n  backends:\n  - name: default\n    type: filesystem\n    path: ./data\n    encryption:\n      mode: aes256-gcm-proxy\n      key: null\n";
         super::super::preserve_runtime_secrets(&mut incoming, &current, &document_probe(yaml))
             .unwrap();
-        match incoming.backend_encryption {
+        match incoming.default_encryption() {
             E::Aes256GcmProxy {
                 key, legacy_key, ..
             } => {
-                assert_eq!(key, None, "explicit null must NOT be preserved");
+                assert_eq!(*key, None, "explicit null must NOT be preserved");
                 // Issue #116 P0.2: the cleared key is retired into the
                 // legacy slot, never dropped (objects may still use it).
-                assert_eq!(legacy_key, Some("b".repeat(64)));
+                assert_eq!(legacy_key.as_deref(), Some("b".repeat(64).as_str()));
             }
             other => panic!("unexpected: {other:?}"),
         }

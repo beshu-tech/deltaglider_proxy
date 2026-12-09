@@ -15,9 +15,7 @@ access:
   access_key_id: AKBOOT
   secret_access_key: ${env:SK}
 storage:
-  backend:
-    type: filesystem
-    path: ./data
+  filesystem: ./data
   buckets:
     releases:
       encryption:
@@ -58,7 +56,7 @@ fn with_route(cfg: &mut Config) {
 #[test]
 fn one_value_by_reference_and_as_a_literal_is_written_as_each() {
     let text = format!(
-        "access:\n  access_key_id: AKBOOT\n  secret_access_key: ${{env:SK}}\nstorage:\n  backend:\n    type: s3\n    endpoint: http://127.0.0.1:1\n    region: us-east-1\n    access_key_id: AKS\n    secret_access_key: {SECRET}\n"
+        "access:\n  access_key_id: AKBOOT\n  secret_access_key: ${{env:SK}}\nstorage:\n  backends:\n  - name: default\n    type: s3\n    endpoint: http://127.0.0.1:1\n    region: us-east-1\n    access_key_id: AKS\n    secret_access_key: {SECRET}\n"
     );
     let cfg = Config::from_template_with(&text, &lookup).unwrap();
     let out = cfg.to_canonical_yaml_for_persist_with(&|_| None).unwrap();
@@ -117,18 +115,6 @@ fn a_dropped_copy_leaves_no_template_behind() {
 /// Rows: file, text, how many times, why it is safe.
 const COPY_SITES: &[(&str, &str, usize, &str)] = &[
     (
-        "src/config/mod.rs",
-        "self.backend.clone()",
-        1,
-        "add_named_backend: derives the templates",
-    ),
-    (
-        "src/config/mod.rs",
-        "self.backend_encryption.clone()",
-        1,
-        "add_named_backend: derives the templates",
-    ),
-    (
         "src/maintenance/migrate.rs",
         "p.encryption.clone()",
         1,
@@ -153,18 +139,6 @@ const COPY_SITES: &[(&str, &str, usize, &str)] = &[
         "same path, matched by name",
     ),
     (
-        "src/api/admin/config/field_level.rs",
-        "cfg.backend.clone()",
-        1,
-        "response view, read only",
-    ),
-    (
-        "src/api/admin/config/field_level.rs",
-        "cfg.backend_encryption.clone()",
-        1,
-        "response view, read only",
-    ),
-    (
         "src/config/bucket_encryption.rs",
         "p.encryption.clone()",
         1,
@@ -181,12 +155,6 @@ const COPY_SITES: &[(&str, &str, usize, &str)] = &[
         "boot.backend.clone()",
         1,
         "engine build at boot",
-    ),
-    (
-        "src/coordination/health.rs",
-        "config.backend.clone()",
-        1,
-        "health probe view",
     ),
     (
         "src/coordination/health.rs",
@@ -222,10 +190,6 @@ const COPY_SITES: &[(&str, &str, usize, &str)] = &[
 
 const COPY_NEEDLES: &[&str] = &[
     "self.backend.clone()",
-    "self.backend_encryption.clone()",
-    "cfg.backend.clone()",
-    "cfg.backend_encryption.clone()",
-    "config.backend.clone()",
     "named.backend.clone()",
     "boot.backend.clone()",
     "p.encryption.clone()",
