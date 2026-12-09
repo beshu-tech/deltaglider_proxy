@@ -41,6 +41,9 @@ beforeEach(() => {
   http.on('GET', JOBS, json({ jobs: [row] }));
   http.on('GET', SECTION, json({ lifecycle: { enabled: true, rules: [] } }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
+  http.on('GET', /\/runs$/, json({ runs: [] }));
+  http.on('GET', /\/failures$/, json({ failures: [] }));
   http.on('GET', PREVIEW, json({ running: false, objects_scanned: 0, objects_affected: 0 }));
 });
 afterEach(() => {

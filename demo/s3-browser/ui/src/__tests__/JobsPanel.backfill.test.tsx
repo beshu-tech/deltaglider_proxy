@@ -16,6 +16,7 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/jobs/runs', json({ runs: [] }));
   http.on('GET', '/_/api/admin/config/section/storage', json({}));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases' }, { name: 'downloads' }] }));
+  http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: 'default' }));
   http.on(
     'POST',
     '/_/api/admin/jobs/backfill-metadata',

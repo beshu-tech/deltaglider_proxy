@@ -25,6 +25,7 @@ const CAS = { verdict: 'cas-verified', via: 'probe' } as const;
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
+  http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: 'default' }));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -169,6 +170,7 @@ test('the synthesized single backend without atomic writes: the bucket card offe
 test('the backend card lists its read-only buckets, and Check again lifts them after a CAS probe', async () => {
   let cas = false;
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
+  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
   http.on('GET', '/_/api/admin/config/section/storage', json({}));
   http.on('GET', '/_/api/admin/backends', () =>

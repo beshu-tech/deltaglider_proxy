@@ -33,6 +33,7 @@ beforeEach(() => {
   http = mockFetch();
   http.on('GET', '/_/api/admin/config/section/storage', json({}));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: 'default' }));
 });
 afterEach(() => vi.unstubAllGlobals());
 

@@ -12,6 +12,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { JobRow } from '../jobsView';
 import { ReplicationRulesPanel } from '../components/jobs/RulesPanel';
+import { mockRuleEditorRequests } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { qk } from '../queries/keys';
@@ -32,6 +33,8 @@ beforeEach(() => {
       source: { bucket: 'releases', prefix: '' }, destination: { bucket: 'downloads', prefix: '' } }] },
   }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
+  mockRuleEditorRequests(http);
 });
 afterEach(() => vi.unstubAllGlobals());
 

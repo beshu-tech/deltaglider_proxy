@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import UsersPanel from '../components/UsersPanel';
 import { NavigationContext } from '../NavigationContext';
+import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -37,6 +38,7 @@ beforeEach(() => {
     { id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [] },
   ];
   http = mockFetch();
+  mockBucketList(http);
   http.on('GET', '/_/api/admin/users', () => json(users));
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui' }));
   http.on('GET', '/_/api/admin/policies', json([]));

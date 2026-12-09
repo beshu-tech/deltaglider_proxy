@@ -10,6 +10,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import UsersPanel from '../components/UsersPanel';
+import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -20,6 +21,7 @@ const dana = { id: 1, name: 'dana', access_key_id: 'AKDANA', enabled: true, crea
 beforeEach(() => {
   users = [dana];
   http = mockFetch();
+  mockBucketList(http);
   http.on('GET', '/_/api/admin/users', () => json(users));
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', access_key_id: 'AKBOOTSTRAP', env_overrides: [] }));
   http.on('GET', '/_/api/admin/policies', json([]));

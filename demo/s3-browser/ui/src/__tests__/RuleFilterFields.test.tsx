@@ -33,6 +33,7 @@ const sample: FilterPreview = {
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
+  http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
   http.on('POST', PREVIEW, (req: RecordedRequest) => {
     const body = req.body as { keys?: string[] };
     if (body.keys) {

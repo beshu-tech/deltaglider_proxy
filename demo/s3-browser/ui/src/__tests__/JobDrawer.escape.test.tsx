@@ -7,6 +7,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LifecycleRulesPanel } from '../components/jobs/RulesPanel';
+import { mockRuleEditorRequests } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -45,6 +46,8 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/jobs/lifecycle%3Aexpire-old/runs', json({ runs: [] }));
   http.on('GET', '/_/api/admin/jobs/lifecycle%3Aexpire-old/failures', json({ failures: [] }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases' }, { name: 'downloads' }] }));
+  http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
+  mockRuleEditorRequests(http);
 });
 afterEach(() => vi.unstubAllGlobals());
 

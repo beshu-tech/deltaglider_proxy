@@ -15,6 +15,14 @@ export interface RecordedRequest {
 type Reply = Response | (() => Response | Promise<Response>);
 type Route = { method: string; path: string | RegExp; reply: (req: RecordedRequest) => Reply };
 
+// A caller may catch the unmatched-request error, so setup.ts fails the test from this list.
+const unmatched: string[] = [];
+
+/** Returns and clears the requests that no route matched. */
+export function takeUnmatchedRequests(): string[] {
+  return unmatched.splice(0);
+}
+
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
@@ -61,6 +69,7 @@ export function mockFetch() {
         return abortable(typeof reply === 'function' ? reply() : reply.clone(), req.signal);
       }
     }
+    unmatched.push(`${method} ${path}`);
     throw new Error(`unmocked fetch: ${method} ${path}`);
   });
   vi.stubGlobal('fetch', spy);

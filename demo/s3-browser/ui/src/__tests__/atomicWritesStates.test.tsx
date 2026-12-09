@@ -20,7 +20,9 @@ let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
+  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: 'default' }));
   http.on('GET', '/_/api/admin/config/section/storage', json({}));
 });
 afterEach(() => vi.unstubAllGlobals());

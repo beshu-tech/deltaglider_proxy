@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import UsersPanel from '../components/UsersPanel';
 import { NavigationContext } from '../NavigationContext';
+import { mockBucketList } from '../test/buckets';
 import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -30,6 +31,7 @@ let http: ReturnType<typeof mockFetch>;
 
 beforeEach(() => {
   http = mockFetch();
+  mockBucketList(http);
   http.on('GET', '/_/api/admin/users', json([DANA]));
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui' }));
   http.on('GET', '/_/api/admin/policies', json([]));

@@ -10,6 +10,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import GroupsPanel from '../components/GroupsPanel';
+import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -22,6 +23,7 @@ let http: ReturnType<typeof mockFetch>;
 
 beforeEach(() => {
   http = mockFetch();
+  mockBucketList(http);
   http.on('GET', '/_/api/admin/groups', json([GROUP]));
   http.on('GET', '/_/api/admin/users', json(USERS));
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [] }));

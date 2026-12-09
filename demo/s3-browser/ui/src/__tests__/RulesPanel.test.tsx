@@ -48,6 +48,9 @@ beforeEach(() => {
   http.on('GET', JOBS, () => json({ jobs: [replicationRow(queued.shift() ?? serverStatus)] }));
   http.on('GET', '/_/api/admin/config/section/storage', json({}));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
+  http.on('GET', /\/runs$/, json({ runs: [] }));
+  http.on('GET', /\/failures$/, json({ failures: [] }));
 });
 afterEach(() => {
   vi.useRealTimers();

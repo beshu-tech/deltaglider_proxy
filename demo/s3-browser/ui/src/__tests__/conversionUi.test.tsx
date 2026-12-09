@@ -240,6 +240,7 @@ test('turning on a backend key over objects names the count first; Cancel sends 
     encryption: { mode: 'none', has_key: false, shim_active: false },
   };
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
+  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
   http.on('GET', '/_/api/admin/backends', json({ backends: [backend], default_backend: 'hetzner-fsn1' }));
   http.on('GET', '/_/api/admin/buckets', json({
     buckets: [{ name: 'releases', backend_name: 'hetzner-fsn1', effective_encryption: eff() }],
@@ -278,6 +279,7 @@ test('a backend over a versioned bucket: the ticked purge box sends the purge he
     encryption: { mode: 'none', has_key: false, shim_active: false },
   };
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [], max_delta_ratio: 0.75 }));
+  http.on('GET', '/_/api/admin/config/section/advanced', json({}));
   http.on('GET', '/_/api/admin/backends', json({ backends: [backend], default_backend: 'hetzner-fsn1' }));
   http.on('GET', '/_/api/admin/buckets', json({
     buckets: [{ name: 'releases', backend_name: 'hetzner-fsn1', effective_encryption: eff() }],

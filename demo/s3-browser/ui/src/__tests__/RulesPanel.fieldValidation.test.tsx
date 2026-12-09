@@ -10,6 +10,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LifecycleRulesPanel, ReplicationRulesPanel } from '../components/jobs/RulesPanel';
+import { mockRuleEditorRequests } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -20,6 +21,7 @@ beforeEach(() => {
   http = mockFetch();
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [], workers: { lifecycle: { enabled: false } } }));
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
+  mockRuleEditorRequests(http);
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
   http.on('GET', SECTION, json({}));
 });

@@ -47,6 +47,9 @@ beforeEach(() => {
   http.on('GET', JOBS, json({ jobs: [row] }));
   http.on('GET', SECTION, json({ lifecycle: { enabled: true, rules: [] } }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
+  http.on('GET', PREVIEW, json({ running: false, objects_scanned: 0, objects_affected: 0 }));
+  http.on('GET', `/_/api/admin/jobs/${ID}/failures`, json({ failures: [] }));
   // A walk that just ended: the run-now confirmation may reuse it.
   http.on('POST', PREVIEW, () => json({
     rule_name: 'expire-nightlies', status: 'preview', objects_scanned: 40, objects_affected: 2, objects_skipped: 0,

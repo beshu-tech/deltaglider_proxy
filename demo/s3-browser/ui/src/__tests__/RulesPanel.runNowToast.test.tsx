@@ -34,6 +34,7 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/jobs', () => json({ jobs: [row] }));
   http.on('GET', /\/runs$/, () => json({ runs }));
   http.on('GET', /\/failures$/, json({ failures: [] }));
+  http.on('GET', /\/preview$/, json({ running: false, objects_scanned: 0, objects_affected: 0 }));
   http.on('POST', /\/preview/, () => json({
     computed_at: new Date().toISOString(), objects_scanned: 1, objects_affected: 1, objects_deleted: 1, bytes_affected: 1,
     stored_bytes_affected: 1,
