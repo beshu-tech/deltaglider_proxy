@@ -1,35 +1,16 @@
 /**
- * Webhook delivery panel — edits `advanced.event_delivery` through the
- * Wave 1 section API (`/api/admin/config/section/advanced`), mirroring the
- * other Advanced sub-panels.
+ * Event delivery panel — edits `advanced.event_delivery` through the section
+ * API (`/api/admin/config/section/advanced`).
  *
- * Single source of truth: the editor `value` IS the form state (rows + scalars)
- * via `useSectionEditor`'s `pick`/`toPayload`. No parallel mirror — so discard,
- * post-apply refresh, and re-mask all stay correct for free.
- *
- * Secret handling: header VALUES are masked to WEBHOOK_REDACTED_SENTINEL on
- * GET. A masked value shows a placeholder; typing replaces it. On save,
- * untouched (sentinel) values pass through and the server restores the real
- * token; removed headers emit explicit `null` (RFC 7396 delete). Renaming a
- * still-masked header is BLOCKED (the secret can't follow the rename) — the
- * operator must re-type the value or remove/re-add.
- *
- * Usability invariants (usability bugs ARE bugs): enabling with no endpoint is
- * blocked; duration fields hint the format; numeric ranges validated; rows use
- * stable ids; the masked sentinel is never shown or saved as a real value;
- * dirty-dot + ⌘S + discard all work via useSectionEditor.
+ * Single source of truth: the editor `value` IS the form state (destination
+ * rows + scalars) via `useSectionEditor`'s `pick`/`toPayload`. Each destination
+ * is one `EventDestinationCard` in a `RowListEditor`; secrets use
+ * `MaskedSecretInput` and pass the sentinel through untouched, and the server
+ * restores them by destination name and field.
  */
 import { useMemo, useRef } from 'react';
-import {
-  Alert,
-  Button,
-  Input,
-  Radio,
-  Space,
-  Switch,
-  Typography,
-} from 'antd';
-import { ApiOutlined, DeleteOutlined } from '@ant-design/icons';
+import { Alert, Button, Input, Space, Switch, Typography } from 'antd';
+import { ApiOutlined } from '@ant-design/icons';
 import type { SectionApplyResponse } from '../adminApi';
 import { deliveryStateOf } from '../adminApi';
 import { useEventOutboxSummary } from '../queries/eventOutbox';
@@ -42,17 +23,17 @@ import SectionHeader from './SectionHeader';
 import FormField from './FormField';
 import ApplyDialog from './ApplyDialog';
 import { AdvancedDisclosure } from './ruleEditorFields';
-import SlackConnectorCard from './SlackConnectorCard';
+import EventDestinationCard from './EventDestinationCard';
 import StickyDirtyBar from './StickyDirtyBar';
 import { useFieldValidation, v, type FieldValidation } from '../validation';
 import RowListEditor from './RowListEditor';
-import MaskedSecretInput from './MaskedSecretInput';
 import {
+  EMPTY_FORM,
   formFromWire,
   buildPayloadFromForm,
+  newDestination,
+  type DestinationRow,
   type WebhookFormState,
-  type WebhookHeaderRow,
-  type WebhookUrlRow,
   type AdvancedSectionWebhookBody,
 } from './webhookDeliveryPayload';
 
@@ -62,40 +43,11 @@ interface Props {
   onSessionExpired?: () => void;
 }
 
-const EMPTY_FORM: WebhookFormState = {
-  enabled: false,
-  urlRows: [],
-  headerRows: [],
-  loadedHeaderNames: [],
-  tick_interval: '10s',
-  batch_size: 50,
-  request_timeout: '5s',
-  max_attempts: 8,
-  retry_base: '5s',
-  retry_max: '5m',
-  stale_claim_after: '60s',
-  delivered_retention: '24h',
-  delivered_max_rows: 10000,
-  prune_batch: 100,
-  allow_local: false,
-  format: 'raw',
-  slackPreferBotMode: false,
-  slackBotToken: '',
-  slackBotTokenMasked: false,
-  slackChannel: '',
-  slackUsername: '',
-  slackIconEmoji: '',
-  slackIncludeRows: [],
-  slackExcludeRows: [],
-  slackNotifyKinds: ['ObjectCreated'],
-  slackRoutes: [],
-};
-
 function PanelShell({ children }: { children: React.ReactNode }) {
   return (
     <div
       style={{
-        // Wide canvas: the Slack destination zone lays out as two columns
+        // Wide canvas: a Slack destination lays out as two columns
         // (config + pinned preview) and needs the horizontal room.
         ...contentColumn(CONTENT_WIDE),
         display: 'flex',
@@ -111,7 +63,7 @@ function PanelShell({ children }: { children: React.ReactNode }) {
 export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
   const { cardStyle, inputRadius } = useCardStyles();
   const nav = useNavigation();
-  // Below ~900px the Slack two-column (config + preview) split stacks vertically.
+  // Below ~900px a Slack card's two columns (config + preview) stack.
   const isNarrow = useIsNarrow(BREAKPOINT.shell);
 
   // Per-instance row-id counter (no module global) — only used for React keys
@@ -168,18 +120,6 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
     patch: Partial<WebhookFormState> | ((prev: WebhookFormState) => Partial<WebhookFormState>),
   ) => setForm((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
 
-  const updateUrl = (id: string, url: string) =>
-    setField((prev) => ({ urlRows: prev.urlRows.map((r) => (r.id === id ? { ...r, url } : r)) }));
-  const addUrl = () =>
-    setField((prev) => ({ urlRows: [...prev.urlRows, { id: nextId(), url: '' } as WebhookUrlRow] }));
-  const removeUrl = (id: string) =>
-    setField((prev) => ({ urlRows: prev.urlRows.filter((r) => r.id !== id) }));
-
-  // Header rows are edited inline via RowListEditor in the raw-webhook block;
-  // the value field's MaskedSecretInput emits `{ value, masked: false }` so a
-  // retyped secret unmasks. (urlRows mutators above are still shared with the
-  // Slack connector card, which reuses the webhook_urls editor.)
-
   // Live, non-blocking validation preview.
   const liveErrors = useMemo(() => {
     if (!isDirty) return [];
@@ -217,10 +157,8 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
 
   return (
     <PanelShell>
-      {/* Raw-mode errors surface here, compactly; Slack-mode errors render
-          inline in the connector card. The sticky bar below carries the count +
-          actions so this block staying mounted (min-height) avoids layout shift. */}
-      {form.format === 'raw' && liveErrors.length > 0 && (
+      {/* The sticky bar below carries the count and the actions. */}
+      {liveErrors.length > 0 && (
         <Alert
           type="error"
           showIcon
@@ -263,40 +201,32 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
         />
       )}
 
-      {/* ── 1. GENERIC DELIVERY CONFIG (all format-agnostic settings together) ── */}
+      {/* ── 1. Settings of every destination ── */}
       {/* No SectionHeader here — TabHeader already titles the page "Event delivery". */}
       <div style={cardStyle}>
         <div>
           <FormField
             label="Enable delivery"
             yamlPath="advanced.event_delivery.enabled"
-            helpText="Sends object events (create/delete/copy) to the destination below. While this is off, the proxy keeps an event only until event-driven replication reads it, and with replication off it deletes events soon after they happen. Turning delivery on sends the events that are still in the event log, then every new event."
+            helpText="Sends object events (create/delete/copy) to the destinations below. While this is off, the proxy keeps an event only until event-driven replication reads it, and with replication off it deletes events soon after they happen. Turning delivery on sends the events that are still in the event log, then every new event."
           >
             <Switch checked={form.enabled} onChange={(v) => setField({ enabled: v })} />
           </FormField>
 
           <FormField
-            label="Payload format"
-            yamlPath="advanced.event_delivery.format"
-            helpText="Raw posts the deltaglider.event.v1 JSON envelope to your endpoints. Slack formats each event as a chat message."
+            label="Allow local receivers"
+            yamlPath="advanced.event_delivery.allow_local"
+            helpText="Lets webhook URLs use http:// and private or loopback addresses (a receiver on this host or network), like a backend's allow_local. Cloud-metadata addresses stay refused. Without it, such a URL is refused when you apply."
           >
-            <Radio.Group
-              value={form.format}
-              onChange={(e) => setField({ format: e.target.value as 'raw' | 'slack' })}
-              style={{ display: 'flex', gap: 0 }}
-            >
-              <Radio.Button value="raw" style={{ fontSize: 13 }} title="Raw JSON webhook payload">
-                Raw webhook
-              </Radio.Button>
-              <Radio.Button value="slack" style={{ fontSize: 13 }} title="Format events as Slack messages">
-                Slack
-              </Radio.Button>
-            </Radio.Group>
+            <Switch
+              aria-label="Allow local receivers"
+              checked={form.allow_local}
+              onChange={(v) => setField({ allow_local: v })}
+            />
           </FormField>
         </div>
 
-        {/* Generic delivery tuning lives WITH the rest of the generic config —
-            it's format-agnostic (applies to raw + Slack alike). */}
+        {/* Tuning applies to every destination. */}
         <div style={{ marginTop: 8 }}>
           <AdvancedDisclosure title="Delivery tuning" hint="Retry, retention, batching">
             <DurationField
@@ -322,7 +252,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               fv={inline}
               label="Request timeout"
               yamlPath="advanced.event_delivery.request_timeout"
-              help="Per-endpoint HTTP timeout."
+              help="HTTP timeout of each request to a destination."
               value={form.request_timeout}
               placeholder="5s"
               onChange={(v) => setField({ request_timeout: v })}
@@ -396,139 +326,36 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
         </div>
       </div>
 
-      {/* ── 2. Destination: a normal card whose own title names it (a divider
-          label above it said the same, and an accent border made it look
-          selected). */}
+      {/* ── 2. Destinations ── */}
       <div style={cardStyle}>
-        {form.format === 'raw' ? (
-          <>
-            <SectionHeader
-              icon={<ApiOutlined />}
-              title="Raw webhook destination"
-              description="POST the deltaglider.event.v1 JSON envelope to one or more HTTP endpoints with optional static headers."
+        <SectionHeader
+          icon={<ApiOutlined />}
+          title="Destinations"
+          description="Each destination gets the events of the objects it selects. A webhook gets the deltaglider.event.v1 JSON envelope; Slack gets a chat message. An event is marked delivered after every destination that selects it returns 2xx."
+        />
+        <RowListEditor<DestinationRow>
+          items={form.destinations}
+          onChange={(destinations) => setField({ destinations })}
+          newItem={() => newDestination(nextId, 'webhook', form.destinations.map((d) => d.name))}
+          addLabel="Add destination"
+          gap={16}
+          emptyHint={
+            <Text type="secondary" style={{ fontSize: 13 }}>
+              No destinations. Add one to start delivering.
+            </Text>
+          }
+          renderRow={(row, update, remove) => (
+            <EventDestinationCard
+              row={row}
+              update={update}
+              remove={remove}
+              nextId={nextId}
+              inline={inline}
+              inputRadius={inputRadius}
+              isNarrow={isNarrow}
             />
-            <div>
-              <FormField
-                label="Endpoints"
-                yamlPath="advanced.event_delivery.webhook_urls"
-                helpText="HTTPS URLs that receive the payload. An event is marked delivered only after every endpoint returns 2xx. A URL on http:// or on a private or loopback address needs Allow local receivers."
-              >
-                <RowListEditor<WebhookUrlRow>
-                  items={form.urlRows}
-                  onChange={(urlRows) => setField({ urlRows })}
-                  newItem={() => ({ id: nextId(), url: '' })}
-                  addLabel="Add endpoint"
-                  emptyHint={
-                    <Text type="secondary" style={{ fontSize: 13 }}>
-                      No endpoints. Add one to start delivering.
-                    </Text>
-                  }
-                  renderRow={(row, update, remove) => {
-                    const url = inline.text(`url:${row.id}`, row.url, (next) => update({ url: next }), v.url());
-                    return (
-                      <div>
-                        <Space.Compact style={{ width: '100%' }}>
-                          <Input
-                            {...url.inputProps}
-                            aria-label="Endpoint URL"
-                            aria-invalid={url.error ? true : undefined}
-                            status={url.error ? 'error' : undefined}
-                            placeholder="https://hooks.example.com/deltaglider"
-                            style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 14 }}
-                          />
-                          <Button
-                            icon={<DeleteOutlined />}
-                            onClick={remove}
-                            title="Remove endpoint"
-                          />
-                        </Space.Compact>
-                        {url.error && (
-                          <Text role="alert" type="danger" style={{ display: 'block', fontSize: 12, marginTop: 4 }}>
-                            {url.error}
-                          </Text>
-                        )}
-                      </div>
-                    );
-                  }}
-                />
-              </FormField>
-
-              <FormField
-                label="Allow local receivers"
-                yamlPath="advanced.event_delivery.allow_local"
-                helpText="Lets endpoints use http:// and private or loopback addresses (a receiver on this host or network), like a backend's allow_local. Cloud-metadata addresses stay refused. Without it, such a URL is refused when you apply."
-              >
-                <Switch
-                  aria-label="Allow local receivers"
-                  checked={form.allow_local}
-                  onChange={(v) => setField({ allow_local: v })}
-                />
-              </FormField>
-
-              <FormField
-                label="Headers"
-                yamlPath="advanced.event_delivery.webhook_headers"
-                helpText="Static headers sent with every request — e.g. an Authorization bearer token. Values are stored encrypted and shown masked; leave a masked value untouched to keep it."
-              >
-                <RowListEditor<WebhookHeaderRow>
-                  items={form.headerRows}
-                  onChange={(headerRows) => setField({ headerRows })}
-                  newItem={() => ({
-                    id: nextId(),
-                    name: '',
-                    value: '',
-                    origName: '',
-                    masked: false,
-                  })}
-                  addLabel="Add header"
-                  emptyHint={
-                    <Text type="secondary" style={{ fontSize: 13 }}>
-                      No headers.
-                    </Text>
-                  }
-                  renderRow={(row, update, remove) => (
-                    <Space.Compact style={{ width: '100%' }}>
-                      <Input
-                        aria-label="Header name"
-                        value={row.name}
-                        onChange={(e) => update({ name: e.target.value })}
-                        placeholder="Authorization"
-                        style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 14, width: '40%' }}
-                      />
-                      <MaskedSecretInput
-                        aria-label="Header value"
-                        mode="sentinel"
-                        reveal
-                        value={row.value}
-                        masked={row.masked}
-                        // Typing unmasks: it's now a real, operator-entered value.
-                        onChange={(value) => update({ value, masked: false })}
-                        style={{ ...inputRadius, fontSize: 14, flex: 1 }}
-                      />
-                      <Button
-                        icon={<DeleteOutlined />}
-                        onClick={remove}
-                        title="Remove header"
-                      />
-                    </Space.Compact>
-                  )}
-                />
-              </FormField>
-            </div>
-          </>
-        ) : (
-          <SlackConnectorCard
-            form={form}
-            setField={setField}
-            nextId={nextId}
-            errors={liveErrors}
-            inputRadius={inputRadius}
-            updateUrl={updateUrl}
-            addUrl={addUrl}
-            removeUrl={removeUrl}
-            isNarrow={isNarrow}
-          />
-        )}
+          )}
+        />
       </div>
 
       <ApplyDialog

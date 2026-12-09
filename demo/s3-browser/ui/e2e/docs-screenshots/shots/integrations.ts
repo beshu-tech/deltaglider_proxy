@@ -7,7 +7,7 @@
  * requeue. Keep it last, here and in the capture order.
  */
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import type { Shot } from '../shot';
 import { BASE } from '../seed';
 
@@ -18,29 +18,36 @@ async function blur(page: Page): Promise<void> {
   await page.mouse.move(1, 1);
 }
 
-/** Delivery on, one endpoint with a bearer header, local receivers allowed. */
-async function fillWebhook(page: Page): Promise<void> {
+/** Delivery on, and one new destination with this name and type. */
+async function addDestination(page: Page, name: string, type: 'Webhook' | 'Slack'): Promise<Locator> {
   await page.getByRole('switch', { name: 'Enable delivery' }).click();
-  await page.getByRole('button', { name: 'Add endpoint' }).click();
-  await page.getByRole('textbox', { name: 'Endpoint URL' }).fill('https://events.acme.example/deltaglider');
-  await page.getByRole('button', { name: 'Add header' }).click();
-  await page.getByRole('textbox', { name: 'Header name' }).fill('Authorization');
-  await page.getByLabel('Header value').fill('Bearer events-token');
+  await page.getByRole('button', { name: /Add destination/ }).click();
+  const card = page.getByRole('region', { name: /^Destination / }).last();
+  await card.getByRole('textbox', { name: 'Destination name' }).fill(name);
+  if (type === 'Slack') await card.locator('label.ant-radio-button-wrapper', { hasText: /^Slack$/ }).click();
+  return page.getByRole('region', { name: `Destination ${name}` });
+}
+
+/** A webhook destination with a bearer header. */
+async function fillWebhook(page: Page): Promise<void> {
+  const card = await addDestination(page, 'events', 'Webhook');
+  await card.getByRole('textbox', { name: 'Endpoint URL' }).fill('https://events.acme.example/deltaglider');
+  await card.getByRole('button', { name: /Add header/ }).click();
+  await card.getByRole('textbox', { name: 'Header name' }).fill('Authorization');
+  await card.getByLabel('Header value').fill('Bearer events-token');
   await blur(page);
   await page.getByRole('button', { name: 'Review & apply' }).waitFor();
 }
 
-/** Delivery on in Slack format, in the given connection mode. */
+/** A Slack destination in the given connection mode. */
 async function slack(page: Page, mode: 'webhook' | 'bot'): Promise<void> {
-  await page.getByRole('switch', { name: 'Enable delivery' }).click();
-  await page.locator('label.ant-radio-button-wrapper', { hasText: /^Slack$/ }).click();
+  const card = await addDestination(page, mode === 'webhook' ? 'releases-chat' : 'ops', 'Slack');
   if (mode === 'webhook') {
-    await page.getByRole('button', { name: 'Add webhook URL' }).click();
-    await page.getByRole('textbox', { name: 'Incoming Webhook URL 1' }).fill('https://hooks.slack.com/services/T000/B000/XXXX');
+    await card.getByPlaceholder('https://hooks.slack.com/services/T000/B000/xxxx').fill('https://hooks.slack.com/services/T000/B000/XXXX');
   } else {
-    await page.locator('label.ant-radio-button-wrapper', { hasText: /^Bot token/ }).click();
-    await page.getByPlaceholder('xoxb-…').fill('xoxb-0000-0000-docs');
-    await page.getByPlaceholder('#deploys or C0123ABC').fill('#ops');
+    await card.locator('label.ant-radio-button-wrapper', { hasText: /^Bot token$/ }).click();
+    await card.getByPlaceholder('xoxb-…').fill('xoxb-0000-0000-docs');
+    await card.getByPlaceholder('#deploys or C0123ABC').fill('#ops');
   }
   await blur(page);
 }
@@ -52,33 +59,32 @@ export const INTEGRATIONS_SHOTS: Shot[] = [
   {
     id: 'events-enable',
     route: ROUTE,
-    alt: 'The Event delivery page with delivery off; callout 2 marks the Enable delivery switch, and Payload format is on Raw webhook.',
-    // Cropped to the delivery card: the folder of screenshots has a size budget.
-    // (The delivery strip shows only with pending or failed events.)
-    clip: { union: [{ role: 'switch', name: 'Enable delivery' }, { text: /^Raw posts the deltaglider/ }] },
+    alt: 'The Event delivery page with delivery off; callout 2 marks the Enable delivery switch, and no destination is configured yet.',
+    // Cropped to the settings and the empty destination list: the folder of screenshots has a size budget.
+    clip: { union: [{ role: 'switch', name: 'Enable delivery' }, { role: 'button', name: /Add destination/ }] },
     clipPadding: 48,
     annotations: [{ target: { role: 'switch', name: 'Enable delivery' }, kind: 'box', label: '2', side: 'right' }],
   },
   {
     id: 'events-endpoint',
     route: ROUTE,
-    alt: 'The raw webhook destination holds one endpoint and an Authorization header; callout 3 marks the endpoint URL, callout 4 marks the Allow local receivers switch, and callout 5 marks the header.',
+    alt: 'A webhook destination named events holds a URL and an Authorization header; callout 3 marks the name, callout 4 marks the URL, and callout 5 marks the header.',
     setup: async (page) => {
       await fillWebhook(page);
       await page.getByRole('textbox', { name: 'Endpoint URL' }).evaluate((el) => el.scrollIntoView({ block: 'center' }));
     },
-    clip: { union: [{ text: 'Endpoints', exact: true }, { role: 'textbox', name: 'Endpoint URL' }, { role: 'button', name: /Add header/ }, { label: 'Header value' }] },
+    clip: { union: [{ role: 'textbox', name: 'Destination name' }, { role: 'button', name: /Add header/ }, { label: 'Header value' }] },
     clipPadding: 72,
     annotations: [
-      { target: { role: 'textbox', name: 'Endpoint URL' }, kind: 'box', label: '3', side: 'right' },
+      { target: { role: 'textbox', name: 'Destination name' }, kind: 'box', label: '3', side: 'right' },
+      { target: { role: 'textbox', name: 'Endpoint URL' }, kind: 'box', label: '4', side: 'right' },
       { target: { union: [{ role: 'textbox', name: 'Header name' }, { label: 'Header value' }] }, kind: 'box', label: '5', side: 'right' },
-      { target: { role: 'switch', name: 'Allow local receivers' }, kind: 'box', label: '4', side: 'right' },
     ],
   },
   {
     id: 'events-apply',
     route: ROUTE,
-    alt: 'The review dialog shows the event_delivery change with the endpoint and the masked header; the arrow points at Apply and Persist.',
+    alt: 'The review dialog shows the event_delivery change with the new destination and its masked header; the arrow points at Apply and Persist.',
     // The dialog is taller than the default screen.
     viewport: { width: 1040, height: 1300 },
     setup: async (page) => {
@@ -95,29 +101,24 @@ export const INTEGRATIONS_SHOTS: Shot[] = [
   {
     id: 'events-slack-webhook',
     route: ROUTE,
-    alt: 'Event delivery in Slack format with an Incoming Webhook; callout 1 marks Slack in Payload format, callout 2 marks How to connect, and callout 3 marks the Incoming Webhook URL.',
+    alt: 'A Slack destination with an Incoming Webhook; callout 1 marks Slack in Type, callout 2 marks How to connect, and callout 3 marks the Incoming Webhook URL.',
     setup: async (page) => {
       await slack(page, 'webhook');
-      await page.getByText('Payload format', { exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.getByRole('textbox', { name: 'Destination name' }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
     },
     viewport: { width: 1040, height: 1000 },
-    clip: { union: [{ text: 'Payload format', exact: true }, { css: 'button[title="Remove webhook URL"]' }, { role: 'button', name: /Add webhook URL/ }] },
+    clip: { union: [{ role: 'textbox', name: 'Destination name' }, { placeholder: ':package:' }, { text: 'Live preview: what lands in the channel' }] },
     clipPadding: 56,
     annotations: [
       { target: { css: 'label.ant-radio-button-wrapper:has-text("Slack")' }, kind: 'box', label: '1', side: 'right' },
       { target: { text: 'How to connect', exact: true }, kind: 'callout', label: '2', side: 'right' },
-      {
-        target: { union: [{ role: 'textbox', name: 'Incoming Webhook URL 1' }, { css: 'button[title="Remove webhook URL"]' }] },
-        kind: 'box',
-        label: '3',
-        side: 'right',
-      },
+      { target: { label: 'Incoming Webhook URL' }, kind: 'box', label: '3', side: 'right' },
     ],
   },
   {
     id: 'events-slack-bot',
     route: ROUTE,
-    alt: 'Event delivery in Slack format with a bot token; callout 1 marks Bot token in How to connect, callout 2 marks the Bot token field, and callout 3 marks the Channel field.',
+    alt: 'A Slack destination with a bot token; callout 1 marks Bot token in How to connect, callout 2 marks the Bot token field, and callout 3 marks the Channel field.',
     setup: async (page) => {
       await slack(page, 'bot');
       await page.getByPlaceholder('#deploys or C0123ABC').evaluate((el) => el.scrollIntoView({ block: 'center' }));
@@ -131,23 +132,26 @@ export const INTEGRATIONS_SHOTS: Shot[] = [
     ],
   },
   {
-    id: 'events-slack-filter',
+    id: 'events-select',
     route: ROUTE,
-    alt: 'The What gets posted section of the Slack connector is open; the box marks the event kinds and the include and exclude prefix filters.',
+    alt: 'The Which events and Which objects fields of a destination; the box marks the event kinds, the bucket, the prefix and the include and exclude globs.',
     setup: async (page) => {
-      await slack(page, 'webhook');
-      const summary = page.getByText('What gets posted', { exact: true });
-      await summary.click();
-      await page.getByRole('button', { name: 'Add prefix glob' }).first().click();
-      await page.getByRole('textbox', { name: 'Include prefixes 1' }).fill('firmware/**');
-      await page.getByRole('button', { name: 'Add prefix glob' }).nth(1).click();
-      await page.getByRole('textbox', { name: 'Exclude prefixes 1' }).fill('**/*.tmp');
+      const card = await addDestination(page, 'releases-chat', 'Slack');
+      await card.getByPlaceholder('https://hooks.slack.com/services/T000/B000/xxxx').fill('https://hooks.slack.com/services/T000/B000/XXXX');
+      await card.getByRole('checkbox', { name: 'ObjectCreated' }).check();
+      await card.getByRole('textbox', { name: 'Bucket' }).fill('releases');
+      await card.getByPlaceholder('*.zip').fill('firmware/**');
+      await card.getByPlaceholder('*.tmp').fill('**/*.tmp');
       await blur(page);
-      await page.getByText('Event kinds', { exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.getByText('Which events', { exact: true }).evaluate((el) => {
+        el.scrollIntoView({ block: 'start' });
+        window.scrollBy(0, -32);
+      });
     },
+    viewport: { width: 1040, height: 1000 },
     annotations: [
       {
-        target: { union: [{ text: 'Event kinds', exact: true }, { role: 'textbox', name: 'Exclude prefixes 1' }] },
+        target: { union: [{ text: 'Which events', exact: true }, { placeholder: '*.tmp' }] },
         kind: 'box',
       },
     ],
@@ -168,7 +172,7 @@ export const INTEGRATIONS_SHOTS: Shot[] = [
           event_delivery: {
             enabled: true,
             // Port 9 (discard) is closed: every attempt fails at once.
-            webhook_urls: ['http://127.0.0.1:9/deltaglider'],
+            destinations: [{ name: 'events', type: 'webhook', url: 'http://127.0.0.1:9/deltaglider' }],
             allow_local: true,
             max_attempts: 1,
             tick_interval: '1s',

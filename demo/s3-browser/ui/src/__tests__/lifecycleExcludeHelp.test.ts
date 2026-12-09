@@ -1,15 +1,13 @@
-// Jobs QA lc #19: typing an exclude glob replaced the default
-// ".deltaglider/**", and the help text said the default protects the
-// config-sync prefix, so it read like a risk. The planner skips the proxy's
-// own keys in any case (is_internal_key in src/lifecycle/planner.rs); the
-// help text says so.
+// Jobs QA lc #19: an exclude glob read like the only guard of the config-sync
+// prefix. One predicate (is_user_object_key in src/storage/listing_facts.rs)
+// keeps every rule off the proxy's own keys, and the help text says so.
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 
 test('the exclude-globs help says the proxy never acts on its own keys', () => {
   const src = readFileSync(new URL('../components/LifecycleRuleFields.tsx', import.meta.url), 'utf8');
-  expect(src).toMatch(/never acts on its own \.deltaglider\/ and \.dg\/ keys, also when you replace the default pattern/);
-  const planner = readFileSync(new URL('../../../../../src/lifecycle/planner.rs', import.meta.url), 'utf8');
-  expect(planner).toMatch(/key\.starts_with\("\.deltaglider\/"\)/);
-  expect(planner).toMatch(/key\.starts_with\("\.dg\/"\)/);
+  expect(src).toMatch(/never acts on its own files below \.deltaglider\/ and \.dg\/, whatever the globs say/);
+  const facts = readFileSync(new URL('../../../../../src/storage/listing_facts.rs', import.meta.url), 'utf8');
+  expect(facts).toMatch(/pub const CONFIG_SYNC_DIR: &str = "\.deltaglider";/);
+  expect(facts).toMatch(/!segments\.any\(\|s\| s == CONFIG_SYNC_DIR\)/);
 });

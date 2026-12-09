@@ -54,6 +54,7 @@ export function verdictText(verdict: FilterVerdict, glob: string | undefined, ve
 function verbSingular(verb: string): string {
   if (verb === 'replicate') return 'Replicates';
   if (verb === 'are candidates') return 'Is a candidate';
+  if (verb === 'are sent') return 'Is sent';
   return verb;
 }
 

@@ -1,18 +1,31 @@
 /**
- * UX harvest D9/D10 on the Event delivery page: the number fields clamped
- * a typo ("-1" → the minimum) without a word, and a bad endpoint URL was
- * named only in a banner above the page.
+ * The Event delivery page: the number fields keep a typo and say what is
+ * wrong (UX harvest D9), a bad URL is named under its field (D10), and a new
+ * destination is sent as one entry of the whole `destinations` list.
  */
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import WebhookDeliveryPanel from '../components/WebhookDeliveryPanel';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
+const SECTION = '/_/api/admin/config/section/advanced';
+let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
-  mockFetch()
-    .on('GET', '/_/api/admin/config/section/advanced', json({ event_delivery: { enabled: true, webhook_urls: ['https://hooks.example.com/a'] } }))
+  http = mockFetch()
+    .on(
+      'GET',
+      SECTION,
+      json({
+        event_delivery: {
+          enabled: true,
+          destinations: [
+            { name: 'audit', type: 'webhook', url: 'https://hooks.example.com/a', headers: { authorization: '__redacted__' } },
+          ],
+        },
+      }),
+    )
     .on('GET', '/_/api/admin/config', json({ env_overrides: [] }))
     .on('GET', '/_/api/admin/event-outbox', json({ error: 'off' }, 500));
 });
@@ -39,6 +52,32 @@ test('a bad endpoint URL is named under its field', async () => {
   await user.clear(url);
   await user.type(url, 'not a url');
   await user.tab();
-  const row = url.closest('div')?.parentElement as HTMLElement;
-  expect(within(row).getByRole('alert')).toHaveTextContent('Enter a full URL that starts with https://.');
+  const destination = screen.getByRole('region', { name: 'Destination audit' });
+  expect(within(destination).getByText('Enter a full URL that starts with https://.')).toBeInTheDocument();
+});
+
+test('a Slack destination with a bot token is sent with the saved destination, its mask untouched', async () => {
+  const user = userEvent.setup();
+  http.on('POST', `${SECTION}/validate`, json({ ok: true, diff: { advanced: { event_delivery: { before: 'one destination', after: 'two destinations' } } } }));
+  http.on('PUT', SECTION, json({ ok: true }));
+  renderWithQuery(<WebhookDeliveryPanel />);
+  await user.click(await screen.findByRole('button', { name: /Add destination/ }));
+  const added = screen.getByRole('region', { name: 'Destination webhook' });
+  await user.click(within(added).getByRole('radio', { name: 'Slack' }).closest('label')!);
+  const name = within(added).getByRole('textbox', { name: 'Destination name' });
+  await user.clear(name);
+  await user.type(name, 'ops');
+  const slack = screen.getByRole('region', { name: 'Destination ops' });
+  await user.click(within(slack).getByRole('radio', { name: 'Bot token' }).closest('label')!);
+  await user.type(within(slack).getByPlaceholderText('xoxb-…'), 'xoxb-1');
+  await user.type(within(slack).getByRole('textbox', { name: 'Channel' }), '#ops');
+  await user.click(within(slack).getByRole('checkbox', { name: 'ObjectDeleted' }));
+  await user.click(screen.getByRole('button', { name: /Review & apply/ }));
+  await user.click(await screen.findByRole('button', { name: 'Apply and persist changes' }));
+  await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
+  const body = http.callsTo('PUT', SECTION)[0].body as { event_delivery: { destinations: unknown } };
+  expect(body.event_delivery.destinations).toEqual([
+    { name: 'audit', type: 'webhook', url: 'https://hooks.example.com/a', headers: { authorization: '__redacted__' } },
+    { name: 'ops', type: 'slack', channel: '#ops', bot_token: 'xoxb-1', events: ['ObjectDeleted'] },
+  ]);
 });

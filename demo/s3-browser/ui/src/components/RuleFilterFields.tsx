@@ -19,6 +19,8 @@ interface Props {
   onChange: (patch: { include_globs?: string[]; exclude_globs?: string[] }) => void;
   /** `storage.replication.rules[]` or `storage.lifecycle.rules[]`. */
   yamlBase: string;
+  /** The YAML names of the two lists; default `include_globs` / `exclude_globs`. */
+  globFields?: { include: string; exclude: string };
   /** What an included object does: "replicate", "are candidates". */
   verb: string;
   excludeHelp: string;
@@ -114,6 +116,7 @@ function FilterEditors({
   exclude,
   onChange,
   yamlBase,
+  globFields = { include: 'include_globs', exclude: 'exclude_globs' },
   excludeHelp,
   includeError,
   excludeError,
@@ -150,7 +153,7 @@ function FilterEditors({
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
       {lists.map((l) => (
-        <FormField key={l.list} label={l.label} yamlPath={`${yamlBase}.${l.list}_globs`} helpText={l.help}>
+        <FormField key={l.list} label={l.label} yamlPath={`${yamlBase}.${globFields[l.list]}`} helpText={l.help}>
           <GlobListTextArea
             value={l.value}
             onChange={l.commit}

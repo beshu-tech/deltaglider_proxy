@@ -282,7 +282,7 @@ export default function RuleEditor({
         onChange={onChange}
         yamlBase="storage.lifecycle.rules[]"
         verb="are candidates"
-        excludeHelp="One glob per line. The rule never acts on a matching object. The proxy never acts on its own .deltaglider/ and .dg/ keys, also when you replace the default pattern."
+        excludeHelp="One glob per line. The rule never acts on a matching object. The proxy never acts on its own files below .deltaglider/ and .dg/, whatever the globs say."
         includeError={includeError}
         excludeError={excludeError}
         inputRadius={inputRadius}
