@@ -203,10 +203,10 @@ async fn savings_endpoint_returns_null_pct_when_nothing_to_measure() {
     );
 }
 
-/// The dashboard's bucket-wide scan must agree with the endpoint:
-/// after running `POST /_/api/admin/diagnostics/scan/start`, the
-/// resulting `ScanResult.total_reference_bytes > 0` and the
-/// savings_percentage is < 99% — same regression, same fix.
+/// The dashboard's bucket-wide scan must agree with the endpoint: after a
+/// `scan` job (`POST /jobs {kind: "scan"}`), the kept result has
+/// `total_reference_bytes > 0` and the savings_percentage is < 99% — same
+/// regression, same fix.
 #[tokio::test]
 async fn dashboard_bucket_scan_reports_reference_bytes() {
     let server = TestServer::builder()
@@ -217,49 +217,19 @@ async fn dashboard_bucket_scan_reports_reference_bytes() {
     upload_sibling_family(&server, "releases/v2/").await;
 
     let admin = admin_http_client(&server.endpoint()).await;
-    // Trigger a fresh scan synchronously by hitting /start then
-    // polling /status until done.
-    let start_url = format!(
-        "{}/_/api/admin/diagnostics/scan/start?bucket={}",
-        server.endpoint(),
-        server.bucket()
-    );
-    let resp = admin.post(&start_url).send().await.expect("scan/start");
-    assert!(
-        resp.status().is_success(),
-        "scan/start failed: {}",
-        resp.status()
-    );
+    let ep = server.endpoint();
+    let job_id = common::start_job_ok(
+        &admin,
+        &ep,
+        "scan",
+        serde_json::json!({ "bucket": server.bucket() }),
+    )
+    .await;
+    let result = wait_for_scan(&admin, &ep, server.bucket()).await;
+    assert_eq!(result["state"], "done", "{result}");
+    assert_eq!(result["job_id"].as_i64(), Some(job_id), "{result}");
+    assert_eq!(result["last_run"]["status"], "completed", "{result}");
 
-    let status_url = format!(
-        "{}/_/api/admin/diagnostics/scan/status?bucket={}",
-        server.endpoint(),
-        server.bucket()
-    );
-    // Poll up to 10 s. Filesystem backend with 8×256KB files finishes
-    // in <1 s; we leave headroom for slow CI runners.
-    let mut last: Option<serde_json::Value> = None;
-    for _ in 0..40 {
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        let resp = admin.get(&status_url).send().await.expect("scan/status");
-        let v: serde_json::Value = resp.json().await.expect("status json");
-        // The endpoint returns either a Done frame or a Running frame.
-        if v.get("done").is_some() || v.get("Done").is_some() {
-            last = Some(v);
-            break;
-        }
-        // Some shapes nest it; treat presence of total_reference_bytes
-        // anywhere in the doc as "we have a completed scan".
-        let s = v.to_string();
-        if s.contains("total_reference_bytes") && !s.contains("\"running\"") {
-            last = Some(v);
-            break;
-        }
-    }
-    let result = last.expect("scan did not finish in 10 s");
-
-    // Extract total_reference_bytes wherever it lives in the response
-    // (the API may wrap the ScanResult in a `done` envelope).
     let total_ref = extract_u64(&result, "total_reference_bytes")
         .expect("total_reference_bytes missing — scan result is undercounting!");
     let total_stored = extract_u64(&result, "total_stored_bytes")
@@ -476,4 +446,200 @@ fn extract_f64(v: &serde_json::Value, key: &str) -> Option<f64> {
         }
     }
     None
+}
+
+/// The status of `bucket`'s scan once no scan of it is active.
+async fn wait_for_scan(admin: &reqwest::Client, ep: &str, bucket: &str) -> serde_json::Value {
+    let mut last = serde_json::Value::Null;
+    for _ in 0..200 {
+        last = scan_status(admin, ep, bucket).await;
+        if last["state"] != "running" {
+            return last;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the scan did not end in 20 s: {last}");
+}
+
+async fn scan_status(admin: &reqwest::Client, ep: &str, bucket: &str) -> serde_json::Value {
+    admin
+        .get(format!(
+            "{ep}/_/api/admin/diagnostics/scan/status?bucket={bucket}"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+/// P6d: a bucket scan is a job run. A second start joins the active scan;
+/// the run shows in the runs list with its bucket; a cancel ends it and
+/// the previous result stays; the usage Refresh joins the same run; a
+/// browser session of a non-admin starts none.
+#[tokio::test]
+async fn test_scan_is_a_job_run() {
+    let server = TestServer::builder()
+        .bucket("releases")
+        .bootstrap_password(TEST_BOOTSTRAP_PASSWORD)
+        // The scan waits before its walk: the run stays active.
+        .env("DGP_TEST_MAINTENANCE_OBJECT_STALL_MS", "1500")
+        .build()
+        .await;
+    upload_sibling_family(&server, "v1/").await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let scan = || serde_json::json!({ "bucket": "releases" });
+
+    let first = common::start_job_ok(&admin, &ep, "scan", scan()).await;
+    let done = wait_for_scan(&admin, &ep, "releases").await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(
+        done["total_objects"].as_u64(),
+        Some(NUM_SIBLINGS as u64),
+        "{done}"
+    );
+
+    // A second scan: the first result stays until it completes.
+    let id = common::start_job_ok(&admin, &ep, "scan", scan()).await;
+    assert!(id > first);
+    let joined = common::start_job_ok(&admin, &ep, "scan", scan()).await;
+    assert_eq!(joined, id, "a start while a scan is active joins it");
+    let running = scan_status(&admin, &ep, "releases").await;
+    assert_eq!(running["state"], "running", "{running}");
+    assert_eq!(running["job_id"].as_i64(), Some(id), "{running}");
+    let all: serde_json::Value = admin
+        .get(format!("{ep}/_/api/admin/diagnostics/scan/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        all["running"]["releases"]["job_id"].as_i64(),
+        Some(id),
+        "{all}"
+    );
+    assert_eq!(
+        all["buckets"]["releases"]["job_id"].as_i64(),
+        Some(first),
+        "{all}"
+    );
+
+    let runs: serde_json::Value = admin
+        .get(format!("{ep}/_/api/admin/jobs/runs?kind=scan"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ids: Vec<&str> = runs["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![format!("maintenance:{id}"), format!("maintenance:{first}")],
+        "{runs}"
+    );
+    let row: serde_json::Value = admin
+        .get(format!("{ep}/_/api/admin/jobs/maintenance:{id}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(row["kind"], "scan", "{row}");
+    assert_eq!(row["name"], "releases", "{row}");
+    assert_eq!(row["detail"]["what"], "totals", "{row}");
+
+    // A cancel ends it; the previous result stays.
+    let cancel = admin
+        .post(format!("{ep}/_/api/admin/jobs/maintenance:{id}/cancel"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cancel.status().as_u16(), 200);
+    let after = wait_for_scan(&admin, &ep, "releases").await;
+    assert_eq!(after["last_run"]["status"], "cancelled", "{after}");
+    assert_eq!(after["state"], "done", "{after}");
+    assert_eq!(after["job_id"].as_i64(), Some(first), "{after}");
+
+    // The usage Refresh starts a scan and joins it: two at once share one run.
+    let refresh = || {
+        admin
+            .post(format!("{ep}/_/api/admin/usage/refresh?bucket=releases"))
+            .send()
+    };
+    let (a, b) = tokio::join!(refresh(), refresh());
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_eq!((a.status().as_u16(), b.status().as_u16()), (200, 200));
+    let (a, b): (serde_json::Value, serde_json::Value) =
+        (a.json().await.unwrap(), b.json().await.unwrap());
+    assert_eq!(a["object_count"].as_u64(), Some(NUM_SIBLINGS as u64), "{a}");
+    assert_eq!(a, b);
+    let refreshed = scan_status(&admin, &ep, "releases").await;
+    let refresh_run = refreshed["job_id"].as_i64().unwrap();
+    assert!(refresh_run > id, "{refreshed}");
+    let runs: serde_json::Value = admin
+        .get(format!("{ep}/_/api/admin/jobs/runs?kind=scan"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        runs["runs"].as_array().unwrap().len(),
+        3,
+        "one run for both: {runs}"
+    );
+
+    // A browser session of a non-admin starts no scan.
+    let resp = admin
+        .post(format!("{ep}/_/api/admin/users"))
+        .json(&serde_json::json!({
+            "name": "dana",
+            "permissions": [{ "actions": ["read", "list"], "resources": ["*"] }],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 201);
+    let dana: serde_json::Value = resp.json().await.unwrap();
+    let lift = reqwest::Client::builder()
+        .cookie_store(true)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let resp = lift
+        .post(format!("{ep}/_/api/admin/session/browser-connect"))
+        .json(&serde_json::json!({
+            "access_key_id": dana["access_key_id"],
+            "secret_access_key": dana["secret_access_key"],
+            "endpoint": ep, "bucket": "", "region": "us-east-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let refused = common::start_job(&lift, &ep, "scan", scan()).await;
+    assert_eq!(refused.status().as_u16(), 403);
+    assert!(refused
+        .text()
+        .await
+        .unwrap()
+        .contains("admin_session_required"));
+    let hidden = lift
+        .get(format!("{ep}/_/api/admin/diagnostics/scan/status"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hidden.status().as_u16(), 403);
 }

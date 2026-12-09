@@ -29,11 +29,13 @@
 mod oneoffs;
 mod rules;
 mod runs;
+mod scans;
 pub mod status;
 
 pub use oneoffs::{CancelOutcome, GateArm, Lane, ADOPTED_SAMPLES, HELD_KINDS_SQL};
 pub use rules::{RuleKind, RuleState};
 pub use runs::{RunPageFilter, RunSelector, RunStatusFilter};
+pub use scans::ScanResultRow;
 pub use status::RunStatus;
 
 use rusqlite::{Connection, ToSql};
@@ -102,6 +104,10 @@ pub struct RunCounters {
     pub changed: i64,
     /// Move: items whose destination is their own source.
     pub in_place: i64,
+    /// Scan: the stored bytes of the scanned objects (`bytes` = their
+    /// original size) and the listing pages read.
+    pub stored_bytes: i64,
+    pub pages: i64,
 }
 
 impl RunCounters {

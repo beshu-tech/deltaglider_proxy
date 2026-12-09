@@ -48,7 +48,9 @@ pub enum StartTier {
 pub const fn start_tier(kind: Kind) -> Option<StartTier> {
     match kind {
         Kind::Replication | Kind::Lifecycle => None,
-        Kind::Reencrypt | Kind::Migrate | Kind::Backfill | Kind::Verify => Some(StartTier::Admin),
+        Kind::Reencrypt | Kind::Migrate | Kind::Backfill | Kind::Verify | Kind::Scan => {
+            Some(StartTier::Admin)
+        }
         Kind::Delete | Kind::Copy | Kind::Move => Some(StartTier::Browser),
     }
 }
@@ -84,6 +86,9 @@ pub async fn start_job(
             .await?
             .into_response(),
         Kind::Verify => super::replication::start_verify(&state, &headers, admin_params(p)?)
+            .await?
+            .into_response(),
+        Kind::Scan => super::bucket_scan::start_scan(&state, &headers, admin_params(p)?)
             .await?
             .into_response(),
         Kind::Delete => o::start_delete_job(&state, &session, &headers, admin_params(p)?)

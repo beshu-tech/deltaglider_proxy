@@ -26,7 +26,7 @@
  *
  * Animation: one choreographed timeline (ghost paints → bars + numbers
  * count together → settle pulse → shimmer). Session-gated, honours
- * prefers-reduced-motion, suppressed while live SSE frames stream.
+ * prefers-reduced-motion, suppressed while a scan's live counts update.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -106,7 +106,7 @@ interface Props {
   /** Buckets without a cached scan — powers the empty-state CTA. */
   unscannedCount: number;
   onScanMissing: () => void;
-  /** When a scan is streaming, suppress count-up so values track live frames. */
+  /** While a scan runs, suppress count-up so values track the live counts. */
   liveScanning: boolean;
 }
 

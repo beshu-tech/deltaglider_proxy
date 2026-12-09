@@ -34,9 +34,8 @@
 //! HA caveat: the cache is per-instance. After a PUT routed to
 //! instance A, instance B can serve pre-PUT savings up to 5 min later.
 //! That window is intentional: the chip is a fingerprint, not an
-//! invoice. Operators wanting cross-instance freshness invoke
-//! `/_/api/admin/diagnostics/scan/start` which writes to a shared
-//! disk-cached `ScanResult`.
+//! invoice. Operators wanting a full count start a `scan` job
+//! (`POST /_/api/admin/jobs {kind: "scan"}`).
 
 use super::path_guard::{AdminBucket, AdminObjectPath};
 use crate::api::admin::extract::AdminQuery;

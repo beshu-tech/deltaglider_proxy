@@ -11,17 +11,17 @@
  * Data path (post v0.10):
  *   - `useBucketScans()` (shared with BucketScanCard, polled every 30 s)
  *     reads `getAllBucketScans()`. That returns every
- *     bucket the server has a cached scan for, loaded from
- *     `.deltaglider_scans/<bucket>.json` on disk — survives restarts.
+ *     bucket the server has a kept scan result for (in the jobs
+ *     database) — survives restarts.
  *     KPIs render IMMEDIATELY off this cache; no spinner unless
  *     truly cold.
  *   - In parallel, `listBuckets()` learns the FULL bucket roster so
  *     we know which buckets have NO cache yet ("unscanned").
  *   - The user can click **Re-scan all** to walk every bucket
- *     sequentially via SSE. Each bucket streams progress; on `done`
- *     we invalidate that query so the panels reflect the
- *     newly-persisted totals. The next bucket in the queue starts.
- *   - **Stop** cancels the bucket that's currently streaming. The
+ *     sequentially: each bucket's scan is a job whose status is polled;
+ *     when it ends we invalidate that query so the panels reflect the
+ *     newly kept totals. The next bucket in the queue starts.
+ *   - **Stop** cancels the scan job of the bucket that runs now. The
  *     queue is dropped. Whatever was already persisted stays
  *     persisted — there is no "rollback".
  *
@@ -63,7 +63,7 @@ export interface BucketRow {
   objectCount: number;
   /** ISO completion date — null when this bucket has no cached scan yet. */
   completedAt: string | null;
-  /** True while this bucket's SSE feed is open. */
+  /** True while this bucket's scan runs. */
   scanning: boolean;
   /** Per-bucket live progress, only set while `scanning`. */
   progress?: BucketScanProgress;
@@ -85,7 +85,7 @@ export default function AnalyticsSection({ config }: Props) {
    * The two state slices that together define the analytics view:
    *   - `scans` is the disk-backed cache (server-persisted). Source
    *     of truth for "what totals do I display".
-   *   - `liveProgress` is the SSE frame for whatever bucket is being
+   *   - `liveProgress` is the polled count of whatever bucket is being
    *     scanned RIGHT NOW. Renders the per-row pulse and overrides
    *     that one bucket's totals until its scan completes.
    *   - `queue` is the list of buckets remaining in a "Re-scan all"
@@ -143,7 +143,7 @@ export default function AnalyticsSection({ config }: Props) {
   // RE-ATTACH on mount: scans run server-side and keep going even if the
   // operator navigates away (this component unmounts). The first read after
   // mount carries the server's `running` map; re-seed the fan-out queue with
-  // any in-flight buckets — the queue-follow effect then re-opens SSE and live
+  // any in-flight buckets — the queue-follow effect then joins the scan and live
   // progress resumes, instead of the dashboard showing nothing. This is the
   // core fix for "scan lost on navigation".
   const reattached = useRef(false);
@@ -195,7 +195,7 @@ export default function AnalyticsSection({ config }: Props) {
 
   /**
    * Synthesise per-bucket rows from the cache map + live progress.
-   * The "scanning" flag lights up the row whose SSE is open right
+   * The "scanning" flag lights up the row whose scan runs right
    * now (lets the chart paint a subtle progress underline and the
    * table show "scanning…").
    */

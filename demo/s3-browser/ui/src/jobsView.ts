@@ -364,6 +364,8 @@ export function kindLabel(kind: JobKind): string {
       return 'Move';
     case 'verify':
       return 'Verify';
+    case 'scan':
+      return 'Bucket scan';
     default:
       return kind;
   }
@@ -997,6 +999,8 @@ function kindWords(kind: JobKind, verb?: LifecycleVerb): KindWords {
       return { done: 'copied', skipped: 'kept an existing object', nothing: 'nothing to move' };
     case 'verify':
       return { done: 'matched', skipped: 'not read', nothing: 'nothing to compare' };
+    case 'scan':
+      return { done: 'counted', skipped: 'skipped', nothing: 'the bucket is empty' };
     default:
       return { done: 'processed', skipped: 'skipped', nothing: 'nothing to do' };
   }
@@ -1031,6 +1035,8 @@ export function phaseWord(kind: JobKind, phase: string | null | undefined): stri
       return 'copying';
     case 'deleting':
       return 'deleting';
+    case 'listing':
+      return kind === 'scan' ? 'listing the bucket' : 'listing';
     case 'listing_source':
       return 'listing the source';
     case 'listing_destination':
@@ -1378,6 +1384,7 @@ export function oneOffDefinition(row: JobRow, nowSec: number): Array<[string, st
       d.scope === 'unresolved' ? 'only the objects the last verify could not read' : 'every object of the rule',
     ]);
   }
+  if (row.kind === 'scan') out.push(['Counts', 'objects, original bytes and stored bytes of the whole bucket']);
   if (row.kind === 'backfill-metadata' && typeof d.refresh_last_modified === 'boolean')
     out.push([
       'Last-Modified',

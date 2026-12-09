@@ -40,6 +40,7 @@ pub enum Kind {
     Copy,
     Move,
     Verify,
+    Scan,
 }
 
 /// An operator action on a job (`POST /jobs/:id/:action`).
@@ -84,7 +85,7 @@ impl Action {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 10] = [
         Self::Replication,
         Self::Lifecycle,
         Self::Reencrypt,
@@ -94,6 +95,7 @@ impl Kind {
         Self::Copy,
         Self::Move,
         Self::Verify,
+        Self::Scan,
     ];
 
     /// The wire and database word (`job_runs.kind`).
@@ -108,6 +110,7 @@ impl Kind {
             Self::Copy => crate::maintenance::bulk_copy::COPY,
             Self::Move => crate::maintenance::bulk_copy::MOVE,
             Self::Verify => crate::replication::verify::KIND,
+            Self::Scan => crate::api::admin::bucket_scan::KIND,
         }
     }
 
@@ -160,20 +163,33 @@ impl Kind {
             | Self::Delete
             | Self::Copy
             | Self::Move
-            | Self::Verify => &[A::Cancel, A::Delete],
+            | Self::Verify
+            | Self::Scan => &[A::Cancel, A::Delete],
+        }
+    }
+
+    /// The `scope` field of a run row that names the kind's shared lease,
+    /// for a one-off whose lease is not its bucket.
+    pub const fn lease_scope_field(self) -> Option<&'static str> {
+        match self {
+            Self::Verify => Some("$.rule"),
+            Self::Scan => Some("$.scan"),
+            _ => None,
         }
     }
 
     /// The cross-instance lease of a run, under `_dgp/leases/<namespace>/`:
     /// a rule kind leases its rule; a one-off that holds its bucket leases
     /// the bucket (one namespace for every such kind: one job per bucket
-    /// across instances); a verify leases its rule. A browser job takes none.
+    /// across instances); a verify leases its rule, a scan its bucket and
+    /// what it collects. A browser job takes none.
     pub const fn lease_namespace(self) -> Option<&'static str> {
         match self {
             Self::Replication => Some("replication"),
             Self::Lifecycle => Some("lifecycle"),
             Self::Reencrypt | Self::Migrate | Self::Backfill => Some("bucket"),
             Self::Verify => Some("verify"),
+            Self::Scan => Some("scan"),
             Self::Delete | Self::Copy | Self::Move => None,
         }
     }
@@ -278,7 +294,7 @@ mod tests {
     #[test]
     fn capability_matrix() {
         use Action as A;
-        let table: [(Kind, &[Action]); 9] = [
+        let table: [(Kind, &[Action]); 10] = [
             (
                 Kind::Replication,
                 &[A::Pause, A::Resume, A::RunNow, A::Delete, A::Kill],
@@ -301,6 +317,7 @@ mod tests {
             (Kind::Copy, &[A::Cancel, A::Delete]),
             (Kind::Move, &[A::Cancel, A::Delete]),
             (Kind::Verify, &[A::Cancel, A::Delete]),
+            (Kind::Scan, &[A::Cancel, A::Delete]),
         ];
         for (kind, caps) in table {
             assert_eq!(kind.caps(), caps, "{kind}");
@@ -344,8 +361,15 @@ mod tests {
                 None,
                 None,
                 Some("verify"),
+                Some("scan"),
             ]
         );
+        // A one-off with a lease that is not its bucket names it in its scope.
+        for k in Kind::ALL {
+            let keyed =
+                k.lease_namespace().is_some() && k.rule_kind().is_none() && !k.holds_bucket();
+            assert_eq!(k.lease_scope_field().is_some(), keyed, "{k}");
+        }
         // A rule kind's namespace is its word: the S3 lease objects of a
         // running cluster keep their names.
         for k in [Kind::Replication, Kind::Lifecycle] {

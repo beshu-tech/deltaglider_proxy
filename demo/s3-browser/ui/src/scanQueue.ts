@@ -1,18 +1,19 @@
 /**
  * The "scan these buckets one after another" queue of the dashboard card
  * and the analytics page (review A10, C5). Pure: `useBucketScanQueue` runs
- * the side effects (start, SSE stream, stop).
+ * the side effects (start the scan job, poll its status, cancel it).
  *
  * Rules:
- *  - a frame or a lost stream for a bucket that is not the head (a late
- *    frame of a stopped scan) changes nothing;
- *  - a terminal frame (`finished`, or an `error`) moves to the next bucket,
- *    and an error becomes the notice;
- *  - a lost progress stream stops the queue: the scan may still run, and a
- *    second scan must not start beside it;
+ *  - the end of a scan of a bucket that is not the head (a late answer
+ *    for a stopped scan) changes nothing;
+ *  - the end of the head's scan moves to the next bucket, and an error
+ *    becomes the notice;
+ *  - a status that cannot be read stops the queue: the scan may still
+ *    run, and a second scan must not start beside it;
  *  - a start that fails moves to the next bucket, with a notice.
  */
-import type { BucketScanProgress } from './adminApi/bucketScan';
+import type { BucketScanRun } from './adminApi/bucketScan';
+import { isActiveJobStatus } from './jobsView';
 import { noun } from './utils';
 
 export interface ScanQueueState {
@@ -26,8 +27,8 @@ export type ScanQueueEvent =
   | { type: 'replace'; buckets: string[] }
   | { type: 'append'; bucket: string }
   | { type: 'seed'; buckets: string[] }
-  | { type: 'frame'; frame: BucketScanProgress }
-  | { type: 'streamLost'; bucket: string }
+  | { type: 'ended'; bucket: string; error: string | null }
+  | { type: 'statusLost'; bucket: string }
   | { type: 'startFailed'; bucket: string; error: string }
   | { type: 'stop' }
   | { type: 'stopOne'; bucket: string };
@@ -45,19 +46,17 @@ export function scanQueueReducer(state: ScanQueueState, event: ScanQueueEvent): 
         : { ...state, queue: [...state.queue, event.bucket] };
     case 'seed':
       return state.queue.length > 0 ? state : { ...state, queue: [...event.buckets] };
-    case 'frame': {
-      const { frame } = event;
-      if (frame.bucket !== head || !(frame.finished || frame.error)) return state;
+    case 'ended':
+      if (event.bucket !== head) return state;
       return {
         queue: state.queue.slice(1),
-        notice: frame.error ? `The scan of ${frame.bucket} did not complete: ${frame.error}` : state.notice,
+        notice: event.error ? `The scan of ${event.bucket} did not complete: ${event.error}` : state.notice,
       };
-    }
-    case 'streamLost':
+    case 'statusLost':
       if (event.bucket !== head) return state;
       return {
         queue: [],
-        notice: `The progress of the scan of ${event.bucket} was lost. The scan can still run; its result shows when it ends.`,
+        notice: `The status of the scan of ${event.bucket} could not be read. The scan can still run; its result shows when it ends.`,
       };
     case 'startFailed':
       if (event.bucket !== head) return state;
@@ -80,4 +79,15 @@ export function scanQueueReducer(state: ScanQueueState, event: ScanQueueEvent): 
 export function scanCallToAction(unscanned: number, total: number): string {
   if (unscanned >= total) return total === 1 ? 'Scan the bucket' : 'Scan all buckets';
   return `Scan ${unscanned} more ${noun(unscanned, 'bucket')}`;
+}
+
+/**
+ * How the scan run `run` ended: `undefined` while it is active, `null` when
+ * it completed, else why it did not.
+ */
+export function scanRunEnd(run: BucketScanRun): string | null | undefined {
+  if (isActiveJobStatus(run.status)) return undefined;
+  if (run.status === 'completed') return null;
+  if (run.status === 'cancelled') return 'the scan was cancelled';
+  return run.note ?? `the scan ended as ${run.status}`;
 }

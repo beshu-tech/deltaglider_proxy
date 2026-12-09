@@ -17,7 +17,15 @@ import { BASE, adminJson } from './core';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 
 /** The kinds that `POST /api/admin/jobs` starts (a rule runs with run-now). */
-export type StartJobKind = 'delete' | 'copy' | 'move' | 'reencrypt' | 'backfill-metadata' | 'migrate' | 'verify';
+export type StartJobKind =
+  | 'delete'
+  | 'copy'
+  | 'move'
+  | 'reencrypt'
+  | 'backfill-metadata'
+  | 'migrate'
+  | 'verify'
+  | 'scan';
 
 /** The answer of `POST /api/admin/jobs`. */
 export interface JobStarted {

@@ -35,7 +35,7 @@ interface ScanStatusBannerProps {
  *     scanned X ago". No ghosting, no spinner.
  *   - Click a scan action → banner switches to a live progress row with
  *     bucket name, objects scanned, bytes seen, Stop.
- *   - The KPIs and panels below update LIVE per SSE frame so you can
+ *   - The KPIs and panels below update LIVE per status poll so you can
  *     watch the totals tick up rather than wait for the whole bucket
  *     to finish.
  */

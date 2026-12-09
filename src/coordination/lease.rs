@@ -124,15 +124,16 @@ enum LocalRow {
     Rule(RuleKind),
     /// A one-off's bucket: the claim's row is the node-local holder.
     Bucket,
-    /// A verify of a rule: its claimed run row (one active per rule).
-    Verify,
+    /// A verify of a rule or a scan of a bucket: its claimed run row (one
+    /// active per lease key).
+    Keyed(Kind),
 }
 
 fn local_row(kind: Kind) -> Result<LocalRow, LeaseError> {
     namespace_of(kind)?;
     Ok(match kind.rule_kind() {
         Some(rule) => LocalRow::Rule(rule),
-        None if kind == Kind::Verify => LocalRow::Verify,
+        None if kind.lease_scope_field().is_some() => LocalRow::Keyed(kind),
         None => LocalRow::Bucket,
     })
 }
@@ -192,9 +193,9 @@ impl CoordinationLease for LocalLease {
                 .jobs()
                 .oneoff_holder_of_bucket(rule)
                 .map(|h| h.is_some_and(|j| j.lease_expires_at.is_some_and(|at| at >= now))),
-            LocalRow::Verify => db
+            LocalRow::Keyed(kind) => db
                 .jobs()
-                .oneoff_latest_verify(rule, true)
+                .oneoff_latest_by(kind, rule, true)
                 .map(|h| h.is_some_and(|j| j.lease_expires_at.is_some_and(|at| at >= now))),
         }
         .map_err(LeaseError::backend)

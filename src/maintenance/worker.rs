@@ -462,11 +462,14 @@ pub(crate) struct JobDeps<'a> {
 type SharedLease = Option<(Arc<DynCoordinationLease<'static>>, Kind, String)>;
 
 /// Pure: what the shared lease of a one-off names: the rule of a verify,
-/// else the bucket.
+/// the bucket and what it collects of a scan, else the bucket.
 fn lease_key(kind: Kind, job: &JobRun) -> String {
     match kind {
         Kind::Verify => crate::replication::verify::parse_params(job.params.as_deref())
             .map(|p| p.rule)
+            .unwrap_or_default(),
+        Kind::Scan => crate::api::admin::bucket_scan::parse_params(job.params.as_deref())
+            .map(|p| p.lease_key())
             .unwrap_or_default(),
         _ => job.bucket.clone(),
     }
@@ -488,6 +491,7 @@ async fn take_shared_lease(
     let key = lease_key(kind, job);
     let what = match kind {
         Kind::Verify => format!("the verify of rule '{key}'"),
+        Kind::Scan => format!("the scan '{key}'"),
         _ => format!("a job on bucket '{key}'"),
     };
     let now = current_unix_seconds();
@@ -520,6 +524,7 @@ struct DeleteJob<'a>(OneoffJob<'a>);
 struct CopyJob<'a>(OneoffJob<'a>);
 struct MoveJob<'a>(OneoffJob<'a>);
 struct VerifyJob<'a>(OneoffJob<'a>);
+struct ScanJob<'a>(OneoffJob<'a>);
 
 impl JobKind for ReencryptJob<'_> {
     const KIND: Kind = Kind::Reencrypt;
@@ -615,6 +620,19 @@ impl JobKind for VerifyJob<'_> {
         let engine = j.state.engine.load().clone();
         Box::pin(crate::replication::verify::run_verify(
             j.config, &engine, j.db, ctx, j.job,
+        ))
+        .await
+    }
+}
+
+impl JobKind for ScanJob<'_> {
+    const KIND: Kind = Kind::Scan;
+    type Outcome = ();
+
+    async fn run(&self, ctx: &RunCtx) -> Result<(), Stop> {
+        let j = &self.0;
+        Box::pin(crate::api::admin::bucket_scan::run_scan(
+            j.state, j.db, ctx, j.job,
         ))
         .await
     }
@@ -729,6 +747,7 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
         Some(Kind::Copy) => run_kind(CopyJob(one), &run, job.id).await,
         Some(Kind::Move) => run_kind(MoveJob(one), &run, job.id).await,
         Some(Kind::Verify) => run_kind(VerifyJob(one), &run, job.id).await,
+        Some(Kind::Scan) => run_kind(ScanJob(one), &run, job.id).await,
         _ => Err(format!("unknown maintenance job kind '{}'", job.kind).into()),
     };
     // Stop renewing; release the bucket lease.
@@ -993,10 +1012,10 @@ fn backend_check(
     // A migrate writes its copies through the staging route (the target
     // storage): the encryption witness is asked about it too.
     let mut buckets = vec![job.bucket.clone()];
-    // A migrate writes past a read-only bucket; a verify only reads.
+    // A migrate writes past a read-only bucket; a verify and a scan only read.
     let past_read_only = matches!(
         job.kind.as_str(),
-        "migrate" | crate::replication::verify::KIND
+        "migrate" | crate::replication::verify::KIND | crate::api::admin::bucket_scan::KIND
     );
     buckets.extend(migrate.map(|p| p.transient_key));
     let check = super::gate::BackendCheck::new(state.clone(), config.clone(), buckets, backends);

@@ -49,6 +49,7 @@ pub(crate) const JOBS_ONLY_TABLES: &[&str] = &[
     "encrypts_record",
     "sync_floors",
     "verify_results",
+    "scan_results",
 ];
 
 /// The most a `-wal` file keeps after a checkpoint (`journal_size_limit`).
@@ -409,6 +410,16 @@ CREATE TABLE IF NOT EXISTS verify_results (
     scanned_at   INTEGER NOT NULL,
     in_sync      INTEGER NOT NULL,
     outcome_json TEXT NOT NULL
+);
+-- The kept result of the newest completed scan job of each bucket and
+-- what it collects (`job_store::scans`).
+CREATE TABLE IF NOT EXISTS scan_results (
+    bucket       TEXT NOT NULL,
+    what         TEXT NOT NULL,
+    run_id       INTEGER NOT NULL,
+    completed_at INTEGER NOT NULL,
+    result_json  TEXT NOT NULL,
+    PRIMARY KEY (bucket, what)
 );
 ";
 

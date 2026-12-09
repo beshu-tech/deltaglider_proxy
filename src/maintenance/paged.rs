@@ -201,7 +201,8 @@ pub(crate) async fn list_job_keys_healing_facts(
 
 /// Test seam (`DGP_TEST_MAINTENANCE_OBJECT_STALL_MS`, debug builds only):
 /// how long each object of every paged phase (and each page of a delete
-/// job or of a verify listing) waits, so a test can send requests while the job is still running.
+/// job or of a verify listing, and a scan once) waits, so a test can send
+/// requests while the job is still running.
 /// Off in production.
 pub(crate) fn object_stall_ms() -> u64 {
     crate::config::test_seams::test_seams().maintenance_object_stall_ms

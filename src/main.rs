@@ -1200,9 +1200,6 @@ async fn async_main(
         delta_efficiency_scanner: Arc::new(
             deltaglider_proxy::api::admin::DeltaEfficiencyScanner::new(),
         ),
-        bucket_scanner: deltaglider_proxy::api::admin::BucketScanner::load(
-            std::path::PathBuf::from(".deltaglider_scans"),
-        ),
         savings_cache,
         rate_limiter,
         config_sync,

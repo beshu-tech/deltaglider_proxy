@@ -1,18 +1,21 @@
 /**
- * Runs the bucket scan queue (`scanQueue.ts`): it starts the head bucket's
- * scan, follows its SSE progress stream, and calls `onSettled` when a scan
- * ends. One source per head, closed by identity, so a late frame or error
- * of a previous bucket never touches the next one.
+ * Runs the bucket scan queue (`scanQueue.ts`): it starts (or joins) the
+ * head bucket's scan job, polls the bucket's scan status, and calls
+ * `onSettled` when that run ends. One poll per head, closed by identity, so
+ * a late answer for a previous bucket never touches the next one.
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { message } from 'antd';
 import {
+  getBucketScan,
   startBucketScan,
   stopBucketScan,
-  subscribeBucketScan,
   type BucketScanProgress,
 } from '../adminApi/bucketScan';
-import { initialScanQueue, scanQueueReducer } from '../scanQueue';
+import { initialScanQueue, scanQueueReducer, scanRunEnd } from '../scanQueue';
+
+/** How often the head's status is read while its scan runs. */
+const SCAN_POLL_MS = 1000;
 
 export function useBucketScanQueue(onSettled: () => void) {
   const [state, dispatch] = useReducer(scanQueueReducer, initialScanQueue);
@@ -21,43 +24,59 @@ export function useBucketScanQueue(onSettled: () => void) {
   useEffect(() => {
     onSettledRef.current = onSettled;
   }, [onSettled]);
+  // The run of the head, for Stop.
+  const jobRef = useRef<{ bucket: string; jobId: number } | null>(null);
   const head = state.queue[0];
 
   useEffect(() => {
     if (!head) return;
     let open = true;
-    startBucketScan(head).catch((e: unknown) => {
-      if (open) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const close = () => {
+      open = false;
+      setProgress(null);
+    };
+    const poll = async (jobId: number) => {
+      let status;
+      try {
+        status = await getBucketScan(head);
+      } catch {
+        if (!open) return;
+        close();
+        dispatch({ type: 'statusLost', bucket: head });
+        return;
+      }
+      if (!open) return;
+      const run = status.last_run;
+      const end = run && run.job_id === jobId ? scanRunEnd(run) : undefined;
+      if (end !== undefined) {
+        close();
+        onSettledRef.current();
+        dispatch({ type: 'ended', bucket: head, error: end });
+        return;
+      }
+      if (status.state === 'running' && status.job_id === jobId) setProgress(status);
+      timer = setTimeout(() => void poll(jobId), SCAN_POLL_MS);
+    };
+    startBucketScan(head).then(
+      ({ job_id }) => {
+        if (!open) return;
+        jobRef.current = { bucket: head, jobId: job_id };
+        void poll(job_id);
+      },
+      (e: unknown) => {
+        if (!open) return;
+        open = false;
         dispatch({
           type: 'startFailed',
           bucket: head,
           error: e instanceof Error ? e.message : String(e),
         });
-      }
-    });
-    const close = subscribeBucketScan(
-      head,
-      (frame) => {
-        if (!open || frame.bucket !== head) return;
-        if (frame.finished || frame.error) {
-          setProgress(null);
-          onSettledRef.current();
-        } else {
-          setProgress(frame);
-        }
-        dispatch({ type: 'frame', frame });
-      },
-      () => {
-        if (!open) return;
-        open = false;
-        close();
-        setProgress(null);
-        dispatch({ type: 'streamLost', bucket: head });
       },
     );
     return () => {
       open = false;
-      close();
+      clearTimeout(timer);
     };
   }, [head]);
 
@@ -65,27 +84,29 @@ export function useBucketScanQueue(onSettled: () => void) {
     if (state.notice) message.warning(state.notice);
   }, [state.notice]);
 
+  const cancelHead = useCallback((bucket: string) => {
+    const job = jobRef.current;
+    if (job && job.bucket === bucket) stopBucketScan(job.jobId).catch(() => {});
+    jobRef.current = null;
+    setProgress(null);
+  }, []);
   const replace = useCallback((buckets: string[]) => dispatch({ type: 'replace', buckets }), []);
   const append = useCallback((bucket: string) => dispatch({ type: 'append', bucket }), []);
   const seed = useCallback((buckets: string[]) => dispatch({ type: 'seed', buckets }), []);
   const stop = useCallback(() => {
-    if (head) stopBucketScan(head).catch(() => {});
-    setProgress(null);
+    if (head) cancelHead(head);
     dispatch({ type: 'stop' });
-  }, [head]);
+  }, [head, cancelHead]);
   const stopOne = useCallback(
     (bucket: string) => {
-      if (bucket === head) {
-        stopBucketScan(bucket).catch(() => {});
-        setProgress(null);
-      }
+      if (bucket === head) cancelHead(bucket);
       dispatch({ type: 'stopOne', bucket });
     },
-    [head],
+    [head, cancelHead],
   );
 
-  // Progress of the head only: a frame of a bucket that left the queue
-  // is never shown.
+  // Progress of the head only: the counts of a bucket that left the queue
+  // are never shown.
   const live = progress && progress.bucket === head ? progress : null;
   return { queue: state.queue, live, notice: state.notice, replace, append, seed, stop, stopOne };
 }

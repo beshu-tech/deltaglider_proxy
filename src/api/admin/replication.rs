@@ -266,7 +266,11 @@ pub(crate) async fn start_verify(
     }
     let job_id = {
         let db = plane.db.lock().await;
-        if db.jobs().oneoff_latest_verify(&rule.name, true)?.is_some() {
+        if db
+            .jobs()
+            .oneoff_latest_by(crate::jobs::Kind::Verify, &rule.name, true)?
+            .is_some()
+        {
             return Err(AdminError::conflict(
                 "a verify of this rule is already active — cancel it or wait for its end",
             ));
@@ -315,7 +319,9 @@ pub async fn verify_status(state: Arc<AdminState>, name: String) -> Result<Verif
         return Ok(verify::verify_view(None, None));
     };
     let db = db.lock().await;
-    let run = db.jobs().oneoff_latest_verify(&name, false)?;
+    let run = db
+        .jobs()
+        .oneoff_latest_by(crate::jobs::Kind::Verify, &name, false)?;
     Ok(verify::verify_view(
         run.as_ref(),
         verify::kept_outcome(&db, &name),

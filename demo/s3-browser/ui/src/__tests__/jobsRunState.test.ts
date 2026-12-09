@@ -210,6 +210,23 @@ test('oneOffDefinition: a verify names its rule, what it reads and its phase', (
   assert.equal(kindLabel('verify'), 'Verify');
 });
 
+test('oneOffDefinition: a bucket scan says what it counts and its phase', () => {
+  const v = row({
+    id: 'maintenance:10',
+    kind: 'scan',
+    name: 'releases',
+    trigger: 'oneoff',
+    status: 'running',
+    phase: 'listing',
+    started_at: 190,
+    detail: { what: 'totals' },
+  });
+  const d = Object.fromEntries(oneOffDefinition(v, 200));
+  assert.equal(d['Counts'], 'objects, original bytes and stored bytes of the whole bucket');
+  assert.equal(d['Phase'], 'listing the bucket');
+  assert.equal(kindLabel('scan'), 'Bucket scan');
+});
+
 test('oneOffDefinition of a move: destination, the existing-object rule, and the deleted sources', () => {
   const mv = row({
     id: 'maintenance:9',

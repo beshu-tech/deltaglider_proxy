@@ -437,9 +437,15 @@ fn jobs_start_only_through_the_one_start_route() {
                 "start_delete_job",
                 "start_transfer_job",
                 "start_verify",
+                "start_scan",
             ],
         )
     });
+    // The usage Refresh is the one other start of a scan (it waits for it).
+    offenders.extend(crate::source_scan::ast::outside(
+        &["src/api/admin/scanner.rs", "src/api/admin/bucket_scan.rs"],
+        |src| calls_to(src, &["run_to_end"]),
+    ));
     offenders.extend(crate::source_scan::ast::outside(
         &[
             "src/config_db/job_store/",
@@ -447,6 +453,7 @@ fn jobs_start_only_through_the_one_start_route() {
             "src/api/admin/maintenance.rs",
             "src/api/admin/objects.rs",
             "src/api/admin/replication.rs",
+            "src/api/admin/bucket_scan.rs",
             // The re-encrypt job that boot queues for a never-encrypted bucket.
             "src/maintenance/conversion.rs",
         ],

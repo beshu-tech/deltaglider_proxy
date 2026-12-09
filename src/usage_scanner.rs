@@ -680,6 +680,23 @@ pub(crate) mod test_support {
         (engine, fake, endpoint)
     }
 
+    /// An app state on a fake S3 with bucket `b` and a usage counter.
+    pub(crate) async fn counted_state() -> (
+        Arc<crate::api::handlers::AppState>,
+        Arc<FakeS3>,
+        String,
+        Arc<crate::bucket_usage::BucketUsage>,
+    ) {
+        let (engine, fake, endpoint) = fake_s3_engine().await;
+        let usage = Arc::new(crate::bucket_usage::BucketUsage::in_memory().unwrap());
+        let engine = engine.with_bucket_usage(Some(usage.clone()));
+        let mut state = Arc::try_unwrap(crate::api::handlers::AppState::for_tests(engine))
+            .ok()
+            .expect("a new state has one owner");
+        state.bucket_usage = Some(usage.clone());
+        (Arc::new(state), fake, endpoint, usage)
+    }
+
     /// PUT `b/<key>` straight into the fake, past the proxy write path.
     pub(crate) async fn put_raw(endpoint: &str, key: &str, body: &[u8]) {
         put_raw_with(&reqwest::Client::new(), endpoint, key, body).await

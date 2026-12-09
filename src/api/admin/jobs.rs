@@ -88,6 +88,7 @@ fn kinds_of(sub: JobSubsystem) -> &'static [Kind] {
             Kind::Copy,
             Kind::Move,
             Kind::Verify,
+            Kind::Scan,
         ],
     }
 }
@@ -381,6 +382,10 @@ pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
                 Err(_) => (None, serde_json::json!({})),
             }
         }
+        (super::bucket_scan::KIND, p) => match super::bucket_scan::parse_params(p) {
+            Ok(sp) => (None, serde_json::json!({ "what": sp.what })),
+            Err(_) => (None, serde_json::json!({})),
+        },
         _ => (None, serde_json::json!({})),
     };
     // A verify is named after its rule; every other one-off after its bucket.
@@ -1211,7 +1216,7 @@ async fn delete_rule_locked(
                                 .unwrap_or(false);
                         let verify_live = db
                             .jobs()
-                            .oneoff_latest_verify(name, true)
+                            .oneoff_latest_by(Kind::Verify, name, true)
                             .ok()
                             .flatten()
                             .is_some();

@@ -7,7 +7,7 @@ mod auth;
 pub(crate) mod backends;
 mod backup;
 pub(crate) mod bucket_encryption_view;
-mod bucket_scan;
+pub(crate) mod bucket_scan;
 mod config;
 pub mod csrf;
 mod delta_efficiency;
@@ -66,9 +66,7 @@ pub use backends::{
     legacy_key_usage, list_backends, list_bucket_origins, probe_backend, probe_backend_capability,
 };
 pub use backup::{export_backup, import_backup, MAX_IMPORT_BODY_BYTES};
-pub use bucket_scan::{
-    delete_scan, get_scan_status, get_scan_stream, post_scan_start, post_scan_stop, BucketScanner,
-};
+pub use bucket_scan::get_scan_status;
 pub(crate) use config::apply_config_inner_with_env;
 pub use config::{
     apply_config_doc, apply_declarative_iam, change_password, config_defaults, export_config,
@@ -147,11 +145,6 @@ pub struct AdminState {
     /// gets instant cached reads on reload, and a "Re-scan" button
     /// kicks off a fresh background scan.
     pub delta_efficiency_scanner: Arc<delta_efficiency::DeltaEfficiencyScanner>,
-    /// Bucket-wide object scanner with persistent disk cache. Backs
-    /// the `/_/api/admin/diagnostics/scan/*` endpoints that produce
-    /// the honest dashboard headline numbers (total objects, total
-    /// bytes, savings %).
-    pub bucket_scanner: Arc<bucket_scan::BucketScanner>,
     /// Per-prefix savings cache for the SPA chip + any other UI that
     /// asks "how much did this prefix save?". 30 s TTL — see
     /// `savings.rs`.

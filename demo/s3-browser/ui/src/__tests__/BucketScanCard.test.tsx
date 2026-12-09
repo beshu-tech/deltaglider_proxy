@@ -7,23 +7,11 @@ import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { BucketScanProgress } from '../adminApi';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 vi.mock('../s3client', () => ({
   listBuckets: async () => ['releases', 'db-archive', 'downloads'].map((name) => ({ name, creationDate: '' })),
-}));
-// jsdom has no EventSource: capture the progress callback instead.
-const sse = vi.hoisted(() => ({ emit: null as null | ((f: BucketScanProgress) => void) }));
-vi.mock('../adminApi/bucketScan', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../adminApi/bucketScan')>()),
-  subscribeBucketScan: (_b: string, onProgress: (f: BucketScanProgress) => void) => {
-    sse.emit = onProgress;
-    return () => {
-      sse.emit = null;
-    };
-  },
 }));
 
 import BucketScanCard from '../components/BucketScanCard';
@@ -31,8 +19,13 @@ import BucketScanCard from '../components/BucketScanCard';
 const STATUS = '/_/api/admin/diagnostics/scan/status';
 const result = (bucket: string, objects: number) => ({
   bucket, total_objects: objects, total_original_bytes: 1000, total_stored_bytes: 100, savings_percentage: 90,
-  started_at: '2026-10-30T09:00:00Z', completed_at: '2026-10-30T09:01:00Z', duration_ms: 60_000, version: 1,
+  total_reference_bytes: 0, started_at: '2026-10-30T09:00:00Z', completed_at: '2026-10-30T09:01:00Z',
+  duration_ms: 60_000, estimated: false, job_id: 5,
 });
+const RUNNING = {
+  state: 'running', bucket: 'releases', job_id: 5, status: 'running', objects: 3, original_bytes: 1000,
+  stored_bytes: 100, pages_done: 1, started_at: '2026-10-30T09:00:00Z', last_run: { job_id: 5, status: 'running' },
+};
 
 function WithActions() {
   const [actions, setActions] = useState<ReactNode>(null);
@@ -88,23 +81,39 @@ test('the totals refresh every 30 s', async () => {
 
 test('Run full scan starts the first bucket; its end refreshes the totals', async () => {
   let done = false;
-  http.on('GET', STATUS, () => json({ buckets: done ? { releases: result('releases', 77) } : {}, running: {} }));
-  http.on('POST', '/_/api/admin/diagnostics/scan/start', json({}));
+  http.on('GET', STATUS, (req) => {
+    if (!req.path.includes('?bucket=')) {
+      return json({ buckets: done ? { releases: result('releases', 77) } : {}, running: {} });
+    }
+    return json(done ? { state: 'done', ...result('releases', 77), last_run: { job_id: 5, status: 'completed' } } : RUNNING);
+  });
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 5, id: 'maintenance:5' }, 202));
   const user = userEvent.setup();
   renderWithQuery(<WithActions />);
   const run = await screen.findByRole('button', { name: /Run full scan/ });
   await waitFor(() => expect(run).toBeEnabled());
   await user.click(run);
-  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/diagnostics/scan/start')).toHaveLength(1));
-  expect(http.callsTo('POST', '/_/api/admin/diagnostics/scan/start')[0].path).toContain('bucket=releases');
-  await waitFor(() => expect(sse.emit).not.toBeNull());
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs')).toHaveLength(1));
+  expect(http.callsTo('POST', '/_/api/admin/jobs')[0].body).toEqual({ kind: 'scan', params: { bucket: 'releases' } });
+  expect(await screen.findByText(/objects scanned/)).toBeInTheDocument();
   done = true;
-  act(() => sse.emit!({
-    bucket: 'releases', objects: 77, original_bytes: 1000, stored_bytes: 100, pages_done: 1, has_more: false,
-    finished: true, error: null, started_at: '2026-10-30T09:00:00Z',
-  }));
-  await waitFor(() => expect(http.callsTo('GET', STATUS)).toHaveLength(2));
   expect(await screen.findByText('77')).toBeInTheDocument();
+  expect(http.callsTo('GET', STATUS).filter((c) => !c.path.includes('?')).length).toBeGreaterThanOrEqual(2);
+});
+
+test('Stop cancels the scan job that runs', async () => {
+  http.on('GET', STATUS, (req) =>
+    req.path.includes('?bucket=') ? json(RUNNING) : json({ buckets: {}, running: {} }),
+  );
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 5, id: 'maintenance:5' }, 202));
+  http.on('POST', '/_/api/admin/jobs/maintenance%3A5/cancel', json({}));
+  const user = userEvent.setup();
+  renderWithQuery(<WithActions />);
+  const run = await screen.findByRole('button', { name: /Run full scan/ });
+  await waitFor(() => expect(run).toBeEnabled());
+  await user.click(run);
+  await user.click(await screen.findByRole('button', { name: /Stop/ }));
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs/maintenance%3A5/cancel')).toHaveLength(1));
 });
 
 // UX harvest C52: "0 buckets ready to scan" showed before the data arrived (the idle hint names the bucket count).

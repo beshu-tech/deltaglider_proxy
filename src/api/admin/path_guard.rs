@@ -248,9 +248,10 @@ mod tests {
             // Encryption keys in a backup, not object keys.
             "backup.rs:SecretsEncryption.key",
             "backup.rs:SecretsEncryption.legacy_key",
-            // The scan record that the proxy itself writes to disk and
-            // reads back; no request sends it.
+            // The scan result and the run params that the proxy itself writes
+            // to the jobs DB (after `StartScan` admitted the bucket).
             "bucket_scan.rs:ScanResult.bucket",
+            "bucket_scan.rs:ScanParams.bucket",
             // Response bodies, not request input.
             "delta_efficiency.rs:DeltaspaceReport.bucket",
             "delta_efficiency.rs:DeltaspaceReport.prefix",

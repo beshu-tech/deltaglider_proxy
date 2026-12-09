@@ -10,6 +10,8 @@
 
 use rusqlite::{params, OptionalExtension};
 
+use crate::jobs::Kind;
+
 use super::status::{active_sql, case_sql, from_sql, RunEvent, RunStatus};
 use super::{
     current_unix_seconds, row_to_failure, row_to_run, ConfigDbError, JobFailure, JobRun, JobStore,
@@ -199,27 +201,45 @@ impl JobStore<'_> {
             .optional()?)
     }
 
-    /// The newest verify run of replication rule `rule`; `active_only`: only
-    /// a queued, running or cancelling one.
-    pub fn oneoff_latest_verify(
+    /// The newest run of `kind` whose shared lease is `key`
+    /// ([`Kind::lease_scope_field`]: the rule of a verify, the scan of a
+    /// scan); `active_only`: only a queued, running or cancelling one.
+    pub fn oneoff_latest_by(
         &self,
-        rule: &str,
+        kind: Kind,
+        key: &str,
         active_only: bool,
     ) -> Result<Option<JobRun>, ConfigDbError> {
+        let Some(field) = kind.lease_scope_field() else {
+            return Ok(None);
+        };
         Ok(self
             .conn()
             .query_row(
                 &format!(
                     "SELECT {RUN_COLUMNS} FROM job_runs
-                      WHERE {ONEOFF} AND kind = 'verify' AND json_extract(scope, '$.rule') = ?1
-                        AND (?2 = 0 OR status IN {})
+                      WHERE {ONEOFF} AND kind = ?1 AND json_extract(scope, ?2) = ?3
+                        AND (?4 = 0 OR status IN {})
                       ORDER BY id DESC LIMIT 1",
                     active_sql()
                 ),
-                params![rule, active_only],
+                params![kind.as_str(), field, key, active_only],
                 row_to_run,
             )
             .optional()?)
+    }
+
+    /// The queued, running and cancelling runs of `kind`, oldest first.
+    pub fn oneoff_active_of_kind(&self, kind: Kind) -> Result<Vec<JobRun>, ConfigDbError> {
+        let mut stmt = self.conn().prepare(&format!(
+            "SELECT {RUN_COLUMNS} FROM job_runs
+              WHERE {ONEOFF} AND kind = ? AND status IN {} ORDER BY id",
+            active_sql()
+        ))?;
+        let rows = stmt
+            .query_map(params![kind.as_str()], row_to_run)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// The write-gate arms of the active one-offs: the ONE input of
@@ -700,8 +720,8 @@ fn update_progress(
                 counters = json_set(COALESCE(counters, '{}'),
                                     '$.total', ?4, '$.processed', ?5, '$.skipped', ?6,
                                     '$.failed', ?7, '$.bytes', ?8, '$.deleted', ?9,
-                                    '$.in_place', ?10)
-          WHERE id = ?11 AND rule IS NULL AND status IN ('running','cancelling')",
+                                    '$.in_place', ?10, '$.stored_bytes', ?11, '$.pages', ?12)
+          WHERE id = ?13 AND rule IS NULL AND status IN ('running','cancelling')",
         params![
             phase,
             cursor,
@@ -713,6 +733,8 @@ fn update_progress(
             c.bytes,
             c.deleted,
             c.in_place,
+            c.stored_bytes,
+            c.pages,
             id
         ],
     )?;

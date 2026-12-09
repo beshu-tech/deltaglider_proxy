@@ -169,54 +169,50 @@ fn all_usage_json(s3_state: &crate::api::handlers::AppState) -> Result<serde_jso
 }
 
 /// POST /_/api/admin/usage/refresh?bucket=X — scan the whole bucket and
-/// overwrite the counter with ground truth. The scan is the dashboard
-/// bucket scan (`bucket_scan.rs`): single-flight per bucket, cancellable
-/// (`/diagnostics/scan/stop`) and in its own task, so a second Refresh, a
-/// reload or a second admin joins the running scan instead of starting
-/// another. Answers when the scan ends.
+/// overwrite the counter with ground truth. The scan is a `scan` job
+/// (`bucket_scan.rs`): one active per bucket, cancellable like any job and
+/// run by the worker, so a second Refresh, a reload or a second admin joins
+/// the running scan instead of starting another. Answers when the scan ends.
 pub async fn refresh_bucket_usage(
     State(state): State<Arc<AdminState>>,
+    headers: axum::http::HeaderMap,
     AdminQuery(q): AdminQuery<UsageQuery>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     let bucket = q.bucket.admit(&state)?;
-    if state.s3_state.bucket_usage.is_none() {
+    let Some(usage) = state.s3_state.bucket_usage.as_ref() else {
         return Ok(Json(
             serde_json::json!({"bucket": bucket, "disabled": true}),
         ));
-    }
-    let body = refresh_counter(&state.bucket_scanner, &state.s3_state, &bucket)
-        .await
-        .map_err(AdminError::internal)?;
-    Ok(Json(body))
+    };
+    let end = super::bucket_scan::run_to_end(&state, &headers, &bucket).await?;
+    let row = usage
+        .read(&bucket)
+        .map_err(|e| AdminError::internal(e.to_string()))?;
+    refresh_answer(&bucket, row, end)
+        .map(Json)
+        .map_err(AdminError::internal)
 }
 
-/// The Refresh: run (or join) the bucket scan, which overwrites the counter
-/// when every size is known, and answer the counter row. An `estimated`
-/// scan (a size it could not read) keeps the counter: the answer is the
-/// kept row with `estimated: true` and the scan's numbers in `estimate`.
-async fn refresh_counter(
-    scanner: &super::bucket_scan::BucketScanner,
-    s3_state: &Arc<crate::api::handlers::AppState>,
+/// PURE: the Refresh answer: the counter row. An `estimated` scan (a size it
+/// could not read) kept the counter: the answer is the kept row with
+/// `estimated: true` and the scan's numbers in `estimate`.
+fn refresh_answer(
     bucket: &str,
+    row: Option<crate::bucket_usage::BucketUsageRow>,
+    end: super::bucket_scan::ScanEnd,
 ) -> Result<serde_json::Value, String> {
-    let usage = s3_state
-        .bucket_usage
-        .as_ref()
-        .ok_or("the usage counter is disabled")?;
-    let end = scanner
-        .run_to_end(bucket.to_string(), s3_state.clone())
-        .await;
-    if let Some(e) = end.error {
-        return Err(e);
-    }
-    let row = usage.read(bucket).map_err(|e| e.to_string())?;
+    let result = match end {
+        super::bucket_scan::ScanEnd::Failed(e) => return Err(e),
+        super::bucket_scan::ScanEnd::Completed(r) => r,
+    };
+    let estimated = result.as_ref().is_some_and(|r| r.estimated);
     let mut body = usage_json(bucket, row);
-    body["estimated"] = serde_json::Value::Bool(end.estimated);
-    if end.estimated {
+    body["estimated"] = serde_json::Value::Bool(estimated);
+    if let Some(r) = result.filter(|r| r.estimated) {
         body["estimate"] = serde_json::json!({
-            "object_count": end.objects,
-            "logical_bytes": end.original_bytes,
-            "stored_bytes": end.stored_bytes,
+            "object_count": r.total_objects,
+            "logical_bytes": r.total_original_bytes,
+            "stored_bytes": r.total_stored_bytes,
         });
     }
     Ok(body)
@@ -225,97 +221,43 @@ async fn refresh_counter(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::handlers::AppState;
-    use crate::bucket_usage::BucketUsage;
-    use crate::storage::FakeS3;
-    use crate::usage_scanner::test_support::{fake_s3_engine, put_raw, scope_lists};
+    use crate::api::admin::bucket_scan::{ScanEnd, ScanResult};
+    use crate::usage_scanner::test_support::counted_state;
 
-    /// An app state on a fake S3 with bucket `b` and a usage counter.
-    async fn counted_state() -> (Arc<AppState>, Arc<FakeS3>, String, Arc<BucketUsage>) {
-        let (engine, fake, endpoint) = fake_s3_engine().await;
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
-        let engine = engine.with_bucket_usage(Some(usage.clone()));
-        let mut state = Arc::try_unwrap(AppState::for_tests(engine))
-            .ok()
-            .expect("a new state has one owner");
-        state.bucket_usage = Some(usage.clone());
-        (Arc::new(state), fake, endpoint, usage)
-    }
-
-    fn scanner() -> (
-        tempfile::TempDir,
-        Arc<super::super::bucket_scan::BucketScanner>,
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let scanner = super::super::bucket_scan::BucketScanner::load(dir.path().join("scans"));
-        (dir, scanner)
-    }
-
-    /// Cockroach scan (ui.md D, limits #9): Refresh ran its own full scan in
-    /// the request, so a second click (or a second admin) listed the whole
-    /// bucket again next to the first.
-    #[tokio::test]
-    async fn two_refreshes_at_once_share_one_listing() {
-        let (state, fake, _, _) = counted_state().await;
-        let engine = state.engine.load_full();
-        crate::deltaglider::store_deltas(&engine, "r", 3).await;
-        engine
-            .store("b", "r/notes.txt", b"plain", None, Default::default())
-            .await
-            .unwrap();
-        let (_dir, scanner) = scanner();
-        fake.set_delay_ms("LIST", 100);
-        fake.clear();
-        refresh_counter(&scanner, &state, "b").await.unwrap();
-        let one = scope_lists(&fake).len();
-        fake.clear();
-        let (a, b) = tokio::join!(
-            refresh_counter(&scanner, &state, "b"),
-            refresh_counter(&scanner, &state, "b")
-        );
-        let (a, b) = (a.unwrap(), b.unwrap());
-        let two = scope_lists(&fake).len();
-        assert_eq!(
-            two, one,
-            "two refreshes at once sent {two} LIST requests, one alone {one}"
-        );
-        assert_eq!(a["object_count"], 4, "{a}");
-        assert_eq!(a["estimated"], false, "{a}");
-        assert_eq!(a, b);
-    }
-
-    /// Cockroach scan (accounting.md "Refresh saves HEAD-failure stubs"):
-    /// a Refresh whose HEADs failed wrote the stored sizes of the deltas as
-    /// their logical sizes, over a counter that was roughly right.
-    #[tokio::test]
-    async fn a_refresh_that_cannot_read_sizes_keeps_the_counter() {
-        let (state, fake, endpoint, usage) = counted_state().await;
-        // Deltas this process never wrote: no listing-size cache entry and
-        // no listing facts, so only a HEAD knows their logical size.
-        for i in 0..5 {
-            put_raw(&endpoint, &format!("x/build-{i}.zip.delta"), &[1u8; 100]).await;
+    fn result(estimated: bool) -> ScanResult {
+        ScanResult {
+            bucket: "b".into(),
+            total_objects: 5,
+            total_original_bytes: 500,
+            total_stored_bytes: 50,
+            total_reference_bytes: 0,
+            savings_percentage: 90.0,
+            started_at: chrono::Utc::now(),
+            completed_at: chrono::Utc::now(),
+            duration_ms: 0,
+            estimated,
+            job_id: 1,
         }
-        usage.apply_delta("b", 5, 5_000_000, 500);
+    }
+
+    /// Cockroach scan (accounting.md "Refresh saves HEAD-failure stubs"): an
+    /// estimate answers the kept counter, flagged, with the scan's numbers
+    /// beside it; a failed scan is an error.
+    #[tokio::test]
+    async fn the_refresh_answer_flags_an_estimate() {
+        let (_state, _fake, _, usage) = counted_state().await;
+        usage.apply_delta("b", 3, 300, 30);
         usage.flush_pending();
-        let before = usage.read("b").unwrap().unwrap();
-        fake.fail("HEAD", "", 503, "SlowDown", u32::MAX);
-        let (_dir, scanner) = scanner();
-        let body = refresh_counter(&scanner, &state, "b").await;
-        let after = usage.read("b").unwrap().unwrap();
-        assert_eq!(
-            (after.object_count, after.logical_bytes, after.stored_bytes),
-            (
-                before.object_count,
-                before.logical_bytes,
-                before.stored_bytes
-            ),
-            "a Refresh that could not read the sizes overwrote the counter: {body:?}"
-        );
-        let body = body.expect("an estimate is an answer, not an error");
+        let row = || usage.read("b").unwrap();
+        let body = refresh_answer("b", row(), ScanEnd::Completed(Some(result(true)))).unwrap();
         assert_eq!(body["estimated"], true, "{body}");
+        assert_eq!(body["object_count"], 3, "the kept counter: {body}");
         assert_eq!(body["estimate"]["object_count"], 5, "{body}");
-        assert_eq!(body["object_count"], 5, "the kept counter: {body}");
-        assert_eq!(body["logical_bytes"], 5_000_000, "the kept counter: {body}");
+        let body = refresh_answer("b", row(), ScanEnd::Completed(Some(result(false)))).unwrap();
+        assert_eq!(body["estimated"], false, "{body}");
+        assert!(body.get("estimate").is_none(), "{body}");
+        let err = refresh_answer("b", row(), ScanEnd::Failed("boom".into())).unwrap_err();
+        assert_eq!(err, "boom");
     }
 
     /// P8.8a: one request answers the counters of every bucket.

@@ -216,29 +216,18 @@ async fn admin_jobs_and_scans_refuse_the_coordination_bucket() {
             "migrate",
             serde_json::json!({"bucket": SYNC, "target_backend": "default"}),
         ),
+        ("scan", serde_json::json!({"bucket": SYNC})),
     ] {
         let r = common::start_job(&admin, &ep, kind, body).await;
         assert_eq!(r.status(), 403, "{kind} accepted the coordination bucket");
     }
-    let r = admin
-        .post(format!(
-            "{ep}/_/api/admin/diagnostics/scan/start?bucket={SYNC}"
-        ))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(
-        r.status(),
-        403,
-        "the bucket scan read the coordination bucket"
-    );
     // Review B3: the per-handler check skipped these. Each starts a scan,
     // lists the bucket, or rewrites its references.
     for (what, request) in [
         (
-            "scan stream",
+            "scan status",
             admin.get(format!(
-                "{ep}/_/api/admin/diagnostics/scan/stream?bucket={SYNC}"
+                "{ep}/_/api/admin/diagnostics/scan/status?bucket={SYNC}"
             )),
         ),
         (

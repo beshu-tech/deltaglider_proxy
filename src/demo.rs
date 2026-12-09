@@ -310,38 +310,11 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             "/_/api/admin/diagnostics/delta-efficiency/verify",
             post(admin::verify_delta_efficiency),
         )
-        // Bucket-wide object scan that backs the dashboard headline.
-        // - GET /scan/status?bucket=X (or no bucket → all-buckets map)
-        //   returns the cached/in-flight state. Powers initial render.
-        // - POST /scan/start?bucket=X kicks off a scan (idempotent).
-        // - POST /scan/stop?bucket=X cancels a running scan.
-        // - DELETE /scan?bucket=X drops the persisted result so the UI
-        //   reverts to "never scanned".
-        // - GET /scan/stream?bucket=X is the SSE progress feed; opening
-        //   the stream implicitly starts a scan if none is running.
-        // Results persist to `.deltaglider_scans/<bucket>.json` and
-        // survive proxy restarts. No TTL — S3 data is write-mostly, so
-        // the UI surfaces the scan's age and lets the operator
-        // re-scan on demand.
+        // The kept bucket-scan results and the active scans; a scan
+        // starts at POST /jobs {kind: "scan"}.
         .route(
             "/_/api/admin/diagnostics/scan/status",
             get(admin::get_scan_status),
-        )
-        .route(
-            "/_/api/admin/diagnostics/scan/start",
-            post(admin::post_scan_start),
-        )
-        .route(
-            "/_/api/admin/diagnostics/scan/stop",
-            post(admin::post_scan_stop),
-        )
-        .route(
-            "/_/api/admin/diagnostics/scan",
-            axum::routing::delete(admin::delete_scan),
-        )
-        .route(
-            "/_/api/admin/diagnostics/scan/stream",
-            get(admin::get_scan_stream),
         )
         // Audit log viewer — recent ring of structured audit entries.
         // Read-only; no corresponding mutation route. Session-gated

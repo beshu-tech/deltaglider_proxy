@@ -3,7 +3,7 @@
  * analytics page (one cache entry, one 30 s poll for both).
  *
  * The poll catches scans that another tab started and that settled in the
- * background; the tab that runs a scan follows it over SSE
+ * background; the tab that runs a scan polls its status
  * (useBucketScanQueue) and invalidates the status when a scan ends. Every
  * read is best-effort: a failure keeps what is on screen, so no retry.
  */

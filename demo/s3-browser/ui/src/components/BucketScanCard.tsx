@@ -6,24 +6,22 @@
  * objects. This one backs onto the persistent bucket-scan engine in
  * `src/api/admin/bucket_scan.rs`:
  *
- *   • On mount, fetches every per-bucket scan result the server has
- *     cached on disk (no TTL — S3 data is write-mostly, so the cache
- *     is fine until the user explicitly re-scans).
+ *   • On mount, fetches every per-bucket scan result the server keeps
+ *     (no TTL — S3 data is write-mostly, so a result is fine until the
+ *     user explicitly re-scans).
  *   • Aggregates trustworthy totals across scanned buckets and shows
  *     the oldest scan's age so the user knows how stale the picture
  *     is.
- *   • Live scan: opens an SSE stream against `/scan/stream?bucket=X`
- *     and replaces the headline with a progress bar + ETA. Subscription
- *     auto-closes on the "done" frame.
- *   • Cancel and forget controls are right there.
- *   • "All buckets" mode fans the scan out across every bucket
- *     sequentially in the background — closing the tab is fine, the
- *     server keeps the jobs running and persists each one as it
- *     finishes.
+ *   • Live scan: starts a `scan` job (`POST /jobs`), polls the bucket's
+ *     scan status and replaces the headline with a progress bar.
+ *   • The Stop control cancels the scan job.
+ *   • "All buckets" mode scans every bucket one after another. Closing
+ *     the tab ends the queue; the scan that runs goes on and keeps its
+ *     result.
  *
  * Three visual states:
- *   - **idle**: no scans on disk → big "Run scan" CTA.
- *   - **running**: SSE feed live → progress bar + counts ticking up.
+ *   - **idle**: no kept scan → big "Run scan" CTA.
+ *   - **running**: a scan job runs → progress bar + counts ticking up.
  *   - **done**: at least one scan result present → totals + "scanned
  *     N ago" line + "Re-scan" button.
  */
@@ -274,7 +272,7 @@ export default function BucketScanCard({ onRenderActions, scopeBucket }: Props) 
             color: colors.TEXT_MUTED,
           }}
         >
-          {liveProgress.pages_done} pages · {liveProgress.has_more ? 'more pages remaining' : 'finalising…'}
+          {liveProgress.pages_done} pages read
         </div>
       </div>
     );
