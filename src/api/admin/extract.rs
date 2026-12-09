@@ -77,6 +77,21 @@ fn json_rejection(rej: JsonRejection) -> AdminInputRejection {
     AdminError::coded(input_error_code(&message), status, message)
 }
 
+/// The `params` of a job start, parsed as [`AdminJson`] parses a body: a
+/// data error names its field (`params.<path>`), with the same error code.
+pub fn admin_params<T: DeserializeOwned>(params: serde_json::Value) -> Result<T, AdminError> {
+    serde_path_to_error::deserialize(params).map_err(|e: serde_path_to_error::Error<_>| {
+        let path = e.path().to_string();
+        let field = if path == "." {
+            "params".to_string()
+        } else {
+            format!("params.{path}")
+        };
+        let message = input_error_message(&field, &strip_position(e.inner()));
+        AdminError::coded(input_error_code(&message), StatusCode::BAD_REQUEST, message)
+    })
+}
+
 fn query_rejection(rej: QueryRejection) -> AdminInputRejection {
     let text = rej.body_text();
     let message = text

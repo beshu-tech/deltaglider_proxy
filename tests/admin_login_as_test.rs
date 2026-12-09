@@ -543,15 +543,12 @@ async fn login_as(ep: &str, ak: &str, sk: &str) -> reqwest::Client {
 /// Start a delete job of `big/` as `who`; returns the job's row id.
 async fn start_delete_job(who: &reqwest::Client, server: &TestServer) -> String {
     let resp = who
-        .post(format!(
-            "{}/_/api/admin/objects/delete-jobs",
-            server.endpoint()
-        ))
-        .json(&json!({
+        .post(format!("{}/_/api/admin/jobs", server.endpoint()))
+        .json(&serde_json::json!({ "kind": "delete", "params": json!({
             "bucket": server.bucket(),
             "prefixes": ["big/"],
             "expected": JOB_OBJECTS,
-        }))
+        }) }))
         .send()
         .await
         .unwrap();
@@ -701,4 +698,182 @@ async fn a_delete_job_of_a_live_admin_and_of_the_bootstrap_session_completes() {
         assert_eq!(row["status"], "completed", "{label}: {row}");
         assert_eq!(row["progress"]["processed"], JOB_OBJECTS, "{label}: {row}");
     }
+}
+
+/// A browser session of a non-admin IAM user (the file browser's session).
+async fn browser_connect(ep: &str, ak: &str, sk: &str) -> reqwest::Client {
+    let client = reqwest::Client::builder()
+        .cookie_store(true)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let resp = client
+        .post(format!("{ep}/_/api/admin/session/browser-connect"))
+        .json(&json!({
+            "access_key_id": ak, "secret_access_key": sk, "endpoint": ep,
+            "bucket": "", "region": "us-east-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    client
+}
+
+/// Start a copy or move job of every `big/` object into `out/` as `who`.
+async fn start_transfer_job(who: &reqwest::Client, server: &TestServer, kind: &str) -> String {
+    let items: Vec<_> = (0..JOB_OBJECTS)
+        .map(|i| json!({ "source_key": format!("big/f{i:05}.txt"), "relative": format!("f{i:05}.txt") }))
+        .collect();
+    let id = common::start_job_ok(
+        who,
+        &server.endpoint(),
+        kind,
+        json!({
+            "source_bucket": server.bucket(), "dest_bucket": server.bucket(),
+            "dest_prefix": "out/", "items": items,
+        }),
+    )
+    .await;
+    format!("maintenance:{id}")
+}
+
+async fn count_under(admin: &reqwest::Client, server: &TestServer, prefix: &str) -> usize {
+    let v: serde_json::Value = admin
+        .get(format!(
+            "{}/_/api/admin/objects/list?bucket={}&prefix={prefix}",
+            server.endpoint(),
+            server.bucket()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    v["keys"].as_array().map_or(0, Vec::len)
+}
+
+/// A copy job of an IAM admin and a move job of a browser user, each of
+/// three pages: after the first page the principal is disabled or demoted,
+/// and no object of page two or three is copied: a gone or demoted admin and
+/// a disabled user fail the job; a demoted user fails each later item.
+/// Fails if a copy or move job judged its principal only at the start.
+#[tokio::test]
+async fn a_transfer_job_stops_when_its_principal_is_disabled_or_demoted() {
+    let user_perms =
+        json!([{ "actions": ["read", "write", "delete", "list"], "resources": ["*"] }]);
+    for (kind, admin_user, case, change, reason) in [
+        (
+            "copy",
+            true,
+            "disabled",
+            json!({ "enabled": false }),
+            "no longer an enabled admin",
+        ),
+        (
+            "copy",
+            true,
+            "demoted",
+            json!({ "permissions": readonly_perms() }),
+            "no longer an enabled admin",
+        ),
+        (
+            "move",
+            false,
+            "disabled",
+            json!({ "enabled": false }),
+            "disabled or gone",
+        ),
+        (
+            "move",
+            false,
+            "demoted",
+            json!({ "permissions": readonly_perms() }),
+            "AccessDenied",
+        ),
+    ] {
+        let label = format!("{kind} {case}");
+        let server = TestServer::builder()
+            .auth("BOOTSTRAPT", "BOOTSTRAPTSECRET")
+            .env("DGP_TEST_MAINTENANCE_OBJECT_STALL_MS", "3000")
+            .build()
+            .await;
+        let ep = server.endpoint();
+        let admin = admin_http_client(&ep).await;
+        put_job_objects(&server).await;
+        let perms = if admin_user {
+            admin_perms()
+        } else {
+            user_perms.clone()
+        };
+        let (ak, sk) = create_user(&admin, &ep, "dana", perms).await;
+        let dana = if admin_user {
+            login_as(&ep, &ak, &sk).await
+        } else {
+            browser_connect(&ep, &ak, &sk).await
+        };
+        let id = start_transfer_job(&dana, &server, kind).await;
+        // The first page is done; the job now pauses before page two.
+        wait_for_job(&admin, &ep, &id, |r| {
+            r["progress"]["processed"].as_i64().unwrap_or(0) >= 500
+        })
+        .await;
+        let resp = admin
+            .put(format!(
+                "{ep}/_/api/admin/users/{}",
+                user_id(&admin, &ep, &ak).await
+            ))
+            .json(&change)
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.status().is_success(), "{label}: {}", resp.status());
+        let row = wait_for_job(&admin, &ep, &id, |r| {
+            matches!(r["status"].as_str(), Some("completed" | "failed"))
+        })
+        .await;
+        let per_item = !admin_user && case == "demoted";
+        let status = if per_item { "completed" } else { "failed" };
+        assert_eq!(row["status"], status, "{label}: {row}");
+        if per_item {
+            assert_eq!(row["failed_total"], JOB_OBJECTS - 500, "{label}: {row}");
+        }
+        let why = if per_item {
+            let v: serde_json::Value = job_failures_of(&admin, &ep, &id).await;
+            v.to_string()
+        } else {
+            row["last_error"].as_str().unwrap_or_default().to_string()
+        };
+        assert!(
+            why.contains(reason),
+            "{label}: the reason names the principal: {row}"
+        );
+        assert_eq!(
+            count_under(&admin, &server, "out/").await,
+            500,
+            "{label}: one page copied"
+        );
+        let sources = if kind == "move" {
+            JOB_OBJECTS - 500
+        } else {
+            JOB_OBJECTS
+        };
+        assert_eq!(
+            count_under(&admin, &server, "big/").await,
+            sources,
+            "{label}: sources"
+        );
+    }
+}
+
+async fn job_failures_of(admin: &reqwest::Client, ep: &str, id: &str) -> serde_json::Value {
+    admin
+        .get(format!("{ep}/_/api/admin/jobs/{id}/failures"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
 }

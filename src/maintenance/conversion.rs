@@ -999,7 +999,7 @@ mod tests {
             .unwrap()
             .unwrap();
         db.jobs()
-            .oneoff_record_failure(id, "bad.bin", &format!("{REWRITE_FAILED}: x"), 200)
+            .oneoff_record_failure(id, "bad.bin", None, &format!("{REWRITE_FAILED}: x"), 200)
             .unwrap();
         for i in 0..250 {
             db.jobs()
@@ -1012,7 +1012,13 @@ mod tests {
             // Failures recorded between the adoptions count only themselves.
             if i % 50 == 0 {
                 db.jobs()
-                    .oneoff_record_failure(id, "flaky.bin", &format!("{REWRITE_FAILED}: z"), 200)
+                    .oneoff_record_failure(
+                        id,
+                        "flaky.bin",
+                        None,
+                        &format!("{REWRITE_FAILED}: z"),
+                        200,
+                    )
                     .unwrap();
             }
         }

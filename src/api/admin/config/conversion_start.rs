@@ -606,8 +606,8 @@ fn no_job_warning(bucket: &str, why: &str) -> String {
     format!(
         "the conversion window of bucket '{bucket}' is open, but no re-encrypt job was queued \
          ({why}). Its plaintext history stays readable until the window's deadline. Start the \
-         job with Resume on the bucket (POST /_/api/admin/jobs/reencrypt with \
-         {{\"buckets\": [\"{bucket}\"], \"open_window\": true}})"
+         job with Resume on the bucket (POST /_/api/admin/jobs with {{\"kind\": \"reencrypt\", \
+         \"params\": {{\"buckets\": [\"{bucket}\"], \"open_window\": true}}}})"
     )
 }
 

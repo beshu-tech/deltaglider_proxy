@@ -3380,8 +3380,8 @@ async fn test_runs_list_merges_rule_runs_and_one_offs() {
         "nothing left to copy: {second}"
     );
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&serde_json::json!({ "bucket": "repl-src", "keys": ["a.txt"], "expected": 1 }))
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "delete", "params": serde_json::json!({ "bucket": "repl-src", "keys": ["a.txt"], "expected": 1 }) }))
         .send()
         .await
         .unwrap();

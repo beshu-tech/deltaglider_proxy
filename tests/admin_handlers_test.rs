@@ -2618,9 +2618,9 @@ async fn admin_error_bodies_keep_their_shape() {
         ),
         (
             "reencrypt without buckets",
-            admin
-                .post(api("/jobs/reencrypt"))
-                .json(&json!({ "buckets": [] })),
+            admin.post(api("/jobs")).json(
+                &serde_json::json!({ "kind": "reencrypt", "params": json!({ "buckets": [] }) }),
+            ),
             StatusCode::BAD_REQUEST,
             err("invalid_request", "no buckets given"),
         ),
@@ -2632,9 +2632,11 @@ async fn admin_error_bodies_keep_their_shape() {
         ),
         (
             "copy without items",
-            admin.post(api("/objects/copy")).json(&json!({
+            admin
+                .post(api("/jobs"))
+                .json(&serde_json::json!({ "kind": "copy", "params": json!({
                 "source_bucket": "src", "dest_bucket": "dst", "items": []
-            })),
+            }) })),
             StatusCode::BAD_REQUEST,
             err("invalid_request", "no items to copy"),
         ),
@@ -2689,7 +2691,8 @@ async fn session_gate_error_bodies_keep_their_shape() {
         ("session gate", anon.get(api("/jobs/bucket/releases"))),
         (
             "bulk gate",
-            anon.post(api("/objects/delete-jobs")).json(&json!({})),
+            anon.post(api("/jobs"))
+                .json(&serde_json::json!({ "kind": "delete", "params": json!({}) })),
         ),
     ] {
         let got = error_body(req.send().await.unwrap()).await;
@@ -2812,8 +2815,8 @@ async fn one_job_reads_by_id() {
 
     let (code, started) = json_of(
         admin
-            .post(format!("{ep}/_/api/admin/jobs/backfill-metadata"))
-            .json(&json!({ "buckets": [server.bucket()] }))
+            .post(format!("{ep}/_/api/admin/jobs"))
+            .json(&serde_json::json!({ "kind": "backfill-metadata", "params": json!({ "buckets": [server.bucket()] }) }))
             .send()
             .await
             .unwrap(),

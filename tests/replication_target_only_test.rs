@@ -391,13 +391,15 @@ async fn test_admin_bulk_ops_respect_marker() {
 
     // Bulk copy INTO the marked bucket → 403 with the doc-linked message.
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/copy"))
-        .json(&serde_json::json!({
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(
+            &serde_json::json!({ "kind": "copy", "params": serde_json::json!({
             "source_bucket": "adm-src",
             "dest_bucket": "adm-dst",
             "dest_prefix": "",
             "items": [{"source_key": "f.txt", "relative": "f.txt"}]
-        }))
+        }) }),
+        )
         .send()
         .await
         .unwrap();
@@ -410,13 +412,15 @@ async fn test_admin_bulk_ops_respect_marker() {
 
     // Bulk move with marked SOURCE → 403 (the post-copy source deletes).
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/move"))
-        .json(&serde_json::json!({
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(
+            &serde_json::json!({ "kind": "move", "params": serde_json::json!({
             "source_bucket": "adm-dst",
             "dest_bucket": "adm-src",
             "dest_prefix": "",
             "items": [{"source_key": "f.txt", "relative": "f.txt"}]
-        }))
+        }) }),
+        )
         .send()
         .await
         .unwrap();
@@ -428,11 +432,13 @@ async fn test_admin_bulk_ops_respect_marker() {
 
     // Bulk delete ON the marked bucket → 403.
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&serde_json::json!({
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(
+            &serde_json::json!({ "kind": "delete", "params": serde_json::json!({
             "bucket": "adm-dst",
             "keys": ["f.txt"]
-        }))
+        }) }),
+        )
         .send()
         .await
         .unwrap();
@@ -440,11 +446,13 @@ async fn test_admin_bulk_ops_respect_marker() {
 
     // Control: the same bulk delete on the UNMARKED bucket succeeds.
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&serde_json::json!({
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(
+            &serde_json::json!({ "kind": "delete", "params": serde_json::json!({
             "bucket": "adm-src",
             "keys": ["f.txt"]
-        }))
+        }) }),
+        )
         .send()
         .await
         .unwrap();

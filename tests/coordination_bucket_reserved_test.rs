@@ -200,30 +200,25 @@ async fn admin_jobs_and_scans_refuse_the_coordination_bucket() {
     std::fs::create_dir_all(data.join(SYNC).join("deltaspaces").join("_dgp")).unwrap();
     let ep = server.endpoint();
     let admin = common::admin_http_client(&ep).await;
-    for (what, path, body) in [
+    for (kind, body) in [
+        ("reencrypt", serde_json::json!({"buckets": [SYNC]})),
+        ("backfill-metadata", serde_json::json!({"buckets": [SYNC]})),
         (
-            "reencrypt",
-            "/_/api/admin/jobs/reencrypt",
-            serde_json::json!({"buckets": [SYNC]}),
-        ),
-        (
-            "backfill",
-            "/_/api/admin/jobs/backfill-metadata",
-            serde_json::json!({"buckets": [SYNC]}),
-        ),
-        (
-            "delete job",
-            "/_/api/admin/objects/delete-jobs",
+            "delete",
             serde_json::json!({"bucket": SYNC, "prefixes": ["_dgp/"]}),
         ),
+        (
+            "copy",
+            serde_json::json!({"source_bucket": SYNC, "dest_bucket": SYNC, "dest_prefix": "x/",
+                               "items": [{"source_key": "_dgp/a", "relative": "a"}]}),
+        ),
+        (
+            "migrate",
+            serde_json::json!({"bucket": SYNC, "target_backend": "default"}),
+        ),
     ] {
-        let r = admin
-            .post(format!("{ep}{path}"))
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), 403, "{what} accepted the coordination bucket");
+        let r = common::start_job(&admin, &ep, kind, body).await;
+        assert_eq!(r.status(), 403, "{kind} accepted the coordination bucket");
     }
     let r = admin
         .post(format!(

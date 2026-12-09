@@ -629,7 +629,7 @@ fn recording_a_failure_is_one_commit() {
         .unwrap();
     let before = commits.get();
     db.jobs()
-        .oneoff_record_failure(job, "k", "boom", 20)
+        .oneoff_record_failure(job, "k", None, "boom", 20)
         .unwrap();
     assert_eq!(commits.get() - before, 1, "maintenance failure");
     let before = commits.get();

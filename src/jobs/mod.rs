@@ -37,6 +37,8 @@ pub enum Kind {
     Migrate,
     Backfill,
     Delete,
+    Copy,
+    Move,
 }
 
 /// An operator action on a job (`POST /jobs/:id/:action`).
@@ -84,13 +86,15 @@ impl Action {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 8] = [
         Self::Replication,
         Self::Lifecycle,
         Self::Reencrypt,
         Self::Migrate,
         Self::Backfill,
         Self::Delete,
+        Self::Copy,
+        Self::Move,
     ];
 
     /// The wire and database word (`job_runs.kind`).
@@ -102,7 +106,17 @@ impl Kind {
             Self::Migrate => "migrate",
             Self::Backfill => crate::maintenance::backfill::KIND,
             Self::Delete => crate::maintenance::delete::KIND,
+            Self::Copy => crate::maintenance::bulk_copy::COPY,
+            Self::Move => crate::maintenance::bulk_copy::MOVE,
         }
+    }
+
+    /// A one-off that holds its bucket: one such job per bucket at a time
+    /// (the unique index `idx_job_runs_bucket_holder`), run in the serial
+    /// worker lane. A browser job (delete, copy, move) holds none and runs
+    /// in the parallel lane.
+    pub const fn holds_bucket(self) -> bool {
+        matches!(self, Self::Reencrypt | Self::Migrate | Self::Backfill)
     }
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -147,9 +161,12 @@ impl Kind {
                 A::Delete,
                 A::Kill,
             ],
-            Self::Reencrypt | Self::Migrate | Self::Backfill | Self::Delete => {
-                &[A::Cancel, A::Delete]
-            }
+            Self::Reencrypt
+            | Self::Migrate
+            | Self::Backfill
+            | Self::Delete
+            | Self::Copy
+            | Self::Move => &[A::Cancel, A::Delete],
         }
     }
 
@@ -162,7 +179,7 @@ impl Kind {
             Self::Replication => Some("replication"),
             Self::Lifecycle => Some("lifecycle"),
             Self::Reencrypt | Self::Migrate | Self::Backfill => Some("bucket"),
-            Self::Delete => None,
+            Self::Delete | Self::Copy | Self::Move => None,
         }
     }
 }
@@ -255,7 +272,7 @@ mod tests {
         for a in Action::ALL {
             assert_eq!(Action::parse(a.wire_name()), Some(a));
         }
-        assert_eq!(Kind::parse("scan"), None);
+        assert_eq!(Kind::parse("bulk"), None);
         assert_eq!(Action::parse("stop"), None);
     }
 
@@ -264,7 +281,7 @@ mod tests {
     #[test]
     fn capability_matrix() {
         use Action as A;
-        let table: [(Kind, &[Action]); 6] = [
+        let table: [(Kind, &[Action]); 8] = [
             (
                 Kind::Replication,
                 &[
@@ -291,9 +308,33 @@ mod tests {
             (Kind::Migrate, &[A::Cancel, A::Delete]),
             (Kind::Backfill, &[A::Cancel, A::Delete]),
             (Kind::Delete, &[A::Cancel, A::Delete]),
+            (Kind::Copy, &[A::Cancel, A::Delete]),
+            (Kind::Move, &[A::Cancel, A::Delete]),
         ];
         for (kind, caps) in table {
             assert_eq!(kind.caps(), caps, "{kind}");
+        }
+    }
+
+    /// The SQL list of the kinds that hold their bucket is `holds_bucket`.
+    #[test]
+    fn the_held_kinds_sql_is_holds_bucket() {
+        let held: Vec<String> = Kind::ALL
+            .into_iter()
+            .filter(|k| k.holds_bucket())
+            .map(|k| format!("'{}'", k.as_str()))
+            .collect();
+        assert_eq!(
+            crate::config_db::job_store::HELD_KINDS_SQL,
+            format!("({})", held.join(","))
+        );
+        // A kind that holds its bucket leases it.
+        for k in Kind::ALL {
+            assert_eq!(
+                k.holds_bucket(),
+                k.lease_namespace() == Some("bucket"),
+                "{k}"
+            );
         }
     }
 
@@ -308,6 +349,8 @@ mod tests {
                 Some("bucket"),
                 Some("bucket"),
                 Some("bucket"),
+                None,
+                None,
                 None
             ]
         );

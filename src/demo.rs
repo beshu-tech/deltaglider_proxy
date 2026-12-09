@@ -265,10 +265,6 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             get(admin::list_bucket_origins).post(admin::create_bucket_on_backend),
         )
         .route(
-            "/_/api/admin/buckets/{bucket}/migrate",
-            post(admin::maintenance_start_migrate),
-        )
-        .route(
             "/_/api/admin/buckets/{bucket}/encryption-preview",
             get(admin::bucket_encryption_preview),
         )
@@ -395,14 +391,6 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         // way they manage other storage config.
         .route("/_/api/admin/jobs", get(admin::jobs_list))
         .route(
-            "/_/api/admin/jobs/reencrypt",
-            post(admin::maintenance_start_reencrypt),
-        )
-        .route(
-            "/_/api/admin/jobs/backfill-metadata",
-            post(admin::maintenance_start_backfill),
-        )
-        .route(
             "/_/api/admin/jobs/filter-preview",
             post(admin::jobs_filter_preview),
         )
@@ -462,15 +450,18 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
     // sessions: for the latter the handlers authorize every key with the
     // user's IAM policy (see `api/admin/objects.rs`).
     let bulk_objects = Router::new()
-        .route("/_/api/admin/objects/copy", post(admin::copy_objects))
-        .route("/_/api/admin/objects/move", post(admin::move_objects))
+        // THE start of every one-off job; the handler's kind table refuses
+        // an admin kind to a browser session. A copy names up to 10k items.
         .route(
-            "/_/api/admin/objects/delete-jobs",
-            post(admin::start_delete_job),
+            "/_/api/admin/jobs",
+            post(admin::jobs_start).layer(axum::extract::DefaultBodyLimit::max(
+                admin::MAX_JOB_START_BODY_BYTES,
+            )),
         )
+        .route("/_/api/admin/objects/jobs/{id}", get(admin::get_bulk_job))
         .route(
-            "/_/api/admin/objects/delete-jobs/{id}/cancel",
-            post(admin::cancel_delete_job),
+            "/_/api/admin/objects/jobs/{id}/cancel",
+            post(admin::cancel_bulk_job),
         )
         .route("/_/api/admin/objects/zip", get(admin::download_zip))
         .route("/_/api/admin/objects/list", get(admin::list_all_objects))

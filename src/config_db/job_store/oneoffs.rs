@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! One-off jobs: runs without a rule (re-encrypt, migrate, backfill,
-//! delete), started by an operator and claimed by the maintenance worker.
+//! delete, copy, move), started by an operator and claimed by the
+//! maintenance worker.
 //!
 //! Restart semantics: a one-off whose runner died goes back to `queued`
 //! with its phase and cursor ([`RunEvent::Abandoned`]); the worker resumes
@@ -18,11 +19,16 @@ use super::{
 /// A worker lane: which kinds it claims.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lane {
-    /// Every kind but `delete`, one job at a time.
+    /// The kinds that hold their bucket ([`HELD_KINDS_SQL`]), one job at a time.
     Serial,
-    /// `delete` jobs, several at a time.
-    Delete,
+    /// Every other one-off (the browser jobs), several at a time.
+    Parallel,
 }
+
+/// The one-off kinds that hold their bucket (`jobs::Kind::holds_bucket`;
+/// the test `the_held_kinds_sql_is_holds_bucket` keeps the two equal). The
+/// unique index `idx_job_runs_bucket_holder` lists the same kinds.
+pub const HELD_KINDS_SQL: &str = "('reencrypt','migrate','backfill-metadata')";
 
 /// Outcome of a cancel request — the caller's follow-up differs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +137,7 @@ impl JobStore<'_> {
     }
 
     /// The bucket's active one-offs, oldest first: at most one that holds
-    /// the bucket, and any number of deletes.
+    /// the bucket, and any number of browser jobs.
     pub fn oneoff_active_for_bucket(&self, bucket: &str) -> Result<Vec<JobRun>, ConfigDbError> {
         let mut stmt = self.conn().prepare(&format!(
             "SELECT {RUN_COLUMNS} FROM job_runs
@@ -144,14 +150,14 @@ impl JobStore<'_> {
         Ok(rows)
     }
 
-    /// The bucket's active one-off that holds it (any kind but `delete`).
+    /// The bucket's active one-off that holds it.
     pub fn oneoff_holder_of_bucket(&self, bucket: &str) -> Result<Option<JobRun>, ConfigDbError> {
         Ok(self
             .conn()
             .query_row(
                 &format!(
                     "SELECT {RUN_COLUMNS} FROM job_runs
-                      WHERE {ONEOFF} AND bucket = ? AND status IN {} AND kind != 'delete'",
+                      WHERE {ONEOFF} AND bucket = ? AND status IN {} AND kind IN {HELD_KINDS_SQL}",
                     active_sql()
                 ),
                 params![bucket],
@@ -197,7 +203,7 @@ impl JobStore<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let mut arms = Vec::new();
         for (job_id, bucket, kind, phase, params) in rows {
-            if kind == crate::maintenance::delete::KIND {
+            if !crate::jobs::Kind::parse(&kind).is_some_and(crate::jobs::Kind::holds_bucket) {
                 continue;
             }
             if kind == "reencrypt"
@@ -266,8 +272,8 @@ impl JobStore<'_> {
         now: i64,
         lease_ttl_secs: i64,
     ) -> Result<Option<JobRun>, ConfigDbError> {
-        // NULL: any kind; 1: only deletes; 0: no deletes.
-        let deletes: Option<bool> = lane.map(|l| l == Lane::Delete);
+        // NULL: any kind; 1: only the kinds that hold their bucket; 0: the others.
+        let held: Option<bool> = lane.map(|l| l == Lane::Serial);
         let claimable = "(status = 'queued' OR (status = 'cancelling' AND kind = 'migrate'))";
         // Only narrows which row to try: the transaction re-checks it.
         let candidate: Option<i64> = self
@@ -277,10 +283,10 @@ impl JobStore<'_> {
                     "SELECT id FROM job_runs
                       WHERE {ONEOFF} AND {claimable}
                         AND (lease_owner IS NULL OR lease_expires_at IS NULL OR lease_expires_at < ?1)
-                        AND (?2 IS NULL OR (kind = 'delete') = ?2)
+                        AND (?2 IS NULL OR (kind IN {HELD_KINDS_SQL}) = ?2)
                       ORDER BY id ASC LIMIT 1"
                 ),
-                params![now, deletes],
+                params![now, held],
                 |r| r.get(0),
             )
             .optional()?;
@@ -500,12 +506,13 @@ impl JobStore<'_> {
         &self,
         id: i64,
         object_key: &str,
+        detail: Option<&str>,
         error: &str,
         max_retained: usize,
     ) -> Result<(), ConfigDbError> {
         let adopted = crate::maintenance::conversion::ADOPTED_AFTER_CUTOFF;
         self.db.atomic(|db| {
-            insert_oneoff_failure(db, id, object_key, error)?;
+            insert_oneoff_failure(db, id, object_key, detail, error)?;
             let deleted = db.conn.execute(
                 "DELETE FROM job_failures
                   WHERE run_id = ?1 AND substr(error, 1, length(?3)) != ?3
@@ -549,7 +556,7 @@ impl JobStore<'_> {
         self.db.atomic(|db| {
             bump_counter(&db.conn, id, "adopted")?;
             if db.jobs().oneoff_count_failures_with_prefix(id, prefix)? < ADOPTED_SAMPLES {
-                insert_oneoff_failure(db, id, object_key, note)?;
+                insert_oneoff_failure(db, id, object_key, None, note)?;
             }
             Ok(())
         })
@@ -615,12 +622,13 @@ fn insert_oneoff_failure(
     db: &crate::config_db::JobsDb,
     id: i64,
     object_key: &str,
+    detail: Option<&str>,
     error: &str,
 ) -> Result<(), ConfigDbError> {
     db.conn.execute(
-        "INSERT INTO job_failures (run_id, kind, rule, object_key, error, at)
-         SELECT id, kind, NULL, ?2, ?3, ?4 FROM job_runs WHERE id = ?1",
-        params![id, object_key, error, current_unix_seconds()],
+        "INSERT INTO job_failures (run_id, kind, rule, object_key, detail, error, at)
+         SELECT id, kind, NULL, ?2, ?3, ?4, ?5 FROM job_runs WHERE id = ?1",
+        params![id, object_key, detail, error, current_unix_seconds()],
     )?;
     Ok(())
 }
@@ -654,8 +662,9 @@ fn update_progress(
             SET phase = ?1, cursor = ?2, updated_at = ?3,
                 counters = json_set(COALESCE(counters, '{}'),
                                     '$.total', ?4, '$.processed', ?5, '$.skipped', ?6,
-                                    '$.failed', ?7, '$.bytes', ?8)
-          WHERE id = ?9 AND rule IS NULL AND status IN ('running','cancelling')",
+                                    '$.failed', ?7, '$.bytes', ?8, '$.deleted', ?9,
+                                    '$.in_place', ?10)
+          WHERE id = ?11 AND rule IS NULL AND status IN ('running','cancelling')",
         params![
             phase,
             cursor,
@@ -665,6 +674,8 @@ fn update_progress(
             c.skipped,
             c.failed,
             c.bytes,
+            c.deleted,
+            c.in_place,
             id
         ],
     )?;

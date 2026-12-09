@@ -57,13 +57,13 @@ impl Cursor {
     }
 }
 
-/// How a run started: `schedule`, `run-now`, `file-browser` (a bulk delete),
+/// How a run started: `schedule`, `run-now`, `file-browser` (a bulk delete, copy or move),
 /// `admin` (a one-off started in the admin UI or API).
 pub(super) fn run_origin(kind: &str, triggered_by: &str) -> String {
     match (kind, triggered_by) {
         ("replication" | "lifecycle", "scheduler") => "schedule".into(),
         ("replication" | "lifecycle", t) => t.to_string(),
-        (crate::maintenance::delete::KIND, _) => "file-browser".into(),
+        (k, _) if super::objects::BULK_KINDS.contains(&k) => "file-browser".into(),
         _ => "admin".into(),
     }
 }
@@ -73,8 +73,8 @@ pub struct RunsQuery {
     /// `all` (default), `active`, `failed`.
     #[serde(default)]
     pub status: Option<String>,
-    /// `replication`, `lifecycle`, or a one-off kind (`delete`, `reencrypt`,
-    /// `migrate`, `backfill-metadata`).
+    /// `replication`, `lifecycle`, or a one-off kind (`delete`, `copy`,
+    /// `move`, `reencrypt`, `migrate`, `backfill-metadata`).
     #[serde(default)]
     pub kind: Option<String>,
     /// `<kind>:<rule name>`: the runs of one rule.
@@ -121,6 +121,8 @@ pub struct RunsPage {
 /// The kinds of one-off job.
 const ONEOFF_KINDS: &[&str] = &[
     crate::maintenance::delete::KIND,
+    crate::maintenance::bulk_copy::COPY,
+    crate::maintenance::bulk_copy::MOVE,
     "reencrypt",
     "migrate",
     "backfill-metadata",

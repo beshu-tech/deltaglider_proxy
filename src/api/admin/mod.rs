@@ -17,6 +17,7 @@ pub mod external_auth;
 mod extract;
 pub(crate) mod filter_preview;
 mod job_runs;
+pub(crate) mod job_start;
 pub use filter_preview::filter_preview as jobs_filter_preview;
 pub use job_runs::list_runs as jobs_run_list;
 mod groups;
@@ -93,6 +94,7 @@ pub use groups::{
     add_group_member, clone_group, create_group, delete_group, list_groups, remove_group_member,
     update_group, AddGroupMemberRequest, CloneGroupRequest, CreateGroupRequest, UpdateGroupRequest,
 };
+pub use job_start::{start_job as jobs_start, MAX_JOB_START_BODY_BYTES};
 pub use jobs::{
     get_job as jobs_get, job_action as jobs_action, job_failures as jobs_failures,
     job_preview as jobs_preview, job_preview_status as jobs_preview_status, job_runs as jobs_runs,
@@ -100,14 +102,8 @@ pub use jobs::{
     job_verify_status as jobs_verify_status, list_jobs as jobs_list,
 };
 pub use logs::{get_logs, get_logs_stream};
-pub use maintenance::{
-    bucket_status as maintenance_bucket_status, start_backfill as maintenance_start_backfill,
-    start_migrate as maintenance_start_migrate, start_reencrypt as maintenance_start_reencrypt,
-};
-pub use objects::{
-    cancel_delete_job, copy_objects, download_zip, list_all as list_all_objects, move_objects,
-    start_delete_job,
-};
+pub use maintenance::bucket_status as maintenance_bucket_status;
+pub use objects::{cancel_bulk_job, download_zip, get_bulk_job, list_all as list_all_objects};
 pub use savings::{get_savings, SavingsCache};
 pub use scanner::{
     get_all_bucket_usage, get_bucket_usage, get_usage, refresh_bucket_usage, scan_usage,

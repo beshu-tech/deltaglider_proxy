@@ -691,8 +691,8 @@ async fn test_lifecycle_run_now_refuses_while_a_maintenance_job_gates_the_bucket
     }
     let admin = admin_http_client(&endpoint).await;
     let started = admin
-        .post(format!("{endpoint}/_/api/admin/jobs/backfill-metadata"))
-        .json(&serde_json::json!({ "buckets": ["life-gated"] }))
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "backfill-metadata", "params": serde_json::json!({ "buckets": ["life-gated"] }) }))
         .send()
         .await
         .unwrap();

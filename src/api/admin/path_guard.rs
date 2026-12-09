@@ -159,8 +159,7 @@ mod tests {
         let lines: Vec<&str> = src.lines().collect();
         for (n, l) in lines.iter().enumerate() {
             // A raw `Path<String>` bucket is fine only when the handler
-            // runs `check_bucket` on it at once (`start_migrate` trims
-            // first, which AdminBucket would refuse).
+            // runs `check_bucket` on it at once.
             let checked_at_once = lines[n..(n + 16).min(lines.len())]
                 .iter()
                 .any(|l| l.contains("check_bucket("));

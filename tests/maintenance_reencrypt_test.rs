@@ -64,8 +64,8 @@ async fn start_reencrypt(
     bucket: &str,
 ) -> serde_json::Value {
     let resp = admin
-        .post(format!("{endpoint}/_/api/admin/jobs/reencrypt"))
-        .json(&serde_json::json!({ "buckets": [bucket] }))
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "reencrypt", "params": serde_json::json!({ "buckets": [bucket] }) }))
         .send()
         .await
         .expect("reencrypt POST failed");
@@ -1466,8 +1466,8 @@ async fn test_reencrypt_cancels_mid_page_and_a_new_job_finishes_the_rest() {
     // It takes over the conversion window (Resume), so the rest is
     // history, not adopted.
     let resumed = admin
-        .post(format!("{endpoint}/_/api/admin/jobs/reencrypt"))
-        .json(&serde_json::json!({ "buckets": [bucket], "open_window": true }))
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "reencrypt", "params": serde_json::json!({ "buckets": [bucket], "open_window": true }) }))
         .send()
         .await
         .expect("resume POST failed");

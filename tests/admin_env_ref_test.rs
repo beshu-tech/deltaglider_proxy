@@ -1026,8 +1026,8 @@ async fn a_migrate_never_writes_a_bucket_key_from_the_environment_in_clear() {
         .await;
     }
     let resp = admin
-        .post(url(&server, &format!("buckets/{bucket}/migrate")))
-        .json(&json!({ "target_backend": "dst", "delete_source": false }))
+        .post(url(&server, "jobs"))
+        .json(&json!({ "kind": "migrate", "params": { "bucket": bucket, "target_backend": "dst", "delete_source": false } }))
         .send()
         .await
         .unwrap();
@@ -1410,8 +1410,8 @@ async fn a_migrate_of_a_bucket_with_a_frozen_route_is_refused_before_any_copy() 
     .await;
     let admin = admin_http_client(&server.endpoint()).await;
     let resp = admin
-        .post(url(&server, &format!("buckets/{bucket}/migrate")))
-        .json(&json!({ "target_backend": "dst", "delete_source": false }))
+        .post(url(&server, "jobs"))
+        .json(&json!({ "kind": "migrate", "params": { "bucket": bucket, "target_backend": "dst", "delete_source": false } }))
         .send()
         .await
         .unwrap();

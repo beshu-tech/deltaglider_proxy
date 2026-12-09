@@ -384,3 +384,82 @@ fn the_walk_guard_sees_a_pager() {
     assert_eq!(n("#[cfg(test)]\nmod t { fn f() { Pager::fresh(); } }"), 0);
     assert_eq!(n("fn f() { ObjectWalk::new(n, b).run(s); }"), 0);
 }
+
+/// Pure: `line: for_principal` for every `BulkActor::for_principal` call in
+/// a function of `src` that takes no index from `credential_view`.
+fn ungated_principal_reads(src: &crate::source_scan::ast::Source) -> Vec<String> {
+    let gated: std::collections::BTreeSet<usize> = src
+        .prod
+        .calls_named("credential_view")
+        .map(|c| c.func)
+        .collect();
+    src.prod
+        .calls_named("for_principal")
+        .filter(|c| !gated.contains(&c.func))
+        .map(|c| format!("{}: for_principal", c.line))
+        .collect()
+}
+
+#[test]
+fn the_principal_guard_sees_an_ungated_read() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| ungated_principal_reads(&parse("src/maintenance/x.rs", t)).len();
+    assert_eq!(n("fn f() { BulkActor::for_principal(&iam, &p); }"), 1);
+    assert_eq!(
+        n("fn f() { let v = c.credential_view(&iam)?; BulkActor::for_principal(v, &p); }"),
+        0
+    );
+    assert_eq!(
+        n("fn g() { c.credential_view(&iam); } fn f() { BulkActor::for_principal(&iam, &p); }"),
+        1,
+        "the view of another function does not count"
+    );
+}
+
+/// A delete, copy or move job judges its stored principal on every page
+/// against the IAM index that the credential gate gives (a stale database
+/// refuses), never against the raw index.
+#[test]
+fn stored_principals_are_judged_through_the_credential_gate() {
+    let offenders = crate::source_scan::ast::outside(&[], ungated_principal_reads);
+    assert!(
+        offenders.is_empty(),
+        "take the IAM index of a stored principal from credential_view:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// ONE start route: every job kind starts through `POST /jobs`
+/// (`api/admin/job_start.rs`); a starter reached from another route is a
+/// second door with its own checks.
+#[test]
+fn jobs_start_only_through_the_one_start_route() {
+    let mut offenders = crate::source_scan::ast::outside(&["src/api/admin/job_start.rs"], |src| {
+        calls_to(
+            src,
+            &[
+                "start_reencrypt",
+                "start_backfill",
+                "start_migrate",
+                "start_delete_job",
+                "start_transfer_job",
+            ],
+        )
+    });
+    offenders.extend(crate::source_scan::ast::outside(
+        &[
+            "src/config_db/job_store/",
+            // The starters of the one start route.
+            "src/api/admin/maintenance.rs",
+            "src/api/admin/objects.rs",
+            // The re-encrypt job that boot queues for a never-encrypted bucket.
+            "src/maintenance/conversion.rs",
+        ],
+        |src| calls_to(src, &["oneoff_create"]),
+    ));
+    assert!(
+        offenders.is_empty(),
+        "start a job through POST /jobs (job_start.rs):\n{}",
+        offenders.join("\n")
+    );
+}

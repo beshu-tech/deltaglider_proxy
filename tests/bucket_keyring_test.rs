@@ -226,8 +226,8 @@ impl Env {
         let endpoint = self.server.endpoint();
         let resp = self
             .admin
-            .post(format!("{endpoint}/_/api/admin/jobs/reencrypt"))
-            .json(&json!({ "buckets": [bucket] }))
+            .post(format!("{endpoint}/_/api/admin/jobs"))
+            .json(&serde_json::json!({ "kind": "reencrypt", "params": json!({ "buckets": [bucket] }) }))
             .send()
             .await
             .unwrap();
@@ -318,7 +318,7 @@ async fn override_added_on_history(env: Env, bucket: &str, backend_patch: serde_
     let resp = env.storage_patch_ok(patch).await;
     let warnings = resp["warnings"].to_string();
     assert!(
-        warnings.contains("/jobs/reencrypt") && warnings.contains("releases-b"),
+        warnings.contains("reencrypt") && warnings.contains("releases-b"),
         "the apply names the re-encrypt job: {resp}"
     );
 
@@ -869,8 +869,8 @@ async fn a_backfill_writes_the_facts_of_a_plain_bucket_next_to_an_encrypted_one_
     let endpoint = runner.server.endpoint();
     let resp = runner
         .admin
-        .post(format!("{endpoint}/_/api/admin/jobs/backfill-metadata"))
-        .json(&json!({ "buckets": [&plain] }))
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "backfill-metadata", "params": json!({ "buckets": [&plain] }) }))
         .send()
         .await
         .unwrap();
@@ -907,8 +907,8 @@ async fn migrate_keeps_a_buckets_own_encryption() {
     let endpoint = env.server.endpoint();
     let resp = env
         .admin
-        .post(format!("{endpoint}/_/api/admin/buckets/releases/migrate"))
-        .json(&json!({ "target_backend": "aws-dr", "delete_source": false }))
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&json!({ "kind": "migrate", "params": { "bucket": "releases", "target_backend": "aws-dr", "delete_source": false } }))
         .send()
         .await
         .unwrap();
@@ -1386,8 +1386,8 @@ async fn a_migrate_onto_plaintext_needs_confirmation() {
     let start = |confirm: Option<&'static str>| {
         let mut req = env
             .admin
-            .post(format!("{endpoint}/_/api/admin/buckets/releases/migrate"))
-            .json(&json!({ "target_backend": "aws-dr", "delete_source": false }));
+            .post(format!("{endpoint}/_/api/admin/jobs"))
+            .json(&json!({ "kind": "migrate", "params": { "bucket": "releases", "target_backend": "aws-dr", "delete_source": false } }));
         if let Some(c) = confirm {
             req = req.header("X-DGP-Confirm-Encryption-Downgrade", c);
         }

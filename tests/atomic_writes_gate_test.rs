@@ -131,8 +131,8 @@ impl Env {
     async fn reencrypt(&self, bucket: &str, open_window: bool) -> (u16, Value) {
         send(
             self.admin
-                .post(format!("{}/_/api/admin/jobs/reencrypt", self.ep()))
-                .json(&json!({ "buckets": [bucket], "open_window": open_window })),
+                .post(format!("{}/_/api/admin/jobs", self.ep()))
+                .json(&serde_json::json!({ "kind": "reencrypt", "params": json!({ "buckets": [bucket], "open_window": open_window }) })),
         )
         .await
     }
@@ -480,29 +480,29 @@ async fn a_read_only_bucket_refuses_admin_bulk_writes() {
     let item = json!([{ "source_key": "f.txt", "relative": "f.txt" }]);
     let cases = [
         (
-            "objects/copy",
+            "copy",
             json!({ "source_bucket": "atombulkplain", "dest_bucket": "atombulk",
                     "dest_prefix": "", "items": item }),
         ),
         (
-            "objects/move",
+            "move",
             json!({ "source_bucket": "atombulk", "dest_bucket": "atombulkplain",
                     "dest_prefix": "", "items": [{ "source_key": "a.txt", "relative": "a.txt" }] }),
         ),
         (
-            "objects/delete-jobs",
+            "delete",
             json!({ "bucket": "atombulk", "keys": ["a.txt"], "expected": 1 }),
         ),
     ];
-    for (path, body) in cases {
+    for (kind, body) in cases {
         let (code, v) = send(
             env.admin
-                .post(format!("{ep}/_/api/admin/{path}"))
-                .json(&body),
+                .post(format!("{ep}/_/api/admin/jobs"))
+                .json(&json!({ "kind": kind, "params": body })),
         )
         .await;
-        assert_eq!(code, 403, "{path}: {v}");
-        assert!(v.to_string().contains("read-only"), "{path}: {v}");
+        assert_eq!(code, 403, "{kind}: {v}");
+        assert!(v.to_string().contains("read-only"), "{kind}: {v}");
     }
     assert!(c
         .head_object()
@@ -541,8 +541,8 @@ async fn a_read_only_bucket_refuses_jobs_that_write_into_it() {
     );
     let (code, v) = send(
         env.admin
-            .post(format!("{}/_/api/admin/jobs/backfill-metadata", env.ep()))
-            .json(&json!({ "buckets": ["atomjobs"] })),
+            .post(format!("{}/_/api/admin/jobs", env.ep()))
+            .json(&serde_json::json!({ "kind": "backfill-metadata", "params": json!({ "buckets": ["atomjobs"] }) })),
     )
     .await;
     assert_eq!(code, 403, "backfill: {v}");

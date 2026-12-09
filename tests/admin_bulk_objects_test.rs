@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Tests for the server-side bulk-object admin endpoints
-//! (`/_/api/admin/objects/{copy,move,delete,zip,list}`).
+//! Tests for the file browser's bulk operations: the copy, move and delete
+//! jobs (`POST /_/api/admin/jobs`, `/_/api/admin/objects/jobs/:id`) and the
+//! zip and list endpoints (`/_/api/admin/objects/{zip,list}`).
 //!
 //! These replace what the React s3-browser previously orchestrated via
 //! @aws-sdk/client-s3 in the browser. Each test exercises the public
@@ -40,14 +41,7 @@ async fn test_bulk_copy_preserves_relative_paths() {
             { "source_key": "nested/b.txt", "relative": "nested/b.txt" }
         ]
     });
-    let resp = admin
-        .post(format!("{}/_/api/admin/objects/copy", server.endpoint()))
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status().as_u16(), 200);
-    let r: Value = resp.json().await.unwrap();
+    let r = common::run_transfer(&admin, &server.endpoint(), "copy", body).await;
     assert_eq!(r["succeeded"].as_u64(), Some(2));
     assert_eq!(r["failed"].as_u64(), Some(0));
 
@@ -78,12 +72,7 @@ async fn test_bulk_copy_rejects_collisions() {
             { "source_key": "b/x.txt", "relative": "x.txt" }
         ]
     });
-    let resp = admin
-        .post(format!("{}/_/api/admin/objects/copy", server.endpoint()))
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
+    let resp = common::start_job(&admin, &server.endpoint(), "copy", body).await;
     assert_eq!(resp.status().as_u16(), 409);
 }
 
@@ -113,14 +102,7 @@ async fn test_bulk_move_atomic_delete() {
             { "source_key": "mv2.txt", "relative": "mv2.txt" }
         ]
     });
-    let resp = admin
-        .post(format!("{}/_/api/admin/objects/move", server.endpoint()))
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status().as_u16(), 200);
-    let r: Value = resp.json().await.unwrap();
+    let r = common::run_transfer(&admin, &server.endpoint(), "move", body).await;
     assert_eq!(r["succeeded"].as_u64(), Some(2));
     assert_eq!(r["deleted"].as_u64(), Some(2));
 
@@ -164,8 +146,8 @@ async fn test_delete_job_is_idempotent_on_missing_keys() {
         .unwrap();
 
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&json!({ "bucket": bucket, "keys": ["exists.txt", "ghost.txt"], "expected": 2 }))
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "delete", "params": json!({ "bucket": bucket, "keys": ["exists.txt", "ghost.txt"], "expected": 2 }) }))
         .send()
         .await
         .unwrap();
@@ -202,8 +184,8 @@ async fn test_delete_job_records_an_event_per_key() {
     }
 
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&json!({ "bucket": bucket, "keys": keys, "expected": 3 }))
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "delete", "params": json!({ "bucket": bucket, "keys": keys, "expected": 3 }) }))
         .send()
         .await
         .unwrap();
@@ -621,16 +603,16 @@ async fn test_admin_inputs_refuse_path_escapes() {
         copy(bucket, "../../x"),
     ] {
         let r = admin
-            .post(format!("{ep}/_/api/admin/objects/copy"))
-            .json(&body)
+            .post(format!("{ep}/_/api/admin/jobs"))
+            .json(&serde_json::json!({ "kind": "copy", "params": body }))
             .send()
             .await
             .unwrap();
         assert!(r.status().is_client_error(), "copy {body}: {}", r.status());
     }
     let r = admin
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&json!({ "bucket": bucket, "keys": ["../../outside"] }))
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "delete", "params": json!({ "bucket": bucket, "keys": ["../../outside"] }) }))
         .send()
         .await
         .unwrap();
@@ -667,8 +649,9 @@ async fn test_admin_inputs_refuse_path_escapes() {
 async fn test_admin_writes_refuse_cross_origin_browser_requests() {
     let server = TestServer::filesystem().await;
     let admin = admin_http_client(&server.endpoint()).await;
-    let url = format!("{}/_/api/admin/objects/delete-jobs", server.endpoint());
-    let body = json!({ "bucket": server.bucket(), "keys": ["nope.txt"] });
+    let url = format!("{}/_/api/admin/jobs", server.endpoint());
+    let body =
+        json!({ "kind": "delete", "params": { "bucket": server.bucket(), "keys": ["nope.txt"] } });
 
     for (site, origin) in [
         (Some("same-site"), None),
@@ -726,12 +709,7 @@ async fn test_move_into_own_subfolder_is_refused() {
         ]
     });
     for op in ["move", "copy"] {
-        let r = admin
-            .post(format!("{ep}/_/api/admin/objects/{op}"))
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
+        let r = common::start_job(&admin, &ep, op, body.clone()).await;
         assert_eq!(r.status().as_u16(), 409, "{op}");
     }
     for (key, want) in [("f/1", "top"), ("f/sub/1", "nested")] {
@@ -770,35 +748,34 @@ async fn test_bulk_ops_honour_quota_and_record_events_and_audit() {
     assert!(r.status().is_success(), "create frozen-bkt: {}", r.status());
 
     // Quota: a frozen destination refuses the copy.
-    let r: Value = admin
-        .post(format!("{ep}/_/api/admin/objects/copy"))
-        .json(&json!({
+    let r = common::run_transfer(
+        &admin,
+        &ep,
+        "copy",
+        json!({
             "source_bucket": bucket, "dest_bucket": "frozen-bkt",
             "items": [{ "source_key": "src.txt", "relative": "src.txt" }]
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+        }),
+    )
+    .await;
     assert_eq!(r["succeeded"].as_u64(), Some(0), "{r}");
     assert_eq!(r["failed"].as_u64(), Some(1), "{r}");
 
     // Outbox + audit: a copy and a delete are recorded.
-    let r = admin
-        .post(format!("{ep}/_/api/admin/objects/copy"))
-        .json(&json!({
+    let r = common::run_transfer(
+        &admin,
+        &ep,
+        "copy",
+        json!({
             "source_bucket": bucket, "dest_bucket": bucket, "dest_prefix": "cp/",
             "items": [{ "source_key": "src.txt", "relative": "src.txt" }]
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status().as_u16(), 200);
+        }),
+    )
+    .await;
+    assert_eq!(r["succeeded"], 1, "{r}");
     let r = admin
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&json!({ "bucket": bucket, "keys": ["cp/src.txt"], "expected": 1 }))
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "delete", "params": json!({ "bucket": bucket, "keys": ["cp/src.txt"], "expected": 1 }) }))
         .send()
         .await
         .unwrap();
@@ -894,9 +871,11 @@ async fn browser_session_bulk_ops_are_authorized_per_key() {
     assert_eq!(resp.status().as_u16(), 200);
 
     // Copy: the allowed item lands, the denied source is reported.
-    let resp = dana
-        .post(format!("{ep}/_/api/admin/objects/copy"))
-        .json(&json!({
+    let r = common::run_transfer(
+        &dana,
+        &ep,
+        "copy",
+        json!({
             "source_bucket": bucket,
             "dest_bucket": bucket,
             "dest_prefix": "dana/copies/",
@@ -904,17 +883,9 @@ async fn browser_session_bulk_ops_are_authorized_per_key() {
                 { "source_key": "dana/a.txt", "relative": "a.txt" },
                 { "source_key": "shared/c.txt", "relative": "c.txt" }
             ]
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(
-        resp.status().as_u16(),
-        200,
-        "{}",
-        resp.text().await.unwrap()
-    );
-    let r: Value = resp.json().await.unwrap();
+        }),
+    )
+    .await;
     assert_eq!(
         (r["succeeded"].as_u64(), r["failed"].as_u64()),
         (Some(1), Some(1)),
@@ -930,28 +901,28 @@ async fn browser_session_bulk_ops_are_authorized_per_key() {
     );
 
     // Copy INTO a prefix dana may not write: denied per key.
-    let resp = dana
-        .post(format!("{ep}/_/api/admin/objects/copy"))
-        .json(&json!({
+    let r = common::run_transfer(
+        &dana,
+        &ep,
+        "copy",
+        json!({
             "source_bucket": bucket,
             "dest_bucket": bucket,
             "dest_prefix": "shared/",
             "items": [{ "source_key": "dana/a.txt", "relative": "a.txt" }]
-        }))
-        .send()
-        .await
-        .unwrap();
-    let r: Value = resp.json().await.unwrap();
+        }),
+    )
+    .await;
     assert_eq!(r["failed"].as_u64(), Some(1), "{r}");
 
     // Delete job: the allowed key goes, the denied key stays.
     let resp = dana
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&json!({
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "delete", "params": json!({
             "bucket": bucket,
             "keys": ["dana/b.txt", "shared/c.txt"],
             "expected": 2
-        }))
+        }) }))
         .send()
         .await
         .unwrap();
@@ -1099,19 +1070,20 @@ async fn test_bulk_copy_waits_for_a_completion_of_the_destination() {
     // Inside the stalled completion, which holds the key's write lock.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let copy_start = std::time::Instant::now();
-    let resp = admin
-        .post(format!("{}/_/api/admin/objects/copy", server.endpoint()))
-        .json(&json!({
+    let r = common::run_transfer(
+        &admin,
+        &server.endpoint(),
+        "copy",
+        json!({
             "source_bucket": bucket,
             "dest_bucket": bucket,
             "dest_prefix": "",
             "items": [{ "source_key": "src.bin", "relative": key }]
-        }))
-        .send()
-        .await
-        .unwrap();
+        }),
+    )
+    .await;
     let copy_took = copy_start.elapsed();
-    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(r["succeeded"], 1, "{r}");
     complete.await.unwrap();
     // The completion stalls 1500 ms holding the lock and the copy starts
     // 500 ms in, so a copy that waits takes most of the remaining second.
@@ -1225,20 +1197,18 @@ async fn move_between_two_aliases_of_one_bucket_keeps_the_object() {
         200,
         "fixture: the two names share storage"
     );
-    let r: Value = admin
-        .post(format!("{ep}/_/api/admin/objects/move"))
-        .json(&json!({
+    let r = common::run_transfer(
+        &admin,
+        &ep,
+        "move",
+        json!({
             "source_bucket": "releases",
             "dest_bucket": "downloads",
             "dest_prefix": "",
             "items": [{ "source_key": "v1.zip", "relative": "v1.zip" }]
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+        }),
+    )
+    .await;
     // The answer says the object already was in place, so the browser
     // does not report it as "kept in the source".
     assert_eq!(
@@ -1332,7 +1302,7 @@ async fn folder_listing_of_a_scoped_user_stops_at_the_list_budget() {
     assert!(body.contains("filtered_list_max_engine_pages"), "{body}");
 }
 
-/// Wait until the bucket has no running delete job; the bucket status.
+/// Wait until the bucket has no running browser job; the bucket status.
 async fn wait_for_deletes(admin: &reqwest::Client, endpoint: &str, bucket: &str) -> Value {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
@@ -1344,7 +1314,7 @@ async fn wait_for_deletes(admin: &reqwest::Client, endpoint: &str, bucket: &str)
             .json()
             .await
             .unwrap();
-        if status["deletes"].as_array().is_some_and(|d| d.is_empty()) {
+        if status["bulk"].as_array().is_some_and(|d| d.is_empty()) {
             return status;
         }
         assert!(
@@ -1383,13 +1353,13 @@ async fn test_delete_jobs_delete_folders_on_the_server() {
     let mut jobs = Vec::new();
     for bucket in [first.as_str(), second.as_str()] {
         let resp = admin
-            .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-            .json(&json!({
+            .post(format!("{ep}/_/api/admin/jobs"))
+            .json(&serde_json::json!({ "kind": "delete", "params": json!({
                 "bucket": bucket,
                 "prefixes": ["big/"],
                 "keys": ["single.txt"],
                 "expected": 1_206
-            }))
+            }) }))
             .send()
             .await
             .unwrap();
@@ -1511,8 +1481,8 @@ async fn test_delete_job_cancel_compares_principals_not_names() {
         let bucket = bucket.clone();
         async move {
             let resp = client
-                .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-                .json(&json!({ "bucket": bucket, "prefixes": [prefix], "expected": 1 }))
+                .post(format!("{ep}/_/api/admin/jobs"))
+                .json(&serde_json::json!({ "kind": "delete", "params": json!({ "bucket": bucket, "prefixes": [prefix], "expected": 1 }) }))
                 .send()
                 .await
                 .unwrap();
@@ -1525,7 +1495,7 @@ async fn test_delete_job_cancel_compares_principals_not_names() {
         let ep = ep.clone();
         async move {
             client
-                .post(format!("{ep}/_/api/admin/objects/delete-jobs/{id}/cancel"))
+                .post(format!("{ep}/_/api/admin/objects/jobs/{id}/cancel"))
                 .send()
                 .await
                 .unwrap()
@@ -1537,26 +1507,27 @@ async fn test_delete_job_cancel_compares_principals_not_names() {
     let dana = connect("dana").await;
     let admins_job = start(admin.clone(), "a/").await;
     let danas_job = start(dana.clone(), "b/").await;
-    // The jobs may be done already: 403 is the ownership refusal, any
-    // other answer (200, 409 "not active") means the check passed.
+    // The jobs may be done already: 404 is the ownership refusal (another
+    // principal's job is not shown), any other answer (200, 409 "not
+    // active") means the check passed.
     assert_eq!(
         cancel(namesake.clone(), admins_job).await,
-        403,
+        404,
         "a user named `admin` is not the admin session"
     );
     assert_ne!(
         cancel(dana.clone(), danas_job).await,
-        403,
+        404,
         "a user cancels its own job"
     );
     assert_eq!(
         cancel(dana.clone(), admins_job).await,
-        403,
+        404,
         "a user cannot cancel another principal's job"
     );
     assert_ne!(
         cancel(admin.clone(), danas_job).await,
-        403,
+        404,
         "an admin cancels any job"
     );
 }
@@ -1633,8 +1604,8 @@ async fn test_delete_job_owner_cancels_after_a_key_rotation() {
     let dana_session = connect(dana.clone()).await;
     let eve_session = connect(eve).await;
     let resp = dana_session
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&json!({ "bucket": bucket, "prefixes": ["a/"], "expected": 3 }))
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "delete", "params": json!({ "bucket": bucket, "prefixes": ["a/"], "expected": 3 }) }))
         .send()
         .await
         .unwrap();
@@ -1661,9 +1632,7 @@ async fn test_delete_job_owner_cancels_after_a_key_rotation() {
         let ep = ep.clone();
         async move {
             client
-                .post(format!(
-                    "{ep}/_/api/admin/objects/delete-jobs/{job_id}/cancel"
-                ))
+                .post(format!("{ep}/_/api/admin/objects/jobs/{job_id}/cancel"))
                 .send()
                 .await
                 .unwrap()
@@ -1671,12 +1640,12 @@ async fn test_delete_job_owner_cancels_after_a_key_rotation() {
                 .as_u16()
         }
     };
-    // The job may be done already: 403 is the ownership refusal, any
+    // The job may be done already: 404 is the ownership refusal, any
     // other answer (200, 409 "not active") means the check passed.
-    assert_eq!(cancel(eve_session).await, 403, "another user");
+    assert_eq!(cancel(eve_session).await, 404, "another user");
     assert_ne!(
         cancel(dana_again).await,
-        403,
+        404,
         "the owner, with the rotated keys"
     );
 }
@@ -1694,8 +1663,8 @@ async fn test_delete_job_refuses_a_bad_selection() {
         json!({ "bucket": bucket }),
     ] {
         let resp = admin
-            .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-            .json(&body)
+            .post(format!("{ep}/_/api/admin/jobs"))
+            .json(&serde_json::json!({ "kind": "delete", "params": body }))
             .send()
             .await
             .unwrap();
@@ -1741,33 +1710,16 @@ async fn bulk_copy_and_move_with_no_overwrite_never_replace_a_destination() {
     };
 
     // Copy, conditional: a.txt exists, b.txt does not.
-    let r: Value = admin
-        .post(format!("{ep}/_/api/admin/objects/copy"))
-        .json(&request(true))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let r = common::run_transfer(&admin, &ep, "copy", request(true)).await;
     assert_eq!(r["succeeded"], 1, "{r}");
     assert_eq!(r["failed"], 0, "{r}");
     assert_eq!(r["skipped"], 1, "{r}");
-    assert_eq!(r["skipped_items"][0]["dest_key"], "out/a.txt", "{r}");
     assert_eq!(get("out/a.txt").await.bytes().await.unwrap(), "old-a");
     assert_eq!(get("out/b.txt").await.bytes().await.unwrap(), "new-b");
 
     // Move, conditional: both destinations exist now. Nothing is written,
     // no source is deleted.
-    let r: Value = admin
-        .post(format!("{ep}/_/api/admin/objects/move"))
-        .json(&request(true))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let r = common::run_transfer(&admin, &ep, "move", request(true)).await;
     assert_eq!(r["succeeded"], 0, "{r}");
     assert_eq!(r["failed"], 0, "{r}");
     assert_eq!(r["skipped"], 2, "{r}");
@@ -1776,36 +1728,26 @@ async fn bulk_copy_and_move_with_no_overwrite_never_replace_a_destination() {
     assert_eq!(get("src/b.txt").await.status().as_u16(), 200);
 
     // A move of an object onto its own place: in place, not skipped, source kept.
-    let r: Value = admin
-        .post(format!("{ep}/_/api/admin/objects/move"))
-        .json(&json!({
+    let r = common::run_transfer(
+        &admin,
+        &ep,
+        "move",
+        json!({
             "source_bucket": bucket,
             "dest_bucket": bucket,
             "dest_prefix": "out/",
             "no_overwrite": true,
             "items": [{ "source_key": "out/a.txt", "relative": "a.txt" }]
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+        }),
+    )
+    .await;
     assert_eq!(r["in_place"], 1, "{r}");
     assert_eq!(r["skipped"], 0, "{r}");
     assert_eq!(r["deleted"], 0, "{r}");
     assert_eq!(get("out/a.txt").await.bytes().await.unwrap(), "old-a");
 
     // The unconditional copy still overwrites (the user chose it).
-    let r: Value = admin
-        .post(format!("{ep}/_/api/admin/objects/copy"))
-        .json(&request(false))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let r = common::run_transfer(&admin, &ep, "copy", request(false)).await;
     assert_eq!(r["succeeded"], 2, "{r}");
     assert_eq!(r["skipped"], 0, "{r}");
     assert_eq!(get("out/a.txt").await.bytes().await.unwrap(), "new-a");
@@ -1877,9 +1819,8 @@ async fn bulk_move_keeps_every_source_when_one_copy_fails() {
         assert!(r.status().is_success());
     }
     let (dana, _) = browser_user(&admin, &ep, &bucket, "dana").await;
-    let r = run_transfer(
+    let r = common::run_transfer(
         &dana,
-        &admin,
         &ep,
         "move",
         json!({
@@ -1937,8 +1878,7 @@ async fn bulk_move_records_events_and_audit() {
             .await
             .unwrap();
     }
-    let r = run_transfer(
-        &admin,
+    let r = common::run_transfer(
         &admin,
         &ep,
         "move",
@@ -1978,23 +1918,4 @@ async fn bulk_move_records_events_and_audit() {
         .await
         .unwrap();
     assert!(audit.to_string().contains("bulk_move"), "{audit}");
-}
-
-/// Run a bulk copy or move as `client` and return its outcome in one shape:
-/// `succeeded`, `failed`, `skipped`, `deleted`, `in_place`, `failures`.
-async fn run_transfer(
-    client: &reqwest::Client,
-    _admin: &reqwest::Client,
-    ep: &str,
-    op: &str,
-    body: Value,
-) -> Value {
-    let resp = client
-        .post(format!("{ep}/_/api/admin/objects/{op}"))
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status().as_u16(), 200, "{op}");
-    resp.json().await.unwrap()
 }

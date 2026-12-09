@@ -27,110 +27,50 @@
 //! retrieve into a STORED/ZIP64 archive ([`crate::zip_stream`]), so server
 //! memory does not grow with the selection or the object size.
 
-use crate::api::admin::extract::{AdminJson, AdminQuery};
+use crate::api::admin::extract::AdminQuery;
 use crate::api::handlers::AppState;
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::Json;
-use futures::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use super::auth::BulkSession;
 use super::path_guard::{AdminBucket, AdminObjectPath};
 use super::AdminError;
-use crate::bucket_policy::ClientBucket;
 use crate::iam::{AuthenticatedUser, S3Action};
 
 // ---------------------------------------------------------------------------
 // Request/response shapes
 // ---------------------------------------------------------------------------
 
+/// The body of a copy or move job (`POST /jobs`, kind `copy` / `move`).
 #[derive(Debug, Deserialize)]
-pub struct CopyRequest {
-    /// Source bucket — every key in `keys` is read from here.
+pub struct TransferRequest {
+    /// Every item's source key is read from here.
     pub source_bucket: AdminBucket,
-    /// Destination bucket. May be the same as source.
+    /// May be the source bucket.
     pub dest_bucket: AdminBucket,
-    /// Optional prefix prepended to every destination key.
+    /// Put in front of every destination key.
     #[serde(default)]
     pub dest_prefix: AdminObjectPath,
-    /// Pairs of (source_key, relative_dest_suffix). The dest key is
-    /// `dest_prefix + relative_suffix`. The client computes relatives
-    /// because folder-selection semantics are UI-driven (which prefix
-    /// counts as the "common prefix" depends on what the user picked).
-    pub items: Vec<CopyItem>,
-    /// Write no destination key that holds an object: judged per item under
-    /// the destination's write lock, so an object that appeared after the
-    /// browser listed the folder, or that the caller cannot see, is never
-    /// replaced. Such an item is reported in `skipped`, not as a failure.
+    /// The destination key is `dest_prefix + relative`: the browser computes
+    /// relatives because which prefix is "common" depends on the selection.
+    pub items: Vec<TransferItemRequest>,
+    /// Write no destination key that holds an object (an item with
+    /// `replace` excepted), judged per item under the destination's lock.
     #[serde(default)]
     pub no_overwrite: bool,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct CopyItem {
+pub struct TransferItemRequest {
     pub source_key: AdminObjectPath,
     pub relative: AdminObjectPath,
-}
-
-#[derive(Debug, Serialize)]
-pub struct CopyResponse {
-    pub succeeded: usize,
-    pub failed: usize,
-    /// Items left out because `no_overwrite` found an object at the
-    /// destination key. Not failures: a move keeps their sources.
-    pub skipped: usize,
-    /// The first of them (capped at 100 entries).
-    pub skipped_items: Vec<CopySkipped>,
-    /// Per-key failures, newest last. Capped at 100 entries.
-    pub failures: Vec<CopyFailure>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct CopySkipped {
-    pub source_key: String,
-    pub dest_key: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct CopyFailure {
-    pub source_key: String,
-    pub dest_key: String,
-    pub error: String,
-    /// `"uploads-paused"` when the disk gate refused this item.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<&'static str>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct MoveRequest {
-    pub source_bucket: AdminBucket,
-    pub dest_bucket: AdminBucket,
+    /// With `no_overwrite`: the user chose to replace this destination.
     #[serde(default)]
-    pub dest_prefix: AdminObjectPath,
-    pub items: Vec<CopyItem>,
-    /// See [`CopyRequest::no_overwrite`].
-    #[serde(default)]
-    pub no_overwrite: bool,
-}
-
-/// Shape mirrors `CopyResponse` plus a `deleted` count — moves are
-/// copy-then-delete and the source delete is reported separately.
-#[derive(Debug, Serialize)]
-pub struct MoveResponse {
-    pub succeeded: usize,
-    pub failed: usize,
-    pub deleted: usize,
-    /// Items whose destination is their own source: they already are where
-    /// the move sends them, so their source is not deleted (it is the only
-    /// copy). Not a "kept in the source" leftover.
-    pub in_place: usize,
-    /// See [`CopyResponse::skipped`].
-    pub skipped: usize,
-    pub skipped_items: Vec<CopySkipped>,
-    pub failures: Vec<CopyFailure>,
+    pub replace: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -168,114 +108,7 @@ pub struct ZipQuery {
 
 const MAX_BULK_OBJECTS: usize = 10_000;
 const MAX_FAILURE_ENTRIES: usize = 100;
-/// Destination folders that a bulk copy or move works on at the same time.
-/// The items of one folder go one after another: each store takes the
-/// folder's lock anyway. Lower than the delete batch's folder count
-/// (`BULK_DELETE_CONCURRENCY`): each copy holds spool space and may hold
-/// a codec permit.
-const BULK_COPY_CONCURRENCY: usize = 4;
 
-fn dest_key(dest_prefix: &str, relative: &str) -> String {
-    if dest_prefix.is_empty() {
-        relative.to_string()
-    } else {
-        format!("{}{}", dest_prefix, relative)
-    }
-}
-
-/// True when a move item's destination resolves to the exact same
-/// bucket+key as its source — i.e. the "copy" is a self no-op and the source
-/// must NOT be deleted (doing so is data loss). Pure decision point; unit-tested.
-/// The storage a virtual bucket name resolves to (backend + real bucket).
-/// Two names that alias one storage are ONE bucket for the overwrite and
-/// self-move guards; comparing virtual names let a move between two aliases
-/// overwrite its source with itself and then delete it.
-#[derive(Debug, PartialEq, Eq)]
-struct StorageId(String);
-
-impl StorageId {
-    fn of(engine: &crate::deltaglider::DynEngine, bucket: &str) -> Self {
-        use crate::storage::StorageBackend;
-        Self(engine.storage().storage_identity(bucket))
-    }
-}
-
-fn is_same_location_move(
-    source: &StorageId,
-    dest: &StorageId,
-    dest_prefix: &str,
-    source_key: &str,
-    relative: &str,
-) -> bool {
-    source == dest && dest_key(dest_prefix, relative) == source_key
-}
-
-/// Detect duplicate destination keys in a copy/move plan. The client
-/// already does this; we re-check server-side because trusting the
-/// client to validate was the cause of past silent overwrites.
-fn detect_collisions(items: &[CopyItem], dest_prefix: &str) -> Vec<String> {
-    use std::collections::HashMap;
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for it in items {
-        *counts
-            .entry(dest_key(dest_prefix, &it.relative))
-            .or_insert(0) += 1;
-    }
-    counts
-        .into_iter()
-        .filter_map(|(k, n)| if n > 1 { Some(k) } else { None })
-        .collect()
-}
-
-/// First destination key (same bucket) that is ANOTHER item's source key.
-/// The loop copies items in order, so such a destination overwrites a source
-/// before it is read, and a move then deletes it (D12: moving `f/` into
-/// `f/sub/`). An item whose destination is its own source is the
-/// same-location case, handled in the delete loop.
-fn dest_overwrites_other_source(
-    items: &[CopyItem],
-    source: &StorageId,
-    dest: &StorageId,
-    dest_prefix: &str,
-) -> Option<String> {
-    if source != dest {
-        return None;
-    }
-    let sources: std::collections::HashSet<&str> =
-        items.iter().map(|i| i.source_key.as_str()).collect();
-    items.iter().find_map(|it| {
-        let dk = dest_key(dest_prefix, &it.relative);
-        (dk != *it.source_key && sources.contains(dk.as_str())).then_some(dk)
-    })
-}
-
-/// Plan checks shared by copy and move: no two items to one destination, and
-/// no destination that is another selected source.
-fn validate_plan(
-    items: &[CopyItem],
-    source: &StorageId,
-    dest: &StorageId,
-    dest_prefix: &str,
-) -> Result<(), AdminError> {
-    let collisions = detect_collisions(items, dest_prefix);
-    if !collisions.is_empty() {
-        return Err(AdminError::conflict(format!(
-            "{} destination key(s) would overwrite each other (e.g. {:?})",
-            collisions.len(),
-            collisions.first().cloned().unwrap_or_default()
-        )));
-    }
-    if let Some(k) = dest_overwrites_other_source(items, source, dest, dest_prefix) {
-        return Err(AdminError::conflict(format!(
-            "destination {k:?} is also a selected source: the operation would overwrite \
-                 it before it is copied (is the destination inside the selection?)"
-        )));
-    }
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// POST /_/api/admin/objects/copy
 // ---------------------------------------------------------------------------
 // Per-key authorization
 // ---------------------------------------------------------------------------
@@ -433,7 +266,7 @@ impl BulkActor {
 
     /// Ok when the actor may do `action` on `bucket/key`; else the per-key
     /// error text.
-    fn check(&self, action: S3Action, bucket: &str, key: &str) -> Result<(), String> {
+    pub(crate) fn check(&self, action: S3Action, bucket: &str, key: &str) -> Result<(), String> {
         match self {
             Self::Unrestricted => Ok(()),
             Self::User {
@@ -515,42 +348,6 @@ impl BulkActor {
     }
 }
 
-/// A copy or move with its two buckets admitted (not the coordination
-/// bucket): the copy loop reads names only from here.
-struct BulkPlan {
-    source_bucket: ClientBucket,
-    dest_bucket: ClientBucket,
-    dest_prefix: AdminObjectPath,
-    items: Vec<CopyItem>,
-    /// See [`CopyRequest::no_overwrite`].
-    no_overwrite: bool,
-    /// Per item of a move: its destination is its own source. Such an item
-    /// is already where the move sends it, so a `no_overwrite` move does not
-    /// copy it and does not report it as skipped (it is `in_place`). Empty
-    /// for a copy.
-    in_place: Vec<bool>,
-}
-
-impl BulkPlan {
-    fn admit(
-        state: &crate::api::admin::AdminState,
-        source_bucket: AdminBucket,
-        dest_bucket: AdminBucket,
-        dest_prefix: AdminObjectPath,
-        items: Vec<CopyItem>,
-        no_overwrite: bool,
-    ) -> Result<Self, AdminError> {
-        Ok(Self {
-            source_bucket: source_bucket.admit(state)?,
-            dest_bucket: dest_bucket.admit(state)?,
-            dest_prefix,
-            items,
-            no_overwrite,
-            in_place: Vec::new(),
-        })
-    }
-}
-
 /// THE admission of an admin write into `targets` (every gate of
 /// `maintenance::gate::verdict`, the first refusal in gate order).
 async fn admit_admin(
@@ -605,385 +402,9 @@ pub(crate) async fn delete_job_gates(
     .map_err(|refusal| refusal.to_admin_error())
 }
 
-pub async fn copy_objects(
-    Extension(session): Extension<BulkSession>,
-    State(state): State<Arc<crate::api::admin::AdminState>>,
-    headers: axum::http::HeaderMap,
-    AdminJson(req): AdminJson<CopyRequest>,
-) -> Result<Json<CopyResponse>, AdminError> {
-    let req = BulkPlan::admit(
-        &state,
-        req.source_bucket,
-        req.dest_bucket,
-        req.dest_prefix,
-        req.items,
-        req.no_overwrite,
-    )?;
-    let permit = copy_gates(&state.s3_state, &req.dest_bucket).await?;
-    if req.items.is_empty() {
-        return Err(AdminError::invalid("no items to copy"));
-    }
-    if req.items.len() > MAX_BULK_OBJECTS {
-        return Err(AdminError::invalid(format!(
-            "too many items ({} > limit {})",
-            req.items.len(),
-            MAX_BULK_OBJECTS
-        )));
-    }
-
-    let source_storage = StorageId::of(&state.s3_state.engine.load(), &req.source_bucket);
-    let dest_storage = StorageId::of(&state.s3_state.engine.load(), &req.dest_bucket);
-    validate_plan(&req.items, &source_storage, &dest_storage, &req.dest_prefix)?;
-
-    let actor = BulkActor::for_session(&state, &session)?;
-    let s3 = state.s3_state.clone();
-    let (res, _) = run_copy_loop(&s3, &permit, &req, &actor, false).await;
-    invalidate_savings(&state, &req, false).await;
-    info!(
-        "bulk copy: src={} dst={}/{} succeeded={} failed={}",
-        req.source_bucket, req.dest_bucket, req.dest_prefix, res.succeeded, res.failed
-    );
-    super::audit_log(
-        "bulk_copy",
-        actor.label(),
-        &format!(
-            "{} -> {}/{} ok={} failed={}",
-            req.source_bucket, req.dest_bucket, req.dest_prefix, res.succeeded, res.failed
-        ),
-        &headers,
-    );
-    Ok(Json(res))
-}
-
-/// Drop the savings chip's cached totals of every folder a bulk copy (or,
-/// with `sources`, a move) wrote into or deleted from, and of their parents.
-async fn invalidate_savings(state: &crate::api::admin::AdminState, req: &BulkPlan, sources: bool) {
-    let dest: Vec<String> = req
-        .items
-        .iter()
-        .map(|it| dest_key(&req.dest_prefix, &it.relative))
-        .collect();
-    let cache = &state.savings_cache;
-    cache
-        .invalidate_keys(&req.dest_bucket, dest.iter().map(String::as_str))
-        .await;
-    if sources {
-        cache
-            .invalidate_keys(
-                &req.source_bucket,
-                req.items.iter().map(|it| it.source_key.as_str()),
-            )
-            .await;
-    }
-}
-
-/// What happened to one item of a bulk copy.
-enum CopyOutcome {
-    /// Copied: the source object as it was read before the copy.
-    Copied(Box<crate::types::FileMetadata>),
-    /// Not copied: the destination key and the error.
-    Failed(String, String),
-    /// Not copied: the disk gate refused the destination (the destination key).
-    Paused(String),
-    /// Not tried: a maintenance job armed on the destination bucket first.
-    Skipped,
-    /// Not copied: `no_overwrite`, and the destination key holds an object.
-    Exists(String),
-}
-
-/// Also returns, per item, the source object as it was copied (`None`: not
-/// copied), so a move deletes a source only while it is still that object.
-/// `delete_source`: a move, so the actor also needs delete on each source.
-///
-/// The items are grouped by destination folder (deltaspace): the items of
-/// one folder go one after another, [`BULK_COPY_CONCURRENCY`] folders at a
-/// time. The response lists failures in request order.
-async fn run_copy_loop(
-    s3: &Arc<AppState>,
-    permit: &crate::maintenance::gate::Admitted,
-    req: &BulkPlan,
-    actor: &BulkActor,
-    delete_source: bool,
-) -> (CopyResponse, Vec<Option<crate::types::FileMetadata>>) {
-    use futures::StreamExt;
-    let engine = s3.engine.load_full();
-    let engine = &engine;
-    // Register with the maintenance gate for the whole loop: the
-    // entry-check in the handler only sees jobs that existed when the
-    // request STARTED, but this loop can write for minutes. write_started
-    // makes the worker's drain wait for us; the per-item is_busy check
-    // stops us the moment a job arms mid-loop.
-    let gate = &s3.write_gate;
-    // RAII: releases the drain slot even if this handler future is dropped
-    // (admin closes the browser mid-bulk-copy) — straight-line write_finished
-    // would leak the counter and wedge every later job on the bucket (H12).
-    let write = gate.begin_write(&req.dest_bucket);
-    let write = &write;
-    // Each commit holds this second count to its end, whatever becomes of
-    // this loop (the handler future is dropped when the browser closes).
-    let commit = &crate::maintenance::gate::Counted::By(Arc::new(write.commit_count()));
-    let mut folders: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
-    for (idx, it) in req.items.iter().enumerate() {
-        let dk = dest_key(&req.dest_prefix, &it.relative);
-        folders
-            .entry(crate::types::ObjectKey::parse(&req.dest_bucket, &dk).deltaspace_id())
-            .or_default()
-            .push(idx);
-    }
-    let mut outcomes: Vec<(usize, CopyOutcome)> = futures::stream::iter(folders.into_values())
-        .map(|indexes| async move {
-            let mut out = Vec::with_capacity(indexes.len());
-            for idx in indexes {
-                if gate.is_busy_for(&req.dest_bucket, crate::maintenance::gate::WriteKind::Store) {
-                    out.push((idx, CopyOutcome::Skipped));
-                    continue;
-                }
-                let it = &req.items[idx];
-                let dk = dest_key(&req.dest_prefix, &it.relative);
-                // The same checks the S3 API runs for GET source + PUT dest
-                // (+ the source DELETE of a move), before any byte moves.
-                let allowed = actor
-                    .check(S3Action::Read, &req.source_bucket, &it.source_key)
-                    .and_then(|()| actor.check(S3Action::Write, &req.dest_bucket, &dk))
-                    .and_then(|()| {
-                        if delete_source {
-                            actor.check(S3Action::Delete, &req.source_bucket, &it.source_key)
-                        } else {
-                            Ok(())
-                        }
-                    });
-                let result = match allowed {
-                    // Already at its destination: nothing to write, and not
-                    // a skip. The delete step counts it as in place.
-                    Ok(()) if req.no_overwrite && req.in_place.get(idx) == Some(&true) => engine
-                        .head(&req.source_bucket, &it.source_key)
-                        .await
-                        .map_err(|e| {
-                            CopyFault::failed(format!(
-                                "head {}/{}: {}",
-                                req.source_bucket, it.source_key, e
-                            ))
-                        }),
-                    Ok(()) => match write.proof_for(&req.dest_bucket) {
-                        Some(proof) => {
-                            copy_one(
-                                proof,
-                                (permit, commit),
-                                s3,
-                                engine,
-                                (&req.source_bucket, &it.source_key),
-                                &dk,
-                                req.no_overwrite,
-                            )
-                            .await
-                        }
-                        // Never: the loop counts its destination bucket.
-                        None => Err(CopyFault::failed(format!(
-                            "the write count of this loop does not cover '{}'",
-                            req.dest_bucket
-                        ))),
-                    },
-                    Err(denied) => Err(CopyFault::Failed(denied)),
-                };
-                out.push((
-                    idx,
-                    match result {
-                        Ok(source) => CopyOutcome::Copied(Box::new(source)),
-                        Err(CopyFault::Exists) => CopyOutcome::Exists(dk),
-                        Err(CopyFault::Failed(e)) => CopyOutcome::Failed(dk, e),
-                        Err(CopyFault::Paused) => CopyOutcome::Paused(dk),
-                    },
-                ));
-            }
-            out
-        })
-        .buffer_unordered(BULK_COPY_CONCURRENCY)
-        .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .flatten()
-        .collect();
-    outcomes.sort_by_key(|(idx, _)| *idx);
-    let skipped = outcomes
-        .iter()
-        .filter(|(_, o)| matches!(o, CopyOutcome::Skipped))
-        .count();
-    let mut copied = vec![None; req.items.len()];
-    let mut res = CopyResponse {
-        succeeded: 0,
-        failed: 0,
-        skipped: 0,
-        skipped_items: Vec::new(),
-        failures: Vec::new(),
-    };
-    let mut skip_reported = false;
-    for (idx, outcome) in outcomes {
-        let (dest_key, error) = match outcome {
-            CopyOutcome::Copied(source) => {
-                res.succeeded += 1;
-                copied[idx] = Some(*source);
-                continue;
-            }
-            CopyOutcome::Exists(dest_key) => {
-                res.skipped += 1;
-                if res.skipped_items.len() < MAX_FAILURE_ENTRIES {
-                    res.skipped_items.push(CopySkipped {
-                        source_key: req.items[idx].source_key.to_string(),
-                        dest_key,
-                    });
-                }
-                continue;
-            }
-            CopyOutcome::Failed(dest_key, error) => (dest_key, error),
-            CopyOutcome::Paused(dest_key) => {
-                res.failed += 1;
-                if res.failures.len() < MAX_FAILURE_ENTRIES {
-                    res.failures.push(CopyFailure {
-                        source_key: req.items[idx].source_key.to_string(),
-                        dest_key,
-                        error: crate::disk_watch::UPLOADS_PAUSED_MESSAGE.to_string(),
-                        reason: Some(crate::disk_watch::UPLOADS_PAUSED_REASON),
-                    });
-                }
-                continue;
-            }
-            CopyOutcome::Skipped if skip_reported => {
-                res.failed += 1;
-                continue;
-            }
-            CopyOutcome::Skipped => {
-                skip_reported = true;
-                (
-                    String::new(),
-                    format!(
-                        "a maintenance job started on bucket '{}' — {skipped} remaining \
-                         item(s) skipped; retry after the job finishes",
-                        req.dest_bucket
-                    ),
-                )
-            }
-        };
-        res.failed += 1;
-        if res.failures.len() < MAX_FAILURE_ENTRIES {
-            res.failures.push(CopyFailure {
-                source_key: req.items[idx].source_key.to_string(),
-                dest_key,
-                error,
-                reason: None,
-            });
-        }
-    }
-    (res, copied)
-}
-
-/// Why one item of a bulk copy did not copy.
-enum CopyFault {
-    /// `no_overwrite`: the destination key holds an object.
-    Exists,
-    /// The disk gate refused the write.
-    Paused,
-    Failed(String),
-}
-
-impl CopyFault {
-    fn failed(message: String) -> Self {
-        Self::Failed(message)
-    }
-}
-
-/// Copy one object the way a client write is handled: quota gate on the
-/// destination, the shared engine-routed transfer (streams or spools large
-/// objects instead of holding them in RAM; strips encryption markers; keeps
-/// multipart ETags), then an `ObjectCopied` outbox event. Returns the
-/// source's metadata as read before the copy.
-async fn copy_one(
-    // The proof of the caller's count of the destination bucket: a copy
-    // runs only inside one.
-    write: crate::maintenance::gate::DestWrite<'_>,
-    (permit, commit): (
-        &crate::maintenance::gate::Admitted,
-        &crate::maintenance::gate::Counted,
-    ),
-    s3: &Arc<AppState>,
-    engine: &Arc<crate::deltaglider::DynEngine>,
-    (src_bucket, src_key): (&str, &str),
-    dst_key: &str,
-    no_overwrite: bool,
-) -> Result<crate::types::FileMetadata, CopyFault> {
-    let dst_bucket = write.bucket();
-    let head = engine
-        .head(src_bucket, src_key)
-        .await
-        .map_err(|e| CopyFault::failed(format!("head {}/{}: {}", src_bucket, src_key, e)))?;
-    // An overwrite nets the size of the object it replaces, as a client
-    // PUT does.
-    permit
-        .reserve_bytes(s3, dst_bucket, dst_key, head.file_size)
-        .await
-        .map_err(|e| CopyFault::failed(e.to_string()))?;
-    // The transfer takes the destination's object write lock itself (as
-    // every write does), so the copy never lands inside a conditional
-    // PUT's check-then-store. Taking it here too would wait forever: the
-    // lock is not re-entrant. The copy and its event are one detached unit:
-    // a dropped request cannot land the copy and lose the event.
-    let (engine, s3) = (engine.clone(), s3.clone());
-    let (sb, sk) = (src_bucket.to_string(), src_key.to_string());
-    let (db, dk) = (dst_bucket.to_string(), dst_key.to_string());
-    let inner = commit.clone();
-    crate::transfer::detached_commit(commit.clone(), None, move |_ticket| {
-        async move {
-            let transfer = crate::transfer::ObjectTransferRequest {
-                source_bucket: &sb,
-                source_key: &sk,
-                destination_bucket: &db,
-                destination_key: &dk,
-                provenance: None,
-                strip_user_metadata_keys: &[],
-                operation: "admin bulk copy",
-                upload_concurrency: None,
-                keep_created_at: false,
-                commit_count: &inner,
-                origin: crate::types::WriteOrigin::Client,
-            };
-            // `no_overwrite`: the existence check runs inside the transfer's own
-            // lock hold, so nothing can land between the check and the write.
-            let outcome = if no_overwrite {
-                crate::transfer::copy_object_if_absent(&engine, transfer).await
-            } else {
-                crate::transfer::copy_object_with_retries(&engine, transfer).await
-            }
-            .map_err(|e| {
-                if e.class == crate::transfer::CopyClass::DestinationExists {
-                    CopyFault::Exists
-                } else if e.is_uploads_paused() {
-                    CopyFault::Paused
-                } else {
-                    CopyFault::failed(format!("copy {sb}/{sk} -> {db}/{dk}: {e}"))
-                }
-            })?;
-            emit_event(
-                &s3,
-                crate::event_outbox::EventKind::ObjectCopied,
-                &db,
-                &dk,
-                serde_json::json!({
-                    "content_length": outcome.content_length(),
-                    "source_bucket": sb,
-                    "source_key": sk,
-                }),
-            )
-            .await;
-            Ok::<(), CopyFault>(())
-        }
-        .boxed()
-    })
-    .await?;
-    Ok(head)
-}
-
 /// Outbox append for an admin write, same shape as the S3 adapter's (source
 /// `S3Api`: these are client writes, so replication and webhooks see them).
-async fn emit_event(
+pub(crate) async fn emit_event(
     s3: &Arc<AppState>,
     kind: crate::event_outbox::EventKind,
     bucket: &str,
@@ -1004,217 +425,9 @@ async fn emit_event(
     .await;
 }
 
-// ---------------------------------------------------------------------------
-// POST /_/api/admin/objects/move
-// ---------------------------------------------------------------------------
-
-pub async fn move_objects(
-    Extension(session): Extension<BulkSession>,
-    State(state): State<Arc<crate::api::admin::AdminState>>,
-    headers: axum::http::HeaderMap,
-    AdminJson(req): AdminJson<MoveRequest>,
-) -> Result<Json<MoveResponse>, AdminError> {
-    let mut req = BulkPlan::admit(
-        &state,
-        req.source_bucket,
-        req.dest_bucket,
-        req.dest_prefix,
-        req.items,
-        req.no_overwrite,
-    )?;
-    let permit = move_gates(&state.s3_state, &req.dest_bucket, &req.source_bucket).await?;
-    if req.items.is_empty() {
-        return Err(AdminError::invalid("no items to move"));
-    }
-    if req.items.len() > MAX_BULK_OBJECTS {
-        return Err(AdminError::invalid(format!(
-            "too many items ({} > limit {})",
-            req.items.len(),
-            MAX_BULK_OBJECTS
-        )));
-    }
-
-    let source_storage = StorageId::of(&state.s3_state.engine.load(), &req.source_bucket);
-    let dest_storage = StorageId::of(&state.s3_state.engine.load(), &req.dest_bucket);
-    validate_plan(&req.items, &source_storage, &dest_storage, &req.dest_prefix)?;
-    req.in_place = req
-        .items
-        .iter()
-        .map(|it| {
-            is_same_location_move(
-                &source_storage,
-                &dest_storage,
-                &req.dest_prefix,
-                &it.source_key,
-                &it.relative,
-            )
-        })
-        .collect();
-
-    let s3 = state.s3_state.clone();
-    let actor = BulkActor::for_session(&state, &session)?;
-    let (copy_result, copied) = run_copy_loop(&s3, &permit, &req, &actor, true).await;
-
-    // Atomicity rule: only delete sources if EVERY copy succeeded.
-    // Pre-migration the client implemented this same rule client-side;
-    // doing it here keeps the contract identical and lets us extend
-    // to actual transactions later.
-    let (deleted, in_place) = if copy_result.failed == 0 {
-        let same_location = |it: &CopyItem| {
-            is_same_location_move(
-                &source_storage,
-                &dest_storage,
-                &req.dest_prefix,
-                &it.source_key,
-                &it.relative,
-            )
-        };
-        delete_moved_sources(&s3, &req.source_bucket, &req.items, &copied, same_location).await
-    } else {
-        (0, 0)
-    };
-    invalidate_savings(&state, &req, true).await;
-
-    info!(
-        "bulk move: src={} dst={}/{} succeeded={} failed={} deleted={}",
-        req.source_bucket,
-        req.dest_bucket,
-        req.dest_prefix,
-        copy_result.succeeded,
-        copy_result.failed,
-        deleted
-    );
-    super::audit_log(
-        "bulk_move",
-        actor.label(),
-        &format!(
-            "{} -> {}/{} ok={} failed={} deleted={}",
-            req.source_bucket,
-            req.dest_bucket,
-            req.dest_prefix,
-            copy_result.succeeded,
-            copy_result.failed,
-            deleted
-        ),
-        &headers,
-    );
-    Ok(Json(MoveResponse {
-        succeeded: copy_result.succeeded,
-        failed: copy_result.failed,
-        deleted,
-        in_place,
-        skipped: copy_result.skipped,
-        skipped_items: copy_result.skipped_items,
-        failures: copy_result.failures,
-    }))
-}
-
-/// Delete the sources of a move whose copies all succeeded; returns how
-/// many went, and how many items were already in place. `same_location(item)`: the item's destination is its own
-/// source, which is never deleted. One [`DynEngine::delete_batch`]: each
-/// source folder is checked once for a reference.bin to reclaim.
-///
-/// [`DynEngine::delete_batch`]: crate::deltaglider::DynEngine::delete_batch
-async fn delete_moved_sources(
-    s3: &Arc<AppState>,
-    source_bucket: &str,
-    items: &[CopyItem],
-    copied: &[Option<crate::types::FileMetadata>],
-    same_location: impl Fn(&CopyItem) -> bool,
-) -> (usize, usize) {
-    use crate::deltaglider::{DeleteHooks, DeleteItem, DeleteOutcome};
-    let mut skipped_self = 0usize;
-    let engine = s3.engine.load_full();
-    let gate = &s3.write_gate;
-    // RAII drain slot — released on drop even if the handler future is
-    // cancelled mid-loop (H12).
-    let _write = gate.begin_write(source_bucket);
-    let count = crate::maintenance::gate::Counted::By(Arc::new(_write.commit_count()));
-    let mut keys = Vec::new();
-    let mut batch = Vec::new();
-    for (it, source) in items.iter().zip(copied) {
-        // DATA-LOSS GUARD: a move whose destination key resolves to the
-        // SAME bucket+key as the source is a self-copy no-op. Deleting the
-        // source here would destroy the only copy. Never delete a source we
-        // did not actually relocate elsewhere — regardless of what the
-        // client computed. (The GUI should also prevent offering this, but
-        // this is the last line of defence.)
-        if same_location(it) {
-            skipped_self += 1;
-            continue;
-        }
-        let Some(source) = source else { continue };
-        // Delete the source only while it holds the bytes we copied: a
-        // client PUT since the copy is a new object, not ours to delete.
-        keys.push(it.source_key.as_str());
-        let source = source.clone();
-        batch.push(DeleteItem::only_if(
-            it.source_key.to_string(),
-            move |current: &crate::types::FileMetadata| {
-                crate::deltaglider::DynEngine::same_generation(&source, current)
-            },
-        ));
-    }
-    // A maintenance job armed mid-move stops the deletes; the copies
-    // succeeded, so leftovers are benign (as a failed source delete).
-    // The source delete of a move frees space: it passes a bucket whose job waits
-    // for disk space, as a client delete does.
-    let proceed = || {
-        !gate.is_busy_for(
-            source_bucket,
-            crate::maintenance::gate::WriteKind::FreesSpace,
-        )
-    };
-    let outcomes = engine
-        .delete_batch(
-            source_bucket,
-            batch,
-            DeleteHooks {
-                proceed: Some(&proceed),
-                post_commit: Some(deleted_event_emitter(s3, source_bucket)),
-                ..DeleteHooks::new(count.clone())
-            },
-        )
-        .await;
-    drop(_write);
-    let mut deleted = 0usize;
-    let mut skipped = 0usize;
-    for (key, outcome) in keys.into_iter().zip(outcomes) {
-        match outcome {
-            DeleteOutcome::Deleted(_) => deleted += 1,
-            DeleteOutcome::Skipped => skipped += 1,
-            DeleteOutcome::NotFound | DeleteOutcome::Changed => debug!(
-                "bulk move: source {}/{} changed or gone since its copy; left in place",
-                source_bucket, key
-            ),
-            // Not a failure of the move: the copy did succeed. The source
-            // object is just leftover.
-            DeleteOutcome::Failed(e) => warn!(
-                "bulk move: delete source {}/{} failed: {}",
-                source_bucket, key, e
-            ),
-        }
-    }
-    if skipped > 0 {
-        warn!(
-            "bulk move: maintenance job started on '{}' — left {} remaining source \
-             object(s) in place",
-            source_bucket, skipped
-        );
-    }
-    if skipped_self > 0 {
-        warn!(
-            "bulk move: skipped deleting {} source(s) whose destination equals the source \
-             (same-location move — would have been data loss)",
-            skipped_self
-        );
-    }
-    (deleted, skipped_self)
-}
-
 /// The `post_commit` step of an admin delete batch: an `ObjectDeleted`
 /// outbox event for each key, inside the key's detached unit.
-fn deleted_event_emitter(
+pub(crate) fn deleted_event_emitter(
     s3: &Arc<AppState>,
     bucket: &str,
 ) -> Arc<crate::deltaglider::PostCommitDelete> {
@@ -1240,8 +453,16 @@ fn deleted_event_emitter(
 }
 
 // ---------------------------------------------------------------------------
-// POST /_/api/admin/objects/delete-jobs, POST …/delete-jobs/:id/cancel
+// Browser jobs (delete, copy, move): started by `POST /jobs` (job_start.rs),
+// seen and cancelled by their owner at `/objects/jobs/:id[/cancel]`
 // ---------------------------------------------------------------------------
+
+/// The kinds a browser session starts: each acts as its stored principal.
+pub(crate) const BULK_KINDS: [&str; 3] = [
+    crate::maintenance::delete::KIND,
+    crate::maintenance::bulk_copy::COPY,
+    crate::maintenance::bulk_copy::MOVE,
+];
 
 #[derive(Debug, Deserialize)]
 pub struct DeleteJobRequest {
@@ -1257,22 +478,31 @@ pub struct DeleteJobRequest {
     pub expected: u64,
 }
 
+/// The answer of a job start: the run id, and its id in the jobs API.
 #[derive(Debug, Serialize)]
-pub struct DeleteJobStarted {
+pub struct JobStarted {
     pub job_id: i64,
+    pub id: String,
 }
 
-/// Start a delete of folders and objects of one bucket as a server job.
-/// The job runs on the server with the session's permissions (checked
-/// again on every page); closing the browser does not stop it.
-pub async fn start_delete_job(
-    Extension(session): Extension<BulkSession>,
-    State(state): State<Arc<crate::api::admin::AdminState>>,
-    headers: axum::http::HeaderMap,
-    AdminJson(req): AdminJson<DeleteJobRequest>,
-) -> Result<(StatusCode, Json<DeleteJobStarted>), AdminError> {
+impl JobStarted {
+    fn accepted(job_id: i64) -> (StatusCode, Json<Self>) {
+        let id = format!("maintenance:{job_id}");
+        (StatusCode::ACCEPTED, Json(Self { job_id, id }))
+    }
+}
+
+/// Kind `delete`: folders and objects of one bucket. The job runs with the
+/// session's permissions (checked again on every page); closing the
+/// browser does not stop it.
+pub(crate) async fn start_delete_job(
+    state: &Arc<crate::api::admin::AdminState>,
+    session: &BulkSession,
+    headers: &axum::http::HeaderMap,
+    req: DeleteJobRequest,
+) -> Result<(StatusCode, Json<JobStarted>), AdminError> {
     use crate::maintenance::delete::{self as job, DeleteParams};
-    let bucket = req.bucket.admit(&state)?;
+    let bucket = req.bucket.admit(state)?;
     delete_job_gates(&state.s3_state, &bucket).await?;
     if req.prefixes.is_empty() && req.keys.is_empty() {
         return Err(AdminError::invalid("nothing to delete"));
@@ -1284,7 +514,7 @@ pub async fn start_delete_job(
             job::MAX_PREFIXES
         )));
     }
-    let actor = BulkActor::for_session(&state, &session)?;
+    let actor = BulkActor::for_session(state, session)?;
     for prefix in &req.prefixes {
         // Never the whole bucket, and only a folder.
         if prefix.is_empty() || !prefix.ends_with('/') {
@@ -1308,19 +538,7 @@ pub async fn start_delete_job(
         principal: session.principal(),
         expected: req.expected,
     };
-    let params = serde_json::to_string(&params).expect("params serialize");
-    let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
-    let created = db.lock().await.jobs().oneoff_create(
-        job::KIND,
-        &bucket.to_ascii_lowercase(),
-        job::PHASE,
-        Some(&params),
-        actor.label(),
-        crate::config_db::job_store::current_unix_seconds(),
-    )?;
-    // A delete holds no bucket, so the unique index never refuses it.
-    let job_id = created.ok_or_else(|| AdminError::conflict("the delete job was refused"))?;
-    crate::maintenance::wake_workers(&state.s3_state.maintenance_notify);
+    let job_id = create_bulk_job(state, job::KIND, &bucket, job::PHASE, &params, &actor).await?;
     info!(
         "bulk delete job #{job_id} on '{}': {} folders, {} objects, by {}",
         &*bucket,
@@ -1332,14 +550,158 @@ pub async fn start_delete_job(
         "bulk_delete_job_started",
         actor.label(),
         &format!("job:{job_id}"),
-        &headers,
+        headers,
     );
-    Ok((StatusCode::ACCEPTED, Json(DeleteJobStarted { job_id })))
+    Ok(JobStarted::accepted(job_id))
 }
 
-/// Cancel a delete job: an admin or open session cancels any; a user
-/// cancels the jobs it started.
-pub async fn cancel_delete_job(
+/// Kind `copy` / `move`: a selection of one bucket into a destination
+/// bucket and folder, as a job that acts as the session's principal. The
+/// writes are admitted now (as a synchronous copy was) and again per page.
+pub(crate) async fn start_transfer_job(
+    state: &Arc<crate::api::admin::AdminState>,
+    session: &BulkSession,
+    headers: &axum::http::HeaderMap,
+    moving: bool,
+    req: TransferRequest,
+) -> Result<(StatusCode, Json<JobStarted>), AdminError> {
+    use crate::maintenance::bulk_copy::{self as job, StorageId, TransferItem, TransferParams};
+    let source = req.source_bucket.admit(state)?;
+    let dest = req.dest_bucket.admit(state)?;
+    // A refusal answers now; the admission ends here (the job admits each page).
+    let admitted = if moving {
+        move_gates(&state.s3_state, &dest, &source).await?
+    } else {
+        copy_gates(&state.s3_state, &dest).await?
+    };
+    drop(admitted);
+    let verb = if moving { "move" } else { "copy" };
+    if req.items.is_empty() {
+        return Err(AdminError::invalid(format!("no items to {verb}")));
+    }
+    if req.items.len() > job::MAX_ITEMS {
+        return Err(AdminError::invalid(format!(
+            "too many items ({} > limit {})",
+            req.items.len(),
+            job::MAX_ITEMS
+        )));
+    }
+    let actor = BulkActor::for_session(state, session)?;
+    let params = TransferParams {
+        source_bucket: source.to_string(),
+        dest_bucket: dest.to_string(),
+        dest_prefix: req.dest_prefix.to_string(),
+        items: req
+            .items
+            .into_iter()
+            .map(|it| TransferItem {
+                source_key: it.source_key.to_string(),
+                relative: it.relative.to_string(),
+                replace: it.replace,
+            })
+            .collect(),
+        no_overwrite: req.no_overwrite,
+        principal: session.principal(),
+    };
+    {
+        let engine = state.s3_state.engine.load();
+        let (s, d) = (
+            StorageId::of(&engine, &params.source_bucket),
+            StorageId::of(&engine, &params.dest_bucket),
+        );
+        if let Some(why) = job::plan_refusal(&params, &s, &d) {
+            return Err(AdminError::conflict(why));
+        }
+    }
+    let kind = if moving { job::MOVE } else { job::COPY };
+    let job_id = create_bulk_job(state, kind, &source, job::PHASE, &params, &actor).await?;
+    let what = format!(
+        "{} -> {}/{} items={}",
+        &*source,
+        &*dest,
+        params.dest_prefix,
+        params.items.len()
+    );
+    info!("bulk {verb} job #{job_id}: {what}, by {}", actor.label());
+    super::audit_log(
+        &format!("bulk_{verb}_job_started"),
+        actor.label(),
+        &format!("job:{job_id} {what}"),
+        headers,
+    );
+    Ok(JobStarted::accepted(job_id))
+}
+
+/// Queue a browser job on `bucket` (it holds no bucket: never refused by
+/// the one-active-job index) and wake the workers.
+async fn create_bulk_job(
+    state: &Arc<crate::api::admin::AdminState>,
+    kind: &str,
+    bucket: &str,
+    phase: &str,
+    params: &impl Serialize,
+    actor: &BulkActor,
+) -> Result<i64, AdminError> {
+    let params = serde_json::to_string(params).expect("params serialize");
+    let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
+    let created = db.lock().await.jobs().oneoff_create(
+        kind,
+        &bucket.to_ascii_lowercase(),
+        phase,
+        Some(&params),
+        actor.label(),
+        crate::config_db::job_store::current_unix_seconds(),
+    )?;
+    let job_id =
+        created.ok_or_else(|| AdminError::conflict(format!("the {kind} job was refused")))?;
+    crate::maintenance::wake_workers(&state.s3_state.maintenance_notify);
+    Ok(job_id)
+}
+
+/// The browser job `id` if the session may see it: its owner, an admin or
+/// open session. Any other session gets 404, as for a job that does not exist.
+fn owned_bulk_job(
+    db: &crate::config_db::JobsDb,
+    session: &BulkSession,
+    id: i64,
+) -> Result<crate::config_db::job_store::JobRun, AdminError> {
+    // By the stored principal, never by the display name in `triggered_by`.
+    db.jobs()
+        .run(id)?
+        .filter(|j| BULK_KINDS.contains(&j.kind.as_str()))
+        .filter(|j| {
+            crate::maintenance::principal::may_cancel(&session.principal(), j.params.as_deref())
+        })
+        .ok_or_else(|| AdminError::not_found(format!("no job {id}")))
+}
+
+/// GET /_/api/admin/objects/jobs/:id — a browser job and its first
+/// failures (key, destination, error), for its owner or an admin.
+pub async fn get_bulk_job(
+    Extension(session): Extension<BulkSession>,
+    State(state): State<Arc<crate::api::admin::AdminState>>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> Result<Json<serde_json::Value>, AdminError> {
+    let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
+    let db = db.lock().await;
+    let job = owned_bulk_job(&db, &session, id)?;
+    let failures: Vec<_> = db
+        .jobs()
+        .oneoff_failures(id, MAX_FAILURE_ENTRIES)?
+        .into_iter()
+        .map(|f| serde_json::json!({ "key": f.object_key, "detail": f.detail, "error": f.error }))
+        .collect();
+    drop(db);
+    let mut view = super::maintenance::MaintenanceJobView::from(job);
+    view.may_cancel = Some(true);
+    Ok(Json(
+        serde_json::json!({ "job": view, "failures": failures }),
+    ))
+}
+
+/// POST /_/api/admin/objects/jobs/:id/cancel — an admin or open session
+/// cancels any browser job; a user cancels the jobs it started.
+pub async fn cancel_bulk_job(
     Extension(session): Extension<BulkSession>,
     State(state): State<Arc<crate::api::admin::AdminState>>,
     headers: axum::http::HeaderMap,
@@ -1348,33 +710,19 @@ pub async fn cancel_delete_job(
     use crate::config_db::job_store::CancelOutcome;
     let actor = BulkActor::for_session(&state, &session)?;
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
-    let outcome = {
+    let (outcome, kind) = {
         let db = db.lock().await;
-        let job = db
-            .jobs()
-            .run(id)?
-            .filter(|j| j.kind == crate::maintenance::delete::KIND)
-            .ok_or_else(|| AdminError::not_found(format!("no delete job {id}")))?;
-        // By the stored principal (the IAM access key id), never by the
-        // display name in `triggered_by`: that is free text.
-        if !crate::maintenance::principal::may_cancel(&session.principal(), job.params.as_deref()) {
-            return Err(AdminError::forbidden(format!(
-                "AccessDenied: {} did not start delete job {id}",
-                actor.label()
-            )));
-        }
-        db.jobs().oneoff_request_cancel(id)?
+        let job = owned_bulk_job(&db, &session, id)?;
+        (db.jobs().oneoff_request_cancel(id)?, job.kind)
     };
     crate::maintenance::wake_workers(&state.s3_state.maintenance_notify);
     let status = match outcome {
         CancelOutcome::CancelledImmediately => "cancelled",
         CancelOutcome::CancelRequested => "cancelling",
-        CancelOutcome::NotActive => {
-            return Err(AdminError::conflict("the delete job is not active"))
-        }
+        CancelOutcome::NotActive => return Err(AdminError::conflict("the job is not active")),
     };
     super::audit_log(
-        "bulk_delete_job_cancel",
+        &format!("bulk_{kind}_job_cancel"),
         actor.label(),
         &format!("job:{id}"),
         &headers,
@@ -2583,247 +1931,10 @@ mod tests {
         );
     }
 
-    use super::{dest_key, is_same_location_move, StorageId};
-
-    #[test]
-    fn dest_key_joins_prefix_and_relative() {
-        assert_eq!(dest_key("", "a/b.zip"), "a/b.zip");
-        assert_eq!(dest_key("backups/", "a/b.zip"), "backups/a/b.zip");
-    }
-
-    #[test]
-    fn same_location_move_is_detected_and_blocks_delete() {
-        // Same bucket, dest_prefix + relative == source_key → self no-op.
-        // The source MUST NOT be deleted (this is the data-loss case).
-        assert!(is_same_location_move(
-            &StorageId("beshu".into()),
-            &StorageId("beshu".into()),
-            "ror/builds/",
-            "ror/builds/app.zip",
-            "app.zip",
-        ));
-        // Empty dest_prefix, relative IS the full source key → still self.
-        assert!(is_same_location_move(
-            &StorageId("beshu".into()),
-            &StorageId("beshu".into()),
-            "",
-            "app.zip",
-            "app.zip",
-        ));
-    }
-
-    #[test]
-    fn genuine_relocations_are_not_flagged() {
-        // Different bucket → real move.
-        assert!(!is_same_location_move(
-            &StorageId("beshu".into()),
-            &StorageId("archive".into()),
-            "ror/builds/",
-            "ror/builds/app.zip",
-            "app.zip",
-        ));
-        // Same bucket, different dest prefix → real move.
-        assert!(!is_same_location_move(
-            &StorageId("beshu".into()),
-            &StorageId("beshu".into()),
-            "ror/old/",
-            "ror/builds/app.zip",
-            "app.zip",
-        ));
-        // Same bucket, dest key differs from source key → real move.
-        assert!(!is_same_location_move(
-            &StorageId("beshu".into()),
-            &StorageId("beshu".into()),
-            "ror/builds/",
-            "ror/staging/app.zip",
-            "app.zip",
-        ));
-    }
-
-    /// The quota gate of a bulk copy.
-    mod bulk_copy_quota {
-        use super::super::{run_copy_loop, AdminObjectPath, BulkActor, BulkPlan, CopyItem};
-        use crate::api::handlers::AppState;
-        use crate::bucket_usage::BucketUsage;
-        use crate::deltaglider::savings::SavingsTotals;
-        use crate::storage::{DynStorageBackend, FilesystemBackend};
-        use std::sync::Arc;
-
-        /// A copy over an object nets the size of the object it replaces,
-        /// as a client PUT does: at the quota, replacing 10 B with 10 B adds
-        /// nothing and is allowed. The bulk copy judged it as a new object.
-        #[tokio::test]
-        async fn a_bulk_copy_over_an_object_nets_its_size() {
-            let tmp = tempfile::tempdir().unwrap();
-            let mut config = crate::config::Config::default();
-            config.buckets.insert(
-                "b".into(),
-                crate::bucket_policy::BucketPolicyConfig {
-                    quota_bytes: Some(100),
-                    ..Default::default()
-                },
-            );
-            let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
-                FilesystemBackend::new(tmp.path().to_path_buf())
-                    .await
-                    .unwrap(),
-            );
-            let usage = Arc::new(BucketUsage::in_memory().unwrap());
-            let engine = crate::deltaglider::DeltaGliderEngine::new_with_backend(
-                Arc::new(backend),
-                &config,
-                None,
-            )
-            .with_bucket_usage(Some(usage.clone()));
-            engine.create_bucket("b").await.unwrap();
-            let mut totals = SavingsTotals::default();
-            for (key, size) in [("src/k.jpg", 10), ("copy/k.jpg", 10), ("big.jpg", 80)] {
-                let stored = engine
-                    .store("b", key, &vec![7u8; size], None, Default::default())
-                    .await
-                    .unwrap();
-                totals.accumulate(&stored.metadata);
-            }
-            // A Refresh: the counter row is ground truth now (100 of 100 B).
-            usage
-                .overwrite_from_scan(usage.begin_scan("b"), &totals, 1)
-                .unwrap();
-            let registry = engine.bucket_policy_registry();
-            let plan = BulkPlan {
-                source_bucket: registry.client_bucket("b").unwrap(),
-                dest_bucket: registry.client_bucket("b").unwrap(),
-                dest_prefix: AdminObjectPath::try_from("copy/".to_string()).unwrap(),
-                items: vec![CopyItem {
-                    source_key: AdminObjectPath::try_from("src/k.jpg".to_string()).unwrap(),
-                    relative: AdminObjectPath::try_from("k.jpg".to_string()).unwrap(),
-                }],
-                no_overwrite: false,
-                in_place: Vec::new(),
-            };
-            let mut state = Arc::try_unwrap(AppState::for_tests(engine)).ok().unwrap();
-            state.bucket_usage = Some(usage);
-            let state = Arc::new(state);
-
-            let (res, _) = run_copy_loop(
-                &state,
-                crate::maintenance::gate::Admitted::for_test(&[&*plan.dest_bucket]),
-                &plan,
-                &BulkActor::Unrestricted,
-                false,
-            )
-            .await;
-
-            assert_eq!(
-                (res.succeeded, res.failed),
-                (1, 0),
-                "a copy that adds nothing was refused: {:?}",
-                res.failures
-            );
-        }
-    }
-
-    /// D1 (6b): a bulk copy whose handler is dropped while its write is in
-    /// flight keeps the bucket's write count until the write returns.
-    mod bulk_copy_commit {
-        use super::super::{run_copy_loop, AdminObjectPath, BulkActor, BulkPlan, CopyItem};
-        use crate::api::handlers::AppState;
-        use crate::deltaglider::{DeltaGliderEngine, DynEngine};
-        use crate::storage::DynStorageBackend;
-        use std::sync::Arc;
-        use std::time::Duration;
-
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn a_dropped_bulk_copy_keeps_its_write_count_until_its_write_lands() {
-            let dir = tempfile::tempdir().unwrap();
-            let faulty = crate::storage::FaultyFs::new(
-                crate::storage::FilesystemBackend::new(dir.path().to_path_buf())
-                    .await
-                    .unwrap(),
-            );
-            let faults = faulty.faults.clone();
-            let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(faulty);
-            let engine: DynEngine = DeltaGliderEngine::new_with_backend(
-                Arc::new(backend),
-                &crate::config::Config::default(),
-                None,
-            );
-            for b in ["b", "dst"] {
-                engine.create_bucket(b).await.unwrap();
-            }
-            let keys = crate::deltaglider::store_deltas(&engine, "run", 3).await;
-            let registry = engine.bucket_policy_registry();
-            let plan = BulkPlan {
-                source_bucket: registry.client_bucket("b").unwrap(),
-                dest_bucket: registry.client_bucket("dst").unwrap(),
-                dest_prefix: AdminObjectPath::try_from("copy/".to_string()).unwrap(),
-                items: vec![CopyItem {
-                    source_key: AdminObjectPath::try_from(keys[1].clone()).unwrap(),
-                    relative: AdminObjectPath::try_from("x.zip".to_string()).unwrap(),
-                }],
-                no_overwrite: false,
-                in_place: Vec::new(),
-            };
-            let state = AppState::for_tests(engine);
-            let release = Arc::new(tokio::sync::Notify::new());
-            let hook_release = release.clone();
-            faults.hook(
-                crate::storage::FaultPoint::PutDelta,
-                "dst/copy/x.zip",
-                Arc::new(move || {
-                    let r = hook_release.clone();
-                    futures::FutureExt::boxed(async move { r.notified().await })
-                }),
-            );
-            let cut = tokio::time::timeout(
-                Duration::from_millis(800),
-                run_copy_loop(
-                    &state,
-                    crate::maintenance::gate::Admitted::for_test(&[&*plan.dest_bucket]),
-                    &plan,
-                    &BulkActor::Unrestricted,
-                    false,
-                ),
-            )
-            .await;
-            assert!(cut.is_err(), "the copy must still wait for its write");
-            assert!(
-                faults.fired(crate::storage::FaultPoint::PutDelta, "dst/copy/x.zip") > 0,
-                "the copy never reached its write"
-            );
-            let gate = state.write_gate.clone();
-            assert!(
-                gate.inflight_writes("dst") > 0,
-                "the count ended while the write was still pending"
-            );
-            let drain_gate = gate.clone();
-            let drain = tokio::spawn(async move {
-                crate::maintenance::worker::drain_inflight_writes_within(
-                    &drain_gate,
-                    "dst",
-                    Duration::from_secs(30),
-                )
-                .await
-            });
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            assert!(!drain.is_finished(), "the drain returned before the write");
-            release.notify_one();
-            tokio::time::timeout(Duration::from_secs(10), drain)
-                .await
-                .expect("the drain ends once the write landed")
-                .unwrap()
-                .expect("drained");
-            let engine = state.engine.load_full();
-            assert!(engine.head("dst", "copy/x.zip").await.is_ok(), "landed");
-        }
-    }
-
-    /// Bulk delete and move on S3: the folders of the request and the
-    /// backend requests each one costs.
+    /// Bulk delete on S3: the folders of the request and the backend
+    /// requests each one costs.
     mod bulk_delete_cost {
-        use super::super::{
-            delete_moved_sources, run_bulk_delete, run_copy_loop, AdminObjectPath, BulkActor,
-            BulkPlan, CopyItem,
-        };
+        use super::super::{run_bulk_delete, AdminObjectPath, BulkActor};
         use crate::api::handlers::AppState;
         use crate::deltaglider::{s3_engine, store_deltas};
         use crate::storage::{FakeS3, StorageBackend};
@@ -2976,9 +2087,9 @@ mod tests {
                 .contains("admit_admin(s3,&[(dest,crate::maintenance::gate::WriteKind::Store)])"));
             assert!(flat("move_gates")
                 .contains("&[(dest,WriteKind::Store),(source,WriteKind::FreesSpace)]"));
-            assert!(flat("copy_objects").contains("copy_gates(&state.s3_state,&req.dest_bucket)"));
-            assert!(flat("move_objects")
-                .contains("move_gates(&state.s3_state,&req.dest_bucket,&req.source_bucket)"));
+            let start = flat("start_transfer_job");
+            assert!(start.contains("copy_gates(&state.s3_state,&dest)"));
+            assert!(start.contains("move_gates(&state.s3_state,&dest,&source)"));
             let text = crate::source_scan::prod_text(&crate::source_scan::read(
                 "src/api/admin/objects.rs",
             ));
@@ -2989,24 +2100,6 @@ mod tests {
             );
         }
 
-        /// A job that WAITS FOR DISK SPACE holds bucket `b` (a re-encrypt row,
-        /// gate armed) with its wait on the gate: a write that frees space
-        /// passes, a write that stores bytes does not.
-        fn hold_for_disk(state: &std::sync::Arc<AppState>) {
-            let db = crate::config_db::JobsDb::in_memory("t").unwrap();
-            let id = db
-                .jobs()
-                .oneoff_create("reencrypt", "b", "counting", None, "admin", 1)
-                .unwrap()
-                .unwrap();
-            state.write_gate.sync_from(&db);
-            state.write_gate.mark_disk_deferred(
-                id,
-                crate::config_db::job_store::current_unix_seconds() + 600,
-            );
-            assert!(state.write_gate.is_busy("b"));
-        }
-
         /// The per-item check of a bulk delete lets a delete pass a job's disk
         /// wait: every key goes.
         #[tokio::test]
@@ -3014,7 +2107,7 @@ mod tests {
             let (engine, _fake) = s3_engine().await;
             let keys = store_deltas(&engine, "e2e/run-1", 4).await;
             let state = AppState::for_tests(engine);
-            hold_for_disk(&state);
+            state.write_gate.hold_for_disk("b");
 
             let res = run_bulk_delete(
                 &state,
@@ -3030,230 +2123,6 @@ mod tests {
             for key in &keys {
                 assert!(engine.head("b", key).await.is_err(), "{key} is deleted");
             }
-        }
-
-        /// The per-item check of a bulk COPY refuses a job's disk wait: a copy
-        /// stores bytes. Every item is skipped.
-        #[tokio::test]
-        async fn a_bulk_copy_into_a_bucket_that_waits_for_disk_is_skipped() {
-            let (engine, _fake) = s3_engine().await;
-            let keys = sources(&engine).await;
-            let plan = copy_plan(&engine, &keys);
-            let state = AppState::for_tests(engine);
-            hold_for_disk(&state);
-
-            let (res, copied) = run_copy_loop(
-                &state,
-                crate::maintenance::gate::Admitted::for_test(&[&*plan.dest_bucket]),
-                &plan,
-                &BulkActor::Unrestricted,
-                false,
-            )
-            .await;
-
-            assert_eq!((res.succeeded, res.failed), (0, keys.len()), "{res:?}");
-            assert!(copied.iter().all(Option::is_none));
-        }
-
-        /// The source delete of a move passes a job's disk wait (it frees
-        /// space): the sources of the copies that were made are deleted.
-        #[tokio::test]
-        async fn a_move_deletes_its_sources_while_a_job_waits_for_disk() {
-            let (engine, _fake) = s3_engine().await;
-            let keys = store_deltas(&engine, "e2e/run-1", 4).await;
-            let mut copied = Vec::new();
-            for key in &keys {
-                copied.push(Some(engine.head("b", key).await.unwrap()));
-            }
-            let items: Vec<CopyItem> = paths(&keys)
-                .into_iter()
-                .map(|p| CopyItem {
-                    source_key: p.clone(),
-                    relative: p,
-                })
-                .collect();
-            let state = AppState::for_tests(engine);
-            hold_for_disk(&state);
-
-            let (deleted, _) = delete_moved_sources(&state, "b", &items, &copied, |_| false).await;
-
-            assert_eq!(deleted, keys.len(), "a delete passes the wait");
-        }
-
-        /// A maintenance job armed on the source bucket stops the source
-        /// deletes of a move: the copies are made, the sources stay (the
-        /// per-item check of the delete batch, [`WriteKind::FreesSpace`]).
-        #[tokio::test]
-        async fn a_move_leaves_its_sources_when_a_job_holds_the_bucket() {
-            let (engine, _fake) = s3_engine().await;
-            let keys = store_deltas(&engine, "e2e/run-1", 4).await;
-            let mut copied = Vec::new();
-            for key in &keys {
-                copied.push(Some(engine.head("b", key).await.unwrap()));
-            }
-            let items: Vec<CopyItem> = paths(&keys)
-                .into_iter()
-                .map(|p| CopyItem {
-                    source_key: p.clone(),
-                    relative: p,
-                })
-                .collect();
-            let state = AppState::for_tests(engine);
-            state.write_gate.set_busy("b");
-
-            let (deleted, _) = delete_moved_sources(&state, "b", &items, &copied, |_| false).await;
-
-            assert_eq!(deleted, 0, "a held bucket deletes no source");
-            let engine = state.engine.load();
-            for key in &keys {
-                assert!(engine.head("b", key).await.is_ok(), "{key} is still there");
-            }
-        }
-
-        /// A move deleted each source with a plain conditional delete, which
-        /// lists the folder again after every source. Now the source folder
-        /// is listed once, after its last source.
-        #[tokio::test]
-        async fn a_move_lists_the_source_folder_once_and_reclaims_its_reference() {
-            let (engine, fake) = s3_engine().await;
-            let keys = store_deltas(&engine, "e2e/run-1", 12).await;
-            let mut copied = Vec::new();
-            for key in &keys {
-                copied.push(Some(engine.head("b", key).await.unwrap()));
-            }
-            let items: Vec<CopyItem> = paths(&keys)
-                .into_iter()
-                .map(|p| CopyItem {
-                    source_key: p.clone(),
-                    relative: p,
-                })
-                .collect();
-            let state = AppState::for_tests(engine);
-            fake.clear();
-
-            let (deleted, _) = delete_moved_sources(&state, "b", &items, &copied, |_| false).await;
-
-            assert_eq!(deleted, keys.len());
-            let lists = folder_lists(&fake);
-            assert!(lists <= 1, "{lists} LISTs for 1 folder");
-            let engine = state.engine.load();
-            assert!(
-                !engine
-                    .storage()
-                    .has_reference("b", "e2e/run-1")
-                    .await
-                    .unwrap(),
-                "reference.bin is reclaimed"
-            );
-        }
-
-        /// A copy plan of `keys` (under `src/`) into `copy/`, bucket `b`.
-        fn copy_plan(engine: &crate::deltaglider::DynEngine, keys: &[String]) -> BulkPlan {
-            let registry = engine.bucket_policy_registry();
-            BulkPlan {
-                source_bucket: registry.client_bucket("b").unwrap(),
-                dest_bucket: registry.client_bucket("b").unwrap(),
-                dest_prefix: AdminObjectPath::try_from("copy/".to_string()).unwrap(),
-                no_overwrite: false,
-                in_place: Vec::new(),
-                items: keys
-                    .iter()
-                    .map(|k| CopyItem {
-                        source_key: AdminObjectPath::try_from(k.clone()).unwrap(),
-                        relative: AdminObjectPath::try_from(
-                            k.strip_prefix("src/").unwrap().to_string(),
-                        )
-                        .unwrap(),
-                    })
-                    .collect(),
-            }
-        }
-
-        async fn sources(engine: &crate::deltaglider::DynEngine) -> Vec<String> {
-            let mut keys = Vec::new();
-            for folder in 0..4 {
-                for i in 0..3 {
-                    let key = format!("src/f{folder}/img-{i}.jpg");
-                    engine
-                        .store("b", &key, b"x", None, Default::default())
-                        .await
-                        .unwrap();
-                    keys.push(key);
-                }
-            }
-            keys
-        }
-
-        /// The destination folders of a bulk copy are written at the same
-        /// time. The copy went one item after another: about 8 round trips
-        /// per item, hours for a large selection.
-        #[tokio::test]
-        async fn a_bulk_copy_works_on_several_folders_at_once() {
-            let (engine, fake) = s3_engine().await;
-            let keys = sources(&engine).await;
-            let plan = copy_plan(&engine, &keys);
-            let state = AppState::for_tests(engine);
-            fake.set_put_delay_ms(50);
-            // A server-side copy (CopyObject) writes as a PUT does.
-            fake.set_delay_ms("COPY", 50);
-
-            let (res, copied) = run_copy_loop(
-                &state,
-                crate::maintenance::gate::Admitted::for_test(&[&*plan.dest_bucket]),
-                &plan,
-                &BulkActor::Unrestricted,
-                false,
-            )
-            .await;
-
-            assert_eq!(
-                (res.succeeded, res.failed),
-                (keys.len(), 0),
-                "{:?}",
-                res.failures
-            );
-            assert!(copied.iter().all(Option::is_some));
-            let peak = fake.peak_puts_in_flight().max(fake.peak_in_flight("COPY"));
-            eprintln!("peak writes in flight: {peak}");
-            assert!(peak > 1, "the folders were copied one after another");
-            let engine = state.engine.load();
-            for key in &keys {
-                let dest = format!("copy/{}", key.strip_prefix("src/").unwrap());
-                assert!(engine.head("b", &dest).await.is_ok(), "{dest}");
-            }
-        }
-
-        /// A maintenance job armed before the copy starts stops it: every
-        /// item is reported in one failure entry.
-        #[tokio::test]
-        async fn a_maintenance_job_armed_first_skips_every_copy_and_says_so() {
-            let (engine, _fake) = s3_engine().await;
-            let keys = sources(&engine).await;
-            let plan = copy_plan(&engine, &keys);
-            let state = AppState::for_tests(engine);
-            state.write_gate.set_busy("b");
-
-            let (res, _) = run_copy_loop(
-                &state,
-                crate::maintenance::gate::Admitted::for_test(&[&*plan.dest_bucket]),
-                &plan,
-                &BulkActor::Unrestricted,
-                false,
-            )
-            .await;
-
-            assert_eq!(
-                (res.succeeded, res.failed, res.failures.len()),
-                (0, keys.len(), 1)
-            );
-            assert_eq!(res.failures[0].source_key, keys[0]);
-            assert!(
-                res.failures[0]
-                    .error
-                    .contains(&format!("{} remaining item(s) skipped", keys.len())),
-                "{}",
-                res.failures[0].error
-            );
         }
     }
 }

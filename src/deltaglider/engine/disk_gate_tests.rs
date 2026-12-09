@@ -407,22 +407,21 @@ fn every_storing_verb_asks_the_store_gate_and_no_delete_does() {
             "{file} {f} frees space and must not ask the store gate"
         );
     }
-    for (f, admission) in [
-        (
-            "copy_objects",
-            "copy_gates(&state.s3_state, &req.dest_bucket)",
-        ),
-        (
-            "move_objects",
-            "move_gates(&state.s3_state, &req.dest_bucket, &req.source_bucket)",
-        ),
+    let start = crate::source_scan::prod_fn_text("src/api/admin/objects.rs", "start_transfer_job");
+    for admission in [
+        "copy_gates(&state.s3_state, &dest)",
+        "move_gates(&state.s3_state, &dest, &source)",
     ] {
-        let body = crate::source_scan::prod_fn_text("src/api/admin/objects.rs", f);
         assert!(
-            body.contains(admission),
-            "{f} stores into its destination and must ask {admission}"
+            start.contains(admission),
+            "a copy or move job stores into its destination and must ask {admission}"
         );
     }
+    let page = crate::source_scan::prod_fn_text("src/maintenance/bulk_copy.rs", "begin_page");
+    assert!(
+        page.contains("(p.dest_bucket.as_str(), WriteKind::Store)"),
+        "each page of a copy or move job asks the store gate of its destination"
+    );
     let form = crate::source_scan::read("src/api/handlers/form_post.rs");
     assert!(form.contains("check_client_store_allowed(state, bucket)"));
 }

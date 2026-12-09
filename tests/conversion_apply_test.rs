@@ -299,10 +299,10 @@ async fn an_active_job_refuses_the_apply_and_leaves_no_marker() {
     let r: Value = env
         .admin
         .post(format!(
-            "{}/_/api/admin/jobs/backfill-metadata",
+            "{}/_/api/admin/jobs",
             env.server.endpoint()
         ))
-        .json(&json!({ "buckets": ["applybusy"] }))
+        .json(&serde_json::json!({ "kind": "backfill-metadata", "params": json!({ "buckets": ["applybusy"] }) }))
         .send()
         .await
         .unwrap()
@@ -640,10 +640,10 @@ async fn a_versioned_bucket_keeps_plaintext_versions_until_a_job_purges_them() {
     let r = env
         .admin
         .post(format!(
-            "{}/_/api/admin/jobs/reencrypt",
+            "{}/_/api/admin/jobs",
             env.server.endpoint()
         ))
-        .json(&json!({ "buckets": [bucket], "purge_plaintext_versions": true }))
+        .json(&serde_json::json!({ "kind": "reencrypt", "params": json!({ "buckets": [bucket], "purge_plaintext_versions": true }) }))
         .send()
         .await
         .unwrap();

@@ -320,27 +320,25 @@ async fn admin_move_and_copy_of_the_same_keys_lose_nothing() {
             })
         })
         .collect();
-    let req = |op: &str, prefix: &str| {
-        admin
-            .post(format!("{}/_/api/admin/objects/{op}", server.endpoint()))
-            .json(&serde_json::json!({
-                "source_bucket": bucket,
-                "dest_bucket": bucket,
-                "dest_prefix": prefix,
-                "items": items,
-            }))
-            .send()
+    let ep = server.endpoint();
+    let req = |op: &'static str, prefix: &'static str| {
+        let params = serde_json::json!({
+            "source_bucket": bucket,
+            "dest_bucket": bucket,
+            "dest_prefix": prefix,
+            "items": items,
+        });
+        common::run_transfer(&admin, &ep, op, params)
     };
+    // Three jobs at once: they run side by side in the parallel lane.
     let (mv, cp, mv2) = tokio::join!(
         req("move", "moved/"),
         req("copy", "copied/"),
         req("move", "moved2/")
     );
     let mut reports = Vec::new();
-    for (name, r) in [("move", mv), ("copy", cp), ("move2", mv2)] {
-        let r = r.unwrap();
-        assert_eq!(r.status().as_u16(), 200, "{name}");
-        let v: serde_json::Value = r.json().await.unwrap();
+    for (name, v) in [("move", mv), ("copy", cp), ("move2", mv2)] {
+        assert_eq!(v["status"], "completed", "{name}: {v}");
         reports.push((name, v));
     }
 
@@ -426,18 +424,21 @@ async fn move_race(runner: &TestServer, writer: &TestServer) {
     let items: Vec<serde_json::Value> = (0..KEYS)
         .map(|i| serde_json::json!({ "source_key": src(i), "relative": format!("k{i:03}.txt") }))
         .collect();
-    let mv = admin
-        .post(format!("{}/_/api/admin/objects/move", runner.endpoint()))
-        .json(&serde_json::json!({
+    // The move job from its start to its end races the overwrites.
+    let ep = runner.endpoint();
+    let mv = async {
+        let params = serde_json::json!({
             "source_bucket": bucket,
             "dest_bucket": bucket,
             "dest_prefix": "mvdst/",
             "items": items,
-        }))
-        .send();
+        });
+        let id = common::start_job_ok(&admin, &ep, "move", params).await;
+        common::wait_for_bulk_job(&admin, &ep, id).await
+    };
     let keys: Vec<String> = (0..KEYS).map(src).collect();
     let (mv, last) = overwrite_during(writer, &keys, 0, mv).await;
-    assert_eq!(mv.unwrap().status().as_u16(), 200, "move");
+    assert_eq!(mv["job"]["status"], "completed", "move: {mv}");
     let mut lost = Vec::new();
     for (i, want) in last.iter().enumerate() {
         let (sc, sb) = get(writer, &src(i)).await;

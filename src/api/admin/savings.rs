@@ -919,50 +919,31 @@ mod tests {
         );
     }
 
-    /// Source guard (P8.5): every admin bulk handler that writes or deletes
-    /// objects drops the chip's cached totals of the folders it touched. A
-    /// new bulk handler that forgets it serves pre-change totals for 5 min.
+    /// Source guard (P8.5): every bulk job that writes or deletes objects
+    /// drops the chip's cached totals of the folders it touched. A new one
+    /// that forgets it serves pre-change totals for 5 min.
     #[test]
     fn every_admin_bulk_mutation_invalidates_the_savings_cache() {
-        let src = include_str!("objects.rs");
-        let body = |head: &str| {
-            let start = src.find(head).unwrap_or_else(|| panic!("{head} not found"));
-            let end = start + src[start..].find("\n}\n").unwrap();
-            &src[start..end]
-        };
-        for (head, call) in [
+        for (file, what) in [
             (
-                "pub async fn copy_objects(",
-                "invalidate_savings(&state, &req, false)",
+                include_str!("../../maintenance/delete.rs"),
+                "the delete job",
             ),
             (
-                "pub async fn move_objects(",
-                "invalidate_savings(&state, &req, true)",
+                include_str!("../../maintenance/bulk_copy.rs"),
+                "the copy and move jobs",
             ),
         ] {
-            assert!(body(head).contains(call), "{head} must call {call}");
-        }
-        // A delete job deletes in the worker, which drops the totals.
-        assert!(
-            include_str!("../../maintenance/delete.rs").contains(".invalidate_keys("),
-            "the delete job must invalidate the savings cache"
-        );
-        // The only mutating admin object handlers are the three above, and
-        // the delete job's start (its worker invalidates, checked above).
-        let handlers: Vec<&str> = src
-            .lines()
-            .filter(|l| l.starts_with("pub async fn "))
-            .collect();
-        for h in &handlers {
             assert!(
-                [
-                    "copy_objects",
-                    "move_objects",
-                    "download_zip",
-                    "list_all",
-                    "start_delete_job",
-                    "cancel_delete_job",
-                ]
+                file.contains(".invalidate_keys("),
+                "{what} must invalidate the savings cache"
+            );
+        }
+        // The admin object handlers change no object: the jobs do.
+        let src = include_str!("objects.rs");
+        for h in src.lines().filter(|l| l.starts_with("pub async fn ")) {
+            assert!(
+                ["download_zip", "list_all", "get_bulk_job", "cancel_bulk_job"]
                     .iter()
                     .any(|name| h.contains(&format!("fn {name}("))),
                 "new admin object handler {h}: does it change objects? then invalidate the savings cache"

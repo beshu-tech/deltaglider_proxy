@@ -4,8 +4,8 @@
 //! folders and some objects of one bucket) on the server.
 //!
 //! The browser only starts the job: closing the tab does not stop it, and a
-//! restart resumes it from its cursor. Delete jobs run in their own worker
-//! lane, several at a time ([`DELETE_PARALLEL`]), and they do not hold
+//! restart resumes it from its cursor. Delete jobs run in the parallel
+//! worker lane with the other browser jobs, and they do not hold
 //! their bucket: they arm no write gate, and other jobs (and other deletes)
 //! can run on the same bucket. A job that arms the gate (a re-encryption)
 //! makes a running delete wait.
@@ -36,8 +36,6 @@ use crate::jobs::{Gate, ListError, ObjectWalk, OnBudget, Page, Stop, WalkStep};
 pub const KIND: &str = "delete";
 /// The one phase of a delete job.
 pub const PHASE: &str = "deleting";
-/// Delete jobs that run at the same time (the delete lane of the worker).
-pub const DELETE_PARALLEL: usize = 4;
 /// Keys listed and deleted per page.
 const PAGE_KEYS: usize = 1000;
 /// The most objects one job may name directly; folders have no limit.
@@ -196,7 +194,7 @@ pub(crate) async fn execute_delete_phases(
 ) -> Result<(), Stop> {
     let deps = holder
         .deletes
-        .ok_or("delete jobs need the worker's delete lane")?;
+        .ok_or("delete jobs need the worker's parallel lane")?;
     let params = parse_params(job.params.as_deref().unwrap_or("null"))?;
     let gate = DeleteGate {
         holder,

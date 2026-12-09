@@ -13,7 +13,8 @@
 //! - `GET  /_/api/admin/jobs` — every job, one row shape.
 //! - `GET  /_/api/admin/jobs/:id/runs` · `GET …/failures`
 //! - `POST /_/api/admin/jobs/:id/{pause,resume,run-now,preview,cancel}`
-//! - `POST /_/api/admin/jobs/reencrypt` — create re-encrypt jobs.
+//! - `POST /_/api/admin/jobs` `{kind, params}` — start a one-off job
+//!   (`job_start.rs`; browser-session tier, an admin kind needs an admin).
 //! - `GET  /_/api/admin/jobs/bucket/:bucket` — SESSION-LIGHT (browser
 //!   busy banner; non-admin sessions included).
 //!
@@ -79,9 +80,14 @@ fn kinds_of(sub: JobSubsystem) -> &'static [Kind] {
     match sub {
         JobSubsystem::Replication => &[Kind::Replication],
         JobSubsystem::Lifecycle => &[Kind::Lifecycle],
-        JobSubsystem::Maintenance => {
-            &[Kind::Reencrypt, Kind::Migrate, Kind::Backfill, Kind::Delete]
-        }
+        JobSubsystem::Maintenance => &[
+            Kind::Reencrypt,
+            Kind::Migrate,
+            Kind::Backfill,
+            Kind::Delete,
+            Kind::Copy,
+            Kind::Move,
+        ],
     }
 }
 
@@ -351,6 +357,22 @@ pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
                 Err(_) => (None, serde_json::json!({})),
             }
         }
+        (crate::maintenance::bulk_copy::COPY | crate::maintenance::bulk_copy::MOVE, Some(p)) => {
+            match crate::maintenance::bulk_copy::parse_params(p) {
+                // The destination by name; the items by count (up to 10,000).
+                Ok(tp) => (
+                    Some(tp.dest_bucket.clone()),
+                    serde_json::json!({
+                        "dest_bucket": tp.dest_bucket,
+                        "dest_prefix": tp.dest_prefix,
+                        "objects": tp.items.len(),
+                        "no_overwrite": tp.no_overwrite,
+                        "in_place": j.counters.in_place,
+                    }),
+                ),
+                Err(_) => (None, serde_json::json!({})),
+            }
+        }
         _ => (None, serde_json::json!({})),
     };
     JobView {
@@ -374,7 +396,7 @@ pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
             bytes: j.counters.bytes,
             failed: j.counters.failed,
             skipped: j.counters.skipped,
-            deleted: None,
+            deleted: (j.kind == crate::maintenance::bulk_copy::MOVE).then_some(j.counters.deleted),
             excluded: None,
             not_due: None,
         },

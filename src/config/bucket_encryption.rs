@@ -519,7 +519,8 @@ impl Config {
             notes.push(format!(
                 "bucket '{name}': new writes use {} instead of {}. Objects stored before keep \
                  their old form and stay readable. To rewrite them, start the re-encrypt job: \
-                 POST /_/api/admin/jobs/reencrypt with {{\"buckets\": [\"{name}\"]}}",
+                 POST /_/api/admin/jobs with {{\"kind\": \"reencrypt\", \"params\": \
+                 {{\"buckets\": [\"{name}\"]}}}}",
                 describe(&a),
                 describe(&b)
             ));

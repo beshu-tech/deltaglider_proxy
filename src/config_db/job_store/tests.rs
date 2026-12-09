@@ -1009,9 +1009,9 @@ fn delete_jobs_hold_no_bucket_and_run_in_their_own_lane() {
             .unwrap()
             .map(|j| j.id)
     };
-    assert_eq!(claim(Lane::Delete), Some(d1));
-    assert_eq!(claim(Lane::Delete), Some(d2));
-    assert_eq!(claim(Lane::Delete), None);
+    assert_eq!(claim(Lane::Parallel), Some(d1));
+    assert_eq!(claim(Lane::Parallel), Some(d2));
+    assert_eq!(claim(Lane::Parallel), None);
     assert_eq!(claim(Lane::Serial), Some(r));
     assert_eq!(claim(Lane::Serial), None);
 }
@@ -1170,6 +1170,17 @@ fn progress_and_cursor_round_trip() {
     assert_eq!(job.counters.failed, 1);
     assert_eq!(job.counters.bytes, 12_345);
     assert_eq!(job.cursor.as_deref(), Some("tok"));
+    // A move's deleted sources and items in place are kept too.
+    let moved = RunCounters {
+        deleted: 7,
+        in_place: 2,
+        ..progress(Some(100), 40, 10, 1, 12_345)
+    };
+    db.jobs()
+        .oneoff_update_progress(id, "objects", &moved, Some("tok"))
+        .unwrap();
+    let job = holder(&db, "b").unwrap();
+    assert_eq!((job.counters.deleted, job.counters.in_place), (7, 2));
     // The durable twin writes the same row.
     db.jobs()
         .oneoff_update_progress_durable(id, "verify", &progress(Some(100), 50, 10, 1, 1), None)
@@ -1402,7 +1413,7 @@ fn oneoff_failures_ring_is_bounded() {
     let id = create(&db, "reencrypt", "b", "counting", None, 1).unwrap();
     for i in 0..10 {
         db.jobs()
-            .oneoff_record_failure(id, &format!("k{i}"), "boom", 3)
+            .oneoff_record_failure(id, &format!("k{i}"), None, "boom", 3)
             .unwrap();
     }
     let rows = db.jobs().oneoff_failures(id, 50).unwrap();
@@ -1538,7 +1549,7 @@ fn only_a_finished_job_is_deleted_with_its_failures() {
     let id = create(&db, "delete", "a", "counting", None, 1).unwrap();
     assert!(!db.jobs().oneoff_delete_finished(id).unwrap(), "queued");
     db.jobs()
-        .oneoff_record_failure(id, "k", "boom", 10)
+        .oneoff_record_failure(id, "k", None, "boom", 10)
         .unwrap();
     db.jobs()
         .oneoff_finish(id, RunStatus::Completed, None)

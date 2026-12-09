@@ -430,6 +430,24 @@ impl WriteGate {
         self.busy.store(Arc::new(next));
     }
 
+    /// Test-only: a re-encrypt of `bucket` that WAITS FOR DISK SPACE holds
+    /// it: a write that frees space passes, a write that stores does not.
+    #[cfg(test)]
+    pub fn hold_for_disk(&self, bucket: &str) {
+        let db = JobsDb::in_memory("t").unwrap();
+        let id = db
+            .jobs()
+            .oneoff_create("reencrypt", bucket, "counting", None, "admin", 1)
+            .unwrap()
+            .unwrap();
+        self.sync_from(&db);
+        self.mark_disk_deferred(
+            id,
+            crate::config_db::job_store::current_unix_seconds() + 600,
+        );
+        assert!(self.is_busy(bucket));
+    }
+
     /// Test-only: remove a bucket by hand. Production code derives the set.
     #[cfg(test)]
     pub fn clear(&self, bucket: &str) {

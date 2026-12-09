@@ -422,7 +422,8 @@ fn maintenance_jobs_reuse_their_reads() {
     let mut sites = Vec::new();
     for (file, text) in crate::source_scan::prod_sources("src/maintenance") {
         // `#[path]` test modules (this file) are not prod code.
-        if file.ends_with("_tests.rs") {
+        // Copy/move jobs list no objects: each item's HEAD is its first read.
+        if file.ends_with("_tests.rs") || file.ends_with("bulk_copy.rs") {
             continue;
         }
         for (n, line) in crate::source_scan::prod_lines(&text) {

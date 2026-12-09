@@ -39,11 +39,13 @@ async fn start_backfill(
     refresh_last_modified: bool,
 ) -> serde_json::Value {
     let resp = admin
-        .post(format!("{endpoint}/_/api/admin/jobs/backfill-metadata"))
-        .json(&serde_json::json!({
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(
+            &serde_json::json!({ "kind": "backfill-metadata", "params": serde_json::json!({
             "buckets": [bucket],
             "refresh_last_modified": refresh_last_modified,
-        }))
+        }) }),
+        )
         .send()
         .await
         .expect("backfill POST failed");

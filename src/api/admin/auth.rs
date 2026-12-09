@@ -1290,7 +1290,7 @@ fn unauthorized() -> AdminError {
 
 /// 403 `{"error": "admin_session_required"}`: a live session of the wrong
 /// kind (a browser-only session on an admin route).
-fn admin_session_required() -> AdminError {
+pub(crate) fn admin_session_required() -> AdminError {
     AdminError::coded(
         "admin_session_required",
         StatusCode::FORBIDDEN,

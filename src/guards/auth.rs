@@ -789,6 +789,7 @@ fn every_function_that_authorizes_a_resource_asks_the_admission_rules() {
 /// (`WriteOrigin::Client`), never the job gate.
 const CLIENT_WRITE_FILES: &[&str] = &[
     "src/api/admin/objects.rs",
+    "src/maintenance/bulk_copy.rs",
     "src/api/handlers/form_post.rs",
     "src/api/handlers/object_helpers.rs",
     "src/deltaglider/engine/conditional.rs",
@@ -829,7 +830,7 @@ fn client_entry_points_use_the_client_write_gate() {
         );
     }
     for rel in [
-        "src/api/admin/objects.rs",
+        "src/maintenance/bulk_copy.rs",
         "src/api/handlers/object_helpers.rs",
         "src/s3_adapter_s3s/multipart.rs",
     ] {

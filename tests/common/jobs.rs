@@ -254,3 +254,91 @@ pub async fn wait_for_outbox(
 /// events (it skips them while nothing reads the outbox). Delivery is on,
 /// to an endpoint that the hour-long tick never reaches during a test.
 pub const OUTBOX_READER_YAML: &str = "event_delivery:\n  enabled: true\n  allow_local: true\n  destinations:\n    - name: never\n      type: webhook\n      url: \"http://127.0.0.1:9/never\"\n  tick_interval: 1h\n";
+
+/// `POST /_/api/admin/jobs` `{kind, params}` as `client`: the start of
+/// every one-off job.
+pub async fn start_job(
+    client: &reqwest::Client,
+    endpoint: &str,
+    kind: &str,
+    params: serde_json::Value,
+) -> reqwest::Response {
+    client
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": kind, "params": params }))
+        .send()
+        .await
+        .unwrap()
+}
+
+/// [`start_job`] that must be accepted (202): the run id.
+pub async fn start_job_ok(
+    client: &reqwest::Client,
+    endpoint: &str,
+    kind: &str,
+    params: serde_json::Value,
+) -> i64 {
+    let resp = start_job(client, endpoint, kind, params).await;
+    let status = resp.status().as_u16();
+    let body = resp.text().await.unwrap();
+    assert_eq!(status, 202, "start {kind}: {body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    v["job_id"].as_i64().expect("job_id")
+}
+
+/// Wait until the browser job `id` settles; `GET /objects/jobs/:id` as
+/// `client` (its owner or an admin): `{job, failures}`.
+pub async fn wait_for_bulk_job(
+    client: &reqwest::Client,
+    endpoint: &str,
+    id: i64,
+) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let resp = client
+            .get(format!("{endpoint}/_/api/admin/objects/jobs/{id}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200, "job {id}");
+        let v: serde_json::Value = resp.json().await.unwrap();
+        if ["completed", "failed", "cancelled"].contains(&v["job"]["status"].as_str().unwrap_or(""))
+        {
+            return v;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "job {id} did not settle: {v}"
+        );
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Run a copy or move job as `client` to its end and return its outcome in
+/// one shape: `status`, `succeeded`, `failed`, `skipped`, `deleted`,
+/// `in_place`, `failures` (`source_key`, `dest_key`, `error`).
+pub async fn run_transfer(
+    client: &reqwest::Client,
+    ep: &str,
+    op: &str,
+    body: serde_json::Value,
+) -> serde_json::Value {
+    let id = start_job_ok(client, ep, op, body).await;
+    let done = wait_for_bulk_job(client, ep, id).await;
+    let job = &done["job"];
+    let failures: Vec<serde_json::Value> = done["failures"]
+        .as_array()
+        .expect("failures")
+        .iter()
+        .map(|f| serde_json::json!({ "source_key": f["key"], "dest_key": f["detail"], "error": f["error"] }))
+        .collect();
+    serde_json::json!({
+        "status": job["status"],
+        "succeeded": job["objects_done"],
+        "failed": job["objects_failed"],
+        "skipped": job["objects_skipped"],
+        "deleted": job["objects_deleted"],
+        "in_place": job["objects_in_place"],
+        "failures": failures,
+    })
+}

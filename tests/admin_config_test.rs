@@ -2582,8 +2582,8 @@ async fn at_disk_level_critical_reads_deletes_and_the_delete_job_work() {
     // ... and a delete job runs to its end and removes the keys.
     let admin = admin_http_client(&ep).await;
     let resp = admin
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&json!({ "bucket": bucket, "prefixes": ["big/"], "keys": [], "expected": 2 }))
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "delete", "params": json!({ "bucket": bucket, "prefixes": ["big/"], "keys": [], "expected": 2 }) }))
         .send()
         .await
         .unwrap();
@@ -2644,12 +2644,7 @@ async fn at_disk_level_critical_bulk_copy_move_and_multipart_are_refused() {
         "items": [{ "source_key": "a.txt", "relative": "a.txt" }]
     });
     for route in ["copy", "move"] {
-        let resp = admin
-            .post(format!("{ep}/_/api/admin/objects/{route}"))
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
+        let resp = common::start_job(&admin, &ep, route, body.clone()).await;
         assert_eq!(resp.status().as_u16(), 503, "bulk {route}");
         let json: serde_json::Value = resp.json().await.unwrap();
         assert_eq!(json["reason"], "uploads-paused", "{route}: {json}");

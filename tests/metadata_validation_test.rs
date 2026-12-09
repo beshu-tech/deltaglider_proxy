@@ -892,20 +892,13 @@ async fn an_admin_copy_or_move_of_a_delta_into_a_reserved_segment_is_refused() {
     for op in ["copy", "move"] {
         for (dest, folder) in REFUSED_COPY_DESTINATIONS {
             let (dest_prefix, relative) = dest.rsplit_once('/').unwrap();
-            let r: serde_json::Value = admin
-                .post(format!("{}/_/api/admin/objects/{op}", server.endpoint()))
-                .json(&serde_json::json!({
-                    "source_bucket": bucket,
-                    "dest_bucket": bucket,
-                    "dest_prefix": format!("{dest_prefix}/"),
-                    "items": [{ "source_key": "src/v1.zip", "relative": relative }]
-                }))
-                .send()
-                .await
-                .unwrap()
-                .json()
-                .await
-                .unwrap();
+            let params = serde_json::json!({
+                "source_bucket": bucket,
+                "dest_bucket": bucket,
+                "dest_prefix": format!("{dest_prefix}/"),
+                "items": [{ "source_key": "src/v1.zip", "relative": relative }]
+            });
+            let r = common::run_transfer(&admin, &server.endpoint(), op, params).await;
             assert_eq!(r["failed"], 1, "{op} {dest}: {r}");
             assert_eq!(r["succeeded"], 0, "{op} {dest}: {r}");
             let spaces = data_dir.join(bucket).join("deltaspaces");

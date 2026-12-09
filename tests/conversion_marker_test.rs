@@ -412,10 +412,10 @@ impl Conv {
         let v: serde_json::Value = self
             .admin
             .post(format!(
-                "{}/_/api/admin/jobs/reencrypt",
+                "{}/_/api/admin/jobs",
                 self.server.endpoint()
             ))
-            .json(&serde_json::json!({ "buckets": [self.bucket], "open_window": open_window }))
+            .json(&serde_json::json!({ "kind": "reencrypt", "params": serde_json::json!({ "buckets": [self.bucket], "open_window": open_window }) }))
             .send()
             .await
             .unwrap()
@@ -947,10 +947,10 @@ async fn backfill_is_refused_while_a_marker_exists() {
     let backfill = || async {
         c.admin
             .post(format!(
-                "{}/_/api/admin/jobs/backfill-metadata",
+                "{}/_/api/admin/jobs",
                 c.server.endpoint()
             ))
-            .json(&serde_json::json!({ "buckets": [c.bucket] }))
+            .json(&serde_json::json!({ "kind": "backfill-metadata", "params": serde_json::json!({ "buckets": [c.bucket] }) }))
             .send()
             .await
             .unwrap()
@@ -1150,10 +1150,10 @@ async fn open_window_with_an_active_job_leaves_no_marker() {
     let v: serde_json::Value = c
         .admin
         .post(format!(
-            "{}/_/api/admin/jobs/reencrypt",
+            "{}/_/api/admin/jobs",
             c.server.endpoint()
         ))
-        .json(&serde_json::json!({ "buckets": [c.bucket], "open_window": true }))
+        .json(&serde_json::json!({ "kind": "reencrypt", "params": serde_json::json!({ "buckets": [c.bucket], "open_window": true }) }))
         .send()
         .await
         .unwrap()

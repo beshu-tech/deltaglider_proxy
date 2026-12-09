@@ -64,6 +64,8 @@ pub(crate) const TRANSIENT_RETRIES: u32 = 5;
 /// The wait before the first such retry; it doubles each time.
 const TRANSIENT_RETRY_SECS: i64 = 60;
 pub(crate) const PAGE_SIZE: u32 = 1000;
+/// Browser jobs (delete, copy, move) that run at the same time.
+pub const PARALLEL_JOBS: usize = 4;
 const MAX_FAILURES_RETAINED: usize = 200;
 const DRAIN_POLL_MS: u64 = 250;
 /// Objects of a page that the re-encrypt job converts at once (the cursor
@@ -168,11 +170,11 @@ impl<'a> Holder<'a> {
 }
 
 /// Spawn the maintenance worker: two lanes over one queue. The serial lane
-/// runs every kind but `delete`, one job at a time (a re-encryption or a
-/// migration rewrites a whole bucket). The delete lane runs delete jobs,
-/// [`super::delete::DELETE_PARALLEL`] at a time: deletes on buckets of
-/// different backends go in parallel, and a long re-encryption never
-/// holds them up.
+/// runs the kinds that hold their bucket, one job at a time (a re-encryption
+/// or a migration rewrites a whole bucket). The parallel lane runs the
+/// browser jobs (delete, copy, move), [`PARALLEL_JOBS`] at a time: jobs on
+/// buckets of different backends go in parallel, and a long re-encryption
+/// never holds them up.
 ///
 /// Each lane drains every job it may claim, then waits for
 /// `state.maintenance_notify` (every job creation sends it), for the time
@@ -208,8 +210,8 @@ pub fn spawn_worker(
                     db,
                     coordination,
                     deletes,
-                    Lane::Delete,
-                    super::delete::DELETE_PARALLEL,
+                    Lane::Parallel,
+                    PARALLEL_JOBS,
                 ),
             );
         }
@@ -500,6 +502,8 @@ struct ReencryptJob<'a>(OneoffJob<'a>);
 struct MigrateJob<'a>(OneoffJob<'a>);
 struct BackfillJob<'a>(OneoffJob<'a>);
 struct DeleteJob<'a>(OneoffJob<'a>);
+struct CopyJob<'a>(OneoffJob<'a>);
+struct MoveJob<'a>(OneoffJob<'a>);
 
 impl JobKind for ReencryptJob<'_> {
     const KIND: Kind = Kind::Reencrypt;
@@ -555,6 +559,34 @@ impl JobKind for DeleteJob<'_> {
     async fn run(&self, _: &RunCtx) -> Result<(), Stop> {
         let j = &self.0;
         super::delete::execute_delete_phases(j.config, j.db, j.state, j.holder, j.job).await
+    }
+}
+
+impl JobKind for CopyJob<'_> {
+    const KIND: Kind = Kind::Copy;
+    type Outcome = ();
+
+    async fn run(&self, _: &RunCtx) -> Result<(), Stop> {
+        let j = &self.0;
+        // Boxed: a page's future is large (see the migrate above).
+        Box::pin(super::bulk_copy::execute_transfer_phases(
+            j.db, j.state, j.holder, j.job,
+        ))
+        .await
+    }
+}
+
+impl JobKind for MoveJob<'_> {
+    const KIND: Kind = Kind::Move;
+    type Outcome = ();
+
+    async fn run(&self, _: &RunCtx) -> Result<(), Stop> {
+        let j = &self.0;
+        // Boxed: a page's future is large (see the migrate above).
+        Box::pin(super::bulk_copy::execute_transfer_phases(
+            j.db, j.state, j.holder, j.job,
+        ))
+        .await
     }
 }
 
@@ -664,6 +696,8 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
         Some(Kind::Migrate) => run_kind(MigrateJob(one), &run, job.id).await,
         Some(Kind::Backfill) => run_kind(BackfillJob(one), &run, job.id).await,
         Some(Kind::Delete) => run_kind(DeleteJob(one), &run, job.id).await,
+        Some(Kind::Copy) => run_kind(CopyJob(one), &run, job.id).await,
+        Some(Kind::Move) => run_kind(MoveJob(one), &run, job.id).await,
         _ => Err(format!("unknown maintenance job kind '{}'", job.kind).into()),
     };
     // Stop renewing; release the bucket lease.
@@ -2132,11 +2166,22 @@ pub(crate) async fn record_failure(
     key: &str,
     error: &str,
 ) -> Result<(), Stop> {
+    record_failure_detail(db, job_id, key, None, error).await
+}
+
+/// [`record_failure`] with a detail (a copy's destination key).
+pub(crate) async fn record_failure_detail(
+    db: &Arc<Mutex<JobsDb>>,
+    job_id: i64,
+    key: &str,
+    detail: Option<&str>,
+    error: &str,
+) -> Result<(), Stop> {
     stop_if_shutting_down()?;
     let db = db.lock().await;
-    if let Err(e) = db
-        .jobs()
-        .oneoff_record_failure(job_id, key, error, MAX_FAILURES_RETAINED)
+    if let Err(e) =
+        db.jobs()
+            .oneoff_record_failure(job_id, key, detail, error, MAX_FAILURES_RETAINED)
     {
         warn!(
             "maintenance: failure record failed for job #{}: {}",

@@ -31,7 +31,7 @@ mod rules;
 mod runs;
 pub mod status;
 
-pub use oneoffs::{CancelOutcome, GateArm, Lane, ADOPTED_SAMPLES};
+pub use oneoffs::{CancelOutcome, GateArm, Lane, ADOPTED_SAMPLES, HELD_KINDS_SQL};
 pub use rules::{RuleKind, RuleState};
 pub use runs::{RunPageFilter, RunSelector, RunStatusFilter};
 pub use status::RunStatus;
@@ -100,6 +100,8 @@ pub struct RunCounters {
     pub adopted: i64,
     /// Re-encrypt: objects a client wrote after the job read them.
     pub changed: i64,
+    /// Move: items whose destination is their own source.
+    pub in_place: i64,
 }
 
 impl RunCounters {

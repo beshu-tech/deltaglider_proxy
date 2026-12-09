@@ -442,9 +442,10 @@ CREATE TABLE job_runs (
 CREATE INDEX idx_job_runs_rule ON job_runs(kind, rule, id) WHERE rule IS NOT NULL;
 CREATE INDEX idx_job_runs_order ON job_runs(COALESCE(started_at, created_at), id);
 CREATE INDEX idx_job_runs_oneoff_bucket ON job_runs(bucket, id) WHERE rule IS NULL;
--- One active one-off holds a bucket; a delete job holds none.
+-- One active one-off holds a bucket; a browser job (delete, copy, move) holds none.
 CREATE UNIQUE INDEX idx_job_runs_bucket_holder ON job_runs(bucket)
-    WHERE rule IS NULL AND kind != 'delete' AND status IN ('queued','running','cancelling');
+    WHERE rule IS NULL AND kind IN ('reencrypt','migrate','backfill-metadata')
+      AND status IN ('queued','running','cancelling');
 
 CREATE TABLE job_failures (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

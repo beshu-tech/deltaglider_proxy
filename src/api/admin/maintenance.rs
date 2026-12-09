@@ -4,17 +4,17 @@
 //!
 //! Routes:
 //!
-//! - `POST /_/api/admin/jobs/reencrypt` `{buckets: [..], open_window?,
-//!   purge_plaintext_versions?}` — create
-//!   queued jobs (admin tier). Validation per bucket: must exist, must
-//!   route to a backend whose encryption mode the job supports
-//!   (none / aes256-gcm-proxy), must not already have an active job.
-//!   The write gate arms at CREATION (not at worker start) so there is
-//!   no window where a write slips in between create and claim.
-//! - `POST /_/api/admin/jobs/backfill-metadata`
-//!   `{buckets: [..], refresh_last_modified?: bool}` — create
-//!   metadata-backfill jobs (admin tier). Same gating and one-active-job
-//!   rule; no config-mode precondition.
+//! The starts below are reached through `POST /_/api/admin/jobs`
+//! (`job_start.rs`, admin tier):
+//!
+//! - kind `reencrypt` `{buckets: [..], open_window?, purge_plaintext_versions?}`.
+//!   Validation per bucket: must exist, must route to a backend whose
+//!   encryption mode the job supports (none / aes256-gcm-proxy), must not
+//!   already have an active job. The write gate arms at CREATION (not at
+//!   worker start) so no write slips in between create and claim.
+//! - kind `backfill-metadata` `{buckets: [..], refresh_last_modified?}`.
+//!   Same gating and one-active-job rule; no config-mode precondition.
+//! - kind `migrate` `{bucket, target_backend, delete_source?, target?}`.
 //! - `POST /_/api/admin/jobs/maintenance:<id>/cancel` (admin tier, via jobs.rs).
 //! - `GET  /_/api/admin/jobs/bucket/:bucket` — the bucket's active
 //!   job, if any. Registered on the SESSION-LIGHT tier (S3BrowserLift
@@ -22,7 +22,6 @@
 //!   response carries only status/phase/counts — no config detail.
 
 use super::{AdminError, AdminState};
-use crate::api::admin::extract::AdminJson;
 use crate::config_db::job_store::{current_unix_seconds, CancelOutcome, JobRun, RunStatus};
 use crate::maintenance::migrate::{pick_transient_key, MigrateParams, MigrateTarget};
 use crate::maintenance::{display_percent, resolve_desired};
@@ -49,6 +48,10 @@ pub struct MaintenanceJobView {
     /// Re-encrypt: of `objects_skipped`, the objects that a client wrote
     /// after the job read them; each keeps the client's version.
     pub objects_skipped_changed: i64,
+    /// Move: the sources deleted. Copy or move: the items already at their
+    /// destination (their source is not deleted).
+    pub objects_deleted: i64,
+    pub objects_in_place: i64,
     pub bytes_done: i64,
     /// 0-99 while running (`None` while counting); 100 on `completed`.
     pub percent: Option<u8>,
@@ -86,6 +89,8 @@ impl From<JobRun> for MaintenanceJobView {
             objects_skipped: j.counters.skipped,
             objects_failed: j.counters.failed,
             objects_skipped_changed: j.counters.changed,
+            objects_deleted: j.counters.deleted,
+            objects_in_place: j.counters.in_place,
             bytes_done: j.counters.bytes,
             percent,
             writes_blocked: None,
@@ -170,23 +175,23 @@ async fn check_job_request(
     Ok((db, real, buckets))
 }
 
-/// POST /_/api/admin/jobs/reencrypt
+/// Kind `reencrypt`.
 ///
 /// A bucket whose job would encrypt with a proxy key gets a fresh
 /// atomicity probe of its backend first (N2), before a window opens; a
 /// backend without atomic writes refuses it (`errors[].atomic_writes`).
 /// When no job starts and a bucket was refused that way, the answer is
 /// 409 (the same body).
-pub async fn start_reencrypt(
-    State(state): State<Arc<AdminState>>,
-    headers: HeaderMap,
-    AdminJson(req): AdminJson<ReencryptRequest>,
+pub(crate) async fn start_reencrypt(
+    state: &Arc<AdminState>,
+    headers: &HeaderMap,
+    req: ReencryptRequest,
 ) -> Result<(StatusCode, Json<ReencryptResponse>), AdminError> {
     use crate::maintenance::conversion::{
         close_opened, open_window, queue_reencrypt, require_reencrypt_atomic, NotQueued,
         OpenedWindow, QueuedReencrypt, ReencryptParams,
     };
-    let (db, real, buckets) = check_job_request(&state, req.buckets).await?;
+    let (db, real, buckets) = check_job_request(state, req.buckets).await?;
 
     let engine = state.s3_state.engine.load_full();
     let cfg = state.config.read().await;
@@ -261,7 +266,7 @@ pub async fn start_reencrypt(
         });
         origins.push((bucket.to_string(), opened));
     }
-    let results = queue_reencrypt(&state.s3_state, &cfg, db, &requests, "admin", &headers).await;
+    let results = queue_reencrypt(&state.s3_state, &cfg, db, &requests, "admin", headers).await;
     drop(cfg);
 
     let mut started = Vec::new();
@@ -305,17 +310,16 @@ pub struct BackfillRequest {
     pub refresh_last_modified: bool,
 }
 
-/// POST /_/api/admin/jobs/backfill-metadata — create metadata-backfill
-/// jobs. Same shape and gating as re-encrypt: per-bucket validation, the
+/// Kind `backfill-metadata`: create metadata-backfill jobs. Same shape and gating as re-encrypt: per-bucket validation, the
 /// write gate arms at CREATION, one active job per bucket. No
 /// config-mode precondition — the job derives everything from the
 /// objects themselves.
-pub async fn start_backfill(
-    State(state): State<Arc<AdminState>>,
-    headers: HeaderMap,
-    AdminJson(req): AdminJson<BackfillRequest>,
+pub(crate) async fn start_backfill(
+    state: &Arc<AdminState>,
+    headers: &HeaderMap,
+    req: BackfillRequest,
 ) -> Result<Json<ReencryptResponse>, AdminError> {
-    let (db, real, buckets) = check_job_request(&state, req.buckets).await?;
+    let (db, real, buckets) = check_job_request(state, req.buckets).await?;
 
     // A backfill moves the stored time of the objects it stamps: in a
     // bucket in conversion it would push plaintext history past the cutoff.
@@ -406,7 +410,7 @@ pub async fn start_backfill(
             "maintenance_backfill_requested",
             "admin",
             &names.join(","),
-            &headers,
+            headers,
         );
     }
 
@@ -415,6 +419,7 @@ pub async fn start_backfill(
 
 #[derive(Debug, Deserialize)]
 pub struct MigrateBucketRequest {
+    pub bucket: super::path_guard::AdminBucket,
     pub target_backend: String,
     /// Delete the source objects after the flip. Default false — the safe
     /// path leaves the source copy for the operator to remove later.
@@ -426,26 +431,20 @@ pub struct MigrateBucketRequest {
     pub target: MigrateTarget,
 }
 
-/// POST /_/api/admin/buckets/:bucket/migrate — create a durable migrate
-/// job (replaces the old synchronous in-handler migration: that version
+/// Kind `migrate`: create a durable migrate job (replaces the old synchronous in-handler migration: that version
 /// had no progress, no resume, and no write gate — a client write racing
 /// the copy produced a stale object on the destination post-flip).
-pub async fn start_migrate(
-    State(state): State<Arc<AdminState>>,
-    Path(bucket): Path<String>,
-    headers: HeaderMap,
-    AdminJson(body): AdminJson<MigrateBucketRequest>,
+pub(crate) async fn start_migrate(
+    state: &Arc<AdminState>,
+    headers: &HeaderMap,
+    body: MigrateBucketRequest,
 ) -> Result<(StatusCode, Json<serde_json::Value>), AdminError> {
-    let bucket = bucket.trim().to_string();
-    let bucket_key = bucket.to_ascii_lowercase();
     let target_backend = body.target_backend.trim().to_string();
-    if bucket.is_empty() || target_backend.is_empty() {
-        return Err(AdminError::invalid(
-            "bucket and target_backend are required",
-        ));
+    if target_backend.is_empty() {
+        return Err(AdminError::invalid("target_backend is required"));
     }
-    super::path_guard::check_bucket(&bucket).map_err(AdminError::invalid)?;
-    let bucket = super::admit_bucket(&state, &bucket)?.into_string();
+    let bucket = body.bucket.admit(state)?.to_string();
+    let bucket_key = bucket.to_ascii_lowercase();
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
 
     // NEW-10: another name of the same storage is neither gated nor copied,
@@ -522,7 +521,7 @@ pub async fn start_migrate(
         for edited in [&staged, &flipped] {
             super::config::frozen_check(&cfg, edited, true).map_err(AdminError::conflict)?;
         }
-        let confirmed = crate::config::confirmed_downgrades(Some(&headers));
+        let confirmed = crate::config::confirmed_downgrades(Some(headers));
         let downgrades = flipped.unconfirmed_encryption_downgrades(&cfg, Some(&confirmed));
         if !downgrades.is_empty() {
             return Err(AdminError::invalid(downgrades.join("; ")));
@@ -656,7 +655,7 @@ pub async fn start_migrate(
             params.target_backend,
             params.target.as_str()
         ),
-        &headers,
+        headers,
     );
 
     Ok((
@@ -770,9 +769,9 @@ pub async fn bucket_status(
             .oneoff_active_for_bucket(&bucket.to_ascii_lowercase())
     })
     .await?;
-    let (deletes, mut holding): (Vec<_>, Vec<_>) = jobs
+    let (bulk, mut holding): (Vec<_>, Vec<_>) = jobs
         .into_iter()
-        .partition(|j| j.kind == crate::maintenance::delete::KIND);
+        .partition(|j| super::objects::BULK_KINDS.contains(&j.kind.as_str()));
     let job = (!holding.is_empty()).then(|| holding.remove(0));
     // `active` is the job row (until it settles); `writes_blocked` is the
     // write gate.
@@ -786,25 +785,25 @@ pub async fn bucket_status(
             ..MaintenanceJobView::from(j)
         }),
         "writes_blocked": busy,
-        // The bucket's running deletes: they do not hold it, so several
-        // run next to each other and next to `active`.
-        "deletes": delete_job_views(deletes, &viewer.principal()),
+        // The bucket's browser jobs (delete, copy, move) that the viewer
+        // may see: they hold no bucket, so several run next to each other
+        // and next to `active`.
+        "bulk": bulk_job_views(bulk, &viewer.principal()),
     })))
 }
 
-/// Pure: the delete jobs of a bucket as the viewer sees them, each with
-/// whether the viewer may cancel it.
-fn delete_job_views(
+/// Pure: the browser jobs of a bucket that the viewer may see: its own,
+/// or every one for an admin or open session (`may_cancel`). Another
+/// user's job is left out: its params name that user's objects.
+fn bulk_job_views(
     jobs: Vec<JobRun>,
     viewer: &crate::maintenance::principal::Principal,
 ) -> Vec<MaintenanceJobView> {
     jobs.into_iter()
-        .map(|j| {
-            let may = crate::maintenance::principal::may_cancel(viewer, j.params.as_deref());
-            MaintenanceJobView {
-                may_cancel: Some(may),
-                ..MaintenanceJobView::from(j)
-            }
+        .filter(|j| crate::maintenance::principal::may_cancel(viewer, j.params.as_deref()))
+        .map(|j| MaintenanceJobView {
+            may_cancel: Some(true),
+            ..MaintenanceJobView::from(j)
         })
         .collect()
 }
@@ -846,11 +845,11 @@ mod delete_view_tests {
         j
     }
 
-    /// The flag follows the stored principal, never the display label: a
-    /// user NAMED `admin` may not cancel the admin's job, and a user whose
-    /// name changed still cancels its own.
+    /// Who sees a job follows the stored principal, never the display
+    /// label: a user NAMED `admin` sees no admin job, a user whose name
+    /// changed still sees its own, and no user sees another user's job.
     #[test]
-    fn may_cancel_follows_the_stored_principal_not_the_label() {
+    fn a_viewer_sees_only_the_jobs_of_its_principal() {
         let jobs = || {
             vec![
                 delete_job(1, Principal::bootstrap_admin(), "admin"),
@@ -858,23 +857,20 @@ mod delete_view_tests {
                 delete_job(3, user("AKDANA"), "renamed"),
             ]
         };
-        let flags = |viewer: Principal| {
-            delete_job_views(jobs(), &viewer)
+        let seen = |viewer: Principal| {
+            bulk_job_views(jobs(), &viewer)
                 .iter()
-                .map(|v| v.may_cancel)
+                .map(|v| v.id)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(flags(Principal::bootstrap_admin()), [Some(true); 3]);
-        assert_eq!(flags(user("AKDANA")), [Some(false), Some(true), Some(true)]);
+        assert_eq!(seen(Principal::bootstrap_admin()), [1, 2, 3]);
+        assert_eq!(seen(Principal::Open), [1, 2, 3]);
+        assert_eq!(seen(user("AKDANA")), [2, 3]);
         // A user named `admin`: the label of job 1 says `admin`, the
         // principal says otherwise.
-        assert_eq!(
-            flags(user("AKNAMEDADMIN")),
-            [Some(false), Some(false), Some(false)]
-        );
-        let json =
-            serde_json::to_value(&delete_job_views(jobs(), &Principal::bootstrap_admin())[0])
-                .unwrap();
+        assert!(seen(user("AKNAMEDADMIN")).is_empty());
+        let json = serde_json::to_value(&bulk_job_views(jobs(), &Principal::bootstrap_admin())[0])
+            .unwrap();
         assert_eq!(json["may_cancel"], true);
     }
 }

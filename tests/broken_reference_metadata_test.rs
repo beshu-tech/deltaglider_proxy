@@ -208,10 +208,10 @@ async fn the_heal_job_restamps_broken_references() {
     let admin = admin_http_client(&server.endpoint()).await;
     let resp = admin
         .post(format!(
-            "{}/_/api/admin/jobs/backfill-metadata",
+            "{}/_/api/admin/jobs",
             server.endpoint()
         ))
-        .json(&serde_json::json!({ "buckets": [bucket], "refresh_last_modified": false }))
+        .json(&serde_json::json!({ "kind": "backfill-metadata", "params": serde_json::json!({ "buckets": [bucket], "refresh_last_modified": false }) }))
         .send()
         .await
         .expect("job POST");
@@ -293,8 +293,8 @@ async fn the_heal_job_restamps_broken_references() {
 /// Run the heal job on `bucket`, wait for it, and return its job row.
 async fn run_heal_job(admin: &reqwest::Client, endpoint: &str, bucket: &str) -> serde_json::Value {
     let resp = admin
-        .post(format!("{endpoint}/_/api/admin/jobs/backfill-metadata"))
-        .json(&serde_json::json!({ "buckets": [bucket], "refresh_last_modified": false }))
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "backfill-metadata", "params": serde_json::json!({ "buckets": [bucket], "refresh_last_modified": false }) }))
         .send()
         .await
         .expect("job POST");

@@ -354,8 +354,8 @@ async fn an_existing_key_over_1024_bytes_stays_reachable_and_cannot_be_written_a
     place(b"again");
     let admin = common::admin_http_client(&ep).await;
     let r = admin
-        .post(format!("{ep}/_/api/admin/objects/delete-jobs"))
-        .json(&serde_json::json!({ "bucket": bucket, "keys": [key], "expected": 1 }))
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "delete", "params": serde_json::json!({ "bucket": bucket, "keys": [key], "expected": 1 }) }))
         .send()
         .await
         .unwrap();

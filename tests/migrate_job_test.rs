@@ -56,8 +56,10 @@ async fn start_migrate(
     delete_source: bool,
 ) -> reqwest::Response {
     admin
-        .post(format!("{endpoint}/_/api/admin/buckets/{bucket}/migrate"))
-        .json(&serde_json::json!({ "target_backend": target, "delete_source": delete_source }))
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "migrate", "params": {
+            "bucket": bucket, "target_backend": target, "delete_source": delete_source
+        } }))
         .send()
         .await
         .expect("migrate POST failed")
@@ -67,11 +69,12 @@ async fn start_migrate_body(
     admin: &reqwest::Client,
     endpoint: &str,
     bucket: &str,
-    body: serde_json::Value,
+    mut body: serde_json::Value,
 ) -> reqwest::Response {
+    body["bucket"] = bucket.into();
     admin
-        .post(format!("{endpoint}/_/api/admin/buckets/{bucket}/migrate"))
-        .json(&body)
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "migrate", "params": body }))
         .send()
         .await
         .expect("migrate POST failed")
@@ -1625,15 +1628,11 @@ async fn test_a_migrate_that_waits_for_disk_lets_deletes_pass_and_the_flip_keeps
         .expect("DeleteObjects passes while the job waits for disk");
     // An admin copy and a move into the held bucket do not pass (they store bytes).
     for op in ["copy", "move"] {
-        let resp = admin
-            .post(format!("{endpoint}/_/api/admin/objects/{op}"))
-            .json(&serde_json::json!({
-                "source_bucket": bucket, "dest_bucket": bucket, "dest_prefix": "into/",
-                "items": [{ "source_key": "obj-001.json", "relative": "obj-001.json" }]
-            }))
-            .send()
-            .await
-            .unwrap();
+        let params = serde_json::json!({
+            "source_bucket": bucket, "dest_bucket": bucket, "dest_prefix": "into/",
+            "items": [{ "source_key": "obj-001.json", "relative": "obj-001.json" }]
+        });
+        let resp = common::start_job(&admin, &endpoint, op, params).await;
         assert_eq!(
             resp.status().as_u16(),
             409,
@@ -1654,10 +1653,12 @@ async fn test_a_migrate_that_waits_for_disk_lets_deletes_pass_and_the_flip_keeps
     );
     // A delete JOB deletes while the job waits: not skipped, not failed.
     let resp = admin
-        .post(format!("{endpoint}/_/api/admin/objects/delete-jobs"))
-        .json(&serde_json::json!({
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(
+            &serde_json::json!({ "kind": "delete", "params": serde_json::json!({
             "bucket": bucket, "prefixes": [], "keys": ["obj-100.json"], "expected": 1
-        }))
+        }) }),
+        )
         .send()
         .await
         .unwrap();

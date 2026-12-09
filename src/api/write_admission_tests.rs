@@ -32,13 +32,13 @@ enum Path {
     S3Delete,
     /// The form-POST handler after its policy check.
     FormPost,
-    /// `POST /objects/copy` into the gated bucket.
+    /// The start of a copy job (`POST /jobs`) into the gated bucket.
     AdminCopy,
-    /// `POST /objects/move` into the gated bucket.
+    /// The start of a move job into the gated bucket.
     AdminMove,
-    /// `POST /objects/move` out of the gated bucket into `d`.
+    /// The start of a move job out of the gated bucket into `d`.
     AdminMoveSource,
-    /// `POST /objects/delete-jobs` on the gated bucket.
+    /// The start of a delete job on the gated bucket.
     AdminDeleteJob,
 }
 
