@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards of the test harness: spawns, fixtures, root skips and log capture.
 
 use crate::source_scan::{

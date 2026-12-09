@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The source guards, one module per area. The source scanner finds the
 //! files by their `#[cfg(test)]` module lines, so each one keeps its own.
 

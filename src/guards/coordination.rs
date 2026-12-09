@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards of the coordination plane.
 
 /// `coordination::durable_node_id` creates `<dir>/node-id` when no env

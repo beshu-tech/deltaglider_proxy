@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The served section schemas (`GET /config/defaults?section=`, `config
 //! schema`, the admin YAML editor) must accept the YAML the loader accepts.
 //! A small draft-07 checker (the subset schemars emits) runs the product

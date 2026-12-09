@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards of the engine: key deletes, spool scopes and whole-object reads.
 
 use crate::source_scan::{out_of_line_test_modules, prod_mask, rel as rel_path, root, rust_files};

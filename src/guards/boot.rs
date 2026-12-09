@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards of the boot sequence.
 
 /// F13 (#145): everything that can stop a boot for an environment reason

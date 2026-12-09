@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! THE source scanner that every source guard uses: one file walker and one
 //! definition of "production lines". A guard that cut a file at its first
 //! `#[cfg(test)]` stopped at the first test-only ITEM (a `#[cfg(test)] fn`)

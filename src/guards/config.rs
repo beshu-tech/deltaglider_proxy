@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards of configuration, environment reads and the config database.
 
 use crate::source_scan::root;

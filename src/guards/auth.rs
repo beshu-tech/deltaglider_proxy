@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards of identity, authorization, rate limits and the write gates.
 
 use crate::source_scan::rust_files;

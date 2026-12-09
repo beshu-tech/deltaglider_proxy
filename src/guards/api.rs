@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards of the S3 and admin request path.
 
 /// DGP input limit, in two places. `api::input_limits` checks the key of the

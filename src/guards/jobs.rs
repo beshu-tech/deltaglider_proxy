@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards of replication and maintenance jobs.
 
 /// A replication run checks the backend health gate: it goes through

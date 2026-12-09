@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards on how code handles text: excerpts and error classification.
 
 /// A log excerpt of a string is cut with `security::str_prefix`, never

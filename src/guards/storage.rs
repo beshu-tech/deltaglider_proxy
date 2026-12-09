@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards of the storage backends and the sealed format.
 
 /// #120: production code names the `dg-sealed` key only where a sealed

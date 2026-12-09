@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Source guards of the release, Docker and CI files.
 
 use crate::source_scan::rel as rel_path;
