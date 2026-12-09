@@ -29,7 +29,8 @@ use crate::api::admin::AdminObjectPath;
 use crate::api::handlers::AppState;
 use crate::config_db::job_store::JobRun;
 use crate::config_db::JobsDb;
-use crate::jobs::{stop_if_shutting_down, Stop};
+use crate::job_loop::ListFailure;
+use crate::jobs::{Gate, ListError, ObjectWalk, OnBudget, Page, Stop, WalkStep};
 
 /// Job-kind string as stored in `job_runs.kind`.
 pub const KIND: &str = "delete";
@@ -222,7 +223,7 @@ async fn next_page(
     params: &DeleteParams,
     actor: &BulkActor,
     cursor: &Cursor,
-) -> Result<Option<(Vec<String>, Cursor)>, Stop> {
+) -> Result<Option<(Vec<String>, Cursor)>, ListError> {
     if cursor.stage == 0 {
         let rest = params.keys.get(cursor.skip..).unwrap_or_default();
         let page: Vec<String> = rest.iter().take(PAGE_KEYS).cloned().collect();
@@ -256,13 +257,16 @@ async fn next_page(
     )
     .await
     .map_err(|e| match e {
-        crate::iam::listing::ListingError::ScanBudgetSpent => Stop::Failed(format!(
-            "the folder {prefix} holds more objects that {} cannot see than one listing \
-             may read (advanced.filtered_list_max_engine_pages)",
-            actor.label()
-        )),
+        crate::iam::listing::ListingError::ScanBudgetSpent => ListError {
+            failure: ListFailure::Fatal,
+            message: format!(
+                "the folder {prefix} holds more objects that {} cannot see than one listing \
+                 may read (advanced.filtered_list_max_engine_pages)",
+                actor.label()
+            ),
+        },
         crate::iam::listing::ListingError::Engine(e) => {
-            Stop::FailedTransient(format!("listing {bucket}/{prefix} failed: {e}"))
+            ListError::engine(&format!("listing {bucket}/{prefix} failed"), &e)
         }
     })?;
     let next = match keys.last() {
@@ -299,58 +303,177 @@ pub(crate) async fn execute_delete_phases(
         .deletes
         .ok_or("delete jobs need the worker's delete lane")?;
     let params = parse_params(job.params.as_deref().unwrap_or("null"))?;
-    let bucket = job.bucket.as_str();
-    let mut cursor = Cursor::parse(job.cursor.as_deref());
-    let mut c = Counters::of(job);
+    let gate = DeleteGate {
+        holder,
+        state,
+        bucket: &job.bucket,
+    };
+    let mut step = DeleteStep {
+        config,
+        db,
+        state,
+        deps,
+        job,
+        params: &params,
+        gate: &gate,
+        actor: None,
+        budget: 0,
+        at: Cursor::parse(job.cursor.as_deref()),
+        c: Counters::of(job),
+    };
     // The total shows from the start, not after the first page.
-    persist_page(db, job, &params, &mut c, &cursor).await;
-    loop {
-        holder.check().await?;
-        stop_if_shutting_down()?;
-        holder.check_backend()?;
-        // A re-encryption or a migration rewrites the bucket: wait for it.
-        if let Some(why) = state.write_gate.write_blocked(bucket) {
-            return Err(Stop::Deferred(why));
+    persist_page(db, job, &params, &mut step.c, &step.at).await;
+    let name = format!("maintenance: delete job #{}", job.id);
+    ObjectWalk {
+        control: holder.control,
+        gate: Some(&gate),
+        resume: job.cursor.clone(),
+        // The cursor only moves forward: no page budget.
+        max_pages: u32::MAX,
+        ..ObjectWalk::new(&name, OnBudget::Report)
+    }
+    .run(&mut step)
+    .await?;
+    Ok(())
+}
+
+/// What defers a delete job: a gated backend, or a job that rewrites the
+/// bucket (a re-encryption, a migration).
+struct DeleteGate<'a> {
+    holder: Holder<'a>,
+    state: &'a Arc<AppState>,
+    bucket: &'a str,
+}
+
+impl Gate for DeleteGate<'_> {
+    fn check(&self) -> Result<(), Stop> {
+        self.holder.check_backend()?;
+        match self.state.write_gate.write_blocked(self.bucket) {
+            Some(why) => Err(Stop::Deferred(why)),
+            None => Ok(()),
         }
-        let iam = deps.iam.load();
-        let view = state
+    }
+}
+
+/// A delete job as a walk: a page is one batch of up to [`PAGE_KEYS`]
+/// keys, its token the [`Cursor`] of the page.
+struct DeleteStep<'a> {
+    config: &'a crate::config::SharedConfig,
+    db: &'a Arc<Mutex<JobsDb>>,
+    state: &'a Arc<AppState>,
+    deps: &'a DeleteDeps,
+    job: &'a JobRun,
+    params: &'a DeleteParams,
+    gate: &'a DeleteGate<'a>,
+    /// The job's principal, built again before each page.
+    actor: Option<BulkActor>,
+    budget: usize,
+    /// The cursor of the page in progress.
+    at: Cursor,
+    c: Counters,
+}
+
+impl WalkStep for DeleteStep<'_> {
+    type Item = Vec<AdminObjectPath>;
+    type Done = crate::api::admin::objects::DeleteResponse;
+
+    /// The principal is checked again on every page.
+    async fn begin_page(&mut self) -> Result<(), Stop> {
+        let iam = self.deps.iam.load();
+        let view = self
+            .state
             .coordination
             .credential_view(&iam)
             .map_err(|_| Stop::Deferred("the credential store is not ready".into()))?;
-        let actor = BulkActor::for_principal(view, &params.principal)?
-            .with_admission(&deps.admission.load_full());
-        let budget = config.read().await.filtered_list_max_engine_pages;
-        let Some((keys, next)) = next_page(state, budget, bucket, &params, &actor, &cursor).await?
-        else {
-            return Ok(());
+        self.actor = Some(
+            BulkActor::for_principal(view, &self.params.principal)?
+                .with_admission(&self.deps.admission.load_full()),
+        );
+        self.budget = self.config.read().await.filtered_list_max_engine_pages;
+        Ok(())
+    }
+
+    async fn list(&mut self, token: Option<&str>) -> Result<Page<Self::Item>, ListError> {
+        self.at = Cursor::parse(token);
+        let actor = self.actor.as_ref().expect("begin_page built the actor");
+        let page = next_page(
+            self.state,
+            self.budget,
+            &self.job.bucket,
+            self.params,
+            actor,
+            &self.at,
+        )
+        .await?;
+        let Some((keys, next)) = page else {
+            return Ok(Page {
+                items: Vec::new(),
+                is_truncated: false,
+                next_token: None,
+            });
         };
         let paths: Vec<AdminObjectPath> = keys
             .into_iter()
             .filter_map(|k| AdminObjectPath::try_from(k).ok())
             .collect();
-        if !paths.is_empty() {
-            let answer = run_bulk_delete(state, bucket, &paths, &actor, &|_| {}).await;
-            deps.savings
-                .invalidate_keys(bucket, paths.iter().map(|k| k.as_str()))
-                .await;
-            // A job that armed the gate mid-page skipped the rest of it: do
-            // the page again once the gate opens (deleted keys are gone,
-            // so the listing starts at the skipped ones).
-            if let Some(why) = state.write_gate.write_blocked(bucket) {
-                c.done += answer.deleted as i64;
-                persist_page(db, job, &params, &mut c, &cursor).await;
-                return Err(Stop::Deferred(why));
-            }
-            c.done += answer.deleted as i64;
-            c.failed += answer.failed as i64;
-            for f in &answer.failures {
-                record_failure(db, job.id, &f.key, &f.error).await?;
+        Ok(Page {
+            items: if paths.is_empty() {
+                Vec::new()
+            } else {
+                vec![paths]
+            },
+            is_truncated: true,
+            next_token: Some(next.token()),
+        })
+    }
+
+    async fn restart(&mut self) -> Result<(), Stop> {
+        self.at = Cursor::default();
+        persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
+        Ok(())
+    }
+
+    /// The cursor after each page. The last page saved the cursor past
+    /// every stage, so the end saves nothing.
+    async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
+        if let Some(t) = token {
+            self.at = Cursor::parse(Some(t));
+            persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
+            // Test seam: the pause between pages, before the next page's principal check.
+            let stall = super::paged::object_stall_ms();
+            if stall > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(stall)).await;
             }
         }
-        cursor = next;
-        persist_page(db, job, &params, &mut c, &cursor).await;
-        holder.check().await?;
-        super::paged::object_stall().await;
+        Ok(())
+    }
+
+    async fn object(&self, paths: &Self::Item) -> Self::Done {
+        let actor = self.actor.as_ref().expect("begin_page built the actor");
+        let bucket = &self.job.bucket;
+        let answer = run_bulk_delete(self.state, bucket, paths, actor, &|_| {}).await;
+        self.deps
+            .savings
+            .invalidate_keys(bucket, paths.iter().map(|k| k.as_str()))
+            .await;
+        answer
+    }
+
+    async fn settle(&mut self, _paths: &Self::Item, answer: Self::Done) -> Result<(), Stop> {
+        // A gate that closed mid-page skipped the rest of it: do the page
+        // again once it opens (deleted keys are gone, so the listing starts
+        // at the skipped ones).
+        if let Err(stop) = Gate::check(self.gate) {
+            self.c.done += answer.deleted as i64;
+            persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
+            return Err(stop);
+        }
+        self.c.done += answer.deleted as i64;
+        self.c.failed += answer.failed as i64;
+        for f in &answer.failures {
+            record_failure(self.db, self.job.id, &f.key, &f.error).await?;
+        }
+        Ok(())
     }
 }
 

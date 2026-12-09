@@ -494,11 +494,8 @@ mod tests {
                 "oauth_mint_verdict",
             ),
             ("src/api/admin/objects.rs", "for_session", "credential_view"),
-            (
-                "src/maintenance/delete.rs",
-                "execute_delete_phases",
-                "credential_view",
-            ),
+            // The delete job's walk builds its principal before each page.
+            ("src/maintenance/delete.rs", "begin_page", "credential_view"),
         ];
         let srcs = crate::source_scan::ast::src();
         for (file, func, callee) in SITES {

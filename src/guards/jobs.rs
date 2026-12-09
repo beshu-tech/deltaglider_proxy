@@ -332,3 +332,55 @@ fn rule_leases_are_taken_through_the_coordination_lease() {
         offenders.join("\n")
     );
 }
+
+/// THE paged loop of a job is `jobs::ObjectWalk` (the replication walk is
+/// the other driver): no production loop pages with a `Pager` or retries a
+/// listing on its own. `replication/parity.rs` moves in P6d; the engine's
+/// plaintext scan is a scan, not a job.
+#[test]
+fn job_loops_page_only_through_the_walk() {
+    let offenders = crate::source_scan::ast::outside(
+        &[
+            "src/job_loop.rs",
+            "src/jobs/walk.rs",
+            "src/replication/parity.rs",
+            "src/deltaglider/engine/plaintext_scan.rs",
+        ],
+        pager_uses,
+    );
+    assert!(
+        offenders.is_empty(),
+        "page a job through jobs::ObjectWalk (a WalkStep), not a Pager:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// Lines of production code that name the pager or its retry pause (a
+/// `use`, a type, a call).
+fn pager_uses(src: &crate::source_scan::ast::Source) -> Vec<String> {
+    let mut lines: Vec<usize> = src
+        .prod
+        .paths
+        .iter()
+        .filter(|p| {
+            p.segs
+                .iter()
+                .any(|s| s == "Pager" || s == "list_retry_delay")
+        })
+        .map(|p| p.line)
+        .collect();
+    lines.dedup();
+    lines.into_iter().map(|l| l.to_string()).collect()
+}
+
+#[test]
+fn the_walk_guard_sees_a_pager() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| pager_uses(&parse("src/lifecycle/x.rs", t)).len();
+    assert_eq!(n("fn f() { let p = crate::job_loop::Pager::fresh(); }"), 1);
+    assert_eq!(n("use crate::job_loop::{ListFailure, Pager};"), 1);
+    assert_eq!(n("fn f(p: Pager) {}"), 1);
+    assert_eq!(n("fn f() { list_retry_delay(f, 1); }"), 1);
+    assert_eq!(n("#[cfg(test)]\nmod t { fn f() { Pager::fresh(); } }"), 0);
+    assert_eq!(n("fn f() { ObjectWalk::new(n, b).run(s); }"), 0);
+}

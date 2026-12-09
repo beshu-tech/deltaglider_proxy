@@ -60,15 +60,13 @@ use crate::config_db::JobsDb;
 use crate::deltaglider::{
     CounterPrior, DeleteHooks, DeleteItem, DeleteOutcome, DynEngine, ListObjectsPage, StoredForms,
 };
-use crate::job_loop::{list_retry_delay, ListFailure, Pager, MAX_JOB_PAGES};
+use crate::job_loop::{retry_transient, ListFailure, MAX_JOB_PAGES};
+use crate::jobs::{ListError, ObjectWalk, OnBudget, WalkStep};
 use crate::transfer::{
     content_verdict, copy_object_known, ContentVerdict, ObjectTransferRequest, TransferProvenance,
 };
 
-use super::paged::{
-    list_job_keys, paged_phase, BackgroundCount, JobCtx, KeyPage, ListError, PageStep, PhaseSpec,
-    CANCEL_CHECK_EVERY, PAGE_CONCURRENCY,
-};
+use super::paged::{list_job_keys, phase_walk, BackgroundCount, KeyPage};
 use super::worker::{
     after_run, current_row, drain_inflight_writes, persist_flushed, record_failure, resumable_in,
     AfterRun, Counters, Durable, Holder,
@@ -542,28 +540,20 @@ async fn copy_check(
 }
 
 /// One page of `bucket` (all keys, no metadata), a transient error retried
-/// with the same token like `paged_phase` does.
+/// with the same token, as the walk driver does.
 async fn list_page_retrying(
     engine: &DynEngine,
     bucket: &str,
     token: Option<&str>,
     context: &str,
 ) -> Result<ListObjectsPage, ListError> {
-    let mut attempt = 0u32;
-    loop {
-        let e = match engine
-            .list_objects(bucket, "", None, PAGE_SIZE, token, false)
-            .await
-        {
-            Ok(page) => return Ok(page),
-            Err(e) => ListError::engine(context, &e),
-        };
-        attempt += 1;
-        match list_retry_delay(e.failure, attempt) {
-            Some(pause) => tokio::time::sleep(pause).await,
-            None => return Err(e),
-        }
-    }
+    retry_transient(
+        context,
+        || engine.list_objects(bucket, "", None, PAGE_SIZE, token, false),
+        ListFailure::of,
+    )
+    .await
+    .map_err(|e| ListError::engine(context, &e))
 }
 
 /// Delete `keys` of `bucket` through the engine's batch: one reclaim check
@@ -859,57 +849,119 @@ async fn remove_staged_copies(
         fail(format!("staging route unavailable: {e}")).await;
         return;
     }
-    let ours = provenance_value(params, job.id);
-    let ours = move |meta: &crate::types::FileMetadata| {
-        meta.user_metadata.get("dg-migration") == Some(&ours)
+    let mut step = Unstage {
+        db,
+        state,
+        job,
+        bucket: &params.transient_key,
+        ours: provenance_value(params, job.id),
+        engine: None,
+        removed: 0,
     };
-    let mut pager = Pager::resuming(None);
-    let mut removed = 0u64;
-    while pager.begin_page().is_some() {
-        let engine = state.engine.load().clone();
-        let page = match list_page_retrying(
-            &engine,
-            &params.transient_key,
-            pager.token(),
-            "list destination failed",
-        )
+    let name = format!("migrate: job #{} staged-copy cleanup", job.id);
+    // No cursor: deletes shift the key tokens, and the sweep runs once.
+    match ObjectWalk::new(&name, OnBudget::Report)
+        .run(&mut step)
         .await
-        {
-            Ok(p) => p,
-            Err(e) => return fail(e.message).await,
+    {
+        Ok(_) | Err(Stop::ShuttingDown) => {}
+        Err(e) => fail(e.to_string()).await,
+    }
+    info!(
+        "migrate: job #{} removed {} staged copy(ies) from the destination",
+        job.id, step.removed
+    );
+}
+
+/// The staged-copy cleanup: each page of the destination is one batch of
+/// conditional deletes (only the copies that carry this job's value).
+struct Unstage<'a> {
+    db: &'a Arc<Mutex<JobsDb>>,
+    state: &'a Arc<AppState>,
+    job: &'a JobRun,
+    bucket: &'a str,
+    /// The `dg-migration` value of this job's copies.
+    ours: String,
+    engine: Option<Arc<DynEngine>>,
+    removed: u64,
+}
+
+impl WalkStep for Unstage<'_> {
+    /// One page's keys.
+    type Item = Vec<String>;
+    type Done = Vec<DeleteOutcome>;
+
+    async fn begin_page(&mut self) -> Result<(), Stop> {
+        self.engine = Some(self.state.engine.load().clone());
+        Ok(())
+    }
+
+    async fn list(
+        &mut self,
+        token: Option<&str>,
+    ) -> Result<crate::jobs::Page<Vec<String>>, ListError> {
+        let engine = self.engine.as_ref().expect("begin_page runs first");
+        // One request: the walk retries a transient failure.
+        let page = engine
+            .list_objects(self.bucket, "", None, PAGE_SIZE, token, false)
+            .await
+            .map_err(|e| ListError::engine("list destination failed", &e))?;
+        let page = KeyPage::from(page);
+        Ok(crate::jobs::Page {
+            items: (!page.items.is_empty())
+                .then_some(page.items)
+                .into_iter()
+                .collect(),
+            is_truncated: page.is_truncated,
+            next_token: page.next_token,
+        })
+    }
+
+    async fn save(&mut self, _token: Option<&str>) -> Result<(), Stop> {
+        Ok(())
+    }
+
+    async fn object(&self, keys: &Vec<String>) -> Vec<DeleteOutcome> {
+        let engine = self.engine.as_ref().expect("begin_page runs first");
+        let ours = self.ours.clone();
+        let ours = move |meta: &crate::types::FileMetadata| {
+            meta.user_metadata.get("dg-migration") == Some(&ours)
         };
         // Tokens are key-based, so deleting listed keys never skips one.
-        let keys: Vec<&str> = page
-            .objects
-            .iter()
-            .map(|(k, _)| k.as_str())
-            .filter(|k| !k.ends_with('/'))
-            .collect();
         let items = keys
             .iter()
-            .map(|k| DeleteItem::only_if(*k, ours.clone()))
+            .map(|k| DeleteItem::only_if(k.as_str(), ours.clone()))
             .collect();
-        let outcomes = delete_keys(&engine, &params.transient_key, items, &|| {
+        delete_keys(engine, self.bucket, items, &|| {
             !crate::shutdown::is_shutting_down()
         })
-        .await;
+        .await
+    }
+
+    async fn settle(
+        &mut self,
+        keys: &Vec<String>,
+        outcomes: Vec<DeleteOutcome>,
+    ) -> Result<(), Stop> {
         for (key, outcome) in keys.iter().zip(outcomes) {
             match outcome {
-                DeleteOutcome::Deleted(_) => removed += 1,
+                DeleteOutcome::Deleted(_) => self.removed += 1,
                 DeleteOutcome::Failed(e) => {
-                    fail(format!("delete of staged copy '{key}' failed: {e}")).await
+                    let e = format!("delete of staged copy '{key}' failed: {e}");
+                    tracing::warn!("migrate: job #{} staged-copy cleanup: {e}", self.job.id);
+                    let _ = record_failure(
+                        self.db,
+                        self.job.id,
+                        "",
+                        &format!("staged-copy cleanup: {e}"),
+                    )
+                    .await;
                 }
                 DeleteOutcome::NotFound | DeleteOutcome::Changed | DeleteOutcome::Skipped => {}
             }
         }
-        if !pager.advance(page.is_truncated, page.next_continuation_token) {
-            break;
-        }
+        Ok(())
     }
-    info!(
-        "migrate: job #{} removed {removed} staged copy(ies) from the destination",
-        job.id
-    );
 }
 
 /// Run one migrate job to completion (or error). The caller settles the
@@ -1046,13 +1098,6 @@ struct MigrateRun<'a> {
 }
 
 impl MigrateRun<'_> {
-    fn ctx(&self) -> JobCtx<'_> {
-        JobCtx {
-            holder: self.holder,
-            job: self.job,
-        }
-    }
-
     /// Flush the deferred copies, then save `phase` with `token`.
     async fn checkpoint(
         &self,
@@ -1165,23 +1210,20 @@ impl MigrateRun<'_> {
             writes_plaintext,
             refused: Vec::new(),
         };
-        paged_phase(
-            self.ctx(),
-            PhaseSpec {
-                phase: "copy",
-                resume: resumable_in(self.job, "copy"),
-                cancel_every: Some(CANCEL_CHECK_EVERY),
-                // Falling through to verify here would "verify" (and later
-                // flip + delete) over a silently truncated listing —
-                // never-copied tail objects would be lost. Fail instead; the
-                // persisted cursor resumes the tail on retry.
-                budget_exhausted: "copy stopped at the page budget with more source pages \
-                     pending — bucket too large for one pass; job left resumable \
-                     in phase 'copy' (cursor persisted, source authoritative)",
-                concurrency: PAGE_CONCURRENCY,
-            },
-            &mut step,
+        let name = format!("migrate: job #{} copy", self.job.id);
+        // Falling through to verify here would "verify" (and later flip +
+        // delete) over a silently truncated listing — never-copied tail
+        // objects would be lost. Fail instead; the persisted cursor resumes
+        // the tail on retry.
+        phase_walk(
+            &self.holder,
+            &name,
+            resumable_in(self.job, "copy"),
+            "copy stopped at the page budget with more source pages \
+             pending — bucket too large for one pass; job left resumable \
+             in phase 'copy' (cursor persisted, source authoritative)",
         )
+        .run(&mut step)
         .await?;
         // A refused key never reaches the verify and the flip: its object
         // would be lost there. Every other object is copied or skipped.
@@ -1205,19 +1247,16 @@ impl MigrateRun<'_> {
             verified: 0,
             desired: None,
         };
-        let verified = paged_phase(
-            self.ctx(),
-            PhaseSpec {
-                phase: "verify",
-                resume: resumable_in(self.job, "verify"),
-                cancel_every: Some(CANCEL_CHECK_EVERY),
-                budget_exhausted: "verify stopped at the page budget with more source pages \
-                     pending — refusing to flip over an incompletely verified \
-                     listing; job left resumable in phase 'verify'",
-                concurrency: PAGE_CONCURRENCY,
-            },
-            &mut step,
+        let name = format!("migrate: job #{} verify", self.job.id);
+        let verified = phase_walk(
+            &self.holder,
+            &name,
+            resumable_in(self.job, "verify"),
+            "verify stopped at the page budget with more source pages \
+             pending — refusing to flip over an incompletely verified \
+             listing; job left resumable in phase 'verify'",
         )
+        .run(&mut step)
         .await;
         super::live::clear(self.job);
         verified?;
@@ -1239,18 +1278,15 @@ impl MigrateRun<'_> {
             pruned: 0,
             absent: Vec::new(),
         };
-        paged_phase(
-            self.ctx(),
-            PhaseSpec {
-                phase: "mirror",
-                resume: None,
-                cancel_every: Some(CANCEL_CHECK_EVERY),
-                budget_exhausted: "mirror: destination listing stopped at the page budget — \
-                     refusing to flip over an incompletely mirrored destination",
-                concurrency: PAGE_CONCURRENCY,
-            },
-            &mut step,
+        let name = format!("migrate: job #{} mirror", self.job.id);
+        phase_walk(
+            &self.holder,
+            &name,
+            None,
+            "mirror: destination listing stopped at the page budget — \
+             refusing to flip over an incompletely mirrored destination",
         )
+        .run(&mut step)
         .await?;
         info!(
             "migrate: job #{} mirror deleted {} destination object(s) absent at the source",
@@ -1313,7 +1349,7 @@ impl MigrateRun<'_> {
 
     /// ── Phase: cleanup (optional delete-source; never fails the job) ──
     ///
-    /// Not a [`paged_phase`]: it has no cursor (deletes shift the key
+    /// Not an [`ObjectWalk`]: it has no cursor (deletes shift the key
     /// tokens, so a sweep that deleted restarts from the top), and a cancel
     /// here is a note on a finished migration, not a stop.
     async fn cleanup(&self, _saved: &Durable) -> Result<(), Stop> {
@@ -1570,7 +1606,8 @@ fn copy_error_done(
     }
 }
 
-impl PageStep for CopyStep<'_, '_> {
+impl WalkStep for CopyStep<'_, '_> {
+    type Item = String;
     type Done = CopyDone;
 
     /// The copy stores into the target: it waits while the disk of the
@@ -1602,8 +1639,9 @@ impl PageStep for CopyStep<'_, '_> {
     /// Restart from page 0: the verdict skip makes the re-list idempotent.
     /// (Counters are NOT reset, so already-copied objects tally as
     /// `skipped` a second time — display drift only, never a re-copy.)
-    fn on_restart(&mut self) {
+    async fn restart(&mut self) -> Result<(), Stop> {
         self.recopy = self.recopy.on_restart_fresh();
+        self.save(None).await
     }
 
     async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
@@ -1621,7 +1659,7 @@ impl PageStep for CopyStep<'_, '_> {
             .map(drop)
     }
 
-    async fn object(&self, key: &str) -> CopyDone {
+    async fn object(&self, key: &String) -> CopyDone {
         let (m, engine) = (self.m, self.engine.as_ref().expect("begin_page runs first"));
         let (bucket, params) = (&m.job.bucket, m.params);
         // Skip only a target copy that PROVABLY matches the source: a
@@ -1709,7 +1747,7 @@ impl PageStep for CopyStep<'_, '_> {
 
     // A refused key does not stop the walk: see `CopyDone::Refused`.
 
-    async fn settle(&mut self, key: &str, done: CopyDone) -> Result<(), Stop> {
+    async fn settle(&mut self, key: &String, done: CopyDone) -> Result<(), Stop> {
         let m = self.m;
         match done {
             CopyDone::Skipped => self.c.skipped += 1,
@@ -1775,7 +1813,8 @@ struct VerifyStep<'a, 'r> {
     desired: Option<super::DesiredEncryption>,
 }
 
-impl PageStep for VerifyStep<'_, '_> {
+impl WalkStep for VerifyStep<'_, '_> {
+    type Item = String;
     type Done = Result<(), Stop>;
 
     async fn begin_page(&mut self) -> Result<(), Stop> {
@@ -1796,7 +1835,7 @@ impl PageStep for VerifyStep<'_, '_> {
         self.m.checkpoint("verify", self.c, token).await.map(drop)
     }
 
-    async fn object(&self, key: &str) -> Result<(), Stop> {
+    async fn object(&self, key: &String) -> Result<(), Stop> {
         let engine = self.engine.as_ref().expect("begin_page runs first");
         match copy_verdict_for(
             engine,
@@ -1831,7 +1870,7 @@ impl PageStep for VerifyStep<'_, '_> {
         done.is_err()
     }
 
-    async fn settle(&mut self, _key: &str, done: Result<(), Stop>) -> Result<(), Stop> {
+    async fn settle(&mut self, _key: &String, done: Result<(), Stop>) -> Result<(), Stop> {
         done?;
         self.verified += 1;
         super::live::set_verified(self.m.job, self.verified);
@@ -1848,7 +1887,8 @@ struct PruneStep<'a, 'r> {
     absent: Vec<String>,
 }
 
-impl PageStep for PruneStep<'_, '_> {
+impl WalkStep for PruneStep<'_, '_> {
+    type Item = String;
     /// `Ok(true)`: the source lacks the key.
     type Done = Result<bool, Stop>;
 
@@ -1885,7 +1925,7 @@ impl PageStep for PruneStep<'_, '_> {
         Ok(())
     }
 
-    async fn object(&self, key: &str) -> Result<bool, Stop> {
+    async fn object(&self, key: &String) -> Result<bool, Stop> {
         let engine = self.engine.as_ref().expect("begin_page runs first");
         match head_retrying(engine, &self.m.job.bucket, key).await {
             Ok(found) => Ok(found.is_none()),
@@ -1904,7 +1944,7 @@ impl PageStep for PruneStep<'_, '_> {
         done.is_err()
     }
 
-    async fn settle(&mut self, key: &str, done: Result<bool, Stop>) -> Result<(), Stop> {
+    async fn settle(&mut self, key: &String, done: Result<bool, Stop>) -> Result<(), Stop> {
         if done? {
             self.absent.push(key.to_string());
         }

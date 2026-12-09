@@ -184,8 +184,8 @@ async fn each_failed_object_is_recorded_in_key_order() {
 }
 
 /// A listing that the engine refuses on the first page of a resumed run
-/// (here: an invalid prefix) is one failure row; the run ends `failed`,
-/// and the cursor is dropped, so the next run starts at the top.
+/// drops the cursor and starts again at the top; refused there too (here:
+/// an invalid prefix), it is one failure row and the run ends `failed`.
 #[tokio::test]
 async fn a_refused_listing_of_a_resumed_run_drops_the_cursor() {
     let dir = tempfile::tempdir().unwrap();

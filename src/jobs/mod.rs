@@ -13,14 +13,18 @@
 //!   `paused` flag), a lost lease. Every kind stops through it.
 //! - `RunCtx` is one run: its id, its `Control` and its lease keeper.
 //!   It is the only place that renews a job lease.
+//! - `ObjectWalk` (`walk.rs`) is THE paged walk of every job loop but the
+//!   replication walk.
 
 pub(crate) mod control;
 pub mod deferral;
 mod run_ctx;
+pub(crate) mod walk;
 
 pub(crate) use control::Control;
 pub use run_ctx::RuleLease;
 pub(crate) use run_ctx::{OneoffLease, RunCtx};
+pub(crate) use walk::{Gate, ListError, ObjectWalk, OnBudget, Page, WalkEnd, WalkStep};
 
 use crate::config_db::job_store::RuleKind;
 

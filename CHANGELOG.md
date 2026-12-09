@@ -41,6 +41,11 @@
   - **A lifecycle rule delete takes the rule lease**, and it is refused while a run of the rule is active.
   - **The field `detail.live` is gone** from the lifecycle rows of `GET /_/api/admin/jobs`. The running counters are in `progress`, and the run row of `GET /_/api/admin/jobs/lifecycle:<name>/runs` carries them too.
   - **Every job renews its lease only in the background, at the heartbeat interval.** A job that cannot renew its lease stops at the next object. Before, lifecycle and maintenance jobs also renewed the lease once per listing page.
+- **Lifecycle runs, delete jobs and the version purge page through the walk of the other jobs.** Four changes are visible:
+  - **A lifecycle run whose saved cursor the storage refuses starts again at the top of its prefix in the same run.** Before, the run ended `failed` and dropped the cursor, so only the next run started at the top.
+  - **A delete job and the purge of old plaintext versions retry a listing that failed for a short-lived reason in place.** A timeout, a `5xx` answer or a throttle is retried five times with the same cursor before the job goes back to the queue. Any other listing error fails the job at once. Before, every error sent the job back to the queue.
+  - **A delete job waits when the health check closes its backend during a page.** The job defers before its cursor passes the page, so the keys that failed are deleted again when the backend is back. Before, they counted as failed and the job went on.
+  - **A graceful shutdown stops a lifecycle run at the next object.** The run is not settled, so the next start reports it as interrupted, as it did when the process ended in the middle of the run.
 - **The operator is built for the Kubernetes 1.33 API.** `k8s-openapi` 0.29 has no 1.32 API set. The operator uses only stable APIs, so it still runs on older clusters.
 
 ### Removed
@@ -64,6 +69,7 @@
 - **The file browser lists a folder once when it opens.** When the user's identity arrived after the first listing, the browser listed the whole folder again (up to 10 pages) only to add the folders that the user can write to but that hold no objects. It now adds them without a second listing.
 - **`/_/ready` sees an outage when it probes the backends itself.** Without recent verdicts of the health loop, the readiness check lists the buckets of the backends. That listing went through the router, which uses the last bucket list of a backend that does not answer, so the check answered ready while every backend was down. The check now asks every backend directly, and it answers not ready when no backend answers.
 - **A proxy with one backend knows where every bucket lives.** The disk and atomic-write gates read the backend of a bucket from the router. Before the router resolved the bucket, they waved the write through. With one backend, the router now names that backend at once, with no request to the storage.
+- **A lifecycle run that a maintenance job stops during its deletes ends `deferred`.** The run stops between two deletes when a re-encrypt or migrate job gates a write bucket. It ended `completed`, so the deletes that it did not do waited for the next scheduled run. Now it ends `deferred` and is due again one minute later.
 - **The formats table in the docs.** A card tints as a whole on hover, the dropdowns of the website show their arrow inside the field, and the filter box and dropdowns fill the width of the table.
 
 ## v2.3.3 — 2026-11-30

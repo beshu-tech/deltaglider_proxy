@@ -10,10 +10,11 @@ use super::LifecycleRunTotals;
 use crate::config_db::job_store::{FailureInsert, RuleKind, RunStatus};
 use crate::config_db::JobsDb;
 use crate::config_sections::{LifecycleAction, LifecycleRetainNewestAction, LifecycleRule};
-use crate::deltaglider::{DeleteHooks, DeleteItem, DeleteOutcome, DynEngine, ListObjectsPage};
+use crate::deltaglider::{DeleteHooks, DeleteItem, DeleteOutcome, DynEngine};
 use crate::event_outbox::{EventKind, EventSource, NewEvent};
-use crate::job_loop::{list_retry_delay, ListFailure, Pager};
-use crate::jobs::{Control, RuleLease, RunCtx, Stop};
+use crate::jobs::{
+    Control, Gate, ListError, ObjectWalk, OnBudget, Page, RuleLease, RunCtx, Stop, WalkStep,
+};
 use crate::transfer::{ObjectTransferRequest, TransferProvenance, LIFECYCLE_RULE_METADATA_KEY};
 use chrono::{Duration as ChronoDuration, Utc};
 use serde::Serialize;
@@ -429,6 +430,9 @@ pub async fn run_begun_rule(
 
     let mut outcome = match outcome_result {
         Ok(outcome) => outcome,
+        // A graceful shutdown leaves the run unsettled, as a killed process
+        // does: the boot reconcile marks it crashed.
+        Err(err) if crate::shutdown::is_shutting_down() => return Err(err),
         Err(err) => {
             let db = db.lock().await;
             db.jobs()
@@ -625,11 +629,7 @@ async fn run_or_preview(
             }
         }
     }
-    let mut pager = Pager::resuming(resume_token);
-    let mut next_due = None;
-    // A maintenance job stopped the run: it did not finish its scan.
-    let mut deferred = false;
-    let mut out = LifecycleRunOutcome {
+    let out = LifecycleRunOutcome {
         run_id: ctx.as_ref().map(|c| c.run_id),
         rule_name: rule.name.clone(),
         status: if execute {
@@ -641,277 +641,76 @@ async fn run_or_preview(
         ..LifecycleRunOutcome::default()
     };
     let scan = super::scan_cache::ScanCache::of(engine, scan_db);
-    // Asked before each key of a delete batch: a lost lease, a bucket
-    // that a maintenance job gates, or an operator pause / kill stops the
-    // batch between keys.
-    let proceed = || {
-        !maintenance_write_bucket_busy(rule, write_gate.as_ref()) && stop_of(ctx.as_ref()).is_none()
+    let mut step = AgeStep {
+        db: &db,
+        engine,
+        rule,
+        scan: &scan,
+        prefix: &prefix,
+        page_size,
+        cursor_scope: &cursor_scope,
+        response_cap,
+        execute,
+        ctx,
+        write_gate: write_gate.as_ref(),
+        progress,
+        expire_before,
+        expire_after,
+        include_globs: &include_globs,
+        exclude_globs: &exclude_globs,
+        out,
+        next_due: None,
+        deletes: Vec::new(),
+        deferred: false,
+        page: 0,
+        next_page: 0,
+        halt: None,
     };
+    let name = format!("lifecycle rule '{}'", rule.name);
+    let walk = ObjectWalk {
+        control: ctx.as_ref().map(|c| c.control),
+        resume: resume_token,
+        stall_ms: if execute {
+            crate::config::test_seams::test_seams().lifecycle_object_stall_ms
+        } else {
+            0
+        },
+        ..ObjectWalk::new(&name, OnBudget::Report)
+    };
+    let walked = erased(walk.run(&mut step)).await;
     // Set when an operator pause or kill stopped the run.
     let mut stopped_by = None;
-
-    'pages: while let Some(page_idx) = pager.begin_page() {
-        if let Some(stop) = stop_of(ctx.as_ref()) {
+    match (step.halt.take(), walked) {
+        (Some(Halt::Db(err)), _) => return Err(err),
+        // A budget overrun keeps the last saved cursor: the next run goes on.
+        (Some(Halt::Done), _) | (None, Ok(_)) => {}
+        (None, Err(Stop::ShuttingDown)) => return Err(Stop::ShuttingDown.to_string()),
+        (None, Err(stop @ (Stop::Paused | Stop::Cancelled | Stop::LeaseLost))) => {
             stopped_by = Some(stop);
-            break 'pages;
         }
-
-        let page = list_lifecycle_page(&scan, engine, rule, &prefix, page_size, pager.token())
-            .await
-            .map_err(|(failure, err)| {
-                (
-                    failure,
-                    format!("list lifecycle page {page_idx} failed: {err}"),
-                )
-            });
-        let page = match page {
-            Ok(page) => page,
-            Err((failure, err)) if execute => {
-                // Poison-token guard: only a REFUSED token on the first page
-                // of a resumed run is the cursor's fault; clear it so the
-                // next run starts fresh. A transient error was retried with
-                // the same token, and keeps the cursor.
-                if pager.restarts_on(failure) {
-                    if let Some(db) = db.as_ref() {
-                        let db = db.lock().await;
-                        let _ = db.jobs().rule_set_cursor(
-                            RuleKind::Lifecycle,
-                            &rule.name,
-                            None,
-                            Some(&cursor_scope),
-                        );
-                    }
-                }
-                out.errors += 1;
-                push_failure(&mut out.failures, response_cap, String::new(), err.clone());
-                record_failure(&db, rule, ctx.as_ref(), "", &err).await?;
-                break 'pages;
+        (None, Err(Stop::Deferred(_))) => step.deferred = true,
+        (None, Err(Stop::Failed(err) | Stop::FailedTransient(err))) => {
+            if !execute {
+                return Err(err);
             }
-            Err((_, err)) => return Err(err),
-        };
-
-        // This page's deletes, run as ONE engine batch after the plan.
-        let mut deletes: Vec<PlannedDelete> = Vec::new();
-        for (key, meta) in page.objects {
-            // A pause or kill stops at the next object: the page is not
-            // done, so the cursor stays before it.
-            if execute {
-                if let Some(stop) = stop_of(ctx.as_ref()) {
-                    stopped_by = Some(stop);
-                    break;
-                }
-                if let Some(ctx) = ctx.as_ref() {
-                    ctx.publish(&out, false).await;
-                }
-                let stall = crate::config::test_seams::test_seams().lifecycle_object_stall_ms;
-                if stall > 0 {
-                    tokio::time::sleep(std::time::Duration::from_millis(stall)).await;
-                }
-            }
-            out.objects_scanned += 1;
-            let decision = plan_object(
-                rule,
-                &key,
-                &meta,
-                expire_before,
-                &include_globs,
-                &exclude_globs,
-            );
-            if let Ok(decision) = &decision {
-                next_due = earlier_due(next_due, decision, meta.created_at, expire_after);
-            }
-            match decision {
-                Err(err) => {
-                    out.errors += 1;
-                    let msg = err.to_string();
-                    push_failure(&mut out.failures, response_cap, key.clone(), msg.clone());
-                    if execute {
-                        record_failure(&db, rule, ctx.as_ref(), &key, &msg).await?;
-                    }
-                }
-                Ok(Decision::Skip { reason }) => {
-                    out.objects_skipped += 1;
-                    if matches!(reason, SkipReason::NotExpired) {
-                        out.objects_not_due += 1;
-                    } else {
-                        out.objects_excluded += 1;
-                    }
-                    if !matches!(reason, SkipReason::NotExpired) {
-                        debug!(
-                            "lifecycle rule '{}' skipped key {:?}: {:?}",
-                            rule.name, key, reason
-                        );
-                    }
-                }
-                Ok(Decision::Apply { action }) => {
-                    if out.candidates.len() < response_cap {
-                        let (action_name, destination_bucket, destination_key, delete_source) =
-                            preview_action_fields(&action);
-                        out.candidates.push(PreviewObject {
-                            bucket: rule.bucket.clone(),
-                            key: key.clone(),
-                            action: action_name.to_string(),
-                            destination_bucket,
-                            destination_key,
-                            delete_source_after_success: delete_source,
-                            created_at: meta.created_at.to_rfc3339(),
-                            size: meta.file_size,
-                            stored_size: meta.stored_size(),
-                        });
-                    }
-                    if execute {
-                        // ONE admission per object (counted, then the gate
-                        // asked): a maintenance job that arms during the page
-                        // waits for at most this object's copy, and the next
-                        // object defers the run. The cursor stays before the
-                        // page, so the resume plans it again.
-                        let windows = match admit_write_windows(rule, write_gate.as_ref(), true) {
-                            Ok(windows) => windows,
-                            Err(why) => {
-                                info!("lifecycle rule '{}' deferring mid-page: {why}", rule.name);
-                                deferred = true;
-                                break;
-                            }
-                        };
-                        match plan_action(db.as_ref(), engine, &windows, rule, &key, &meta, &action)
-                            .await
-                        {
-                            Ok(Planned::Delete(delete)) => deletes.push(delete),
-                            Ok(Planned::Copied { bytes, delete }) => {
-                                out.write_attempts += 1;
-                                out.objects_affected += 1;
-                                out.bytes_affected += bytes as i64;
-                                out.stored_bytes_affected += meta.stored_size() as i64;
-                                // Copy mode: done. Move mode: a move once
-                                // its source delete (in the batch) succeeds.
-                                if delete.is_none() {
-                                    out.objects_copied += 1;
-                                }
-                                deletes.extend(delete);
-                            }
-                            Ok(Planned::Skipped) => {
-                                out.objects_skipped += 1;
-                            }
-                            Err(err) => {
-                                out.write_attempts += 1;
-                                out.write_failures += 1;
-                                out.errors += 1;
-                                let msg = err.to_string();
-                                push_failure(
-                                    &mut out.failures,
-                                    response_cap,
-                                    key.clone(),
-                                    msg.clone(),
-                                );
-                                record_failure(&db, rule, ctx.as_ref(), &key, &msg).await?;
-                            }
-                        }
-                    } else {
-                        out.objects_affected += 1;
-                        out.bytes_affected += meta.file_size as i64;
-                        out.stored_bytes_affected += meta.stored_size() as i64;
-                        match &action {
-                            PlannedLifecycleAction::Delete => out.objects_deleted += 1,
-                            PlannedLifecycleAction::Transition {
-                                delete_source_after_success: true,
-                                ..
-                            } => out.objects_moved += 1,
-                            PlannedLifecycleAction::Transition { .. } => out.objects_copied += 1,
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Some(progress) = progress {
-            progress.publish(&out);
-        }
-        if let Some(ctx) = ctx.as_ref() {
-            ctx.publish(&out, true).await;
-        }
-        if stopped_by.is_some() || deferred {
-            // Copies already made stay; the page's deletes do not run.
-            break 'pages;
-        }
-
-        if !deletes.is_empty() {
-            // The admission of the page's delete batch: `proceed` asks the
-            // gate again before each key, so a job that arms meanwhile waits
-            // for one key's delete.
-            let windows = match admit_write_windows(rule, write_gate.as_ref(), false) {
-                Ok(windows) => windows,
-                Err(why) => {
-                    info!(
-                        "lifecycle rule '{}' deferring before its deletes: {why}",
-                        rule.name
-                    );
-                    deferred = true;
-                    break 'pages;
-                }
-            };
-            let stopped = delete_planned(
-                db.as_ref(),
-                engine,
-                &windows,
-                rule,
-                deletes,
-                &proceed,
-                ctx.as_ref(),
-                &mut out,
+            // The cursor stays: a transient error was retried with the same
+            // token, and a refused resume token restarted the walk.
+            step.out.errors += 1;
+            push_failure(
+                &mut step.out.failures,
                 response_cap,
-            )
-            .await?;
-            if let Some(ctx) = ctx.as_ref() {
-                ctx.publish(&out, true).await;
-            }
-            if stopped {
-                // The page is not done: the cursor stays where it was, so
-                // the next run plans this page again.
-                stopped_by = stop_of(ctx.as_ref());
-                break 'pages;
-            }
-        }
-        if execute && every_write_failing(out.write_attempts, out.write_failures) {
-            let msg = every_write_failed_message(out.write_attempts, out.failures.last());
-            warn!("lifecycle rule '{}': {msg}", rule.name);
-            out.errors += 1;
-            push_failure(&mut out.failures, response_cap, String::new(), msg.clone());
-            record_failure(&db, rule, ctx.as_ref(), "", &msg).await?;
-            break 'pages;
-        }
-
-        // A write bucket that became blocked during the page (a maintenance
-        // job, or the encryption witness) defers the run BEFORE the cursor
-        // passes this page: the objects it held back are done on resume.
-        if execute && maintenance_write_bucket_busy(rule, write_gate.as_ref()) {
-            info!(
-                "lifecycle rule '{}' deferring after a page — a write bucket is blocked",
-                rule.name
+                String::new(),
+                err.clone(),
             );
-            deferred = true;
-            break 'pages;
-        }
-        let more = pager.advance(page.is_truncated, page.next_continuation_token);
-        if execute {
-            if let Some(db) = db.as_ref() {
-                let db = db.lock().await;
-                // Persist the resumable cursor after every page; on a
-                // complete pass the pager normalizes it to None, which
-                // clears the cursor so the next run starts from the top.
-                db.jobs()
-                    .rule_set_cursor(
-                        RuleKind::Lifecycle,
-                        &rule.name,
-                        pager.token(),
-                        Some(&cursor_scope),
-                    )
-                    .map_err(|err| err.to_string())?;
-            }
-        }
-        if !more {
-            break 'pages;
+            record_failure(&db, rule, ctx.as_ref(), "", &err).await?;
         }
     }
+    let AgeStep {
+        mut out,
+        next_due,
+        deferred,
+        ..
+    } = step;
 
     out.next_due_at = next_due.map(|at| at.to_rfc3339());
     if out.errors > 0 {
@@ -932,6 +731,357 @@ async fn run_or_preview(
         .await?;
     }
     Ok(out)
+}
+
+/// A walk's future behind a box: its full type is too deep for the
+/// `Send` proof of the admin routes that run a preview.
+fn erased<'f>(
+    walk: impl std::future::Future<Output = Result<crate::jobs::WalkEnd, Stop>> + Send + 'f,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<crate::jobs::WalkEnd, Stop>> + Send + 'f>,
+> {
+    Box::pin(walk)
+}
+
+/// Why a lifecycle step stopped its walk: the walk returns [`halted`],
+/// and the run reads this instead.
+enum Halt {
+    /// A jobs DB error: the run ends with it.
+    Db(String),
+    /// The step settled the outcome (a recorded failure, a deferral).
+    Done,
+}
+
+/// The stop that a step returns with its [`Halt`] set.
+fn halted() -> Stop {
+    Stop::Deferred("lifecycle step halted".into())
+}
+
+/// What a page's object came to (the I/O part of an age run).
+struct AgeDone {
+    decision: Result<Decision, String>,
+    /// For an object to act on, in a run (not a preview).
+    acted: Option<Acted>,
+}
+
+enum Acted {
+    Planned(Box<Planned>),
+    Failed(String),
+    /// A write bucket is gated: the run defers before the next object.
+    Deferred(String),
+}
+
+/// An age-based run (delete or transition) as a walk: one object at a time
+/// is planned (a transition copies now), the page's deletes run as one
+/// batch after its objects, the cursor is saved after each page.
+struct AgeStep<'a, 'c> {
+    db: &'a Option<Arc<Mutex<JobsDb>>>,
+    engine: &'a Arc<DynEngine>,
+    rule: &'a LifecycleRule,
+    scan: &'a super::scan_cache::Scan,
+    prefix: &'a str,
+    page_size: u32,
+    cursor_scope: &'a str,
+    response_cap: usize,
+    execute: bool,
+    ctx: Option<RunContext<'c>>,
+    write_gate: Option<&'a Arc<crate::maintenance::gate::WriteGate>>,
+    progress: Option<&'a PreviewProgress>,
+    expire_before: chrono::DateTime<Utc>,
+    expire_after: ChronoDuration,
+    include_globs: &'a globset::GlobSet,
+    exclude_globs: &'a globset::GlobSet,
+    out: LifecycleRunOutcome,
+    next_due: Option<chrono::DateTime<Utc>>,
+    /// This page's deletes, run as ONE engine batch after its objects.
+    deletes: Vec<PlannedDelete>,
+    /// A maintenance job stopped the run: it did not finish its scan.
+    deferred: bool,
+    /// The page in progress, and the next one (0 again after a restart).
+    page: u32,
+    next_page: u32,
+    halt: Option<Halt>,
+}
+
+impl AgeStep<'_, '_> {
+    fn halt(&mut self, halt: Halt) -> Stop {
+        self.halt = Some(halt);
+        halted()
+    }
+
+    async fn record(&mut self, key: &str, msg: &str) -> Result<(), Stop> {
+        match record_failure(self.db, self.rule, self.ctx.as_ref(), key, msg).await {
+            Ok(()) => Ok(()),
+            Err(e) => Err(self.halt(Halt::Db(e))),
+        }
+    }
+
+    /// The run defers: the cursor stays before this page, so the resume
+    /// plans it again.
+    fn defer(&mut self, what: &str) -> Stop {
+        info!("lifecycle rule '{}' deferring {what}", self.rule.name);
+        self.deferred = true;
+        self.halt(Halt::Done)
+    }
+
+    fn fail_object(&mut self, key: &str, msg: &str) {
+        self.out.errors += 1;
+        push_failure(
+            &mut self.out.failures,
+            self.response_cap,
+            key.to_string(),
+            msg.to_string(),
+        );
+    }
+}
+
+impl WalkStep for AgeStep<'_, '_> {
+    type Item = (String, crate::types::FileMetadata);
+    type Done = AgeDone;
+
+    async fn begin_page(&mut self) -> Result<(), Stop> {
+        self.page = self.next_page;
+        self.next_page += 1;
+        Ok(())
+    }
+
+    async fn list(&mut self, token: Option<&str>) -> Result<Page<Self::Item>, ListError> {
+        let page = self
+            .scan
+            .list_page(
+                self.engine,
+                &self.rule.bucket,
+                self.prefix,
+                self.page_size,
+                token,
+            )
+            .await
+            .map_err(|err| {
+                ListError::engine(&format!("list lifecycle page {} failed", self.page), &err)
+            })?;
+        Ok(Page {
+            items: page.objects,
+            is_truncated: page.is_truncated,
+            next_token: page.next_continuation_token,
+        })
+    }
+
+    async fn restart(&mut self) -> Result<(), Stop> {
+        self.next_page = 0;
+        self.save(None).await
+    }
+
+    /// The resumable cursor after every page (`None` on a complete pass:
+    /// the next run starts from the top). A preview saves nothing.
+    async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
+        let (true, Some(db)) = (self.execute, self.db.as_ref()) else {
+            return Ok(());
+        };
+        let saved = db.lock().await.jobs().rule_set_cursor(
+            RuleKind::Lifecycle,
+            &self.rule.name,
+            token,
+            Some(self.cursor_scope),
+        );
+        saved.map_err(|err| self.halt(Halt::Db(err.to_string())))
+    }
+
+    async fn object(&self, (key, meta): &Self::Item) -> AgeDone {
+        let decision = plan_object(
+            self.rule,
+            key,
+            meta,
+            self.expire_before,
+            self.include_globs,
+            self.exclude_globs,
+        )
+        .map_err(|err| err.to_string());
+        let acted = match &decision {
+            Ok(Decision::Apply { action }) if self.execute => {
+                // ONE admission per object (counted, then the gate asked): a
+                // maintenance job that arms during the page waits for at most
+                // this object's copy, and the next object defers the run.
+                Some(
+                    match admit_write_windows(self.rule, self.write_gate, true) {
+                        Err(why) => Acted::Deferred(why),
+                        Ok(windows) => {
+                            let db = self.db.as_ref();
+                            match plan_action(
+                                db,
+                                self.engine,
+                                &windows,
+                                self.rule,
+                                key,
+                                meta,
+                                action,
+                            )
+                            .await
+                            {
+                                Ok(planned) => Acted::Planned(Box::new(planned)),
+                                Err(err) => Acted::Failed(err.to_string()),
+                            }
+                        }
+                    },
+                )
+            }
+            _ => None,
+        };
+        AgeDone { decision, acted }
+    }
+
+    fn stops(done: &AgeDone) -> bool {
+        matches!(done.acted, Some(Acted::Deferred(_)))
+    }
+
+    async fn settle(&mut self, (key, meta): &Self::Item, done: AgeDone) -> Result<(), Stop> {
+        self.out.objects_scanned += 1;
+        if let Ok(decision) = &done.decision {
+            self.next_due =
+                earlier_due(self.next_due, decision, meta.created_at, self.expire_after);
+        }
+        match done.decision {
+            Err(msg) => {
+                self.fail_object(key, &msg);
+                if self.execute {
+                    self.record(key, &msg).await?;
+                }
+            }
+            Ok(Decision::Skip { reason }) => {
+                self.out.objects_skipped += 1;
+                if matches!(reason, SkipReason::NotExpired) {
+                    self.out.objects_not_due += 1;
+                } else {
+                    self.out.objects_excluded += 1;
+                    debug!(
+                        "lifecycle rule '{}' skipped key {:?}: {:?}",
+                        self.rule.name, key, reason
+                    );
+                }
+            }
+            Ok(Decision::Apply { action }) => {
+                if self.out.candidates.len() < self.response_cap {
+                    let (action_name, destination_bucket, destination_key, delete_source) =
+                        preview_action_fields(&action);
+                    self.out.candidates.push(PreviewObject {
+                        bucket: self.rule.bucket.clone(),
+                        key: key.clone(),
+                        action: action_name.to_string(),
+                        destination_bucket,
+                        destination_key,
+                        delete_source_after_success: delete_source,
+                        created_at: meta.created_at.to_rfc3339(),
+                        size: meta.file_size,
+                        stored_size: meta.stored_size(),
+                    });
+                }
+                let out = &mut self.out;
+                match done.acted {
+                    Some(Acted::Deferred(why)) => {
+                        return Err(self.defer(&format!("mid-page: {why}")))
+                    }
+                    Some(Acted::Planned(planned)) => match *planned {
+                        Planned::Delete(delete) => self.deletes.push(delete),
+                        Planned::Copied { bytes, delete } => {
+                            out.write_attempts += 1;
+                            out.objects_affected += 1;
+                            out.bytes_affected += bytes as i64;
+                            out.stored_bytes_affected += meta.stored_size() as i64;
+                            // Copy mode: done. Move mode: a move once its
+                            // source delete (in the batch) succeeds.
+                            if delete.is_none() {
+                                out.objects_copied += 1;
+                            }
+                            self.deletes.extend(delete);
+                        }
+                        Planned::Skipped => out.objects_skipped += 1,
+                    },
+                    Some(Acted::Failed(msg)) => {
+                        out.write_attempts += 1;
+                        out.write_failures += 1;
+                        self.fail_object(key, &msg);
+                        self.record(key, &msg).await?;
+                    }
+                    None => {
+                        out.objects_affected += 1;
+                        out.bytes_affected += meta.file_size as i64;
+                        out.stored_bytes_affected += meta.stored_size() as i64;
+                        match &action {
+                            PlannedLifecycleAction::Delete => out.objects_deleted += 1,
+                            PlannedLifecycleAction::Transition {
+                                delete_source_after_success: true,
+                                ..
+                            } => out.objects_moved += 1,
+                            PlannedLifecycleAction::Transition { .. } => out.objects_copied += 1,
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ctx) = self.ctx.as_ref() {
+            ctx.publish(&self.out, false).await;
+        }
+        Ok(())
+    }
+
+    /// The page's deletes, then the checks that end the run before the
+    /// cursor passes this page.
+    async fn end_page(&mut self) -> Result<(), Stop> {
+        if let Some(progress) = self.progress {
+            progress.publish(&self.out);
+        }
+        if let Some(ctx) = self.ctx.as_ref() {
+            ctx.publish(&self.out, true).await;
+        }
+        let deletes = std::mem::take(&mut self.deletes);
+        if !deletes.is_empty() {
+            // `proceed` asks the gate again before each key, so a job that
+            // arms meanwhile waits for one key's delete.
+            let windows = match admit_write_windows(self.rule, self.write_gate, false) {
+                Ok(windows) => windows,
+                Err(why) => return Err(self.defer(&format!("before its deletes: {why}"))),
+            };
+            let (rule, gate, ctx) = (self.rule, self.write_gate, self.ctx);
+            let proceed =
+                || !maintenance_write_bucket_busy(rule, gate) && stop_of(ctx.as_ref()).is_none();
+            let stopped = delete_planned(
+                self.db.as_ref(),
+                self.engine,
+                &windows,
+                rule,
+                deletes,
+                &proceed,
+                ctx.as_ref(),
+                &mut self.out,
+                self.response_cap,
+            )
+            .await;
+            let stopped = stopped.map_err(|err| self.halt(Halt::Db(err)))?;
+            if let Some(ctx) = ctx.as_ref() {
+                ctx.publish(&self.out, true).await;
+            }
+            if stopped {
+                // The page is not done: the cursor stays where it was.
+                return Err(match stop_of(ctx.as_ref()) {
+                    Some(stop) => stop,
+                    None => self.defer("during its deletes: a write bucket is blocked"),
+                });
+            }
+        }
+        if self.execute && every_write_failing(self.out.write_attempts, self.out.write_failures) {
+            let msg = every_write_failed_message(self.out.write_attempts, self.out.failures.last());
+            warn!("lifecycle rule '{}': {msg}", self.rule.name);
+            self.fail_object("", &msg);
+            self.record("", &msg).await?;
+            return Err(self.halt(Halt::Done));
+        }
+        // A write bucket that became blocked during the page (a maintenance
+        // job, or the encryption witness) defers the run BEFORE the cursor
+        // passes this page: the objects it held back are done on resume.
+        if self.execute && maintenance_write_bucket_busy(self.rule, self.write_gate) {
+            return Err(self.defer("after a page: a write bucket is blocked"));
+        }
+        Ok(())
+    }
 }
 
 /// The status of a run that a maintenance job stopped (a write bucket
@@ -1052,7 +1202,7 @@ async fn run_or_preview_retain_newest(
         "protect_younger_than",
     )?;
 
-    let mut out = LifecycleRunOutcome {
+    let out = LifecycleRunOutcome {
         run_id: ctx.as_ref().map(|c| c.run_id),
         rule_name: rule.name.clone(),
         status: if execute {
@@ -1066,101 +1216,79 @@ async fn run_or_preview_retain_newest(
     let scan = super::scan_cache::ScanCache::of(engine, scan_db);
 
     // ── Collect phase (read-only): the full candidate set, structurally filtered ──
-    // Keep the FileMetadata alongside each candidate so the act phase can emit the
-    // delete event without a second metadata fetch.
-    let mut metas: std::collections::HashMap<String, crate::types::FileMetadata> =
-        std::collections::HashMap::new();
-    let mut candidates: Vec<Candidate> = Vec::new();
-    let mut pager = Pager::fresh();
     // retain-newest is SET-RELATIVE and has NO resume cursor: ranking over a
     // partial collect would delete objects that are globally in the newest N.
-    // ANY early break out of the collect loop (maintenance defer, lease loss)
-    // must therefore ABORT before rank/act — never delete over a partial set.
+    // ANY early end of the collect (maintenance defer, lease loss) must
+    // therefore ABORT before rank/act — never delete over a partial set.
+    let mut collect = Collect {
+        scan: &scan,
+        engine,
+        rule,
+        prefix: &prefix,
+        page_size,
+        db: &db,
+        ctx,
+        progress,
+        include_globs: &include_globs,
+        exclude_globs: &exclude_globs,
+        response_cap,
+        out,
+        metas: std::collections::HashMap::new(),
+        candidates: Vec::new(),
+        page: 0,
+        halt: None,
+    };
+    let busy = BusyGate {
+        rule,
+        write_gate: write_gate.as_ref(),
+    };
+    let name = format!("lifecycle rule '{}' (collect)", rule.name);
+    let walk = ObjectWalk {
+        control: ctx.as_ref().map(|c| c.control).filter(|_| execute),
+        // Mid-run maintenance defer: a write bucket (source or transition
+        // dest) became gated. Execute-only (a preview never writes).
+        gate: execute.then_some(&busy as &dyn Gate),
+        ..ObjectWalk::new(&name, OnBudget::Report)
+    };
+    let walked = erased(walk.run(&mut collect)).await;
     let mut incomplete_collect: Option<&'static str> = None;
-
     // The stop (pause, kill, lost lease) that ended the collect.
     let mut collect_stop = None;
-
-    'pages: while let Some(page_idx) = pager.begin_page() {
-        if let Some(stop) = stop_of(ctx.as_ref()).filter(|_| execute) {
-            incomplete_collect = Some("stopped");
-            collect_stop = Some(stop);
-            break 'pages;
+    let mut budget_truncated = false;
+    match (collect.halt.take(), walked) {
+        (Some(Halt::Db(err)), _) => return Err(err),
+        (Some(Halt::Done), _) => {
+            collect.out.status = "failed".to_string();
+            return Ok(collect.out);
         }
-        // Mid-run maintenance defer: a write bucket (source or transition dest)
-        // became gated mid-run. Abort — the next scheduled run re-collects the
-        // WHOLE set once maintenance clears. execute-only (preview never writes).
-        if execute && maintenance_write_bucket_busy(rule, write_gate.as_ref()) {
+        (None, Ok(end)) => budget_truncated = end.budget_spent,
+        (None, Err(Stop::ShuttingDown)) => return Err(Stop::ShuttingDown.to_string()),
+        (None, Err(Stop::Deferred(_))) => {
             info!(
                 "lifecycle rule '{}' deferring mid-run — a write bucket is under maintenance",
                 rule.name
             );
             incomplete_collect = Some(MAINTENANCE_DEFER_REASON);
-            break 'pages;
         }
-        let page = list_lifecycle_page(&scan, engine, rule, &prefix, page_size, pager.token())
-            .await
-            .map_err(|(_, err)| format!("list lifecycle page {page_idx} failed: {err}"))?;
-
-        out.objects_scanned += page.objects.len() as i64;
-        for (key, meta) in page.objects {
-            // Same structural guards as the age path (the pure plan_object's
-            // first three checks). Globs/internal/marker filtering happens HERE,
-            // BEFORE the size/age qualify ranking in plan_retain_newest.
-            if key.ends_with('/')
-                || is_internal_key(&key)
-                || exclude_globs.is_match(&key)
-                || (!include_globs.is_empty() && !include_globs.is_match(&key))
-            {
-                out.objects_skipped += 1;
-                out.objects_excluded += 1;
-                continue;
-            }
-
-            if candidates.len() >= MAX_RETAIN_NEWEST_CANDIDATES {
-                // Truncating the set could delete an object that is actually in
-                // the newest N — never silently keep the wrong set.
-                let msg = format!(
-                    "retain-newest candidate cap ({MAX_RETAIN_NEWEST_CANDIDATES}) exceeded for \
-                     prefix {:?}; refusing to rank a truncated set — narrow the prefix or add \
-                     include_globs",
-                    prefix
-                );
-                warn!("lifecycle rule '{}': {}", rule.name, msg);
-                out.errors += 1;
-                push_failure(&mut out.failures, response_cap, String::new(), msg.clone());
-                record_failure(&db, rule, ctx.as_ref(), "", &msg).await?;
-                out.status = "failed".to_string();
-                return Ok(out);
-            }
-            candidates.push(Candidate {
-                key: key.clone(),
-                created_at: meta.created_at,
-                size: meta.file_size,
-            });
-            metas.insert(key, meta);
+        (None, Err(stop @ (Stop::Paused | Stop::Cancelled | Stop::LeaseLost))) => {
+            incomplete_collect = Some("stopped");
+            collect_stop = Some(stop);
         }
-        if let Some(progress) = progress {
-            progress.publish(&out);
-        }
-        if let Some(ctx) = ctx.as_ref() {
-            ctx.publish(&out, true).await;
-        }
-
-        if !pager.advance(page.is_truncated, page.next_continuation_token) {
-            break 'pages;
-        }
+        (None, Err(Stop::Failed(err) | Stop::FailedTransient(err))) => return Err(err),
     }
+    let Collect {
+        mut out,
+        metas,
+        candidates,
+        ..
+    } = collect;
 
     // An early break (maintenance defer / lease loss) left the candidate set
     // PARTIAL — abort before rank/act. retain-newest can't resume a partial set
     // (set-relative, no cursor), so it just doesn't run this tick; the next full
     // collect handles it. A maintenance defer is NOT an error (status stays
     // succeeded, no work done); a lease loss already stamped errors above.
-    if !retain_newest_may_delete(
-        incomplete_collect.is_some(),
-        pager.truncated_by_page_budget(),
-    ) {
+    if !retain_newest_may_delete(incomplete_collect.is_some(), budget_truncated) {
         // Partial collect — abort before rank/act (never delete over a partial
         // set). An early break (defer/lease) is handled here; a budget overrun
         // falls into the loud failure below.
@@ -1186,7 +1314,7 @@ async fn run_or_preview_retain_newest(
     // ranking "keep newest N" over a listing that stopped at MAX_JOB_PAGES could
     // delete an object that is actually in the newest N. Refuse rather than
     // delete over a partial set (retain-newest is set-relative — see #4).
-    if pager.truncated_by_page_budget() {
+    if budget_truncated {
         let msg = format!(
             "retain-newest listing hit the page budget ({} pages) for prefix {:?}; refusing to \
              rank a truncated set — narrow the prefix or add include_globs",
@@ -1307,6 +1435,134 @@ async fn run_or_preview_retain_newest(
         settle_stopped(&db, rule, ctx.as_ref(), None, stop, &mut out, response_cap).await?;
     }
     Ok(out)
+}
+
+/// The write gate of a retain-newest collect: a write bucket of the rule
+/// under maintenance defers it.
+struct BusyGate<'a> {
+    rule: &'a LifecycleRule,
+    write_gate: Option<&'a Arc<crate::maintenance::gate::WriteGate>>,
+}
+
+impl Gate for BusyGate<'_> {
+    fn check(&self) -> Result<(), Stop> {
+        if maintenance_write_bucket_busy(self.rule, self.write_gate) {
+            return Err(Stop::Deferred(MAINTENANCE_DEFER_REASON.into()));
+        }
+        Ok(())
+    }
+}
+
+/// The collect of a retain-newest run as a walk: every page's candidates,
+/// structurally filtered, with their metadata (the act phase emits the
+/// delete event without a second fetch).
+struct Collect<'a, 'c> {
+    scan: &'a super::scan_cache::Scan,
+    engine: &'a Arc<DynEngine>,
+    rule: &'a LifecycleRule,
+    prefix: &'a str,
+    page_size: u32,
+    db: &'a Option<Arc<Mutex<JobsDb>>>,
+    ctx: Option<RunContext<'c>>,
+    progress: Option<&'a PreviewProgress>,
+    include_globs: &'a globset::GlobSet,
+    exclude_globs: &'a globset::GlobSet,
+    response_cap: usize,
+    out: LifecycleRunOutcome,
+    metas: std::collections::HashMap<String, crate::types::FileMetadata>,
+    candidates: Vec<Candidate>,
+    page: u32,
+    halt: Option<Halt>,
+}
+
+impl WalkStep for Collect<'_, '_> {
+    type Item = (String, crate::types::FileMetadata);
+    type Done = ();
+
+    async fn list(&mut self, token: Option<&str>) -> Result<Page<Self::Item>, ListError> {
+        let page = self
+            .scan
+            .list_page(
+                self.engine,
+                &self.rule.bucket,
+                self.prefix,
+                self.page_size,
+                token,
+            )
+            .await
+            .map_err(|err| {
+                ListError::engine(&format!("list lifecycle page {} failed", self.page), &err)
+            })?;
+        self.page += 1;
+        self.out.objects_scanned += page.objects.len() as i64;
+        Ok(Page {
+            items: page.objects,
+            is_truncated: page.is_truncated,
+            next_token: page.next_continuation_token,
+        })
+    }
+
+    /// No cursor: a collect always starts from the top.
+    async fn save(&mut self, _token: Option<&str>) -> Result<(), Stop> {
+        Ok(())
+    }
+
+    async fn object(&self, _item: &Self::Item) {}
+
+    async fn settle(&mut self, (key, meta): &Self::Item, _done: ()) -> Result<(), Stop> {
+        // Same structural guards as the age path (the pure plan_object's
+        // first three checks), BEFORE the size/age qualify ranking.
+        if key.ends_with('/')
+            || is_internal_key(key)
+            || self.exclude_globs.is_match(key)
+            || (!self.include_globs.is_empty() && !self.include_globs.is_match(key))
+        {
+            self.out.objects_skipped += 1;
+            self.out.objects_excluded += 1;
+            return Ok(());
+        }
+        if self.candidates.len() >= MAX_RETAIN_NEWEST_CANDIDATES {
+            // Truncating the set could delete an object that is actually in
+            // the newest N — never silently keep the wrong set.
+            let msg = format!(
+                "retain-newest candidate cap ({MAX_RETAIN_NEWEST_CANDIDATES}) exceeded for \
+                 prefix {:?}; refusing to rank a truncated set — narrow the prefix or add \
+                 include_globs",
+                self.prefix
+            );
+            warn!("lifecycle rule '{}': {}", self.rule.name, msg);
+            self.out.errors += 1;
+            push_failure(
+                &mut self.out.failures,
+                self.response_cap,
+                String::new(),
+                msg.clone(),
+            );
+            let recorded = record_failure(self.db, self.rule, self.ctx.as_ref(), "", &msg).await;
+            self.halt = Some(match recorded {
+                Ok(()) => Halt::Done,
+                Err(err) => Halt::Db(err),
+            });
+            return Err(halted());
+        }
+        self.candidates.push(Candidate {
+            key: key.clone(),
+            created_at: meta.created_at,
+            size: meta.file_size,
+        });
+        self.metas.insert(key.clone(), meta.clone());
+        Ok(())
+    }
+
+    async fn end_page(&mut self) -> Result<(), Stop> {
+        if let Some(progress) = self.progress {
+            progress.publish(&self.out);
+        }
+        if let Some(ctx) = self.ctx.as_ref() {
+            ctx.publish(&self.out, true).await;
+        }
+        Ok(())
+    }
 }
 
 /// The bytes on the backend of a collected candidate (its logical size
@@ -1870,40 +2126,6 @@ impl DeleteEvents {
                 events.len()
             );
         }
-    }
-}
-
-/// One page of the rule's scope, each object with its logical metadata
-/// (from the scan cache while its stored object is unchanged). A
-/// transient error is retried with the same token; `Err` carries what the
-/// failure means for the cursor.
-async fn list_lifecycle_page(
-    scan: &super::scan_cache::Scan,
-    engine: &DynEngine,
-    rule: &LifecycleRule,
-    prefix: &str,
-    page_size: u32,
-    token: Option<&str>,
-) -> Result<ListObjectsPage, (ListFailure, crate::deltaglider::EngineError)> {
-    let mut attempt = 0u32;
-    loop {
-        let err = match scan
-            .list_page(engine, &rule.bucket, prefix, page_size, token)
-            .await
-        {
-            Ok(page) => return Ok(page),
-            Err(err) => err,
-        };
-        attempt += 1;
-        let failure = ListFailure::of(&err);
-        let Some(pause) = list_retry_delay(failure, attempt) else {
-            return Err((failure, err));
-        };
-        warn!(
-            "lifecycle rule '{}' listing failed ({err}); listing the same page again",
-            rule.name
-        );
-        tokio::time::sleep(pause).await;
     }
 }
 

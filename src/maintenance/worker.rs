@@ -46,11 +46,12 @@ use crate::jobs::{stop_if_shutting_down, Control, JobKind, Kind, OneoffLease, Ru
 use crate::storage::ObjectVariant;
 
 use super::paged::{
-    list_job_keys, list_job_keys_healing_facts, paged_phase, BackgroundCount, JobCtx, KeyPage,
-    ListError, PageStep, PhaseSpec, CANCEL_CHECK_EVERY, PAGE_CONCURRENCY,
+    list_job_keys, list_job_keys_healing_facts, phase_walk, BackgroundCount, KeyPage,
+    PAGE_CONCURRENCY,
 };
 use super::{needs_rewrite, resolve_desired, DesiredEncryption};
 use crate::config_db::job_store::{current_unix_seconds, JobRun, Lane, RunStatus};
+use crate::jobs::{ListError, ObjectWalk, OnBudget, Page, WalkStep};
 
 /// How long a job whose backend is gated waits before a worker claims it
 /// again (about one health re-probe interval).
@@ -142,6 +143,13 @@ impl Holder<'_> {
             Some(why) => Err(Stop::Deferred(why)),
             None => Ok(()),
         }
+    }
+}
+
+/// The gate of a job's walk: its backends.
+impl crate::jobs::Gate for Holder<'_> {
+    fn check(&self) -> Result<(), Stop> {
+        self.check_backend()
     }
 }
 
@@ -1202,38 +1210,106 @@ async fn purge_plaintext_versions(
     if !versioned {
         return Ok(0);
     }
-    let mut cursor = PurgeCursor::parse(resumable_in(job, PURGE_PHASE).as_deref());
-    loop {
-        stop_if_shutting_down()?;
-        holder.check().await?;
-        let page = storage
-            .purge_plaintext_versions(&job.bucket, cursor.at.as_deref())
+    let cursor = PurgeCursor::parse(resumable_in(job, PURGE_PHASE).as_deref());
+    let mut step = Purge {
+        page: |at: Option<String>| {
+            let storage = engine.storage();
+            let bucket = job.bucket.clone();
+            async move {
+                storage
+                    .purge_plaintext_versions(&bucket, at.as_deref())
+                    .await
+            }
+        },
+        deleted: cursor.deleted,
+        save: |cursor: PurgeCursor| async move {
+            persist(db, job, PURGE_PHASE, c, Some(&cursor.token())).await;
+        },
+        job_id: job.id,
+        bucket: &job.bucket,
+    };
+    let name = format!("maintenance: job #{} {PURGE_PHASE}", job.id);
+    ObjectWalk {
+        control: holder.control,
+        resume: cursor.at,
+        // The backend's version cursor: no page budget, as before the driver.
+        max_pages: u32::MAX,
+        ..ObjectWalk::new(&name, OnBudget::Report)
+    }
+    .run(&mut step)
+    .await?;
+    Ok(step.deleted)
+}
+
+/// The purge as a walk: one backend request lists AND deletes a page of
+/// versions, so a page holds no item.
+struct Purge<'a, P, S> {
+    /// One purge page from a cursor.
+    page: P,
+    /// Versions deleted so far (a resumed phase included).
+    deleted: u64,
+    /// Saves the cursor.
+    save: S,
+    job_id: i64,
+    bucket: &'a str,
+}
+
+impl<P, PF, S, SF> WalkStep for Purge<'_, P, S>
+where
+    P: Fn(Option<String>) -> PF,
+    PF: std::future::Future<
+        Output = Result<crate::storage::VersionPurgePage, crate::storage::StorageError>,
+    >,
+    S: Fn(super::conversion::PurgeCursor) -> SF,
+    SF: std::future::Future<Output = ()>,
+{
+    type Item = ();
+    type Done = ();
+
+    async fn list(&mut self, token: Option<&str>) -> Result<Page<()>, ListError> {
+        let page = (self.page)(token.map(str::to_string))
             .await
-            .map_err(|e| {
-                Stop::FailedTransient(format!(
-                    "the purge of noncurrent plaintext versions failed: {e}"
-                ))
+            .map_err(|e| ListError {
+                failure: crate::job_loop::ListFailure::of_storage(&e),
+                message: format!("the purge of noncurrent plaintext versions failed: {e}"),
             })?;
-        cursor.deleted += page.deleted;
+        self.deleted += page.deleted;
         if page.deleted > 0 {
             super::conversion::audit(
                 "encryption_conversion_versions_purged",
                 "system",
                 &format!(
                     "job:{}: {} noncurrent plaintext version(s) deleted",
-                    job.id, page.deleted
+                    self.job_id, page.deleted
                 ),
-                &job.bucket,
+                self.bucket,
             );
         }
-        let Some(next) = page.next else {
-            break;
-        };
-        cursor.at = Some(next);
-        persist(db, job, PURGE_PHASE, c, Some(&cursor.token())).await;
-        holder.check().await?;
+        Ok(Page {
+            items: Vec::new(),
+            is_truncated: page.next.is_some(),
+            next_token: page.next,
+        })
     }
-    Ok(cursor.deleted)
+
+    /// The cursor of each next page; none at the end (the phase that
+    /// follows saves its own).
+    async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
+        if let Some(at) = token {
+            (self.save)(super::conversion::PurgeCursor {
+                at: Some(at.to_string()),
+                deleted: self.deleted,
+            })
+            .await;
+        }
+        Ok(())
+    }
+
+    async fn object(&self, _item: &()) {}
+
+    async fn settle(&mut self, _item: &(), _done: ()) -> Result<(), Stop> {
+        Ok(())
+    }
 }
 
 /// The reencrypt per-object step: rewrite an object whose at-rest state
@@ -1487,7 +1563,7 @@ pub(crate) struct Walked {
 }
 
 /// The `objects` phase that the reencrypt and backfill kinds share, on
-/// [`paged_phase`]: per-object failures recorded and skipped over. One
+/// the walk driver: per-object failures recorded and skipped over. One
 /// listing of the bucket: the total comes from the bucket's usage counter
 /// when a full scan stamped it ([`trusted_object_count`]), else it stays
 /// unknown (the bar is indeterminate) until the walk ends; the walk ends
@@ -1548,19 +1624,12 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
         c,
         count,
     };
-    paged_phase(
-        JobCtx { holder, job },
-        PhaseSpec {
-            phase: "objects",
-            resume,
-            // Progress and a cancel every few objects, not per 1000: a
-            // page of large objects can take minutes.
-            cancel_every: Some(CANCEL_CHECK_EVERY),
-            budget_exhausted: &budget,
-            concurrency: V::CONCURRENCY,
-        },
-        &mut step,
-    )
+    let name = format!("maintenance: job #{} objects", job.id);
+    crate::jobs::ObjectWalk {
+        concurrency: V::CONCURRENCY,
+        ..phase_walk(&holder, &name, resume, &budget)
+    }
+    .run(&mut step)
     .await?;
     let mut c = step.c;
     // Every listed object ended done, skipped or failed: the exact total.
@@ -1619,7 +1688,8 @@ impl<V: ObjectVisitor> ObjectsStep<'_, V> {
     }
 }
 
-impl<V: ObjectVisitor> PageStep for ObjectsStep<'_, V> {
+impl<V: ObjectVisitor> WalkStep for ObjectsStep<'_, V> {
+    type Item = String;
     type Done = Visit;
 
     fn refused(&self) -> Option<String> {
@@ -1660,8 +1730,9 @@ impl<V: ObjectVisitor> PageStep for ObjectsStep<'_, V> {
     }
 
     /// The walk starts again at page 0: it reads every reference again.
-    fn on_restart(&mut self) {
+    async fn restart(&mut self) -> Result<(), Stop> {
         self.references = Some(Default::default());
+        self.save(None).await
     }
 
     // A restart re-scans from page 0: the visitor skips objects already
@@ -1681,12 +1752,12 @@ impl<V: ObjectVisitor> PageStep for ObjectsStep<'_, V> {
         Ok(())
     }
 
-    async fn object(&self, key: &str) -> Visit {
+    async fn object(&self, key: &String) -> Visit {
         let engine = self.engine.as_ref().expect("begin_page runs first");
         self.visitor.visit(engine, key, self.forms.of(key)).await
     }
 
-    async fn settle(&mut self, key: &str, visit: Visit) -> Result<(), Stop> {
+    async fn settle(&mut self, key: &String, visit: Visit) -> Result<(), Stop> {
         match visit {
             Visit::Done { bytes } => {
                 self.c.done += 1;
