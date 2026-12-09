@@ -164,6 +164,9 @@ impl Pending {
 #[derive(Debug, Default, Clone, Copy)]
 struct Journal {
     delta: Triple,
+    /// A change was recorded. A put and a delete of one key net to zero,
+    /// but the listing may have seen the object between them.
+    changed: bool,
     /// A write during the scan skipped its delta: the scan result cannot
     /// be stamped as a full count.
     recount: bool,
@@ -385,6 +388,7 @@ impl BucketUsage {
         add(&mut e.delta, d);
         for (_, journal) in e.scans.iter_mut() {
             add(&mut journal.delta, d);
+            journal.changed = true;
         }
     }
 
@@ -637,8 +641,7 @@ impl BucketUsage {
                     .position(|(sid, _)| *sid == id)
                     .map(|i| p.scans.swap_remove(i).1)
                     .unwrap_or_default();
-                let quiet =
-                    scan_is_quiet(journal.delta == (0, 0, 0) && !journal.recount, p.windows);
+                let quiet = scan_is_quiet(!journal.changed && !journal.recount, p.windows);
                 // A scan that will not replace the row keeps the delta.
                 if !(quiet_only && !quiet) {
                     p.delta = (0, 0, 0);
@@ -1696,5 +1699,143 @@ mod tests {
         db.apply_object("b", &meta_passthrough(1), 1);
         db.flush_pending();
         assert_eq!(db.read("b").unwrap().unwrap().logical_bytes, 1);
+    }
+}
+
+/// Model of the stamp rule: writers (window, storage write, record, close)
+/// and a scan that lists one key per step, in any order. A stamped row with
+/// no write in flight must equal the stored truth.
+#[cfg(test)]
+mod census_model_tests {
+    use super::*;
+    use proptest::prelude::*;
+    use std::collections::BTreeMap;
+
+    const KEYS: u8 = 4;
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        /// A write of `key` (`None`: a delete) opens its window.
+        Start(u8, Option<u64>),
+        /// The oldest write in flight takes its next step.
+        Advance,
+        BeginScan,
+        /// The scan lists its next key; past the last key it ends.
+        ListOrEnd {
+            quiet_only: bool,
+        },
+        Flush,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            3 => (0..KEYS, proptest::option::of(1u64..50)).prop_map(|(k, s)| Op::Start(k, s)),
+            4 => Just(Op::Advance),
+            1 => Just(Op::BeginScan),
+            3 => any::<bool>().prop_map(|quiet_only| Op::ListOrEnd { quiet_only }),
+            1 => Just(Op::Flush),
+        ]
+    }
+
+    fn meta(size: u64) -> FileMetadata {
+        FileMetadata::fallback(
+            "k".into(),
+            size,
+            String::new(),
+            chrono::Utc::now(),
+            None,
+            StorageInfo::Passthrough,
+        )
+    }
+
+    /// A write in flight: its window, and how far it got.
+    struct Write {
+        key: u8,
+        size: Option<u64>,
+        prior: Option<u64>,
+        stored: bool,
+        _window: WriteWindow,
+    }
+
+    fn truth(store: &BTreeMap<u8, u64>) -> (u64, u64) {
+        (store.len() as u64, store.values().sum())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(512))]
+        #[test]
+        fn a_stamped_row_equals_the_stored_truth(ops in proptest::collection::vec(op(), 1..80)) {
+            let db = Arc::new(BucketUsage::in_memory().unwrap());
+            let mut store: BTreeMap<u8, u64> = BTreeMap::new();
+            let mut writes: Vec<Write> = Vec::new();
+            let mut scan: Option<(ScanTicket<'_>, u8, SavingsTotals)> = None;
+            let db_ref: &BucketUsage = &db;
+            for op in ops {
+                match op {
+                    Op::Start(key, size) => {
+                        // The object write lock: one write per key at a time.
+                        if writes.iter().all(|w| w.key != key) {
+                            writes.push(Write {
+                                key,
+                                size,
+                                prior: None,
+                                stored: false,
+                                _window: db.open_write_window("b"),
+                            });
+                        }
+                    }
+                    Op::Advance => {
+                        if writes.is_empty() {
+                            continue;
+                        }
+                        if !writes[0].stored {
+                            let w = &mut writes[0];
+                            w.prior = store.get(&w.key).copied();
+                            match w.size {
+                                Some(s) => store.insert(w.key, s),
+                                None => store.remove(&w.key),
+                            };
+                            w.stored = true;
+                        } else {
+                            let w = writes.remove(0);
+                            let (removed, added) = (w.prior.map(meta), w.size.map(meta));
+                            db.apply_net("b", removed.as_ref(), added.as_ref(), 0);
+                            // The window drops with `w`, after the record.
+                        }
+                    }
+                    Op::BeginScan => {
+                        if scan.is_none() {
+                            scan = Some((db_ref.begin_scan("b"), 0, SavingsTotals::default()));
+                        }
+                    }
+                    Op::ListOrEnd { quiet_only } => {
+                        let Some((_, next, totals)) = scan.as_mut() else { continue };
+                        if *next < KEYS {
+                            if let Some(&s) = store.get(next) {
+                                totals.accumulate(&meta(s));
+                            }
+                            *next += 1;
+                            continue;
+                        }
+                        let (ticket, _, totals) = scan.take().unwrap();
+                        if quiet_only {
+                            db.overwrite_from_quiet_scan(ticket, &totals, 7).unwrap();
+                        } else {
+                            db.overwrite_from_scan(ticket, &totals, 7).unwrap();
+                        }
+                    }
+                    Op::Flush => db.flush_pending(),
+                }
+                if writes.is_empty() {
+                    if let Some(row) = db.read("b").unwrap().filter(|r| r.last_scan_at.is_some()) {
+                        prop_assert_eq!(
+                            (row.object_count, row.stored_bytes),
+                            truth(&store),
+                            "a stamped row disagrees with the store"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

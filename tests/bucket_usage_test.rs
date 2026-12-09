@@ -394,3 +394,114 @@ async fn all_bucket_counters_in_one_request() {
     assert_eq!(row["logical_bytes"], one.logical_bytes);
     assert_eq!(row["stored_bytes"], one.stored_bytes);
 }
+
+/// Pin: a server-side copy counts its destination, a multipart upload
+/// counts once with its whole size, and a graceful restart keeps the
+/// counter and its scan stamp.
+#[tokio::test]
+async fn counter_follows_copy_multipart_and_a_restart() {
+    let mut server = TestServer::builder().bucket("usage-more").build().await;
+    let client = server.s3_client().await;
+    let bucket = server.bucket().to_string();
+    let put = |key: &'static str, body: Vec<u8>| {
+        let (client, bucket) = (client.clone(), bucket.clone());
+        async move {
+            client
+                .put_object()
+                .bucket(&bucket)
+                .key(key)
+                .body(body.into())
+                .send()
+                .await
+                .unwrap_or_else(|e| panic!("PUT {key}: {e:?}"));
+        }
+    };
+    put("img/a.jpg", vec![7u8; 5000]).await;
+    client
+        .copy_object()
+        .bucket(&bucket)
+        .key("img/b.jpg")
+        .copy_source(format!("{bucket}/img/a.jpg"))
+        .send()
+        .await
+        .expect("copy");
+    let part = 5 * 1024 * 1024;
+    let mpu = client
+        .create_multipart_upload()
+        .bucket(&bucket)
+        .key("big/c.jpg")
+        .send()
+        .await
+        .expect("create mpu");
+    let upload_id = mpu.upload_id().unwrap().to_string();
+    let mut parts = Vec::new();
+    for (n, size) in [(1, part), (2, 1024)] {
+        let p = client
+            .upload_part()
+            .bucket(&bucket)
+            .key("big/c.jpg")
+            .upload_id(&upload_id)
+            .part_number(n)
+            .body(vec![n as u8; size].into())
+            .send()
+            .await
+            .expect("upload part");
+        parts.push(
+            aws_sdk_s3::types::CompletedPart::builder()
+                .part_number(n)
+                .e_tag(p.e_tag().unwrap())
+                .build(),
+        );
+    }
+    client
+        .complete_multipart_upload()
+        .bucket(&bucket)
+        .key("big/c.jpg")
+        .upload_id(&upload_id)
+        .multipart_upload(
+            aws_sdk_s3::types::CompletedMultipartUpload::builder()
+                .set_parts(Some(parts))
+                .build(),
+        )
+        .send()
+        .await
+        .expect("complete");
+    let total = 2 * 5000 + part as u64 + 1024;
+
+    let admin = admin_http_client(&server.endpoint()).await;
+    let before = get_usage(&server, &admin, &bucket).await;
+    assert_eq!(
+        (
+            before.object_count,
+            before.logical_bytes,
+            before.stored_bytes
+        ),
+        (3, total, total),
+        "{before:?}"
+    );
+    let refreshed = refresh(&server, &admin, &bucket).await;
+    assert_eq!(refreshed.object_count, 3, "{refreshed:?}");
+    assert!(refreshed.last_scan_at.is_some(), "{refreshed:?}");
+
+    server.terminate();
+    server.respawn_with_env(&[]).await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let after = get_usage(&server, &admin, &bucket).await;
+    assert_eq!(
+        (after.object_count, after.logical_bytes, after.stored_bytes),
+        (3, total, total),
+        "{after:?}"
+    );
+    assert_eq!(after.last_scan_at, refreshed.last_scan_at, "{after:?}");
+}
+
+/// The usage Refresh of `bucket`: a full scan that overwrites the counter.
+async fn refresh(server: &TestServer, admin: &reqwest::Client, bucket: &str) -> UsageBody {
+    let url = format!(
+        "{}/_/api/admin/usage/refresh?bucket={bucket}",
+        server.endpoint()
+    );
+    let resp = admin.post(&url).send().await.expect("refresh request");
+    assert!(resp.status().is_success(), "refresh got {}", resp.status());
+    resp.json().await.expect("refresh json")
+}

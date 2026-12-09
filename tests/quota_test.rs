@@ -621,3 +621,104 @@ async fn a_serial_writer_gets_a_trusted_exact_counter() {
         );
     }
 }
+
+/// Four writers PUT, overwrite and DELETE at once in a bucket with a quota
+/// while an operator refreshes the counter. Whatever the scans that raced
+/// the writes left, once the writers stop the quota check's own scans give
+/// a trusted counter, and a trusted counter is exact: what a LIST shows.
+#[tokio::test]
+async fn a_trusted_counter_is_exact_after_concurrent_writers_and_scans() {
+    let server = TestServer::builder()
+        .bucket(BUCKET)
+        .bucket_policy(BUCKET, "quota_bytes: 1000000000")
+        .env("DGP_USAGE_CACHE_TTL_SECS", "1")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let admin = common::admin_http_client(&endpoint).await;
+    let client = server.s3_client().await;
+    let writers = (0..4u8).map(|w| {
+        let client = client.clone();
+        let bucket = server.bucket().to_string();
+        tokio::spawn(async move {
+            for i in 0..12usize {
+                let key = format!("w{w}/k{}.dat", i % 5);
+                if i % 4 == 3 {
+                    client
+                        .delete_object()
+                        .bucket(&bucket)
+                        .key(&key)
+                        .send()
+                        .await
+                        .expect("DELETE");
+                } else {
+                    client
+                        .put_object()
+                        .bucket(&bucket)
+                        .key(&key)
+                        .body(vec![w; 1000 + 100 * i].into())
+                        .send()
+                        .await
+                        .expect("PUT");
+                }
+            }
+        })
+    });
+    let writers: Vec<_> = writers.collect();
+    let refresh_url = format!(
+        "{endpoint}/_/api/admin/usage/refresh?bucket={}",
+        server.bucket()
+    );
+    while writers.iter().any(|w| !w.is_finished()) {
+        let resp = admin.post(&refresh_url).send().await.expect("refresh");
+        assert!(resp.status().is_success(), "{}", resp.status());
+    }
+    for w in writers {
+        w.await.unwrap();
+    }
+
+    // The truth: what a LIST shows.
+    let listed = client
+        .list_objects_v2()
+        .bucket(server.bucket())
+        .send()
+        .await
+        .expect("LIST");
+    let (count, bytes) = listed.contents().iter().fold((0u64, 0u64), |(c, b), o| {
+        (c + 1, b + o.size().unwrap_or(0) as u64)
+    });
+
+    // A PUT asks the quota check, which scans an untrusted counter; a
+    // repeated read waits for the stamp.
+    let usage_url = format!("{endpoint}/_/api/admin/usage/bucket/{}", server.bucket());
+    put_sized(&server, "probe.dat", 10)
+        .await
+        .expect("probe PUT");
+    delete(&server, "probe.dat").await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let body = loop {
+        let body: serde_json::Value = admin
+            .get(&usage_url)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if body["never_scanned"] == false || std::time::Instant::now() > deadline {
+            break body;
+        }
+        // A write starts the next quota scan once the last one is older than the TTL.
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        put_sized(&server, "probe.dat", 10)
+            .await
+            .expect("probe PUT");
+        delete(&server, "probe.dat").await;
+    };
+    assert_eq!(body["never_scanned"], false, "never trusted: {body}");
+    assert_eq!(
+        (body["object_count"].as_u64(), body["stored_bytes"].as_u64()),
+        (Some(count), Some(bytes)),
+        "a trusted counter must equal the LIST: {body}"
+    );
+}
