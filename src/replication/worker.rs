@@ -245,7 +245,7 @@ fn to_rel_listing(
 /// `DriverDone::Deletes` for the driver to persist.
 async fn execute_deletes(
     engine: &Arc<DynEngine>,
-    gate: Option<&Arc<crate::maintenance::gate::MaintenanceGate>>,
+    gate: Option<&Arc<crate::maintenance::gate::WriteGate>>,
     src_bucket: &str,
     dst_bucket: &str,
     items: Vec<(u64, super::mirror_delete::MirrorDelete)>,
@@ -377,7 +377,7 @@ pub async fn run_rule(
     triggered_by: &str,
     lease: Option<RunLease>,
     concurrency: RunConcurrency,
-    maintenance_gate: Option<Arc<crate::maintenance::gate::MaintenanceGate>>,
+    write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
     coordination_lease: Arc<crate::coordination::DynCoordinationLease<'static>>,
 ) -> Result<(i64, RunOutcome), crate::config_db::ConfigDbError> {
     run_rule_gated(
@@ -390,7 +390,7 @@ pub async fn run_rule(
         triggered_by,
         lease,
         concurrency,
-        maintenance_gate,
+        write_gate,
         coordination_lease,
         None,
     )
@@ -411,7 +411,7 @@ pub async fn run_rule_gated(
     triggered_by: &str,
     lease: Option<RunLease>,
     concurrency: RunConcurrency,
-    maintenance_gate: Option<Arc<crate::maintenance::gate::MaintenanceGate>>,
+    write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
     coordination_lease: Arc<crate::coordination::DynCoordinationLease<'static>>,
     health: Option<super::backend_gate::RunHealthGate>,
 ) -> Result<(i64, RunOutcome), crate::config_db::ConfigDbError> {
@@ -479,7 +479,7 @@ pub async fn run_rule_gated(
         max_failures_retained,
         dest_bucket: rule.destination.bucket.clone(),
         replicate_deletes: rule.replicate_deletes,
-        maintenance_gate,
+        write_gate,
         health: health.map(|gate| (gate, engine.clone(), rule.clone())),
     };
     let events_sink: EventSink = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
@@ -1100,9 +1100,9 @@ struct RunControl {
     /// writing into a bucket being migrated/re-encrypted (finding #12).
     dest_bucket: String,
     /// Does the rule delete on the destination? Then a full destination disk
-    /// does not defer the run: its deletes free space ([`MaintenanceGate::run_blocked`]).
+    /// does not defer the run: its deletes free space ([`WriteGate::run_blocked`]).
     replicate_deletes: bool,
-    maintenance_gate: Option<Arc<crate::maintenance::gate::MaintenanceGate>>,
+    write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
     /// The backend health gate, with the engine and rule it judges: a
     /// gated source or destination backend defers the run like the
     /// maintenance gate.
@@ -1142,7 +1142,7 @@ impl RunControl {
         // rule). Not suppressed by a waived pause:
         // a one-off must NOT write into a bucket being rewritten either.
         let maint_busy = match self
-            .maintenance_gate
+            .write_gate
             .as_ref()
             .and_then(|g| g.run_blocked(&self.dest_bucket, self.replicate_deletes))
         {
@@ -2129,7 +2129,7 @@ mod request_count_tests {
         engine: &Arc<DynEngine>,
         fake: &FakeS3,
         rule: &ReplicationRule,
-        gate: &Arc<crate::maintenance::gate::MaintenanceGate>,
+        gate: &Arc<crate::maintenance::gate::WriteGate>,
         op: &str,
     ) -> (bool, RunOutcome) {
         fake.stall(op, "dst/");
@@ -2184,7 +2184,7 @@ mod request_count_tests {
                 .await
                 .unwrap();
         }
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         let (seen, outcome) =
             counted_while_stalled(&engine, &fake, &rule(true), &gate, "DELETE").await;
         assert!(
@@ -2205,7 +2205,7 @@ mod request_count_tests {
             .store("src", "k.bin", b"x", None, Default::default())
             .await
             .unwrap();
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         let (seen, outcome) =
             counted_while_stalled(&engine, &fake, &rule(false), &gate, "PUT").await;
         assert!(seen, "a walk copy was never counted as in flight");
@@ -2320,7 +2320,7 @@ mod request_count_tests {
             .await
             .unwrap();
         refuse_dst(&engine);
-        let mgate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let mgate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let probe_engine = engine.clone();
         mgate.set_write_refusal_probe(Arc::new(move |b: &str| probe_engine.write_refusal(b)));
         let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
@@ -2346,8 +2346,8 @@ mod request_count_tests {
 
     /// A gate whose disk probe says that the disk of `dst` is full (level
     /// critical): what the monitor installs at level critical.
-    fn full_dst_gate() -> Arc<crate::maintenance::gate::MaintenanceGate> {
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+    fn full_dst_gate() -> Arc<crate::maintenance::gate::WriteGate> {
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         gate.set_disk_refusal_probe(Arc::new(|b: &str| {
             (b == "dst").then(|| "the disk of 'dst' is full".to_string())
         }));
@@ -2358,7 +2358,7 @@ mod request_count_tests {
         db: &Arc<Mutex<JobsDb>>,
         engine: &Arc<DynEngine>,
         rule: &ReplicationRule,
-        gate: &Arc<crate::maintenance::gate::MaintenanceGate>,
+        gate: &Arc<crate::maintenance::gate::WriteGate>,
     ) -> RunOutcome {
         run_rule(
             db.clone(),
@@ -2447,7 +2447,7 @@ mod request_count_tests {
         assert!(engine.head("dst", "a/new.txt").await.is_err(), "not copied");
         assert_eq!(gate.inflight_writes("dst"), 0);
         // Space again: the item is done.
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let outcome = run_with_gate(&db, &engine, &rule(true), &gate).await;
         assert_eq!(outcome.totals.objects_copied, 1, "{outcome:?}");
         assert!(engine.head("dst", "a/new.txt").await.is_ok());

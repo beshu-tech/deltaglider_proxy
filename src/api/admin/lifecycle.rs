@@ -191,7 +191,7 @@ pub async fn run_now(
     // bucket a maintenance job (re-encrypt / migrate) is rewriting.
     if let Some(why) = lifecycle::planner::rule_write_targets(&rule)
         .into_iter()
-        .find_map(|(b, kind)| state.s3_state.maintenance_gate.blocked(b, kind))
+        .find_map(|(b, kind)| state.s3_state.write_gate.blocked(b, kind))
     {
         return Err(AdminError::conflict(format!(
             "the rule cannot write now: {why}. Run the rule again when that ends"
@@ -296,7 +296,7 @@ pub async fn run_now(
     // bucket, and the admin request must not hang on it. The task owns the
     // lease and the process-local single-flight guard until the run settles.
     let engine = state.s3_state.engine.load().clone();
-    let gate = state.s3_state.maintenance_gate.clone();
+    let gate = state.s3_state.write_gate.clone();
     let rule_owned = rule.clone();
     tokio::spawn(crate::deltaglider::spool::as_background(async move {
         let _guard = guard;

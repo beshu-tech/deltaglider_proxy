@@ -311,7 +311,7 @@ pub(crate) async fn execute_delete_phases(
         stop_if_shutting_down()?;
         holder.check_backend()?;
         // A re-encryption or a migration rewrites the bucket: wait for it.
-        if let Some(why) = state.maintenance_gate.write_blocked(bucket) {
+        if let Some(why) = state.write_gate.write_blocked(bucket) {
             return Err(PhaseStop::Deferred(why));
         }
         let iam = deps.iam.load();
@@ -338,7 +338,7 @@ pub(crate) async fn execute_delete_phases(
             // A job that armed the gate mid-page skipped the rest of it: do
             // the page again once the gate opens (deleted keys are gone,
             // so the listing starts at the skipped ones).
-            if let Some(why) = state.maintenance_gate.write_blocked(bucket) {
+            if let Some(why) = state.write_gate.write_blocked(bucket) {
                 c.done += answer.deleted as i64;
                 persist_page(db, job, &params, &mut c, &cursor).await;
                 return Err(PhaseStop::Deferred(why));

@@ -18,7 +18,7 @@ pub mod stall_guard;
 
 pub use cache::ReferenceCache;
 pub use codec::{CodecError, DeltaCodec};
-pub use engine::conditional::{ConditionalError, ObjectWriteGuard, Precondition, WriteGate};
+pub use engine::conditional::{ConditionalError, GatedKey, ObjectWriteGuard, Precondition};
 pub use engine::store::{
     KnownSha256, MultipartObjectFacts, PassthroughMultipartHandle, ReferenceHeal, RelayPart,
     BLOCKING_HASH_THRESHOLD,

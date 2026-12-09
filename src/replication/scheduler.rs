@@ -151,7 +151,7 @@ async fn run_due_rules(
         }
 
         if let Some(why) = state
-            .maintenance_gate
+            .write_gate
             .run_blocked(&rule.destination.bucket, rule.replicate_deletes)
         {
             // Shown on the rule's Jobs row; one WARN per change.
@@ -209,7 +209,7 @@ async fn run_due_rules(
                 upload_concurrency: replication.upload_concurrency,
                 dir_concurrency: replication.dir_concurrency,
             },
-            Some(state.maintenance_gate.clone()),
+            Some(state.write_gate.clone()),
             lease.clone(),
             Some(health),
         )
@@ -459,11 +459,9 @@ storage:
             .await
             .unwrap();
         let state = AppState::for_tests(engine);
-        state
-            .maintenance_gate
-            .set_disk_refusal_probe(Arc::new(|b: &str| {
-                (b == "dst").then(|| "the disk of 'dst' is full".to_string())
-            }));
+        state.write_gate.set_disk_refusal_probe(Arc::new(|b: &str| {
+            (b == "dst").then(|| "the disk of 'dst' is full".to_string())
+        }));
         let mut cfg = Config::default();
         cfg.replication.enabled = true;
         cfg.replication.rules = vec![serde_yaml::from_str(&format!(

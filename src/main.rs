@@ -815,7 +815,7 @@ async fn async_main(
 
     // --- App state ---
     let usage_scanner = Arc::new(UsageScanner::new());
-    let maintenance_gate = Arc::new(deltaglider_proxy::maintenance::gate::MaintenanceGate::new());
+    let write_gate = Arc::new(deltaglider_proxy::maintenance::gate::WriteGate::new());
     let maintenance_notify = Arc::new(tokio::sync::Notify::new());
     let backend_capabilities =
         Arc::new(deltaglider_proxy::coordination::BackendCapabilityCache::default());
@@ -861,7 +861,7 @@ async fn async_main(
         reference_lock: reference_lock.clone(),
         config_db: config_db.clone(),
         jobs_db: jobs_db.clone(),
-        maintenance_gate: maintenance_gate.clone(),
+        write_gate: write_gate.clone(),
         maintenance_notify: maintenance_notify.clone(),
         backend_capabilities: backend_capabilities.clone(),
         backend_health: backend_health.clone(),
@@ -875,7 +875,7 @@ async fn async_main(
     // writer that stores bytes also waits for a critical disk; a delete
     // never does (`maintenance::probes`).
     deltaglider_proxy::maintenance::probes::install(
-        &maintenance_gate,
+        &write_gate,
         Arc::downgrade(&state),
         disk_watch.clone(),
     );
@@ -919,7 +919,7 @@ async fn async_main(
     // serves: a gated bucket's writes stay blocked across the restart.
     if let Some(db) = jobs_db.as_ref() {
         let db = db.lock().await;
-        maintenance_gate.sync_from(&db);
+        write_gate.sync_from(&db);
         if let Ok(arms) = db.maintenance_gate_arms() {
             for a in arms {
                 tracing::info!("maintenance: re-arming write gate for '{}'", a.key);

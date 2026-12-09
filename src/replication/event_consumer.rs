@@ -311,7 +311,7 @@ pub fn spawn_event_consumer(
                     &config,
                     &db,
                     &engine,
-                    &state.maintenance_gate,
+                    &state.write_gate,
                     Some(&state.backend_health),
                     &mut backoff,
                     &replication,
@@ -331,7 +331,7 @@ async fn consumer_tick(
     config: &SharedConfig,
     db: &Arc<Mutex<JobsDb>>,
     engine: &Arc<crate::deltaglider::DynEngine>,
-    gate: &Arc<crate::maintenance::gate::MaintenanceGate>,
+    gate: &Arc<crate::maintenance::gate::WriteGate>,
     health: Option<&crate::coordination::BackendHealthCache>,
     backoff: &mut RuleBackoff,
     replication: &crate::config_sections::ReplicationConfig,
@@ -638,7 +638,7 @@ async fn drain_once(
     config: &crate::config::SharedConfig,
     db: &Arc<Mutex<JobsDb>>,
     engine: &Arc<crate::deltaglider::DynEngine>,
-    gate: &Arc<crate::maintenance::gate::MaintenanceGate>,
+    gate: &Arc<crate::maintenance::gate::WriteGate>,
     health: Option<&crate::coordination::BackendHealthCache>,
     backoff: &mut RuleBackoff,
     replication: &crate::config_sections::ReplicationConfig,
@@ -803,7 +803,7 @@ async fn drain_rules(
     config: &crate::config::SharedConfig,
     db: &Arc<Mutex<JobsDb>>,
     engine: &Arc<crate::deltaglider::DynEngine>,
-    gate: &Arc<crate::maintenance::gate::MaintenanceGate>,
+    gate: &Arc<crate::maintenance::gate::WriteGate>,
     health: Option<&crate::coordination::BackendHealthCache>,
     backoff: &mut RuleBackoff,
     replication: &crate::config_sections::ReplicationConfig,
@@ -1139,7 +1139,7 @@ async fn drain_rule_rows(
     config: &crate::config::SharedConfig,
     db: &Arc<Mutex<JobsDb>>,
     engine: &Arc<crate::deltaglider::DynEngine>,
-    gate: &Arc<crate::maintenance::gate::MaintenanceGate>,
+    gate: &Arc<crate::maintenance::gate::WriteGate>,
     replication: &crate::config_sections::ReplicationConfig,
     lease: &(impl CoordinationLease + ?Sized),
     claims: &mut std::collections::HashMap<String, RuleClaim>,
@@ -2509,7 +2509,7 @@ mod per_rule_cursor_tests {
         lease: &(impl CoordinationLease + ?Sized),
     ) {
         let replication = config.read().await.replication.clone();
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         let mut backoff = RuleBackoff::default();
         drain_once(
             config,
@@ -2538,7 +2538,7 @@ mod per_rule_cursor_tests {
         lease: &(impl CoordinationLease + ?Sized),
     ) -> u64 {
         let replication = config.read().await.replication.clone();
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         let mut backoff = RuleBackoff::default();
         let before = db.lock().await.conn.total_changes();
         consumer_tick(
@@ -3071,14 +3071,14 @@ storage:
         }
 
         async fn drain(&mut self, health: Option<&crate::coordination::BackendHealthCache>) {
-            let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+            let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
             self.drain_gated(health, &gate).await;
         }
 
         async fn drain_gated(
             &mut self,
             health: Option<&crate::coordination::BackendHealthCache>,
-            gate: &Arc<crate::maintenance::gate::MaintenanceGate>,
+            gate: &Arc<crate::maintenance::gate::WriteGate>,
         ) {
             self.drain_gated_at(health, gate, 100).await;
         }
@@ -3087,7 +3087,7 @@ storage:
         async fn drain_gated_at(
             &mut self,
             health: Option<&crate::coordination::BackendHealthCache>,
-            gate: &Arc<crate::maintenance::gate::MaintenanceGate>,
+            gate: &Arc<crate::maintenance::gate::WriteGate>,
             now: i64,
         ) {
             let replication = self.config.read().await.replication.clone();
@@ -3136,7 +3136,7 @@ storage:
         for op in ops {
             f.fake.stall(op, "dst/");
         }
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         let fake = f.fake.clone();
         let watch = async {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -3207,7 +3207,7 @@ storage:
         f.put("k.bin").await;
         f.fake.stall("PUT", "dst/");
         f.fake.stall("COPY", "dst/");
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         let started = std::time::Instant::now();
         tokio::time::timeout(
             std::time::Duration::from_secs(10),
@@ -3266,7 +3266,7 @@ storage:
                 )
                 .unwrap();
         }
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         gate.set_disk_refusal_probe(Arc::new(|b: &str| {
             (b == "dst").then(|| "the disk of 'dst' is full".to_string())
         }));
@@ -3323,7 +3323,7 @@ storage:
                 )
                 .unwrap();
         }
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         gate.set_write_refusal_probe(Arc::new(|b: &str| {
             (b == "dst").then(|| "the bucket is read-only".to_string())
         }));
@@ -3371,7 +3371,7 @@ storage:
             .await
             .replication_ensure_state("r", now)
             .unwrap();
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         gate.set_disk_refusal_probe(Arc::new(|b: &str| {
             (b == "dst").then(|| "the disk of 'dst' is full".to_string())
         }));
@@ -3403,7 +3403,7 @@ storage:
 
         // Space again: the walk repairs every skipped copy.
         let rule = f.config.read().await.replication.rules[0].clone();
-        let space = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let space = Arc::new(crate::maintenance::gate::WriteGate::new());
         let (_, outcome) = crate::replication::worker::run_rule(
             f.db.clone(),
             &f.engine,
@@ -3443,7 +3443,7 @@ storage:
     async fn a_refused_event_write_is_deferred_not_failed() {
         let mut f = fixture(false).await;
         f.put("k.bin").await;
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::default());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         gate.set_busy("dst");
         f.drain_gated(None, &gate).await;
         assert_eq!(f.cursor().await, 0, "the events wait for the job");

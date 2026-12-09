@@ -361,7 +361,7 @@ async fn harness_full(
         reference_lock: None,
         config_db: None,
         jobs_db: None,
-        maintenance_gate: Arc::new(crate::maintenance::gate::MaintenanceGate::new()),
+        write_gate: Arc::new(crate::maintenance::gate::WriteGate::new()),
         maintenance_notify: Arc::new(tokio::sync::Notify::new()),
         backend_capabilities: Default::default(),
         backend_health: Default::default(),

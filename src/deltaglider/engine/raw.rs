@@ -84,7 +84,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     pub async fn put_delta_raw(
         &self,
         _ticket: &crate::transfer::CommitTicket,
-        gate: &super::conditional::WriteGate<'_>,
+        gate: &super::conditional::GatedKey<'_>,
         body: crate::storage::PutBody<'_>,
         metadata: &FileMetadata,
         prior: &CounterPrior,
@@ -138,7 +138,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     pub async fn put_reference_raw(
         &self,
         _ticket: &crate::transfer::CommitTicket,
-        gate: &super::conditional::WriteGate<'_>,
+        gate: &super::conditional::GatedKey<'_>,
         body: crate::storage::PutBody<'_>,
         metadata: &FileMetadata,
     ) -> Result<(), StorageError> {

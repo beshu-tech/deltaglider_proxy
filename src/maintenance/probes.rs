@@ -17,7 +17,7 @@ use std::sync::{Arc, Weak};
 use crate::api::handlers::AppState;
 use crate::disk_watch::DiskWatch;
 
-use super::gate::MaintenanceGate;
+use super::gate::WriteGate;
 
 /// The write probe: why this node refuses writes (of any kind) to `bucket`.
 pub fn write_refusal(state: &AppState, bucket: &str) -> Option<String> {
@@ -62,7 +62,7 @@ pub fn backend_store_refusal_with(
 
 /// Install both probes on `gate` (boot). `watch` is `None` when the disk
 /// monitor is off: no disk probe then.
-pub fn install(gate: &MaintenanceGate, state: Weak<AppState>, watch: Option<Arc<DiskWatch>>) {
+pub fn install(gate: &WriteGate, state: Weak<AppState>, watch: Option<Arc<DiskWatch>>) {
     let weak = state.clone();
     gate.set_write_refusal_probe(Arc::new(move |bucket: &str| {
         weak.upgrade().and_then(|s| write_refusal(&s, bucket))
@@ -190,7 +190,7 @@ mod tests {
         let watch = Arc::new(DiskWatch::new(
             state.engine.load().spool_dir().gate().clone(),
         ));
-        let gate = state.maintenance_gate.clone();
+        let gate = state.write_gate.clone();
         install(&gate, Arc::downgrade(&state), Some(watch.clone()));
 
         tick(&watch, 50);
@@ -207,8 +207,8 @@ mod tests {
 
         // The monitor off: no disk probe, no refusal.
         let (_d2, state2) = self::state().await;
-        install(&state2.maintenance_gate, Arc::downgrade(&state2), None);
-        assert_eq!(state2.maintenance_gate.store_blocked("b"), None);
+        install(&state2.write_gate, Arc::downgrade(&state2), None);
+        assert_eq!(state2.write_gate.store_blocked("b"), None);
     }
 
     /// THE gate of the client's storing verbs, by behavior: at level critical

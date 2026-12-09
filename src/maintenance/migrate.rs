@@ -993,7 +993,7 @@ pub(crate) async fn execute_migrate_phases(
         if unwinds {
             // Source stays authoritative: clients may write to it again
             // now, not after the staged-copy cleanup below.
-            state.maintenance_gate.release_for_unwind(job.id, &db_guard);
+            state.write_gate.release_for_unwind(job.id, &db_guard);
         }
         drop(db_guard);
         if unwinds {
@@ -1179,7 +1179,7 @@ impl MigrateRun<'_> {
     /// ── Phase: copy (resumable; ANY copy failure aborts pre-flip) ──
     async fn copy(&self, c: &mut Counters) -> Result<Durable, PhaseStop> {
         // The deletes that the gate admitted while this job waited for disk
-        // space (`MaintenanceGate::mark_disk_deferred`) must be over before the
+        // space (`WriteGate::mark_disk_deferred`) must be over before the
         // copy goes on: one that deletes a source key after the verify read it
         // would bring the key back at the flip. Cheap when nothing is in flight;
         // the stage drains the first time, this one every time the copy starts.
@@ -1348,9 +1348,7 @@ impl MigrateRun<'_> {
         // Destination is authoritative — client writes resume NOW, not at
         // job settle: the row is in `cleanup`, which gates neither the
         // bucket nor the (just removed) staging route.
-        self.state
-            .maintenance_gate
-            .sync_from(&*self.db.lock().await);
+        self.state.write_gate.sync_from(&*self.db.lock().await);
         Ok(saved)
     }
 

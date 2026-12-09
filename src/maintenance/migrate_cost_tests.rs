@@ -481,11 +481,8 @@ async fn flipped_env(phase: &str) -> Env {
             ..Default::default()
         },
     );
-    e.state.maintenance_gate.sync_from(&*e.db.lock().await);
-    assert!(
-        e.state.maintenance_gate.is_busy("b"),
-        "the job gates its bucket"
-    );
+    e.state.write_gate.sync_from(&*e.db.lock().await);
+    assert!(e.state.write_gate.is_busy("b"), "the job gates its bucket");
     e
 }
 
@@ -502,7 +499,7 @@ async fn assert_nothing_unwound(e: &Env, ctx: &str) {
         "{ctx}: the route to the target was removed"
     );
     assert!(
-        e.state.maintenance_gate.is_busy("b"),
+        e.state.write_gate.is_busy("b"),
         "{ctx}: the gate was released by an unwind"
     );
 }
@@ -604,7 +601,7 @@ async fn a_migrate_copy_waits_for_the_disk_of_its_target_backend() {
 #[tokio::test]
 async fn a_migrate_copy_starts_only_after_the_admitted_writes_end() {
     let e = env_with("stage", 5, false).await;
-    let write = e.state.maintenance_gate.begin_body_write("b");
+    let write = e.state.write_gate.begin_body_write("b");
     let run = e.run();
     let mut c = Counters::default();
     {
@@ -636,7 +633,7 @@ async fn a_cancelled_migrate_unwinds_while_the_target_disk_is_still_full() {
         .spool_dir()
         .gate()
         .set(crate::disk_watch::Level::Ok);
-    let gate = e.state.maintenance_gate.clone();
+    let gate = e.state.write_gate.clone();
     gate.sync_from(&*e.db.lock().await);
     gate.mark_disk_deferred(e.job.id, super::super::store::current_unix_seconds() - 1);
     assert!(

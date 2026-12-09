@@ -887,7 +887,7 @@ pub async fn queue_reencrypt(
                 }
             })
             .collect();
-        app.maintenance_gate.sync_from(&db);
+        app.write_gate.sync_from(&db);
         results
     };
     let queued: Vec<&QueuedReencrypt> = requests

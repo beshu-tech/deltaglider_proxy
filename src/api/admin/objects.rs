@@ -524,7 +524,7 @@ fn reject_if_under_maintenance(
     bucket: &str,
     write: crate::maintenance::gate::WriteKind,
 ) -> Result<(), AdminError> {
-    if let Some(kind) = state.s3_state.maintenance_gate.busy_kind_for(bucket, write) {
+    if let Some(kind) = state.s3_state.write_gate.busy_kind_for(bucket, write) {
         return Err(AdminError::conflict(
             crate::maintenance::gate::refusal_message(bucket, &kind),
         ));
@@ -711,7 +711,7 @@ async fn run_copy_loop(
     // request STARTED, but this loop can write for minutes. write_started
     // makes the worker's drain wait for us; the per-item is_busy check
     // stops us the moment a job arms mid-loop.
-    let gate = &s3.maintenance_gate;
+    let gate = &s3.write_gate;
     // RAII: releases the drain slot even if this handler future is dropped
     // (admin closes the browser mid-bulk-copy) — straight-line write_finished
     // would leak the counter and wedge every later job on the bucket (H12).
@@ -1138,7 +1138,7 @@ async fn delete_moved_sources(
     use crate::deltaglider::{DeleteHooks, DeleteItem, DeleteOutcome};
     let mut skipped_self = 0usize;
     let engine = s3.engine.load_full();
-    let gate = &s3.maintenance_gate;
+    let gate = &s3.write_gate;
     // RAII drain slot — released on drop even if the handler future is
     // cancelled mid-loop (H12).
     let _write = gate.begin_write(source_bucket);
@@ -1442,7 +1442,7 @@ pub(crate) async fn run_bulk_delete(
     let engine = s3.engine.load_full();
     // Same gate participation as run_copy_loop: visible to the worker's
     // drain, and stops the moment a maintenance job arms mid-loop.
-    let gate = &s3.maintenance_gate;
+    let gate = &s3.write_gate;
     // RAII drain slot — released on drop even if the handler future is
     // cancelled mid-loop (H12).
     let _write = gate.begin_write(bucket);
@@ -2789,7 +2789,7 @@ mod tests {
                 faults.fired(crate::storage::FaultPoint::PutDelta, "dst/copy/x.zip") > 0,
                 "the copy never reached its write"
             );
-            let gate = state.maintenance_gate.clone();
+            let gate = state.write_gate.clone();
             assert!(
                 gate.inflight_writes("dst") > 0,
                 "the count ended while the write was still pending"
@@ -2935,7 +2935,7 @@ mod tests {
             let mut keys = store_deltas(&engine, "e2e/run-1", 3).await;
             keys.extend(store_deltas(&engine, "e2e/run-2", 2).await);
             let state = AppState::for_tests(engine);
-            state.maintenance_gate.set_busy("b");
+            state.write_gate.set_busy("b");
 
             let res = run_bulk_delete(
                 &state,
@@ -3001,11 +3001,11 @@ mod tests {
                 .maintenance_create_job("reencrypt", "b", "counting", None, "admin", 1)
                 .unwrap()
                 .unwrap();
-            state.maintenance_gate.sync_from(&db);
+            state.write_gate.sync_from(&db);
             state
-                .maintenance_gate
+                .write_gate
                 .mark_disk_deferred(id, crate::maintenance::store::current_unix_seconds() + 600);
-            assert!(state.maintenance_gate.is_busy("b"));
+            assert!(state.write_gate.is_busy("b"));
         }
 
         /// The per-item check of a bulk delete lets a delete pass a job's disk
@@ -3093,7 +3093,7 @@ mod tests {
                 })
                 .collect();
             let state = AppState::for_tests(engine);
-            state.maintenance_gate.set_busy("b");
+            state.write_gate.set_busy("b");
 
             let (deleted, _) = delete_moved_sources(&state, "b", &items, &copied, |_| false).await;
 
@@ -3218,7 +3218,7 @@ mod tests {
             let keys = sources(&engine).await;
             let plan = copy_plan(&engine, &keys);
             let state = AppState::for_tests(engine);
-            state.maintenance_gate.set_busy("b");
+            state.write_gate.set_busy("b");
 
             let (res, _) = run_copy_loop(&state, &plan, &BulkActor::Unrestricted, false).await;
 

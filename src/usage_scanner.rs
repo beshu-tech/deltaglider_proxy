@@ -1436,7 +1436,7 @@ mod stamp_tests {
     #[tokio::test]
     async fn a_write_that_is_uploading_does_not_block_the_stamp() {
         let (st, usage, _fake, endpoint) = state_at(1).await;
-        let uploading = st.maintenance_gate.begin_write("b");
+        let uploading = st.write_gate.begin_write("b");
         for i in 0..3 {
             UsageScanner::do_scan(&st, "b", "").await.unwrap();
             let row = usage.read("b").unwrap().unwrap();

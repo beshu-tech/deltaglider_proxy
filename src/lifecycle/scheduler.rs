@@ -207,7 +207,7 @@ async fn run_due_rules(
         // a gated bucket is the racing write the gate exists to stop.
         if let Some(why) = super::planner::rule_write_targets(rule)
             .into_iter()
-            .find_map(|(b, kind)| state.maintenance_gate.blocked(b, kind))
+            .find_map(|(b, kind)| state.write_gate.blocked(b, kind))
         {
             // Shown on the rule's Jobs row; logged once, not every check.
             if super::live::set_deferred(&rule.name, Some(maintenance_deferral(&why))) {
@@ -262,7 +262,7 @@ async fn run_due_rules(
                 ttl_secs: lease.ttl_secs,
                 heartbeat_secs: lease.heartbeat_secs,
             }),
-            Some(state.maintenance_gate.clone()),
+            Some(state.write_gate.clone()),
         )
         .await
         {
@@ -291,7 +291,7 @@ async fn run_due_rules(
 /// The deferral a rule's row shows while a maintenance job gates one of
 /// its write buckets. Run-now refuses with the same words.
 /// The deferral note of a rule whose write bucket is blocked (`why`, from
-/// `MaintenanceGate::write_blocked`).
+/// `WriteGate::write_blocked`).
 pub(crate) fn maintenance_deferral(why: &str) -> String {
     format!("{why}; the rule runs when it ends")
 }
@@ -374,7 +374,7 @@ mod tests {
             reference_lock: None,
             config_db: None,
             jobs_db: None,
-            maintenance_gate: Arc::new(crate::maintenance::gate::MaintenanceGate::new()),
+            write_gate: Arc::new(crate::maintenance::gate::WriteGate::new()),
             maintenance_notify: Arc::new(tokio::sync::Notify::new()),
             backend_capabilities: Default::default(),
             backend_health: Default::default(),
@@ -542,20 +542,15 @@ mod tests {
     async fn a_maintenance_gated_bucket_defers_the_rule_and_frees_the_lease() {
         let env = env().await;
         seed(&env, "sched-gated").await;
-        env.state.maintenance_gate.set_busy("sched-gated");
+        env.state.write_gate.set_busy("sched-gated");
         let cfg = lifecycle(&[("sched-gated-rule", "sched-gated")]);
         due(&env, "sched-gated-rule").await;
         run(&env, &cfg).await;
         assert_eq!(
             crate::lifecycle::live::deferred("sched-gated-rule").as_deref(),
             Some(
-                maintenance_deferral(
-                    &env.state
-                        .maintenance_gate
-                        .write_blocked("sched-gated")
-                        .unwrap()
-                )
-                .as_str()
+                maintenance_deferral(&env.state.write_gate.write_blocked("sched-gated").unwrap())
+                    .as_str()
             ),
             "#13: the row can say why the rule did not run"
         );
@@ -582,7 +577,7 @@ mod tests {
                 "no run recorded: {st:?}"
             );
         }
-        env.state.maintenance_gate.clear("sched-gated");
+        env.state.write_gate.clear("sched-gated");
         run(&env, &cfg).await;
         assert!(
             !exists(&env, "sched-gated").await,

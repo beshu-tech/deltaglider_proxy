@@ -239,7 +239,7 @@ async fn run_lane(
                     // Every tick re-derives the gate: the claim (a migrate
                     // resumed in `cleanup` gates nothing), the requeue, and
                     // any transition a crashed path did not sync.
-                    state.maintenance_gate.sync_from(&db);
+                    state.write_gate.sync_from(&db);
                     let next_due = match claimed {
                         Ok(None) => db
                             .maintenance_next_due_at(current_unix_seconds())
@@ -295,7 +295,7 @@ async fn run_lane(
 /// meanwhile are drained, so no phase races one. A drain that times out
 /// defers the job again.
 pub(crate) async fn resume_after_disk_wait(
-    gate: &crate::maintenance::gate::MaintenanceGate,
+    gate: &crate::maintenance::gate::WriteGate,
     job_id: i64,
     bucket: &str,
     ceiling: std::time::Duration,
@@ -453,7 +453,7 @@ pub(crate) async fn run_job(
     // on (its mark stays, deletes keep passing). Once it may run, the mark is
     // cleared FIRST (a delete is refused from then on) and the deletes that
     // the gate admitted meanwhile are drained, so no phase races one.
-    let resumed_from_disk_wait = state.maintenance_gate.has_disk_mark(job.id);
+    let resumed_from_disk_wait = state.write_gate.has_disk_mark(job.id);
     // An operator's cancel or kill does not wait for the disk: the unwind of
     // a migrate deletes its staged copies, which frees space. The mark still
     // ends in order (close, drain, clear) before the phases run.
@@ -466,7 +466,7 @@ pub(crate) async fn run_job(
     let drained = if resumed_from_disk_wait && disk_still_full.is_none() {
         let ceiling =
             std::time::Duration::from_secs(state.engine.load().tuning().request_timeout_secs);
-        resume_after_disk_wait(&state.maintenance_gate, job.id, &bucket, ceiling).await
+        resume_after_disk_wait(&state.write_gate, job.id, &bucket, ceiling).await
     } else {
         Ok(())
     };
@@ -547,7 +547,7 @@ pub(crate) async fn run_job(
         // Only a job that holds its bucket has a wait to open for deletes: one
         // that does not (conditional rewrites) has nothing to drain either.
         let waits_for_disk = disk_wait_is_safe(&row)
-            && state.maintenance_gate.arms_job(job.id)
+            && state.write_gate.arms_job(job.id)
             && deferral_waits_for_disk(state, &row, &outcome);
         let until = current_unix_seconds().saturating_add(wait);
         let deferred = {
@@ -561,11 +561,11 @@ pub(crate) async fn run_job(
                         job.id
                     );
                 } else {
-                    state.maintenance_gate.mark_disk_deferred(job.id, until);
+                    state.write_gate.mark_disk_deferred(job.id, until);
                 }
             }
             let deferred = db.maintenance_defer(job.id, holder.id, until, &why);
-            state.maintenance_gate.sync_from(&db);
+            state.write_gate.sync_from(&db);
             deferred
         };
         info!(
@@ -584,7 +584,7 @@ pub(crate) async fn run_job(
         let released = {
             let db = db.lock().await;
             let released = db.maintenance_release_for_resume(job.id, holder.id);
-            state.maintenance_gate.sync_from(&db);
+            state.write_gate.sync_from(&db);
             released
         };
         warn!(
@@ -613,7 +613,7 @@ pub(crate) async fn run_job(
              (the job resumes under the next claimer)",
             job.id, bucket
         );
-        state.maintenance_gate.sync_from(&*db.lock().await);
+        state.write_gate.sync_from(&*db.lock().await);
         return;
     }
 
@@ -636,7 +636,7 @@ pub(crate) async fn run_job(
         if let Err(e) = db.maintenance_finish(job.id, status, last_error.as_deref()) {
             warn!("maintenance: failed to settle job #{}: {}", job.id, e);
         }
-        state.maintenance_gate.sync_from(&db);
+        state.write_gate.sync_from(&db);
         let row = db.maintenance_job_by_id(job.id).ok().flatten();
         settled_status(status, row.as_ref().map(|j| j.status.as_str())).to_string()
     };
@@ -841,7 +841,7 @@ async fn execute_phases(
         if let Err(e) = &saved {
             warn!("maintenance: job #{} params not saved: {e}", job.id);
         }
-        state.maintenance_gate.sync_from(&db);
+        state.write_gate.sync_from(&db);
         params.conditional_writes =
             settle_gate_switch(conditional, saved).map_err(PhaseStop::FailedTransient)?;
     }
@@ -1627,7 +1627,7 @@ pub(crate) async fn drain_inflight_writes(
     bucket: &str,
 ) -> Result<(), PhaseStop> {
     let ceiling = std::time::Duration::from_secs(state.engine.load().tuning().request_timeout_secs);
-    let drained = drain_inflight_writes_within(&state.maintenance_gate, bucket, ceiling).await;
+    let drained = drain_inflight_writes_within(&state.write_gate, bucket, ceiling).await;
     if let Err(PhaseStop::Deferred(why)) = &drained {
         warn!("maintenance: job #{job_id} deferred: {why}; it retries once they end");
     }
@@ -1636,7 +1636,7 @@ pub(crate) async fn drain_inflight_writes(
 
 /// [`drain_inflight_writes`] with its ceiling.
 pub(crate) async fn drain_inflight_writes_within(
-    gate: &crate::maintenance::gate::MaintenanceGate,
+    gate: &crate::maintenance::gate::WriteGate,
     bucket: &str,
     ceiling: std::time::Duration,
 ) -> Result<(), PhaseStop> {
@@ -2161,12 +2161,11 @@ mod tests {
     fn a_background_guard_moves_its_counts_in_order() {
         use std::sync::atomic::{AtomicBool, Ordering};
         const GUARDS: usize = 20_000;
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
 
         // Reads (background, total) in the order of the drain; the total
         // holds nothing but background writes here.
-        let reader = |gate: Arc<crate::maintenance::gate::MaintenanceGate>,
-                      stop: Arc<AtomicBool>| {
+        let reader = |gate: Arc<crate::maintenance::gate::WriteGate>, stop: Arc<AtomicBool>| {
             std::thread::spawn(move || {
                 let mut broken = 0u32;
                 while !stop.load(Ordering::Relaxed) {
@@ -2180,7 +2179,7 @@ mod tests {
         };
         // Rising: read the total first; every write in it has its
         // background count already, and the count only rises.
-        let rising_reader = |gate: Arc<crate::maintenance::gate::MaintenanceGate>,
+        let rising_reader = |gate: Arc<crate::maintenance::gate::WriteGate>,
                              stop: Arc<AtomicBool>| {
             std::thread::spawn(move || {
                 let mut broken = 0u32;
@@ -2238,7 +2237,7 @@ mod tests {
     /// It defers now; a drain stuck on client writes alone still fails.
     #[tokio::test]
     async fn a_drain_that_times_out_on_background_writes_defers() {
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let ceiling = std::time::Duration::from_millis(60);
         let background = crate::maintenance::gate::admit_all(Some(&gate), &["b"]).unwrap();
         let client = gate.begin_write("b");
@@ -2430,7 +2429,7 @@ mod tests {
             reference_lock: None,
             config_db: None,
             jobs_db: None,
-            maintenance_gate: Arc::new(crate::maintenance::gate::MaintenanceGate::new()),
+            write_gate: Arc::new(crate::maintenance::gate::WriteGate::new()),
             maintenance_notify: Arc::new(tokio::sync::Notify::new()),
             backend_capabilities: Default::default(),
             backend_health: Default::default(),

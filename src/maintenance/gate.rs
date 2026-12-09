@@ -52,14 +52,14 @@ use crate::config_db::JobsDb;
 
 /// Lock-free busy-bucket set (reads) + per-bucket in-flight write counters.
 ///
-/// The busy set is DERIVED: [`MaintenanceGate::sync_from`] recomputes it
+/// The busy set is DERIVED: [`WriteGate::sync_from`] recomputes it
 /// from the active job rows (`JobsDb::maintenance_gate_arms`) after every
 /// row transition, at boot, and on every worker poll tick. There is no hand
 /// `set_busy`/`clear` outside tests, so a missed or reordered call can
 /// neither strand a finished bucket busy nor open a bucket whose row is
-/// still active. The one early release is [`MaintenanceGate::release_for_unwind`].
+/// still active. The one early release is [`WriteGate::release_for_unwind`].
 #[derive(Debug)]
-pub struct MaintenanceGate {
+pub struct WriteGate {
     /// Busy key (lowercased) → the kind of the job that holds it.
     busy: ArcSwap<HashMap<String, String>>,
     /// Serialises the recompute-and-store of `busy`, and holds the ids of
@@ -86,12 +86,12 @@ pub struct MaintenanceGate {
     /// ends: while a job waits, a delete into its bucket is not refused (the
     /// only way to free space on that disk besides a cancel). Memory only: a
     /// restart arms everything again. The worker sets it
-    /// ([`MaintenanceGate::mark_disk_deferred`]) and clears it before the job
-    /// runs again ([`MaintenanceGate::clear_disk_deferred`]).
+    /// ([`WriteGate::mark_disk_deferred`]) and clears it before the job
+    /// runs again ([`WriteGate::clear_disk_deferred`]).
     disk_deferred: DashMap<i64, i64>,
 }
 
-/// Pure: the run-level verdict of one refusal ([`MaintenanceGate::run_blocked`]).
+/// Pure: the run-level verdict of one refusal ([`WriteGate::run_blocked`]).
 pub fn run_verdict(refusal: Option<WriteRefusal>, replicate_deletes: bool) -> Option<String> {
     match refusal {
         None => None,
@@ -101,7 +101,7 @@ pub fn run_verdict(refusal: Option<WriteRefusal>, replicate_deletes: bool) -> Op
 }
 
 /// What a background write does to the disk of its bucket. The disk
-/// refusal ([`MaintenanceGate::set_disk_refusal_probe`]) applies to
+/// refusal ([`WriteGate::set_disk_refusal_probe`]) applies to
 /// [`WriteKind::Store`] only: reads and deletes must work at level critical.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteKind {
@@ -122,7 +122,7 @@ impl std::fmt::Debug for ProbeCell {
     }
 }
 
-impl Default for MaintenanceGate {
+impl Default for WriteGate {
     fn default() -> Self {
         Self {
             busy: ArcSwap::from_pointee(HashMap::new()),
@@ -186,7 +186,7 @@ pub fn refusal_message(bucket: &str, kind: &str) -> String {
     )
 }
 
-impl MaintenanceGate {
+impl WriteGate {
     pub fn new() -> Self {
         Self::default()
     }
@@ -625,7 +625,7 @@ impl Admitted {
 /// it never reports a full disk. [`admit_stores`] is for writes that store
 /// bytes; [`admit_buckets`] takes the kind per bucket.
 pub fn admit_all(
-    gate: Option<&Arc<MaintenanceGate>>,
+    gate: Option<&Arc<WriteGate>>,
     buckets: &[&str],
 ) -> Result<Admitted, WriteRefusal> {
     let kinds: Vec<(&str, WriteKind)> = buckets
@@ -639,7 +639,7 @@ pub fn admit_all(
 /// refuses while the disk of a bucket's filesystem backend is at level
 /// critical.
 pub fn admit_stores(
-    gate: Option<&Arc<MaintenanceGate>>,
+    gate: Option<&Arc<WriteGate>>,
     buckets: &[&str],
 ) -> Result<Admitted, WriteRefusal> {
     let kinds: Vec<(&str, WriteKind)> = buckets.iter().map(|b| (*b, WriteKind::Store)).collect();
@@ -649,7 +649,7 @@ pub fn admit_stores(
 /// THE admission, with the kind of write per bucket (a lifecycle transition
 /// stores into its destination and only deletes from its source).
 pub fn admit_buckets(
-    gate: Option<&Arc<MaintenanceGate>>,
+    gate: Option<&Arc<WriteGate>>,
     buckets: &[(&str, WriteKind)],
 ) -> Result<Admitted, WriteRefusal> {
     let mut guards = Vec::with_capacity(buckets.len());
@@ -670,7 +670,7 @@ pub fn admit_buckets(
     })
 }
 
-/// Why [`MaintenanceGate::admit_background_write`] refused a write. Either
+/// Why [`WriteGate::admit_background_write`] refused a write. Either
 /// way the writer defers (the key waits), it never records a failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteRefusal {
@@ -712,7 +712,7 @@ impl WriteRefusal {
 #[must_use = "dropping the guard immediately ends the in-flight-write window"]
 #[derive(Debug)]
 pub struct WriteGuard {
-    gate: Arc<MaintenanceGate>,
+    gate: Arc<WriteGate>,
     bucket: String,
     background: bool,
 }
@@ -783,7 +783,7 @@ pub struct RequestWriteCount(Arc<parking_lot::Mutex<Option<WriteGuard>>>);
 
 impl RequestWriteCount {
     /// Count the write now (once).
-    fn admit(&self, gate: &Arc<MaintenanceGate>, bucket: &str) {
+    fn admit(&self, gate: &Arc<WriteGate>, bucket: &str) {
         let mut slot = self.0.lock();
         if slot.is_none() {
             *slot = Some(gate.begin_write(bucket));
@@ -792,7 +792,7 @@ impl RequestWriteCount {
 
     /// A request's count as the verified-request check makes it (tests).
     #[cfg(test)]
-    pub(crate) fn admitted_for_test(gate: &Arc<MaintenanceGate>, bucket: &str) -> Self {
+    pub(crate) fn admitted_for_test(gate: &Arc<WriteGate>, bucket: &str) -> Self {
         let count = Self::default();
         count.admit(gate, bucket);
         count
@@ -855,7 +855,7 @@ fn is_write_method(method: &Method) -> bool {
 /// unverified caller would learn which buckets are busy. The count and the
 /// refusal are [`check_verified_request`]. RAII ends the count when the
 /// request ends, also on a mid-body disconnect (H12).
-pub async fn maintenance_gate_middleware(request: Request<Body>, next: Next) -> Response {
+pub async fn write_gate_middleware(request: Request<Body>, next: Next) -> Response {
     if !is_write_method(request.method()) {
         return next.run(request).await;
     }
@@ -871,7 +871,7 @@ pub async fn maintenance_gate_middleware(request: Request<Body>, next: Next) -> 
 /// The maintenance refusal for one request: 503 SlowDown for a write to a
 /// busy bucket. Reads always pass.
 pub fn write_gate_refusal(
-    gate: &MaintenanceGate,
+    gate: &WriteGate,
     method: &Method,
     path: &str,
 ) -> Option<crate::api::errors::S3Error> {
@@ -880,9 +880,9 @@ pub fn write_gate_refusal(
 
 /// [`write_gate_refusal`] with the query, which tells `DeleteObjects` (`POST
 /// ?delete`) from a write: a delete into a bucket whose job waits for disk
-/// space is not refused ([`MaintenanceGate::busy_kind_for`]).
+/// space is not refused ([`WriteGate::busy_kind_for`]).
 pub fn write_gate_refusal_q(
-    gate: &MaintenanceGate,
+    gate: &WriteGate,
     method: &Method,
     path: &str,
     query: Option<&str>,
@@ -925,10 +925,7 @@ pub fn check_verified_request_q(
     // Count FIRST, then ask the gates (acquire-then-recheck, H37): a job
     // that arms later either sees this count or refuses the request.
     let count = extensions.get::<RequestWriteCount>();
-    if let (Some(gate), true) = (
-        extensions.get::<Arc<MaintenanceGate>>(),
-        is_write_method(method),
-    ) {
+    if let (Some(gate), true) = (extensions.get::<Arc<WriteGate>>(), is_write_method(method)) {
         if let Some(bucket) = bucket_from_path(path) {
             match count {
                 Some(count) => count.admit(gate, &bucket),
@@ -968,7 +965,7 @@ fn verified_request_refusal(
             return Err(refusal);
         }
     }
-    if let Some(gate) = extensions.get::<Arc<MaintenanceGate>>() {
+    if let Some(gate) = extensions.get::<Arc<WriteGate>>() {
         if let Some(refusal) = write_gate_refusal_q(gate, method, path, query) {
             return Err(refusal);
         }
@@ -1093,7 +1090,7 @@ mod tests {
             assert_eq!(run_verdict(job(), deletes).as_deref(), Some("job"));
         }
         // Through the gate.
-        let g = MaintenanceGate::new();
+        let g = WriteGate::new();
         g.set_disk_refusal_probe(Arc::new(|b: &str| (b == "full").then(|| "full".into())));
         assert_eq!(g.run_blocked("full", false).as_deref(), Some("full"));
         assert_eq!(g.run_blocked("full", true), None);
@@ -1114,8 +1111,8 @@ mod tests {
         }
     }
 
-    fn gate_with(arms: &[GateArm]) -> MaintenanceGate {
-        let g = MaintenanceGate::new();
+    fn gate_with(arms: &[GateArm]) -> WriteGate {
+        let g = WriteGate::new();
         g.busy.store(Arc::new(busy_set(arms, &HashSet::new())));
         g.busy_job.store(Arc::new(busy_jobs(arms, &HashSet::new())));
         g
@@ -1213,7 +1210,7 @@ mod tests {
     /// stops a write that STORES bytes, and no other.
     #[test]
     fn the_disk_refusal_stops_stores_and_never_a_delete() {
-        let g = Arc::new(MaintenanceGate::new());
+        let g = Arc::new(WriteGate::new());
         g.set_disk_refusal_probe(Arc::new(|b: &str| {
             (b == "full").then(|| "the disk is full".into())
         }));
@@ -1277,14 +1274,14 @@ mod tests {
             if !(src.rel.starts_with("src/replication") || src.rel.starts_with("src/lifecycle")) {
                 continue;
             }
-            // A method call or the UFCS form `MaintenanceGate::is_busy(&g, b)`.
+            // A method call or the UFCS form `WriteGate::is_busy(&g, b)`.
             if src.prod.calls_named("is_busy").next().is_some() {
                 offenders.push(src.rel.clone());
             }
         }
         assert!(
             offenders.is_empty(),
-            "use MaintenanceGate::write_blocked: {offenders:?}"
+            "use WriteGate::write_blocked: {offenders:?}"
         );
     }
 
@@ -1491,7 +1488,7 @@ mod tests {
     /// (it would pay an extra reference HEAD); an admission's does.
     #[test]
     fn only_an_admission_reads_ahead() {
-        let gate = Arc::new(MaintenanceGate::new());
+        let gate = Arc::new(WriteGate::new());
         let request = Counted::By(Arc::new(gate.begin_write("b").commit_count()));
         assert!(!request.reads_ahead());
         assert!(!Counted::By(Arc::new(CommitCount::none())).reads_ahead());
@@ -1663,7 +1660,7 @@ mod tests {
     /// admitted write holds one until its guard drops.
     #[test]
     fn admit_background_write_counts_then_checks() {
-        let g = Arc::new(MaintenanceGate::new());
+        let g = Arc::new(WriteGate::new());
         let w = g.admit_background_write("b").expect("idle bucket");
         assert_eq!(g.inflight_writes("b"), 1);
         g.set_busy("b");
@@ -1714,7 +1711,7 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(check.gated().as_deref(), Some("witness mismatch"));
-        let gate = MaintenanceGate::new();
+        let gate = WriteGate::new();
         assert_eq!(gate.write_blocked("b"), None, "no probe: single instance");
         let probe_state = state.clone();
         gate.set_write_refusal_probe(Arc::new(move |b: &str| {
@@ -1733,7 +1730,7 @@ mod tests {
 
     const MIGRATE_PARAMS: &str = r#"{"target_backend":"t","delete_source":false,"transient_key":"__dgmigrate_m_0","from_backend":"s"}"#;
 
-    fn busy(g: &MaintenanceGate) -> Vec<String> {
+    fn busy(g: &WriteGate) -> Vec<String> {
         let mut v: Vec<String> = g.busy.load().keys().cloned().collect();
         v.sort();
         v
@@ -1747,7 +1744,7 @@ mod tests {
     #[test]
     fn a_cancelled_job_leaves_no_disk_mark() {
         let db = JobsDb::in_memory("testpass").unwrap();
-        let g = MaintenanceGate::new();
+        let g = WriteGate::new();
         let id = db
             .maintenance_create_job("reencrypt", "Enc", "counting", None, "admin", 1)
             .unwrap()
@@ -1765,7 +1762,7 @@ mod tests {
     #[test]
     fn sync_from_derives_the_busy_set_from_active_rows() {
         let db = JobsDb::in_memory("testpass").unwrap();
-        let g = MaintenanceGate::new();
+        let g = WriteGate::new();
         g.set_busy("stale");
         let r = db
             .maintenance_create_job("reencrypt", "Enc", "counting", None, "admin", 1)
@@ -1805,7 +1802,7 @@ mod tests {
     fn a_reencrypt_with_conditional_rewrites_gates_nothing() {
         use crate::maintenance::conversion::ReencryptParams;
         let db = JobsDb::in_memory("testpass").unwrap();
-        let g = MaintenanceGate::new();
+        let g = WriteGate::new();
         let ungated = ReencryptParams {
             conditional_writes: true,
             ..Default::default()
@@ -1831,7 +1828,7 @@ mod tests {
         db.maintenance_create_job("reencrypt", "b", "counting", None, "admin", 1)
             .unwrap()
             .unwrap();
-        let g = MaintenanceGate::new();
+        let g = WriteGate::new();
         g.sync_from(&db);
         db.conn
             .execute_batch("ALTER TABLE maintenance_jobs RENAME TO away")
@@ -1850,7 +1847,7 @@ mod tests {
             .maintenance_create_job("migrate", "m", "verify", Some(MIGRATE_PARAMS), "admin", 1)
             .unwrap()
             .unwrap();
-        let g = MaintenanceGate::new();
+        let g = WriteGate::new();
         g.sync_from(&db);
         g.release_for_unwind(m, &db);
         assert_eq!(busy(&g), vec!["__dgmigrate_m_0"]);
@@ -1899,7 +1896,7 @@ mod tests {
 
     #[test]
     fn busy_set_round_trips_case_insensitively() {
-        let g = MaintenanceGate::new();
+        let g = WriteGate::new();
         assert!(!g.is_busy("pippo"));
         g.set_busy("Pippo");
         assert!(g.is_busy("pippo"));
@@ -1912,7 +1909,7 @@ mod tests {
 
     #[test]
     fn inflight_write_counter_tracks_and_cleans_up() {
-        let g = MaintenanceGate::new();
+        let g = WriteGate::new();
         assert_eq!(g.inflight_writes("b"), 0);
         g.write_started("b");
         g.write_started("B");
@@ -1926,7 +1923,7 @@ mod tests {
 
     #[test]
     fn write_guard_decrements_on_drop_including_early_drop() {
-        let g = Arc::new(MaintenanceGate::new());
+        let g = Arc::new(WriteGate::new());
         assert_eq!(g.inflight_writes("b"), 0);
         {
             let _w = g.begin_write("b");
@@ -1946,7 +1943,7 @@ mod tests {
 
     #[test]
     fn concurrent_guards_stack_and_unwind_independently() {
-        let g = Arc::new(MaintenanceGate::new());
+        let g = Arc::new(WriteGate::new());
         let a = g.begin_write("b");
         let b = g.begin_write("b");
         assert_eq!(g.inflight_writes("b"), 2);
@@ -1962,7 +1959,7 @@ mod tests {
     /// cannot drain through and let the job rewrite the key mid-copy.
     #[tokio::test]
     async fn the_drain_waits_for_a_held_admission() {
-        let g = Arc::new(MaintenanceGate::new());
+        let g = Arc::new(WriteGate::new());
         let admission = admit_all(Some(&g), &["b"]).unwrap();
         assert_eq!(g.inflight_writes("b"), 1);
 
@@ -1997,7 +1994,7 @@ mod tests {
     /// before the hook, `release` lets the handler go on; `seen` records
     /// `(admitted, in flight at the hook's verdict)`.
     fn gated_app(
-        gate: Arc<MaintenanceGate>,
+        gate: Arc<WriteGate>,
         entered: Arc<tokio::sync::Notify>,
         release: Arc<tokio::sync::Notify>,
         seen: Arc<parking_lot::Mutex<Vec<(bool, i64)>>>,
@@ -2025,7 +2022,7 @@ mod tests {
                     }
                 }),
             )
-            .layer(axum::middleware::from_fn(maintenance_gate_middleware))
+            .layer(axum::middleware::from_fn(write_gate_middleware))
             .layer(axum::Extension(gate))
     }
 
@@ -2044,7 +2041,7 @@ mod tests {
     #[tokio::test]
     async fn a_write_request_counts_only_when_verified_and_admitted() {
         use tower::ServiceExt;
-        let gate = Arc::new(MaintenanceGate::new());
+        let gate = Arc::new(WriteGate::new());
         let (entered, release) = (
             Arc::new(tokio::sync::Notify::new()),
             Arc::new(tokio::sync::Notify::new()),
@@ -2077,7 +2074,7 @@ mod tests {
     /// middleware) fails closed: refused, never an uncounted write.
     #[test]
     fn a_write_without_a_count_slot_is_refused() {
-        let gate = Arc::new(MaintenanceGate::new());
+        let gate = Arc::new(WriteGate::new());
         let mut ext = axum::http::Extensions::new();
         ext.insert(gate.clone());
         assert!(check_verified_request(&ext, &Method::PUT, "/b/k").is_err());
@@ -2095,7 +2092,7 @@ mod tests {
     #[tokio::test]
     async fn an_unverified_request_does_not_hold_a_drain() {
         use tower::ServiceExt;
-        let gate = Arc::new(MaintenanceGate::new());
+        let gate = Arc::new(WriteGate::new());
         let (entered, release) = (
             Arc::new(tokio::sync::Notify::new()),
             Arc::new(tokio::sync::Notify::new()),
@@ -2124,7 +2121,7 @@ mod tests {
     fn no_verified_write_starts_after_the_drain_read_zero() {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         for _round in 0..300 {
-            let gate = Arc::new(MaintenanceGate::new());
+            let gate = Arc::new(WriteGate::new());
             let zero_seen = Arc::new(AtomicBool::new(false));
             let stop = Arc::new(AtomicBool::new(false));
             let late = Arc::new(AtomicUsize::new(0));
@@ -2178,7 +2175,7 @@ mod tests {
 
     #[test]
     fn write_gate_refuses_only_writes_to_a_busy_bucket() {
-        let g = MaintenanceGate::new();
+        let g = WriteGate::new();
         g.set_busy("busy");
         assert!(write_gate_refusal(&g, &Method::PUT, "/busy/k").is_some());
         assert!(write_gate_refusal(&g, &Method::DELETE, "/Busy/k").is_some());
@@ -2193,7 +2190,7 @@ mod tests {
         let ext = axum::http::Extensions::new();
         assert!(check_verified_request(&ext, &Method::PUT, "/b/k").is_ok());
         let mut ext = axum::http::Extensions::new();
-        let g = Arc::new(MaintenanceGate::new());
+        let g = Arc::new(WriteGate::new());
         g.set_busy("b");
         ext.insert(g);
         assert!(check_verified_request(&ext, &Method::PUT, "/b/k").is_err());
@@ -2211,7 +2208,7 @@ mod tests {
         db.maintenance_create_job("migrate", "m", "copy", Some(MIGRATE_PARAMS), "admin", 1)
             .unwrap()
             .unwrap();
-        let g = MaintenanceGate::new();
+        let g = WriteGate::new();
         g.sync_from(&db);
         let text = |path: &str| match write_gate_refusal(&g, &Method::PUT, path) {
             Some(crate::api::errors::S3Error::SlowDown(m)) => m,

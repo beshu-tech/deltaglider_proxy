@@ -118,7 +118,7 @@ impl Fixture {
 
     /// A write count as a request holds it: the copies below run under one.
     fn counted() -> crate::maintenance::gate::Counted {
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         crate::maintenance::gate::Counted::By(Arc::new(gate.begin_write("b").commit_count()))
     }
 
@@ -865,7 +865,7 @@ async fn a_dropped_client_copy_keeps_its_write_count_until_its_write_lands() {
         crate::config::Config::default(),
     )
     .await;
-    let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+    let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let hook_release = release.clone();
     faults.hook(
@@ -933,7 +933,7 @@ async fn a_dropped_delete_objects_keeps_its_write_count_until_its_delete_returns
         crate::config::Config::default(),
     )
     .await;
-    let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+    let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let hook_release = release.clone();
     let key = f.keys[1].clone();

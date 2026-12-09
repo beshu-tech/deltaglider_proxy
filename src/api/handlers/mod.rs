@@ -76,7 +76,7 @@ impl AppState {
             reference_lock: None,
             config_db: None,
             jobs_db: None,
-            maintenance_gate: Arc::new(crate::maintenance::gate::MaintenanceGate::new()),
+            write_gate: Arc::new(crate::maintenance::gate::WriteGate::new()),
             maintenance_notify: Arc::new(tokio::sync::Notify::new()),
             backend_capabilities: Default::default(),
             backend_health: Default::default(),
@@ -107,7 +107,7 @@ pub struct AppState {
     /// Per-bucket WRITE gate for maintenance jobs (re-encryption). Layered
     /// into the S3 router as middleware; admin handlers and background
     /// writers consult it explicitly. See `src/maintenance/gate.rs`.
-    pub maintenance_gate: Arc<crate::maintenance::gate::MaintenanceGate>,
+    pub write_gate: Arc<crate::maintenance::gate::WriteGate>,
     /// Wakes the maintenance worker immediately when a job is created.
     pub maintenance_notify: Arc<tokio::sync::Notify>,
     /// Per-backend conditional-write verdicts from the startup capability

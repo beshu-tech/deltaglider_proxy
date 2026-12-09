@@ -66,7 +66,7 @@ pub async fn run_now(
     // not write into a destination a maintenance job is rewriting.
     if let Some(why) = state
         .s3_state
-        .maintenance_gate
+        .write_gate
         .run_blocked(&rule.destination.bucket, rule.replicate_deletes)
     {
         return Err(AdminError::conflict(format!(
@@ -167,7 +167,7 @@ pub async fn run_now(
     // run appears in the jobs list as `running` with live progress via the
     // existing run-history polling — the client polls, it does not wait here.
     let engine = state.s3_state.engine.load().clone();
-    let maintenance_gate = state.s3_state.maintenance_gate.clone();
+    let write_gate = state.s3_state.write_gate.clone();
     let max_failures_retained = repl.max_failures_retained;
     let object_timeout = replication::scheduler::object_timeout(&repl);
     let object_skip_after_failures = repl.object_skip_after_failures;
@@ -194,7 +194,7 @@ pub async fn run_now(
                 heartbeat_secs,
             }),
             concurrency,
-            Some(maintenance_gate),
+            Some(write_gate),
             lease.clone(),
             Some(health),
         )

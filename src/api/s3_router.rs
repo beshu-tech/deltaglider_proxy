@@ -699,7 +699,7 @@ where
         // signature is verified: the 503 names internal state that an
         // unauthenticated caller must not learn. See src/maintenance/gate.rs.
         .layer(middleware::from_fn(
-            crate::maintenance::gate::maintenance_gate_middleware,
+            crate::maintenance::gate::write_gate_middleware,
         ))
         // After SigV4 set the principal: its READ spool reservations count against its share.
         .layer(middleware::from_fn(principal_spool_scope))
@@ -714,7 +714,7 @@ where
         .layer(axum::Extension(iam_state.clone()))
         .layer(axum::Extension(public_prefix_snapshot.clone()))
         .layer(axum::Extension(admission_chain.clone()))
-        .layer(axum::Extension(state.maintenance_gate.clone()))
+        .layer(axum::Extension(state.write_gate.clone()))
         .layer(axum::Extension(
             crate::coordination::health::BackendHealthGate {
                 health: state.backend_health.clone(),
@@ -826,7 +826,7 @@ mod backend_share_tests {
     async fn the_write_count_reaches_the_hook_through_the_router() {
         let config = Config::default();
         let (app, state) = router_and_state(&config).await;
-        let gate = state.maintenance_gate.clone();
+        let gate = state.write_gate.clone();
 
         // A busy bucket: 503, and not in flight at any point after it.
         gate.set_busy("downloads");

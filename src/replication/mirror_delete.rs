@@ -13,7 +13,7 @@
 //! reclaim, instead of once per key.
 
 use crate::deltaglider::{DeleteItem, DeleteOutcome, DynEngine, EngineError};
-use crate::maintenance::gate::{admit_all, MaintenanceGate, WriteRefusal};
+use crate::maintenance::gate::{admit_all, WriteGate, WriteRefusal};
 use crate::transfer::admitted;
 use crate::transfer::CopyClass;
 use futures::StreamExt;
@@ -180,7 +180,7 @@ async fn source_presence(
 /// [`MirrorOutcome::Deferred`] when the gate refuses them.
 pub(crate) async fn delete_mirrored(
     engine: &DynEngine,
-    gate: Option<&std::sync::Arc<MaintenanceGate>>,
+    gate: Option<&std::sync::Arc<WriteGate>>,
     src_bucket: &str,
     dst_bucket: &str,
     items: &[MirrorDelete],

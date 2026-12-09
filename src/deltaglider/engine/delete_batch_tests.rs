@@ -202,7 +202,7 @@ async fn the_post_commit_step_of_a_key_survives_a_cut_caller() {
         sink.lock().push(key.to_string());
         Box::pin(async {})
     });
-    let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+    let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
     let counted =
         crate::maintenance::gate::Counted::By(Arc::new(gate.begin_write("b").commit_count()));
 

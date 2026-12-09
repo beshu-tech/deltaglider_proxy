@@ -303,7 +303,7 @@ pub(super) async fn complete_multipart_upload(
             let parts = requested_parts.clone();
             // The store is a write of the bucket until its body ends, also
             // after the 200 went out: the maintenance drain waits for it.
-            let gate_write = svc.state.maintenance_gate.begin_body_write(&input.bucket);
+            let gate_write = svc.state.write_gate.begin_body_write(&input.bucket);
             // The response body polls this work, outside the request task.
             let scope = crate::deltaglider::spool::current_scope();
             let work = crate::deltaglider::spool::scoped_in(scope, async move {
@@ -1241,7 +1241,7 @@ mod multipart_cost_tests {
             )
             .await;
         assert!(cut, "the store ended before the request was cut");
-        assert_eq!(state.maintenance_gate.inflight_writes("b"), 0);
+        assert_eq!(state.write_gate.inflight_writes("b"), 0);
         assert!(
             state.engine.load().head("b", "a/photo.jpg").await.is_err(),
             "a cut request stored the object"

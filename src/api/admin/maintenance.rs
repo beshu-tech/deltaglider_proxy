@@ -374,7 +374,7 @@ pub async fn start_backfill(
                 current_unix_seconds(),
             );
             // Gate from CREATION: no create→claim window for writes.
-            state.s3_state.maintenance_gate.sync_from(&db);
+            state.s3_state.write_gate.sync_from(&db);
             created
         };
         match created {
@@ -634,7 +634,7 @@ pub async fn start_migrate(
         // the flip (this is what makes migrate race-free, unlike the old
         // handler). The transient staging route is gated too: admin
         // copy/move endpoints could otherwise write through it mid-copy.
-        state.s3_state.maintenance_gate.sync_from(&db);
+        state.s3_state.write_gate.sync_from(&db);
         created
     };
     let Some(job_id) = created else {
@@ -713,7 +713,7 @@ pub async fn cancel_job(
         // A job that never ran settles now, and its gate (bucket AND, for
         // migrate, the staging route) goes with the row. A migrate that
         // ran turns `cancelling`: the worker unwinds it.
-        state.s3_state.maintenance_gate.sync_from(&db);
+        state.s3_state.write_gate.sync_from(&db);
         (outcome, job)
     };
     match outcome {
@@ -778,7 +778,7 @@ pub async fn bucket_status(
     // They differ: a cancelled migrate releases the source while it still
     // removes its staged copies, and a migrate in `cleanup` no longer gates
     // the bucket. "Uploads are unavailable" follows `writes_blocked`.
-    let busy = state.s3_state.maintenance_gate.is_busy(&bucket);
+    let busy = state.s3_state.write_gate.is_busy(&bucket);
     Ok(Json(serde_json::json!({
         "active": job.map(|j| MaintenanceJobView {
             writes_blocked: Some(busy),

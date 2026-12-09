@@ -159,9 +159,9 @@ async fn a_job_on_a_gated_backend_waits_and_sends_nothing() {
     );
     assert!(e.claim().await.is_none(), "claimed again at once");
     assert!(
-        e.state.maintenance_gate.is_busy("b") || {
-            e.state.maintenance_gate.sync_from(&*e.db.lock().await);
-            e.state.maintenance_gate.is_busy("b")
+        e.state.write_gate.is_busy("b") || {
+            e.state.write_gate.sync_from(&*e.db.lock().await);
+            e.state.write_gate.is_busy("b")
         },
         "the waiting job's write gate is open"
     );
@@ -929,7 +929,7 @@ async fn a_reencrypt_that_waits_for_disk_resumes_on_the_real_clock_and_drains_th
         .spool_dir()
         .gate()
         .set(crate::disk_watch::Level::Ok);
-    let gate = e.state.maintenance_gate.clone();
+    let gate = e.state.write_gate.clone();
     let row = |id| {
         let db = e.db.clone();
         async move { db.lock().await.maintenance_job_by_id(id).unwrap().unwrap() }
@@ -1021,7 +1021,7 @@ async fn a_reencrypt_without_the_write_gate_sets_no_mark_and_never_drains() {
         .spool_dir()
         .gate()
         .set(crate::disk_watch::Level::Ok);
-    let gate = e.state.maintenance_gate.clone();
+    let gate = e.state.write_gate.clone();
     let row = |id| {
         let db = e.db.clone();
         async move { db.lock().await.maintenance_job_by_id(id).unwrap().unwrap() }
@@ -1064,8 +1064,8 @@ async fn a_reencrypt_without_the_write_gate_sets_no_mark_and_never_drains() {
 /// its ceiling (the request timeout, so no request outlives it).
 #[tokio::test]
 async fn a_job_that_runs_again_closes_the_gate_before_it_drains_the_deletes() {
-    use crate::maintenance::gate::{MaintenanceGate, WriteKind};
-    let gate = Arc::new(MaintenanceGate::new());
+    use crate::maintenance::gate::{WriteGate, WriteKind};
+    let gate = Arc::new(WriteGate::new());
     gate.set_busy("b");
     gate.mark_disk_deferred(5, current_unix_seconds() + 600);
     let _in_flight_delete = gate.begin_write("b");
@@ -1118,7 +1118,7 @@ async fn a_reencrypt_whose_objects_need_no_spool_runs_at_a_full_spool_disk() {
             .unwrap();
     assert_eq!(row.status, "completed", "{row:?}");
     assert_eq!(row.objects_failed, 0, "{row:?}");
-    assert!(!e.state.maintenance_gate.is_disk_deferred(id));
+    assert!(!e.state.write_gate.is_disk_deferred(id));
 }
 
 /// An object that DOES need a spool file meets the spool gate in its own
@@ -1252,7 +1252,7 @@ async fn a_disk_wait_marks_the_gate_only_in_the_phases_where_it_is_safe() {
         }
         let job = e.claim().await.unwrap();
         let id = job.id;
-        e.state.maintenance_gate.sync_from(&*e.db.lock().await);
+        e.state.write_gate.sync_from(&*e.db.lock().await);
         e.run(job).await;
         let row =
             e.db.lock()
@@ -1262,7 +1262,7 @@ async fn a_disk_wait_marks_the_gate_only_in_the_phases_where_it_is_safe() {
                 .unwrap();
         assert_eq!(row.status, "queued", "{kind} {phase}: {row:?}");
         assert_eq!(
-            e.state.maintenance_gate.has_disk_mark(id),
+            e.state.write_gate.has_disk_mark(id),
             marked,
             "{kind} in phase {phase}"
         );

@@ -163,7 +163,7 @@ impl<'a> WalkDriver<'a> {
         let engine = s.engine.clone();
         let src_bucket = rule.source.bucket.clone();
         let dst_bucket = rule.destination.bucket.clone();
-        let gate = s.ctrl.maintenance_gate.clone();
+        let gate = s.ctrl.write_gate.clone();
         self.inflight.push(Box::pin(async move {
             execute_deletes(&engine, gate.as_ref(), &src_bucket, &dst_bucket, items).await
         }));
@@ -345,7 +345,7 @@ impl<'a> WalkDriver<'a> {
                 // unsettled while the run stops as deferred. The RAII guard
                 // rides in the copy future — a kill dropping it releases it.
                 let admitted = match crate::maintenance::gate::admit_stores(
-                    s.ctrl.maintenance_gate.as_ref(),
+                    s.ctrl.write_gate.as_ref(),
                     &[&s.ctrl.dest_bucket],
                 ) {
                     Err(refusal) => {

@@ -146,7 +146,7 @@ pub struct GateArm {
     /// that the gate answers names it.
     pub kind: String,
     /// The source bucket of a migrate: the one key that a pre-flip unwind
-    /// releases before its row settles (see `MaintenanceGate::release_for_unwind`).
+    /// releases before its row settles (see `WriteGate::release_for_unwind`).
     pub migrate_source: bool,
 }
 
@@ -347,7 +347,7 @@ impl JobsDb {
     }
 
     /// The write-gate arms of the active jobs: the ONE input of
-    /// [`super::gate::MaintenanceGate::sync_from`]. Kind/phase-aware: a
+    /// [`super::gate::WriteGate::sync_from`]. Kind/phase-aware: a
     /// backfill gates its bucket; a reencrypt gates it unless its rewrites
     /// are conditional (`ReencryptParams::conditional_writes`: every write
     /// of the job is conditional on the object it read, so a client write

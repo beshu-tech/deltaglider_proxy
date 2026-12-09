@@ -2918,7 +2918,7 @@ mod tests {
             matches!(head.storage_info, crate::types::StorageInfo::Delta { .. }),
             "fixture must store a2.zip as a delta"
         );
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let admitted =
             crate::maintenance::gate::admit_stores(Some(&gate), &["dst"]).expect("admitted");
         let release = Arc::new(tokio::sync::Notify::new());
@@ -3027,7 +3027,7 @@ mod tests {
             "src/p/b.zip",
             Arc::new(|| futures::future::pending::<()>().boxed()),
         );
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let admitted =
             crate::maintenance::gate::admit_stores(Some(&gate), &["dst"]).expect("admitted");
         let eng = engine.clone();
@@ -4310,15 +4310,13 @@ mod multipart_abort_tests {
 
     /// Runs a streamed copy under an admission, with a Complete that stays
     /// pending until released; cuts the caller there.
-    async fn cut_during_a_held_complete() -> (
-        Arc<crate::maintenance::gate::MaintenanceGate>,
-        Arc<AbortSpy>,
-    ) {
+    async fn cut_during_a_held_complete(
+    ) -> (Arc<crate::maintenance::gate::WriteGate>, Arc<AbortSpy>) {
         let spy = AbortSpy::new(vec![7u8; 64]);
         spy.hold_complete.store(true, Ordering::Relaxed);
         let (engine, spy) = spy_engine(spy);
         let meta = spy.src_meta.clone();
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let admitted =
             crate::maintenance::gate::admit_stores(Some(&gate), &["dstb"]).expect("admitted");
         let task = tokio::spawn(async move {
@@ -4389,7 +4387,7 @@ mod multipart_abort_tests {
         spy.hold_complete.store(true, Ordering::Relaxed);
         let (engine, spy) = spy_engine(spy);
         let meta = spy.src_meta.clone();
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let admitted =
             crate::maintenance::gate::admit_stores(Some(&gate), &["dstb"]).expect("admitted");
         let count = crate::maintenance::gate::Counted::By(Arc::new(admitted.commit_count()));
@@ -4876,7 +4874,7 @@ mod counted_delete_tests {
             .store("dst", "p/k.jpg", &[7u8; 64], None, Default::default())
             .await
             .unwrap();
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let admitted =
             crate::maintenance::gate::admit_all(Some(&gate), &["dst"]).expect("admitted");
         let release = Arc::new(tokio::sync::Notify::new());
@@ -4989,7 +4987,7 @@ mod counted_delete_tests {
         // Warm the metadata cache: a delete that skips its invalidation
         // leaves this entry to answer the HEAD below.
         engine.head("dst", "p/k.jpg").await.unwrap();
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let write = gate.begin_write("dst");
         let counted = crate::maintenance::gate::Counted::By(Arc::new(write.commit_count()));
         let release = hold(
@@ -5046,7 +5044,7 @@ mod counted_delete_tests {
             .await
             .unwrap();
         engine.head("dst", "p/k.jpg").await.unwrap();
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let counted =
             crate::maintenance::gate::Counted::By(Arc::new(gate.begin_write("dst").commit_count()));
         let release = hold(
@@ -5092,7 +5090,7 @@ mod counted_delete_tests {
             .await
             .unwrap();
         assert!(engine.storage().has_reference("dst", "p").await.unwrap());
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let admitted =
             crate::maintenance::gate::admit_all(Some(&gate), &["dst"]).expect("admitted");
         let release = hold(

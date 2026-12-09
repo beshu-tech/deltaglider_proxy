@@ -221,7 +221,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     pub fn gate_write<'g>(
         &self,
         lock: &'g super::conditional::ObjectWriteGuard,
-    ) -> Result<super::conditional::WriteGate<'g>, EngineError> {
+    ) -> Result<super::conditional::GatedKey<'g>, EngineError> {
         let gate = lock.gate(true)?;
         self.backend_accepts_new_key(&gate)?;
         Ok(gate)
@@ -231,7 +231,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// destination backend (a job copy of a key that key validation lets pass).
     fn backend_accepts_new_key(
         &self,
-        gate: &super::conditional::WriteGate<'_>,
+        gate: &super::conditional::GatedKey<'_>,
     ) -> Result<(), EngineError> {
         match self
             .storage
@@ -246,7 +246,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     pub(super) fn gate_marker<'g>(
         &self,
         lock: &'g super::conditional::ObjectWriteGuard,
-    ) -> Result<super::conditional::WriteGate<'g>, EngineError> {
+    ) -> Result<super::conditional::GatedKey<'g>, EngineError> {
         let gate = lock.gate(false)?;
         self.backend_accepts_new_key(&gate)?;
         Ok(gate)
@@ -257,7 +257,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     pub(super) fn gate_rewrite<'g>(
         &self,
         lock: &'g super::conditional::ObjectWriteGuard,
-    ) -> Result<super::conditional::WriteGate<'g>, EngineError> {
+    ) -> Result<super::conditional::GatedKey<'g>, EngineError> {
         lock.gate(true)
     }
 

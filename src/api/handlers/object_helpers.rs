@@ -942,7 +942,7 @@ mod dropped_write_tests {
     }
 
     fn counted() -> crate::maintenance::gate::Counted {
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         crate::maintenance::gate::Counted::By(Arc::new(gate.begin_write("b").commit_count()))
     }
 

@@ -133,11 +133,11 @@ pub struct ObjectWriteGuard {
 /// Proof that the key under an [`ObjectWriteGuard`] passed the write gate of
 /// the guard's origin. Only `ObjectWriteGuard::gate` makes one, so a writer
 /// that asks for it cannot store bytes under a refused key.
-pub struct WriteGate<'g> {
+pub struct GatedKey<'g> {
     lock: &'g ObjectWriteGuard,
 }
 
-impl<'g> WriteGate<'g> {
+impl<'g> GatedKey<'g> {
     /// The write lock of the gated key.
     pub fn lock(&self) -> &'g ObjectWriteGuard {
         self.lock
@@ -162,14 +162,14 @@ impl<'g> WriteGate<'g> {
 impl ObjectWriteGuard {
     /// THE write gate of the key under this guard: the rule of its origin
     /// (`validate_ingest`; a data write also refuses a folder-marker key).
-    pub(super) fn gate(&self, data: bool) -> Result<WriteGate<'_>, EngineError> {
+    pub(super) fn gate(&self, data: bool) -> Result<GatedKey<'_>, EngineError> {
         let checked = if data {
             self.object.validate_data_ingest(self.origin)
         } else {
             self.object.validate_ingest(self.origin)
         };
         checked.map_err(|e| EngineError::KeyRefused(e.to_string()))?;
-        Ok(WriteGate { lock: self })
+        Ok(GatedKey { lock: self })
     }
 
     /// A handle on the commit flag: true once a write under this guard
@@ -776,7 +776,7 @@ mod tests {
         ];
         let proofs = [
             "ObjectWriteGuard",
-            "WriteGate",
+            "GatedKey",
             "PutObject",
             "PassthroughWrite",
         ];
@@ -800,7 +800,7 @@ mod tests {
     }
 
     /// Every engine function that stores bytes under a key asks for the
-    /// write gate of the key's origin: it takes the [`WriteGate`] proof or
+    /// write gate of the key's origin: it takes the [`GatedKey`] proof or
     /// calls a gate itself. A writer that checks only `lock.covers()` (the
     /// copy fast path did) stores under a key that a client write refuses.
     #[test]
@@ -819,7 +819,7 @@ mod tests {
             ".create_multipart_upload(",
         ];
         const GATES: &[&str] = &[
-            "WriteGate",
+            "GatedKey",
             "gate_write(",
             "gate_marker(",
             "gate_rewrite(",

@@ -357,7 +357,7 @@ pub async fn run_rule(
     triggered_by: &str,
     next_due_delay_secs: i64,
     lease: Option<RunLease>,
-    maintenance_gate: Option<Arc<crate::maintenance::gate::MaintenanceGate>>,
+    write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
 ) -> Result<LifecycleRunOutcome, String> {
     let run_id = begin_run(db.as_ref(), rule, triggered_by).await?;
     run_begun_rule(
@@ -368,7 +368,7 @@ pub async fn run_rule(
         run_id,
         next_due_delay_secs,
         lease,
-        maintenance_gate,
+        write_gate,
     )
     .await
 }
@@ -400,7 +400,7 @@ pub async fn run_begun_rule(
     run_id: Option<i64>,
     next_due_delay_secs: i64,
     lease: Option<RunLease>,
-    maintenance_gate: Option<Arc<crate::maintenance::gate::MaintenanceGate>>,
+    write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
 ) -> Result<LifecycleRunOutcome, String> {
     let keeper = spawn_lease_keeper(db.clone(), &rule.name, lease.clone());
     let lease_alive = keeper
@@ -431,7 +431,7 @@ pub async fn run_begun_rule(
         max_failures_retained as usize,
         true,
         Some(ctx.clone()),
-        maintenance_gate.clone(),
+        write_gate.clone(),
         None,
     )
     .await;
@@ -567,7 +567,7 @@ async fn run_or_preview(
     response_cap: usize,
     execute: bool,
     ctx: Option<RunContext>,
-    maintenance_gate: Option<Arc<crate::maintenance::gate::MaintenanceGate>>,
+    write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
     progress: Option<&PreviewProgress>,
 ) -> Result<LifecycleRunOutcome, String> {
     // retain-newest is SET-RELATIVE (it ranks the whole prefix) and takes a
@@ -584,7 +584,7 @@ async fn run_or_preview(
             response_cap,
             execute,
             ctx,
-            maintenance_gate,
+            write_gate,
             progress,
         )
         .await;
@@ -656,7 +656,7 @@ async fn run_or_preview(
     // batch between keys.
     let proceed = || {
         lease_alive.is_alive()
-            && !maintenance_write_bucket_busy(rule, maintenance_gate.as_ref())
+            && !maintenance_write_bucket_busy(rule, write_gate.as_ref())
             && stop_of(ctx.as_ref()).is_none()
     };
     // Set when an operator pause or kill stopped the run.
@@ -779,18 +779,14 @@ async fn run_or_preview(
                         // waits for at most this object's copy, and the next
                         // object defers the run. The cursor stays before the
                         // page, so the resume plans it again.
-                        let windows =
-                            match admit_write_windows(rule, maintenance_gate.as_ref(), true) {
-                                Ok(windows) => windows,
-                                Err(why) => {
-                                    info!(
-                                        "lifecycle rule '{}' deferring mid-page: {why}",
-                                        rule.name
-                                    );
-                                    deferred = true;
-                                    break;
-                                }
-                            };
+                        let windows = match admit_write_windows(rule, write_gate.as_ref(), true) {
+                            Ok(windows) => windows,
+                            Err(why) => {
+                                info!("lifecycle rule '{}' deferring mid-page: {why}", rule.name);
+                                deferred = true;
+                                break;
+                            }
+                        };
                         match plan_action(db.as_ref(), engine, &windows, rule, &key, &meta, &action)
                             .await
                         {
@@ -856,7 +852,7 @@ async fn run_or_preview(
             // The admission of the page's delete batch: `proceed` asks the
             // gate again before each key, so a job that arms meanwhile waits
             // for one key's delete.
-            let windows = match admit_write_windows(rule, maintenance_gate.as_ref(), false) {
+            let windows = match admit_write_windows(rule, write_gate.as_ref(), false) {
                 Ok(windows) => windows,
                 Err(why) => {
                     info!(
@@ -901,7 +897,7 @@ async fn run_or_preview(
         // A write bucket that became blocked during the page (a maintenance
         // job, or the encryption witness) defers the run BEFORE the cursor
         // passes this page: the objects it held back are done on resume.
-        if execute && maintenance_write_bucket_busy(rule, maintenance_gate.as_ref()) {
+        if execute && maintenance_write_bucket_busy(rule, write_gate.as_ref()) {
             info!(
                 "lifecycle rule '{}' deferring after a page — a write bucket is blocked",
                 rule.name
@@ -1011,7 +1007,7 @@ async fn run_or_preview_retain_newest(
     response_cap: usize,
     execute: bool,
     ctx: Option<RunContext>,
-    maintenance_gate: Option<Arc<crate::maintenance::gate::MaintenanceGate>>,
+    write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
     progress: Option<&PreviewProgress>,
 ) -> Result<LifecycleRunOutcome, String> {
     // Defensive guard: a count-0 retain rule would delete every qualifying
@@ -1068,7 +1064,7 @@ async fn run_or_preview_retain_newest(
         // Mid-run maintenance defer: a write bucket (source or transition dest)
         // became gated mid-run. Abort — the next scheduled run re-collects the
         // WHOLE set once maintenance clears. execute-only (preview never writes).
-        if execute && maintenance_write_bucket_busy(rule, maintenance_gate.as_ref()) {
+        if execute && maintenance_write_bucket_busy(rule, write_gate.as_ref()) {
             info!(
                 "lifecycle rule '{}' deferring mid-run — a write bucket is under maintenance",
                 rule.name
@@ -1233,7 +1229,7 @@ async fn run_or_preview_retain_newest(
     // reencrypt/migrate drain waits for it instead of racing our deletes
     // (H22). If a job armed between collect and here, defer the entire act
     // phase rather than delete into a bucket being rewritten.
-    let windows = match admit_write_windows(rule, maintenance_gate.as_ref(), false) {
+    let windows = match admit_write_windows(rule, write_gate.as_ref(), false) {
         Ok(windows) => windows,
         Err(why) => {
             info!(
@@ -1274,7 +1270,7 @@ async fn run_or_preview_retain_newest(
         .map_or_else(LeaseAlive::always, |c| c.lease_alive.clone());
     let proceed = || {
         lease_alive.is_alive()
-            && !maintenance_write_bucket_busy(rule, maintenance_gate.as_ref())
+            && !maintenance_write_bucket_busy(rule, write_gate.as_ref())
             && stop_of(ctx.as_ref()).is_none()
     };
     delete_planned(
@@ -2016,7 +2012,7 @@ fn retain_newest_may_delete(collect_incomplete: bool, budget_truncated: bool) ->
 
 fn maintenance_write_bucket_busy(
     rule: &LifecycleRule,
-    gate: Option<&Arc<crate::maintenance::gate::MaintenanceGate>>,
+    gate: Option<&Arc<crate::maintenance::gate::WriteGate>>,
 ) -> bool {
     let Some(gate) = gate else {
         return false;
@@ -2034,7 +2030,7 @@ fn maintenance_write_bucket_busy(
 /// check sees the job and we defer (`Err`) with every guard dropped.
 fn admit_write_windows(
     rule: &LifecycleRule,
-    gate: Option<&Arc<crate::maintenance::gate::MaintenanceGate>>,
+    gate: Option<&Arc<crate::maintenance::gate::WriteGate>>,
     storing: bool,
 ) -> Result<crate::maintenance::gate::Admitted, String> {
     // `storing`: the window of copies (a transition stores into its
@@ -2686,7 +2682,7 @@ mod tests {
             )]),
             witnessed: Default::default(),
         });
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let probe = engine.clone();
         gate.set_write_refusal_probe(Arc::new(move |b: &str| probe.write_refusal(b)));
         let db = jobs_db();
@@ -2730,7 +2726,7 @@ mod tests {
             db.lifecycle_set_continuation_token(&rule.name, Some("tok"), "b|")
                 .unwrap();
         }
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         gate.set_busy("b");
         let before = crate::lifecycle::current_unix_seconds();
 
@@ -2797,7 +2793,7 @@ mod tests {
             }
             n
         };
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         // Each object asks the gate once for "dst" (its admission): the
         // third ask is the one after the job armed.
         let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2855,8 +2851,8 @@ mod tests {
 
     /// Every bucket's disk is at level critical (the disk probe of the
     /// maintenance gate refuses a store anywhere).
-    fn full_disk_gate() -> Arc<crate::maintenance::gate::MaintenanceGate> {
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+    fn full_disk_gate() -> Arc<crate::maintenance::gate::WriteGate> {
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         gate.set_disk_refusal_probe(Arc::new(|b: &str| {
             Some(format!("the disk of '{b}' is full"))
         }));
@@ -2916,7 +2912,7 @@ mod tests {
             .await
             .lifecycle_ensure_state(&rule.name, 0)
             .unwrap();
-        let run = |gate: Arc<crate::maintenance::gate::MaintenanceGate>| {
+        let run = |gate: Arc<crate::maintenance::gate::WriteGate>| {
             super::run_rule(
                 Some(db.clone()),
                 &engine,
@@ -2936,7 +2932,7 @@ mod tests {
             engine.head("b", "x/1.bin").await.is_ok(),
             "the source stays"
         );
-        let out = run(Arc::new(crate::maintenance::gate::MaintenanceGate::new()))
+        let out = run(Arc::new(crate::maintenance::gate::WriteGate::new()))
             .await
             .unwrap();
         assert_eq!(out.objects_moved, 2, "{out:?}");
@@ -2965,7 +2961,7 @@ mod tests {
             .lifecycle_ensure_state(&rule.name, 0)
             .unwrap();
 
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         gate.set_write_refusal_probe(Arc::new(move |bucket: &str| {
             (bucket == "dst" && asks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 >= 3)
@@ -3171,7 +3167,7 @@ mod tests {
             .await
             .lifecycle_ensure_state(&rule.name, 0)
             .unwrap();
-        let gate = Arc::new(crate::maintenance::gate::MaintenanceGate::new());
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         gate.set_write_refusal_probe(Arc::new(move |bucket: &str| {
             (bucket == "b" && asks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 >= 4)
