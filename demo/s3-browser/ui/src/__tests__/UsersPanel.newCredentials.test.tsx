@@ -6,7 +6,7 @@
  * secret flashed for one render and was gone. The secret now sits in a modal
  * that only the admin's explicit "I have copied it" closes.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -26,6 +26,7 @@ function Host() {
       value={{ subPath: 'access/users', navigate: (url) => setSearch(url.includes('?') ? url.slice(url.indexOf('?')) : '') }}
     >
       <UsersPanel search={search} />
+      <output data-testid="url-search">{search}</output>
     </NavigationContext.Provider>
   );
 }
@@ -62,8 +63,9 @@ async function expectSecretModal(user: ReturnType<typeof userEvent.setup>, ak: s
   const dialog = await screen.findByRole('dialog', { name: /save these credentials/i });
   expect(within(dialog).getByText(SECRET)).toBeInTheDocument();
   expect(within(dialog).getByText(ak)).toBeInTheDocument();
-  // The URL now names the new user; the secret must survive that.
-  await new Promise((r) => setTimeout(r, 50));
+  // The URL now names the new user; the secret must survive the URL-sync effect that follows.
+  await waitFor(() => expect(screen.getByTestId('url-search')).toHaveTextContent(/user=/));
+  await act(async () => {});
   expect(screen.getByRole('dialog', { name: /save these credentials/i })).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: /copy secret key/i })).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: /i have copied it/i }));
@@ -74,7 +76,9 @@ test('creating a user shows the generated secret until the admin dismisses it', 
   const user = userEvent.setup();
   renderWithQuery(<Host />);
   await user.click(await screen.findByRole('button', { name: /new/i }));
-  await user.type(screen.getByPlaceholderText('e.g. ci-bot'), 'ci-uploader');
+  // One input event: typing 11 keys re-rendered the whole form 11 times.
+  await user.click(screen.getByPlaceholderText('e.g. ci-bot'));
+  await user.paste('ci-uploader');
   await user.click(screen.getByRole('button', { name: /create user/i }));
   await expectSecretModal(user, 'AKNEW');
 });
