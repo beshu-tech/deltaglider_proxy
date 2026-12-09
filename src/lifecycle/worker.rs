@@ -3488,3 +3488,7 @@ mod heartbeat_db_error_tests {
         assert!(alive, "one failed renew marked a live lease lost");
     }
 }
+
+#[cfg(test)]
+#[path = "walk_tests.rs"]
+mod walk_tests;

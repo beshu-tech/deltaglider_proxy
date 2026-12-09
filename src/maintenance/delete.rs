@@ -519,3 +519,7 @@ mod tests {
         assert_eq!(shown_total(0, 0, 0), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "delete_walk_tests.rs"]
+mod walk_tests;
