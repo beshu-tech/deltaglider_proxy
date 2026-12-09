@@ -28,3 +28,5 @@ mod prod_shape_tests;
 mod replication_env_tests;
 #[cfg(test)]
 mod review2_tests;
+#[cfg(test)]
+mod storage_identity_pin_tests;
