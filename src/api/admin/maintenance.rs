@@ -23,8 +23,8 @@
 
 use super::{AdminError, AdminState};
 use crate::api::admin::extract::AdminJson;
+use crate::config_db::job_store::{current_unix_seconds, CancelOutcome, JobRun, RunStatus};
 use crate::maintenance::migrate::{pick_transient_key, MigrateParams, MigrateTarget};
-use crate::maintenance::store::{current_unix_seconds, CancelOutcome, MaintenanceJob};
 use crate::maintenance::{display_percent, resolve_desired};
 use crate::storage::encrypting::conversion::OpenMode;
 use axum::extract::{Path, State};
@@ -40,7 +40,7 @@ pub struct MaintenanceJobView {
     pub id: i64,
     pub kind: String,
     pub bucket: String,
-    pub status: String,
+    pub status: RunStatus,
     pub phase: String,
     pub objects_total: Option<i64>,
     pub objects_done: i64,
@@ -72,8 +72,8 @@ pub struct MaintenanceJobView {
     pub finished_at: Option<i64>,
 }
 
-impl From<MaintenanceJob> for MaintenanceJobView {
-    fn from(j: MaintenanceJob) -> Self {
+impl From<JobRun> for MaintenanceJobView {
+    fn from(j: JobRun) -> Self {
         let percent = display_percent(&j);
         Self {
             id: j.id,
@@ -81,16 +81,16 @@ impl From<MaintenanceJob> for MaintenanceJobView {
             bucket: j.bucket,
             status: j.status,
             phase: j.phase,
-            objects_total: j.objects_total,
-            objects_done: j.objects_done,
-            objects_skipped: j.objects_skipped,
-            objects_failed: j.objects_failed,
-            objects_skipped_changed: j.objects_changed,
-            bytes_done: j.bytes_done,
+            objects_total: j.counters.total,
+            objects_done: j.counters.processed,
+            objects_skipped: j.counters.skipped,
+            objects_failed: j.counters.failed,
+            objects_skipped_changed: j.counters.changed,
+            bytes_done: j.counters.bytes,
             percent,
             writes_blocked: None,
             may_cancel: None,
-            triggered_by: j.triggered_by,
+            triggered_by: Some(j.origin),
             created_at: j.created_at,
             started_at: j.started_at,
             finished_at: j.finished_at,
@@ -230,7 +230,7 @@ pub async fn start_reencrypt(
         if req.open_window {
             // An active job first: never open a window for a job that
             // cannot be queued.
-            match db.lock().await.maintenance_active_job_for_bucket(&key) {
+            match db.lock().await.jobs().oneoff_holder_of_bucket(&key) {
                 Ok(None) => {}
                 Ok(Some(_)) => {
                     errors.push(refuse(ALREADY_ACTIVE.into()));
@@ -365,7 +365,7 @@ pub async fn start_backfill(
         }
         let created = {
             let db = db.lock().await;
-            let created = db.maintenance_create_job(
+            let created = db.jobs().oneoff_create(
                 crate::maintenance::backfill::KIND,
                 &key,
                 "counting",
@@ -622,7 +622,7 @@ pub async fn start_migrate(
         serde_json::to_string(&params).map_err(|e| AdminError::internal(e.to_string()))?;
     let created = {
         let db = db.lock().await;
-        let created = db.maintenance_create_job(
+        let created = db.jobs().oneoff_create(
             "migrate",
             &bucket_key,
             "stage",
@@ -681,10 +681,10 @@ pub async fn delete_finished_job(
 ) -> Result<(), AdminError> {
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
     let db = db.lock().await;
-    if db.maintenance_job_by_id(id)?.is_none() {
+    if db.jobs().run(id)?.is_none() {
         return Err(AdminError::not_found(format!("job {id} not found")));
     }
-    if !db.maintenance_delete_finished_job(id)? {
+    if !db.jobs().oneoff_delete_finished(id)? {
         return Err(AdminError::conflict(
             "the job is still active: cancel it first",
         ));
@@ -708,8 +708,8 @@ pub async fn cancel_job(
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
     let (outcome, job) = {
         let db = db.lock().await;
-        let job = db.maintenance_job_by_id(id)?;
-        let outcome = db.maintenance_request_cancel(id)?;
+        let job = db.jobs().run(id)?;
+        let outcome = db.jobs().oneoff_request_cancel(id)?;
         // A job that never ran settles now, and its gate (bucket AND, for
         // migrate, the staging route) goes with the row. A migrate that
         // ran turns `cancelling`: the worker unwinds it.
@@ -766,7 +766,8 @@ pub async fn bucket_status(
         .and_then(|t| super::auth::bucket_view_session(&state, &t, client_ip, &bucket))
         .ok_or_else(|| AdminError::forbidden("the session may not list this bucket"))?;
     let jobs = super::with_jobs_db(&state, "read bucket maintenance status", |db| {
-        db.maintenance_active_jobs_for_bucket(&bucket.to_ascii_lowercase())
+        db.jobs()
+            .oneoff_active_for_bucket(&bucket.to_ascii_lowercase())
     })
     .await?;
     let (deletes, mut holding): (Vec<_>, Vec<_>) = jobs
@@ -794,7 +795,7 @@ pub async fn bucket_status(
 /// Pure: the delete jobs of a bucket as the viewer sees them, each with
 /// whether the viewer may cancel it.
 fn delete_job_views(
-    jobs: Vec<MaintenanceJob>,
+    jobs: Vec<JobRun>,
     viewer: &crate::maintenance::delete::Principal,
 ) -> Vec<MaintenanceJobView> {
     jobs.into_iter()
@@ -821,37 +822,27 @@ mod delete_view_tests {
         }
     }
 
-    fn delete_job(id: i64, owner: Principal, triggered_by: &str) -> MaintenanceJob {
-        MaintenanceJob {
-            id,
-            kind: crate::maintenance::delete::KIND.into(),
-            bucket: "releases".into(),
-            status: "running".into(),
-            phase: "delete".into(),
-            objects_total: None,
-            objects_done: 0,
-            objects_skipped: 0,
-            objects_failed: 0,
-            bytes_done: 0,
-            continuation_token: None,
-            last_error: None,
-            triggered_by: Some(triggered_by.into()),
-            params: Some(
-                serde_json::to_string(&DeleteParams {
-                    prefixes: vec!["a/".into()],
-                    keys: vec![],
-                    principal: owner,
-                    expected: 0,
-                })
-                .unwrap(),
-            ),
-            created_at: 1,
-            started_at: None,
-            finished_at: None,
-            updated_at: 1,
-            objects_adopted: 0,
-            objects_changed: 0,
-        }
+    fn delete_job(id: i64, owner: Principal, triggered_by: &str) -> JobRun {
+        let mut j = JobRun::oneoff_for_test(
+            crate::maintenance::delete::KIND,
+            "releases",
+            RunStatus::Running,
+            "delete",
+        );
+        j.id = id;
+        j.origin = triggered_by.into();
+        j.created_at = 1;
+        j.updated_at = 1;
+        j.params = Some(
+            serde_json::to_string(&DeleteParams {
+                prefixes: vec!["a/".into()],
+                keys: vec![],
+                principal: owner,
+                expected: 0,
+            })
+            .unwrap(),
+        );
+        j
     }
 
     /// The flag follows the stored principal, never the display label: a

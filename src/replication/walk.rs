@@ -183,7 +183,7 @@ pub fn resume_list_token(dir: &str, w: &str) -> Option<String> {
 // Cursor
 // ---------------------------------------------------------------------------
 
-/// Scope-stamped walk cursor persisted in `replication_state.continuation_token`.
+/// Scope-stamped walk cursor persisted as the run cursor in `job_runs.cursor`.
 /// `pos` is the watermark: a relative path (object or dir). Everything ≤ pos
 /// is settled; the walk resumes via `resume_action` against it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

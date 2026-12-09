@@ -7,7 +7,7 @@
 //! `settle_run` in the parent module.
 
 use super::*;
-use crate::replication::state_store::{ParityCacheEntry, ParitySide};
+use crate::replication::parity_store::{ParityCacheEntry, ParitySide};
 
 /// What one run needs, fixed for the whole walk.
 pub(super) struct RunScope<'a> {
@@ -431,7 +431,12 @@ impl<'a> WalkDriver<'a> {
                         if s.was_resumed && !self.first_list_done {
                             flags.poison_cleared_any = true;
                             let db = s.db.lock().await;
-                            let _ = db.replication_set_continuation_token(&rule.name, None);
+                            let _ = db.jobs().rule_set_cursor(
+                                RuleKind::Replication,
+                                &rule.name,
+                                None,
+                                None,
+                            );
                         }
                         ring_failure(s, "", "", &format!("list failed: {msg}")).await;
                         totals.errors += 1;
@@ -719,8 +724,14 @@ impl Checkpointer {
             let _ = db.replication_clear_object_failure(&s.rule.name, &k);
         }
         let persist = db
-            .replication_set_continuation_token(&s.rule.name, cursor_json.as_deref())
-            .and_then(|_| db.replication_update_run_progress(s.run_id, *totals));
+            .jobs()
+            .rule_set_cursor(
+                RuleKind::Replication,
+                &s.rule.name,
+                cursor_json.as_deref(),
+                None,
+            )
+            .and_then(|_| db.jobs().rule_run_progress(s.run_id, (*totals).into()));
         let mut drained: Vec<NewEvent> = std::mem::take(&mut *s.events_sink.lock());
         flush_page_events_locked(&db, &s.rule.name, &mut drained);
         drop(db);
@@ -853,7 +864,7 @@ pub(super) async fn drive_walk(
                 // Inline DB check — the ONLY pending db.lock of this task.
                 let killed_now = {
                     let g = s.db.lock().await;
-                    g.replication_run_cancel_requested(s.run_id).unwrap_or(false)
+                    g.jobs().run_cancel_requested(s.run_id).unwrap_or(false)
                 };
                 if killed_now {
                     flags.killed = true;

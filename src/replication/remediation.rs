@@ -10,7 +10,7 @@
 //! (notably: SkipIfDestExists + mismatch ⟹ re-run NEVER helps — the lie).
 
 use super::parity::FindingKind;
-use super::state_store::ObjectFailure;
+use super::parity_store::ObjectFailure;
 use crate::config_sections::ConflictPolicy;
 use serde::{Deserialize, Serialize};
 

@@ -65,7 +65,7 @@ storage:
 
 In the admin UI, the rules are on **Storage → Replication** (`/_/admin/storage/replication`). On that page, `enabled` is the switch **Run replication rules**, and `tick_interval` is the field **Check for due rules every**. The runs of every rule are also on **Storage → Jobs** (`/_/admin/jobs`).
 
-Rule-name grammar: `[A-Za-z0-9_.-]{1,64}`. The name `__event_consumer__` is reserved: the event consumer keeps its lease in a `replication_state` row of that name. The name is also the primary key in the `replication_state` DB table and the suffix of the job id (`replication:mirror-releases-to-dr`); see [Jobs](jobs.md) for the unified jobs API (run-now, pause/resume, runs, failures).
+Rule-name grammar: `[A-Za-z0-9_.-]{1,64}`. The name `__event_consumer__` is reserved: the event consumer keeps its lease in a `job_rules` row of that name. The name is also the name of the rule's row in the `job_rules` DB table and the suffix of the job id (`replication:mirror-releases-to-dr`); see [Jobs](jobs.md) for the unified jobs API (run-now, pause/resume, runs, failures).
 
 ## Conflict policies
 
@@ -109,9 +109,9 @@ The only guardrail is source absence: the rule deletes a destination object only
 
 - Rules are YAML-authored. Changes apply through the section PUT pipeline, and cycle detection runs on every load.
 - Runtime state lives in the encrypted jobs DB (`deltaglider_jobs.db`, next to the config DB, never synced):
-    - `replication_state`: one row per rule. Scheduling state + pause flag + lifetime counters + resume cursor + leader lease columns (the node-local lease; with a coordination bucket the authoritative lease is the S3 lease object, and these columns back the run-now/worker bookkeeping on the leader). The resume cursor is a scope-stamped position in the tree traversal of the reconcile walk, so an interrupted run resumes exactly where it stopped. The proxy discards a cursor in an incompatible earlier format, and the next run starts a fresh (idempotent) pass. `INSERT OR IGNORE` on config load preserves operator-set pause + lifetime counters across reloads.
-    - `replication_run_history`: append-only per-run records. CASCADE DELETE on rule removal.
-    - `replication_failures`: per-object error ring, bounded by `max_failures_retained`.
+    - `job_rules`: one row per rule, with its scheduling state, pause flag, lifetime counters and leader lease columns (the node-local lease; with a coordination bucket the authoritative lease is the S3 lease object, and these columns back the run-now/worker bookkeeping on the leader). `INSERT OR IGNORE` on config load preserves operator-set pause + lifetime counters across reloads.
+    - `job_runs`: one row per run, with its status, counters and resume cursor. The resume cursor is a scope-stamped position in the tree traversal of the reconcile walk, so an interrupted run resumes exactly where it stopped: the next run starts at the cursor of the newest run. The proxy discards a cursor in an incompatible earlier format, and the next run starts a fresh (idempotent) pass. A rule removal deletes its runs.
+    - `job_failures`: per-object error ring, bounded by `max_failures_retained`.
 - Boot reconciliation: on startup, the proxy flips to `failed` any `status='running'` rows that a previous process left, and it adds a diagnostic failure entry. This prevents zombie run rows.
 
 ## Static validation (`Config::check`)
@@ -156,7 +156,7 @@ Every copy goes through `engine.retrieve` → `engine.store`. That means:
 | List fails (source bucket gone) | Entire run marked `failed` with a single "list source failed" row. |
 | Planner error (malformed glob at runtime) | Entire run marked `failed`. Should never happen post-`Config::check`. |
 | All copies error out | Run marked `failed` even if some objects were skipped legitimately. |
-| Some copies error, some succeed | Run marked `completed_with_errors` with `errors > 0`. The next scheduled run tries the failed objects again. |
+| Some copies error, some succeed | Run marked `completed` with `errors > 0`. The next scheduled run tries the failed objects again. |
 
 ## Resumption
 

@@ -18,6 +18,7 @@
 //! need admin-side state are skipped, and a change that needs one of them
 //! is refused (see `TransitionCtx::Background`).
 
+use crate::config_db::job_store::RuleKind;
 use std::sync::Arc;
 
 use crate::api::handlers::AppState;
@@ -72,8 +73,15 @@ pub fn reconcile_job_rules(db: &crate::config_db::JobsDb, cfg: &Config) {
         .collect();
     let lifecycle: Vec<String> = cfg.lifecycle.rules.iter().map(|r| r.name.clone()).collect();
     for (what, result) in [
-        ("replication", db.replication_reconcile_rules(&replication)),
-        ("lifecycle", db.lifecycle_reconcile_rules(&lifecycle)),
+        (
+            "replication",
+            db.jobs()
+                .rules_reconcile(RuleKind::Replication, &replication),
+        ),
+        (
+            "lifecycle",
+            db.jobs().rules_reconcile(RuleKind::Lifecycle, &lifecycle),
+        ),
     ] {
         match result {
             Ok(0) => {}
@@ -84,12 +92,15 @@ pub fn reconcile_job_rules(db: &crate::config_db::JobsDb, cfg: &Config) {
     // A lifecycle rule enabled by this apply (or found at boot) without a
     // state row is first due one tick from now, so the Jobs page can show
     // when it first runs, and it never deletes on the next check.
-    let first_due = crate::lifecycle::state_store::first_due_at(
+    let first_due = crate::lifecycle::first_due_at(
         crate::lifecycle::current_unix_seconds(),
         crate::lifecycle::scheduler::scheduler_tick(&cfg.lifecycle).as_secs() as i64,
     );
     for rule in cfg.lifecycle.rules.iter().filter(|r| r.enabled) {
-        if let Err(e) = db.lifecycle_ensure_state(&rule.name, first_due) {
+        if let Err(e) = db
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &rule.name, first_due)
+        {
             tracing::warn!(
                 "could not schedule the first run of lifecycle rule '{}': {e}",
                 rule.name
@@ -241,6 +252,7 @@ impl ConfigMutator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config_db::job_store::FailureInsert;
     use std::os::unix::fs::PermissionsExt;
 
     /// #6: an apply that enables a new lifecycle rule schedules its first
@@ -253,17 +265,29 @@ mod tests {
         )
         .unwrap();
         let db = crate::config_db::JobsDb::in_memory("k").unwrap();
-        db.lifecycle_ensure_state("known", 42).unwrap();
+        db.jobs()
+            .rule_ensure(RuleKind::Lifecycle, "known", 42)
+            .unwrap();
         let now = crate::lifecycle::current_unix_seconds();
         reconcile_job_rules(&db, &cfg);
-        let due = db.lifecycle_load_state("new").unwrap().unwrap().next_due_at;
+        let due = db
+            .jobs()
+            .rule_state(RuleKind::Lifecycle, "new")
+            .unwrap()
+            .unwrap()
+            .next_due_at;
         assert!(
             (now + 7200..=now + 7205).contains(&due),
             "due={due} now={now}"
         );
-        assert!(db.lifecycle_load_state("off").unwrap().is_none());
+        assert!(db
+            .jobs()
+            .rule_state(RuleKind::Lifecycle, "off")
+            .unwrap()
+            .is_none());
         assert_eq!(
-            db.lifecycle_load_state("known")
+            db.jobs()
+                .rule_state(RuleKind::Lifecycle, "known")
                 .unwrap()
                 .unwrap()
                 .next_due_at,
@@ -285,22 +309,29 @@ mod tests {
         assert_eq!(cfg.lifecycle.rules.len(), 2, "{:?}", cfg.lifecycle);
         let db = crate::config_db::JobsDb::in_memory("k").unwrap();
         for rule in ["keep", "old"] {
-            db.lifecycle_ensure_state(rule, 1).unwrap();
-            let run = db.lifecycle_begin_run(rule, 1, "test").unwrap();
-            db.lifecycle_record_failure(
-                rule,
-                crate::lifecycle::state_store::LifecycleFailureInsert {
-                    run_id: Some(run),
-                    occurred_at: 1,
-                    bucket: "b",
-                    object_key: "k",
-                    error_message: "boom",
-                },
-                10,
-            )
-            .unwrap();
+            db.jobs().rule_ensure(RuleKind::Lifecycle, rule, 1).unwrap();
+            let run = db
+                .jobs()
+                .rule_run_begin(RuleKind::Lifecycle, rule, 1, "test")
+                .unwrap();
+            db.jobs()
+                .rule_record_failure(
+                    RuleKind::Lifecycle,
+                    rule,
+                    FailureInsert {
+                        run_id: Some(run),
+                        at: 1,
+                        object_key: "k",
+                        detail: Some("b"),
+                        error: "boom",
+                    },
+                    10,
+                )
+                .unwrap();
         }
-        db.replication_ensure_state("gone-repl", 1).unwrap();
+        db.jobs()
+            .rule_ensure(RuleKind::Replication, "gone-repl", 1)
+            .unwrap();
         let engine = DynEngine::new(&cfg, None).await.unwrap();
         let app = Arc::new(AppState {
             jobs_db: Some(Arc::new(tokio::sync::Mutex::new(db))),
@@ -316,12 +347,38 @@ mod tests {
             .await
             .unwrap();
         let db = app.jobs_db.as_ref().unwrap().lock().await;
-        assert!(db.lifecycle_load_state("old").unwrap().is_none());
-        assert!(db.lifecycle_recent_runs("old", 10).unwrap().is_empty());
-        assert!(db.lifecycle_recent_failures("old", 10).unwrap().is_empty());
-        assert!(db.lifecycle_load_state("keep").unwrap().is_some());
-        assert_eq!(db.lifecycle_recent_failures("keep", 10).unwrap().len(), 1);
-        assert!(db.replication_load_state("gone-repl").unwrap().is_none());
+        assert!(db
+            .jobs()
+            .rule_state(RuleKind::Lifecycle, "old")
+            .unwrap()
+            .is_none());
+        assert!(db
+            .jobs()
+            .rule_recent_runs(RuleKind::Lifecycle, "old", 10)
+            .unwrap()
+            .is_empty());
+        assert!(db
+            .jobs()
+            .rule_failures(RuleKind::Lifecycle, "old", None, 10)
+            .unwrap()
+            .is_empty());
+        assert!(db
+            .jobs()
+            .rule_state(RuleKind::Lifecycle, "keep")
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            db.jobs()
+                .rule_failures(RuleKind::Lifecycle, "keep", None, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(db
+            .jobs()
+            .rule_state(RuleKind::Replication, "gone-repl")
+            .unwrap()
+            .is_none());
     }
 
     fn app_with(engine: DynEngine) -> Arc<AppState> {

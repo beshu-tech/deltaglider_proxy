@@ -305,7 +305,7 @@ impl ConversionStarted {
 
 /// Pure: the refusal of a conversion on `bucket`, which has the active
 /// job `job`.
-fn active_job_refusal(bucket: &str, job: &crate::maintenance::store::MaintenanceJob) -> String {
+fn active_job_refusal(bucket: &str, job: &crate::config_db::job_store::JobRun) -> String {
     format!(
         "bucket '{bucket}' has an active {} job (maintenance:{}, {}). This change makes the \
          bucket encrypt, and the conversion of its plaintext history needs a re-encrypt job of \
@@ -340,7 +340,7 @@ pub(crate) async fn refuse_active_jobs(
     };
     let mut refusals = Vec::new();
     for bucket in buckets {
-        match db.maintenance_active_job_for_bucket(bucket) {
+        match db.jobs().oneoff_holder_of_bucket(bucket) {
             Ok(Some(job)) => refusals.push(active_job_refusal(bucket, &job)),
             Ok(None) => {}
             Err(e) => {

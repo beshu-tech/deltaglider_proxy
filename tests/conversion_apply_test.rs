@@ -264,7 +264,7 @@ async fn an_apply_opens_the_window_and_queues_the_job_of_a_bucket_with_objects()
     assert!(env.conversion_of("applyempty").await.is_null());
 
     env.wait_done("applyconv").await;
-    assert_eq!(env.job(job_id).await["status"], "succeeded");
+    assert_eq!(env.job(job_id).await["status"], "completed");
     for i in 0..N {
         let key = format!("h-{i:02}.txt");
         assert!(!env.plaintext("applyconv", &key), "{key} is converted");
@@ -658,7 +658,7 @@ async fn a_versioned_bucket_keeps_plaintext_versions_until_a_job_purges_them() {
         "the encrypted noncurrent version stays: {versions:?}"
     );
     let job = env.job(id).await;
-    assert_eq!(job["status_raw"], "completed", "{job}");
+    assert_eq!(job["status"], "completed", "{job}");
     assert!(
         job.to_string()
             .contains("3 noncurrent plaintext version(s) deleted"),

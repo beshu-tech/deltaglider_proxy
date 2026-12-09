@@ -164,7 +164,7 @@ async fn test_lifecycle_run_now_deletes_visible_expired_and_preserves_skipped_ke
     );
 
     let run = lifecycle_run_now_and_wait(&admin, &server.endpoint(), "expire-old-prefix").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     assert_eq!(run["objects_processed"].as_i64(), Some(1), "{run}");
     let run_id = run["id"].as_i64().expect("the settled run has an id");
 
@@ -276,7 +276,7 @@ async fn test_lifecycle_transition_copies_expired_object_and_preserves_source() 
     );
 
     let run = lifecycle_run_now_and_wait(&admin, &server.endpoint(), "archive-old").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     assert_eq!(run["objects_processed"].as_i64(), Some(1), "{run}");
 
     let archived = client
@@ -340,7 +340,7 @@ async fn test_lifecycle_transition_keeps_source_created_at() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let admin = admin_http_client(&server.endpoint()).await;
     let run = lifecycle_run_now_and_wait(&admin, &server.endpoint(), "archive-old").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     assert_eq!(listed("life-archive").await, created);
 }
 
@@ -368,7 +368,7 @@ async fn test_lifecycle_transition_delete_source_after_success() {
 
     let admin = admin_http_client(&server.endpoint()).await;
     let run = lifecycle_run_now_and_wait(&admin, &server.endpoint(), "move-old").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
 
     client
         .head_object()

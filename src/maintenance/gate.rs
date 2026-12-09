@@ -47,7 +47,7 @@ use axum::middleware::Next;
 use axum::response::Response;
 use dashmap::DashMap;
 
-use super::store::GateArm;
+use crate::config_db::job_store::GateArm;
 use crate::config_db::JobsDb;
 
 /// Lock-free busy-bucket set (reads) + per-bucket in-flight write counters.
@@ -306,7 +306,7 @@ impl WriteGate {
     /// order of the transitions. A DB that cannot be read changes nothing
     /// (fail closed: the keys stay armed until the next sync).
     pub fn sync_from(&self, db: &JobsDb) {
-        let arms = match db.maintenance_gate_arms() {
+        let arms = match db.jobs().oneoff_gate_arms() {
             Ok(arms) => arms,
             Err(e) => {
                 tracing::warn!("maintenance: write gate not synced (the DB read failed): {e}");
@@ -361,7 +361,7 @@ impl WriteGate {
     pub fn is_disk_deferred(&self, job_id: i64) -> bool {
         self.disk_deferred
             .get(&job_id)
-            .is_some_and(|until| *until > crate::maintenance::store::current_unix_seconds())
+            .is_some_and(|until| *until > crate::config_db::job_store::current_unix_seconds())
     }
 
     /// [`Self::busy_kind`] for a write of `kind`: a job that waits for disk
@@ -550,31 +550,31 @@ pub struct NoGateReason(NoGate);
 
 #[derive(Debug, Clone, Copy)]
 enum NoGate {
-    MaintenanceJob,
+    JobRun,
 }
 
 impl NoGateReason {
     /// A maintenance job whose admission supplies the count
     /// (`transfer::admitted`) or that holds the bucket itself.
     pub(crate) fn maintenance_job() -> Self {
-        Self(NoGate::MaintenanceJob)
+        Self(NoGate::JobRun)
     }
 
     /// Who runs without a count, for a log line.
     pub fn label(&self) -> &'static str {
         match self.0 {
-            NoGate::MaintenanceJob => "a maintenance job",
+            NoGate::JobRun => "a maintenance job",
         }
     }
 }
 
 /// The placeholder of a background copy's request: `transfer::admitted`
 /// replaces it with the admission's count before the copy runs.
-pub static BY_ADMISSION: Counted = Counted::NoGate(NoGateReason(NoGate::MaintenanceJob));
+pub static BY_ADMISSION: Counted = Counted::NoGate(NoGateReason(NoGate::JobRun));
 
 /// [`Counted::for_test`] as a place a request can borrow.
 #[cfg(test)]
-pub(crate) static NO_GATE_FOR_TEST: Counted = Counted::NoGate(NoGateReason(NoGate::MaintenanceJob));
+pub(crate) static NO_GATE_FOR_TEST: Counted = Counted::NoGate(NoGateReason(NoGate::JobRun));
 
 impl Counted {
     /// A writer under test that no gate counts.
@@ -1124,7 +1124,7 @@ mod tests {
     /// `CompleteMultipartUpload` (a `POST` without `?delete`) stay refused.
     #[test]
     fn a_job_that_waits_for_disk_lets_deletes_pass_and_nothing_else() {
-        let now = crate::maintenance::store::current_unix_seconds();
+        let now = crate::config_db::job_store::current_unix_seconds();
         let g = gate_with(&[arm(7, "b", "reencrypt"), arm(8, "other", "migrate")]);
         let refused = |m: &Method, path: &str, q: Option<&str>| {
             write_gate_refusal_q(&g, m, path, q).is_some()
@@ -1726,7 +1726,7 @@ mod tests {
             .contains("has an active maintenance job"));
     }
 
-    use crate::maintenance::store::current_unix_seconds;
+    use crate::config_db::job_store::current_unix_seconds;
 
     const MIGRATE_PARAMS: &str = r#"{"target_backend":"t","delete_source":false,"transient_key":"__dgmigrate_m_0","from_backend":"s"}"#;
 
@@ -1746,14 +1746,15 @@ mod tests {
         let db = JobsDb::in_memory("testpass").unwrap();
         let g = WriteGate::new();
         let id = db
-            .maintenance_create_job("reencrypt", "Enc", "counting", None, "admin", 1)
+            .jobs()
+            .oneoff_create("reencrypt", "Enc", "counting", None, "admin", 1)
             .unwrap()
             .unwrap();
         g.sync_from(&db);
         assert!(g.arms_job(id));
         g.mark_disk_deferred(id, current_unix_seconds() + 60);
         assert!(g.has_disk_mark(id));
-        db.maintenance_request_cancel(id).unwrap();
+        db.jobs().oneoff_request_cancel(id).unwrap();
         g.sync_from(&db);
         assert!(!g.arms_job(id));
         assert!(!g.has_disk_mark(id), "the cancelled job's mark is gone");
@@ -1765,11 +1766,13 @@ mod tests {
         let g = WriteGate::new();
         g.set_busy("stale");
         let r = db
-            .maintenance_create_job("reencrypt", "Enc", "counting", None, "admin", 1)
+            .jobs()
+            .oneoff_create("reencrypt", "Enc", "counting", None, "admin", 1)
             .unwrap()
             .unwrap();
         let m = db
-            .maintenance_create_job("migrate", "m", "copy", Some(MIGRATE_PARAMS), "admin", 1)
+            .jobs()
+            .oneoff_create("migrate", "m", "copy", Some(MIGRATE_PARAMS), "admin", 1)
             .unwrap()
             .unwrap();
         g.sync_from(&db);
@@ -1777,20 +1780,24 @@ mod tests {
 
         // A row released back to `queued` (a graceful stop) is still active.
         for _ in [r, m] {
-            db.maintenance_claim_next_job("w", current_unix_seconds(), 60)
+            db.jobs()
+                .oneoff_claim_next(None, "w", current_unix_seconds(), 60)
                 .unwrap()
                 .unwrap();
         }
-        db.maintenance_release_for_resume(r, "w").unwrap();
+        db.jobs().oneoff_release_for_resume(r, "w").unwrap();
         g.sync_from(&db);
         assert!(g.is_busy("enc"), "a job left resumable keeps its gate");
 
         // Post-flip migrate gates nothing; a settled row gates nothing.
-        db.maintenance_update_progress(m, "cleanup", None, 0, 0, 0, 0, None)
+        db.jobs()
+            .oneoff_update_progress(m, "cleanup", &Default::default(), None)
             .unwrap();
         g.sync_from(&db);
         assert_eq!(busy(&g), vec!["enc"]);
-        db.maintenance_finish(r, "completed", None).unwrap();
+        db.jobs()
+            .oneoff_finish(r, crate::config_db::job_store::RunStatus::Completed, None)
+            .unwrap();
         g.sync_from(&db);
         assert!(busy(&g).is_empty());
     }
@@ -1809,15 +1816,17 @@ mod tests {
         };
         let json = ungated.to_json();
         let id = db
-            .maintenance_create_job("reencrypt", "cas", "counting", json.as_deref(), "a", 1)
+            .jobs()
+            .oneoff_create("reencrypt", "cas", "counting", json.as_deref(), "a", 1)
             .unwrap()
             .unwrap();
-        db.maintenance_create_job("reencrypt", "noncas", "counting", None, "a", 1)
+        db.jobs()
+            .oneoff_create("reencrypt", "noncas", "counting", None, "a", 1)
             .unwrap()
             .unwrap();
         g.sync_from(&db);
         assert_eq!(busy(&g), vec!["noncas"]);
-        db.maintenance_set_params(id, None).unwrap();
+        db.jobs().oneoff_set_params(id, None).unwrap();
         g.sync_from(&db);
         assert_eq!(busy(&g), vec!["cas", "noncas"]);
     }
@@ -1825,13 +1834,14 @@ mod tests {
     #[test]
     fn sync_from_an_unreadable_db_changes_nothing() {
         let db = JobsDb::in_memory("testpass").unwrap();
-        db.maintenance_create_job("reencrypt", "b", "counting", None, "admin", 1)
+        db.jobs()
+            .oneoff_create("reencrypt", "b", "counting", None, "admin", 1)
             .unwrap()
             .unwrap();
         let g = WriteGate::new();
         g.sync_from(&db);
         db.conn
-            .execute_batch("ALTER TABLE maintenance_jobs RENAME TO away")
+            .execute_batch("ALTER TABLE job_runs RENAME TO away")
             .unwrap();
         g.sync_from(&db);
         assert!(g.is_busy("b"), "a failed read must not open the gate");
@@ -1844,7 +1854,8 @@ mod tests {
     fn release_for_unwind_opens_only_the_source_until_the_row_settles() {
         let db = JobsDb::in_memory("testpass").unwrap();
         let m = db
-            .maintenance_create_job("migrate", "m", "verify", Some(MIGRATE_PARAMS), "admin", 1)
+            .jobs()
+            .oneoff_create("migrate", "m", "verify", Some(MIGRATE_PARAMS), "admin", 1)
             .unwrap()
             .unwrap();
         let g = WriteGate::new();
@@ -1853,7 +1864,9 @@ mod tests {
         assert_eq!(busy(&g), vec!["__dgmigrate_m_0"]);
         g.sync_from(&db); // a poll tick mid-unwind keeps the release
         assert_eq!(busy(&g), vec!["__dgmigrate_m_0"]);
-        db.maintenance_finish(m, "failed", Some("x")).unwrap();
+        db.jobs()
+            .oneoff_finish(m, crate::config_db::job_store::RunStatus::Failed, Some("x"))
+            .unwrap();
         g.sync_from(&db);
         assert!(busy(&g).is_empty());
         assert!(
@@ -1861,7 +1874,8 @@ mod tests {
             "the release ends with the row"
         );
         // A later job on the same bucket gates it again.
-        db.maintenance_create_job("reencrypt", "m", "counting", None, "admin", 2)
+        db.jobs()
+            .oneoff_create("reencrypt", "m", "counting", None, "admin", 2)
             .unwrap()
             .unwrap();
         g.sync_from(&db);
@@ -2202,10 +2216,12 @@ mod tests {
     #[test]
     fn the_refusal_names_the_job_kind_that_holds_the_bucket() {
         let db = JobsDb::in_memory("testpass").unwrap();
-        db.maintenance_create_job("backfill-metadata", "bf", "counting", None, "admin", 1)
+        db.jobs()
+            .oneoff_create("backfill-metadata", "bf", "counting", None, "admin", 1)
             .unwrap()
             .unwrap();
-        db.maintenance_create_job("migrate", "m", "copy", Some(MIGRATE_PARAMS), "admin", 1)
+        db.jobs()
+            .oneoff_create("migrate", "m", "copy", Some(MIGRATE_PARAMS), "admin", 1)
             .unwrap()
             .unwrap();
         let g = WriteGate::new();

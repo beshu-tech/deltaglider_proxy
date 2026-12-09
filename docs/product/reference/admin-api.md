@@ -390,7 +390,7 @@ maintenance one-offs are DB-born. See [replication.md](replication.md) and
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/_/api/admin/jobs` | Every job as one normalized row: kind, scope, status (`idle` / `queued` / `running` / `cancelling` / `paused` / `deferred` / `succeeded` / `completed_with_errors` / `failed` / `cancelled`), pause flag, progress, last run. |
+| `GET` | `/_/api/admin/jobs` | Every job as one normalized row: kind, scope, status (`idle` / `queued` / `running` / `paused` / `cancelling` / `cancelled` / `deferred` / `completed` / `failed`; `idle` means that the rule never ran), pause flag, progress, last run. |
 | `GET` | `/_/api/admin/jobs/:id` | One job row with the same shape as a row of `GET /jobs`. It also answers for a one-off job that the list no longer carries. `404` for an unknown id. |
 | `GET` | `/_/api/admin/jobs/runs` | Every run, newest first: the runs of replication and lifecycle rules and the one-off jobs, with filters (`status`, `kind`, `rule`, `bucket`, `noop`) and a cursor. See [Jobs](jobs.md#the-runs-list). |
 | `GET` | `/_/api/admin/jobs/:id/runs?limit=N` | Recent runs, newest first. A maintenance one-off synthesizes a single run, because the job is its own run. |

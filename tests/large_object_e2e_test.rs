@@ -179,7 +179,7 @@ async fn run_now_ok(server: &TestServer) -> Value {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
     let run = wait_for_run_after(&admin, &server.endpoint(), "e2e", baseline).await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "run: {run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "run: {run}");
     run
 }
 

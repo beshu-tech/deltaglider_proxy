@@ -26,7 +26,6 @@ beforeEach(() => {
           enabled: true,
           paused: false,
           status: 'idle',
-          status_raw: 'idle',
           progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
           detail: {},
         },

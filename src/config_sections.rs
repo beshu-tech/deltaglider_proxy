@@ -1285,7 +1285,7 @@ fn is_default_event_delivery(e: &EventDeliveryConfig) -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ReplicationRule {
     /// Rule name. Unique within the config, ASCII `[A-Za-z0-9_.-]{1,64}`.
-    /// Used as the key in the `replication_state` DB table.
+    /// The rule's name in the `job_rules` table.
     pub name: String,
 
     /// Per-rule toggle. `false` keeps the rule declared but inert — the
@@ -1871,8 +1871,7 @@ fn some_if_nondefault<T: PartialEq>(value: T, default: T) -> Option<T> {
 // ────────────────────────────────────────────────────────────────────────
 
 /// Rule-name regex: `[A-Za-z0-9_.-]{1,64}`. ASCII-only, no whitespace,
-/// no slashes. Matches the SQLite column used as primary key in
-/// `replication_state`.
+/// no slashes. Matches the rule name column of `job_rules`.
 fn is_valid_replication_rule_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -1900,7 +1899,7 @@ const MAX_BATCH_SIZE: u32 = 10_000;
 /// contract is warnings-only; the worker refuses to act on rules that
 /// this validator flagged.
 /// Duplicate replication rule names, each reported once. FATAL, not advisory:
-/// replication_state / cursor / lease are keyed by rule.name, so two same-named
+/// the rule row, cursor and lease are found by rule.name, so two same-named
 /// rules corrupt each other's resume cursor (mirrors the lifecycle rule, #13).
 pub fn replication_duplicate_rule_names(cfg: &ReplicationConfig) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
@@ -2206,7 +2205,10 @@ pub fn validate_replication(cfg: &ReplicationConfig) -> Vec<String> {
             ));
             continue;
         }
-        if crate::replication::state_store::RESERVED_STATE_KEYS.contains(&rule.name.as_str()) {
+        if crate::config_db::job_store::RuleKind::Replication
+            .reserved_names()
+            .contains(&rule.name.as_str())
+        {
             warnings.push(format!(
                 "replication rule name '{}' is reserved for the proxy's own state — rename the rule",
                 rule.name

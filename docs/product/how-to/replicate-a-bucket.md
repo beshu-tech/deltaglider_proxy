@@ -244,7 +244,7 @@ After you edit the file, restart the proxy, or apply the file to the running pro
    aws --endpoint-url https://s3.acme.example s3 ls s3://releases-dr/firmware/widget-3000/
    ```
 
-5. Check that the run of the rule on **Storage → Jobs** shows `succeeded`, with no failed objects.
+5. Check that the run of the rule on **Storage → Jobs** shows `completed`, with no failed objects.
 
 ## Related
 

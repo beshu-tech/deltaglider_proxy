@@ -6,8 +6,9 @@ use super::planner::{
     compile_rule_globs, earlier_due, is_internal_key, lifecycle_prefix, plan_object,
     plan_retain_newest, Candidate, Decision, PlannedLifecycleAction, QualifySpec, SkipReason,
 };
-use super::state_store::{LifecycleFailureInsert, LifecycleRunTotals};
+use super::LifecycleRunTotals;
 use crate::background::{LeaseAlive, LeaseKeeper, RunLease};
+use crate::config_db::job_store::{FailureInsert, RuleKind, RunStatus};
 use crate::config_db::JobsDb;
 use crate::config_sections::{LifecycleAction, LifecycleRetainNewestAction, LifecycleRule};
 use crate::coordination::LeaseError;
@@ -383,9 +384,11 @@ pub async fn begin_run(
     let Some(db) = db else { return Ok(None) };
     let started_at = super::current_unix_seconds();
     let db = db.lock().await;
-    db.lifecycle_ensure_state(&rule.name, started_at)
+    db.jobs()
+        .rule_ensure(RuleKind::Lifecycle, &rule.name, started_at)
         .map_err(|err| err.to_string())?;
-    db.lifecycle_begin_run(&rule.name, started_at, triggered_by)
+    db.jobs()
+        .rule_run_begin(RuleKind::Lifecycle, &rule.name, started_at, triggered_by)
         .map(Some)
         .map_err(|err| err.to_string())
 }
@@ -445,31 +448,34 @@ pub async fn run_begun_rule(
             if let (Some(db), Some(run_id)) = (db.as_ref(), run_id) {
                 {
                     let db = db.lock().await;
-                    db.lifecycle_record_failure(
-                        &rule.name,
-                        LifecycleFailureInsert {
-                            run_id: Some(run_id),
-                            occurred_at: super::current_unix_seconds(),
-                            bucket: &rule.bucket,
-                            object_key: "",
-                            error_message: &err,
-                        },
-                        max_failures_retained,
-                    )
-                    .map_err(|db_err| db_err.to_string())?;
+                    db.jobs()
+                        .rule_record_failure(
+                            RuleKind::Lifecycle,
+                            &rule.name,
+                            FailureInsert {
+                                run_id: Some(run_id),
+                                at: super::current_unix_seconds(),
+                                object_key: "",
+                                detail: Some(&rule.bucket),
+                                error: &err,
+                            },
+                            max_failures_retained,
+                        )
+                        .map_err(|db_err| db_err.to_string())?;
                     let finished_at = super::current_unix_seconds();
-                    db.lifecycle_finish_run(
-                        run_id,
-                        &rule.name,
-                        "failed",
-                        finished_at,
-                        LifecycleRunTotals {
-                            errors: 1,
-                            ..LifecycleRunTotals::default()
-                        },
-                        finished_at.saturating_add(next_due_delay_secs.max(1)),
-                    )
-                    .map_err(|db_err| db_err.to_string())?;
+                    db.jobs()
+                        .rule_run_finish(
+                            run_id,
+                            RunStatus::Failed,
+                            finished_at,
+                            LifecycleRunTotals {
+                                errors: 1,
+                                ..LifecycleRunTotals::default()
+                            }
+                            .into(),
+                            finished_at.saturating_add(next_due_delay_secs.max(1)),
+                        )
+                        .map_err(|db_err| db_err.to_string())?;
                 }
             }
             return Err(err);
@@ -481,15 +487,17 @@ pub async fn run_begun_rule(
         let totals = outcome.totals();
         let finished_at = super::current_unix_seconds();
         let db = db.lock().await;
-        db.lifecycle_finish_run(
-            run_id,
-            &rule.name,
-            &outcome.status,
-            finished_at,
-            totals,
-            finished_at.saturating_add(next_due_delay(&outcome.status, next_due_delay_secs)),
-        )
-        .map_err(|err| err.to_string())?;
+        let status = RunStatus::parse(&outcome.status)
+            .ok_or_else(|| format!("a lifecycle run cannot end as '{}'", outcome.status))?;
+        db.jobs()
+            .rule_run_finish(
+                run_id,
+                status,
+                finished_at,
+                totals.into(),
+                finished_at.saturating_add(next_due_delay(&outcome.status, next_due_delay_secs)),
+            )
+            .map_err(|err| err.to_string())?;
     }
 
     Ok(outcome)
@@ -522,7 +530,11 @@ impl Drop for RunLeaseGuard {
         // No runtime (shutdown): the lease lapses after its TTL.
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
-                let _ = db.lock().await.lifecycle_release_lease(&rule, &owner);
+                let _ =
+                    db.lock()
+                        .await
+                        .jobs()
+                        .rule_lease_release(RuleKind::Lifecycle, &rule, &owner);
             });
         }
     }
@@ -617,13 +629,14 @@ async fn run_or_preview(
         if let Some(db) = db.as_ref() {
             let db = db.lock().await;
             let state = db
-                .lifecycle_load_state(&rule.name)
+                .jobs()
+                .rule_state(RuleKind::Lifecycle, &rule.name)
                 .map_err(|err| err.to_string())?;
             match state {
                 Some(st) if st.cursor_scope.as_deref() == Some(cursor_scope.as_str()) => {
-                    resume_token = st.continuation_token;
+                    resume_token = st.cursor;
                 }
-                Some(st) if st.continuation_token.is_some() => {
+                Some(st) if st.cursor.is_some() => {
                     tracing::info!(
                         "Lifecycle rule '{}' was redefined ({} -> {}) — dropping the \
                          stale resume cursor",
@@ -631,7 +644,12 @@ async fn run_or_preview(
                         st.cursor_scope.as_deref().unwrap_or("<none>"),
                         cursor_scope
                     );
-                    let _ = db.lifecycle_set_continuation_token(&rule.name, None, &cursor_scope);
+                    let _ = db.jobs().rule_set_cursor(
+                        RuleKind::Lifecycle,
+                        &rule.name,
+                        None,
+                        Some(&cursor_scope),
+                    );
                 }
                 _ => {}
             }
@@ -644,7 +662,12 @@ async fn run_or_preview(
     let mut out = LifecycleRunOutcome {
         run_id: ctx.as_ref().and_then(|c| c.run_id),
         rule_name: rule.name.clone(),
-        status: if execute { "succeeded" } else { "preview" }.to_string(),
+        status: if execute {
+            RunStatus::Completed.as_str()
+        } else {
+            "preview"
+        }
+        .to_string(),
         ..LifecycleRunOutcome::default()
     };
     let scan = super::scan_cache::ScanCache::of(engine, scan_db);
@@ -692,8 +715,12 @@ async fn run_or_preview(
                 if pager.restarts_on(failure) {
                     if let Some(db) = db.as_ref() {
                         let db = db.lock().await;
-                        let _ =
-                            db.lifecycle_set_continuation_token(&rule.name, None, &cursor_scope);
+                        let _ = db.jobs().rule_set_cursor(
+                            RuleKind::Lifecycle,
+                            &rule.name,
+                            None,
+                            Some(&cursor_scope),
+                        );
                     }
                 }
                 out.errors += 1;
@@ -912,7 +939,13 @@ async fn run_or_preview(
                 // Persist the resumable cursor after every page; on a
                 // complete pass the pager normalizes it to None, which
                 // clears the cursor so the next run starts from the top.
-                db.lifecycle_set_continuation_token(&rule.name, pager.token(), &cursor_scope)
+                db.jobs()
+                    .rule_set_cursor(
+                        RuleKind::Lifecycle,
+                        &rule.name,
+                        pager.token(),
+                        Some(&cursor_scope),
+                    )
                     .map_err(|err| err.to_string())?;
             }
         }
@@ -939,7 +972,8 @@ async fn run_or_preview(
 /// The status of a run that a maintenance job stopped (a write bucket
 /// became gated): nobody paused the rule, and the run did not finish.
 /// Same word as replication's (`DEFERRED_STOP_STATUS`).
-pub(crate) const DEFERRED_RUN_STATUS: &str = crate::replication::worker::DEFERRED_STOP_STATUS;
+pub(crate) const DEFERRED_RUN_STATUS: &str =
+    crate::replication::worker::DEFERRED_STOP_STATUS.as_str();
 
 /// Why retain-newest stopped its collect when a maintenance job started.
 const MAINTENANCE_DEFER_REASON: &str = "a write bucket is under maintenance";
@@ -976,10 +1010,12 @@ async fn settle_stopped(
     out.status = stop.run_status().to_string();
     if stop == super::live::StopRequest::Kill {
         if let Some(db) = db.as_ref() {
-            let _ =
-                db.lock()
-                    .await
-                    .lifecycle_set_continuation_token(&rule.name, None, cursor_scope);
+            let _ = db.lock().await.jobs().rule_set_cursor(
+                RuleKind::Lifecycle,
+                &rule.name,
+                None,
+                Some(cursor_scope),
+            );
         }
     }
 }
@@ -1038,7 +1074,12 @@ async fn run_or_preview_retain_newest(
     let mut out = LifecycleRunOutcome {
         run_id: ctx.as_ref().and_then(|c| c.run_id),
         rule_name: rule.name.clone(),
-        status: if execute { "succeeded" } else { "preview" }.to_string(),
+        status: if execute {
+            RunStatus::Completed.as_str()
+        } else {
+            "preview"
+        }
+        .to_string(),
         ..LifecycleRunOutcome::default()
     };
     let scan = super::scan_cache::ScanCache::of(engine, scan_db);
@@ -1986,7 +2027,8 @@ fn spawn_lease_keeper(
             let (db, rule_name, lease) = (db.clone(), rule_name.clone(), lease.clone());
             async move {
                 let db = db.lock().await;
-                LeaseError::from_renewal(db.lifecycle_renew_lease(
+                LeaseError::from_renewal(db.jobs().rule_lease_renew(
+                    RuleKind::Lifecycle,
                     &rule_name,
                     &lease.owner,
                     super::current_unix_seconds(),
@@ -2066,7 +2108,8 @@ async fn renew_run_lease(
         if !ctx.lease_alive.is_alive() {
             false
         } else {
-            match guard.lifecycle_renew_lease(
+            match guard.jobs().rule_lease_renew(
+                RuleKind::Lifecycle,
                 &rule.name,
                 &lease.owner,
                 super::current_unix_seconds(),
@@ -2112,18 +2155,20 @@ async fn record_failure(
         return Ok(());
     };
     let db = db.lock().await;
-    db.lifecycle_record_failure(
-        &rule.name,
-        LifecycleFailureInsert {
-            run_id: Some(run_id),
-            occurred_at: super::current_unix_seconds(),
-            bucket: &rule.bucket,
-            object_key: key,
-            error_message,
-        },
-        ctx.max_failures_retained,
-    )
-    .map_err(|err| err.to_string())
+    db.jobs()
+        .rule_record_failure(
+            RuleKind::Lifecycle,
+            &rule.name,
+            FailureInsert {
+                run_id: Some(run_id),
+                at: super::current_unix_seconds(),
+                object_key: key,
+                detail: Some(&rule.bucket),
+                error: error_message,
+            },
+            ctx.max_failures_retained,
+        )
+        .map_err(|err| err.to_string())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2179,6 +2224,7 @@ mod tests {
     use super::retain_newest_may_delete;
     use super::{execute_action, PlannedLifecycleAction};
     use crate::config::Config;
+    use crate::config_db::job_store::{RuleKind, RunStatus};
     use crate::config_sections::LifecycleRule;
     use crate::deltaglider::{DeltaGliderEngine, DynEngine};
     use crate::storage::DynStorageBackend;
@@ -2556,16 +2602,15 @@ mod tests {
             (2, 1, 1, 14),
             "{out:?}"
         );
-        let runs = db.lock().await.lifecycle_recent_runs("r", 1).unwrap();
-        let split = runs[0].split.expect("the split is stored");
-        assert_eq!(
-            (
-                split.objects_deleted,
-                split.objects_excluded,
-                split.objects_not_due
-            ),
-            (2, 1, 1)
-        );
+        let runs = db
+            .lock()
+            .await
+            .jobs()
+            .rule_recent_runs(RuleKind::Lifecycle, "r", 1)
+            .unwrap();
+        assert!(runs[0].counters_written, "the split is stored");
+        let split = runs[0].counters;
+        assert_eq!((split.deleted, split.excluded, split.not_due), (2, 1, 1));
     }
 
     /// #2: a run that an operator pause (or kill) stops ends at the next
@@ -2590,8 +2635,11 @@ mod tests {
             let db = jobs_db();
             {
                 let db = db.lock().await;
-                db.lifecycle_ensure_state(&rule.name, 0).unwrap();
-                db.lifecycle_set_continuation_token(&rule.name, Some("tok"), "b|")
+                db.jobs()
+                    .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
+                    .unwrap();
+                db.jobs()
+                    .rule_seed_cursor(RuleKind::Lifecycle, &rule.name, "tok", Some("b|"))
                     .unwrap();
             }
             let guard = live::register(&rule.name, None);
@@ -2625,10 +2673,11 @@ mod tests {
             let cursor = db
                 .lock()
                 .await
-                .lifecycle_load_state(&rule.name)
+                .jobs()
+                .rule_state(RuleKind::Lifecycle, &rule.name)
                 .unwrap()
                 .unwrap()
-                .continuation_token;
+                .cursor;
             assert_eq!(
                 cursor.is_some(),
                 stop == StopRequest::Pause,
@@ -2688,7 +2737,8 @@ mod tests {
         let db = jobs_db();
         db.lock()
             .await
-            .lifecycle_ensure_state(&rule.name, 0)
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
             .unwrap();
         let run = |gate| {
             let (db, engine, rule) = (db.clone(), engine.clone(), rule.clone());
@@ -2704,7 +2754,7 @@ mod tests {
         // The gate opens: the next run does the deferred page.
         witness.set(Default::default());
         let out = run(Some(gate)).await;
-        assert_eq!(out.status, "succeeded", "{out:?}");
+        assert_eq!(out.status, "completed", "{out:?}");
         assert_eq!(out.objects_copied, 3, "{out:?}");
     }
 
@@ -2722,8 +2772,11 @@ mod tests {
         let db = jobs_db();
         {
             let db = db.lock().await;
-            db.lifecycle_ensure_state(&rule.name, 0).unwrap();
-            db.lifecycle_set_continuation_token(&rule.name, Some("tok"), "b|")
+            db.jobs()
+                .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
+                .unwrap();
+            db.jobs()
+                .rule_seed_cursor(RuleKind::Lifecycle, &rule.name, "tok", Some("b|"))
                 .unwrap();
         }
         let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
@@ -2749,11 +2802,12 @@ mod tests {
         let state = db
             .lock()
             .await
-            .lifecycle_load_state(&rule.name)
+            .jobs()
+            .rule_state(RuleKind::Lifecycle, &rule.name)
             .unwrap()
             .unwrap();
-        assert_eq!(state.last_status, "deferred");
-        assert!(state.continuation_token.is_some(), "the cursor is kept");
+        assert_eq!(state.last_status, Some(RunStatus::Deferred));
+        assert!(state.cursor.is_some(), "the cursor is kept");
         assert!(
             state.next_due_at <= before + 120,
             "due again soon, not one delay later: {}",
@@ -2804,7 +2858,8 @@ mod tests {
         let db = jobs_db();
         db.lock()
             .await
-            .lifecycle_ensure_state(&rule.name, 0)
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
             .unwrap();
         let out = super::run_rule(
             Some(db.clone()),
@@ -2874,7 +2929,8 @@ mod tests {
         let db = jobs_db();
         db.lock()
             .await
-            .lifecycle_ensure_state(&rule.name, 0)
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
             .unwrap();
         let gate = full_disk_gate();
         let out = super::run_rule(
@@ -2910,7 +2966,8 @@ mod tests {
         let db = jobs_db();
         db.lock()
             .await
-            .lifecycle_ensure_state(&rule.name, 0)
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
             .unwrap();
         let run = |gate: Arc<crate::maintenance::gate::WriteGate>| {
             super::run_rule(
@@ -2958,7 +3015,8 @@ mod tests {
         crate::event_outbox::set_config_readers(&db, &config);
         db.lock()
             .await
-            .lifecycle_ensure_state(&rule.name, 0)
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
             .unwrap();
 
         let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
@@ -3165,7 +3223,8 @@ mod tests {
         let db = jobs_db();
         db.lock()
             .await
-            .lifecycle_ensure_state(&rule.name, 0)
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
             .unwrap();
         let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
         let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -3199,7 +3258,7 @@ mod tests {
     #[test]
     fn only_a_deferred_run_is_due_again_soon() {
         assert_eq!(super::next_due_delay("deferred", 3600), 60);
-        assert_eq!(super::next_due_delay("succeeded", 3600), 3600);
+        assert_eq!(super::next_due_delay("completed", 3600), 3600);
         assert_eq!(super::next_due_delay("paused", 0), 1);
     }
 
@@ -3442,8 +3501,11 @@ mod review3_tests {
         let now = crate::lifecycle::current_unix_seconds();
         {
             let d = db.lock().await;
-            d.lifecycle_ensure_state("r", now).unwrap();
-            assert!(d.lifecycle_try_acquire_lease("r", "X", now, 2).unwrap());
+            d.jobs().rule_ensure(RuleKind::Lifecycle, "r", now).unwrap();
+            assert!(d
+                .jobs()
+                .rule_lease_acquire(RuleKind::Lifecycle, "r", "X", now, 2)
+                .unwrap());
         }
         let run_id = begin_run(Some(&db), &rule, "run-now").await.unwrap();
         let fut = run_begun_rule(
@@ -3466,7 +3528,8 @@ mod review3_tests {
         assert!(
             db.lock()
                 .await
-                .lifecycle_try_acquire_lease("r", "Y", now, 2)
+                .jobs()
+                .rule_lease_acquire(RuleKind::Lifecycle, "r", "Y", now, 2)
                 .unwrap(),
             "the lease of a run that is gone is still renewed"
         );
@@ -3486,11 +3549,14 @@ mod heartbeat_db_error_tests {
         let now = crate::lifecycle::current_unix_seconds();
         {
             let d = db.lock().await;
-            d.lifecycle_ensure_state("r", now).unwrap();
-            assert!(d.lifecycle_try_acquire_lease("r", "X", now, 30).unwrap());
+            d.jobs().rule_ensure(RuleKind::Lifecycle, "r", now).unwrap();
+            assert!(d
+                .jobs()
+                .rule_lease_acquire(RuleKind::Lifecycle, "r", "X", now, 30)
+                .unwrap());
             // Every statement on the table fails until it is renamed back.
             d.conn
-                .execute_batch("ALTER TABLE lifecycle_state RENAME TO lifecycle_state_off")
+                .execute_batch("ALTER TABLE job_rules RENAME TO job_rules_off")
                 .unwrap();
         }
         let keeper = spawn_lease_keeper(
@@ -3508,7 +3574,7 @@ mod heartbeat_db_error_tests {
         db.lock()
             .await
             .conn
-            .execute_batch("ALTER TABLE lifecycle_state_off RENAME TO lifecycle_state")
+            .execute_batch("ALTER TABLE job_rules_off RENAME TO job_rules")
             .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
         drop(keeper);

@@ -2,6 +2,7 @@
 
 //! The [`CoordinationLease`] seam + its node-local SQLite implementation.
 
+use crate::config_db::job_store::RuleKind;
 use std::future::Future;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -139,8 +140,12 @@ impl CoordinationLease for LocalLease {
             // The lease lives in the rule's state row: create it first, or
             // the UPDATE matches nothing and a free rule reads as busy.
             LeaseSubsystem::Replication => db
-                .replication_ensure_state(rule, now)
-                .and_then(|_| db.replication_try_acquire_lease(rule, owner, now, ttl_secs)),
+                .jobs()
+                .rule_ensure(RuleKind::Replication, rule, now)
+                .and_then(|_| {
+                    db.jobs()
+                        .rule_lease_acquire(RuleKind::Replication, rule, owner, now, ttl_secs)
+                }),
         }
         .map_err(LeaseError::backend)
     }
@@ -155,7 +160,10 @@ impl CoordinationLease for LocalLease {
     ) -> Result<(), LeaseError> {
         let db = self.db.lock().await;
         LeaseError::from_renewal(match subsystem {
-            LeaseSubsystem::Replication => db.replication_renew_lease(rule, owner, now, ttl_secs),
+            LeaseSubsystem::Replication => {
+                db.jobs()
+                    .rule_lease_renew(RuleKind::Replication, rule, owner, now, ttl_secs)
+            }
         })
     }
 
@@ -167,7 +175,10 @@ impl CoordinationLease for LocalLease {
     ) -> Result<(), LeaseError> {
         let db = self.db.lock().await;
         let _held = match subsystem {
-            LeaseSubsystem::Replication => db.replication_release_lease(rule, owner),
+            LeaseSubsystem::Replication => {
+                db.jobs()
+                    .rule_lease_release(RuleKind::Replication, rule, owner)
+            }
         }
         .map_err(LeaseError::backend)?;
         Ok(())
@@ -181,7 +192,9 @@ impl CoordinationLease for LocalLease {
     ) -> Result<bool, LeaseError> {
         let db = self.db.lock().await;
         match subsystem {
-            LeaseSubsystem::Replication => db.replication_lease_is_held(rule, now),
+            LeaseSubsystem::Replication => {
+                db.jobs().rule_lease_held(RuleKind::Replication, rule, now)
+            }
         }
         .map_err(LeaseError::backend)
     }
@@ -225,7 +238,9 @@ mod tests {
         // A lease row must exist for the UPDATE to target — mirror the scheduler's
         // `replication_ensure_state` precondition.
         let db = lease.db.lock().await;
-        db.replication_ensure_state(rule, 0).unwrap();
+        db.jobs()
+            .rule_ensure(RuleKind::Replication, rule, 0)
+            .unwrap();
     }
 
     #[tokio::test]

@@ -50,16 +50,17 @@ async fn env(objects: usize) -> Env {
         persist_path: dir.path().join("c.yaml").display().to_string(),
     };
     let db = JobsDb::in_memory("k").unwrap();
-    db.maintenance_create_job(
-        "reencrypt",
-        "b",
-        "counting",
-        None,
-        "admin",
-        unique_created_at(),
-    )
-    .unwrap()
-    .unwrap();
+    db.jobs()
+        .oneoff_create(
+            "reencrypt",
+            "b",
+            "counting",
+            None,
+            "admin",
+            unique_created_at(),
+        )
+        .unwrap()
+        .unwrap();
     fake.clear();
     Env {
         state,
@@ -72,15 +73,16 @@ async fn env(objects: usize) -> Env {
 }
 
 impl Env {
-    async fn claim(&self) -> Option<MaintenanceJob> {
+    async fn claim(&self) -> Option<JobRun> {
         self.db
             .lock()
             .await
-            .maintenance_claim_next_job("inst", current_unix_seconds(), 60)
+            .jobs()
+            .oneoff_claim_next(None, "inst", current_unix_seconds(), 60)
             .unwrap()
     }
 
-    async fn run(&self, job: MaintenanceJob) {
+    async fn run(&self, job: JobRun) {
         run_job(
             &self.mutator,
             &self.config,
@@ -103,14 +105,9 @@ async fn a_page_reads_several_objects_at_once() {
     let job = e.claim().await.unwrap();
     let id = job.id;
     e.run(job).await;
-    let row =
-        e.db.lock()
-            .await
-            .maintenance_job_by_id(id)
-            .unwrap()
-            .unwrap();
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
     assert_eq!(row.status, "completed", "{row:?}");
-    assert_eq!(row.objects_skipped, 16, "{row:?}");
+    assert_eq!(row.counters.skipped, 16, "{row:?}");
     // One object sends one HEAD (the form that the listing proved): one
     // object at a time peaks at 1.
     assert!(
@@ -143,18 +140,10 @@ async fn a_job_on_a_gated_backend_waits_and_sends_nothing() {
     let id = job.id;
     e.run(job).await;
     assert!(e.fake.requests().is_empty(), "{:#?}", e.fake.requests());
-    let row =
-        e.db.lock()
-            .await
-            .maintenance_job_by_id(id)
-            .unwrap()
-            .unwrap();
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
     assert_eq!(row.status, "queued", "{row:?}");
     assert!(
-        row.last_error
-            .as_deref()
-            .unwrap_or("")
-            .contains("unavailable"),
+        row.note.as_deref().unwrap_or("").contains("unavailable"),
         "{row:?}"
     );
     assert!(e.claim().await.is_none(), "claimed again at once");
@@ -179,18 +168,10 @@ async fn a_job_that_a_timeout_stops_goes_back_to_the_queue() {
     let job = e.claim().await.unwrap();
     let id = job.id;
     e.run(job).await;
-    let row =
-        e.db.lock()
-            .await
-            .maintenance_job_by_id(id)
-            .unwrap()
-            .unwrap();
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
     assert_eq!(row.status, "queued", "{row:?}");
     assert!(
-        row.last_error
-            .as_deref()
-            .unwrap_or("")
-            .contains("retry 1 of"),
+        row.note.as_deref().unwrap_or("").contains("retry 1 of"),
         "{row:?}"
     );
     assert!(e.claim().await.is_none(), "claimed again at once");
@@ -201,16 +182,12 @@ async fn a_job_that_a_timeout_stops_goes_back_to_the_queue() {
     let job =
         e.db.lock()
             .await
-            .maintenance_claim_next_job("inst", later, 60)
+            .jobs()
+            .oneoff_claim_next(None, "inst", later, 60)
             .unwrap()
             .expect("claimable once the wait is over");
     e.run(job).await;
-    let row =
-        e.db.lock()
-            .await
-            .maintenance_job_by_id(id)
-            .unwrap()
-            .unwrap();
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
     assert_eq!(row.status, "failed", "{row:?}");
 }
 
@@ -251,11 +228,7 @@ pub(crate) fn object_requests(fake: &FakeS3, bucket: &str, key: &str) -> usize {
 
 /// A job of `kind` on bucket `b` of `engine`, claimed and run to its end.
 /// Returns the row and the fake's requests during the run.
-async fn run_kind(
-    engine: crate::deltaglider::DynEngine,
-    fake: &FakeS3,
-    kind: &str,
-) -> MaintenanceJob {
+async fn run_kind(engine: crate::deltaglider::DynEngine, fake: &FakeS3, kind: &str) -> JobRun {
     let dir = tempfile::tempdir().unwrap();
     let config: SharedConfig = crate::config::Config::default().into_shared();
     let state = AppState::for_tests(engine);
@@ -265,20 +238,22 @@ async fn run_kind(
         persist_path: dir.path().join("c.yaml").display().to_string(),
     };
     let db = JobsDb::in_memory("k").unwrap();
-    db.maintenance_create_job(kind, "b", "counting", None, "admin", unique_created_at())
+    db.jobs()
+        .oneoff_create(kind, "b", "counting", None, "admin", unique_created_at())
         .unwrap()
         .unwrap();
     let db = Arc::new(Mutex::new(db));
     let job = db
         .lock()
         .await
-        .maintenance_claim_next_job("inst", current_unix_seconds(), 60)
+        .jobs()
+        .oneoff_claim_next(None, "inst", current_unix_seconds(), 60)
         .unwrap()
         .unwrap();
     let id = job.id;
     fake.clear();
     run_job(&mutator, &config, &db, &state, Holder::test("inst"), job).await;
-    let row = db.lock().await.maintenance_job_by_id(id).unwrap().unwrap();
+    let row = db.lock().await.jobs().run(id).unwrap().unwrap();
     row
 }
 
@@ -300,14 +275,9 @@ async fn reencrypt_heads_only_the_listed_form() {
     let job = e.claim().await.unwrap();
     let id = job.id;
     e.run(job).await;
-    let row =
-        e.db.lock()
-            .await
-            .maintenance_job_by_id(id)
-            .unwrap()
-            .unwrap();
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
     assert_eq!(row.status, "completed", "{row:?}");
-    assert_eq!(row.objects_skipped, 5, "{row:?}");
+    assert_eq!(row.counters.skipped, 5, "{row:?}");
     for i in 0..5 {
         let key = format!("k-{i:03}.txt");
         let ops = object_ops(&e.fake, "b", &key);
@@ -328,7 +298,7 @@ async fn a_key_listed_in_both_forms_is_headed_in_both() {
     engine.metadata_cache().invalidate_all();
     let row = run_kind(engine, &fake, "reencrypt").await;
     assert_eq!(row.status, "completed", "{row:?}");
-    assert_eq!(row.objects_failed, 0, "{row:?}");
+    assert_eq!(row.counters.failed, 0, "{row:?}");
     let ops = |k: &str| object_ops(&fake, "b", k);
     assert_eq!(ops(&keys[0]).get("HEAD"), Some(&1), "{:?}", ops(&keys[0]));
     assert_eq!(ops(&keys[1]).get("HEAD"), Some(&3), "{:?}", ops(&keys[1]));
@@ -385,7 +355,7 @@ async fn reencrypt_rewrite_reuses_the_jobs_head() {
     store_marked(&engine, 5).await;
     let row = run_kind(engine, &fake, "reencrypt").await;
     assert_eq!(row.status, "completed", "{row:?}");
-    assert_eq!(row.objects_done, 5, "{row:?}");
+    assert_eq!(row.counters.processed, 5, "{row:?}");
     for i in 0..5 {
         let key = format!("k-{i:03}.txt");
         let ops = object_ops(&fake, "b", &key);
@@ -406,7 +376,7 @@ async fn a_rewrite_with_the_jobs_prior_keeps_the_counter() {
     let before = usage.read("b").unwrap().unwrap();
     assert_eq!(before.object_count, 3, "{before:?}");
     let row = run_kind(engine, &fake, "reencrypt").await;
-    assert_eq!(row.objects_done, 3, "{row:?}");
+    assert_eq!(row.counters.processed, 3, "{row:?}");
     let after = usage.read("b").unwrap().unwrap();
     assert_eq!(after.object_count, 3, "{after:?}");
     assert_eq!(after.logical_bytes, before.logical_bytes, "{after:?}");
@@ -420,7 +390,7 @@ async fn a_rewrite_without_a_counter_sends_no_delete() {
     let (engine, fake) = s3_engine().await;
     store_marked(&engine, 3).await;
     let row = run_kind(engine, &fake, "reencrypt").await;
-    assert_eq!(row.objects_done, 3, "{row:?}");
+    assert_eq!(row.counters.processed, 3, "{row:?}");
     for i in 0..3 {
         let key = format!("k-{i:03}.txt");
         let ops = object_ops(&fake, "b", &key);
@@ -468,7 +438,7 @@ async fn backfill_costs_get_and_fenced_copy_per_object() {
     store_foreign(&fake, 5);
     let row = run_kind(engine, &fake, super::super::backfill::KIND).await;
     assert_eq!(row.status, "completed", "{row:?}");
-    assert_eq!(row.objects_done, 5, "{row:?}");
+    assert_eq!(row.counters.processed, 5, "{row:?}");
     for i in 0..5 {
         let key = format!("f-{i:03}.bin");
         let ops = object_ops(&fake, "b", &key);
@@ -489,7 +459,7 @@ async fn backfill_asks_an_acl_less_backend_once() {
     store_foreign(&fake, 12);
     let row = run_kind(engine, &fake, super::super::backfill::KIND).await;
     assert_eq!(row.status, "completed", "{row:?}");
-    assert_eq!(row.objects_done, 12, "{row:?}");
+    assert_eq!(row.counters.processed, 12, "{row:?}");
     let acl: usize = (0..12)
         .map(|i| {
             object_ops(&fake, "b", &format!("f-{i:03}.bin"))
@@ -570,7 +540,7 @@ async fn reencrypt_lists_the_bucket_once() {
     engine.metadata_cache().invalidate_all();
     let row = run_kind(engine, &fake, "reencrypt").await;
     assert_eq!(row.status, "completed", "{row:?}");
-    assert_eq!(row.objects_total, Some(8), "{row:?}");
+    assert_eq!(row.counters.total, Some(8), "{row:?}");
     assert!(
         (1..=2).contains(&bucket_lists(&fake, "b")),
         "{:#?}",
@@ -585,7 +555,7 @@ async fn backfill_lists_the_bucket_once() {
     store_foreign(&fake, 5);
     let row = run_kind(engine, &fake, super::super::backfill::KIND).await;
     assert_eq!(row.status, "completed", "{row:?}");
-    assert_eq!(row.objects_total, Some(5), "{row:?}");
+    assert_eq!(row.counters.total, Some(5), "{row:?}");
     assert!(
         (1..=2).contains(&bucket_lists(&fake, "b")),
         "{:#?}",
@@ -645,7 +615,8 @@ async fn a_resumed_walk_lists_the_references() {
     };
     let db = JobsDb::in_memory("k").unwrap();
     let id = db
-        .maintenance_create_job(
+        .jobs()
+        .oneoff_create(
             "reencrypt",
             "b",
             "counting",
@@ -655,19 +626,25 @@ async fn a_resumed_walk_lists_the_references() {
         )
         .unwrap()
         .unwrap();
-    db.maintenance_claim_next_job("inst", current_unix_seconds(), 60)
+    db.jobs()
+        .oneoff_claim_next(None, "inst", current_unix_seconds(), 60)
         .unwrap()
         .unwrap();
     // The previous process walked up to `d/build-001.zip` (2 objects).
-    db.maintenance_update_progress(id, "objects", None, 0, 2, 0, 0, Some("d/build-001.zip"))
+    let two_skipped = crate::config_db::job_store::RunCounters {
+        skipped: 2,
+        ..Default::default()
+    };
+    db.jobs()
+        .oneoff_update_progress(id, "objects", &two_skipped, Some("d/build-001.zip"))
         .unwrap();
-    let job = db.maintenance_job_by_id(id).unwrap().unwrap();
+    let job = db.jobs().run(id).unwrap().unwrap();
     let db = Arc::new(Mutex::new(db));
     fake.clear();
     run_job(&mutator, &config, &db, &state, Holder::test("inst"), job).await;
-    let row = db.lock().await.maintenance_job_by_id(id).unwrap().unwrap();
+    let row = db.lock().await.jobs().run(id).unwrap().unwrap();
     assert_eq!(row.status, "completed", "{row:?}");
-    assert_eq!(row.objects_total, Some(5), "{row:?}");
+    assert_eq!(row.counters.total, Some(5), "{row:?}");
     // The walk from the cursor, then the reference listing (and the count
     // listing next to the walk, which may not finish).
     assert!(
@@ -691,10 +668,10 @@ fn the_idle_wait_is_half_a_ttl_or_the_next_due_row() {
 }
 
 /// Wait (up to `secs`) until job `id` settles; its row.
-async fn settled(db: &Arc<Mutex<JobsDb>>, id: i64, secs: u64) -> MaintenanceJob {
+async fn settled(db: &Arc<Mutex<JobsDb>>, id: i64, secs: u64) -> JobRun {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
     loop {
-        let row = db.lock().await.maintenance_job_by_id(id).unwrap().unwrap();
+        let row = db.lock().await.jobs().run(id).unwrap().unwrap();
         if row.status == "completed" || tokio::time::Instant::now() >= deadline {
             return row;
         }
@@ -715,12 +692,14 @@ async fn the_worker_drains_at_start_and_wakes_when_a_row_comes_due() {
         .db
         .lock()
         .await
-        .maintenance_defer(id, "inst", not_before, "waiting")
+        .jobs()
+        .oneoff_defer(id, "inst", not_before, "waiting")
         .unwrap());
     assert_eq!(
         e.db.lock()
             .await
-            .maintenance_next_due_at(current_unix_seconds())
+            .jobs()
+            .oneoff_next_due_at(current_unix_seconds())
             .unwrap(),
         Some(not_before)
     );
@@ -729,7 +708,8 @@ async fn the_worker_drains_at_start_and_wakes_when_a_row_comes_due() {
     let queued =
         e.db.lock()
             .await
-            .maintenance_create_job(
+            .jobs()
+            .oneoff_create(
                 "reencrypt",
                 "c",
                 "counting",
@@ -804,16 +784,17 @@ async fn env_own_spool(objects: usize) -> Env {
         persist_path: dir.path().join("c.yaml").display().to_string(),
     };
     let db = JobsDb::in_memory("k").unwrap();
-    db.maintenance_create_job(
-        "reencrypt",
-        "b",
-        "counting",
-        None,
-        "admin",
-        unique_created_at(),
-    )
-    .unwrap()
-    .unwrap();
+    db.jobs()
+        .oneoff_create(
+            "reencrypt",
+            "b",
+            "counting",
+            None,
+            "admin",
+            unique_created_at(),
+        )
+        .unwrap()
+        .unwrap();
     fake.clear();
     Env {
         state,
@@ -877,7 +858,7 @@ pub(crate) fn set_free(watch: &crate::disk_watch::DiskWatch, free: u64) {
 
 impl Env {
     /// [`Env::run`] with a wait of `defer_secs` after a deferral.
-    async fn run_waiting(&self, job: MaintenanceJob, defer_secs: i64) {
+    async fn run_waiting(&self, job: JobRun, defer_secs: i64) {
         run_job(
             &self.mutator,
             &self.config,
@@ -932,7 +913,7 @@ async fn a_reencrypt_that_waits_for_disk_resumes_on_the_real_clock_and_drains_th
     let gate = e.state.write_gate.clone();
     let row = |id| {
         let db = e.db.clone();
-        async move { db.lock().await.maintenance_job_by_id(id).unwrap().unwrap() }
+        async move { db.lock().await.jobs().run(id).unwrap().unwrap() }
     };
 
     let job = e.claim().await.unwrap();
@@ -942,14 +923,14 @@ async fn a_reencrypt_that_waits_for_disk_resumes_on_the_real_clock_and_drains_th
     let r = row(id).await;
     assert_eq!(r.status, "queued", "{r:?}");
     assert!(
-        r.last_error
+        r.note
             .as_deref()
             .unwrap_or("")
             .contains(crate::disk_watch::UPLOADS_PAUSED_MESSAGE),
         "{r:?}"
     );
     assert_eq!(
-        r.objects_skipped + r.objects_done,
+        r.counters.skipped + r.counters.processed,
         0,
         "nothing was rewritten: {r:?}"
     );
@@ -1024,13 +1005,14 @@ async fn a_reencrypt_without_the_write_gate_sets_no_mark_and_never_drains() {
     let gate = e.state.write_gate.clone();
     let row = |id| {
         let db = e.db.clone();
-        async move { db.lock().await.maintenance_job_by_id(id).unwrap().unwrap() }
+        async move { db.lock().await.jobs().run(id).unwrap().unwrap() }
     };
     let job = e.claim().await.unwrap();
     let id = job.id;
     {
         let db = e.db.lock().await;
-        db.maintenance_set_params(id, Some("{\"conditional_writes\":true}"))
+        db.jobs()
+            .oneoff_set_params(id, Some("{\"conditional_writes\":true}"))
             .unwrap();
         gate.sync_from(&db);
     }
@@ -1110,14 +1092,9 @@ async fn a_reencrypt_whose_objects_need_no_spool_runs_at_a_full_spool_disk() {
     let job = e.claim().await.unwrap();
     let id = job.id;
     e.run(job).await;
-    let row =
-        e.db.lock()
-            .await
-            .maintenance_job_by_id(id)
-            .unwrap()
-            .unwrap();
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
     assert_eq!(row.status, "completed", "{row:?}");
-    assert_eq!(row.objects_failed, 0, "{row:?}");
+    assert_eq!(row.counters.failed, 0, "{row:?}");
     assert!(!e.state.write_gate.is_disk_deferred(id));
 }
 
@@ -1156,13 +1133,8 @@ async fn an_object_that_needs_spool_at_a_full_spool_disk_defers_the_job() {
     .err()
     .expect("the job waits");
     assert_eq!(stop, PhaseStop::Deferred("the spool disk is full".into()));
-    let row =
-        e.db.lock()
-            .await
-            .maintenance_job_by_id(id)
-            .unwrap()
-            .unwrap();
-    assert_eq!(row.objects_failed, 0, "no failure is recorded: {row:?}");
+    let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
+    assert_eq!(row.counters.failed, 0, "no failure is recorded: {row:?}");
 }
 
 /// A failed rewrite is the object's failure, except a retryable refusal of
@@ -1226,16 +1198,17 @@ async fn a_disk_wait_marks_the_gate_only_in_the_phases_where_it_is_safe() {
             .unwrap()
         });
         let db = JobsDb::in_memory("k").unwrap();
-        db.maintenance_create_job(
-            kind,
-            "b",
-            phase,
-            params.as_deref(),
-            "admin",
-            unique_created_at(),
-        )
-        .unwrap()
-        .unwrap();
+        db.jobs()
+            .oneoff_create(
+                kind,
+                "b",
+                phase,
+                params.as_deref(),
+                "admin",
+                unique_created_at(),
+            )
+            .unwrap()
+            .unwrap();
         e.db = Arc::new(Mutex::new(db));
         // The backend does not answer: the job defers before any phase, with
         // the disk of its bucket critical as well.
@@ -1254,12 +1227,7 @@ async fn a_disk_wait_marks_the_gate_only_in_the_phases_where_it_is_safe() {
         let id = job.id;
         e.state.write_gate.sync_from(&*e.db.lock().await);
         e.run(job).await;
-        let row =
-            e.db.lock()
-                .await
-                .maintenance_job_by_id(id)
-                .unwrap()
-                .unwrap();
+        let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
         assert_eq!(row.status, "queued", "{kind} {phase}: {row:?}");
         assert_eq!(
             e.state.write_gate.has_disk_mark(id),
@@ -1330,7 +1298,7 @@ async fn a_large_reencrypt_visit_at_a_full_spool_disk_defers_and_leaves_the_obje
 /// The same large re-encrypt visit at a spool that refuses by the USE of its
 /// budget (the disk level is fine): it defers too, and the object stays as it
 /// was. It used to fail, land in the failure ring and end the job
-/// `completed_with_errors`.
+/// `completed` with failures.
 #[tokio::test]
 async fn a_large_reencrypt_visit_at_a_spool_refusing_by_use_defers() {
     let e = env_own_spool(0).await;

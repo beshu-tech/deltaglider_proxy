@@ -41,7 +41,6 @@ const row = (over: Partial<JobRow> = {}): JobRow => ({
   enabled: true,
   paused: false,
   status: 'idle',
-  status_raw: 'idle',
   progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
   detail: {},
   ...over,
@@ -61,7 +60,7 @@ test('a watch polls fast until the run is seen and settles', () => {
   const seen = stepJobWatch(w, row({ status: 'running', last_run_at: 100 }), t0 + 2000);
   assert.equal(seen?.sawActive, true);
   // Settled: done.
-  assert.equal(stepJobWatch(seen!, row({ status: 'succeeded', last_run_at: 105 }), t0 + 4000), null);
+  assert.equal(stepJobWatch(seen!, row({ status: 'completed', last_run_at: 105 }), t0 + 4000), null);
 });
 
 test('a watch also ends on a run that finished between two polls, or at the deadline', () => {
@@ -99,8 +98,8 @@ test('runsRefreshKey changes when a run starts, settles, or the rule pauses', ()
 
 test('overlayLiveRun lays the live numbers on the running run (rule rows have no started_at)', () => {
   const runs = [
-    { id: 2, started_at: 50, status: 'running', objects_scanned: 0, objects_processed: 0, objects_skipped: 0, errors: 0, bytes: 0 },
-    { id: 1, started_at: 10, status: 'succeeded', objects_scanned: 5, objects_processed: 5, objects_skipped: 0, errors: 0, bytes: 9 },
+    { id: 2, started_at: 50, status: 'running' as const, objects_scanned: 0, objects_processed: 0, objects_skipped: 0, errors: 0, bytes: 0 },
+    { id: 1, started_at: 10, status: 'completed' as const, objects_scanned: 5, objects_processed: 5, objects_skipped: 0, errors: 0, bytes: 9 },
   ];
   const live = row({ status: 'running', percent: 40, progress: { processed: 7, skipped: 3, failed: 1, bytes: 70, deleted: 2 } });
   const out = overlayLiveRun(runs, live);
@@ -119,10 +118,10 @@ test('lastRunCell: a run in progress shows how long it runs; else the last finis
     running: 'running for 1m',
     finishedAt: 500,
   });
-  assert.deepEqual(lastRunCell(row({ status: 'succeeded', last_run_at: 500 }), now), { running: null, finishedAt: 500 });
+  assert.deepEqual(lastRunCell(row({ status: 'completed', last_run_at: 500 }), now), { running: null, finishedAt: 500 });
   const oneoff = row({ trigger: 'oneoff', kind: 'migrate', started_at: 990, finished_at: null, status: 'running' });
   assert.deepEqual(lastRunCell(oneoff, now), { running: 'running for 10s', finishedAt: null });
-  assert.deepEqual(lastRunCell({ ...oneoff, status: 'succeeded', finished_at: 995 }, now), {
+  assert.deepEqual(lastRunCell({ ...oneoff, status: 'completed', finished_at: 995 }, now), {
     running: null,
     finishedAt: 995,
   });
@@ -160,7 +159,7 @@ test('oneOffDefinition: parameters, counts, bytes, duration', () => {
     id: 'maintenance:7',
     kind: 'migrate',
     trigger: 'oneoff',
-    status: 'succeeded',
+    status: 'completed',
     phase: 'cleanup',
     scope: { bucket: 'releases', target: 'aws-dr' },
     created_at: 100,
@@ -208,7 +207,7 @@ test('availableActions: cancel only while it can still act; no Run now while a r
   assert.deepEqual(availableActions({ ...oneoff, status: 'running' }), ['cancel']);
   assert.deepEqual(availableActions({ ...oneoff, status: 'cancelling' }), []);
   // A finished one-off can be removed from the list.
-  assert.deepEqual(availableActions({ ...oneoff, status: 'succeeded' }), ['delete']);
+  assert.deepEqual(availableActions({ ...oneoff, status: 'completed' }), ['delete']);
   // Regression: while Kill was cancelling the run, Run now was already offered.
   assert.equal(availableActions(row({ status: 'cancelling' })).includes('run-now'), false);
   assert.equal(availableActions(row({ status: 'queued' })).includes('run-now'), false);
@@ -243,7 +242,7 @@ test('phaseWord and lifecycleVerb', () => {
 // of the scanned count.
 test('runMeterInput: scanned is never below its parts', () => {
   const inp = runMeterInput(
-    { objects_scanned: 6, objects_processed: 6, objects_skipped: 0, errors: 1, status: 'succeeded' },
+    { objects_scanned: 6, objects_processed: 6, objects_skipped: 0, errors: 1, status: 'completed' },
     'backfill-metadata',
   );
   assert.equal(inp.scanned, 7);
@@ -253,19 +252,19 @@ test('runMeterInput: scanned is never below its parts', () => {
 // Lifecycle #15: no word after a Run now ended.
 test('runEndedMessage says how a run the operator started ended', () => {
   const lc = row({ id: 'lifecycle:x', kind: 'lifecycle', name: 'expire', trigger: 'scheduled' });
-  assert.deepEqual(runEndedMessage({ ...lc, status: 'succeeded' }), {
+  assert.deepEqual(runEndedMessage({ ...lc, status: 'completed' }), {
     type: 'success',
     text: 'Lifecycle "expire": the run finished — the Runs tab has its counts',
   });
   assert.equal(runEndedMessage({ ...lc, status: 'failed', last_error: 'bucket gone' }).text, 'Lifecycle "expire": the run failed — bucket gone');
-  assert.equal(runEndedMessage({ ...lc, status: 'completed_with_errors' }).type, 'warning');
+  assert.equal(runEndedMessage({ ...lc, status: 'completed', progress: { ...lc.progress, failed: 1 } }).type, 'warning');
   // A deferred run names no time: a full destination disk waits at least 5 minutes, a job gate about one.
   const deferred = runEndedMessage({ ...lc, status: 'deferred' }).text;
   assert.match(deferred, /at the rule's next run/);
   assert.doesNotMatch(deferred, /minute/);
   assert.equal(
     runEndedMessage(
-      { ...lc, status: 'succeeded', progress: { processed: 3, skipped: 0, failed: 0, bytes: 0 } },
+      { ...lc, status: 'completed', progress: { processed: 3, skipped: 0, failed: 0, bytes: 0 } },
       'delete',
     ).text,
     'Lifecycle "expire": the run finished — 3 deleted',
@@ -273,19 +272,19 @@ test('runEndedMessage says how a run the operator started ended', () => {
   const w = startJobWatch('lifecycle:x', { last_run_at: 5 }, 0, true);
   assert.equal(w.announce, true);
   assert.equal(watchSettled(w, { status: 'running', last_run_at: 5 }), false);
-  assert.equal(watchSettled(w, { status: 'succeeded', last_run_at: 9 }), true);
-  assert.equal(watchSettled(w, { status: 'succeeded', last_run_at: 5 }), false, 'nothing ran yet');
+  assert.equal(watchSettled(w, { status: 'completed', last_run_at: 9 }), true);
+  assert.equal(watchSettled(w, { status: 'completed', last_run_at: 5 }), false, 'nothing ran yet');
 });
 
 // REPL: a settled rule row showed only "succeeded", not what its last run did.
 test('statusCellView: a settled rule keeps the counts of its last run', () => {
   const counts = { processed: 14, skipped: 3, failed: 0, bytes: 0, deleted: 1 };
-  assert.deepEqual(statusCellView(row({ status: 'succeeded', progress: counts })), { meter: true, tag: true });
-  assert.deepEqual(statusCellView(row({ status: 'succeeded' })), { meter: false, tag: true }, 'no run yet');
-  assert.deepEqual(statusCellView(row({ status: 'succeeded', paused: true, progress: counts })), { meter: true, tag: true });
+  assert.deepEqual(statusCellView(row({ status: 'completed', progress: counts })), { meter: true, tag: true });
+  assert.deepEqual(statusCellView(row({ status: 'completed' })), { meter: false, tag: true }, 'no run yet');
+  assert.deepEqual(statusCellView(row({ status: 'completed', paused: true, progress: counts })), { meter: true, tag: true });
   assert.deepEqual(statusCellView(row({ status: 'paused', progress: counts })), { meter: true, tag: true });
   assert.deepEqual(statusCellView(row({ status: 'running' })), { meter: true, tag: false });
-  assert.deepEqual(statusCellView(row({ trigger: 'oneoff', status: 'succeeded' })), { meter: true, tag: false });
+  assert.deepEqual(statusCellView(row({ trigger: 'oneoff', status: 'completed' })), { meter: true, tag: false });
   assert.deepEqual(statusCellView(row(), true), { meter: false, tag: true }, 'draft');
 });
 

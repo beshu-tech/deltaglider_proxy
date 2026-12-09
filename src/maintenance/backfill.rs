@@ -40,7 +40,7 @@ use sha2::{Digest, Sha256};
 
 use crate::types::{FileMetadata, StorageInfo, DELTAGLIDER_TOOL};
 
-/// Job-kind string as stored in `maintenance_jobs.kind`.
+/// Job-kind string as stored in `job_runs.kind`.
 pub const KIND: &str = "backfill-metadata";
 
 /// Operator-supplied job parameters, stored as JSON in the job row.
@@ -159,7 +159,7 @@ pub(crate) async fn execute_backfill_phases(
     db: &std::sync::Arc<tokio::sync::Mutex<crate::config_db::JobsDb>>,
     state: &std::sync::Arc<crate::api::handlers::AppState>,
     holder: super::worker::Holder<'_>,
-    job: &super::store::MaintenanceJob,
+    job: &crate::config_db::job_store::JobRun,
 ) -> Result<(), super::worker::PhaseStop> {
     use super::worker::{drain_inflight_writes, run_count_then_walk};
 
@@ -201,7 +201,7 @@ async fn heal_references(
     db: &std::sync::Arc<tokio::sync::Mutex<crate::config_db::JobsDb>>,
     state: &std::sync::Arc<crate::api::handlers::AppState>,
     holder: super::worker::Holder<'_>,
-    job: &super::store::MaintenanceJob,
+    job: &crate::config_db::job_store::JobRun,
     walked: super::worker::Walked,
 ) -> Result<(), super::worker::PhaseStop> {
     use super::worker::{check_cancel, heartbeat, persist, record_failure, stop_if_shutting_down};

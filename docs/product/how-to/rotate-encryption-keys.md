@@ -36,7 +36,7 @@ In the admin UI:
 
    The proxy creates one durable re-encrypt job for each bucket (at most 100 in one request). A rewritten object keeps its original creation time, so its `LastModified` does not change. While the job of a bucket runs, **reads and writes** to that bucket pass. Each rewrite of the job is conditional on the version of the object that the job read, so when a client writes the object after the job read it, the backend refuses the job's write, and the client's object stays. That object is already encrypted under the new key, because the proxy encrypts each new write with the current key. Proxy encryption runs only on a backend with atomic writes, so this holds on every backend that can hold the bucket ([Conditional rewrites and the write gate](../reference/encryption.md#conditional-rewrites-and-the-write-gate)). The job survives restarts of the proxy, and it resumes from its cursor. If you click **Later**, start the jobs from **Storage → Jobs** with **New job** → **Re-encrypt buckets… — one-off rewrite**.
 
-6. Open **Storage → Jobs** (`/_/admin/jobs`), and wait until every re-encrypt job shows `succeeded`. The rows show the progress in objects and bytes. To see only these jobs, select **Re-encrypt** in **Every kind**.
+6. Open **Storage → Jobs** (`/_/admin/jobs`), and wait until every re-encrypt job shows `completed`. The rows show the progress in objects and bytes. To see only these jobs, select **Re-encrypt** in **Every kind**.
 7. Back on **Storage → Backends**, the card of `hetzner-fsn1` shows the banner **Decrypt-only shim active**. Click **Check usage**. The proxy then checks the metadata of every object on the backend, and the banner counts the objects and delta references that still carry the legacy key id. The check reads every object, so it runs only when you click the button. Click **Check again** after the jobs finish.
 8. When the check finds no such object, click **Clear legacy key**, and then click **Clear** in the dialog **Clear the legacy key?**.
 
@@ -59,7 +59,7 @@ The steps above write the keys into the `storage` section of `deltaglider_proxy.
         legacy_key_id: hetzner-2026-06    # the id of the old key
 ```
 
-After you edit the file, restart the proxy, or apply the file with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`. The CLI expands the `${env:...}` references from your own environment before it sends the file. When every re-encrypt job shows `succeeded`, remove `legacy_key` and `legacy_key_id`, and apply again.
+After you edit the file, restart the proxy, or apply the file with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`. The CLI expands the `${env:...}` references from your own environment before it sends the file. When every re-encrypt job shows `completed`, remove `legacy_key` and `legacy_key_id`, and apply again.
 
 **Several instances (`config_sync_bucket` set).** The encryption witness keeps the key of the backend the same on every instance ([How to run multiple instances](run-multiple-instances.md#change-the-encryption-of-a-bucket)). Rotate in one of two ways:
 
@@ -210,7 +210,7 @@ The proxy refuses an apply that removes the key that a bucket writes with, becau
 
 ## Verify
 
-1. Check that the re-encrypt (or migrate) job of every bucket shows `succeeded` on **Storage → Jobs**, with no rows on its **Failures** tab.
+1. Check that the re-encrypt (or migrate) job of every bucket shows `completed` on **Storage → Jobs**, with no rows on its **Failures** tab.
 2. Check that every object still reads. Spot-check old and new objects through the proxy:
 
    ```bash

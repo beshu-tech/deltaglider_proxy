@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use super::store::MaintenanceJob;
+use crate::config_db::job_store::JobRun;
 
 /// (job id, created_at): ids restart at 1 in every in-memory test DB.
 type JobKey = (i64, i64);
@@ -17,21 +17,21 @@ type JobKey = (i64, i64);
 static VERIFIED: LazyLock<parking_lot::Mutex<HashMap<JobKey, i64>>> =
     LazyLock::new(Default::default);
 
-fn key(job: &MaintenanceJob) -> JobKey {
+fn key(job: &JobRun) -> JobKey {
     (job.id, job.created_at)
 }
 
 /// The verify phase of `job` checked `n` objects so far.
-pub(crate) fn set_verified(job: &MaintenanceJob, n: i64) {
+pub(crate) fn set_verified(job: &JobRun, n: i64) {
     VERIFIED.lock().insert(key(job), n);
 }
 
 /// The objects that the verify phase of `job` checked, if it runs here.
-pub fn verified(job: &MaintenanceJob) -> Option<i64> {
+pub fn verified(job: &JobRun) -> Option<i64> {
     VERIFIED.lock().get(&key(job)).copied()
 }
 
 /// Forget `job` (its verify phase ended).
-pub(crate) fn clear(job: &MaintenanceJob) {
+pub(crate) fn clear(job: &JobRun) {
     VERIFIED.lock().remove(&key(job));
 }

@@ -381,7 +381,7 @@ async fn the_heal_job_converts_a_dg_ref_key_delta() {
     let server = TestServer::s3_with_endpoint(&common::minio_endpoint_url(), &bucket).await;
     let admin = admin_http_client(&server.endpoint()).await;
     let job = run_heal_job(&admin, &server.endpoint(), &bucket).await;
-    assert_eq!(job["status_raw"], "completed", "{job}");
+    assert_eq!(job["status"], "completed", "{job}");
     assert_eq!(job["progress"]["failed"], 0, "{job}");
     assert_eq!(
         job["progress"]["processed"], 1,
@@ -422,7 +422,7 @@ async fn the_heal_job_converts_a_dg_ref_key_delta() {
     assert_eq!(&got[..], &variant[..]);
 
     let again = run_heal_job(&admin, &server.endpoint(), &bucket).await;
-    assert_eq!(again["status_raw"], "completed", "{again}");
+    assert_eq!(again["status"], "completed", "{again}");
     assert_eq!(
         again["progress"]["processed"], 0,
         "nothing to convert: {again}"

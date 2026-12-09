@@ -14,7 +14,7 @@ struct Env {
     state: Arc<AppState>,
     fake: Arc<FakeS3>,
     db: Arc<Mutex<JobsDb>>,
-    job: MaintenanceJob,
+    job: JobRun,
     mutator: ConfigMutator,
     params: MigrateParams,
     _dir: tempfile::TempDir,
@@ -52,7 +52,8 @@ async fn env_with(phase: &str, objects: usize, in_target: bool) -> Env {
     };
     let db = JobsDb::in_memory("k").unwrap();
     let id = db
-        .maintenance_create_job(
+        .jobs()
+        .oneoff_create(
             "migrate",
             "b",
             phase,
@@ -62,10 +63,16 @@ async fn env_with(phase: &str, objects: usize, in_target: bool) -> Env {
         )
         .unwrap()
         .unwrap();
-    db.maintenance_claim_next_job("inst", super::super::store::current_unix_seconds(), 60)
+    db.jobs()
+        .oneoff_claim_next(
+            None,
+            "inst",
+            crate::config_db::job_store::current_unix_seconds(),
+            60,
+        )
         .unwrap()
         .unwrap();
-    let job = db.maintenance_job_by_id(id).unwrap().unwrap();
+    let job = db.jobs().run(id).unwrap().unwrap();
     let ours = provenance_value(&params, job.id);
     for i in 0..objects {
         let key = format!("run/k-{i:03}.txt");
@@ -309,7 +316,8 @@ async fn the_flip_marks_the_usage_row_for_a_recount() {
     });
     let db = JobsDb::in_memory("k").unwrap();
     let id = db
-        .maintenance_create_job(
+        .jobs()
+        .oneoff_create(
             "migrate",
             "b",
             "flip",
@@ -319,10 +327,16 @@ async fn the_flip_marks_the_usage_row_for_a_recount() {
         )
         .unwrap()
         .unwrap();
-    db.maintenance_claim_next_job("inst", super::super::store::current_unix_seconds(), 60)
+    db.jobs()
+        .oneoff_claim_next(
+            None,
+            "inst",
+            crate::config_db::job_store::current_unix_seconds(),
+            60,
+        )
         .unwrap()
         .unwrap();
-    let job = db.maintenance_job_by_id(id).unwrap().unwrap();
+    let job = db.jobs().run(id).unwrap().unwrap();
     let db = Arc::new(Mutex::new(db));
     let mutator = ConfigMutator {
         config: cfg.into_shared(),
@@ -531,7 +545,8 @@ async fn a_cancel_over_a_flipped_config_unwinds_nothing() {
     let e = flipped_env("verify").await;
     e.db.lock()
         .await
-        .maintenance_request_cancel(e.job.id)
+        .jobs()
+        .oneoff_request_cancel(e.job.id)
         .unwrap();
     let result = e.phases().await;
     assert_eq!(result, Err(PhaseStop::Cancelled), "{result:?}");
@@ -635,13 +650,17 @@ async fn a_cancelled_migrate_unwinds_while_the_target_disk_is_still_full() {
         .set(crate::disk_watch::Level::Ok);
     let gate = e.state.write_gate.clone();
     gate.sync_from(&*e.db.lock().await);
-    gate.mark_disk_deferred(e.job.id, super::super::store::current_unix_seconds() - 1);
+    gate.mark_disk_deferred(
+        e.job.id,
+        crate::config_db::job_store::current_unix_seconds() - 1,
+    );
     assert!(
         e.db.lock()
             .await
-            .maintenance_request_cancel(e.job.id)
+            .jobs()
+            .oneoff_request_cancel(e.job.id)
             .unwrap()
-            == super::super::store::CancelOutcome::CancelRequested
+            == crate::config_db::job_store::CancelOutcome::CancelRequested
     );
     let config = e.mutator.config.clone();
     super::super::worker::run_job(
@@ -653,12 +672,7 @@ async fn a_cancelled_migrate_unwinds_while_the_target_disk_is_still_full() {
         e.job.clone(),
     )
     .await;
-    let row =
-        e.db.lock()
-            .await
-            .maintenance_job_by_id(e.job.id)
-            .unwrap()
-            .unwrap();
+    let row = e.db.lock().await.jobs().run(e.job.id).unwrap().unwrap();
     assert_eq!(row.status, "cancelled", "{row:?}");
     let engine = e.state.engine.load().clone();
     assert!(

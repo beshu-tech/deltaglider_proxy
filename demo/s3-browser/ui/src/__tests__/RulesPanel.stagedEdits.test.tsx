@@ -21,7 +21,7 @@ const RULE = {
 const ROW = {
   id: 'lifecycle:expire-nightly-dumps', kind: 'lifecycle', name: 'expire-nightly-dumps',
   scope: { bucket: 'db-archive', prefix: 'nightly/' }, trigger: 'scheduled', enabled: true, paused: false,
-  status: 'idle', status_raw: 'idle', progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 }, detail: {},
+  status: 'idle', progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 }, detail: {},
 };
 let http: ReturnType<typeof mockFetch>;
 

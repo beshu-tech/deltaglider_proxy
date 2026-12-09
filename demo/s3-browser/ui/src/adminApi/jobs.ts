@@ -1,7 +1,7 @@
 // === Unified jobs API (replication / lifecycle / reencrypt / migrate) ===
 import { adminJson, adminPostOrRefusal, adminRequest, confirmHeaderMap, safeJson } from './core';
 import type { AtomicWritesRefusal, ConfirmHeaders } from './core';
-import type { JobAction, JobRow } from '../jobsView';
+import type { JobAction, JobRow, RunStatus } from '../jobsView';
 
 interface JobsOverview {
   workers: {
@@ -18,8 +18,7 @@ interface JobRunEntry {
   triggered_by: string;
   started_at: number;
   finished_at?: number | null;
-  status: string;
-  status_raw: string;
+  status: RunStatus;
   objects_scanned: number;
   objects_processed: number;
   objects_skipped: number;

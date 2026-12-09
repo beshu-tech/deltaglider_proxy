@@ -120,3 +120,114 @@ fn job_pages_are_made_by_the_one_from_impl() {
         bad.join("\n")
     );
 }
+
+/// The tables of the job spine: only `JobStore` reads or writes them.
+const SPINE_TABLES: [&str; 3] = ["job_runs", "job_rules", "job_failures"];
+
+/// Pure: the spine tables that `text` names after an SQL keyword.
+fn spine_sql(text: &str) -> Vec<&'static str> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    SPINE_TABLES
+        .into_iter()
+        .filter(|t| {
+            ["FROM", "INTO", "UPDATE", "JOIN", "TABLE", "ON"]
+                .iter()
+                .any(|kw| {
+                    [format!("{kw} {t}"), format!("{kw} main.{t}")]
+                        .iter()
+                        .any(|p| {
+                            text.match_indices(p.as_str())
+                                .any(|(i, _)| !text[i + p.len()..].starts_with(ident))
+                        })
+                })
+        })
+        .collect()
+}
+
+#[test]
+fn spine_sql_matches_reads_writes_and_ddl() {
+    assert_eq!(spine_sql("SELECT id FROM job_runs WHERE"), ["job_runs"]);
+    assert_eq!(spine_sql("UPDATE main.job_rules SET"), ["job_rules"]);
+    assert_eq!(
+        spine_sql("INSERT INTO job_failures (run_id)"),
+        ["job_failures"]
+    );
+    assert_eq!(
+        spine_sql("CREATE INDEX x ON job_runs(bucket)"),
+        ["job_runs"]
+    );
+    assert!(spine_sql("let job_runs = 1; // job_runs_page").is_empty());
+    assert!(spine_sql("SELECT 1 FROM job_runs_away").is_empty());
+}
+
+/// ONE store: SQL on the job spine lives in `config_db/job_store/`, next to
+/// the schema (`jobs_db.rs`) and the v1→v2 step. A worker or handler that
+/// wrote its own `UPDATE job_runs` would bypass the transition rule.
+#[test]
+fn job_spine_sql_lives_only_in_the_job_store() {
+    let allowed = |rel: &str| {
+        rel.starts_with("src/config_db/job_store/")
+            || rel == "src/config_db/jobs_db.rs"
+            || rel.starts_with("src/config_db/jobs_db/v1_to_v2")
+    };
+    let mut seen = 0;
+    let mut offenders = Vec::new();
+    for (rel, text) in crate::source_scan::prod_sources("src") {
+        let tables = spine_sql(&crate::source_scan::prod_text(&text));
+        if tables.is_empty() {
+            continue;
+        }
+        seen += 1;
+        if !allowed(&rel) {
+            offenders.push(format!("{rel}: {tables:?}"));
+        }
+    }
+    assert!(seen >= 4, "the scan found the job store ({seen})");
+    assert!(
+        offenders.is_empty(),
+        "SQL on the job spine outside JobStore (add a JobStore method): {offenders:#?}"
+    );
+}
+
+/// The v1 run tables exist only for the v1→v2 step. Two files keep them
+/// for a reason; nothing else may name one (code, comment or test).
+#[test]
+fn the_v1_run_tables_are_named_only_by_the_v1_to_v2_step() {
+    use crate::config_db::jobs_db::v1_to_v2::V1_RUN_TABLES;
+    let allowed = |rel: &str| {
+        rel.starts_with("src/config_db/jobs_db/v1_to_v2")
+            // The config DB keeps their empty v29 shells for 2.2.x sync peers.
+            || rel == "src/config_db/mod.rs"
+            // Seeds those shells as an old release wrote them.
+            || rel == "src/config_db/jobs_db/tests.rs"
+    };
+    let mut offenders = Vec::new();
+    let mut scanned = 0;
+    for path in crate::source_scan::rust_files("src")
+        .into_iter()
+        .chain(crate::source_scan::rust_files("tests"))
+    {
+        scanned += 1;
+        let rel = crate::source_scan::rel(&path);
+        if allowed(&rel) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let words: std::collections::HashSet<&str> = text
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .collect();
+        let named: Vec<&str> = V1_RUN_TABLES
+            .iter()
+            .copied()
+            .filter(|t| words.contains(t))
+            .collect();
+        if !named.is_empty() {
+            offenders.push(format!("{rel}: {named:?}"));
+        }
+    }
+    assert!(scanned > 100, "the scan found the sources ({scanned})");
+    assert!(
+        offenders.is_empty(),
+        "a v1 run table named outside the v1→v2 step: {offenders:#?}"
+    );
+}

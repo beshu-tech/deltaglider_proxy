@@ -16,7 +16,7 @@ import { renderWithQuery } from '../test/render';
 const base: JobRow = {
   id: 'lifecycle:expire-nightly-dumps', kind: 'lifecycle', name: 'expire-nightly-dumps',
   scope: { bucket: 'db-archive', prefix: 'nightly/' }, trigger: 'scheduled', enabled: true, paused: false,
-  status: 'idle', status_raw: 'idle', progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 }, detail: {},
+  status: 'idle', progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 }, detail: {},
   last_run_at: 1000,
 };
 let row = base;
@@ -43,7 +43,7 @@ beforeEach(() => {
     const now = Math.floor(Date.now() / 1000) - skew;
     row = { ...base, last_run_at: now + 1, progress: { processed: 1, bytes: 1, failed: 0, skipped: 0 } };
     runs = [{
-      id: 9, started_at: now, finished_at: now + 1, status: 'succeeded', status_raw: 'succeeded', objects_scanned: 1,
+      id: 9, started_at: now, finished_at: now + 1, status: 'completed', objects_scanned: 1,
       objects_skipped: 0, bytes: 1, triggered_by: 'manual', objects_processed: 1, objects_deleted: 1, errors: 0,
     }];
     return json({ started: true }, 202);

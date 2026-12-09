@@ -9,6 +9,7 @@
 use crate::api::handlers::AppState;
 use crate::background::parse_duration_or;
 use crate::config::SharedConfig;
+use crate::config_db::job_store::RuleKind;
 use crate::config_db::JobsDb;
 use crate::config_sections::ReplicationConfig;
 use crate::coordination::DynCoordinationLease;
@@ -77,14 +78,17 @@ async fn run_due_rules(
         // the arbiter across instances.
         let eligible = {
             let db = db.lock().await;
-            if let Err(err) = db.replication_ensure_state(&rule.name, now) {
+            if let Err(err) = db
+                .jobs()
+                .rule_ensure(RuleKind::Replication, &rule.name, now)
+            {
                 warn!(
                     "Replication scheduler could not initialise state for rule '{}': {}",
                     rule.name, err
                 );
                 false
             } else {
-                match db.replication_load_state(&rule.name) {
+                match db.jobs().rule_state(RuleKind::Replication, &rule.name) {
                     Ok(Some(st)) if st.paused => {
                         debug!("Replication scheduler skipped paused rule '{}'", rule.name);
                         false
@@ -478,7 +482,8 @@ storage:
         let runs = db
             .lock()
             .await
-            .replication_recent_runs("r", 10)
+            .jobs()
+            .rule_recent_runs(RuleKind::Replication, "r", 10)
             .unwrap()
             .len();
         let to_dst = fake

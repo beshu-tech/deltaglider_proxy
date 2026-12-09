@@ -18,7 +18,7 @@ import { renderWithQuery } from '../test/render';
 const JOBS = '/_/api/admin/jobs';
 const RUN_NOW = '/_/api/admin/jobs/replication%3Anightly-dr/run-now';
 
-function replicationRow(status: string, over: Partial<JobRow> = {}): JobRow {
+function replicationRow(status: JobRow['status'], over: Partial<JobRow> = {}): JobRow {
   return {
     id: 'replication:nightly-dr',
     kind: 'replication',
@@ -28,7 +28,6 @@ function replicationRow(status: string, over: Partial<JobRow> = {}): JobRow {
     enabled: true,
     paused: false,
     status,
-    status_raw: status,
     progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
     detail: {},
     ...over,
@@ -37,9 +36,9 @@ function replicationRow(status: string, over: Partial<JobRow> = {}): JobRow {
 
 let http: ReturnType<typeof mockFetch>;
 /** Server-side status of the rule; each GET /jobs reads it. */
-let serverStatus: string;
+let serverStatus: JobRow['status'];
 /** Statuses the next GETs return, in order, before falling back to serverStatus. */
-let queued: string[];
+let queued: JobRow['status'][];
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -87,7 +86,7 @@ describe('run-now', () => {
       // The run starts in the background: the next list read is live, the
       // one after it has finished.
       queued = ['running'];
-      serverStatus = 'succeeded';
+      serverStatus = 'completed';
       return json({ started: true }, 202);
     });
     const getsBefore = http.callsTo('GET', JOBS).length;
@@ -105,7 +104,7 @@ describe('run-now', () => {
 
     // While live, the list polls every 2s with no user action.
     await advance(2100);
-    await waitFor(() => expect(within(jobRow()).getByText('succeeded')).toBeInTheDocument());
+    await waitFor(() => expect(within(jobRow()).getByText('completed')).toBeInTheDocument());
     expect(within(jobRow()).getByRole('button', { name: 'Run now: nightly-dr' })).toBeInTheDocument();
   });
 

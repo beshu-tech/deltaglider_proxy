@@ -198,7 +198,7 @@ async fn test_migrate_full_cycle() {
     // ── Job row: migrate kind, completed, all 30 copied. ──
     let job = newest_job(&admin, &endpoint).await;
     assert_eq!(job["kind"], "migrate", "job: {job}");
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(job["progress"]["processed"], 30, "job: {job}");
     assert_eq!(job["progress"]["failed"], 0, "job: {job}");
 
@@ -254,7 +254,7 @@ async fn test_migrate_delete_source() {
     wait_job_done(&admin, &endpoint, bucket).await;
 
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
 
     // Destination serves; source object files are gone.
     let bytes = get_bytes(&http, &endpoint, bucket, "obj-000.json").await;
@@ -382,7 +382,7 @@ async fn test_migrate_cancel_preflip_restores_source() {
     let job = newest_job(&admin, &endpoint).await;
     let status = job["status"].as_str().unwrap();
     assert!(
-        status == "cancelled" || status == "succeeded",
+        status == "cancelled" || status == "completed",
         "terminal expected: {job}"
     );
 
@@ -553,7 +553,7 @@ async fn test_migrate_honours_bucket_alias() {
     assert_eq!(resp.status(), 202);
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
 
     // The migrated bucket serves its data from the target.
     for i in 0..5 {
@@ -675,7 +675,7 @@ async fn test_migrate_recopies_a_stale_target_object() {
     assert_eq!(resp.status(), 202);
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(
         get_bytes(&http, &endpoint, bucket, "k.json").await,
         fresh,
@@ -731,7 +731,7 @@ async fn test_migrate_keeps_created_at() {
     let resp = start_migrate(&admin, &endpoint, bucket, "dst", false).await;
     assert_eq!(resp.status(), 202);
     wait_job_done(&admin, &endpoint, bucket).await;
-    assert_eq!(newest_job(&admin, &endpoint).await["status"], "succeeded");
+    assert_eq!(newest_job(&admin, &endpoint).await["status"], "completed");
     assert_eq!(
         bucket_backend(&admin, &endpoint, bucket).await.as_deref(),
         Some("dst")
@@ -883,7 +883,7 @@ async fn test_migrate_mirror_deletes_destination_extras() {
     );
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(job["detail"]["target"], "mirror", "job: {job}");
     assert_eq!(
         bucket_backend(&admin, &endpoint, bucket).await.as_deref(),
@@ -954,7 +954,7 @@ async fn test_migrate_cancel_mid_copy_removes_its_staged_copies() {
         let job = newest_job(&admin, &endpoint).await;
         let status = job["status"].as_str().unwrap_or_default();
         if job["progress"]["processed"].as_i64().unwrap_or(0) >= 20
-            || matches!(status, "succeeded" | "failed" | "cancelled")
+            || matches!(status, "completed" | "failed" | "cancelled")
         {
             break;
         }
@@ -1053,14 +1053,16 @@ async fn test_migrate_cancel_interrupted_by_shutdown_still_unwinds() {
             .unwrap()
             .as_secs() as i64;
         let job = db
-            .maintenance_claim_next_job("stopped-runner", now, 60)
+            .jobs()
+            .oneoff_claim_next(None, "stopped-runner", now, 60)
             .unwrap()
             .expect("the SIGTERM left the job resumable");
         assert_eq!(job.id, job_id);
         assert_eq!(job.phase, "copy", "SIGTERM must land in the copy");
-        db.maintenance_request_cancel(job_id).unwrap();
+        db.jobs().oneoff_request_cancel(job_id).unwrap();
         assert!(db
-            .maintenance_release_for_resume(job_id, "stopped-runner")
+            .jobs()
+            .oneoff_release_for_resume(job_id, "stopped-runner")
             .unwrap());
     }
     assert!(
@@ -1165,7 +1167,7 @@ async fn test_migrate_resume_recopies_possibly_torn_copies() {
     let admin = admin_http_client(&endpoint).await;
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(
         bucket_backend(&admin, &endpoint, bucket).await.as_deref(),
         Some("dst")
@@ -1206,7 +1208,7 @@ async fn bench_migrate_small_objects() {
     assert_eq!(resp.status(), 202);
     wait_job_done(&admin, &endpoint, bucket).await;
     let el = t.elapsed();
-    assert_eq!(newest_job(&admin, &endpoint).await["status"], "succeeded");
+    assert_eq!(newest_job(&admin, &endpoint).await["status"], "completed");
     eprintln!(
         "migrate bench: {n} objects in {el:?} = {:.2} ms/object",
         el.as_secs_f64() * 1000.0 / n as f64
@@ -1363,7 +1365,7 @@ async fn test_migrate_moves_a_read_only_bucket_with_plaintext_history() {
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
     assert_eq!(job["kind"], "migrate", "{job}");
-    assert_eq!(job["status"], "succeeded", "{job}");
+    assert_eq!(job["status"], "completed", "{job}");
     assert_eq!(
         bucket_backend(&admin, &endpoint, bucket).await.as_deref(),
         Some("dst")
@@ -1446,7 +1448,7 @@ async fn test_migrate_ignores_a_key_below_dg() {
     assert_eq!(resp.status(), 202);
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(
         bucket_backend(&admin, &endpoint, bucket).await.as_deref(),
         Some("dst"),
@@ -1498,7 +1500,7 @@ async fn test_migrate_skips_a_probe_key_in_the_source() {
     assert_eq!(resp.status(), 202);
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(job["progress"]["failed"], 0, "job: {job}");
     assert_eq!(
         bucket_backend(&admin, &endpoint, bucket).await.as_deref(),
@@ -1677,12 +1679,12 @@ async fn test_a_migrate_that_waits_for_disk_lets_deletes_pass_and_the_flip_keeps
             .find(|j| j["id"] == format!("maintenance:{delete_job}"))
             .cloned()
             .unwrap_or(serde_json::Value::Null);
-        if settled["status"] == "succeeded" || settled["status"] == "failed" {
+        if settled["status"] == "completed" || settled["status"] == "failed" {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    assert_eq!(settled["status"], "succeeded", "{settled}");
+    assert_eq!(settled["status"], "completed", "{settled}");
     let failures: serde_json::Value = admin
         .get(format!(
             "{endpoint}/_/api/admin/jobs/maintenance:{delete_job}/failures"
@@ -1716,7 +1718,7 @@ async fn test_a_migrate_that_waits_for_disk_lets_deletes_pass_and_the_flip_keeps
     set_free(50);
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_migrate_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(
         bucket_backend(&admin, &endpoint, bucket).await.as_deref(),
         Some("dst")
@@ -1832,7 +1834,7 @@ async fn test_a_migrate_whose_copies_need_a_spool_waits_at_a_refusing_spool() {
     set_free(50);
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_migrate_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(
         bucket_backend(&admin, &endpoint, bucket).await.as_deref(),
         Some("dst")
@@ -1911,7 +1913,7 @@ async fn test_migrate_copies_keys_with_a_legacy_reserved_name() {
     assert_eq!(resp.status(), 202);
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(job["progress"]["failed"], 0, "job: {job}");
     assert_eq!(job["progress"]["processed"], 6, "job: {job}");
     assert_eq!(

@@ -122,6 +122,8 @@ pub struct ConversionJob {
     pub id: i64,
     pub status: String,
     pub percent: Option<u8>,
+    /// Objects the job failed: a `completed` job with failures did not end clean.
+    pub failed: i64,
 }
 
 /// The backend's own encryption, as a bucket without its own block gets it.
@@ -300,7 +302,8 @@ pub async fn attach_conversions(
             continue;
         };
         let job = db.as_ref().and_then(|db| {
-            db.maintenance_latest_job_for_bucket(&key, "reencrypt")
+            db.jobs()
+                .oneoff_latest_for_bucket(&key, "reencrypt")
                 .unwrap_or_else(|e| {
                     tracing::warn!(
                         "conversion view of {key}: reading its re-encrypt job failed: {e}"
@@ -308,7 +311,7 @@ pub async fn attach_conversions(
                     None
                 })
         });
-        let adopted = job.as_ref().map_or(0, |j| j.objects_adopted);
+        let adopted = job.as_ref().map_or(0, |j| j.counters.adopted);
         let view = eff.conversion.get_or_insert_with(Default::default);
         view.open = *server_now < fields.deadline;
         view.cutoff = Some(fields.cutoff);
@@ -321,7 +324,8 @@ pub async fn attach_conversions(
         view.job_on_this_node = job.map(|j| ConversionJob {
             percent: crate::maintenance::display_percent(&j),
             id: j.id,
-            status: j.status,
+            status: j.status.to_string(),
+            failed: j.counters.failed,
         });
     }
 }

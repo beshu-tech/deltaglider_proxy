@@ -1323,13 +1323,13 @@ pub async fn start_delete_job(
     };
     let params = serde_json::to_string(&params).expect("params serialize");
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
-    let created = db.lock().await.maintenance_create_job(
+    let created = db.lock().await.jobs().oneoff_create(
         job::KIND,
         &bucket.to_ascii_lowercase(),
         job::PHASE,
         Some(&params),
         actor.label(),
-        crate::maintenance::store::current_unix_seconds(),
+        crate::config_db::job_store::current_unix_seconds(),
     )?;
     // A delete holds no bucket, so the unique index never refuses it.
     let job_id = created.ok_or_else(|| AdminError::conflict("the delete job was refused"))?;
@@ -1358,13 +1358,14 @@ pub async fn cancel_delete_job(
     headers: axum::http::HeaderMap,
     axum::extract::Path(id): axum::extract::Path<i64>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
-    use crate::maintenance::store::CancelOutcome;
+    use crate::config_db::job_store::CancelOutcome;
     let actor = BulkActor::for_session(&state, &session)?;
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
     let outcome = {
         let db = db.lock().await;
         let job = db
-            .maintenance_job_by_id(id)?
+            .jobs()
+            .run(id)?
             .filter(|j| j.kind == crate::maintenance::delete::KIND)
             .ok_or_else(|| AdminError::not_found(format!("no delete job {id}")))?;
         // By the stored principal (the IAM access key id), never by the
@@ -1375,7 +1376,7 @@ pub async fn cancel_delete_job(
                 actor.label()
             )));
         }
-        db.maintenance_request_cancel(id)?
+        db.jobs().oneoff_request_cancel(id)?
     };
     crate::maintenance::wake_workers(&state.s3_state.maintenance_notify);
     let status = match outcome {
@@ -2998,13 +2999,15 @@ mod tests {
         fn hold_for_disk(state: &std::sync::Arc<AppState>) {
             let db = crate::config_db::JobsDb::in_memory("t").unwrap();
             let id = db
-                .maintenance_create_job("reencrypt", "b", "counting", None, "admin", 1)
+                .jobs()
+                .oneoff_create("reencrypt", "b", "counting", None, "admin", 1)
                 .unwrap()
                 .unwrap();
             state.write_gate.sync_from(&db);
-            state
-                .write_gate
-                .mark_disk_deferred(id, crate::maintenance::store::current_unix_seconds() + 600);
+            state.write_gate.mark_disk_deferred(
+                id,
+                crate::config_db::job_store::current_unix_seconds() + 600,
+            );
             assert!(state.write_gate.is_busy("b"));
         }
 

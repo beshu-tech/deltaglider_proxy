@@ -27,12 +27,12 @@ use std::collections::{BTreeMap, HashMap};
 use tracing::warn;
 
 use super::event_consumer;
+use super::parity_store::{ObjectFailure, ParityCacheEntry, ParitySide};
 use super::planner::{
     compile_rule_globs, dest_key_in_scope, normalize_prefix, rewrite_key, should_replicate,
     Decision,
 };
 use super::remediation::{analyze_finding, FindingFacts, Remediation};
-use super::state_store::{ObjectFailure, ParityCacheEntry, ParitySide};
 
 /// Live-progress + cancel control for a background parity audit. The driver
 /// reports `objects scanned so far` into the parity row (throttled — every

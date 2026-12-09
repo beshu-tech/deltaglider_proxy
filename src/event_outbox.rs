@@ -2119,17 +2119,31 @@ mod tests {
     fn a_failure_ring_prune_in_a_transaction_reclaims_pages() {
         let dir = tempfile::tempdir().unwrap();
         let db = JobsDb::open_or_create(&dir.path().join("c.db"), "pw").unwrap();
-        db.conn
-            .execute_batch(
-                "CREATE TABLE fails (id INTEGER PRIMARY KEY, rule_name TEXT, b BLOB);
-                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
-                 INSERT INTO fails (rule_name, b) SELECT 'r', randomblob(4000) FROM n;",
-            )
-            .unwrap();
-        let tx = db.conn.unchecked_transaction().unwrap();
-        crate::config_db::job_store::prune_failure_ring(&tx, "fails", "rule_name", &"r", 1)
-            .unwrap();
-        tx.commit().unwrap();
+        use crate::config_db::job_store::{FailureInsert, RuleKind};
+        let big = "x".repeat(4000);
+        let fail = |i: usize| FailureInsert {
+            run_id: None,
+            at: i as i64,
+            object_key: "k",
+            detail: None,
+            error: &big,
+        };
+        for i in 0..300 {
+            db.jobs()
+                .rule_record_failure(RuleKind::Replication, "r", fail(i), 1000)
+                .unwrap();
+        }
+        db.atomic(|db| {
+            db.jobs()
+                .rule_record_failure(RuleKind::Replication, "r", fail(300), 1)
+        })
+        .unwrap();
+        assert_eq!(
+            db.jobs()
+                .rule_failure_count(RuleKind::Replication, "r", None)
+                .unwrap(),
+            1
+        );
         assert_eq!(pragma_i64(&db, "freelist_count"), 0);
     }
 

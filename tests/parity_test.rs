@@ -145,7 +145,7 @@ async fn test_parity_audit_lifecycle() {
         .expect("run-now");
     assert_eq!(resp.status().as_u16(), 202);
     let run = wait_for_run(&admin, &server.endpoint(), "parity-a-to-b").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     assert_eq!(run["objects_processed"].as_i64(), Some(N), "{run}");
 
     // 1. Fully in sync.
@@ -378,7 +378,7 @@ replication:
         .unwrap();
     assert_eq!(resp.status().as_u16(), 202);
     let run = wait_for_run(&admin, &server.endpoint(), "parity-s3").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
 
     // A FOREIGN object placed directly on the dest (no provenance marker).
     client

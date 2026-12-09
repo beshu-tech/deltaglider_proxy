@@ -631,7 +631,7 @@ async fn mixed_modes_on_one_backend(shape: Shape, names: [&str; 4]) {
         .unwrap();
     assert_eq!(resp.status().as_u16(), 202);
     let run = common::wait_for_run(&env.admin, &endpoint, "a1-to-plain").await;
-    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["status"], "completed", "{run}");
     assert_eq!(env.at_rest(p, "x.txt").await, None);
     assert_eq!(env.at_rest(p, "from-p.txt").await, None);
     assert_eq!(env.get(p, "from-p.txt").await, b"plain source");
@@ -661,7 +661,7 @@ async fn mixed_modes_on_one_backend(shape: Shape, names: [&str; 4]) {
         );
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     };
-    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["status"], "completed", "{run}");
     assert_eq!(env.at_rest(a1, "cold/y.txt").await.as_deref(), Some(KA));
     assert_eq!(env.get(a1, "cold/y.txt").await, b"b source");
 }

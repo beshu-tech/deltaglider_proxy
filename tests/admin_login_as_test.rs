@@ -695,10 +695,10 @@ async fn a_delete_job_of_a_live_admin_and_of_the_bootstrap_session_completes() {
         put_job_objects(&server).await;
         let id = start_delete_job(who, &server).await;
         let row = wait_for_job(&admin, &ep, &id, |r| {
-            matches!(r["status"].as_str(), Some("succeeded" | "failed"))
+            matches!(r["status"].as_str(), Some("completed" | "failed"))
         })
         .await;
-        assert_eq!(row["status"], "succeeded", "{label}: {row}");
+        assert_eq!(row["status"], "completed", "{label}: {row}");
         assert_eq!(row["progress"]["processed"], JOB_OBJECTS, "{label}: {row}");
     }
 }

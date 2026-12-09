@@ -94,7 +94,7 @@ test('the audit buttons are off with a reason while a run of the rule is live', 
   for (const st of ['running', 'cancelling', 'queued']) {
     expect(auditBlockedReason(st)).toMatch(/run of this rule is in progress/);
   }
-  for (const st of ['idle', 'succeeded', 'paused', 'failed', undefined]) {
+  for (const st of ['idle', 'completed', 'paused', 'failed', undefined]) {
     expect(auditBlockedReason(st)).toBeNull();
   }
 });

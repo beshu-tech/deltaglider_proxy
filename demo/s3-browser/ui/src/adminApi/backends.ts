@@ -83,7 +83,7 @@ export interface ConversionView {
   /** Objects the latest job converted that clients could not read. */
   adopted_after_cutoff: number;
   /** The latest re-encrypt job of the bucket on this node. */
-  job_on_this_node: { id: number; status: string; percent: number | null } | null;
+  job_on_this_node: { id: number; status: string; percent: number | null; failed?: number } | null;
   /** The backend keeps old versions of the bucket: Resume asks whether
    *  the job deletes the old unencrypted ones. Absent = unknown (Resume
    *  asks nothing). */

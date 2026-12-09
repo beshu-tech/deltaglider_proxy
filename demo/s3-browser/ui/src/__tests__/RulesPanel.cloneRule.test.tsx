@@ -14,7 +14,7 @@ import { renderWithQuery } from '../test/render';
 const row: JobRow = {
   id: 'replication:nightly', kind: 'replication', name: 'nightly',
   scope: { bucket: 'releases', target: 'downloads' }, trigger: 'continuous', enabled: true, paused: false,
-  status: 'idle', status_raw: 'idle', progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 }, detail: {},
+  status: 'idle', progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 }, detail: {},
 };
 beforeEach(() => {
   const http = mockFetch();

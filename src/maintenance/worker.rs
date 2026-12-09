@@ -49,8 +49,8 @@ use super::paged::{
     list_job_keys, list_job_keys_healing_facts, paged_phase, BackgroundCount, JobCtx, KeyPage,
     ListError, PageStep, PhaseSpec, CANCEL_CHECK_EVERY, PAGE_CONCURRENCY,
 };
-use super::store::{current_unix_seconds, Lane, MaintenanceJob};
 use super::{needs_rewrite, resolve_desired, DesiredEncryption};
+use crate::config_db::job_store::{current_unix_seconds, JobRun, Lane, RunStatus};
 
 /// How long a job whose backend is gated waits before a worker claims it
 /// again (about one health re-probe interval).
@@ -224,14 +224,14 @@ async fn run_lane(
                     // Re-queue abandoned rows first (lease-aware): a job
                     // whose runner died mid-run becomes claimable within
                     // one lease TTL instead of waiting for the next boot.
-                    if let Err(e) = db.maintenance_requeue_abandoned() {
+                    if let Err(e) = db.jobs().oneoff_requeue_abandoned() {
                         warn!("maintenance: requeue scan failed: {}", e);
                     }
-                    if let Err(e) = db.maintenance_prune_finished(current_unix_seconds()) {
+                    if let Err(e) = db.jobs().oneoff_prune_finished(current_unix_seconds()) {
                         warn!("maintenance: job retention failed: {}", e);
                     }
-                    let claimed = db.maintenance_claim_next_job_in(
-                        lane,
+                    let claimed = db.jobs().oneoff_claim_next(
+                        Some(lane),
                         &instance_id,
                         current_unix_seconds(),
                         lease.ttl_secs,
@@ -242,7 +242,8 @@ async fn run_lane(
                     state.write_gate.sync_from(&db);
                     let next_due = match claimed {
                         Ok(None) => db
-                            .maintenance_next_due_at(current_unix_seconds())
+                            .jobs()
+                            .oneoff_next_due_at(current_unix_seconds())
                             .unwrap_or_else(|e| {
                                 warn!("maintenance: next due time unknown: {}", e);
                                 None
@@ -322,7 +323,7 @@ fn defer_secs() -> i64 {
 /// The bucket that a job STORES into: the migrate's staging bucket on the
 /// target backend, the re-encrypt's own bucket. `None`: the job stores
 /// nothing.
-fn job_store_bucket(job: &MaintenanceJob) -> Option<String> {
+fn job_store_bucket(job: &JobRun) -> Option<String> {
     match job.kind.as_str() {
         "migrate" => Some(
             super::migrate::parse_params(job.params.as_deref()?)
@@ -340,7 +341,7 @@ fn job_store_bucket(job: &MaintenanceJob) -> Option<String> {
 /// a deferral is marked. Neither kind asks the spool disk as a whole: most of
 /// their objects need no spool file, and an object that does meets the spool
 /// gate in its own turn ([`Visit::Deferred`], the migrate's `CopyDone::Deferred`).
-fn job_backend_refusal(state: &AppState, job: &MaintenanceJob) -> Option<String> {
+fn job_backend_refusal(state: &AppState, job: &JobRun) -> Option<String> {
     super::probes::backend_store_refusal(state, &job_store_bucket(job)?)
 }
 
@@ -348,11 +349,7 @@ fn job_backend_refusal(state: &AppState, job: &MaintenanceJob) -> Option<String>
 /// the job's backend is critical, or an object that needs a spool file met
 /// the spool gate (the stop carries the gate's own message). Any other
 /// deferral (a backend that does not answer) is not.
-fn deferral_waits_for_disk(
-    state: &AppState,
-    job: &MaintenanceJob,
-    stop: &Result<(), PhaseStop>,
-) -> bool {
+fn deferral_waits_for_disk(state: &AppState, job: &JobRun, stop: &Result<(), PhaseStop>) -> bool {
     if job_backend_refusal(state, job).is_some() {
         return true;
     }
@@ -372,7 +369,7 @@ fn deferral_waits_for_disk(
 /// removed from the destination by the verify phase: the job records the wait
 /// and the verify prunes, `MigrateParams::disk_wait`). Not for a migrate in any
 /// other phase: verify and the flip would not see the delete.
-pub(crate) fn disk_wait_is_safe(job: &MaintenanceJob) -> bool {
+pub(crate) fn disk_wait_is_safe(job: &JobRun) -> bool {
     match job.kind.as_str() {
         "reencrypt" => true,
         "migrate" => job.phase == "copy",
@@ -404,7 +401,7 @@ pub(crate) async fn run_job(
     db: &Arc<Mutex<JobsDb>>,
     state: &Arc<AppState>,
     holder: Holder<'_>,
-    job: MaintenanceJob,
+    job: JobRun,
 ) {
     let bucket = job.bucket.clone();
     // The write gate needs nothing here: the claim above synced it from the
@@ -416,11 +413,11 @@ pub(crate) async fn run_job(
         job.kind,
         bucket,
         job.phase,
-        job.continuation_token.is_some()
+        job.cursor.is_some()
     );
     crate::audit::audit_log(
         &format!("maintenance_{}_start", job.kind),
-        job.triggered_by.as_deref().unwrap_or("system"),
+        job.origin.as_str(),
         &format!("job:{}", job.id),
         &axum::http::HeaderMap::new(),
         &bucket,
@@ -555,7 +552,7 @@ pub(crate) async fn run_job(
             if waits_for_disk {
                 // Durable BEFORE the gate opens for deletes: a migrate that
                 // saw one prunes its destination at the verify.
-                if let Err(e) = db.maintenance_note_disk_wait(job.id) {
+                if let Err(e) = db.jobs().oneoff_note_disk_wait(job.id) {
                     warn!(
                         "maintenance: job #{} could not record its disk wait: {e}",
                         job.id
@@ -564,7 +561,7 @@ pub(crate) async fn run_job(
                     state.write_gate.mark_disk_deferred(job.id, until);
                 }
             }
-            let deferred = db.maintenance_defer(job.id, holder.id, until, &why);
+            let deferred = db.jobs().oneoff_defer(job.id, holder.id, until, &why);
             state.write_gate.sync_from(&db);
             deferred
         };
@@ -583,7 +580,7 @@ pub(crate) async fn run_job(
         // armed until the next run settles it.
         let released = {
             let db = db.lock().await;
-            let released = db.maintenance_release_for_resume(job.id, holder.id);
+            let released = db.jobs().oneoff_release_for_resume(job.id, holder.id);
             state.write_gate.sync_from(&db);
             released
         };
@@ -621,24 +618,29 @@ pub(crate) async fn run_job(
     let (status, last_error) = match &outcome {
         Ok(()) => {
             // Per-object failures do not stop a job; they decide its status.
-            let row = db.lock().await.maintenance_job_by_id(job.id).ok().flatten();
-            row.map(|j| super::settle_status(j.objects_done, j.objects_skipped, j.objects_failed))
-                .unwrap_or(("completed", None))
+            let row = db.lock().await.jobs().run(job.id).ok().flatten();
+            row.map(|j| {
+                super::settle_status(j.counters.processed, j.counters.skipped, j.counters.failed)
+            })
+            .unwrap_or((RunStatus::Completed, None))
         }
-        Err(PhaseStop::Cancelled) => ("cancelled", None),
-        Err(e) => ("failed", Some(e.to_string())),
+        Err(PhaseStop::Cancelled) => (RunStatus::Cancelled, None),
+        Err(e) => (RunStatus::Failed, Some(e.to_string())),
     };
-    // A phase can pre-settle its row (migrate cleanup: a note and
-    // `completed_with_errors`); `maintenance_finish` then leaves it alone,
+    // A phase can pre-settle its row (migrate cleanup, with a note);
+    // `oneoff_finish` then leaves it alone,
     // and the log + audit must report the row's status, not the recomputed one.
     let status = {
         let db = db.lock().await;
-        if let Err(e) = db.maintenance_finish(job.id, status, last_error.as_deref()) {
+        if let Err(e) = db
+            .jobs()
+            .oneoff_finish(job.id, status, last_error.as_deref())
+        {
             warn!("maintenance: failed to settle job #{}: {}", job.id, e);
         }
         state.write_gate.sync_from(&db);
-        let row = db.maintenance_job_by_id(job.id).ok().flatten();
-        settled_status(status, row.as_ref().map(|j| j.status.as_str())).to_string()
+        let row = db.jobs().run(job.id).ok().flatten();
+        settled_status(status, row.as_ref().map(|j| j.status)).to_string()
     };
     info!(
         "maintenance: job #{} on '{}' finished: {}{}",
@@ -652,7 +654,7 @@ pub(crate) async fn run_job(
     );
     crate::audit::audit_log(
         &format!("maintenance_{}_{status}", job.kind),
-        job.triggered_by.as_deref().unwrap_or("system"),
+        job.origin.as_str(),
         &format!("job:{}", job.id),
         &axum::http::HeaderMap::new(),
         &bucket,
@@ -662,10 +664,11 @@ pub(crate) async fn run_job(
 
 /// The row of `job` as the DB holds it now (the claimed row when the DB
 /// cannot answer).
-pub(crate) async fn current_row(db: &Arc<Mutex<JobsDb>>, job: &MaintenanceJob) -> MaintenanceJob {
+pub(crate) async fn current_row(db: &Arc<Mutex<JobsDb>>, job: &JobRun) -> JobRun {
     db.lock()
         .await
-        .maintenance_job_by_id(job.id)
+        .jobs()
+        .run(job.id)
         .ok()
         .flatten()
         .unwrap_or_else(|| job.clone())
@@ -674,11 +677,11 @@ pub(crate) async fn current_row(db: &Arc<Mutex<JobsDb>>, job: &MaintenanceJob) -
 /// What a job's row shows of its progress.
 type ProgressMark = (String, Option<String>, i64);
 
-fn progress_mark(row: &MaintenanceJob) -> ProgressMark {
+fn progress_mark(row: &JobRun) -> ProgressMark {
     (
         row.phase.clone(),
-        row.continuation_token.clone(),
-        row.objects_done + row.objects_skipped,
+        row.cursor.clone(),
+        row.counters.processed + row.counters.skipped,
     )
 }
 
@@ -687,7 +690,7 @@ fn progress_mark(row: &MaintenanceJob) -> ProgressMark {
 /// job.
 type JobIdentity = (i64, String, String, i64);
 
-fn identity(row: &MaintenanceJob) -> JobIdentity {
+fn identity(row: &JobRun) -> JobIdentity {
     (row.id, row.kind.clone(), row.bucket.clone(), row.created_at)
 }
 
@@ -707,7 +710,7 @@ fn transient_stops() -> std::sync::MutexGuard<'static, TransientStops> {
 /// without progress in between: a backend that times out now and then
 /// must not end a long job, and one that never answers must not keep it
 /// (and its write gate) forever.
-pub(crate) fn transient_retry_left(row: &MaintenanceJob) -> bool {
+pub(crate) fn transient_retry_left(row: &JobRun) -> bool {
     match transient_stops().get(&identity(row)) {
         Some((n, mark)) if *mark == progress_mark(row) => *n < TRANSIENT_RETRIES,
         _ => true,
@@ -716,7 +719,7 @@ pub(crate) fn transient_retry_left(row: &MaintenanceJob) -> bool {
 
 /// Count a transient stop of the job whose row is now `row`; returns the
 /// stops since its last progress.
-fn note_transient_stop(row: &MaintenanceJob) -> u32 {
+fn note_transient_stop(row: &JobRun) -> u32 {
     let mark = progress_mark(row);
     let mut stops = transient_stops();
     let entry = stops.entry(identity(row)).or_insert((0, mark.clone()));
@@ -727,7 +730,7 @@ fn note_transient_stop(row: &MaintenanceJob) -> u32 {
     entry.0
 }
 
-fn forget_transient_stops(row: &MaintenanceJob) {
+fn forget_transient_stops(row: &JobRun) {
     transient_stops().remove(&identity(row));
     // The count of stops after a flip ends with the job as well.
     post_flip_save_stops().lock().remove(&row.id);
@@ -735,7 +738,7 @@ fn forget_transient_stops(row: &MaintenanceJob) {
 
 /// Record `n` transient stops of `row` without progress (tests).
 #[cfg(test)]
-pub(crate) fn set_transient_stops(row: &MaintenanceJob, n: u32) {
+pub(crate) fn set_transient_stops(row: &JobRun, n: u32) {
     transient_stops().insert(identity(row), (n, progress_mark(row)));
 }
 
@@ -744,7 +747,7 @@ pub(crate) fn set_transient_stops(row: &MaintenanceJob, n: u32) {
 fn backend_check(
     config: &SharedConfig,
     state: &Arc<AppState>,
-    job: &MaintenanceJob,
+    job: &JobRun,
 ) -> super::gate::BackendCheck {
     let migrate = (job.kind == "migrate")
         .then(|| {
@@ -797,7 +800,7 @@ async fn execute_phases(
     db: &Arc<Mutex<JobsDb>>,
     state: &Arc<AppState>,
     holder: Holder<'_>,
-    job: &MaintenanceJob,
+    job: &JobRun,
 ) -> Result<(), PhaseStop> {
     let bucket = &job.bucket;
 
@@ -836,7 +839,8 @@ async fn execute_phases(
         params.conditional_writes = conditional;
         let db = db.lock().await;
         let saved = db
-            .maintenance_set_params(job.id, params.to_json().as_deref())
+            .jobs()
+            .oneoff_set_params(job.id, params.to_json().as_deref())
             .map_err(|e| e.to_string());
         if let Err(e) = &saved {
             warn!("maintenance: job #{} params not saved: {e}", job.id);
@@ -950,11 +954,11 @@ async fn execute_phases(
             persist(db, job, &phase, &c, None).await;
         }
         let row = current_row(db, job).await;
-        if row.objects_failed > 0 {
+        if row.counters.failed > 0 {
             notes.push(format!(
                 "the noncurrent plaintext versions were not deleted, because {} object(s) were \
                  not converted: a run that converts every object deletes them",
-                row.objects_failed
+                row.counters.failed
             ));
         } else {
             let deleted =
@@ -967,12 +971,12 @@ async fn execute_phases(
     let row = current_row(db, job).await;
     // Every adoption of the job, a resumed run's included (the row counts
     // them; the in-memory count is this process's run only).
-    let adopted = row.objects_adopted.max(adoptions.count());
+    let adopted = row.counters.adopted.max(adoptions.count());
     let closed = super::conversion::finish(
         &state.engine.load(),
         bucket,
         &marker,
-        row.objects_failed,
+        row.counters.failed,
         adopted,
     )
     .await;
@@ -989,27 +993,30 @@ async fn execute_phases(
             format!(
                 "{adopted} object(s) adopted after the conversion's cutoff: clients could not \
                  read them, the job converted them (the Failures tab lists up to {} of them)",
-                super::store::ADOPTED_SAMPLES
+                crate::config_db::job_store::ADOPTED_SAMPLES
             ),
         );
     }
-    if row.objects_changed > 0 {
+    if row.counters.changed > 0 {
         notes.push(format!(
             "{} object(s) skipped as changed: a client wrote them after the job read them, \
              and they keep the client's version",
-            row.objects_changed
+            row.counters.changed
         ));
     }
     if !notes.is_empty() {
         // The run summary names the adoptions and the purge (the generic
         // settle that follows leaves a settled row alone).
         let row = current_row(db, job).await;
-        let (status, summary) =
-            super::settle_status(row.objects_done, row.objects_skipped, row.objects_failed);
+        let (status, summary) = super::settle_status(
+            row.counters.processed,
+            row.counters.skipped,
+            row.counters.failed,
+        );
         notes.extend(summary);
         let note = notes.join("; ");
         let db = db.lock().await;
-        if let Err(e) = db.maintenance_finish(job.id, status, Some(&note)) {
+        if let Err(e) = db.jobs().oneoff_finish(job.id, status, Some(&note)) {
             warn!("maintenance: failed to settle job #{}: {}", job.id, e);
         }
     }
@@ -1026,7 +1033,7 @@ async fn purge_plaintext_versions(
     state: &Arc<AppState>,
     db: &Arc<Mutex<JobsDb>>,
     holder: Holder<'_>,
-    job: &MaintenanceJob,
+    job: &JobRun,
     c: &Counters,
 ) -> Result<u64, PhaseStop> {
     use super::conversion::{PurgeCursor, PURGE_PHASE};
@@ -1290,14 +1297,26 @@ pub(crate) struct Counters {
 }
 
 impl Counters {
+    /// The run counters this save writes.
+    pub(crate) fn run_counters(&self) -> crate::config_db::job_store::RunCounters {
+        crate::config_db::job_store::RunCounters {
+            total: self.total,
+            processed: self.done,
+            skipped: self.skipped,
+            failed: self.failed,
+            bytes: self.bytes,
+            ..Default::default()
+        }
+    }
+
     /// The counters the row holds now.
-    pub(crate) fn of(job: &MaintenanceJob) -> Self {
+    pub(crate) fn of(job: &JobRun) -> Self {
         Self {
-            total: job.objects_total,
-            done: job.objects_done,
-            skipped: job.objects_skipped,
-            failed: job.objects_failed,
-            bytes: job.bytes_done,
+            total: job.counters.total,
+            done: job.counters.processed,
+            skipped: job.counters.skipped,
+            failed: job.counters.failed,
+            bytes: job.counters.bytes,
         }
     }
 }
@@ -1325,7 +1344,7 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
     db: &Arc<Mutex<JobsDb>>,
     state: &Arc<AppState>,
     holder: Holder<'_>,
-    job: &MaintenanceJob,
+    job: &JobRun,
     what: &str,
     visitor: &mut V,
 ) -> Result<Walked, PhaseStop> {
@@ -1409,9 +1428,9 @@ pub(crate) fn trusted_object_count(state: &AppState, bucket: &str) -> Option<i64
 }
 
 /// The saved cursor of a job persisted IN `phase` (else a fresh start).
-pub(crate) fn resumable_in(job: &MaintenanceJob, phase: &str) -> Option<String> {
+pub(crate) fn resumable_in(job: &JobRun, phase: &str) -> Option<String> {
     if job.phase == phase {
-        job.continuation_token.clone()
+        job.cursor.clone()
     } else {
         None
     }
@@ -1421,7 +1440,7 @@ pub(crate) fn resumable_in(job: &MaintenanceJob, phase: &str) -> Option<String> 
 struct ObjectsStep<'a, V> {
     db: &'a Arc<Mutex<JobsDb>>,
     state: &'a Arc<AppState>,
-    job: &'a MaintenanceJob,
+    job: &'a JobRun,
     visitor: &'a mut V,
     /// The page's engine (one per page: an apply mid-page swaps it).
     engine: Option<Arc<crate::deltaglider::DynEngine>>,
@@ -1591,13 +1610,9 @@ enum ReferenceRewrite {
 
 /// Count one object (or reference) `key` that the job did not rewrite
 /// because a client wrote it after the job read it.
-async fn record_changed(
-    db: &Arc<Mutex<JobsDb>>,
-    job: &MaintenanceJob,
-    key: &str,
-) -> Result<(), PhaseStop> {
+async fn record_changed(db: &Arc<Mutex<JobsDb>>, job: &JobRun, key: &str) -> Result<(), PhaseStop> {
     stop_if_shutting_down()?;
-    if let Err(e) = db.lock().await.maintenance_count_changed(job.id) {
+    if let Err(e) = db.lock().await.jobs().oneoff_count_changed(job.id) {
         warn!("maintenance: changed count failed for job #{}: {e}", job.id);
     }
     tracing::debug!(
@@ -1702,7 +1717,7 @@ pub(crate) fn drain_timeout_stop(
 /// into the Err channel so phases unwind; the caller distinguishes it.
 pub(crate) async fn check_cancel(db: &Arc<Mutex<JobsDb>>, job_id: i64) -> Result<(), PhaseStop> {
     let db = db.lock().await;
-    match db.maintenance_cancel_requested(job_id) {
+    match db.jobs().run_cancel_requested(job_id) {
         Ok(true) => Err(PhaseStop::Cancelled),
         _ => Ok(()),
     }
@@ -1771,7 +1786,7 @@ pub(crate) fn stop_if_shutting_down() -> Result<(), PhaseStop> {
 /// What the worker does with a finished phase run.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AfterRun {
-    /// Settle the row (succeeded / completed_with_errors / failed / cancelled).
+    /// Settle the row (completed / failed / cancelled).
     Settle,
     /// The lease lapsed or moved: leave the row to whoever holds it now.
     LeaveToLeaseHolder,
@@ -1810,15 +1825,16 @@ pub(crate) fn after_run(
 /// copies are durable; a delete is durable per key.
 pub(crate) async fn persist(
     db: &Arc<Mutex<JobsDb>>,
-    job: &MaintenanceJob,
+    job: &JobRun,
     phase: &str,
     c: &Counters,
     token: Option<&str>,
 ) {
     let db = db.lock().await;
-    if let Err(e) = db.maintenance_update_progress(
-        job.id, phase, c.total, c.done, c.skipped, c.failed, c.bytes, token,
-    ) {
+    if let Err(e) = db
+        .jobs()
+        .oneoff_update_progress(job.id, phase, &c.run_counters(), token)
+    {
         warn!(
             "maintenance: progress persist failed for job #{}: {}",
             job.id, e
@@ -1838,7 +1854,7 @@ pub(crate) struct Durable(());
 
 impl Durable {
     /// The row `job` was read from the database: its phase is stored.
-    pub(crate) fn of_stored_row(_job: &MaintenanceJob) -> Self {
+    pub(crate) fn of_stored_row(_job: &JobRun) -> Self {
         Durable(())
     }
 
@@ -1865,15 +1881,15 @@ impl Durable {
 pub(crate) async fn persist_flushed(
     _proof: super::migrate::Flushed,
     db: &Arc<Mutex<JobsDb>>,
-    job: &MaintenanceJob,
+    job: &JobRun,
     phase: &str,
     c: &Counters,
     token: Option<&str>,
 ) -> Result<Durable, PhaseStop> {
     let db = db.lock().await;
-    let saved = db.maintenance_update_progress_durable(
-        job.id, phase, c.total, c.done, c.skipped, c.failed, c.bytes, token,
-    );
+    let saved = db
+        .jobs()
+        .oneoff_update_progress_durable(job.id, phase, &c.run_counters(), token);
     match saved {
         Ok(()) => {
             post_flip_save_stops().lock().remove(&job.id);
@@ -1962,7 +1978,7 @@ pub(crate) fn spawn_lease_keeper(
             let instance_id = instance_id.clone();
             async move {
                 let db = db.lock().await;
-                LeaseError::from_renewal(db.maintenance_heartbeat(
+                LeaseError::from_renewal(db.jobs().oneoff_heartbeat(
                     job_id,
                     &instance_id,
                     current_unix_seconds(),
@@ -1987,7 +2003,7 @@ pub(crate) async fn heartbeat(
 ) -> Result<(), PhaseStop> {
     let renewed = {
         let db = db.lock().await;
-        db.maintenance_heartbeat(
+        db.jobs().oneoff_heartbeat(
             job_id,
             holder.id,
             current_unix_seconds(),
@@ -2009,10 +2025,9 @@ pub(crate) async fn heartbeat(
 
 /// Pure: the status to log and audit after the settle. The row's own
 /// terminal status wins over the recomputed one (a phase may pre-settle).
-pub(crate) fn settled_status<'a>(computed: &'a str, row_status: Option<&'a str>) -> &'a str {
+pub(crate) fn settled_status(computed: RunStatus, row_status: Option<RunStatus>) -> RunStatus {
     match row_status {
-        // Not one of store.rs's ACTIVE_STATUSES.
-        Some(s) if !matches!(s, "queued" | "running" | "cancelling") => s,
+        Some(s) if !s.is_active() => s,
         _ => computed,
     }
 }
@@ -2029,7 +2044,10 @@ pub(crate) async fn record_failure(
 ) -> Result<(), PhaseStop> {
     stop_if_shutting_down()?;
     let db = db.lock().await;
-    if let Err(e) = db.maintenance_record_failure(job_id, key, error, MAX_FAILURES_RETAINED) {
+    if let Err(e) = db
+        .jobs()
+        .oneoff_record_failure(job_id, key, error, MAX_FAILURES_RETAINED)
+    {
         warn!(
             "maintenance: failure record failed for job #{}: {}",
             job_id, e
@@ -2044,7 +2062,7 @@ pub(crate) async fn record_failure(
 /// failure ring, audited. `did`: what the job did with it.
 pub(crate) async fn record_adoption(
     db: &Arc<Mutex<JobsDb>>,
-    job: &MaintenanceJob,
+    job: &JobRun,
     key: &str,
     did: &str,
 ) -> Result<(), PhaseStop> {
@@ -2057,7 +2075,8 @@ pub(crate) async fn record_adoption(
     if let Err(e) = db
         .lock()
         .await
-        .maintenance_record_adoption(job.id, key, &note)
+        .jobs()
+        .oneoff_record_adoption(job.id, key, &note)
     {
         warn!(
             "maintenance: adoption record failed for job #{}: {}",
@@ -2106,13 +2125,15 @@ mod tests {
     fn the_post_flip_stop_count_ends_with_the_job() {
         let db = JobsDb::in_memory("post-flip-count-test-key-0123456789abcdef").unwrap();
         let id = db
-            .maintenance_create_job("migrate", "m", "cleanup", Some("{}"), "admin", 1)
+            .jobs()
+            .oneoff_create("migrate", "m", "cleanup", Some("{}"), "admin", 1)
             .unwrap()
             .unwrap();
-        db.maintenance_claim_next_job("w", current_unix_seconds(), 60)
+        db.jobs()
+            .oneoff_claim_next(None, "w", current_unix_seconds(), 60)
             .unwrap()
             .unwrap();
-        let job = db.maintenance_job_by_id(id).unwrap().unwrap();
+        let job = db.jobs().run(id).unwrap().unwrap();
         post_flip_save_stops().lock().insert(job.id, 3);
         forget_transient_stops(&job);
         assert!(!post_flip_save_stops().lock().contains_key(&job.id));
@@ -2288,10 +2309,12 @@ mod tests {
     fn claimed_job(ttl: i64) -> (Arc<Mutex<JobsDb>>, i64) {
         let db = JobsDb::in_memory("testpass").unwrap();
         let id = db
-            .maintenance_create_job("reencrypt", "b", "counting", None, "admin", 1)
+            .jobs()
+            .oneoff_create("reencrypt", "b", "counting", None, "admin", 1)
             .unwrap()
             .unwrap();
-        db.maintenance_claim_next_job("inst", current_unix_seconds(), ttl)
+        db.jobs()
+            .oneoff_claim_next(None, "inst", current_unix_seconds(), ttl)
             .unwrap()
             .expect("claim");
         (Arc::new(Mutex::new(db)), id)
@@ -2307,7 +2330,10 @@ mod tests {
         // Control: without the keeper, a 3.5s "page" lapses a 2s lease.
         let (db, _) = claimed_job(ttl);
         tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
-        assert_eq!(db.lock().await.maintenance_requeue_abandoned().unwrap(), 1);
+        assert_eq!(
+            db.lock().await.jobs().oneoff_requeue_abandoned().unwrap(),
+            1
+        );
 
         let (db, id) = claimed_job(ttl);
         let _keeper = spawn_lease_keeper(
@@ -2319,7 +2345,7 @@ mod tests {
         );
         tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
         assert_eq!(
-            db.lock().await.maintenance_requeue_abandoned().unwrap(),
+            db.lock().await.jobs().oneoff_requeue_abandoned().unwrap(),
             0,
             "the lease lapsed while the keeper ran"
         );
@@ -2343,12 +2369,12 @@ mod tests {
             let db = db.clone();
             async move { db.lock().await.conn.execute_batch(q).unwrap() }
         };
-        sql("ALTER TABLE maintenance_jobs RENAME TO maintenance_jobs_away").await;
+        sql("ALTER TABLE job_runs RENAME TO job_runs_away").await;
         tokio::time::sleep(std::time::Duration::from_millis(700)).await;
-        sql("ALTER TABLE maintenance_jobs_away RENAME TO maintenance_jobs").await;
+        sql("ALTER TABLE job_runs_away RENAME TO job_runs").await;
         tokio::time::sleep(std::time::Duration::from_millis(2800)).await;
         assert_eq!(
-            db.lock().await.maintenance_requeue_abandoned().unwrap(),
+            db.lock().await.jobs().oneoff_requeue_abandoned().unwrap(),
             0,
             "the keeper stopped at a DB error and the lease lapsed"
         );
@@ -2363,14 +2389,14 @@ mod tests {
         db.lock()
             .await
             .conn
-            .execute_batch("ALTER TABLE maintenance_jobs RENAME TO maintenance_jobs_away")
+            .execute_batch("ALTER TABLE job_runs RENAME TO job_runs_away")
             .unwrap();
         assert_eq!(heartbeat(&db, id, Holder::test("inst")).await, Ok(()));
         // A refused renewal (another holder) still stops the phase.
         db.lock()
             .await
             .conn
-            .execute_batch("ALTER TABLE maintenance_jobs_away RENAME TO maintenance_jobs")
+            .execute_batch("ALTER TABLE job_runs_away RENAME TO job_runs")
             .unwrap();
         assert_eq!(
             heartbeat(&db, id, Holder::test("other")).await,
@@ -2378,16 +2404,14 @@ mod tests {
         );
     }
 
-    /// jobs-6: migrate cleanup pre-settles `completed_with_errors`; the audit
-    /// must report that, not the `completed` that the row counters give.
+    /// jobs-6: migrate cleanup pre-settles its row; the audit must report
+    /// that, not the status that the row counters give.
     #[test]
     fn settled_status_prefers_the_rows_terminal_status() {
-        assert_eq!(
-            settled_status("completed", Some("completed_with_errors")),
-            "completed_with_errors"
-        );
-        assert_eq!(settled_status("failed", Some("running")), "failed");
-        assert_eq!(settled_status("completed", None), "completed");
+        use RunStatus::*;
+        assert_eq!(settled_status(Failed, Some(Completed)), Completed);
+        assert_eq!(settled_status(Failed, Some(Running)), Failed);
+        assert_eq!(settled_status(Completed, None), Completed);
     }
 
     /// A `counting` phase resumed from a persisted cursor keeps the count
@@ -2439,7 +2463,8 @@ mod tests {
         });
         let db = JobsDb::in_memory("testpass").unwrap();
         let id = db
-            .maintenance_create_job(
+            .jobs()
+            .oneoff_create(
                 super::super::backfill::KIND,
                 "dgp-sync",
                 "scanning",
@@ -2450,7 +2475,8 @@ mod tests {
             .unwrap()
             .unwrap();
         let job = db
-            .maintenance_claim_next_job("inst", current_unix_seconds(), 60)
+            .jobs()
+            .oneoff_claim_next(None, "inst", current_unix_seconds(), 60)
             .unwrap()
             .unwrap();
         let db = Arc::new(Mutex::new(db));
@@ -2461,15 +2487,15 @@ mod tests {
             persist_path: data.path().join("cfg.yaml").display().to_string(),
         };
         run_job(&mutator, &shared, &db, &state, Holder::test("inst"), job).await;
-        let row = db.lock().await.maintenance_job_by_id(id).unwrap().unwrap();
+        let row = db.lock().await.jobs().run(id).unwrap().unwrap();
         assert_eq!(row.status, "failed", "{row:?}");
         assert!(
-            row.last_error
+            row.note
                 .as_deref()
                 .unwrap_or("")
                 .contains("coordination bucket"),
             "{:?}",
-            row.last_error
+            row.note
         );
     }
 
@@ -2527,28 +2553,8 @@ mod tests {
     /// the flip would not see a delete), no other kind.
     #[test]
     fn a_job_may_wait_for_disk_with_deletes_passing_only_where_it_is_safe() {
-        let row = |kind: &str, phase: &str| MaintenanceJob {
-            id: 1,
-            kind: kind.into(),
-            bucket: "b".into(),
-            status: "queued".into(),
-            phase: phase.into(),
-            objects_total: None,
-            objects_done: 0,
-            objects_skipped: 0,
-            objects_failed: 0,
-            bytes_done: 0,
-            continuation_token: None,
-            last_error: None,
-            triggered_by: None,
-            params: None,
-            created_at: 0,
-            started_at: None,
-            finished_at: None,
-            updated_at: 0,
-            objects_adopted: 0,
-            objects_changed: 0,
-        };
+        let row =
+            |kind: &str, phase: &str| JobRun::oneoff_for_test(kind, "b", RunStatus::Queued, phase);
         for (kind, phase, want) in [
             ("reencrypt", "counting", true),
             ("reencrypt", "objects", true),

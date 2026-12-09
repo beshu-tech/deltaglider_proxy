@@ -49,7 +49,6 @@ const row = (over: Partial<JobRow> = {}): JobRow => ({
   enabled: true,
   paused: false,
   status: 'idle',
-  status_raw: 'idle',
   progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
   detail: {},
   ...over,
@@ -65,12 +64,17 @@ test('parseJobId', () => {
 
 test('status helpers', () => {
   for (const s of ['queued', 'running', 'cancelling']) assert.equal(isActiveJobStatus(s), true, s);
-  for (const s of ['idle', 'succeeded', 'failed', 'cancelled']) assert.equal(isActiveJobStatus(s), false, s);
+  for (const s of ['idle', 'completed', 'failed', 'cancelled']) assert.equal(isActiveJobStatus(s), false, s);
 
   assert.equal(jobStatusTone(row({ status: 'running' })), 'processing');
   assert.equal(jobStatusTone(row({ status: 'failed' })), 'error');
-  assert.equal(jobStatusTone(row({ status: 'succeeded' })), 'success');
-  assert.equal(jobStatusTone(row({ paused: true, status: 'succeeded' })), 'warning', 'paused wins');
+  assert.equal(jobStatusTone(row({ status: 'completed' })), 'success');
+  // Failed objects make a completed run amber, never red.
+  const partial = row({ status: 'completed', progress: { processed: 9, bytes: 0, failed: 1, skipped: 0 } });
+  assert.equal(jobStatusTone(partial), 'warning');
+  assert.equal(jobStatusLabel(partial), 'completed · errors');
+  assert.equal(jobStatusLabel(row({ status: 'completed' })), 'completed');
+  assert.equal(jobStatusTone(row({ paused: true, status: 'completed' })), 'warning', 'paused wins');
   assert.equal(jobStatusTone(row({ enabled: false, status: 'failed' })), 'default', 'disabled wins');
   assert.equal(jobStatusLabel(row({ paused: true, status: 'idle' })), 'paused');
   assert.equal(jobStatusLabel(row({ enabled: false })), 'disabled');
@@ -162,7 +166,7 @@ test('availableActions matrix', () => {
     'cancelling cannot be re-cancelled',
   );
   assert.deepEqual(
-    availableActions(row({ kind: 'migrate', trigger: 'oneoff', status: 'succeeded' })),
+    availableActions(row({ kind: 'migrate', trigger: 'oneoff', status: 'completed' })),
     ['delete'],
     'a finished one-off can be removed from the list',
   );
@@ -217,7 +221,7 @@ test('progressLabel', () => {
 test('busyJobForBucket', () => {
   const jobs = [
     row({ id: 'maintenance:1', kind: 'reencrypt', trigger: 'oneoff', status: 'running', scope: { bucket: 'PIPPO' } }),
-    row({ id: 'maintenance:2', kind: 'migrate', trigger: 'oneoff', status: 'succeeded', scope: { bucket: 'done' } }),
+    row({ id: 'maintenance:2', kind: 'migrate', trigger: 'oneoff', status: 'completed', scope: { bucket: 'done' } }),
     row({ id: 'replication:r', status: 'running', scope: { bucket: 'pippo' } }),
   ];
   assert.equal(busyJobForBucket(jobs, 'pippo')?.id, 'maintenance:1', 'case-insensitive, one-offs only');
@@ -225,32 +229,31 @@ test('busyJobForBucket', () => {
 });
 
 test('lastReencryptText: the latest re-encrypt job of the bucket, and whether it is clean', () => {
-  const re = (id: number, status: string, created_at: number, extra: Partial<JobRow> = {}) =>
+  const re = (id: number, status: JobRow['status'], created_at: number, extra: Partial<JobRow> = {}) =>
     row({ id: `maintenance:${id}`, kind: 'reencrypt', trigger: 'oneoff', status, created_at, scope: { bucket: 'releases' }, ...extra });
   const progress = (failed: number) => ({ processed: 10, bytes: 0, failed, skipped: 0 });
 
   assert.deepEqual(lastReencryptText([], 'releases'), { text: 'releases: no recent re-encrypt job.', clean: false });
   // Another kind or bucket does not count.
   const other = [
-    row({ id: 'maintenance:1', kind: 'migrate', trigger: 'oneoff', status: 'succeeded', scope: { bucket: 'releases' } }),
-    re(2, 'succeeded', 5, { scope: { bucket: 'downloads' } }),
+    row({ id: 'maintenance:1', kind: 'migrate', trigger: 'oneoff', status: 'completed', scope: { bucket: 'releases' } }),
+    re(2, 'completed', 5, { scope: { bucket: 'downloads' } }),
   ];
   assert.equal(lastReencryptText(other, 'releases').clean, false);
 
   // The newest job wins, whatever its place in the list (case-insensitive).
-  const clean = lastReencryptText([re(3, 'failed', 1), re(4, 'succeeded', 9, { progress: progress(0) })], 'RELEASES');
+  const clean = lastReencryptText([re(3, 'failed', 1), re(4, 'completed', 9, { progress: progress(0) })], 'RELEASES');
   assert.deepEqual(clean, { text: 'RELEASES: the last re-encrypt job finished with no failures.', clean: true });
-  assert.match(lastReencryptText([re(4, 'succeeded', 9), re(3, 'failed', 1)], 'releases').text, /no failures/);
+  assert.match(lastReencryptText([re(4, 'completed', 9), re(3, 'failed', 1)], 'releases').text, /no failures/);
 
   const cases: Array<[JobRow, RegExp]> = [
     [re(5, 'running', 1), /still running/],
     [re(5, 'queued', 1), /still running/],
     [re(5, 'failed', 1, { last_error: 'backend unreachable' }), /failed \(backend unreachable\)/],
     [re(5, 'cancelled', 1), /cancelled before it finished/],
-    [re(5, 'completed_with_errors', 1, { progress: progress(3) }), /finished with 3 failures/],
-    [re(5, 'completed_with_errors', 1, { progress: progress(0), failed_total: 1 }), /finished with 1 failure\./],
-    [re(5, 'completed_with_errors', 1, { progress: progress(0) }), /finished with errors/],
-    [re(5, 'succeeded', 1, { progress: progress(2) }), /finished with 2 failures/],
+    [re(5, 'completed', 1, { progress: progress(3) }), /finished with 3 failures/],
+    [re(5, 'completed', 1, { progress: progress(0), failed_total: 1 }), /finished with 1 failure\./],
+    [re(5, 'completed', 1, { progress: progress(2) }), /finished with 2 failures/],
   ];
   for (const [job, text] of cases) {
     const got = lastReencryptText([job], 'releases');
@@ -429,7 +432,7 @@ test('computeRate: EMA of objects/sec, holds on Δ=0, no negatives', () => {
 test('jobWalkProgress: live only, defensive on shape', () => {
   assert.equal(jobWalkProgress(null), null, 'null row → null');
   assert.equal(
-    jobWalkProgress(row({ status: 'succeeded', detail: { walk: { dirs_completed: 5 } } })),
+    jobWalkProgress(row({ status: 'completed', detail: { walk: { dirs_completed: 5 } } })),
     null,
     'inactive status → null (no live progress)',
   );
@@ -575,9 +578,9 @@ test('stepPendingReverify (run-now → verify after the run settles)', () => {
   const p1 = stepPendingReverify(p0, { status: 'running', last_run_at: 100 });
   assert.deepEqual(p1, { next: { baselineLastRunAt: 100, sawActive: true }, start: false });
   // active → terminal edge → start verify, clear pending.
-  assert.deepEqual(stepPendingReverify(p1.next ?? p0, { status: 'succeeded', last_run_at: 100 }), { next: null, start: true });
+  assert.deepEqual(stepPendingReverify(p1.next ?? p0, { status: 'completed', last_run_at: 100 }), { next: null, start: true });
   // A fast run that finished between polls (never seen active): last_run_at moved.
-  assert.deepEqual(stepPendingReverify(p0, { status: 'succeeded', last_run_at: 250 }), { next: null, start: true });
+  assert.deepEqual(stepPendingReverify(p0, { status: 'completed', last_run_at: 250 }), { next: null, start: true });
   // No prior run at all.
   assert.deepEqual(
     stepPendingReverify({ baselineLastRunAt: null, sawActive: false }, { status: 'failed', last_run_at: 5 }),
@@ -598,9 +601,9 @@ test('runNowMessage (run-now is async for both rule kinds → no fake count)', (
 });
 
 test('runsPollInterval (the Runs tab polls while a run is in flight)', () => {
-  const entry = (status: string): Pick<JobRunEntry, 'status'> => ({ status });
-  assert.equal(runsPollInterval([entry('running'), entry('succeeded')]), ACTIVE_POLL_MS);
-  assert.equal(runsPollInterval([entry('succeeded'), entry('failed')]), false);
+  const entry = (status: JobRunEntry['status']): Pick<JobRunEntry, 'status'> => ({ status });
+  assert.equal(runsPollInterval([entry('running'), entry('completed')]), ACTIVE_POLL_MS);
+  assert.equal(runsPollInterval([entry('completed'), entry('failed')]), false);
   assert.equal(runsPollInterval([]), false);
 });
 

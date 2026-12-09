@@ -3,6 +3,7 @@
 //! Admin API endpoints for delete-only lifecycle rules.
 
 use super::{AdminError, AdminState};
+use crate::config_db::job_store::RuleKind;
 use crate::lifecycle;
 use axum::http::{HeaderMap, StatusCode};
 use std::sync::Arc;
@@ -104,13 +105,19 @@ async fn set_paused(
         .lock()
         .await;
     let now = lifecycle::current_unix_seconds();
-    let _ = db.lifecycle_ensure_state(name, lifecycle::state_store::first_due_at(now, tick));
-    db.lifecycle_set_paused(name, paused)?;
+    let _ = db.jobs().rule_ensure(
+        RuleKind::Lifecycle,
+        name,
+        lifecycle::first_due_at(now, tick),
+    );
+    db.jobs()
+        .rule_set_paused(RuleKind::Lifecycle, name, paused)?;
     if paused {
         // The flag stops the scheduler; this stops the run in progress.
         lifecycle::live::request_stop(name, lifecycle::live::StopRequest::Pause);
     } else {
-        db.lifecycle_due_now_if_stopped_by_pause(name, now)?;
+        db.jobs()
+            .rule_due_now_if_stopped_by_pause(RuleKind::Lifecycle, name, now)?;
     }
     crate::audit::audit_log(audit_action, "admin", name, headers, "", "");
     Ok(StatusCode::NO_CONTENT)
@@ -231,11 +238,13 @@ pub async fn run_now(
     {
         let db = db_arc.lock().await;
         // The run's end sets the next due time; this only creates the row.
-        db.lifecycle_ensure_state(&rule.name, now)?;
+        db.jobs()
+            .rule_ensure(RuleKind::Lifecycle, &rule.name, now)?;
         // Paused beats run-now (same contract as replication): the operator
         // paused the rule for a reason; an explicit run must not sidestep it.
         let paused = db
-            .lifecycle_load_state(&rule.name)?
+            .jobs()
+            .rule_state(RuleKind::Lifecycle, &rule.name)?
             .map(|st| st.paused)
             .unwrap_or(false);
         if paused {
@@ -244,8 +253,13 @@ pub async fn run_now(
                 rule.name
             )));
         }
-        let acquired =
-            db.lifecycle_try_acquire_lease(&rule.name, &lease_owner, now, lease.ttl_secs)?;
+        let acquired = db.jobs().rule_lease_acquire(
+            RuleKind::Lifecycle,
+            &rule.name,
+            &lease_owner,
+            now,
+            lease.ttl_secs,
+        )?;
         if !acquired {
             return Err(AdminError::conflict(
                 "rule is already running; wait for the current run to finish",
@@ -260,10 +274,11 @@ pub async fn run_now(
         lifecycle::planner::claimed_rule_is_current(&rule, &cfg.lifecycle.rules)
     };
     if !current {
-        let _ = db_arc
-            .lock()
-            .await
-            .lifecycle_release_lease(&rule.name, &lease_owner);
+        let _ = db_arc.lock().await.jobs().rule_lease_release(
+            RuleKind::Lifecycle,
+            &rule.name,
+            &lease_owner,
+        );
         return Err(AdminError::conflict(format!(
             "rule '{}' changed or was deleted while run-now started; retry",
             rule.name
@@ -276,10 +291,11 @@ pub async fn run_now(
     let run_id = match lifecycle::begin_run(Some(&db_arc), &rule, "run-now").await {
         Ok(id) => id,
         Err(err) => {
-            let _ = db_arc
-                .lock()
-                .await
-                .lifecycle_release_lease(&rule.name, &lease_owner);
+            let _ = db_arc.lock().await.jobs().rule_lease_release(
+                RuleKind::Lifecycle,
+                &rule.name,
+                &lease_owner,
+            );
             return Err(AdminError::internal(err));
         }
     };
@@ -315,10 +331,11 @@ pub async fn run_now(
             Some(gate),
         )
         .await;
-        let _ = db_arc
-            .lock()
-            .await
-            .lifecycle_release_lease(&rule_owned.name, &lease_owner);
+        let _ = db_arc.lock().await.jobs().rule_lease_release(
+            RuleKind::Lifecycle,
+            &rule_owned.name,
+            &lease_owner,
+        );
         if let Err(e) = result {
             warn!(
                 "Lifecycle run-now background task failed: rule='{}': {}",

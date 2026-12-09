@@ -29,6 +29,7 @@
 //! This module hosts the PURE helpers (filtering, compaction, routing); they
 //! are unit-tested without any I/O. The background loop is `spawn_event_consumer`.
 
+use crate::config_db::job_store::{FailureInsert, RuleKind};
 use crate::coordination::DynCoordinationLease;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -59,7 +60,7 @@ pub const REPLICATION_LISTENER: &str = "replication";
 // The consumer's single-flight lease lives in this state row, so only one
 // consumer drains+advances this node's cursor at a time (the outbox, cursor
 // and this lease are all in the node's own database).
-use super::state_store::CONSUMER_LEASE_KEY;
+use super::CONSUMER_LEASE_KEY;
 
 /// Max events drained per tick.
 const DRAIN_BATCH: u32 = 500;
@@ -373,8 +374,17 @@ async fn consumer_tick(
     let now = current_unix_seconds();
     let acquired = {
         let dbg = db.lock().await;
-        let _ = dbg.replication_ensure_state(CONSUMER_LEASE_KEY, now);
-        dbg.replication_try_acquire_lease(CONSUMER_LEASE_KEY, instance_id, now, lease_ttl)
+        let _ = dbg
+            .jobs()
+            .rule_ensure(RuleKind::Replication, CONSUMER_LEASE_KEY, now);
+        dbg.jobs()
+            .rule_lease_acquire(
+                RuleKind::Replication,
+                CONSUMER_LEASE_KEY,
+                instance_id,
+                now,
+                lease_ttl,
+            )
             .unwrap_or(false)
     };
     if !acquired {
@@ -400,7 +410,9 @@ async fn consumer_tick(
     crate::event_outbox::note_listener_cursor(db, now);
 
     let dbg = db.lock().await;
-    let _ = dbg.replication_release_lease(CONSUMER_LEASE_KEY, instance_id);
+    let _ = dbg
+        .jobs()
+        .rule_lease_release(RuleKind::Replication, CONSUMER_LEASE_KEY, instance_id);
 }
 
 /// Does a drain have anything to do? Read-only. A failed read counts as
@@ -491,7 +503,7 @@ enum RuleGate {
     AbortDrain,
 }
 
-fn rule_gate<E>(state: &Result<Option<super::state_store::ReplicationState>, E>) -> RuleGate {
+fn rule_gate<E>(state: &Result<Option<crate::config_db::job_store::RuleState>, E>) -> RuleGate {
     match state {
         Ok(Some(st)) if st.paused => RuleGate::SkipPaused,
         Ok(_) => RuleGate::Proceed,
@@ -537,7 +549,11 @@ async fn live_rule_gate(
     // handled: holding them would pin the cursor and stall every other rule.
     // Resume makes the rule due at once, so its reconcile run catches up. A
     // state read that FAILS is not "paused": abort.
-    let state = db.lock().await.replication_load_state(rule_name);
+    let state = db
+        .lock()
+        .await
+        .jobs()
+        .rule_state(RuleKind::Replication, rule_name);
     match rule_gate(&state) {
         RuleGate::Proceed => RuleClaim::Held { since: 0 },
         RuleGate::SkipPaused => {
@@ -861,7 +877,7 @@ async fn drain_rules(
         if next_global > global {
             let _ = dbg.listener_cursor_advance(REPLICATION_LISTENER, next_global, now);
             drop(dbg);
-            super::state_store::bump_replication_event_version();
+            super::parity_store::bump_replication_event_version();
         }
         return;
     }
@@ -988,7 +1004,7 @@ async fn drain_rules(
         // Settle barrier: a drain that advanced a cursor handled real events.
         // Bump after the advance so a test polling the event-version can wait on
         // a drain instead of polling S3 / sleeping (event-driven writes no run).
-        super::state_store::bump_replication_event_version();
+        super::parity_store::bump_replication_event_version();
     }
 }
 
@@ -1304,7 +1320,10 @@ async fn drain_rule_rows(
         super::deferral::destination_blocked(rule_name, &why);
         let dbg = db.lock().await;
         let due = catch_up_due(now, refused_for_disk_only);
-        if let Err(e) = dbg.replication_make_due(rule_name, due) {
+        if let Err(e) = dbg
+            .jobs()
+            .rule_make_due(RuleKind::Replication, rule_name, due)
+        {
             warn!("event consumer: rule '{rule_name}' not made due for its catch-up: {e}");
         }
     }
@@ -1518,18 +1537,23 @@ fn settle_key(
     );
     // The failure ring has a foreign key to the state row; a rule the
     // scheduler never ran has none yet.
-    dbg.replication_ensure_state(&rule.name, now)?;
+    dbg.jobs()
+        .rule_ensure(RuleKind::Replication, &rule.name, now)?;
     // One row per key: the consumer retries a held key on every drain, and a
     // row per attempt pushed every other failure out of the ring.
     let dest_key = rewrite_key(&rule.source.prefix, &rule.destination.prefix, key)
         .unwrap_or_else(|_| key.to_string());
     let record = |msg: &str| {
-        dbg.replication_record_event_failure(
+        dbg.jobs().rule_record_event_failure(
+            RuleKind::Replication,
             &rule.name,
-            now,
-            key,
-            &dest_key,
-            &format!("event-driven {}: {msg}", event_action_word(w.action)),
+            FailureInsert {
+                run_id: None,
+                at: now,
+                object_key: key,
+                detail: Some(&dest_key),
+                error: &format!("event-driven {}: {msg}", event_action_word(w.action)),
+            },
             replication.max_failures_retained,
         )
     };
@@ -1778,20 +1802,21 @@ async fn emit_replication_copied(
 #[cfg(test)]
 mod rule_gate_tests {
     use super::*;
-    use crate::replication::state_store::ReplicationState;
+    use crate::config_db::job_store::RuleState as ReplicationState;
 
     fn state(paused: bool) -> ReplicationState {
         ReplicationState {
-            rule_name: "r".into(),
-            last_run_at: None,
-            next_due_at: 0,
-            last_status: String::new(),
-            objects_copied_lifetime: 0,
-            bytes_copied_lifetime: 0,
+            name: "r".into(),
             paused,
-            continuation_token: None,
-            leader_instance_id: None,
-            leader_expires_at: None,
+            next_due_at: 0,
+            objects_lifetime: 0,
+            bytes_lifetime: 0,
+            lease_owner: None,
+            lease_expires_at: None,
+            last_status: None,
+            last_run_at: None,
+            cursor: None,
+            cursor_scope: None,
         }
     }
 
@@ -2312,11 +2337,13 @@ mod claim_rule_tests {
         let (db, config) = setup(&["live", "paused"]);
         db.lock()
             .await
-            .replication_ensure_state("paused", 0)
+            .jobs()
+            .rule_ensure(RuleKind::Replication, "paused", 0)
             .unwrap();
         db.lock()
             .await
-            .replication_set_paused("paused", true)
+            .jobs()
+            .rule_set_paused(RuleKind::Replication, "paused", true)
             .unwrap();
         let lease = crate::coordination::LocalLease::new(db.clone());
 
@@ -2798,10 +2825,11 @@ mod per_rule_cursor_tests {
         let failures = db
             .lock()
             .await
-            .replication_recent_failures("a", 50)
+            .jobs()
+            .rule_failures(RuleKind::Replication, "a", None, 50)
             .unwrap();
         assert!(
-            failures.iter().any(|f| f.error_message.contains("gave up")),
+            failures.iter().any(|f| f.error.contains("gave up")),
             "{failures:?}"
         );
     }
@@ -3258,12 +3286,11 @@ storage:
         let now = crate::replication::current_unix_seconds();
         {
             let db = f.db.lock().await;
-            db.replication_ensure_state("r", now).unwrap();
-            db.conn
-                .execute(
-                    "UPDATE replication_state SET next_due_at = ?1 WHERE rule_name = 'r'",
-                    [now + 86_400],
-                )
+            db.jobs()
+                .rule_ensure(RuleKind::Replication, "r", now)
+                .unwrap();
+            db.jobs()
+                .rule_set_next_due(RuleKind::Replication, "r", now + 86_400)
                 .unwrap();
         }
         let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
@@ -3277,7 +3304,11 @@ storage:
         );
         let due_after = {
             let db = f.db.lock().await;
-            db.replication_load_state("r").unwrap().unwrap().next_due_at
+            db.jobs()
+                .rule_state(RuleKind::Replication, "r")
+                .unwrap()
+                .unwrap()
+                .next_due_at
         };
         let floor = crate::replication::worker::DISK_RETRY_FLOOR_SECS;
         assert_eq!(
@@ -3296,7 +3327,8 @@ storage:
         let failures =
             f.db.lock()
                 .await
-                .replication_recent_failures("r", 10)
+                .jobs()
+                .rule_failures(RuleKind::Replication, "r", None, 10)
                 .unwrap();
         assert!(
             failures.is_empty(),
@@ -3315,12 +3347,11 @@ storage:
         let now = crate::replication::current_unix_seconds();
         {
             let db = f.db.lock().await;
-            db.replication_ensure_state("r", now).unwrap();
-            db.conn
-                .execute(
-                    "UPDATE replication_state SET next_due_at = ?1 WHERE rule_name = 'r'",
-                    [now + 86_400],
-                )
+            db.jobs()
+                .rule_ensure(RuleKind::Replication, "r", now)
+                .unwrap();
+            db.jobs()
+                .rule_set_next_due(RuleKind::Replication, "r", now + 86_400)
                 .unwrap();
         }
         let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
@@ -3332,7 +3363,8 @@ storage:
         let due =
             f.db.lock()
                 .await
-                .replication_load_state("r")
+                .jobs()
+                .rule_state(RuleKind::Replication, "r")
                 .unwrap()
                 .unwrap()
                 .next_due_at;
@@ -3369,7 +3401,8 @@ storage:
         let now = crate::replication::current_unix_seconds();
         f.db.lock()
             .await
-            .replication_ensure_state("r", now)
+            .jobs()
+            .rule_ensure(RuleKind::Replication, "r", now)
             .unwrap();
         let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         gate.set_disk_refusal_probe(Arc::new(|b: &str| {
@@ -3454,7 +3487,8 @@ storage:
         let failures =
             f.db.lock()
                 .await
-                .replication_recent_failures("r", 10)
+                .jobs()
+                .rule_failures(RuleKind::Replication, "r", None, 10)
                 .unwrap();
         assert!(
             failures.is_empty(),

@@ -84,7 +84,8 @@ export function conversionRowState(view: ConversionView | null | undefined): Con
   const job = view.job_on_this_node ?? null;
   if (!view.open) return { kind: 'stopped', jobId: job?.id ?? null };
   if (job && ACTIVE.has(job.status)) return { kind: 'running', jobId: job.id, percent: job.percent ?? null };
-  const ended = !job || job.status === 'completed' ? 'none' : job.status === 'cancelled' ? 'cancelled' : 'failed';
+  const clean = job?.status === 'completed' && !(job.failed ?? 0);
+  const ended = !job || clean ? 'none' : job.status === 'cancelled' ? 'cancelled' : 'failed';
   return { kind: 'resume', jobId: job?.id ?? null, ended, deadline: view.deadline ?? null };
 }
 

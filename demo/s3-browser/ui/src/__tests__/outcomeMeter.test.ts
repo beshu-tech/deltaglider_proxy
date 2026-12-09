@@ -4,24 +4,24 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { deriveMeter, type OutcomeMeterInput } from '../jobsView';
 
-const base: OutcomeMeterInput = { scanned: 0, copied: 0, errors: 0, skipped: 0, status: 'succeeded', percent: null };
+const base: OutcomeMeterInput = { scanned: 0, copied: 0, errors: 0, skipped: 0, status: 'completed', percent: null };
 const m = (over: Partial<OutcomeMeterInput>) => deriveMeter({ ...base, ...over });
 
 test('in-sync: everything skipped (the dominant, calm case) — NOT saturated green', () => {
-  const v = m({ scanned: 11, skipped: 11, status: 'succeeded' });
+  const v = m({ scanned: 11, skipped: 11, status: 'completed' });
   assert.equal(v.state, 'in-sync');
   assert.equal(v.label, 'in sync · 11 checked');
   assert.equal(v.greenPct, 0, 'in-sync must not paint green');
 });
 
 test('empty: nothing scanned at all', () => {
-  const v = m({ scanned: 0, status: 'succeeded' });
+  const v = m({ scanned: 0, status: 'completed' });
   assert.equal(v.state, 'in-sync');
   assert.equal(v.label, 'no objects');
 });
 
 test('copied only', () => {
-  const v = m({ scanned: 8, copied: 8, skipped: 0, status: 'succeeded' });
+  const v = m({ scanned: 8, copied: 8, skipped: 0, status: 'completed' });
   assert.equal(v.state, 'copied');
   assert.equal(v.greenPct, 100);
   assert.equal(v.redPct, 0);
@@ -29,14 +29,14 @@ test('copied only', () => {
 });
 
 test('errors only', () => {
-  const v = m({ scanned: 5, errors: 5, status: 'succeeded' });
+  const v = m({ scanned: 5, errors: 5, status: 'completed' });
   assert.equal(v.state, 'errors');
   assert.equal(v.redPct, 100);
   assert.equal(v.label, '5 failed');
 });
 
 test('mixed: errors own the dot, proportions honest', () => {
-  const v = m({ scanned: 100, copied: 75, errors: 25, status: 'succeeded' });
+  const v = m({ scanned: 100, copied: 75, errors: 25, status: 'completed' });
   assert.equal(v.state, 'mixed');
   assert.equal(v.greenPct, 75);
   assert.equal(v.redPct, 25);
@@ -90,18 +90,18 @@ test('cancelled → calm muted', () => {
 });
 
 test('huge numbers → thousands separators', () => {
-  const v = m({ scanned: 4_000_000, copied: 3_883_000, errors: 58, status: 'succeeded' });
+  const v = m({ scanned: 4_000_000, copied: 3_883_000, errors: 58, status: 'completed' });
   assert.equal(v.label, '3,883,000 copied · 58 failed');
 });
 
 test('aria always carries the full breakdown', () => {
-  const v = m({ scanned: 8, copied: 8, status: 'succeeded' });
+  const v = m({ scanned: 8, copied: 8, status: 'completed' });
   assert.match(v.aria, /8 scanned, 8 copied, 0 already in sync/);
 });
 
 // Regression: a run that deleted 1 orphan read "in sync".
 test('replication deletes count as work', () => {
-  const v = m({ scanned: 10, skipped: 10, deleted: 1, status: 'succeeded' });
+  const v = m({ scanned: 10, skipped: 10, deleted: 1, status: 'completed' });
   assert.equal(v.state, 'copied');
   assert.equal(v.label, '1 deleted · 10 already in sync');
 });

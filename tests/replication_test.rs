@@ -226,7 +226,7 @@ async fn test_replication_run_now_copies_missing_objects() {
     let run = wait_for_latest_run(&admin, &server.endpoint(), "repl-a-to-b").await;
     assert_eq!(
         run["status"].as_str(),
-        Some("succeeded"),
+        Some("completed"),
         "run status: {run}"
     );
     assert_eq!(run["objects_processed"].as_i64(), Some(3), "copied: {run}");
@@ -262,7 +262,7 @@ async fn test_replication_run_now_copies_missing_objects() {
         .unwrap();
     let runs = hist["runs"].as_array().expect("history runs");
     assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0]["status"].as_str(), Some("succeeded"));
+    assert_eq!(runs[0]["status"].as_str(), Some("completed"));
     assert_eq!(runs[0]["triggered_by"].as_str(), Some("run-now"));
     assert_eq!(runs[0]["objects_processed"].as_i64(), Some(3));
 }
@@ -349,7 +349,7 @@ async fn test_replication_sparse_dest_prefix_tree() {
         .expect("run-now");
     assert_eq!(resp.status().as_u16(), 202);
     let run = wait_for_latest_run(&admin, &server.endpoint(), "sparse-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     // The 2 byte-identical present/ objects are SKIPPED (content-diff); the 3
     // absent objects (absent/x, absent/deep/y, root.txt) are copied.
     assert_eq!(
@@ -486,7 +486,7 @@ async fn test_replication_scheduler_copies_due_rule() {
         let runs = h["runs"].as_array().expect("history runs");
         if let Some(first) = runs.first() {
             let status = first["status"].as_str().unwrap_or("");
-            if status == "succeeded" || status == "failed" {
+            if status == "completed" || status == "failed" {
                 break h;
             }
         }
@@ -499,7 +499,7 @@ async fn test_replication_scheduler_copies_due_rule() {
 
     let runs = hist["runs"].as_array().expect("history runs");
     assert_eq!(runs.len(), 1, "expected exactly one scheduler run: {hist}");
-    assert_eq!(runs[0]["status"].as_str(), Some("succeeded"));
+    assert_eq!(runs[0]["status"].as_str(), Some("completed"));
     assert_eq!(runs[0]["triggered_by"].as_str(), Some("scheduler"));
     assert_eq!(runs[0]["objects_processed"].as_i64(), Some(1));
 }
@@ -549,7 +549,7 @@ async fn test_replication_normalizes_prefixes_at_worker_boundaries() {
         .expect("run-now");
     assert_eq!(resp.status().as_u16(), 202);
     let run = wait_for_latest_run(&admin, &server.endpoint(), "prefix-normalization-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     assert_eq!(run["objects_processed"].as_i64(), Some(1), "{run}");
 
     client
@@ -678,15 +678,15 @@ async fn test_replication_pause_mid_run_stops_promptly_and_preserves_cursor() {
 
     // The run is terminal (NOT running) and stopped EARLY — fewer than all 60
     // copied. (If the pause raced in after the last page, copied could be 60 and
-    // status succeeded; assert the core invariant that it's terminal + that the
+    // status completed; assert the core invariant that it's terminal + that the
     // status is one we expect, and — when it did stop early — that it's marked
     // stopped/cancelled with the cursor kept.)
     let copied = body["objects_processed"].as_i64().unwrap_or(-1);
     let status = body["status"].as_str().unwrap_or("");
     // A mid-run pause settles as "paused" (cursor kept). If the pause raced
-    // in only after the final page, the run may have finished "succeeded".
+    // in only after the final page, the run may have finished "completed".
     assert!(
-        matches!(status, "paused" | "succeeded" | "completed_with_errors"),
+        matches!(status, "paused" | "completed"),
         "run must end terminal, got status={status} body={body}"
     );
     if status == "paused" {
@@ -863,7 +863,7 @@ async fn test_replication_pause_stops_a_run_now_and_resumes_from_its_cursor() {
         .expect("resume");
     assert_eq!(r.status().as_u16(), 204);
     let resumed = fire_run_now(&admin, &ep, "pause-now-rule").await;
-    assert_eq!(resumed["status"], "succeeded", "{resumed}");
+    assert_eq!(resumed["status"], "completed", "{resumed}");
     let scanned = resumed["objects_scanned"].as_i64().unwrap();
     assert!(
         scanned < 80,
@@ -929,7 +929,7 @@ async fn test_replication_paused_rule_one_off_actually_copies() {
     let run = fire_run_now(&admin, &server.endpoint(), "paused-rule").await;
     assert_eq!(
         run["status"].as_str(),
-        Some("succeeded"),
+        Some("completed"),
         "paused one-off must complete: {run}"
     );
     assert_eq!(run["objects_processed"].as_i64(), Some(3), "{run}");
@@ -1008,7 +1008,7 @@ async fn test_replication_paginates_until_complete() {
         "H1 REGRESSION: should copy all 17 objects across pages, got {}",
         body
     );
-    assert_eq!(body["status"].as_str(), Some("succeeded"));
+    assert_eq!(body["status"].as_str(), Some("completed"));
 
     // Verify destination has all 17.
     let listed = client
@@ -1234,7 +1234,7 @@ replication:
         "disabled rule still runs a one-off"
     );
     let run = wait_for_latest_run(&admin, &server.endpoint(), "disabled-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     assert_eq!(run["objects_processed"].as_i64(), Some(1), "{run}");
     // The object landed on the dest even though the rule is disabled.
     client
@@ -1446,7 +1446,7 @@ replication:
 // M1 (third-wave) — partial-failure status flip
 // ════════════════════════════════════════════════════════════════════
 //
-// Pre-fix the run summary reported `status="succeeded"` even when SOME
+// Pre-fix the run summary reported `status="completed"` even when SOME
 // objects failed (the flip only happened when ALL copies errored).
 // Post-fix any per-object failure flips status to `"failed"`.
 //
@@ -1461,7 +1461,7 @@ replication:
 // (A genuinely "mixed" success/failure run on filesystem backend is
 // hard to synthesise without race conditions; the truth-table check
 // here proves the M1 logic and complements the existing happy-path
-// `status="succeeded"` assertions in the other tests.)
+// `status="completed"` assertions in the other tests.)
 
 const MISSING_DST_RULE_YAML: &str = "
 replication:
@@ -1531,8 +1531,8 @@ async fn test_replication_any_error_flips_status_to_failed() {
     // This scenario copies into a MISSING destination bucket, so every
     // copy errors and `objects_copied == 0`. A sweep that errored and
     // copied NOTHING is a genuine failure — status must be "failed", not
-    // the partial-progress "completed_with_errors" (which is reserved for
-    // runs that copied SOME objects but hit a transient error on others).
+    // "completed" with failures (which is reserved for runs that copied
+    // SOME objects but hit a transient error on others).
     assert_eq!(
         body["objects_processed"].as_i64().unwrap_or(-1),
         0,
@@ -1805,7 +1805,7 @@ async fn test_replication_foreign_object_missing_created_at_converges_on_second_
 
     // Run 1: dest empty → both objects copied (dest=None → Copy, policy-agnostic).
     let r1 = run_now().await;
-    assert_eq!(r1["status"].as_str(), Some("succeeded"), "run1: {r1}");
+    assert_eq!(r1["status"].as_str(), Some("completed"), "run1: {r1}");
     assert_eq!(
         r1["objects_processed"].as_i64(),
         Some(2),
@@ -1817,7 +1817,7 @@ async fn test_replication_foreign_object_missing_created_at_converges_on_second_
     // NewerWins skips. Pre-fix, the .zip re-synthesised Utc::now() each scan →
     // always newer → re-copied → this assert fails with copied=1 (or 2).
     let r2 = run_now().await;
-    assert_eq!(r2["status"].as_str(), Some("succeeded"), "run2: {r2}");
+    assert_eq!(r2["status"].as_str(), Some("completed"), "run2: {r2}");
     assert_eq!(
         r2["objects_processed"].as_i64(),
         Some(0),
@@ -1875,7 +1875,7 @@ async fn test_replication_converges_over_an_older_identical_copy() {
     let admin = admin_http_client(&server.endpoint()).await;
     let run = || async { fire_run_now(&admin, &server.endpoint(), "foreign-newerwins").await };
     let r1 = run().await;
-    assert_eq!(r1["status"].as_str(), Some("succeeded"), "run1: {r1}");
+    assert_eq!(r1["status"].as_str(), Some("completed"), "run1: {r1}");
     assert_eq!(
         r1["objects_processed"].as_i64(),
         Some(2),
@@ -1883,7 +1883,7 @@ async fn test_replication_converges_over_an_older_identical_copy() {
     );
     for n in 2..=3 {
         let r = run().await;
-        assert_eq!(r["status"].as_str(), Some("succeeded"), "run{n}: {r}");
+        assert_eq!(r["status"].as_str(), Some("completed"), "run{n}: {r}");
         assert_eq!(
             r["objects_processed"].as_i64(),
             Some(0),
@@ -2316,7 +2316,7 @@ async fn test_replication_kill_stops_delete_pass() {
     // Run 1: full replication (stamps the provenance markers the delete pass
     // requires).
     let run = fire_run_now(&admin, &ep, "killdel-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
 
     // Remove every source object → run 2's delete pass wants to delete all
     // 150 dest objects, one page each (batch_size 1).
@@ -2576,8 +2576,8 @@ replication:
 ";
 
 /// Page-budget truncation regression: a truncated forward pass must settle
-/// "stopped" (NOT "succeeded") and KEEP the cursor so later runs drain the
-/// tail — the bug settled succeeded + cleared the cursor, permanently
+/// "deferred" (NOT "completed") and KEEP the cursor so later runs drain the
+/// tail — the bug settled completed + cleared the cursor, permanently
 /// orphaning every object past the budget.
 #[tokio::test]
 async fn test_replication_budget_truncation_keeps_cursor_and_resumes() {
@@ -2606,13 +2606,11 @@ async fn test_replication_budget_truncation_keeps_cursor_and_resumes() {
 
     // Run 1: 3-page budget = 1 dest page (empty level) + 2 src pages under
     // the walk's uniform both-sides accounting → truncated after 2 copies.
-    // Must be "stopped" — and the cursor kept.
+    // Must be "deferred" — and the cursor kept.
     let run = fire_run_now(&admin, &ep, "trunc-rule").await;
-    // The jobs view folds stopped→deferred for display; the RAW status is the
-    // settle contract under test.
     assert_eq!(
-        run["status_raw"].as_str(),
-        Some("stopped"),
+        run["status"].as_str(),
+        Some("deferred"),
         "truncated pass must NOT claim success: {run}"
     );
     assert_eq!(run["objects_processed"].as_i64(), Some(2), "{run}");
@@ -2631,7 +2629,7 @@ async fn test_replication_budget_truncation_keeps_cursor_and_resumes() {
 
     // Run 3 finishes the tail cleanly.
     let run = fire_run_now(&admin, &ep, "trunc-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     let dst = client
         .list_objects_v2()
         .bucket("tr-dst")
@@ -2790,8 +2788,8 @@ async fn test_replication_first_copy_before_full_discovery() {
 
     let run = fire_run_now(&admin, &server.endpoint(), "discovery-rule").await;
     assert_eq!(
-        run["status_raw"].as_str(),
-        Some("stopped"),
+        run["status"].as_str(),
+        Some("deferred"),
         "budget-truncated, not failed: {run}"
     );
     assert!(
@@ -2855,7 +2853,7 @@ async fn test_replication_per_dir_delete_with_truncation_elsewhere() {
         .expect("seed orphan");
     let admin = admin_http_client(&server.endpoint()).await;
     let run = fire_run_now(&admin, &server.endpoint(), "perdir-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
 
     // Orphan the dest copy and add enough b/ work to blow the budget there.
     client
@@ -2880,8 +2878,8 @@ async fn test_replication_per_dir_delete_with_truncation_elsewhere() {
     // orphan is deleted; the budget then runs out inside b/.
     let run = fire_run_now(&admin, &server.endpoint(), "perdir-rule").await;
     assert_eq!(
-        run["status_raw"].as_str(),
-        Some("stopped"),
+        run["status"].as_str(),
+        Some("deferred"),
         "run truncates in b/: {run}"
     );
     assert_eq!(
@@ -2963,7 +2961,7 @@ async fn test_replication_pure_mirror_zero_heads() {
     // Run 1: initial sync — dest empty ⇒ root Compare (2 pages), sub/ is
     // SrcOnly (1 page). 3 copies.
     let run = fire_run_now(&admin, &ep, "mirror-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     assert_eq!(run["objects_processed"].as_i64(), Some(3), "{run}");
     let m = common::metrics_snapshot(&ep).await;
     assert_eq!(m.head_calls_total, 0, "initial sync: zero HEADs");
@@ -2973,7 +2971,7 @@ async fn test_replication_pure_mirror_zero_heads() {
     // Run 2: converged mirror — both dirs Compare (2 pages each), every pair
     // decided HEAD-free from lite facts (NewerWins tie ⇒ skip).
     let run = fire_run_now(&admin, &ep, "mirror-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     assert_eq!(
         run["objects_processed"].as_i64(),
         Some(0),
@@ -3078,7 +3076,7 @@ async fn test_replication_kill_mid_walk_resumes_across_dirs() {
 
     // Resume: the remainder only — never re-copying settled ground.
     let run = fire_run_now(&admin, &ep, "killwalk-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     let resumed = run["objects_processed"].as_i64().unwrap_or(-1);
     assert!(
         resumed < 60,
@@ -3172,7 +3170,7 @@ async fn test_replication_keeps_source_created_at() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let admin = admin_http_client(&server.endpoint()).await;
     let run = wait_for_latest_run(&admin, &server.endpoint(), "repl-a-to-b").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
     assert_eq!(
         listed_times(&client, "repl-dst").await,
         src,
@@ -3226,7 +3224,7 @@ replication:
     }
     let admin = admin_http_client(&server.endpoint()).await;
     let run = fire_run_now(&admin, &server.endpoint(), "gone-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "{run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
 
     let rule = serde_json::json!({
         "name": "gone-rule",
@@ -3681,7 +3679,7 @@ async fn test_replication_copies_keys_with_a_legacy_reserved_name() {
         .unwrap();
     assert_eq!(resp.status().as_u16(), 202);
     let run = wait_for_latest_run(&admin, &server.endpoint(), "legacy-names-rule").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "run: {run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "run: {run}");
     assert_eq!(run["errors"].as_i64().unwrap_or(0), 0, "run: {run}");
     assert_eq!(run["objects_processed"].as_i64(), Some(3), "run: {run}");
     for (key, want) in [

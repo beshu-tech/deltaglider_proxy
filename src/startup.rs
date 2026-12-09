@@ -5,6 +5,7 @@
 use deltaglider_proxy::api::handlers::AppState;
 use deltaglider_proxy::background::spawn_supervised;
 use deltaglider_proxy::config::{BackendConfig, Config};
+use deltaglider_proxy::config_db::job_store::RuleKind;
 use deltaglider_proxy::config_db_sync::ConfigDbSync;
 use deltaglider_proxy::iam::{IamState, SharedIamState};
 use deltaglider_proxy::metrics::Metrics;
@@ -994,7 +995,10 @@ pub fn init_jobs_db(
             ));
         }
     };
-    match db.replication_reconcile_on_boot(config.replication.max_failures_retained) {
+    match db.jobs().rules_reconcile_on_boot(
+        RuleKind::Replication,
+        config.replication.max_failures_retained,
+    ) {
         Ok(count) if count > 0 => {
             warn!("Reconciled {count} replication run(s) left running by a previous process");
         }
@@ -1016,7 +1020,10 @@ pub fn init_jobs_db(
     // Rows of rules the YAML no longer names (removed or renamed
     // while the proxy was down, or by an apply that predates this).
     deltaglider_proxy::config_apply::reconcile_job_rules(&db, config);
-    match db.lifecycle_reconcile_on_boot(config.lifecycle.max_failures_retained) {
+    match db
+        .jobs()
+        .rules_reconcile_on_boot(RuleKind::Lifecycle, config.lifecycle.max_failures_retained)
+    {
         Ok(count) if count > 0 => {
             warn!("Reconciled {count} lifecycle run(s) left running by a previous process");
         }
@@ -1031,7 +1038,7 @@ pub fn init_jobs_db(
     // Lease-aware: a freshly-crashed job's lease may still be live
     // here; the worker loop re-runs this on every poll tick, so it
     // becomes claimable within one lease TTL.
-    match db.maintenance_requeue_abandoned() {
+    match db.jobs().oneoff_requeue_abandoned() {
         Ok(count) if count > 0 => {
             warn!(
                 "Re-queued {count} maintenance job(s) interrupted by a previous process — \

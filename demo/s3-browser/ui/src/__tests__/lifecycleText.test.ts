@@ -53,7 +53,7 @@ describe('confirm freshness (#1)', () => {
 describe('run result toast (#15)', () => {
   test('names what the run did', () => {
     expect(
-      lifecycleRunResultText('expire', { status: 'succeeded', objects_deleted: 80, objects_processed: 80, errors: 0 }),
+      lifecycleRunResultText('expire', { status: 'completed', objects_deleted: 80, objects_processed: 80, errors: 0 }),
     ).toEqual({ type: 'success', text: 'Lifecycle rule "expire" finished: deleted 80.' });
     expect(
       lifecycleRunResultText('expire', { status: 'paused', objects_deleted: 4, objects_processed: 4, errors: 1 }),
@@ -65,7 +65,7 @@ describe('run result toast (#15)', () => {
       text: 'Lifecycle rule "expire" deferred (a maintenance job or a full destination disk holds the bucket): deleted 4. It goes on at the rule\'s next run.',
     });
     expect(
-      lifecycleRunResultText('expire', { status: 'succeeded', objects_deleted: 0, objects_processed: 0, errors: 0 }).text,
+      lifecycleRunResultText('expire', { status: 'completed', objects_deleted: 0, objects_processed: 0, errors: 0 }).text,
     ).toBe('Lifecycle rule "expire" finished: nothing to do.');
   });
 });
@@ -103,10 +103,10 @@ describe('first run of a new rule (#6)', () => {
 describe('newestSettledRun', () => {
   test('the newest settled run, by start time then id; a running one is skipped', () => {
     const runs = [
-      { id: 1, started_at: 100, status: 'succeeded' },
+      { id: 1, started_at: 100, status: 'completed' },
       { id: 3, started_at: 200, status: 'running' },
       { id: 2, started_at: 150, status: 'failed' },
-      { id: 4, started_at: 150, status: 'succeeded' },
+      { id: 4, started_at: 150, status: 'completed' },
     ];
     expect(newestSettledRun(runs)?.id).toBe(4);
     expect(newestSettledRun([{ id: 1, started_at: 1, status: 'queued' }])).toBeNull();

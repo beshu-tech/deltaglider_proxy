@@ -353,7 +353,7 @@ pub(crate) mod auth_providers;
 mod declarative;
 mod groups;
 pub(crate) mod iam_merge;
-pub(crate) mod job_store;
+pub mod job_store;
 pub mod jobs_db;
 pub mod key;
 mod node_facts;
@@ -1225,7 +1225,7 @@ mod tests {
     #[test]
     fn is_safe_sql_ident_accepts_bare_identifiers() {
         for ok in [
-            "lifecycle_state",
+            "job_rules",
             "objects_affected_lifetime",
             "_leading_underscore",
             "Mixed_Case123",

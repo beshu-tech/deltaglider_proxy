@@ -2,8 +2,8 @@
 
 //! The node-local job database (`deltaglider_jobs.db`).
 //!
-//! The job plane of a node — replication, lifecycle and maintenance state,
-//! run history, failure rings, leases, the parity cache, the event outbox and
+//! The job plane of a node — the job spine (rules, runs and failure rings of
+//! every kind, see `job_store`), the parity cache, the event outbox and
 //! its delivery rows and listener cursors — lives here, NOT in the synced
 //! config DB. The config DB is uploaded to the sync bucket after every IAM
 //! change; these rows are per node and grow with the object count (a prod
@@ -12,62 +12,43 @@
 //! Same SQLCipher key as the config DB ([`ConfigDbKeys`]), opened through the
 //! same keyed open (`config_db::open_keyed`), so a key rotation moves both.
 //!
-//! The config DB keeps the same tables, empty: a 2.2.x peer that downloads
-//! the synced copy still finds them. See `docs/plan/node-local-db-split.md`.
+//! The config DB keeps the schema v1 job tables, empty: a 2.2.x peer that
+//! downloads the synced copy still finds them. See
+//! `docs/plan/node-local-db-split.md`.
 
 use super::{open_encrypted, open_keyed, ConfigDbError, ConfigDbKeys, OpenedWith};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
-/// Schema version of the jobs DB (independent of the config DB's).
-pub(crate) const JOBS_SCHEMA_VERSION: i32 = 1;
+/// Schema version of the jobs DB (independent of the config DB's). v2: the
+/// job spine (`job_rules`, `job_runs`, `job_failures`) replaced the run
+/// tables of each subsystem (see `v1_to_v2`).
+pub(crate) const JOBS_SCHEMA_VERSION: i32 = 2;
 
-/// The node-local tables, parents before children. Tests read it.
+/// Tables in both databases with one shape: the config DB keeps them empty
+/// (a 2.2.x peer that downloads the synced copy still finds them). Tests
+/// read it.
 #[cfg(test)]
-pub(crate) const NODE_LOCAL_TABLES: &[&str] = &[
-    "replication_state",
-    "replication_run_history",
-    "replication_failures",
+pub(crate) const SHARED_TABLES: &[&str] = &[
     "replication_object_failures",
     "replication_parity_objects",
     "replication_parity",
     "event_outbox",
     "event_deliveries",
     "listener_cursors",
-    "lifecycle_state",
-    "lifecycle_run_history",
-    "lifecycle_failures",
-    "maintenance_jobs",
-    "maintenance_failures",
 ];
 
-/// Tables only the jobs DB has: never in the config DB. Created at every open (`CREATE TABLE IF NOT EXISTS`) without a
-/// schema version bump: an older binary ignores them and still opens the
-/// file after a downgrade. Tests read it: the table-shape check and the
-/// node-local SQL source guard.
+/// Tables only the jobs DB has. Tests read it: the table-shape check and
+/// the node-local SQL source guard.
 #[cfg(test)]
 pub(crate) const JOBS_ONLY_TABLES: &[&str] = &[
+    "job_rules",
+    "job_runs",
+    "job_failures",
     "lifecycle_scan_cache",
-    "lifecycle_run_counts",
     "encrypts_record",
     "sync_floors",
-];
-
-/// Columns that only the jobs DB has on a node-local table (table, column,
-/// declaration): added at every open when missing, without a schema version
-/// bump, like the `JOBS_ONLY_TABLES`.
-pub(crate) const JOBS_ONLY_COLUMNS: &[(&str, &str, &str)] = &[
-    (
-        "maintenance_jobs",
-        "objects_adopted",
-        "INTEGER NOT NULL DEFAULT 0",
-    ),
-    (
-        "maintenance_jobs",
-        "objects_changed",
-        "INTEGER NOT NULL DEFAULT 0",
-    ),
 ];
 
 /// The most a `-wal` file keeps after a checkpoint (`journal_size_limit`).
@@ -78,9 +59,8 @@ pub(crate) const JOURNAL_SIZE_LIMIT_BYTES: i64 = 16 * 1024 * 1024;
 /// The node-local job database. Shared as `Arc<tokio::sync::Mutex<JobsDb>>`;
 /// its own lock, so a job write never waits for an IAM read.
 pub struct JobsDb {
-    /// `pub(crate)` for the in-tree `impl JobsDb` blocks of the job stores
-    /// (`event_outbox`, `replication::state_store`, `lifecycle::state_store`,
-    /// `maintenance::store`).
+    /// `pub(crate)` for the in-tree stores of the jobs DB (`job_store`,
+    /// `event_outbox`, `replication::parity_store`, `lifecycle::scan_store`).
     pub(crate) conn: Connection,
     local_path: PathBuf,
     /// How many commits ran through [`JobsDb::durable`] (tests: the proof
@@ -154,10 +134,6 @@ pub fn jobs_db_path() -> PathBuf {
     super::config_db_path().with_file_name("deltaglider_jobs.db")
 }
 
-fn sql_err(e: impl std::fmt::Display) -> ConfigDbError {
-    ConfigDbError::Other(e.to_string())
-}
-
 impl JobsDb {
     /// Open an existing jobs DB or create a new one at `local_path`.
     pub fn open_or_create(local_path: &Path, passphrase: &str) -> Result<Self, ConfigDbError> {
@@ -166,6 +142,8 @@ impl JobsDb {
             passphrase,
             "Cannot decrypt the jobs database (wrong DGP_CONFIG_DB_KEY or key file?)",
         )?;
+        // Before any write (WAL included): a refused v1 file stays as it is.
+        v1_to_v2::refuse_active_oneoffs(&conn)?;
         if schema_objects == 0 {
             conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         }
@@ -360,34 +338,20 @@ impl JobsDb {
             });
         }
         if version < JOBS_SCHEMA_VERSION {
+            // One transaction: a power loss leaves the file at its old version.
             let tx = conn.unchecked_transaction()?;
             if version < 1 {
-                tx.execute_batch(SCHEMA_V1)?;
+                tx.execute_batch(SCHEMA_V2_SHARED)?;
+                tx.execute_batch(SCHEMA_JOB_SPINE)?;
+            } else {
+                v1_to_v2::step(&tx)?;
             }
             tx.pragma_update(None, "user_version", JOBS_SCHEMA_VERSION)?;
             tx.commit()?;
         }
         conn.execute_batch(SCHEMA_JOBS_ONLY)?;
-        // JOBS_ONLY_COLUMNS: additive, outside the schema version.
-        for (table, column, decl) in JOBS_ONLY_COLUMNS {
-            if !columns(conn, "main", table)?.iter().any(|c| c == column) {
-                conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl};"))?;
-            }
-        }
         Ok(())
     }
-}
-
-/// The column names of `schema.table`, empty when the table does not exist.
-fn columns(conn: &Connection, schema: &str, table: &str) -> Result<Vec<String>, ConfigDbError> {
-    if !super::is_safe_sql_ident(schema) || !super::is_safe_sql_ident(table) {
-        return Err(sql_err(format!("unsafe SQL identifier: {schema}.{table}")));
-    }
-    let mut stmt = conn.prepare(&format!("PRAGMA {schema}.table_info({table})"))?;
-    let cols = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(cols)
 }
 
 /// Pure: the boot error when no config DB key opens the jobs DB at `path`
@@ -407,10 +371,8 @@ pub fn no_key_opens_the_jobs_db(path: &Path, why: &str) -> String {
     )
 }
 
-/// The final shape of the node-local tables as the config DB had them at
-/// schema v29 (same column order, indexes and FKs; `jobs_tables_match_the_
-/// config_db` checks it), plus `jobs_meta`.
-/// The `JOBS_ONLY_TABLES`: additive, outside the schema version.
+/// Additive tables and indexes of the jobs DB, created at every open
+/// (`IF NOT EXISTS`) outside the schema version.
 const SCHEMA_JOBS_ONLY: &str = "
 CREATE TABLE IF NOT EXISTS lifecycle_scan_cache (
     bucket           TEXT NOT NULL,
@@ -423,18 +385,8 @@ CREATE TABLE IF NOT EXISTS lifecycle_scan_cache (
     PRIMARY KEY (bucket, key)
 );
 CREATE INDEX IF NOT EXISTS lifecycle_scan_cache_seen ON lifecycle_scan_cache (seen_at);
-CREATE TABLE IF NOT EXISTS lifecycle_run_counts (
-    run_id           INTEGER PRIMARY KEY
-                     REFERENCES lifecycle_run_history(id) ON DELETE CASCADE,
-    objects_deleted  INTEGER NOT NULL DEFAULT 0,
-    objects_moved    INTEGER NOT NULL DEFAULT 0,
-    objects_copied   INTEGER NOT NULL DEFAULT 0,
-    objects_excluded INTEGER NOT NULL DEFAULT 0,
-    objects_not_due  INTEGER NOT NULL DEFAULT 0
-);
 -- E6/F46: the delivered and failed prunes of every dispatcher tick read in
--- index order instead of sorting the backlog. Jobs DB only: an older binary
--- ignores them.
+-- index order instead of sorting the backlog.
 CREATE INDEX IF NOT EXISTS idx_event_outbox_delivered
     ON event_outbox (delivered_at, id) WHERE status = 'delivered';
 CREATE INDEX IF NOT EXISTS idx_event_outbox_failed
@@ -449,73 +401,77 @@ CREATE TABLE IF NOT EXISTS sync_floors (
     target     TEXT PRIMARY KEY,
     generation INTEGER NOT NULL
 );
--- A delete job does not hold its bucket: several deletes, and a delete next
--- to a job that does, run on one bucket. The index of schema v1 counted
--- every kind.
-DROP INDEX IF EXISTS idx_maint_active_bucket;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_maint_active_bucket_v2
-    ON maintenance_jobs(bucket)
-    WHERE status IN ('queued','running','cancelling') AND kind != 'delete';
 ";
 
-const SCHEMA_V1: &str = "
-CREATE TABLE IF NOT EXISTS jobs_meta (
+/// The job spine of schema v2 (see `job_store`). The v1 -> v2 step creates
+/// it too.
+pub(super) const SCHEMA_JOB_SPINE: &str = "
+CREATE TABLE job_rules (
+    kind             TEXT NOT NULL,
+    name             TEXT NOT NULL,
+    paused           INTEGER NOT NULL DEFAULT 0,
+    next_due_at      INTEGER NOT NULL,
+    objects_lifetime INTEGER NOT NULL DEFAULT 0,
+    bytes_lifetime   INTEGER NOT NULL DEFAULT 0,
+    lease_owner      TEXT,
+    lease_expires_at INTEGER,
+    PRIMARY KEY (kind, name)
+);
+
+CREATE TABLE job_runs (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind             TEXT NOT NULL,
+    rule             TEXT,
+    origin           TEXT NOT NULL,
+    scope            TEXT NOT NULL DEFAULT '{}',
+    params           TEXT,
+    status           TEXT NOT NULL,
+    phase            TEXT NOT NULL DEFAULT '',
+    counters         TEXT,
+    cursor           TEXT,
+    cursor_scope     TEXT,
+    lease_owner      TEXT,
+    lease_expires_at INTEGER,
+    created_at       INTEGER NOT NULL,
+    started_at       INTEGER,
+    finished_at      INTEGER,
+    updated_at       INTEGER NOT NULL,
+    note             TEXT,
+    bucket           TEXT GENERATED ALWAYS AS (json_extract(scope, '$.bucket')) VIRTUAL
+);
+CREATE INDEX idx_job_runs_rule ON job_runs(kind, rule, id) WHERE rule IS NOT NULL;
+CREATE INDEX idx_job_runs_order ON job_runs(COALESCE(started_at, created_at), id);
+CREATE INDEX idx_job_runs_oneoff_bucket ON job_runs(bucket, id) WHERE rule IS NULL;
+-- One active one-off holds a bucket; a delete job holds none.
+CREATE UNIQUE INDEX idx_job_runs_bucket_holder ON job_runs(bucket)
+    WHERE rule IS NULL AND kind != 'delete' AND status IN ('queued','running','cancelling');
+
+CREATE TABLE job_failures (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id     INTEGER REFERENCES job_runs(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    rule       TEXT,
+    object_key TEXT NOT NULL,
+    detail     TEXT,
+    error      TEXT NOT NULL,
+    at         INTEGER NOT NULL
+);
+CREATE INDEX idx_job_failures_rule ON job_failures(kind, rule, id) WHERE rule IS NOT NULL;
+CREATE INDEX idx_job_failures_run ON job_failures(run_id, id);
+";
+
+/// A new jobs DB: `jobs_meta`, the tables it shares with the config DB (same
+/// shape as there; `jobs_tables_match_the_config_db` checks it), and the job
+/// spine.
+const SCHEMA_V2_SHARED: &str = "
+CREATE TABLE jobs_meta (
     id      INTEGER PRIMARY KEY CHECK (id = 1),
     adopted INTEGER NOT NULL DEFAULT 0
 );
 -- adopted = 1: a rollback to 2.2.3 must not run its adopt_from (it clears the jobs tables).
-INSERT OR IGNORE INTO jobs_meta (id, adopted) VALUES (1, 1);
+INSERT INTO jobs_meta (id, adopted) VALUES (1, 1);
 
-CREATE TABLE IF NOT EXISTS replication_state (
-    rule_name               TEXT PRIMARY KEY,
-    last_run_at             INTEGER,
-    next_due_at             INTEGER NOT NULL,
-    last_status             TEXT NOT NULL,
-    objects_copied_lifetime INTEGER NOT NULL DEFAULT 0,
-    bytes_copied_lifetime   INTEGER NOT NULL DEFAULT 0,
-    paused                  INTEGER NOT NULL DEFAULT 0,
-    continuation_token      TEXT,
-    leader_instance_id      TEXT,
-    leader_expires_at       INTEGER
-);
-
-CREATE TABLE IF NOT EXISTS replication_run_history (
-    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-    rule_name          TEXT NOT NULL,
-    triggered_by       TEXT NOT NULL DEFAULT 'unknown',
-    started_at         INTEGER NOT NULL,
-    finished_at        INTEGER,
-    objects_scanned    INTEGER NOT NULL DEFAULT 0,
-    objects_copied     INTEGER NOT NULL DEFAULT 0,
-    objects_skipped    INTEGER NOT NULL DEFAULT 0,
-    objects_deleted    INTEGER NOT NULL DEFAULT 0,
-    bytes_copied       INTEGER NOT NULL DEFAULT 0,
-    errors             INTEGER NOT NULL DEFAULT 0,
-    status             TEXT NOT NULL,
-    delta_passthrough  INTEGER NOT NULL DEFAULT 0,
-    bytes_egress_saved INTEGER NOT NULL DEFAULT 0,
-    reconstructed      INTEGER NOT NULL DEFAULT 0,
-    FOREIGN KEY (rule_name) REFERENCES replication_state(rule_name) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_run_history_rule
-    ON replication_run_history(rule_name, started_at DESC);
-
-CREATE TABLE IF NOT EXISTS replication_failures (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    rule_name     TEXT NOT NULL,
-    run_id        INTEGER,
-    occurred_at   INTEGER NOT NULL,
-    source_key    TEXT NOT NULL,
-    dest_key      TEXT NOT NULL,
-    error_message TEXT NOT NULL,
-    FOREIGN KEY (rule_name) REFERENCES replication_state(rule_name) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_failures_rule
-    ON replication_failures(rule_name, occurred_at DESC);
-CREATE INDEX IF NOT EXISTS idx_failures_run
-    ON replication_failures(rule_name, run_id, occurred_at DESC);
-
-CREATE TABLE IF NOT EXISTS replication_object_failures (
+CREATE TABLE replication_object_failures (
     rule_name            TEXT NOT NULL,
     source_key           TEXT NOT NULL,
     consecutive_failures INTEGER NOT NULL DEFAULT 0,
@@ -524,7 +480,7 @@ CREATE TABLE IF NOT EXISTS replication_object_failures (
     PRIMARY KEY (rule_name, source_key)
 );
 
-CREATE TABLE IF NOT EXISTS replication_parity_objects (
+CREATE TABLE replication_parity_objects (
     rule_name   TEXT NOT NULL,
     side        TEXT NOT NULL,
     dest_key    TEXT NOT NULL,
@@ -537,7 +493,7 @@ CREATE TABLE IF NOT EXISTS replication_parity_objects (
     PRIMARY KEY (rule_name, side, dest_key)
 );
 
-CREATE TABLE IF NOT EXISTS replication_parity (
+CREATE TABLE replication_parity (
     rule_name           TEXT PRIMARY KEY,
     status              TEXT NOT NULL DEFAULT 'idle',
     scanned_at          INTEGER,
@@ -551,7 +507,7 @@ CREATE TABLE IF NOT EXISTS replication_parity (
     progress_total      INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS event_outbox (
+CREATE TABLE event_outbox (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     kind            TEXT NOT NULL,
     bucket          TEXT NOT NULL,
@@ -568,14 +524,14 @@ CREATE TABLE IF NOT EXISTS event_outbox (
     last_error      TEXT,
     created_at      INTEGER NOT NULL DEFAULT (unixepoch())
 );
-CREATE INDEX IF NOT EXISTS idx_event_outbox_status_due
+CREATE INDEX idx_event_outbox_status_due
     ON event_outbox(status, next_attempt_at, occurred_at, id);
-CREATE INDEX IF NOT EXISTS idx_event_outbox_recent
+CREATE INDEX idx_event_outbox_recent
     ON event_outbox(occurred_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS idx_event_outbox_object
+CREATE INDEX idx_event_outbox_object
     ON event_outbox(bucket, object_key, occurred_at DESC);
 
-CREATE TABLE IF NOT EXISTS event_deliveries (
+CREATE TABLE event_deliveries (
     outbox_id   INTEGER NOT NULL REFERENCES event_outbox(id) ON DELETE CASCADE,
     endpoint_id TEXT NOT NULL,
     status      TEXT NOT NULL,
@@ -585,95 +541,14 @@ CREATE TABLE IF NOT EXISTS event_deliveries (
     PRIMARY KEY (outbox_id, endpoint_id)
 );
 
-CREATE TABLE IF NOT EXISTS listener_cursors (
+CREATE TABLE listener_cursors (
     listener_name TEXT PRIMARY KEY,
     last_event_id INTEGER NOT NULL DEFAULT 0,
     updated_at    INTEGER NOT NULL DEFAULT (unixepoch())
 );
-
-CREATE TABLE IF NOT EXISTS lifecycle_state (
-    rule_name                 TEXT PRIMARY KEY,
-    last_run_at               INTEGER,
-    next_due_at               INTEGER NOT NULL,
-    last_status               TEXT NOT NULL,
-    objects_affected_lifetime INTEGER NOT NULL DEFAULT 0,
-    bytes_affected_lifetime   INTEGER NOT NULL DEFAULT 0,
-    leader_instance_id        TEXT,
-    leader_expires_at         INTEGER,
-    continuation_token        TEXT,
-    paused                    INTEGER NOT NULL DEFAULT 0,
-    cursor_scope              TEXT
-);
-
-CREATE TABLE IF NOT EXISTS lifecycle_run_history (
-    id               INTEGER PRIMARY KEY AUTOINCREMENT,
-    rule_name        TEXT NOT NULL,
-    triggered_by     TEXT NOT NULL DEFAULT 'unknown',
-    started_at       INTEGER NOT NULL,
-    finished_at      INTEGER,
-    objects_scanned  INTEGER NOT NULL DEFAULT 0,
-    objects_affected INTEGER NOT NULL DEFAULT 0,
-    objects_skipped  INTEGER NOT NULL DEFAULT 0,
-    bytes_affected   INTEGER NOT NULL DEFAULT 0,
-    errors           INTEGER NOT NULL DEFAULT 0,
-    status           TEXT NOT NULL,
-    FOREIGN KEY (rule_name) REFERENCES lifecycle_state(rule_name) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_lifecycle_run_history_rule
-    ON lifecycle_run_history(rule_name, started_at DESC);
-
-CREATE TABLE IF NOT EXISTS lifecycle_failures (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    rule_name     TEXT NOT NULL,
-    run_id        INTEGER,
-    occurred_at   INTEGER NOT NULL,
-    bucket        TEXT NOT NULL,
-    object_key    TEXT NOT NULL,
-    error_message TEXT NOT NULL,
-    FOREIGN KEY (rule_name) REFERENCES lifecycle_state(rule_name) ON DELETE CASCADE,
-    FOREIGN KEY (run_id) REFERENCES lifecycle_run_history(id) ON DELETE SET NULL
-);
-CREATE INDEX IF NOT EXISTS idx_lifecycle_failures_rule
-    ON lifecycle_failures(rule_name, occurred_at DESC);
-CREATE INDEX IF NOT EXISTS idx_lifecycle_failures_run
-    ON lifecycle_failures(rule_name, run_id, occurred_at DESC);
-
-CREATE TABLE IF NOT EXISTS maintenance_jobs (
-    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind               TEXT NOT NULL DEFAULT 'reencrypt',
-    bucket             TEXT NOT NULL,
-    status             TEXT NOT NULL DEFAULT 'queued',
-    phase              TEXT NOT NULL DEFAULT 'counting',
-    objects_total      INTEGER,
-    objects_done       INTEGER NOT NULL DEFAULT 0,
-    objects_skipped    INTEGER NOT NULL DEFAULT 0,
-    objects_failed     INTEGER NOT NULL DEFAULT 0,
-    bytes_done         INTEGER NOT NULL DEFAULT 0,
-    continuation_token TEXT,
-    last_error         TEXT,
-    triggered_by       TEXT,
-    leader_instance_id TEXT,
-    leader_expires_at  INTEGER,
-    created_at         INTEGER NOT NULL,
-    started_at         INTEGER,
-    finished_at        INTEGER,
-    updated_at         INTEGER NOT NULL,
-    params             TEXT
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_maint_active_bucket
-    ON maintenance_jobs(bucket)
-    WHERE status IN ('queued','running','cancelling');
-
-CREATE TABLE IF NOT EXISTS maintenance_failures (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_id      INTEGER NOT NULL,
-    object_key  TEXT NOT NULL,
-    error       TEXT NOT NULL,
-    created_at  INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_maint_failures_job
-    ON maintenance_failures(job_id, created_at DESC);
 ";
+
+pub(crate) mod v1_to_v2;
 
 #[cfg(test)]
 mod tests;

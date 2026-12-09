@@ -5,6 +5,7 @@
 use crate::api::handlers::AppState;
 use crate::background::parse_duration_or;
 use crate::config::SharedConfig;
+use crate::config_db::job_store::RuleKind;
 use crate::config_db::JobsDb;
 use crate::config_sections::{JobsConfig, LeaseTiming, LifecycleConfig};
 use std::sync::Arc;
@@ -86,7 +87,7 @@ async fn run_due_rules(
     state: &Arc<AppState>,
     instance_id: &str,
 ) {
-    // Duplicate names share one lifecycle_state row (keyed by name): the second
+    // Duplicate names share one `job_rules` row (found by name): the second
     // rule is silently starved and both corrupt the cursor — skip the WHOLE set.
     let dup_names =
         super::planner::duplicate_rule_names(lifecycle.rules.iter().filter(|r| r.enabled));
@@ -130,23 +131,27 @@ async fn run_due_rules(
             let db_guard = db.lock().await;
             // A rule seen for the first time runs one tick from now, not at
             // once: the operator has a tick to preview it (#6).
-            let first_due =
-                super::state_store::first_due_at(now, scheduler_tick(lifecycle).as_secs() as i64);
-            if let Err(err) = db_guard.lifecycle_ensure_state(&rule.name, first_due) {
+            let first_due = super::first_due_at(now, scheduler_tick(lifecycle).as_secs() as i64);
+            if let Err(err) =
+                db_guard
+                    .jobs()
+                    .rule_ensure(RuleKind::Lifecycle, &rule.name, first_due)
+            {
                 warn!(
                     "Lifecycle scheduler could not initialise state for rule '{}': {}",
                     rule.name, err
                 );
                 false
             } else {
-                match db_guard.lifecycle_load_state(&rule.name) {
+                match db_guard.jobs().rule_state(RuleKind::Lifecycle, &rule.name) {
                     Ok(Some(st)) if st.paused => {
                         debug!("Lifecycle scheduler skipped paused rule '{}'", rule.name);
                         super::live::set_deferred(&rule.name, None);
                         false
                     }
                     Ok(Some(st)) if st.next_due_at > now => false,
-                    Ok(Some(_)) | Ok(None) => match db_guard.lifecycle_try_acquire_lease(
+                    Ok(Some(_)) | Ok(None) => match db_guard.jobs().rule_lease_acquire(
+                        RuleKind::Lifecycle,
                         &rule.name,
                         instance_id,
                         now,
@@ -198,7 +203,9 @@ async fn run_due_rules(
             );
             if let Some(db) = db.as_ref() {
                 let db = db.lock().await;
-                let _ = db.lifecycle_release_lease(&rule.name, instance_id);
+                let _ = db
+                    .jobs()
+                    .rule_lease_release(RuleKind::Lifecycle, &rule.name, instance_id);
             }
             continue;
         }
@@ -217,7 +224,9 @@ async fn run_due_rules(
             // for a full TTL after the maintenance window.
             if let Some(db) = db.as_ref() {
                 let db = db.lock().await;
-                let _ = db.lifecycle_release_lease(&rule.name, instance_id);
+                let _ = db
+                    .jobs()
+                    .rule_lease_release(RuleKind::Lifecycle, &rule.name, instance_id);
             }
             continue;
         }
@@ -243,7 +252,9 @@ async fn run_due_rules(
             }
             if let Some(db) = db.as_ref() {
                 let db = db.lock().await;
-                let _ = db.lifecycle_release_lease(&rule.name, instance_id);
+                let _ = db
+                    .jobs()
+                    .rule_lease_release(RuleKind::Lifecycle, &rule.name, instance_id);
             }
             continue;
         }
@@ -282,7 +293,9 @@ async fn run_due_rules(
         }
         if let Some(db) = db.as_ref() {
             let db = db.lock().await;
-            let _ = db.lifecycle_release_lease(&rule.name, instance_id);
+            let _ = db
+                .jobs()
+                .rule_lease_release(RuleKind::Lifecycle, &rule.name, instance_id);
         }
         drop(process_guard);
     }
@@ -418,7 +431,9 @@ mod tests {
     async fn due(env: &Env, rule: &str) {
         let db = env.db.lock().await;
         let now = crate::lifecycle::current_unix_seconds();
-        db.lifecycle_ensure_state(rule, now - 1).unwrap();
+        db.jobs()
+            .rule_ensure(RuleKind::Lifecycle, rule, now - 1)
+            .unwrap();
     }
 
     async fn exists(env: &Env, bucket: &str) -> bool {
@@ -494,19 +509,29 @@ mod tests {
             "the expired object is deleted"
         );
         let db = env.db.lock().await;
-        let st = db.lifecycle_load_state("sched-due-rule").unwrap().unwrap();
-        assert_eq!(st.last_status, "succeeded", "{st:?}");
+        let st = db
+            .jobs()
+            .rule_state(RuleKind::Lifecycle, "sched-due-rule")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            st.last_status,
+            Some(crate::config_db::job_store::RunStatus::Completed),
+            "{st:?}"
+        );
         let now = crate::lifecycle::current_unix_seconds();
         assert!(
             st.next_due_at >= now + 3600 - 5,
             "the next run is one tick away: {st:?}"
         );
         assert!(
-            db.lifecycle_try_acquire_lease("sched-due-rule", "other", now, 60)
+            db.jobs()
+                .rule_lease_acquire(RuleKind::Lifecycle, "sched-due-rule", "other", now, 60)
                 .unwrap(),
             "the scheduler released its lease"
         );
-        db.lifecycle_release_lease("sched-due-rule", "other")
+        db.jobs()
+            .rule_lease_release(RuleKind::Lifecycle, "sched-due-rule", "other")
             .unwrap();
         drop(db);
 
@@ -526,8 +551,12 @@ mod tests {
         {
             let db = env.db.lock().await;
             let now = crate::lifecycle::current_unix_seconds();
-            db.lifecycle_ensure_state("sched-paused-rule", now).unwrap();
-            db.lifecycle_set_paused("sched-paused-rule", true).unwrap();
+            db.jobs()
+                .rule_ensure(RuleKind::Lifecycle, "sched-paused-rule", now)
+                .unwrap();
+            db.jobs()
+                .rule_set_paused(RuleKind::Lifecycle, "sched-paused-rule", true)
+                .unwrap();
         }
         run(&env, &lifecycle(&[("sched-paused-rule", "sched-paused")])).await;
         assert!(
@@ -562,14 +591,17 @@ mod tests {
             let db = env.db.lock().await;
             let now = crate::lifecycle::current_unix_seconds();
             assert!(
-                db.lifecycle_try_acquire_lease("sched-gated-rule", "other", now, 60)
+                db.jobs()
+                    .rule_lease_acquire(RuleKind::Lifecycle, "sched-gated-rule", "other", now, 60)
                     .unwrap(),
                 "the deferred rule's lease is free"
             );
-            db.lifecycle_release_lease("sched-gated-rule", "other")
+            db.jobs()
+                .rule_lease_release(RuleKind::Lifecycle, "sched-gated-rule", "other")
                 .unwrap();
             let st = db
-                .lifecycle_load_state("sched-gated-rule")
+                .jobs()
+                .rule_state(RuleKind::Lifecycle, "sched-gated-rule")
                 .unwrap()
                 .unwrap();
             assert!(
@@ -619,11 +651,13 @@ mod tests {
             let db = env.db.lock().await;
             let now = crate::lifecycle::current_unix_seconds();
             assert!(
-                db.lifecycle_try_acquire_lease("sched-health-rule", "other", now, 60)
+                db.jobs()
+                    .rule_lease_acquire(RuleKind::Lifecycle, "sched-health-rule", "other", now, 60)
                     .unwrap(),
                 "the deferred rule's lease is free"
             );
-            db.lifecycle_release_lease("sched-health-rule", "other")
+            db.jobs()
+                .rule_lease_release(RuleKind::Lifecycle, "sched-health-rule", "other")
                 .unwrap();
         }
         verdict(HealthVerdict::Healthy);
@@ -642,9 +676,12 @@ mod tests {
         {
             let db = env.db.lock().await;
             let now = crate::lifecycle::current_unix_seconds();
-            db.lifecycle_ensure_state("sched-leased-rule", now).unwrap();
+            db.jobs()
+                .rule_ensure(RuleKind::Lifecycle, "sched-leased-rule", now)
+                .unwrap();
             assert!(db
-                .lifecycle_try_acquire_lease("sched-leased-rule", "peer", now, 300)
+                .jobs()
+                .rule_lease_acquire(RuleKind::Lifecycle, "sched-leased-rule", "peer", now, 300)
                 .unwrap());
         }
         run(&env, &lifecycle(&[("sched-leased-rule", "sched-leased")])).await;
@@ -727,7 +764,8 @@ mod tests {
             .db
             .lock()
             .await
-            .lifecycle_load_state("sched-new-rule")
+            .jobs()
+            .rule_state(RuleKind::Lifecycle, "sched-new-rule")
             .unwrap()
             .unwrap();
         let now = crate::lifecycle::current_unix_seconds();

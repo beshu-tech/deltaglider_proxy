@@ -6,6 +6,7 @@
 //! Listing, runs, and failures live in the jobs module.
 
 use super::{AdminError, AdminState};
+use crate::config_db::job_store::RuleKind;
 use crate::config_sections::{LeaseTiming, ReplicationConfig, ReplicationRule};
 use crate::coordination::CoordinationLease;
 use crate::replication;
@@ -103,7 +104,8 @@ pub async fn run_now(
         let _ = db_arc
             .lock()
             .await
-            .replication_ensure_state(&rule.name, now);
+            .jobs()
+            .rule_ensure(RuleKind::Replication, &rule.name, now);
         let acquired = crate::coordination::lease::try_acquire_one_shot(
             &*lease,
             crate::coordination::LeaseSubsystem::Replication,
@@ -422,7 +424,8 @@ pub async fn verify(
     {
         let db = db_arc.lock().await;
         if db
-            .replication_lease_is_held(&rule.name, now)
+            .jobs()
+            .rule_lease_held(RuleKind::Replication, &rule.name, now)
             .unwrap_or(false)
         {
             return Err(AdminError::conflict(
@@ -762,8 +765,13 @@ pub async fn pause(
         .ok_or_else(AdminError::no_jobs_db)?
         .lock()
         .await;
-    let _ = db.replication_ensure_state(&name, replication::current_unix_seconds());
-    db.replication_set_paused(&name, true)?;
+    let _ = db.jobs().rule_ensure(
+        RuleKind::Replication,
+        &name,
+        replication::current_unix_seconds(),
+    );
+    db.jobs()
+        .rule_set_paused(RuleKind::Replication, &name, true)?;
     crate::audit::audit_log("replication_pause", "admin", &name, headers, "", "");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -783,8 +791,8 @@ pub async fn resume(
         .lock()
         .await;
     let now = replication::current_unix_seconds();
-    let _ = db.replication_ensure_state(&name, now);
-    db.replication_resume(&name, now)?;
+    let _ = db.jobs().rule_ensure(RuleKind::Replication, &name, now);
+    db.jobs().rule_resume(RuleKind::Replication, &name, now)?;
     crate::audit::audit_log("replication_resume", "admin", &name, headers, "", "");
     Ok(StatusCode::NO_CONTENT)
 }

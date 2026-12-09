@@ -2,7 +2,7 @@
  * UX harvest cycle 3 on the Jobs page:
  * - D17: a failed list was an inline box "Runs failed (500) [internal]: boom".
  * - D35: the empty list was one grey sentence.
- * - D66: a gold "Delete" kind tag beside a green "succeeded", and a full
+ * - D66: a gold "Delete" kind tag beside a green "completed", and a full
  *   progress bar for a finished one-object job.
  */
 import { screen, within } from '@testing-library/react';
@@ -25,7 +25,6 @@ const done: RunEntry = {
   scope: { bucket: 'releases' },
   trigger: 'oneoff',
   status: 'completed',
-  status_raw: 'completed',
   progress: { processed: 1, bytes: 10, failed: 0, skipped: 0 },
   detail: {},
 } as RunEntry;

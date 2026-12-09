@@ -79,7 +79,7 @@ A restart of the proxy in the middle of the job does not leave the bucket behind
 
 ## 3. Verify
 
-1. Check that the row of the job on **Storage → Jobs** shows `succeeded`, and that the `db-archive` row on **Storage → Buckets** now shows the backend `hetzner-fsn1`.
+1. Check that the row of the job on **Storage → Jobs** shows `completed`, and that the `db-archive` row on **Storage → Buckets** now shows the backend `hetzner-fsn1`.
 2. Read an object through the proxy, and compare it to a checksum from before the migration:
 
    ```bash
@@ -96,7 +96,7 @@ A restart of the proxy in the middle of the job does not leave the bucket behind
 
 ## 4. Clean up the source (optional)
 
-After you verify the move, delete the old copy yourself. In the example, the old copy is the `db-archive` data directory on `local-disk`. If you want the job to delete it, select **Delete source objects after the switch-over** when you start the migration (`"delete_source": true` in the API). The cleanup then runs only after the switch succeeds. A cleanup that cannot finish never fails the migration, because the bucket already lives on the new backend. This happens when a source delete fails, when you cancel the job during the cleanup, or when the bucket no longer routes to the target. The job then settles as `completed_with_errors` with a note, and you remove the remaining source objects yourself.
+After you verify the move, delete the old copy yourself. In the example, the old copy is the `db-archive` data directory on `local-disk`. If you want the job to delete it, select **Delete source objects after the switch-over** when you start the migration (`"delete_source": true` in the API). The cleanup then runs only after the switch succeeds. A cleanup that cannot finish never fails the migration, because the bucket already lives on the new backend. This happens when a source delete fails, when you cancel the job during the cleanup, or when the bucket no longer routes to the target. The job then settles as `completed` with failed objects and a note, and you remove the remaining source objects yourself.
 
 ## Related
 

@@ -1047,7 +1047,7 @@ async fn a_migrate_never_writes_a_bucket_key_from_the_environment_in_clear() {
         .json()
         .await
         .unwrap();
-    assert_eq!(jobs["jobs"][0]["status"], "succeeded", "{jobs}");
+    assert_eq!(jobs["jobs"][0]["status"], "completed", "{jobs}");
 }
 
 /// An allowlisted reference at a bucket key, then a rotation: the old key

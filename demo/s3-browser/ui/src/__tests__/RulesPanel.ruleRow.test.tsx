@@ -20,8 +20,7 @@ const rule: JobRow = {
   trigger: 'continuous',
   enabled: true,
   paused: false,
-  status: 'succeeded',
-  status_raw: 'succeeded',
+  status: 'completed',
   progress: { processed: 14, skipped: 3, failed: 2, bytes: 4096, deleted: 1 },
   failed_total: 2,
   last_error: 'PUT db-archive/a.bin: 503 SlowDown',
@@ -41,8 +40,8 @@ beforeEach(() => {
     json({
       runs: [
         {
-          id: 1, triggered_by: 'scheduler', started_at: now - 180, finished_at: now - 120, status: 'succeeded',
-          status_raw: 'succeeded', objects_scanned: 20, objects_processed: 14, objects_skipped: 3, objects_deleted: 1,
+          id: 1, triggered_by: 'scheduler', started_at: now - 180, finished_at: now - 120, status: 'completed',
+          objects_scanned: 20, objects_processed: 14, objects_skipped: 3, objects_deleted: 1,
           bytes: 4096, errors: 2,
         },
       ],

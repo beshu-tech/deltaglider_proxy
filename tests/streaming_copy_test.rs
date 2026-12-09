@@ -79,7 +79,7 @@ async fn test_streaming_multipart_copy_large_passthrough() {
     // run-now is fire-and-forget (202); poll the run history for the outcome.
     assert_eq!(resp.status().as_u16(), 202, "run-now accepted");
     let run = wait_for_run(&admin, &server.endpoint(), "stream-a-to-b").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "run: {run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "run: {run}");
     assert_eq!(
         run["objects_processed"].as_i64().unwrap_or(-1),
         1,
@@ -167,7 +167,7 @@ replication:
         .expect("run-now request");
     assert_eq!(resp.status().as_u16(), 202, "run-now accepted");
     let run = wait_for_run(&admin, &server.endpoint(), "smeta-a-to-b").await;
-    assert_eq!(run["status"].as_str(), Some("succeeded"), "run: {run}");
+    assert_eq!(run["status"].as_str(), Some("completed"), "run: {run}");
 
     let peer = TestServer::builder()
         .auth("bootstrap_key", "bootstrap_secret")

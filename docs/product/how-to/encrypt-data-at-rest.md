@@ -221,7 +221,7 @@ curl -b cookies.txt -X POST https://s3.acme.example/_/api/admin/jobs/reencrypt \
 
    The SSE modes stamp `dg-encrypted-native: sse-kms` (or `sse-s3`) instead. That marker is harmless to expose.
 
-4. If the buckets held objects (section 6), check that each re-encrypt job on **Storage → Jobs** shows `succeeded`, and that an *old* object on the raw backend now carries `dg-sealed` too.
+4. If the buckets held objects (section 6), check that each re-encrypt job on **Storage → Jobs** shows `completed`, and that an *old* object on the raw backend now carries `dg-sealed` too.
 5. Check that the conversions are closed: the card of `hetzner-fsn1` shows no conversion line, and `GET /_/api/admin/buckets` shows no `conversion` in the `effective_encryption` of `releases` and `downloads`. Then read an old object through the proxy. It must read without an error. An error that says that the object "is not encrypted, but the bucket encrypts" means that the job did not convert it ([troubleshooting](troubleshooting.md#encryption-at-rest-symptoms-and-fixes)).
 6. Check that the key is stored somewhere safe **outside** the proxy host.
 

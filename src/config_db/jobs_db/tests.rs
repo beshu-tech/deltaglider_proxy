@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 use super::*;
+use crate::config_db::job_store::{FailureInsert, RuleKind};
 use crate::config_db::{ConfigDb, FallbackKind};
 use rusqlite::types::Value;
 
@@ -19,6 +20,28 @@ const SYNCED_TABLES: &[&str] = &[
     "session_revocations",
     "sync_state",
 ];
+
+/// The job tables that the config DB keeps as EMPTY shells for older peers
+/// (schema v29): the shared tables and the run tables of jobs DB v1, except
+/// `lifecycle_run_counts` (the jobs DB v1 had it alone).
+fn config_db_job_shells() -> Vec<&'static str> {
+    SHARED_TABLES
+        .iter()
+        .chain(v1_to_v2::V1_RUN_TABLES)
+        .copied()
+        .filter(|t| *t != "lifecycle_run_counts")
+        .collect()
+}
+
+/// Every table of the jobs DB.
+fn jobs_db_tables() -> Vec<&'static str> {
+    SHARED_TABLES
+        .iter()
+        .chain(JOBS_ONLY_TABLES)
+        .copied()
+        .chain(["jobs_meta"])
+        .collect()
+}
 
 fn tables(conn: &Connection) -> Vec<String> {
     let mut stmt = conn
@@ -77,17 +100,11 @@ fn count(conn: &Connection, table: &str) -> i64 {
         .unwrap()
 }
 
-/// The rows of `table` without the jobs DB's own columns
-/// (`JOBS_ONLY_COLUMNS`), so that both databases compare.
+/// The rows of `table`.
 fn rows(conn: &Connection, table: &str) -> Vec<Vec<Value>> {
     let list = shape(conn, table)
         .into_iter()
         .map(|c| c.0)
-        .filter(|c| {
-            !super::JOBS_ONLY_COLUMNS
-                .iter()
-                .any(|(t, col, _)| *t == table && c == col)
-        })
         .map(|c| format!("\"{c}\""))
         .collect::<Vec<_>>()
         .join(", ");
@@ -140,8 +157,8 @@ fn seed_old_release_job_rows(db: &ConfigDb) {
         .unwrap();
 }
 
-fn job_rows(conn: &Connection) -> Vec<(String, Vec<Vec<Value>>)> {
-    NODE_LOCAL_TABLES
+fn job_rows(conn: &Connection, tables: &[&str]) -> Vec<(String, Vec<Vec<Value>>)> {
+    tables
         .iter()
         .map(|t| (t.to_string(), rows(conn, t)))
         .collect()
@@ -172,15 +189,16 @@ fn old_release_config_db(path: &Path) -> ConfigDb {
 }
 
 /// Every table of the config DB is classified, and the jobs DB has the
-/// same shape for each node-local table. A new table in the config DB fails
-/// this until it is put on one side.
+/// same shape for each table that both have. A new table in the config DB
+/// fails this until it is put on one side.
 #[test]
 fn jobs_tables_match_the_config_db() {
     let config = ConfigDb::in_memory(KEY).unwrap();
     let jobs = JobsDb::in_memory(KEY).unwrap();
     let mut classified: Vec<String> = SYNCED_TABLES
         .iter()
-        .chain(NODE_LOCAL_TABLES)
+        .copied()
+        .chain(config_db_job_shells())
         .map(|s| s.to_string())
         .collect();
     classified.sort();
@@ -189,23 +207,11 @@ fn jobs_tables_match_the_config_db() {
         classified,
         "unclassified config DB table"
     );
-    let mut expected: Vec<String> = NODE_LOCAL_TABLES
-        .iter()
-        .chain(JOBS_ONLY_TABLES)
-        .map(|s| s.to_string())
-        .chain(["jobs_meta".to_string()])
-        .collect();
+    let mut expected: Vec<String> = jobs_db_tables().iter().map(|s| s.to_string()).collect();
     expected.sort();
     assert_eq!(tables(&jobs.conn), expected);
-    for t in NODE_LOCAL_TABLES {
-        // The jobs DB's own columns come last, and only it has them.
-        let mut jobs_shape = shape(&jobs.conn, t);
-        jobs_shape.retain(|c| {
-            !super::JOBS_ONLY_COLUMNS
-                .iter()
-                .any(|(table, column, _)| table == t && c.0 == *column)
-        });
-        assert_eq!(shape(&config.conn, t), jobs_shape, "{t}: columns");
+    for t in SHARED_TABLES {
+        assert_eq!(shape(&config.conn, t), shape(&jobs.conn, t), "{t}: columns");
         assert_eq!(
             fks(&config.conn, t),
             fks(&jobs.conn, t),
@@ -213,12 +219,6 @@ fn jobs_tables_match_the_config_db() {
         );
         let have = indexes(&jobs.conn, t);
         for i in indexes(&config.conn, t) {
-            // The jobs DB replaced it: a delete job does not hold its bucket.
-            let i = if i == "idx_maint_active_bucket" {
-                "idx_maint_active_bucket_v2".to_string()
-            } else {
-                i
-            };
             assert!(have.contains(&i), "{t}: index {i} missing from the jobs DB");
         }
     }
@@ -237,7 +237,7 @@ fn a_new_node_merges_an_old_peer_copy_and_ignores_its_job_rows() {
     let jobs = JobsDb::open_live(&n.jobs_path, &ConfigDbKeys::primary_only(KEY)).unwrap();
     jobs.listener_cursor_advance("replication", 4242, 1)
         .unwrap();
-    let jobs_before = job_rows(&jobs.conn);
+    let jobs_before = job_rows(&jobs.conn, &jobs_db_tables());
 
     let peer_path = n.config_path.with_file_name("peer.db");
     drop(old_release_config_db(&peer_path));
@@ -251,10 +251,10 @@ fn a_new_node_merges_an_old_peer_copy_and_ignores_its_job_rows() {
         .collect();
     names.sort();
     assert_eq!(names, ["alice", "local"]);
-    for t in NODE_LOCAL_TABLES {
+    for t in config_db_job_shells() {
         assert_eq!(count(&config.conn, t), 0, "{t}: peer job rows imported");
     }
-    assert_eq!(job_rows(&jobs.conn), jobs_before);
+    assert_eq!(job_rows(&jobs.conn, &jobs_db_tables()), jobs_before);
     assert_eq!(jobs.listener_cursor_load("replication").unwrap(), 4242);
 }
 
@@ -277,7 +277,7 @@ fn an_old_node_merges_a_new_copy_and_keeps_its_job_rows() {
     std::fs::copy(&new_copy, &dropped_copy).unwrap();
     {
         let db = ConfigDb::open_or_create(&dropped_copy, KEY).unwrap();
-        for t in NODE_LOCAL_TABLES.iter().rev() {
+        for t in config_db_job_shells().iter().rev() {
             db.conn.execute_batch(&format!("DROP TABLE {t};")).unwrap();
         }
     }
@@ -286,7 +286,7 @@ fn an_old_node_merges_a_new_copy_and_keeps_its_job_rows() {
         let _ = std::fs::remove_file(&old_path);
         let old = ConfigDb::open_or_create(&old_path, KEY).unwrap();
         seed_old_release_job_rows(&old);
-        let before = job_rows(&old.conn);
+        let before = job_rows(&old.conn, &config_db_job_shells());
         old.merge_iam_from(remote, None, KEY, 0).unwrap();
         let mut names: Vec<String> = old
             .load_users()
@@ -296,7 +296,12 @@ fn an_old_node_merges_a_new_copy_and_keeps_its_job_rows() {
             .collect();
         names.sort();
         assert_eq!(names, ["alice", "bob"], "{}", remote.display());
-        assert_eq!(job_rows(&old.conn), before, "{}", remote.display());
+        assert_eq!(
+            job_rows(&old.conn, &config_db_job_shells()),
+            before,
+            "{}",
+            remote.display()
+        );
     }
 }
 
@@ -392,9 +397,10 @@ fn a_newer_jobs_db_is_refused() {
 
 /// Pure: the node-local tables that `text` reads or writes in SQL.
 fn node_local_sql(text: &str) -> Vec<&'static str> {
-    NODE_LOCAL_TABLES
+    SHARED_TABLES
         .iter()
         .chain(JOBS_ONLY_TABLES)
+        .chain(v1_to_v2::V1_RUN_TABLES)
         .copied()
         .filter(|t| {
             ["FROM", "INTO", "UPDATE", "JOIN"].iter().any(|kw| {
@@ -445,10 +451,7 @@ fn node_local_sql_matches_reads_and_writes() {
         node_local_sql("SELECT x FROM event_outbox"),
         ["event_outbox"]
     );
-    assert_eq!(
-        node_local_sql("UPDATE main.lifecycle_state SET"),
-        ["lifecycle_state"]
-    );
+    assert_eq!(node_local_sql("UPDATE main.job_runs SET"), ["job_runs"]);
     assert!(node_local_sql("SELECT * FROM users").is_empty());
 }
 
@@ -564,24 +567,35 @@ fn a_fallback_key_opens_a_wal_jobs_db_and_moves_it() {
 fn failure_db() -> (tempfile::TempDir, JobsDb) {
     let dir = tempfile::tempdir().unwrap();
     let db = JobsDb::open_or_create(&dir.path().join("f.db"), KEY).unwrap();
-    db.replication_ensure_state("r", 1).unwrap();
-    db.lifecycle_ensure_state("l", 1).unwrap();
+    db.jobs()
+        .rule_ensure(RuleKind::Replication, "r", 1)
+        .unwrap();
+    db.jobs().rule_ensure(RuleKind::Lifecycle, "l", 1).unwrap();
     (dir, db)
 }
 
 fn replication_failure(db: &JobsDb, i: usize) {
-    db.replication_record_failure(
-        "r",
-        crate::replication::state_store::FailureInsert {
-            run_id: None,
-            occurred_at: 1,
-            source_key: &format!("k{i}"),
-            dest_key: &format!("k{i}"),
-            error_message: "boom",
-        },
-        20,
-    )
-    .unwrap();
+    let key = format!("k{i}");
+    db.jobs()
+        .rule_record_failure(
+            RuleKind::Replication,
+            "r",
+            FailureInsert {
+                run_id: None,
+                at: 1,
+                object_key: &key,
+                detail: Some(&key),
+                error: "boom",
+            },
+            20,
+        )
+        .unwrap();
+}
+
+fn replication_failures(db: &JobsDb) -> i64 {
+    db.jobs()
+        .rule_failure_count(RuleKind::Replication, "r", None)
+        .unwrap()
 }
 
 /// E6/F20 class guard: recording one failure (the insert AND the ring
@@ -593,28 +607,45 @@ fn recording_a_failure_is_one_commit() {
     let commits = db.count_commits();
     replication_failure(&db, 0);
     assert_eq!(commits.get(), 1, "replication failure");
-    db.lifecycle_record_failure(
-        "l",
-        crate::lifecycle::state_store::LifecycleFailureInsert {
-            run_id: None,
-            occurred_at: 1,
-            bucket: "b",
-            object_key: "k",
-            error_message: "boom",
-        },
-        20,
-    )
-    .unwrap();
+    db.jobs()
+        .rule_record_failure(
+            RuleKind::Lifecycle,
+            "l",
+            FailureInsert {
+                run_id: None,
+                at: 1,
+                object_key: "k",
+                detail: Some("b"),
+                error: "boom",
+            },
+            20,
+        )
+        .unwrap();
     assert_eq!(commits.get(), 2, "lifecycle failure");
     let job = db
-        .maintenance_create_job("reencrypt", "b", "counting", None, "admin", 1)
+        .jobs()
+        .oneoff_create("reencrypt", "b", "counting", None, "admin", 1)
         .unwrap()
         .unwrap();
     let before = commits.get();
-    db.maintenance_record_failure(job, "k", "boom", 20).unwrap();
+    db.jobs()
+        .oneoff_record_failure(job, "k", "boom", 20)
+        .unwrap();
     assert_eq!(commits.get() - before, 1, "maintenance failure");
     let before = commits.get();
-    db.replication_record_event_failure("r", 1, "ek", "ek", "boom", 20)
+    db.jobs()
+        .rule_record_event_failure(
+            RuleKind::Replication,
+            "r",
+            FailureInsert {
+                run_id: None,
+                at: 1,
+                object_key: "ek",
+                detail: Some("ek"),
+                error: "boom",
+            },
+            20,
+        )
         .unwrap();
     assert_eq!(commits.get() - before, 1, "event-path failure");
     let before = commits.get();
@@ -637,7 +668,7 @@ fn a_page_of_failures_settles_in_one_commit() {
     })
     .unwrap();
     assert_eq!(commits.get(), 1, "100 failures, one commit");
-    assert_eq!(db.replication_failure_count("r").unwrap(), 20, "the ring");
+    assert_eq!(replication_failures(&db), 20, "the ring");
 }
 
 /// An error inside `atomic` rolls the whole page back.
@@ -649,7 +680,7 @@ fn a_failed_atomic_page_leaves_nothing() {
         Err(ConfigDbError::Other("stop".into()))
     });
     assert!(r.is_err());
-    assert_eq!(db.replication_failure_count("r").unwrap(), 0);
+    assert_eq!(replication_failures(&db), 0);
 }
 
 /// A panic inside `atomic` must not leave the savepoint open: the jobs DB is
@@ -666,7 +697,7 @@ fn a_panic_inside_atomic_leaves_no_open_savepoint() {
     }));
     assert!(caught.is_err(), "the panic must reach the caller");
     assert!(db.conn.is_autocommit(), "no savepoint stays open");
-    assert_eq!(db.replication_failure_count("r").unwrap(), 0, "rolled back");
+    assert_eq!(replication_failures(&db), 0, "rolled back");
     // Later writes commit, and a second connection sees them.
     db.listener_cursor_advance("x", 5, 1).unwrap();
     db.atomic(|db| {
@@ -677,7 +708,7 @@ fn a_panic_inside_atomic_leaves_no_open_savepoint() {
     drop(db);
     let db = JobsDb::open_or_create(&dir.path().join("f.db"), KEY).unwrap();
     assert_eq!(db.listener_cursor_load("x").unwrap(), 5);
-    assert_eq!(db.replication_failure_count("r").unwrap(), 1);
+    assert_eq!(replication_failures(&db), 1);
 }
 
 /// A failed outermost `RELEASE` (a deferred foreign key that does not hold)
@@ -753,7 +784,9 @@ fn failure_commit_rate() {
     let run = |old: bool| {
         let dir = tempfile::tempdir().unwrap();
         let db = JobsDb::open_or_create(&dir.path().join("m.db"), KEY).unwrap();
-        db.replication_ensure_state("r", 1).unwrap();
+        db.jobs()
+            .rule_ensure(RuleKind::Replication, "r", 1)
+            .unwrap();
         if old {
             db.conn
                 .execute_batch("PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;")

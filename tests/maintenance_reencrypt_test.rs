@@ -370,7 +370,7 @@ async fn test_reencrypt_full_cycle() {
 
     // ── Job row: completed, everything rewritten, nothing failed. ──
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(job["progress"]["failed"], 0, "job: {job}");
     assert_eq!(job["progress"]["total"], 42, "job: {job}");
     assert_eq!(
@@ -449,7 +449,7 @@ async fn test_reencrypt_full_cycle() {
     start_reencrypt(&admin, &endpoint, bucket).await;
     wait_job_done(&admin, &endpoint, bucket).await;
     let job2 = newest_job(&admin, &endpoint).await;
-    assert_eq!(job2["status"], "succeeded", "job2: {job2}");
+    assert_eq!(job2["status"], "completed", "job2: {job2}");
     assert_eq!(
         job2["progress"]["processed"], 0,
         "everything already encrypted: {job2}"
@@ -499,7 +499,7 @@ async fn test_decrypt_after_disable_strips_markers() {
     start_reencrypt(&admin, &endpoint, bucket).await;
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(job["progress"]["failed"], 0, "job: {job}");
     assert_eq!(job["progress"]["processed"], 1, "job: {job}");
 
@@ -592,7 +592,7 @@ async fn test_cancel_releases_gate() {
     let job = newest_job(&admin, &endpoint).await;
     let status = job["status"].as_str().unwrap();
     assert!(
-        status == "cancelled" || status == "succeeded",
+        status == "cancelled" || status == "completed",
         "terminal state expected, got {job}"
     );
 
@@ -666,7 +666,7 @@ async fn test_reencrypt_key_rotation_a_to_b() {
     start_reencrypt(&admin, &endpoint, bucket).await;
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "rotation job: {job}");
+    assert_eq!(job["status"], "completed", "rotation job: {job}");
     assert_eq!(job["progress"]["failed"], 0, "rotation job: {job}");
 
     // (a) readable byte-identical under B; (b) re-stamped to B on disk.
@@ -767,7 +767,7 @@ async fn test_rotation_without_legacy_in_body_keeps_old_objects_readable() {
     start_reencrypt(&admin, &endpoint, bucket).await;
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "rotation job: {job}");
+    assert_eq!(job["status"], "completed", "rotation job: {job}");
     assert_eq!(job["progress"]["failed"], 0, "rotation job: {job}");
     assert_eq!(job["progress"]["processed"], 1, "rotation job: {job}");
     assert_eq!(get_bytes(&http, &endpoint, bucket, "old.json").await, body);
@@ -922,9 +922,9 @@ fn plaintext_count(data_dir: &std::path::Path, bucket: &str, n: usize) -> usize 
 
 /// A GRACEFUL stop (SIGTERM — what Kubernetes sends on every rolling deploy)
 /// in the middle of a re-encrypt page must leave the job resumable: the next
-/// boot finishes it, and it settles `succeeded` with no failures. Before, the
+/// boot finishes it, and it settles `completed` with no failures. Before, the
 /// runtime teardown could make every remaining copy fail, and the worker
-/// settled the job `completed_with_errors` with part of the bucket still
+/// settled the job `completed` with failures and part of the bucket still
 /// plaintext (nightly coverage run, where every stop is a SIGTERM). The
 /// worker now stops at an object boundary and hands the row back, so the
 /// resume also starts at once, not after the 60 s lease TTL of a crash.
@@ -990,7 +990,7 @@ async fn test_reencrypt_resumes_after_graceful_shutdown() {
         "the job must resume and finish ({left_at_stop} plaintext at stop); \
          row after boot: {after_boot}; final row: {job}"
     );
-    assert_eq!(job["status"], "succeeded", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(job["progress"]["failed"], 0, "job: {job}");
     for i in [0usize, N / 2, N - 1] {
         assert_eq!(
@@ -1217,11 +1217,11 @@ fn corrupt_files_named(root: &std::path::Path, name: &str) -> usize {
     n
 }
 
-/// Explore #6: a job whose objects fail used to settle `succeeded`. Now a
-/// job with failures is `completed_with_errors` when some objects went
+/// Explore #6: a job whose objects fail used to settle clean. Now a job
+/// with failures is `completed` with a failure count when some objects went
 /// through, and `failed` when none did; the row carries the count.
 #[tokio::test]
-async fn test_job_with_failures_is_not_succeeded() {
+async fn test_job_with_failures_reports_them() {
     let (mixed, broken) = ("maintmixed", "maintbroken");
     let server = TestServer::builder().bucket(mixed).build().await;
     let http = server.http();
@@ -1281,7 +1281,7 @@ async fn test_job_with_failures_is_not_succeeded() {
     let job = newest_job(&admin, &endpoint).await;
     assert_eq!(job["progress"]["failed"], 1, "job: {job}");
     assert_eq!(job["progress"]["processed"], 1, "job: {job}");
-    assert_eq!(job["status"], "completed_with_errors", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert!(
         job["last_error"]
             .as_str()
@@ -1473,7 +1473,7 @@ async fn test_reencrypt_cancels_mid_page_and_a_new_job_finishes_the_rest() {
     );
     wait_job_done(&admin, &endpoint, bucket).await;
     let job = newest_job(&admin, &endpoint).await;
-    assert_eq!(job["status"], "succeeded", "{job}");
+    assert_eq!(job["status"], "completed", "{job}");
     assert_eq!(job["progress"]["skipped"], rewritten, "{job}");
     assert_eq!(job["progress"]["processed"], N - rewritten, "{job}");
     assert_eq!(job["progress"]["total"], N, "{job}");

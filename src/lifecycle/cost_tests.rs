@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use crate::config_db::job_store::RuleKind;
 use crate::config_db::JobsDb;
 use crate::config_sections::LifecycleRule;
 use crate::deltaglider::{s3_engine, store_deltas, DynEngine};
@@ -314,8 +315,16 @@ async fn a_transient_list_error_keeps_the_cursor() {
     let db = Arc::new(Mutex::new(JobsDb::in_memory("k").unwrap()));
     {
         let db = db.lock().await;
-        db.lifecycle_ensure_state("resume", 0).unwrap();
-        db.lifecycle_set_continuation_token("resume", Some("run/build-009.zip"), "b|")
+        db.jobs()
+            .rule_ensure(RuleKind::Lifecycle, "resume", 0)
+            .unwrap();
+        db.jobs()
+            .rule_seed_cursor(
+                RuleKind::Lifecycle,
+                "resume",
+                "run/build-009.zip",
+                Some("b|"),
+            )
             .unwrap();
     }
     fake.fail("LIST", "start-after=run", 503, "SlowDown", 1);

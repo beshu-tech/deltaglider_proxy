@@ -6,7 +6,7 @@
 //! What `run_rule` does (H1+H2+H3+M1 fixes wave):
 //!
 //! 1. Loops engine `list_objects` pages until exhaustion. After each
-//!    page the worker persists `replication_state.continuation_token`
+//!    page the worker persists the run cursor (`job_runs.cursor`)
 //!    so a crash mid-run resumes on the next tick instead of starting
 //!    over from page 1.
 //! 2. Per-object: HEAD destination, consult planner, copy through
@@ -17,7 +17,7 @@
 //!    on source.
 //! 4. Records per-object failures into the failure ring.
 //! 5. Final status: `"failed"` when ANY copy/delete errored, else
-//!    `"succeeded"`. Pre-fix the status was only flipped to failed when
+//!    `"completed"`. Pre-fix the status was only flipped to failed when
 //!    EVERY copy failed, so dashboards reading `last_status` got a
 //!    silent partial failure.
 //!
@@ -27,9 +27,10 @@
 //! stays — next legitimate run resumes from the saved cursor.
 
 use super::planner::{compile_rule_globs, normalize_prefix};
-use super::state_store::{current_unix_seconds, FailureInsert, RunTotals};
 use super::walk;
+use super::{current_unix_seconds, RunTotals};
 use crate::background::{LeaseAlive, LeaseKeeper, RunLease};
+use crate::config_db::job_store::{FailureInsert, RuleKind, RunStatus};
 use crate::config_db::JobsDb;
 use crate::config_sections::ReplicationRule;
 use crate::coordination::CoordinationLease;
@@ -340,8 +341,8 @@ async fn maybe_pass_stall() {
 /// Outcome of a single run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunOutcome {
-    /// Terminal status string (goes into `replication_run_history.status`).
-    pub status: String,
+    /// The terminal status of the run.
+    pub status: RunStatus,
     pub totals: RunTotals,
 }
 
@@ -423,15 +424,21 @@ pub async fn run_rule_gated(
     // Cleared at the end of a successful complete pass.
     let (run_id, continuation, paused_at_start, after_pause_stop) = {
         let db = db.lock().await;
-        db.replication_ensure_state(&rule.name, started_at)?;
-        let state = db.replication_load_state(&rule.name)?;
+        db.jobs()
+            .rule_ensure(RuleKind::Replication, &rule.name, started_at)?;
+        let state = db.jobs().rule_state(RuleKind::Replication, &rule.name)?;
         let paused_at_start = state.as_ref().is_some_and(|s| s.paused);
         // The previous run stopped on a pause (its cursor is kept).
         let after_pause_stop = state
             .as_ref()
-            .is_some_and(|s| s.last_status == PAUSED_STOP_STATUS);
-        let resume_token = state.and_then(|s| s.continuation_token);
-        let id = db.replication_begin_run(&rule.name, started_at, triggered_by)?;
+            .is_some_and(|s| s.last_status == Some(PAUSED_STOP_STATUS));
+        let resume_token = state.and_then(|s| s.cursor);
+        let id = db.jobs().rule_run_begin(
+            RuleKind::Replication,
+            &rule.name,
+            started_at,
+            triggered_by,
+        )?;
         (id, resume_token, paused_at_start, after_pause_stop)
     };
 
@@ -633,11 +640,11 @@ pub async fn run_rule_gated(
     // Final status, three-way:
     // - "failed": a FATAL error (couldn't list source), OR the sweep errored
     //   AND copied NOTHING — it accomplished nothing reliable.
-    // - "completed_with_errors": the sweep made PARTIAL progress — it copied
+    // - "completed" with errors > 0: the sweep made PARTIAL progress — it copied
     //   some objects but ≥1 errored (e.g. a transient destination 500). The run
     //   still copied everything else; flagging it "failed" cried wolf on
     //   99.99%-good runs and buried real fatal failures in the noise.
-    // - "succeeded": clean pass, zero errors.
+    // - "completed": clean pass, zero errors.
     // A pause stop settles as "paused" — NOT failed/completed (the sweep was
     // intentionally interrupted, not broken). It outranks the error-derived
     // states because the partial-progress that's left is by operator request.
@@ -651,12 +658,12 @@ pub async fn run_rule_gated(
     // finish UPDATE is ALSO guarded `status IN ('running','cancelling')` in SQL.
     // Errors inside settle must NOT skip the heartbeat abort below — capture,
     // abort, then propagate.
-    let settle_result: Result<String, crate::config_db::ConfigDbError> = async {
+    let settle_result: Result<RunStatus, crate::config_db::ConfigDbError> = async {
         let db = db.lock().await;
         // Authoritative final kill check (see the select! race comment above):
         // the DB `cancelling` row is the source of truth for a kill that arrived
         // while the last page drained.
-        if !flags.killed && db.replication_run_cancel_requested(run_id).unwrap_or(false) {
+        if !flags.killed && db.jobs().run_cancel_requested(run_id).unwrap_or(false) {
             flags.killed = true;
         }
 
@@ -679,18 +686,19 @@ pub async fn run_rule_gated(
         }
 
         if decision.clear_cursor {
-            db.replication_set_continuation_token(&rule.name, None)?;
+            db.jobs()
+                .rule_set_cursor(RuleKind::Replication, &rule.name, None, None)?;
         } else if let Some(json) = final_cursor_json.as_deref() {
             // Persist the FINAL watermark (checkpoints may lag it) so the
             // resumed run redoes as little as possible.
-            db.replication_set_continuation_token(&rule.name, Some(json))?;
+            db.jobs()
+                .rule_set_cursor(RuleKind::Replication, &rule.name, Some(json), None)?;
         }
-        if !db.replication_finish_run(
+        if !db.jobs().rule_run_finish(
             run_id,
-            &rule.name,
             decision.status,
             finished_at,
-            totals,
+            totals.into(),
             next_due,
         )? {
             warn!(
@@ -698,7 +706,7 @@ pub async fn run_rule_gated(
                 rule.name, run_id, decision.status
             );
         }
-        Ok(decision.status.to_string())
+        Ok(decision.status)
     }
     .await;
     lease_guard.finish();
@@ -985,40 +993,39 @@ struct SettleInput {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SettleDecision {
-    status: &'static str,
+    status: RunStatus,
     clear_cursor: bool,
 }
 
 /// The terminal status of a run that an operator pause stopped. Its cursor
 /// is kept, and the next run continues from it — unlike `cancelled` (kill).
-pub(crate) const PAUSED_STOP_STATUS: &str = "paused";
+pub(crate) const PAUSED_STOP_STATUS: RunStatus = RunStatus::Paused;
 
 /// The terminal status of a run that the proxy itself stopped: a
 /// maintenance job started on the destination, or its backend failed a
 /// health check. Nobody paused the rule; the cursor is kept, and the next
 /// run (about a minute later, once the gate is clear) continues from it.
-pub(crate) const DEFERRED_STOP_STATUS: &str = "deferred";
+pub(crate) const DEFERRED_STOP_STATUS: RunStatus = RunStatus::Deferred;
 
 /// Terminal status + cursor decision, pure so the truth table is unit-tested.
-/// Precedence: killed > paused > fatal > budget-truncation ("stopped": halted
-/// mid-sweep, cursor kept, next tick resumes the tail) > errors > clean.
+/// Precedence: killed > paused > fatal > budget-truncation (`deferred`:
+/// halted mid-sweep, cursor kept, next tick resumes the tail) > errors > clean.
 /// The cursor survives ANY interrupted/truncated pass — clearing it on a
 /// truncated "clean" run permanently orphaned objects past the page budget.
 fn settle_run(i: SettleInput) -> SettleDecision {
     let status = if i.killed {
-        "cancelled"
+        RunStatus::Cancelled
     } else if i.stopped_paused {
         PAUSED_STOP_STATUS
     } else if i.stopped_deferred {
         DEFERRED_STOP_STATUS
     } else if i.hit_fatal_error || (i.had_any_error && i.objects_copied == 0) {
-        "failed"
+        RunStatus::Failed
     } else if i.truncated {
-        "stopped"
-    } else if i.had_any_error {
-        "completed_with_errors"
+        DEFERRED_STOP_STATUS
     } else {
-        "succeeded"
+        // Errors with progress: `completed`, its failed counter > 0.
+        RunStatus::Completed
     };
     let clear_cursor =
         !i.killed && !i.stopped_paused && !i.stopped_deferred && !i.hit_fatal_error && !i.truncated;
@@ -1124,11 +1131,9 @@ impl RunControl {
         // the global config-DB mutex.
         let (cancel_requested, paused) = {
             let g = self.db.lock().await;
-            let cancel = g
-                .replication_run_cancel_requested(self.run_id)
-                .unwrap_or(false);
+            let cancel = g.jobs().run_cancel_requested(self.run_id).unwrap_or(false);
             let paused = matches!(
-                g.replication_load_state(&self.rule_name),
+                g.jobs().rule_state(RuleKind::Replication, &self.rule_name),
                 Ok(Some(st)) if st.paused
             );
             (cancel, paused)
@@ -1242,14 +1247,15 @@ async fn log_failure(
     max_failures_retained: u32,
 ) -> Result<(), crate::config_db::ConfigDbError> {
     let db = db.lock().await;
-    db.replication_record_failure(
+    db.jobs().rule_record_failure(
+        RuleKind::Replication,
         rule_name,
         FailureInsert {
             run_id: Some(run_id),
-            occurred_at: current_unix_seconds(),
-            source_key,
-            dest_key,
-            error_message,
+            at: current_unix_seconds(),
+            object_key: source_key,
+            detail: Some(dest_key),
+            error: error_message,
         },
         max_failures_retained,
     )
@@ -1415,6 +1421,7 @@ mod tests {
 
     #[test]
     fn settle_run_truth_table() {
+        use RunStatus::*;
         let base = SettleInput {
             killed: false,
             stopped_paused: false,
@@ -1425,61 +1432,61 @@ mod tests {
             truncated: false,
         };
         let d = settle_run(base);
-        assert_eq!((d.status, d.clear_cursor), ("succeeded", true));
+        assert_eq!((d.status, d.clear_cursor), (Completed, true));
 
         // Budget truncation: NEVER clear the cursor — the tail must resume.
         let d = settle_run(SettleInput {
             truncated: true,
             ..base
         });
-        assert_eq!((d.status, d.clear_cursor), ("stopped", false));
+        assert_eq!((d.status, d.clear_cursor), (Deferred, false));
 
         let d = settle_run(SettleInput {
             killed: true,
             truncated: true,
             ..base
         });
-        assert_eq!((d.status, d.clear_cursor), ("cancelled", false));
+        assert_eq!((d.status, d.clear_cursor), (Cancelled, false));
 
         // A pause stop is "paused" (cursor kept), never "cancelled" (kill)
-        // nor the budget's "stopped".
+        // nor the budget's stop.
         let d = settle_run(SettleInput {
             stopped_paused: true,
             ..base
         });
-        assert_eq!((d.status, d.clear_cursor), ("paused", false));
+        assert_eq!((d.status, d.clear_cursor), (Paused, false));
 
         // A gate stop is "deferred" (cursor kept): nobody paused the rule.
         let d = settle_run(SettleInput {
             stopped_deferred: true,
             ..base
         });
-        assert_eq!((d.status, d.clear_cursor), ("deferred", false));
+        assert_eq!((d.status, d.clear_cursor), (Deferred, false));
         let d = settle_run(SettleInput {
             stopped_paused: true,
             stopped_deferred: true,
             ..base
         });
-        assert_eq!(d.status, "paused", "an operator pause names the stop");
+        assert_eq!(d.status, Paused, "an operator pause names the stop");
 
         let d = settle_run(SettleInput {
             hit_fatal_error: true,
             ..base
         });
-        assert_eq!((d.status, d.clear_cursor), ("failed", false));
+        assert_eq!((d.status, d.clear_cursor), (Failed, false));
 
         // Errors with zero progress = failed; with progress = partial.
         let d = settle_run(SettleInput {
             had_any_error: true,
             ..base
         });
-        assert_eq!((d.status, d.clear_cursor), ("failed", true));
+        assert_eq!((d.status, d.clear_cursor), (Failed, true));
         let d = settle_run(SettleInput {
             had_any_error: true,
             objects_copied: 5,
             ..base
         });
-        assert_eq!((d.status, d.clear_cursor), ("completed_with_errors", true));
+        assert_eq!((d.status, d.clear_cursor), (Completed, true));
 
         // Truncated + nonfatal errors: still resumable, cursor kept.
         let d = settle_run(SettleInput {
@@ -1488,7 +1495,7 @@ mod tests {
             truncated: true,
             ..base
         });
-        assert_eq!((d.status, d.clear_cursor), ("stopped", false));
+        assert_eq!((d.status, d.clear_cursor), (Deferred, false));
     }
 
     fn mk_rule() -> ReplicationRule {
@@ -1614,7 +1621,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(outcome.status, "succeeded");
+        assert_eq!(outcome.status, RunStatus::Completed);
         assert_eq!(outcome.totals.objects_copied, dirs);
         let renews = lease.0.load(std::sync::atomic::Ordering::SeqCst);
         assert!(
@@ -1684,7 +1691,7 @@ mod tests {
             )
             .await
             .unwrap();
-            assert_eq!(outcome.status, "failed");
+            assert_eq!(outcome.status, RunStatus::Failed);
             assert_eq!(outcome.totals.objects_copied, 0);
             assert_eq!(outcome.totals.objects_deleted, 0);
         }
@@ -1696,12 +1703,13 @@ mod tests {
         let notes = db
             .lock()
             .await
-            .replication_recent_failures("r", 10)
+            .jobs()
+            .rule_failures(RuleKind::Replication, "r", None, 10)
             .unwrap();
         assert!(
             notes
                 .iter()
-                .any(|n| n.error_message.contains("contains the source")),
+                .any(|n| n.error.contains("contains the source")),
             "{notes:?}"
         );
     }
@@ -1759,13 +1767,14 @@ mod tests {
         let notes = db
             .lock()
             .await
-            .replication_recent_failures("r", 10)
+            .jobs()
+            .rule_failures(RuleKind::Replication, "r", None, 10)
             .unwrap();
         assert!(
             notes
                 .iter()
-                .any(|n| n.error_message.contains("deletes held")
-                    && n.error_message.contains("2 destination object")),
+                .any(|n| n.error.contains("deletes held")
+                    && n.error.contains("2 destination object")),
             "{notes:?}"
         );
     }
@@ -1992,8 +2001,13 @@ mod tests {
     #[test]
     fn running_progress_updates_history_before_finish() {
         let db = JobsDb::in_memory("testpass").unwrap();
-        db.replication_ensure_state("r", 100).unwrap();
-        let run_id = db.replication_begin_run("r", 100, "scheduler").unwrap();
+        db.jobs()
+            .rule_ensure(RuleKind::Replication, "r", 100)
+            .unwrap();
+        let run_id = db
+            .jobs()
+            .rule_run_begin(RuleKind::Replication, "r", 100, "scheduler")
+            .unwrap();
         let totals = RunTotals {
             objects_scanned: 10,
             objects_copied: 4,
@@ -2003,13 +2017,16 @@ mod tests {
             errors: 2,
             ..Default::default()
         };
-        db.replication_update_run_progress(run_id, totals).unwrap();
+        db.jobs().rule_run_progress(run_id, totals.into()).unwrap();
 
-        let runs = db.replication_recent_runs("r", 1).unwrap();
-        assert_eq!(runs[0].status, "running");
-        assert_eq!(runs[0].objects_scanned, 10);
-        assert_eq!(runs[0].objects_copied, 4);
-        assert_eq!(runs[0].errors, 2);
+        let runs = db
+            .jobs()
+            .rule_recent_runs(RuleKind::Replication, "r", 1)
+            .unwrap();
+        assert_eq!(runs[0].status, RunStatus::Running);
+        assert_eq!(runs[0].counters.scanned, 10);
+        assert_eq!(runs[0].counters.processed, 4);
+        assert_eq!(runs[0].counters.failed, 2);
     }
 }
 
@@ -2232,7 +2249,7 @@ mod request_count_tests {
         )
         .await
         .unwrap();
-        assert_eq!(outcome.status, "deferred");
+        assert_eq!(outcome.status, RunStatus::Deferred);
         assert_eq!(outcome.totals.errors, 0, "a deferral is no failure");
         assert!(
             engine.head("dst", "j.bin").await.is_err(),
@@ -2430,7 +2447,8 @@ mod request_count_tests {
         let due = db
             .lock()
             .await
-            .replication_load_state("r")
+            .jobs()
+            .rule_state(RuleKind::Replication, "r")
             .unwrap()
             .unwrap()
             .next_due_at;

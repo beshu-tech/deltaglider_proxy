@@ -23,7 +23,6 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use super::store::MaintenanceJob;
 use super::worker::{
     check_cancel, heartbeat, persist, record_failure, stop_if_shutting_down, Counters, Holder,
     PhaseStop,
@@ -31,9 +30,10 @@ use super::worker::{
 use crate::api::admin::objects::{run_bulk_delete, BulkActor};
 use crate::api::admin::AdminObjectPath;
 use crate::api::handlers::AppState;
+use crate::config_db::job_store::JobRun;
 use crate::config_db::JobsDb;
 
-/// Job-kind string as stored in `maintenance_jobs.kind`.
+/// Job-kind string as stored in `job_runs.kind`.
 pub const KIND: &str = "delete";
 /// The one phase of a delete job.
 pub const PHASE: &str = "deleting";
@@ -295,14 +295,14 @@ pub(crate) async fn execute_delete_phases(
     db: &Arc<Mutex<JobsDb>>,
     state: &Arc<AppState>,
     holder: Holder<'_>,
-    job: &MaintenanceJob,
+    job: &JobRun,
 ) -> Result<(), PhaseStop> {
     let deps = holder
         .deletes
         .ok_or("delete jobs need the worker's delete lane")?;
     let params = parse_params(job.params.as_deref().unwrap_or("null"))?;
     let bucket = job.bucket.as_str();
-    let mut cursor = Cursor::parse(job.continuation_token.as_deref());
+    let mut cursor = Cursor::parse(job.cursor.as_deref());
     let mut c = Counters::of(job);
     // The total shows from the start, not after the first page.
     persist_page(db, job, &params, &mut c, &cursor).await;
@@ -358,7 +358,7 @@ pub(crate) async fn execute_delete_phases(
 
 async fn persist_page(
     db: &Arc<Mutex<JobsDb>>,
-    job: &MaintenanceJob,
+    job: &JobRun,
     params: &DeleteParams,
     c: &mut Counters,
     cursor: &Cursor,

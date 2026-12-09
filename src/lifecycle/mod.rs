@@ -13,7 +13,6 @@ pub mod planner;
 mod scan_cache;
 mod scan_store;
 pub mod scheduler;
-pub mod state_store;
 pub mod worker;
 
 use std::collections::HashSet;
@@ -23,13 +22,51 @@ pub use crate::background::RunLease;
 pub use planner::{
     compile_rule_globs, plan_object, Decision, PlanError, PlannedLifecycleAction, SkipReason,
 };
-pub use state_store::{
-    LifecycleFailureRecord, LifecycleRunRecord, LifecycleRunTotals, LifecycleState,
-};
 pub use worker::{
     begin_run, preview_rule, preview_status, run_begun_rule, run_rule, LifecycleFailure,
     LifecycleRunOutcome, PreviewObject, PreviewStatus,
 };
+
+/// PURE: when a rule that has no state row yet first runs on schedule:
+/// one tick after the proxy first sees it enabled (an apply, a boot, or a
+/// scheduler check). A new rule never runs on the next check: the
+/// operator has one tick to preview what it will do.
+pub fn first_due_at(now: i64, tick_secs: i64) -> i64 {
+    now.saturating_add(tick_secs.max(1))
+}
+
+/// Totals of a lifecycle run (the worker's view of its counters).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LifecycleRunTotals {
+    pub objects_scanned: i64,
+    pub objects_affected: i64,
+    pub objects_skipped: i64,
+    pub bytes_affected: i64,
+    pub errors: i64,
+    pub objects_deleted: i64,
+    pub objects_moved: i64,
+    pub objects_copied: i64,
+    pub objects_excluded: i64,
+    pub objects_not_due: i64,
+}
+
+impl From<LifecycleRunTotals> for crate::config_db::job_store::RunCounters {
+    fn from(t: LifecycleRunTotals) -> Self {
+        Self {
+            scanned: t.objects_scanned,
+            processed: t.objects_affected,
+            skipped: t.objects_skipped,
+            bytes: t.bytes_affected,
+            failed: t.errors,
+            deleted: t.objects_deleted,
+            moved: t.objects_moved,
+            copied: t.objects_copied,
+            excluded: t.objects_excluded,
+            not_due: t.objects_not_due,
+            ..Self::default()
+        }
+    }
+}
 
 /// HTTP status for a lifecycle run/preview error. Config-attribute problems
 /// (missing `expire_after`, unparseable/out-of-range duration, malformed glob,

@@ -5,7 +5,7 @@
 //!
 //! The operator-facing model is a single concept: a **job** with a kind
 //! (`replication` / `lifecycle` / `reencrypt` / `migrate`), a scope, a
-//! trigger (`continuous` / `scheduled` / `oneoff`), a normalized status,
+//! trigger (`continuous` / `scheduled` / `oneoff`), one status vocabulary,
 //! progress, runs, and failures. Per-kind action semantics stay in the
 //! per-subsystem handlers; this module routes to them by job id.
 //!
@@ -32,8 +32,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use super::{AdminError, AdminState};
+use crate::config_db::job_store::{current_unix_seconds, JobRun, RuleKind, RunStatus};
 use crate::maintenance::migrate;
-use crate::maintenance::store::MaintenanceJob;
 
 // ─────────────────────────── pure decision logic ───────────────────────────
 
@@ -62,35 +62,14 @@ pub fn parse_job_id(id: &str) -> Option<(JobSubsystem, &str)> {
     }
 }
 
-/// One status vocabulary:
-/// `idle | queued | running | cancelling | paused | deferred | succeeded |
-/// completed_with_errors | failed | cancelled`.
-/// The raw subsystem value is reported alongside (`status_raw`); unknown
-/// raw values normalize to `idle` (total function — never panics).
-///
-/// `completed_with_errors` is its OWN normalized state, distinct from both
-/// `succeeded` and `failed`: the sweep finished but ≥1 object errored (a
-/// transient destination 500, say). Collapsing it into `failed` made healthy
-/// runs that copied thousands of objects look broken.
-pub fn normalize_status(raw: &str) -> &'static str {
-    match raw {
-        "idle" => "idle",
-        "queued" => "queued",
-        "running" => "running",
-        "cancelling" => "cancelling",
-        "succeeded" | "completed" => "succeeded",
-        "completed_with_errors" => "completed_with_errors",
-        "failed" => "failed",
-        "cancelled" => "cancelled",
-        // A run that an operator pause stopped: its cursor is kept and the
-        // next run continues from it — not the same as a kill (`cancelled`).
-        "paused" => "paused",
-        // A run that the proxy stopped (a maintenance job or a failed health
-        // check gates its bucket; `stopped`: a replication pass ran out of
-        // its page budget). Nobody paused or killed it: its cursor is kept,
-        // and the next run, about a minute later, continues from it.
-        "deferred" | "stopped" => "deferred",
-        _ => "idle",
+/// PURE: the status of a rule's Jobs row: its newest run's status
+/// ([`RunStatus`]), `idle` when it never ran, and `deferred` when a gate holds
+/// a rule that is otherwise idle.
+pub fn rule_row_status(newest_run: Option<RunStatus>, held_by_gate: bool) -> &'static str {
+    match newest_run {
+        Some(s) => s.as_str(),
+        None if held_by_gate => RunStatus::Deferred.as_str(),
+        None => "idle",
     }
 }
 
@@ -210,8 +189,8 @@ pub struct JobView {
     pub enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused: Option<bool>,
+    /// A [`RunStatus`] word, or `idle` (a rule that never ran).
     pub status: &'static str,
-    pub status_raw: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -260,8 +239,7 @@ pub struct JobRunEntry {
     pub started_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<i64>,
-    pub status: &'static str,
-    pub status_raw: String,
+    pub status: RunStatus,
     pub objects_scanned: i64,
     pub objects_processed: i64,
     pub objects_skipped: i64,
@@ -333,25 +311,23 @@ pub(super) fn lifecycle_scope(rule: &crate::config_sections::LifecycleRule) -> J
 /// PURE: the live progress of a replication rule's row, from its newest run
 /// (its counters are written at each checkpoint while it runs). No run yet:
 /// zeros. `bytes` is the logical size of the objects copied.
-pub(super) fn replication_row_progress(
-    run: Option<&crate::replication::state_store::RunRecord>,
-) -> JobProgress {
+pub(super) fn replication_row_progress(run: Option<&JobRun>) -> JobProgress {
     match run {
         None => JobProgress::default(),
         Some(r) => JobProgress {
-            processed: r.objects_copied,
+            processed: r.counters.processed,
             total: None,
-            bytes: r.bytes_copied,
-            failed: r.errors,
-            skipped: r.objects_skipped,
-            deleted: Some(r.objects_deleted),
+            bytes: r.counters.bytes,
+            failed: r.counters.failed,
+            skipped: r.counters.skipped,
+            deleted: Some(r.counters.deleted),
             excluded: None,
             not_due: None,
         },
     }
 }
 
-pub(super) fn maintenance_job_view(j: &MaintenanceJob) -> JobView {
+pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
     let percent = crate::maintenance::display_percent(j);
     let (target, detail) = match (j.kind.as_str(), j.params.as_deref()) {
         ("migrate", Some(p)) => match migrate::parse_params(p) {
@@ -398,16 +374,15 @@ pub(super) fn maintenance_job_view(j: &MaintenanceJob) -> JobView {
         trigger: "oneoff",
         enabled: None,
         paused: None,
-        status: normalize_status(&j.status),
-        status_raw: j.status.clone(),
+        status: j.status.as_str(),
         phase: maintenance_phase(j),
         percent,
         progress: JobProgress {
-            processed: j.objects_done,
-            total: j.objects_total,
-            bytes: j.bytes_done,
-            failed: j.objects_failed,
-            skipped: j.objects_skipped,
+            processed: j.counters.processed,
+            total: j.counters.total,
+            bytes: j.counters.bytes,
+            failed: j.counters.failed,
+            skipped: j.counters.skipped,
             deleted: None,
             excluded: None,
             not_due: None,
@@ -418,9 +393,9 @@ pub(super) fn maintenance_job_view(j: &MaintenanceJob) -> JobView {
         created_at: Some(j.created_at),
         started_at: j.started_at,
         finished_at: j.finished_at,
-        last_error: j.last_error.clone(),
+        last_error: j.note.clone(),
         // A one-off job is its one run: every failed object of it.
-        failed_total: Some(j.objects_failed),
+        failed_total: Some(j.counters.failed),
         detail,
     }
 }
@@ -433,18 +408,17 @@ fn lifecycle_job_view(
     rule: &crate::config_sections::LifecycleRule,
     lc_cfg: &crate::config_sections::LifecycleConfig,
 ) -> JobView {
-    let st = db.lifecycle_load_state(&rule.name).ok().flatten();
-    let mut status_raw = st
-        .as_ref()
-        .map(|s| s.last_status.clone())
-        .unwrap_or_else(|| "idle".to_string());
+    let st = db
+        .jobs()
+        .rule_state(RuleKind::Lifecycle, &rule.name)
+        .ok()
+        .flatten();
     let deferred = crate::lifecycle::live::deferred(&rule.name);
-    if deferred.is_some() && status_raw == "idle" {
-        status_raw = "deferred".to_string();
-    }
+    let status = rule_row_status(st.as_ref().and_then(|s| s.last_status), deferred.is_some());
     let live = crate::lifecycle::live::running(&rule.name);
     let latest = db
-        .lifecycle_recent_runs(&rule.name, 1)
+        .jobs()
+        .rule_recent_runs(RuleKind::Lifecycle, &rule.name, 1)
         .ok()
         .and_then(|mut runs| runs.pop());
     let progress = match (&live, &latest) {
@@ -457,19 +431,20 @@ fn lifecycle_job_view(
     };
     // The latest run's last failure, so a failed row says why.
     let (last_error, failed_total) = match &latest {
-        Some(r) if r.errors > 0 => (
-            db.lifecycle_last_failure_of_run(&rule.name, r.id)
+        Some(r) if r.counters.failed > 0 => (
+            db.jobs()
+                .rule_failures(RuleKind::Lifecycle, &rule.name, Some(r.id), 1)
                 .ok()
-                .flatten()
-                .map(|f| lifecycle_failure_text(&f.object_key, &f.error_message)),
-            Some(r.errors),
+                .and_then(|f| f.into_iter().next())
+                .map(|f| lifecycle_failure_text(&f.object_key, &f.error)),
+            Some(r.counters.failed),
         ),
         _ => (None, None),
     };
     let started_at = live
         .as_ref()
         .map(|run| run.started_at)
-        .or_else(|| latest.as_ref().map(|r| r.started_at));
+        .or_else(|| latest.as_ref().and_then(|r| r.started_at));
     JobView {
         id: format!("lifecycle:{}", rule.name),
         kind: "lifecycle".into(),
@@ -478,17 +453,13 @@ fn lifecycle_job_view(
         trigger: "scheduled",
         enabled: Some(rule.enabled),
         paused: Some(st.as_ref().map(|s| s.paused).unwrap_or(false)),
-        status: normalize_status(&status_raw),
-        status_raw,
+        status,
         phase: None,
         percent: None,
         progress,
         lifetime: Some(JobLifetime {
-            objects: st
-                .as_ref()
-                .map(|s| s.objects_affected_lifetime)
-                .unwrap_or(0),
-            bytes: st.as_ref().map(|s| s.bytes_affected_lifetime).unwrap_or(0),
+            objects: st.as_ref().map(|s| s.objects_lifetime).unwrap_or(0),
+            bytes: st.as_ref().map(|s| s.bytes_lifetime).unwrap_or(0),
         }),
         last_run_at: st.as_ref().and_then(|s| s.last_run_at),
         next_due_at: st.as_ref().map(|s| s.next_due_at),
@@ -532,7 +503,7 @@ fn lifecycle_job_view(
 /// `objects_not_due`. The running run of this process shows its live
 /// counters.
 fn lifecycle_run_entry(
-    r: crate::lifecycle::LifecycleRunRecord,
+    r: JobRun,
     live: Option<&crate::lifecycle::live::LiveRun>,
 ) -> serde_json::Value {
     let live = live
@@ -541,27 +512,26 @@ fn lifecycle_run_entry(
     let c = match live {
         Some(c) => c,
         None => crate::lifecycle::live::LiveCounters {
-            objects_scanned: r.objects_scanned,
-            objects_affected: r.objects_affected,
-            objects_skipped: r.objects_skipped,
-            bytes_affected: r.bytes_affected,
-            errors: r.errors,
-            objects_deleted: r.split.map_or(0, |s| s.objects_deleted),
-            objects_moved: r.split.map_or(0, |s| s.objects_moved),
-            objects_copied: r.split.map_or(0, |s| s.objects_copied),
-            objects_excluded: r.split.map_or(0, |s| s.objects_excluded),
-            objects_not_due: r.split.map_or(0, |s| s.objects_not_due),
+            objects_scanned: r.counters.scanned,
+            objects_affected: r.counters.processed,
+            objects_skipped: r.counters.skipped,
+            bytes_affected: r.counters.bytes,
+            errors: r.counters.failed,
+            objects_deleted: r.counters.deleted,
+            objects_moved: r.counters.moved,
+            objects_copied: r.counters.copied,
+            objects_excluded: r.counters.excluded,
+            objects_not_due: r.counters.not_due,
         },
     };
-    // A run that ended before the split was stored: unknown, not 0.
-    let known = live.is_some() || r.split.is_some();
+    // A run that has not stored its counters yet: unknown, not 0.
+    let known = live.is_some() || r.counters_written;
     let entry = JobRunEntry {
         id: r.id,
-        triggered_by: r.triggered_by,
-        started_at: r.started_at,
+        triggered_by: r.origin,
+        started_at: r.started_at.unwrap_or(r.created_at),
         finished_at: r.finished_at,
-        status: normalize_status(&r.status),
-        status_raw: r.status,
+        status: r.status,
         objects_scanned: c.objects_scanned,
         objects_processed: c.objects_affected,
         objects_skipped: c.objects_skipped,
@@ -597,18 +567,19 @@ pub(super) fn lifecycle_live_progress(c: &crate::lifecycle::live::LiveCounters) 
     }
 }
 
-/// The progress of a lifecycle run from its history row. A run that ended
-/// before the split was stored has no `excluded` / `not_due`.
-pub(super) fn lifecycle_record_progress(r: &crate::lifecycle::LifecycleRunRecord) -> JobProgress {
+/// The progress of a lifecycle run from its row. A run that has not stored
+/// its counters yet has no `excluded` / `not_due`.
+pub(super) fn lifecycle_record_progress(r: &JobRun) -> JobProgress {
+    let known = r.counters_written;
     JobProgress {
-        processed: r.objects_affected,
+        processed: r.counters.processed,
         total: None,
-        bytes: r.bytes_affected,
-        failed: r.errors,
-        skipped: r.objects_skipped,
-        deleted: Some(r.split.map_or(0, |s| s.objects_deleted)),
-        excluded: r.split.map(|s| s.objects_excluded),
-        not_due: r.split.map(|s| s.objects_not_due),
+        bytes: r.counters.bytes,
+        failed: r.counters.failed,
+        skipped: r.counters.skipped,
+        deleted: Some(r.counters.deleted),
+        excluded: known.then_some(r.counters.excluded),
+        not_due: known.then_some(r.counters.not_due),
     }
 }
 
@@ -624,33 +595,32 @@ fn lifecycle_failure_text(key: &str, error: &str) -> String {
 /// The phase a one-off row reports: the phase it is in while active, the
 /// phase it stopped in when it failed or was cancelled, none once it
 /// completed (a finished migrate read "Phase: cleanup").
-fn maintenance_phase(j: &MaintenanceJob) -> Option<String> {
-    match j.status.as_str() {
-        "completed" | "completed_with_errors" => None,
+fn maintenance_phase(j: &JobRun) -> Option<String> {
+    match j.status {
+        RunStatus::Completed => None,
         _ => Some(j.phase.clone()),
     }
 }
 
 /// A one-off job IS its run: the one run entry of `GET /jobs/:id/runs`.
 /// Scanned counts every object the job reached, failed ones included.
-fn maintenance_run_entry(job: &MaintenanceJob) -> JobRunEntry {
+fn maintenance_run_entry(job: &JobRun) -> JobRunEntry {
     JobRunEntry {
         id: job.id,
-        triggered_by: job.triggered_by.clone().unwrap_or_else(|| "admin".into()),
+        triggered_by: job.origin.clone(),
         started_at: job.started_at.unwrap_or(job.created_at),
         finished_at: job.finished_at,
-        status: normalize_status(&job.status),
-        status_raw: job.status.clone(),
-        objects_scanned: job.objects_done + job.objects_skipped + job.objects_failed,
-        objects_processed: job.objects_done,
-        objects_skipped: job.objects_skipped,
+        status: job.status,
+        objects_scanned: job.counters.processed + job.counters.skipped + job.counters.failed,
+        objects_processed: job.counters.processed,
+        objects_skipped: job.counters.skipped,
         objects_deleted: None,
-        bytes: job.bytes_done,
-        errors: job.objects_failed,
+        bytes: job.counters.bytes,
+        errors: job.counters.failed,
         delta_passthrough: 0,
         bytes_egress_saved: 0,
         reconstructed: 0,
-        objects_skipped_changed: (job.kind == "reencrypt").then_some(job.objects_changed),
+        objects_skipped_changed: (job.kind == "reencrypt").then_some(job.counters.changed),
     }
 }
 
@@ -680,29 +650,22 @@ pub async fn list_jobs(
             // Read-only: absent state rows render as defaults below.
             // ensure_state belongs to the scheduler/run paths — doing it
             // here would put N writes behind every 2s UI poll.
-            let st = db.replication_load_state(&rule.name).ok().flatten();
-            let mut status_raw = st
-                .as_ref()
-                .map(|s| s.last_status.clone())
-                .unwrap_or_else(|| "idle".to_string());
-            // `replication_state.last_status` only settles when the worker
-            // FINISHES a run. A kill flips the run-history row to `cancelling`
-            // immediately, but the worker may not observe it for a while (e.g.
-            // wedged in the planning phase). Surface the live history status so a
-            // killed run shows `cancelling`, not a stale `running`.
-            // The newest run: its live counters (written at each checkpoint)
-            // are the row's progress, and its failures the row's error.
-            let latest = db.replication_latest_run(&rule.name).ok().flatten();
-            if status_raw == "running" {
-                if let Some(live) = latest.as_ref().map(|r| r.status.as_str()) {
-                    if live == "cancelling" {
-                        status_raw = live.to_string();
-                    }
-                }
-            }
+            let st = db
+                .jobs()
+                .rule_state(RuleKind::Replication, &rule.name)
+                .ok()
+                .flatten();
+            // The newest run: its status (a kill shows `cancelling` at once),
+            // its live counters (written at each checkpoint) and its failures.
+            let latest = db
+                .jobs()
+                .rule_latest_run(RuleKind::Replication, &rule.name)
+                .ok()
+                .flatten();
             let (failed_total, last_error) = match latest.as_ref() {
                 Some(r) => db
-                    .replication_run_failure_summary(&rule.name, r.id)
+                    .jobs()
+                    .rule_run_failure_summary(RuleKind::Replication, &rule.name, r.id)
                     .unwrap_or((0, None)),
                 None => (0, None),
             };
@@ -710,9 +673,7 @@ pub async fn list_jobs(
             // Why the rule does not write now (its destination refuses
             // writes, or a backend is gated): `deferred`, not `idle`.
             let deferred = crate::replication::deferral::deferred(&rule.name);
-            if deferred.is_some() && status_raw == "idle" {
-                status_raw = "deferred".to_string();
-            }
+            let status = rule_row_status(latest.as_ref().map(|r| r.status), deferred.is_some());
             jobs.push(JobView {
                 id: format!("replication:{}", rule.name),
                 kind: "replication".into(),
@@ -721,19 +682,18 @@ pub async fn list_jobs(
                 trigger: "continuous",
                 enabled: Some(rule.enabled),
                 paused: Some(st.as_ref().map(|s| s.paused).unwrap_or(false)),
-                status: normalize_status(&status_raw),
-                status_raw,
+                status,
                 phase: None,
                 percent: None,
                 progress: replication_row_progress(latest.as_ref()),
                 lifetime: Some(JobLifetime {
-                    objects: st.as_ref().map(|s| s.objects_copied_lifetime).unwrap_or(0),
-                    bytes: st.as_ref().map(|s| s.bytes_copied_lifetime).unwrap_or(0),
+                    objects: st.as_ref().map(|s| s.objects_lifetime).unwrap_or(0),
+                    bytes: st.as_ref().map(|s| s.bytes_lifetime).unwrap_or(0),
                 }),
                 last_run_at: st.as_ref().and_then(|s| s.last_run_at),
                 next_due_at: st.as_ref().map(|s| s.next_due_at),
                 created_at: None,
-                started_at: latest.as_ref().map(|r| r.started_at),
+                started_at: latest.as_ref().and_then(|r| r.started_at),
                 finished_at: latest.as_ref().and_then(|r| r.finished_at),
                 last_error,
                 failed_total: Some(failed_total),
@@ -772,8 +732,8 @@ pub async fn list_jobs(
             jobs.push(lifecycle_job_view(&db, rule, &lc_cfg));
         }
 
-        let oneoffs = db.maintenance_list_jobs(ONEOFF_LIST_LIMIT)?;
-        older_oneoffs = (db.maintenance_count_jobs()? - oneoffs.len() as i64).max(0);
+        let oneoffs = db.jobs().oneoff_list(ONEOFF_LIST_LIMIT)?;
+        older_oneoffs = (db.jobs().oneoff_count()? - oneoffs.len() as i64).max(0);
         for j in &oneoffs {
             jobs.push(maintenance_job_view(j));
         }
@@ -817,7 +777,7 @@ pub async fn get_job(
             .ok_or_else(AdminError::no_jobs_db)?
             .lock()
             .await;
-        let job = db.maintenance_job_by_id(job_id)?.ok_or(not_found())?;
+        let job = db.jobs().run(job_id)?.ok_or(not_found())?;
         return Ok(Json(maintenance_job_view(&job)));
     }
     // A rule row is built from config + state exactly as the list builds it.
@@ -948,31 +908,33 @@ pub async fn job_runs(
         .await;
     let runs: Vec<JobRunEntry> = match sub {
         JobSubsystem::Replication => db
-            .replication_recent_runs(key, limit)?
+            .jobs()
+            .rule_recent_runs(RuleKind::Replication, key, limit)?
             .into_iter()
             .map(|r| JobRunEntry {
                 id: r.id,
-                triggered_by: r.triggered_by,
-                started_at: r.started_at,
+                started_at: r.started_at.unwrap_or(r.created_at),
+                triggered_by: r.origin,
                 finished_at: r.finished_at,
-                status: normalize_status(&r.status),
-                status_raw: r.status,
-                objects_scanned: r.objects_scanned,
-                objects_processed: r.objects_copied,
-                objects_skipped: r.objects_skipped,
-                objects_deleted: Some(r.objects_deleted),
-                bytes: r.bytes_copied,
-                errors: r.errors,
-                delta_passthrough: r.delta_passthrough,
-                bytes_egress_saved: r.bytes_egress_saved,
-                reconstructed: r.reconstructed,
+                status: r.status,
+                objects_scanned: r.counters.scanned,
+                objects_processed: r.counters.processed,
+                objects_skipped: r.counters.skipped,
+                objects_deleted: Some(r.counters.deleted),
+                bytes: r.counters.bytes,
+                errors: r.counters.failed,
+                delta_passthrough: r.counters.delta_passthrough,
+                bytes_egress_saved: r.counters.bytes_egress_saved,
+                reconstructed: r.counters.reconstructed,
                 objects_skipped_changed: None,
             })
             .collect(),
         JobSubsystem::Lifecycle => {
             // Lifecycle entries carry more than the shared shape (the
             // copy/move split and why objects were skipped): answer here.
-            let runs = db.lifecycle_recent_runs(key, limit)?;
+            let runs = db
+                .jobs()
+                .rule_recent_runs(RuleKind::Lifecycle, key, limit)?;
             let live = crate::lifecycle::live::running(key);
             let runs: Vec<serde_json::Value> = runs
                 .into_iter()
@@ -982,7 +944,7 @@ pub async fn job_runs(
         }
         JobSubsystem::Maintenance => {
             let job_id: i64 = key.parse().map_err(|_| not_found())?;
-            let job = db.maintenance_job_by_id(job_id)?.ok_or(not_found())?;
+            let job = db.jobs().run(job_id)?.ok_or(not_found())?;
             vec![maintenance_run_entry(&job)]
         }
     };
@@ -1013,43 +975,46 @@ pub async fn job_failures(
         .await;
     let failures: Vec<JobFailureEntry> = match sub {
         JobSubsystem::Replication => db
-            .replication_failures_of(key, q.run_id, limit)?
+            .jobs()
+            .rule_failures(RuleKind::Replication, key, q.run_id, limit)?
             .into_iter()
             .map(|f| JobFailureEntry {
                 id: f.id,
                 run_id: f.run_id,
-                occurred_at: f.occurred_at,
-                object_key: f.source_key.clone(),
+                occurred_at: f.at,
+                object_key: f.object_key.clone(),
                 bucket: None,
-                source_key: Some(f.source_key),
-                dest_key: Some(f.dest_key),
-                error: f.error_message,
+                source_key: Some(f.object_key),
+                dest_key: Some(f.detail.unwrap_or_default()),
+                error: f.error,
                 trigger: Some(if f.run_id.is_some() { "run" } else { "event" }),
             })
             .collect(),
         JobSubsystem::Lifecycle => db
-            .lifecycle_failures_of(key, q.run_id, limit)?
+            .jobs()
+            .rule_failures(RuleKind::Lifecycle, key, q.run_id, limit)?
             .into_iter()
             .map(|f| JobFailureEntry {
                 id: f.id,
                 run_id: f.run_id,
-                occurred_at: f.occurred_at,
+                occurred_at: f.at,
                 object_key: f.object_key,
-                bucket: Some(f.bucket),
+                bucket: Some(f.detail.unwrap_or_default()),
                 source_key: None,
                 dest_key: None,
-                error: f.error_message,
+                error: f.error,
                 trigger: None,
             })
             .collect(),
         JobSubsystem::Maintenance => {
             let job_id: i64 = key.parse().map_err(|_| not_found())?;
-            db.maintenance_list_failures(job_id, limit as usize)?
+            db.jobs()
+                .oneoff_failures(job_id, limit as usize)?
                 .into_iter()
                 .map(|f| JobFailureEntry {
                     id: f.id,
                     run_id: None,
-                    occurred_at: f.created_at,
+                    occurred_at: f.at,
                     object_key: f.object_key,
                     bucket: None,
                     source_key: None,
@@ -1063,14 +1028,22 @@ pub async fn job_failures(
     // How many failures there are in all, so the UI can say "20 most
     // recent of 500".
     let total = match sub {
-        JobSubsystem::Replication => Some(db.replication_failure_count_of(key, q.run_id)?),
-        JobSubsystem::Lifecycle => Some(db.lifecycle_failure_count_of(key, q.run_id)?),
+        JobSubsystem::Replication => Some(db.jobs().rule_failure_count(
+            RuleKind::Replication,
+            key,
+            q.run_id,
+        )?),
+        JobSubsystem::Lifecycle => Some(db.jobs().rule_failure_count(
+            RuleKind::Lifecycle,
+            key,
+            q.run_id,
+        )?),
         // A one-off row counts every failed object; the ring keeps the newest.
         JobSubsystem::Maintenance => key
             .parse::<i64>()
             .ok()
-            .and_then(|id| db.maintenance_job_by_id(id).ok().flatten())
-            .map(|j| j.objects_failed),
+            .and_then(|id| db.jobs().run(id).ok().flatten())
+            .map(|j| j.counters.failed),
     };
     let mut body = serde_json::json!({ "failures": failures });
     if let Some(total) = total {
@@ -1174,13 +1147,14 @@ pub async fn job_action(
             let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
             let flipped = {
                 let db = db.lock().await;
-                db.replication_request_run_cancel(&name)?
+                db.jobs()
+                    .rule_run_request_kill(RuleKind::Replication, &name)?
             };
             if !flipped {
                 return Err(AdminError::conflict("no running run to kill"));
             }
             crate::audit::audit_log("replication_kill", "admin", &name, &headers, "", "");
-            // NOTE: no sync push — replication_run_history is NODE-LOCAL (not in
+            // NOTE: no sync push — job_runs is NODE-LOCAL (not in
             // the IAM sync set), so a push cannot deliver the `cancelling` flip to
             // a peer. Kill reaches only the instance holding the lease; true
             // cross-instance kill is HA-roadmap work.
@@ -1214,7 +1188,7 @@ async fn delete_rule(
         match state.job_plane.as_ref() {
             Some(super::JobPlane { lease, .. }) => {
                 let owner = format!("delete:{}", uuid::Uuid::new_v4());
-                let now = crate::replication::state_store::current_unix_seconds();
+                let now = current_unix_seconds();
                 let ttl_secs = state
                     .config
                     .read()
@@ -1308,19 +1282,28 @@ async fn delete_rule_locked(
             // lifecycle: an unexpired lifecycle lease (#10 — the guard was
             // replication-only, so a lifecycle rule could be purged mid-run).
             if let Some(db) = db.as_ref() {
-                let now = crate::replication::state_store::current_unix_seconds();
+                let now = current_unix_seconds();
                 let blocked = match sub {
                     JobSubsystem::Replication => {
-                        let run_status = db.replication_latest_run_status(name).ok().flatten();
+                        let run_status = db
+                            .jobs()
+                            .rule_latest_run(RuleKind::Replication, name)
+                            .ok()
+                            .flatten()
+                            .map(|r| r.status);
                         let run_lease_live = !holds_rule_lease
-                            && db.replication_lease_is_held(name, now).unwrap_or(false);
+                            && db
+                                .jobs()
+                                .rule_lease_held(RuleKind::Replication, name, now)
+                                .unwrap_or(false);
                         let lease_live =
                             run_lease_live || db.parity_lease_is_held(name, now).unwrap_or(false);
-                        delete_blocked_by_live_run(run_status.as_deref(), lease_live)
+                        delete_blocked_by_live_run(run_status, lease_live)
                     }
-                    JobSubsystem::Lifecycle => {
-                        db.lifecycle_lease_is_held(name, now).unwrap_or(false)
-                    }
+                    JobSubsystem::Lifecycle => db
+                        .jobs()
+                        .rule_lease_held(RuleKind::Lifecycle, name, now)
+                        .unwrap_or(false),
                     JobSubsystem::Maintenance => false,
                 };
                 if blocked {
@@ -1355,8 +1338,12 @@ async fn delete_rule_locked(
         |(db, remaining)| async move {
             if let Some(db) = db.as_ref() {
                 let res = match sub {
-                    JobSubsystem::Replication => db.replication_reconcile_rules(&remaining),
-                    JobSubsystem::Lifecycle => db.lifecycle_reconcile_rules(&remaining),
+                    JobSubsystem::Replication => {
+                        db.jobs().rules_reconcile(RuleKind::Replication, &remaining)
+                    }
+                    JobSubsystem::Lifecycle => {
+                        db.jobs().rules_reconcile(RuleKind::Lifecycle, &remaining)
+                    }
                     JobSubsystem::Maintenance => unreachable!(),
                 };
                 if let Err(e) = res {
@@ -1386,8 +1373,8 @@ async fn delete_rule_locked(
 /// Pure H2 liveness predicate: a rule is delete-blocked when its latest run
 /// row is live OR any unexpired lease is held — the lease exists BEFORE the
 /// run row, so checking the row alone races the acquire-then-spawn gap.
-fn delete_blocked_by_live_run(latest_run_status: Option<&str>, lease_held: bool) -> bool {
-    lease_held || matches!(latest_run_status, Some("running") | Some("cancelling"))
+fn delete_blocked_by_live_run(latest_run_status: Option<RunStatus>, lease_held: bool) -> bool {
+    lease_held || latest_run_status.is_some_and(RunStatus::is_active)
 }
 
 fn not_found() -> AdminError {
@@ -1430,70 +1417,83 @@ mod tests {
 
     #[test]
     fn delete_liveness_predicate() {
+        use RunStatus::*;
         // The lease alone blocks (the acquire-to-run-row gap)...
         assert!(delete_blocked_by_live_run(None, true));
-        assert!(delete_blocked_by_live_run(Some("succeeded"), true));
+        assert!(delete_blocked_by_live_run(Some(Completed), true));
         // ...as does a live run row without a visible lease.
-        assert!(delete_blocked_by_live_run(Some("running"), false));
-        assert!(delete_blocked_by_live_run(Some("cancelling"), false));
+        assert!(delete_blocked_by_live_run(Some(Running), false));
+        assert!(delete_blocked_by_live_run(Some(Cancelling), false));
         // Settled/no history + no lease = deletable.
         assert!(!delete_blocked_by_live_run(None, false));
-        assert!(!delete_blocked_by_live_run(Some("succeeded"), false));
-        assert!(!delete_blocked_by_live_run(Some("failed"), false));
-        assert!(!delete_blocked_by_live_run(Some("cancelled"), false));
+        assert!(!delete_blocked_by_live_run(Some(Completed), false));
+        assert!(!delete_blocked_by_live_run(Some(Failed), false));
+        assert!(!delete_blocked_by_live_run(Some(Cancelled), false));
     }
 
     #[test]
-    fn normalize_status_table() {
-        for (raw, want) in [
-            ("idle", "idle"),
-            ("queued", "queued"),
-            ("running", "running"),
-            ("cancelling", "cancelling"),
-            ("succeeded", "succeeded"),
-            ("completed", "succeeded"),
-            ("failed", "failed"),
-            ("cancelled", "cancelled"),
-            // A pause stop keeps its cursor: it is not a kill.
-            ("paused", "paused"),
-            // The proxy stopped it (a gate, a page budget): no operator did.
-            ("deferred", "deferred"),
-            ("stopped", "deferred"),
-            ("something-new", "idle"),
-            ("", "idle"),
+    fn rule_row_status_table() {
+        use RunStatus::*;
+        for (newest, gated, want) in [
+            (None, false, "idle"),
+            // A gate holds an idle rule: the proxy, not an operator, stopped it.
+            (None, true, "deferred"),
+            (Some(Running), true, "running"),
+            (Some(Cancelling), false, "cancelling"),
+            (Some(Completed), false, "completed"),
+            (Some(Paused), false, "paused"),
+            (Some(Deferred), false, "deferred"),
+            (Some(Failed), true, "failed"),
         ] {
-            assert_eq!(normalize_status(raw), want, "raw={raw}");
+            assert_eq!(rule_row_status(newest, gated), want, "{newest:?} {gated}");
+        }
+    }
+
+    fn run(kind: &str, rule: Option<&str>, status: RunStatus, phase: &str) -> JobRun {
+        JobRun {
+            id: 7,
+            kind: kind.into(),
+            rule: rule.map(String::from),
+            origin: "run-now".into(),
+            bucket: if rule.is_some() { "" } else { "releases" }.into(),
+            params: None,
+            status,
+            phase: phase.into(),
+            counters: Default::default(),
+            counters_written: true,
+            cursor: None,
+            cursor_scope: None,
+            lease_owner: None,
+            lease_expires_at: None,
+            created_at: 1,
+            started_at: Some(2),
+            finished_at: Some(3),
+            updated_at: 3,
+            note: None,
         }
     }
 
     #[test]
     fn lifecycle_progress_splits_the_skipped_objects() {
-        let mut run = crate::lifecycle::LifecycleRunRecord {
-            id: 7,
-            rule_name: "purge".into(),
-            triggered_by: "run-now".into(),
-            started_at: 1,
-            finished_at: Some(2),
-            objects_scanned: 15,
-            objects_affected: 4,
-            objects_skipped: 11,
-            bytes_affected: 100,
-            errors: 0,
-            status: "completed".into(),
-            split: Some(crate::lifecycle::state_store::LifecycleRunSplit {
-                objects_deleted: 4,
-                objects_excluded: 9,
-                objects_not_due: 2,
-                ..Default::default()
-            }),
+        let mut run = run("lifecycle", Some("purge"), RunStatus::Completed, "");
+        run.counters = crate::config_db::job_store::RunCounters {
+            scanned: 15,
+            processed: 4,
+            skipped: 11,
+            bytes: 100,
+            deleted: 4,
+            excluded: 9,
+            not_due: 2,
+            ..Default::default()
         };
         let p = lifecycle_record_progress(&run);
         assert_eq!(
             (p.skipped, p.excluded, p.not_due, p.deleted),
             (11, Some(9), Some(2), Some(4))
         );
-        // An older run without the split: unknown, not zero.
-        run.split = None;
+        // A run that has not stored its counters: unknown, not zero.
+        run.counters = Default::default();
+        run.counters_written = false;
         let p = lifecycle_record_progress(&run);
         assert_eq!((p.excluded, p.not_due, p.deleted), (None, None, Some(0)));
     }
@@ -1503,22 +1503,15 @@ mod tests {
     #[test]
     fn replication_row_progress_reads_the_newest_run() {
         assert_eq!(replication_row_progress(None), JobProgress::default());
-        let run = crate::replication::state_store::RunRecord {
-            id: 3,
-            rule_name: "r".into(),
-            triggered_by: "run-now".into(),
-            started_at: 10,
-            finished_at: None,
-            objects_scanned: 9,
-            objects_copied: 5,
-            objects_skipped: 3,
-            objects_deleted: 2,
-            bytes_copied: 4096,
-            errors: 1,
-            status: "running".into(),
-            delta_passthrough: 0,
-            bytes_egress_saved: 0,
-            reconstructed: 0,
+        let mut run = run("replication", Some("r"), RunStatus::Running, "");
+        run.counters = crate::config_db::job_store::RunCounters {
+            scanned: 9,
+            processed: 5,
+            skipped: 3,
+            deleted: 2,
+            bytes: 4096,
+            failed: 1,
+            ..Default::default()
         };
         assert_eq!(
             replication_row_progress(Some(&run)),
@@ -1558,58 +1551,45 @@ mod tests {
         assert!(!supported_actions(JobSubsystem::Lifecycle).contains(&Verify));
     }
 
-    fn oneoff(status: &str, phase: &str) -> MaintenanceJob {
-        MaintenanceJob {
-            id: 7,
-            kind: "backfill-metadata".into(),
-            bucket: "releases".into(),
-            status: status.into(),
-            phase: phase.into(),
-            objects_total: Some(7),
-            objects_done: 4,
-            objects_skipped: 2,
-            objects_failed: 1,
-            bytes_done: 99,
-            continuation_token: None,
-            last_error: None,
-            triggered_by: None,
-            params: None,
-            created_at: 1,
-            started_at: Some(2),
-            finished_at: Some(3),
-            updated_at: 3,
-            objects_adopted: 0,
-            objects_changed: 0,
-        }
+    fn oneoff(status: RunStatus, phase: &str) -> JobRun {
+        let mut j = run("backfill-metadata", None, status, phase);
+        j.counters = crate::config_db::job_store::RunCounters {
+            total: Some(7),
+            processed: 4,
+            skipped: 2,
+            failed: 1,
+            bytes: 99,
+            ..Default::default()
+        };
+        j
     }
 
     /// Overview B5: a backfill with 1 failure of 7 read "6 scanned, 6
     /// copied, 1 error". Scanned counts the failed object too.
     #[test]
     fn a_oneoff_run_entry_counts_failed_objects_as_scanned() {
-        let e = maintenance_run_entry(&oneoff("completed_with_errors", "objects"));
+        let e = maintenance_run_entry(&oneoff(RunStatus::Completed, "objects"));
         assert_eq!(e.objects_scanned, 7);
         assert_eq!(e.objects_processed, 4);
         assert_eq!(e.objects_skipped, 2);
         assert_eq!(e.errors, 1);
-        assert_eq!(e.status, "completed_with_errors");
+        assert_eq!(e.status, RunStatus::Completed);
     }
 
     /// Maint M1: a finished migrate read "Phase: cleanup".
     #[test]
     fn a_completed_oneoff_reports_no_phase() {
-        assert_eq!(maintenance_phase(&oneoff("completed", "cleanup")), None);
         assert_eq!(
-            maintenance_phase(&oneoff("completed_with_errors", "cleanup")),
+            maintenance_phase(&oneoff(RunStatus::Completed, "cleanup")),
             None
         );
         assert_eq!(
-            maintenance_phase(&oneoff("failed", "copy")).as_deref(),
+            maintenance_phase(&oneoff(RunStatus::Failed, "copy")).as_deref(),
             Some("copy"),
             "a failure keeps the phase it stopped in"
         );
         assert_eq!(
-            maintenance_phase(&oneoff("running", "verify")).as_deref(),
+            maintenance_phase(&oneoff(RunStatus::Running, "verify")).as_deref(),
             Some("verify")
         );
     }

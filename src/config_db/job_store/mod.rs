@@ -1,0 +1,448 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+//! THE job store: every rule, run and failure row of the job plane, for
+//! every kind (replication and lifecycle rules, one-off jobs), in the three
+//! tables of jobs DB schema v2:
+//!
+//! - `job_rules` (kind, name): the operator pause, when the rule is due, its
+//!   lifetime counters, and its single-flight lease (taken before its run
+//!   row exists; the replication event consumer holds one under a reserved
+//!   name).
+//! - `job_runs`: one row per run. A rule run has `rule`; a one-off job is a
+//!   run without a rule. Kind-specific data lives in `params` and
+//!   `counters` (JSON); the cursor of a rule lives on its newest run, and a
+//!   new run of the rule starts with it.
+//! - `job_failures`: the per-object failure ring. Bounded per rule for a
+//!   rule (event failures of replication have no run), per run for a
+//!   one-off.
+//!
+//! The status of a run moves only through [`status::transition`]. No other
+//! module has SQL on these tables (source guard
+//! `job_tables_have_sql_only_in_the_job_store`).
+//!
+//! ## Lease semantics
+//!
+//! * Renew uses the conservative `>=`-expiry guard: a worker whose lease
+//!   has already lapsed must not resurrect it.
+//! * Failure rings prune by `id DESC` (insertion order).
+
+mod oneoffs;
+mod rules;
+mod runs;
+pub mod status;
+
+pub use oneoffs::{CancelOutcome, GateArm, Lane, ADOPTED_SAMPLES};
+pub use rules::{RuleKind, RuleState};
+pub use runs::{RunPageFilter, RunSelector, RunStatusFilter};
+pub use status::RunStatus;
+
+use rusqlite::{params, Connection, ToSql};
+use serde::{Deserialize, Serialize};
+
+use super::{ConfigDbError, JobsDb};
+
+pub fn current_unix_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// The job store of a jobs DB: `db.jobs()`.
+#[derive(Clone, Copy)]
+pub struct JobStore<'a> {
+    pub(crate) db: &'a JobsDb,
+}
+
+impl JobsDb {
+    /// The job store of this DB.
+    pub fn jobs(&self) -> JobStore<'_> {
+        JobStore { db: self }
+    }
+}
+
+impl<'a> JobStore<'a> {
+    fn conn(&self) -> &'a Connection {
+        &self.db.conn
+    }
+}
+
+/// What a run counted. One shape for every kind; a kind leaves the fields
+/// it does not use at 0. Stored as JSON in `job_runs.counters`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunCounters {
+    /// Objects the run looked at.
+    pub scanned: i64,
+    /// Objects the run changed: copied (replication), acted on (lifecycle),
+    /// done (one-off).
+    pub processed: i64,
+    pub skipped: i64,
+    pub failed: i64,
+    /// Bytes of the processed objects.
+    pub bytes: i64,
+    /// Objects deleted (replication mirror deletes, lifecycle expiry).
+    pub deleted: i64,
+    /// One-off: the objects the job will reach, once counted.
+    pub total: Option<i64>,
+    /// Replication: objects that shipped their `.delta` verbatim.
+    pub delta_passthrough: i64,
+    /// Replication: Σ(logical − delta) of the fast-path copies.
+    pub bytes_egress_saved: i64,
+    /// Replication: objects decompressed and stored again.
+    pub reconstructed: i64,
+    /// Lifecycle: objects moved, copied, kept out by a glob, not due yet.
+    pub moved: i64,
+    pub copied: i64,
+    pub excluded: i64,
+    pub not_due: i64,
+    /// Re-encrypt: objects converted although a client could not read them.
+    pub adopted: i64,
+    /// Re-encrypt: objects a client wrote after the job read them.
+    pub changed: i64,
+}
+
+impl RunCounters {
+    fn to_json(self) -> String {
+        serde_json::to_string(&self).unwrap_or_else(|_| "{}".into())
+    }
+}
+
+/// One run row: a rule run, or a one-off job.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobRun {
+    pub id: i64,
+    pub kind: String,
+    /// The rule of a rule run; `None` for a one-off job.
+    pub rule: Option<String>,
+    /// How the run started: `scheduler`, `run-now` (rule runs), or who
+    /// started a one-off.
+    pub origin: String,
+    /// The bucket of a one-off ("" for a rule run).
+    pub bucket: String,
+    pub params: Option<String>,
+    pub status: RunStatus,
+    /// The phase of a one-off ("" for a rule run).
+    pub phase: String,
+    pub counters: RunCounters,
+    /// False until the run wrote its counters (a lifecycle run writes them
+    /// when it ends).
+    pub counters_written: bool,
+    pub cursor: Option<String>,
+    pub cursor_scope: Option<String>,
+    pub lease_owner: Option<String>,
+    pub lease_expires_at: Option<i64>,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub updated_at: i64,
+    /// Why the run ended as it did (a one-off's last error or summary).
+    pub note: Option<String>,
+}
+
+#[cfg(test)]
+impl JobRun {
+    /// A one-off row for a pure test (no DB).
+    pub(crate) fn oneoff_for_test(
+        kind: &str,
+        bucket: &str,
+        status: RunStatus,
+        phase: &str,
+    ) -> Self {
+        Self {
+            id: 1,
+            kind: kind.into(),
+            rule: None,
+            origin: "admin".into(),
+            bucket: bucket.into(),
+            params: None,
+            status,
+            phase: phase.into(),
+            counters: RunCounters::default(),
+            counters_written: false,
+            cursor: None,
+            cursor_scope: None,
+            lease_owner: None,
+            lease_expires_at: None,
+            created_at: 0,
+            started_at: None,
+            finished_at: None,
+            updated_at: 0,
+            note: None,
+        }
+    }
+}
+
+const RUN_COLUMNS: &str = "id, kind, rule, origin, COALESCE(bucket, ''), params, status, phase, \
+     counters, cursor, cursor_scope, lease_owner, lease_expires_at, created_at, started_at, \
+     finished_at, updated_at, note";
+
+fn row_to_run(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobRun> {
+    let counters: Option<String> = r.get(8)?;
+    Ok(JobRun {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        rule: r.get(2)?,
+        origin: r.get(3)?,
+        bucket: r.get(4)?,
+        params: r.get(5)?,
+        status: r.get(6)?,
+        phase: r.get(7)?,
+        counters_written: counters.is_some(),
+        counters: counters
+            .as_deref()
+            .and_then(|c| serde_json::from_str(c).ok())
+            .unwrap_or_default(),
+        cursor: r.get(9)?,
+        cursor_scope: r.get(10)?,
+        lease_owner: r.get(11)?,
+        lease_expires_at: r.get(12)?,
+        created_at: r.get(13)?,
+        started_at: r.get(14)?,
+        finished_at: r.get(15)?,
+        updated_at: r.get(16)?,
+        note: r.get(17)?,
+    })
+}
+
+/// One per-object failure.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobFailure {
+    pub id: i64,
+    /// `None`: the replication event path (no run).
+    pub run_id: Option<i64>,
+    pub kind: String,
+    pub rule: Option<String>,
+    /// The object (replication: the source key).
+    pub object_key: String,
+    /// Replication: the destination key; lifecycle: the bucket.
+    pub detail: Option<String>,
+    pub error: String,
+    pub at: i64,
+}
+
+/// A failure to record.
+pub struct FailureInsert<'a> {
+    pub run_id: Option<i64>,
+    pub at: i64,
+    pub object_key: &'a str,
+    pub detail: Option<&'a str>,
+    pub error: &'a str,
+}
+
+const FAILURE_COLUMNS: &str = "id, run_id, kind, rule, object_key, detail, error, at";
+
+fn row_to_failure(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobFailure> {
+    Ok(JobFailure {
+        id: r.get(0)?,
+        run_id: r.get(1)?,
+        kind: r.get(2)?,
+        rule: r.get(3)?,
+        object_key: r.get(4)?,
+        detail: r.get(5)?,
+        error: r.get(6)?,
+        at: r.get(7)?,
+    })
+}
+
+// ─────────────────────────── leases ───────────────────────────
+
+/// The row that holds a lease, and its lease columns.
+pub(crate) struct LeaseRow {
+    table: &'static str,
+    owner_col: &'static str,
+    expires_col: &'static str,
+    /// `kind = ? AND name = ?`: one `?` per entry of `keys`.
+    key_sql: &'static str,
+    keys: Vec<rusqlite::types::Value>,
+}
+
+impl LeaseRow {
+    pub(crate) fn rule(kind: RuleKind, name: &str) -> Self {
+        Self {
+            table: "job_rules",
+            owner_col: "lease_owner",
+            expires_col: "lease_expires_at",
+            key_sql: "kind = ? AND name = ?",
+            keys: vec![kind.as_str().to_string().into(), name.to_string().into()],
+        }
+    }
+
+    pub(crate) fn run(id: i64) -> Self {
+        Self {
+            table: "job_runs",
+            owner_col: "lease_owner",
+            expires_col: "lease_expires_at",
+            key_sql: "id = ?",
+            keys: vec![id.into()],
+        }
+    }
+
+    /// The Verify lease of a replication rule (`replication_parity`).
+    pub(crate) fn parity(rule: &str) -> Self {
+        Self {
+            table: "replication_parity",
+            owner_col: "leader_instance_id",
+            expires_col: "leader_expires_at",
+            key_sql: "rule_name = ?",
+            keys: vec![rule.to_string().into()],
+        }
+    }
+
+    fn params<'p>(
+        &'p self,
+        before: &[&'p dyn ToSql],
+        after: &[&'p dyn ToSql],
+    ) -> Vec<&'p dyn ToSql> {
+        let mut v: Vec<&dyn ToSql> = before.to_vec();
+        v.extend(self.keys.iter().map(|k| k as &dyn ToSql));
+        v.extend_from_slice(after);
+        v
+    }
+}
+
+/// Take the lease when it is free or expired. True when `owner` now holds
+/// it. Renew succeeds while `expires >= now`, a steal needs `expires < now`:
+/// the expiry instant is never both renewable and stealable.
+pub(crate) fn try_acquire_lease(
+    conn: &Connection,
+    row: &LeaseRow,
+    owner: &str,
+    now: i64,
+    ttl_secs: i64,
+) -> Result<bool, ConfigDbError> {
+    let LeaseRow {
+        table,
+        owner_col: o,
+        expires_col: e,
+        key_sql,
+        ..
+    } = row;
+    let expires_at = now.saturating_add(ttl_secs.max(1));
+    let n = conn.execute(
+        &format!(
+            "UPDATE {table} SET {o} = ?, {e} = ?
+              WHERE {key_sql} AND ({o} IS NULL OR {e} IS NULL OR {e} < ?)"
+        ),
+        row.params(&[&owner, &expires_at], &[&now]).as_slice(),
+    )?;
+    Ok(n > 0)
+}
+
+/// What a background lease keeper does with one renewal's result.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum KeeperStep {
+    /// Renewed: keep going.
+    Held,
+    /// Refused (lapsed, or another holder), or the store stayed unreadable
+    /// until the lease runs out: stop renewing, the run must stop.
+    Lost,
+    /// The store errored: not a refusal. Try again next tick.
+    Retry,
+}
+
+/// Pure: THE renewal verdict for timer-driven lease keepers (maintenance,
+/// lifecycle, replication, parity). A refusal is lost. A store error is
+/// not: the lease is still ours until its TTL, so retry while the next
+/// retry still lands before the expiry (`since_ok` = age of the last good
+/// renewal).
+pub(crate) fn keeper_step(
+    renewal: &Result<(), crate::coordination::LeaseError>,
+    since_ok: std::time::Duration,
+    interval: std::time::Duration,
+    ttl: std::time::Duration,
+) -> KeeperStep {
+    use crate::coordination::LeaseError;
+    match renewal {
+        Ok(()) => KeeperStep::Held,
+        Err(LeaseError::Lost) => KeeperStep::Lost,
+        Err(LeaseError::Backend(_)) if since_ok.saturating_add(interval) < ttl => KeeperStep::Retry,
+        Err(LeaseError::Backend(_)) => KeeperStep::Lost,
+    }
+}
+
+/// Renew a lease `owner` still holds. False when another owner holds it,
+/// or it already lapsed: a lapsed worker must stop, never resurrect.
+pub(crate) fn renew_lease(
+    conn: &Connection,
+    row: &LeaseRow,
+    owner: &str,
+    now: i64,
+    ttl_secs: i64,
+) -> Result<bool, ConfigDbError> {
+    let LeaseRow {
+        table,
+        owner_col: o,
+        expires_col: e,
+        key_sql,
+        ..
+    } = row;
+    let expires_at = now.saturating_add(ttl_secs.max(1));
+    let n = conn.execute(
+        &format!(
+            "UPDATE {table} SET {e} = ?
+              WHERE {key_sql} AND {o} = ? AND ({e} IS NULL OR {e} >= ?)"
+        ),
+        row.params(&[&expires_at], &[&owner, &now]).as_slice(),
+    )?;
+    Ok(n > 0)
+}
+
+/// Release a lease `owner` holds (no-op for other owners).
+pub(crate) fn release_lease(
+    conn: &Connection,
+    row: &LeaseRow,
+    owner: &str,
+) -> Result<bool, ConfigDbError> {
+    let LeaseRow {
+        table,
+        owner_col: o,
+        expires_col: e,
+        key_sql,
+        ..
+    } = row;
+    let n = conn.execute(
+        &format!("UPDATE {table} SET {o} = NULL, {e} = NULL WHERE {key_sql} AND {o} = ?"),
+        row.params(&[], &[&owner]).as_slice(),
+    )?;
+    Ok(n > 0)
+}
+
+/// True when some owner holds an unexpired lease (`expires >= now`).
+pub(crate) fn lease_is_held(
+    conn: &Connection,
+    row: &LeaseRow,
+    now: i64,
+) -> Result<bool, ConfigDbError> {
+    let LeaseRow {
+        table,
+        owner_col: o,
+        expires_col: e,
+        key_sql,
+        ..
+    } = row;
+    let held: i64 = conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM {table}
+              WHERE {key_sql} AND {o} IS NOT NULL AND {e} IS NOT NULL AND {e} >= ?"
+        ),
+        row.params(&[], &[&now]).as_slice(),
+        |r| r.get(0),
+    )?;
+    Ok(held > 0)
+}
+
+/// Clear every expired Verify lease (boot reconcile of `replication_parity`).
+pub(crate) fn clear_stale_parity_leases(
+    conn: &Connection,
+    now: i64,
+) -> Result<usize, ConfigDbError> {
+    Ok(conn.execute(
+        "UPDATE replication_parity SET leader_instance_id = NULL, leader_expires_at = NULL
+          WHERE leader_expires_at IS NOT NULL AND leader_expires_at < ?",
+        params![now],
+    )?)
+}
+
+#[cfg(test)]
+mod tests;

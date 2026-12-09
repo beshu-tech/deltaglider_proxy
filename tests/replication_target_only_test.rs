@@ -150,7 +150,7 @@ async fn test_marked_bucket_rejects_client_writes_replication_still_works() {
     let run = wait_for_run_after(&admin, &server.endpoint(), "rto-rule", -1).await;
     assert_eq!(
         run["status"].as_str(),
-        Some("succeeded"),
+        Some("completed"),
         "replication into the marked bucket must succeed, got {run}"
     );
     assert_eq!(run["errors"].as_i64(), Some(0), "no copy errors: {run}");

@@ -10,7 +10,7 @@
 //! the flip. Here the gate is armed at job creation (same machinery as
 //! re-encryption), freezing the source write-set through the flip.
 //!
-//! Phases (resumable via `maintenance_jobs.phase` + `continuation_token`):
+//! Phases (resumable via the run's `phase` + `cursor` in `job_runs`):
 //!
 //! 1. **stage** — insert the transient route `__dgmigrate_<bucket>_<n>` →
 //!    `{backend: target, alias: bucket}` (PERSISTED to the config file so
@@ -31,7 +31,7 @@
 //!    the OLD backend, delete every copied key through it, remove the
 //!    route. Delete failures and a stopped sweep are recorded but do not
 //!    fail the migration (the flip already happened): the job settles
-//!    `completed_with_errors` with a note.
+//!    `completed` with a note.
 //!
 //! Cancellation: checked every `CANCEL_CHECK_EVERY` objects. Pre-flip →
 //! release the source gate, delete the staged copies THIS job made (by
@@ -69,11 +69,11 @@ use super::paged::{
     list_job_keys, paged_phase, BackgroundCount, JobCtx, KeyPage, ListError, PageStep, PhaseSpec,
     CANCEL_CHECK_EVERY, PAGE_CONCURRENCY,
 };
-use super::store::MaintenanceJob;
 use super::worker::{
     after_run, check_cancel, current_row, drain_inflight_writes, heartbeat, persist_flushed,
     record_failure, resumable_in, AfterRun, Counters, Durable, Holder, PhaseStop,
 };
+use crate::config_db::job_store::{JobRun, RunStatus};
 
 pub const TRANSIENT_PREFIX: &str = "__dgmigrate_";
 
@@ -129,7 +129,7 @@ impl MigrateTarget {
     }
 }
 
-/// Kind-specific parameters carried in `maintenance_jobs.params` (JSON).
+/// Kind-specific parameters carried in `job_runs.params` (JSON).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MigrateParams {
     pub target_backend: String,
@@ -633,7 +633,7 @@ fn cleanup_settlement(
     cancelled: bool,
     delete_failures: u32,
     stopped: Option<&str>,
-) -> Option<(&'static str, String)> {
+) -> Option<(RunStatus, String)> {
     let failures = if delete_failures > 0 {
         format!(" ({delete_failures} failure(s))")
     } else {
@@ -648,12 +648,7 @@ fn cleanup_settlement(
     } else {
         return None;
     };
-    let status = if delete_failures > 0 || stopped.is_some() {
-        "completed_with_errors"
-    } else {
-        "completed"
-    };
-    Some((status, note))
+    Some((RunStatus::Completed, note))
 }
 
 /// Ensure the transient (or cleanup) route to `bucket`'s real name on
@@ -875,7 +870,7 @@ async fn remove_staged_copies(
     mutator: &ConfigMutator,
     db: &Arc<Mutex<JobsDb>>,
     state: &Arc<AppState>,
-    job: &MaintenanceJob,
+    job: &JobRun,
     params: &MigrateParams,
 ) {
     let fail = |e: String| async move {
@@ -959,7 +954,7 @@ pub(crate) async fn execute_migrate_phases(
     db: &Arc<Mutex<JobsDb>>,
     state: &Arc<AppState>,
     holder: Holder<'_>,
-    job: &MaintenanceJob,
+    job: &JobRun,
 ) -> Result<(), PhaseStop> {
     let params = parse_params(job.params.as_deref().ok_or("migrate job has no params")?)?;
     let result = run_phases(mutator, db, state, holder, job, &params).await;
@@ -983,7 +978,8 @@ pub(crate) async fn execute_migrate_phases(
         // Determine the phase we died in (re-read — phases persist it).
         let db_guard = db.lock().await;
         let phase = db_guard
-            .maintenance_job_by_id(job.id)
+            .jobs()
+            .run(job.id)
             .ok()
             .flatten()
             .map(|j| j.phase)
@@ -1029,7 +1025,7 @@ async fn run_phases(
     db: &Arc<Mutex<JobsDb>>,
     state: &Arc<AppState>,
     holder: Holder<'_>,
-    job: &MaintenanceJob,
+    job: &JobRun,
     params: &MigrateParams,
 ) -> Result<(), PhaseStop> {
     let m = MigrateRun {
@@ -1077,7 +1073,7 @@ struct MigrateRun<'a> {
     db: &'a Arc<Mutex<JobsDb>>,
     state: &'a Arc<AppState>,
     holder: Holder<'a>,
-    job: &'a MaintenanceJob,
+    job: &'a JobRun,
     params: &'a MigrateParams,
     /// The `dg-migration` value this job stamps on its copies.
     provenance: String,
@@ -1509,7 +1505,7 @@ impl MigrateRun<'_> {
             cleanup_settlement(cancelled_mid_cleanup, delete_failures, stopped.as_deref())
         {
             let db = db.lock().await;
-            let _ = db.maintenance_finish(job.id, status, Some(&note));
+            let _ = db.jobs().oneoff_finish(job.id, status, Some(&note));
             return Ok(());
         }
         Ok(())
@@ -1970,7 +1966,7 @@ impl PageStep for PruneStep<'_, '_> {
                     self.pruned += 1;
                     crate::audit::audit_log(
                         "maintenance_migrate_mirror_delete",
-                        m.job.triggered_by.as_deref().unwrap_or("system"),
+                        m.job.origin.as_str(),
                         &format!("job:{}", m.job.id),
                         &axum::http::HeaderMap::new(),
                         &m.job.bucket,
@@ -2001,19 +1997,20 @@ mod cost_tests;
 #[cfg(test)]
 mod tests {
     /// jobs-5: a stopped cleanup (route staging failed, or the bucket no
-    /// longer routes to the target) settles `completed_with_errors`, never
+    /// longer routes to the target) settles `completed` with a note, never
     /// `failed`: the flip already happened.
     #[test]
     fn cleanup_settlement_never_fails_the_migration() {
         use super::cleanup_settlement as settle;
+        use crate::config_db::job_store::RunStatus::Completed;
         assert_eq!(settle(false, 0, None), None);
         let (s, n) = settle(false, 0, Some("route refused")).unwrap();
-        assert_eq!(s, "completed_with_errors");
+        assert_eq!(s, Completed);
         assert!(n.contains("route refused"), "{n}");
-        assert_eq!(settle(true, 0, None).unwrap().0, "completed");
-        assert_eq!(settle(true, 2, None).unwrap().0, "completed_with_errors");
+        assert_eq!(settle(true, 0, None).unwrap().0, Completed);
+        assert_eq!(settle(true, 2, None).unwrap().0, Completed);
         let (s, n) = settle(false, 3, None).unwrap();
-        assert_eq!(s, "completed_with_errors");
+        assert_eq!(s, Completed);
         assert!(n.contains("3 failure(s)"), "{n}");
     }
 
@@ -2109,13 +2106,15 @@ mod tests {
         use crate::maintenance::worker::Counters;
         let db = JobsDb::in_memory("migrate-durable-test-key-0123456789abcdef").unwrap();
         let id = db
-            .maintenance_create_job("migrate", "m", "copy", Some("{}"), "admin", 1)
+            .jobs()
+            .oneoff_create("migrate", "m", "copy", Some("{}"), "admin", 1)
             .unwrap()
             .unwrap();
-        db.maintenance_claim_next_job("w", crate::event_outbox::current_unix_seconds(), 60)
+        db.jobs()
+            .oneoff_claim_next(None, "w", crate::event_outbox::current_unix_seconds(), 60)
             .unwrap()
             .unwrap();
-        let job = db.maintenance_job_by_id(id).unwrap().unwrap();
+        let job = db.jobs().run(id).unwrap().unwrap();
         let runs = |db: &JobsDb| db.durable_runs.load(std::sync::atomic::Ordering::Relaxed);
         let before = runs(&db);
         let db = std::sync::Arc::new(tokio::sync::Mutex::new(db));
@@ -2125,7 +2124,7 @@ mod tests {
             .expect("the save commits");
         let guard = db.lock().await;
         assert_eq!(runs(&guard) - before, 1, "one FULL commit");
-        let saved = guard.maintenance_job_by_id(id).unwrap().unwrap();
+        let saved = guard.jobs().run(id).unwrap().unwrap();
         assert_eq!(saved.phase, "cleanup");
     }
 
@@ -2141,13 +2140,15 @@ mod tests {
         use crate::maintenance::worker::Counters;
         let db = JobsDb::in_memory("migrate-failed-save-key-0123456789abcdef").unwrap();
         let id = db
-            .maintenance_create_job("migrate", "m", "flip", Some("{}"), "admin", 1)
+            .jobs()
+            .oneoff_create("migrate", "m", "flip", Some("{}"), "admin", 1)
             .unwrap()
             .unwrap();
-        db.maintenance_claim_next_job("w", crate::event_outbox::current_unix_seconds(), 60)
+        db.jobs()
+            .oneoff_claim_next(None, "w", crate::event_outbox::current_unix_seconds(), 60)
             .unwrap()
             .unwrap();
-        let job = db.maintenance_job_by_id(id).unwrap().unwrap();
+        let job = db.jobs().run(id).unwrap().unwrap();
         db.conn.execute_batch("BEGIN").unwrap();
         let db = std::sync::Arc::new(tokio::sync::Mutex::new(db));
         let c = Counters::of(&job);
@@ -2169,7 +2170,7 @@ mod tests {
         );
         let guard = db.lock().await;
         guard.conn.execute_batch("ROLLBACK").unwrap();
-        let row = guard.maintenance_job_by_id(id).unwrap().unwrap();
+        let row = guard.jobs().run(id).unwrap().unwrap();
         assert_eq!(row.phase, "flip", "the stored phase did not move");
     }
 

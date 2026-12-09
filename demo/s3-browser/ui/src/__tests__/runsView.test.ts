@@ -19,8 +19,7 @@ const run = (over: Partial<RunEntry>): RunEntry => ({
   name: 'beshu',
   scope: { bucket: 'beshu' },
   trigger: 'oneoff',
-  status: 'succeeded',
-  status_raw: 'completed',
+  status: 'completed',
   progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
   detail: {},
   origin: 'admin',
@@ -67,7 +66,7 @@ test('actions: cancel or kill while live, remove a finished one-off', () => {
   assert.deepEqual(runActions({ kind: 'delete', status: 'cancelling' }), []);
   assert.deepEqual(runActions({ kind: 'delete', status: 'failed' }), ['remove']);
   assert.deepEqual(runActions({ kind: 'replication', status: 'running' }), ['kill']);
-  assert.deepEqual(runActions({ kind: 'lifecycle', status: 'succeeded' }), []);
+  assert.deepEqual(runActions({ kind: 'lifecycle', status: 'completed' }), []);
 });
 
 test('rulesTouchingBucket names each rule with its role on the bucket', () => {

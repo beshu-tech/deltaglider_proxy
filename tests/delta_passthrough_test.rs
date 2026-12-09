@@ -167,7 +167,7 @@ async fn delta_passthrough_replicates_verbatim_and_is_idempotent() {
 
     // ── Run 1: fast path ──
     let r1 = run_now(&server).await;
-    assert_eq!(r1["status"].as_str(), Some("succeeded"), "run1: {}", r1);
+    assert_eq!(r1["status"].as_str(), Some("completed"), "run1: {}", r1);
     assert_eq!(
         r1["objects_processed"].as_i64(),
         Some(2),
@@ -207,7 +207,7 @@ async fn delta_passthrough_replicates_verbatim_and_is_idempotent() {
 
     // ── Run 2: idempotent no-op ──
     let r2 = run_now(&server).await;
-    assert_eq!(r2["status"].as_str(), Some("succeeded"), "run2: {}", r2);
+    assert_eq!(r2["status"].as_str(), Some("completed"), "run2: {}", r2);
     assert_eq!(
         r2["objects_processed"].as_i64(),
         Some(0),
@@ -246,7 +246,7 @@ async fn delta_passthrough_falls_back_on_different_dest_reference() {
         .expect("seed unrelated dest reference");
 
     let r1 = run_now(&server).await;
-    assert_eq!(r1["status"].as_str(), Some("succeeded"), "run: {}", r1);
+    assert_eq!(r1["status"].as_str(), Some("completed"), "run: {}", r1);
 
     // Dest GET of the replicated v2 must STILL reconstruct byte-identical —
     // the fallback (reconstruct) path re-encodes against the dest's own
@@ -299,7 +299,7 @@ async fn delta_passthrough_encrypted_same_key_ships_verbatim_and_reads_back() {
     let v2 = seed_delta(&server, "dp-src", "rel/").await;
 
     let r1 = run_now(&server).await;
-    assert_eq!(r1["status"].as_str(), Some("succeeded"), "run1: {}", r1);
+    assert_eq!(r1["status"].as_str(), Some("completed"), "run1: {}", r1);
     assert_eq!(
         r1["objects_processed"].as_i64(),
         Some(2),
@@ -403,7 +403,7 @@ async fn stripped_dest_delta_metadata_heals_and_does_not_false_fail_verify() {
     let r2 = run_now(&server).await;
     assert_eq!(
         r2["status"].as_str(),
-        Some("succeeded"),
+        Some("completed"),
         "run over stripped dest must not false-fail verify: {}",
         r2
     );

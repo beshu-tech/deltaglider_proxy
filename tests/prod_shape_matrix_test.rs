@@ -867,7 +867,7 @@ async fn jobs_matrix(ps: &ProdShape) {
     let run = common::wait_for_run(&admin, &ep, "mirror-releases-to-dr").await;
     assert_eq!(
         run["status"].as_str(),
-        Some("succeeded"),
+        Some("completed"),
         "replication run: {run}"
     );
     assert_eq!(
@@ -920,7 +920,7 @@ async fn jobs_matrix(ps: &ProdShape) {
     assert!(code.is_success(), "backfill start: {code} {v}");
     wait_bucket_job_done(&admin, &ep, "downloads").await;
     let job = newest_job(&admin, &ep, "backfill-metadata").await;
-    assert_eq!(job["status_raw"], "completed", "backfill job: {job}");
+    assert_eq!(job["status"], "completed", "backfill job: {job}");
     assert_eq!(job["progress"]["failed"], 0, "backfill job: {job}");
 
     // Migrate the ALIASED bucket off the encrypted backend to the default.
@@ -948,7 +948,7 @@ async fn jobs_matrix(ps: &ProdShape) {
     assert!(code.is_success(), "migrate start: {code} {v}");
     wait_bucket_job_done(&admin, &ep, "scratch").await;
     let job = newest_job(&admin, &ep, "migrate").await;
-    assert_eq!(job["status_raw"], "completed", "migrate job: {job}");
+    assert_eq!(job["status"], "completed", "migrate job: {job}");
     assert_eq!(
         get_bytes(http, &ep, "scratch", "mig/one.bin").await,
         body,

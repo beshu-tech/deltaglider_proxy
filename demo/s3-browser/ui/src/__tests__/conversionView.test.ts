@@ -90,7 +90,7 @@ test('the row state of every conversion', () => {
     });
   }
   assert.deepEqual(conversionRowState(view()), { kind: 'resume', jobId: null, ended: 'none', deadline: null });
-  assert.deepEqual(conversionRowState(view({ deadline: 9, job_on_this_node: { id: 4, status: 'completed_with_errors', percent: 100 } })), {
+  assert.deepEqual(conversionRowState(view({ deadline: 9, job_on_this_node: { id: 4, status: 'completed', percent: 100, failed: 3 } })), {
     kind: 'resume',
     jobId: 4,
     ended: 'failed',

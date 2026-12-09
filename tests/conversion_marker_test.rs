@@ -674,7 +674,7 @@ async fn clients_read_the_history_through_the_window_while_the_job_converts() {
     assert!(reads_mid > 0, "the reads ran while the job converted");
     c.wait_done().await;
     let job = c.job(id).await;
-    assert_eq!(job["status"], "succeeded", "{job}");
+    assert_eq!(job["status"], "completed", "{job}");
     assert_eq!(c.plaintext_left(N), 0);
     assert_eq!(
         c.node(TEST_KEY).await.status(&c.bucket).await,
@@ -718,7 +718,7 @@ async fn a_plant_after_the_cutoff_is_refused_for_clients_and_adopted_by_the_job(
     let id = c.reencrypt(true).await;
     c.wait_done().await;
     let job = c.job(id).await;
-    assert_eq!(job["status"], "succeeded", "{job}");
+    assert_eq!(job["status"], "completed", "{job}");
     assert_eq!(job["progress"]["failed"], 0, "{job}");
     let note = job["last_error"].as_str().unwrap_or_default();
     assert!(
@@ -776,7 +776,7 @@ async fn a_replayed_marker_does_not_serve_a_new_plant() {
     let old_body = std::fs::read(c.marker_file()).expect("the marker of open_window");
     assert_eq!(c.audit("encryption_conversion_opened").await.len(), 1);
     c.wait_done().await;
-    assert_eq!(c.job(id).await["status"], "succeeded");
+    assert_eq!(c.job(id).await["status"], "completed");
     assert!(!c.marker_file().exists(), "closed on success");
 
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
@@ -832,7 +832,7 @@ async fn a_stopped_job_keeps_the_window_and_the_resume_extends_it() {
     c.admin = common::admin_http_client(&c.server.endpoint()).await;
     c.wait_done().await;
     let job = c.job(id).await;
-    assert_eq!(job["status"], "succeeded", "{job}");
+    assert_eq!(job["status"], "completed", "{job}");
     assert_eq!(c.plaintext_left(N), 0);
     let extended = c.audit("encryption_conversion_extended").await;
     assert!(!extended.is_empty(), "the resume extended the deadline");
@@ -896,7 +896,8 @@ async fn a_foreign_re_put_blocks_the_close_and_the_run_reports_it() {
     std::fs::write(c.marker_file(), b"planted").unwrap();
     c.wait_done().await;
     let job = c.job(id).await;
-    assert_eq!(job["status"], "completed_with_errors", "{job}");
+    assert_eq!(job["status"], "completed", "{job}");
+    assert_ne!(job["progress"]["failed"], 0, "{job}");
     let failures = c.failures(id).await;
     assert!(
         failures
@@ -929,7 +930,7 @@ async fn a_key_rotation_mid_window_keeps_it() {
     assert_eq!(c.get("h-01.txt").await, (200, body_of(1)));
     let id = c.reencrypt(true).await;
     c.wait_done().await;
-    assert_eq!(c.job(id).await["status"], "succeeded");
+    assert_eq!(c.job(id).await["status"], "completed");
     assert!(!c.marker_file().exists());
     for i in 0..N {
         assert_eq!(c.get(&format!("h-{i:02}.txt")).await, (200, body_of(i)));
@@ -959,7 +960,7 @@ async fn backfill_is_refused_while_a_marker_exists() {
     assert!(text.contains("being converted to encryption"), "{text}");
     let id = c.reencrypt(true).await;
     c.wait_done().await;
-    assert_eq!(c.job(id).await["status"], "succeeded");
+    assert_eq!(c.job(id).await["status"], "completed");
     let resp = backfill().await;
     assert!(resp.status().is_success(), "{}", resp.status());
 }
@@ -983,7 +984,8 @@ async fn a_failed_rewrite_keeps_the_window() {
     let id = c.reencrypt(true).await;
     c.wait_done().await;
     let job = c.job(id).await;
-    assert_eq!(job["status"], "completed_with_errors", "{job}");
+    assert_eq!(job["status"], "completed", "{job}");
+    assert_ne!(job["progress"]["failed"], 0, "{job}");
     let failures = c.failures(id).await;
     assert!(
         failures
@@ -999,7 +1001,7 @@ async fn a_failed_rewrite_keeps_the_window() {
     assert_eq!(c.get("h-01.txt").await, (200, body_of(1)), "history reads");
     let id = c.reencrypt(true).await;
     c.wait_done().await;
-    assert_eq!(c.job(id).await["status"], "succeeded");
+    assert_eq!(c.job(id).await["status"], "completed");
     assert!(!c.marker_file().exists());
 }
 
@@ -1039,7 +1041,7 @@ async fn history_reads_and_a_plant_is_adopted_minio() {
     let id = c.reencrypt(true).await;
     c.wait_done().await;
     let job = c.job(id).await;
-    assert_eq!(job["status"], "succeeded", "{job}");
+    assert_eq!(job["status"], "completed", "{job}");
     let adopted: Vec<_> = c
         .failures(id)
         .await
@@ -1169,7 +1171,7 @@ async fn open_window_with_an_active_job_leaves_no_marker() {
         "no window for a job that is not queued"
     );
     c.wait_done().await;
-    assert_eq!(c.job(first).await["status"], "succeeded");
+    assert_eq!(c.job(first).await["status"], "completed");
 }
 
 impl Conv {

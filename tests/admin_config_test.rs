@@ -2746,7 +2746,7 @@ async fn at_disk_level_critical_reads_deletes_and_the_delete_job_work() {
             .find(|j| j["id"] == format!("maintenance:{id}"))
             .cloned();
         if let Some(row) = row {
-            if row["status"] == "succeeded" {
+            if row["status"] == "completed" {
                 break;
             }
             assert_ne!(row["status"], "failed", "{row}");

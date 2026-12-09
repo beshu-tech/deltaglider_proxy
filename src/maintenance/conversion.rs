@@ -663,7 +663,7 @@ pub async fn start_at_boot(
     let Some(db) = app.jobs_db.as_ref() else {
         return refused("this instance has no jobs database");
     };
-    match db.lock().await.maintenance_active_job_for_bucket(bucket) {
+    match db.lock().await.jobs().oneoff_holder_of_bucket(bucket) {
         Ok(None) => {}
         Ok(Some(job)) => {
             return refused(&format!(
@@ -852,7 +852,7 @@ pub async fn queue_reencrypt(
     by: &str,
     headers: &axum::http::HeaderMap,
 ) -> Vec<Result<i64, NotQueued>> {
-    let now = super::store::current_unix_seconds();
+    let now = crate::config_db::job_store::current_unix_seconds();
     let mut params = Vec::with_capacity(requests.len());
     for r in requests {
         let mut p = r.params;
@@ -873,7 +873,7 @@ pub async fn queue_reencrypt(
             .zip(&params)
             .map(|(r, params)| {
                 let params = params.as_ref().map_err(Clone::clone)?;
-                match db.maintenance_create_job(
+                match db.jobs().oneoff_create(
                     "reencrypt",
                     &r.bucket,
                     "counting",
@@ -994,42 +994,43 @@ mod tests {
     fn adoptions_never_evict_a_rewrite_failure_from_the_ring() {
         let db = crate::config_db::JobsDb::in_memory("k").unwrap();
         let id = db
-            .maintenance_create_job("reencrypt", "releases", "counting", None, "t", 1)
+            .jobs()
+            .oneoff_create("reencrypt", "releases", "counting", None, "t", 1)
             .unwrap()
             .unwrap();
-        db.maintenance_record_failure(id, "bad.bin", &format!("{REWRITE_FAILED}: x"), 200)
+        db.jobs()
+            .oneoff_record_failure(id, "bad.bin", &format!("{REWRITE_FAILED}: x"), 200)
             .unwrap();
         for i in 0..250 {
-            db.maintenance_record_adoption(
-                id,
-                &format!("late-{i}"),
-                &format!("{ADOPTED_AFTER_CUTOFF}: y"),
-            )
-            .unwrap();
-            // Failures recorded between the adoptions count only themselves.
-            if i % 50 == 0 {
-                db.maintenance_record_failure(
+            db.jobs()
+                .oneoff_record_adoption(
                     id,
-                    "flaky.bin",
-                    &format!("{REWRITE_FAILED}: z"),
-                    200,
+                    &format!("late-{i}"),
+                    &format!("{ADOPTED_AFTER_CUTOFF}: y"),
                 )
                 .unwrap();
+            // Failures recorded between the adoptions count only themselves.
+            if i % 50 == 0 {
+                db.jobs()
+                    .oneoff_record_failure(id, "flaky.bin", &format!("{REWRITE_FAILED}: z"), 200)
+                    .unwrap();
             }
         }
         let failed = db
-            .maintenance_count_failures_with_prefix(id, REWRITE_FAILED)
+            .jobs()
+            .oneoff_count_failures_with_prefix(id, REWRITE_FAILED)
             .unwrap();
         let samples = db
-            .maintenance_count_failures_with_prefix(id, ADOPTED_AFTER_CUTOFF)
+            .jobs()
+            .oneoff_count_failures_with_prefix(id, ADOPTED_AFTER_CUTOFF)
             .unwrap();
-        let row = db.maintenance_job_by_id(id).unwrap().unwrap();
+        let row = db.jobs().run(id).unwrap().unwrap();
         assert_eq!(
-            (failed, row.objects_adopted, samples),
-            (6, 250, crate::maintenance::store::ADOPTED_SAMPLES),
+            (failed, row.counters.adopted, samples),
+            (6, 250, crate::config_db::job_store::ADOPTED_SAMPLES),
             "the failing objects stay visible, every adoption counts, the keys are a sample"
         );
-        let failures = db.maintenance_list_failures(id, 1000).unwrap();
+        let failures = db.jobs().oneoff_failures(id, 1000).unwrap();
         assert!(failures.iter().any(|f| f.object_key == "bad.bin"));
     }
 

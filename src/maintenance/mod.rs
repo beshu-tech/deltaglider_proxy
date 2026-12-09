@@ -17,9 +17,9 @@
 //!
 //! Architecture (mirrors `src/replication/` / `src/lifecycle/`):
 //!
-//! - [`store`] — durable job rows in the SQLCipher JobsDb: phase +
-//!   continuation-token cursor, progress counters, leader lease,
-//!   boot-time reconcile (running → queued, cursor preserved).
+//! - `config_db::job_store` — durable job rows in the JobsDb (`job_runs`
+//!   without a rule): phase + cursor, progress counters, lease, boot-time
+//!   reconcile (running → queued, cursor preserved).
 //! - [`gate`] — the per-bucket WRITE gate. While a bucket has an active
 //!   job, S3 write requests (PUT/POST/DELETE) get `503 SlowDown`; reads
 //!   stay up (the read path handles mixed encrypted/plaintext state
@@ -48,7 +48,6 @@ pub mod live;
 pub mod migrate;
 mod paged;
 pub mod probes;
-pub mod store;
 pub mod worker;
 
 /// Wake the maintenance worker after a job row changes. Every lane waits
@@ -63,6 +62,7 @@ pub fn wake_workers(notify: &tokio::sync::Notify) {
 use std::collections::HashMap;
 
 use crate::config::{BackendEncryptionConfig, Config};
+use crate::config_db::job_store::{JobRun, RunStatus};
 use crate::storage::encrypting::{
     ENCRYPTION_KEY_ID_KEY, ENCRYPTION_MARKER_KEY, PRESENTED_MARKER_VALUE,
 };
@@ -183,39 +183,38 @@ pub fn stamped_with_key_id(user_metadata: &HashMap<String, String>, key_id: &str
 #[cfg(test)]
 use crate::storage::encrypting::strip_encryption_markers;
 
-/// Pure: the terminal status of a job that ran to its end. A job with
-/// per-object failures is never plain `completed`: `completed_with_errors`
-/// when some objects went through, `failed` when none did. Returns the
-/// status and a summary for `last_error`.
-pub fn settle_status(done: i64, skipped: i64, failed: i64) -> (&'static str, Option<String>) {
+/// Pure: the terminal status of a job that ran to its end: `failed` when
+/// objects failed and none went through, else `completed` (its failed
+/// counter tells a run with errors). Returns the status and a summary note.
+pub fn settle_status(done: i64, skipped: i64, failed: i64) -> (RunStatus, Option<String>) {
     if failed <= 0 {
-        return ("completed", None);
+        return (RunStatus::Completed, None);
     }
     let summary = format!("{failed} object(s) failed — see the job's Failures tab");
     if done <= 0 && skipped <= 0 {
-        ("failed", Some(summary))
+        (RunStatus::Failed, Some(summary))
     } else {
-        ("completed_with_errors", Some(summary))
+        (RunStatus::Completed, Some(summary))
     }
 }
 
 /// Display percent for a job ROW: 100 once completed, otherwise
 /// [`progress_percent`]. The one home for the rule both admin views
 /// (jobs.rs + the session-light bucket status) share.
-pub fn display_percent(job: &store::MaintenanceJob) -> Option<u8> {
-    match job.status.as_str() {
-        "completed" | "completed_with_errors" => Some(100),
+pub fn display_percent(job: &JobRun) -> Option<u8> {
+    match job.status {
+        RunStatus::Completed => Some(100),
         _ if job.kind == "migrate" => migrate_percent(
             &job.phase,
-            job.objects_total,
-            job.objects_done + job.objects_skipped,
+            job.counters.total,
+            job.counters.processed + job.counters.skipped,
             live::verified(job),
         ),
         _ => progress_percent(
             &job.phase,
-            job.objects_total,
-            job.objects_done,
-            job.objects_skipped,
+            job.counters.total,
+            job.counters.processed,
+            job.counters.skipped,
         ),
     }
 }
@@ -387,14 +386,20 @@ mod tests {
     }
 
     #[test]
-    fn settle_status_never_calls_a_job_with_failures_completed() {
-        assert_eq!(settle_status(10, 5, 0), ("completed", None));
-        assert_eq!(settle_status(0, 0, 0), ("completed", None));
+    fn settle_status_fails_only_a_job_where_nothing_went_through() {
+        assert_eq!(settle_status(10, 5, 0), (RunStatus::Completed, None));
+        assert_eq!(settle_status(0, 0, 0), (RunStatus::Completed, None));
         let (s, e) = settle_status(10, 0, 2);
-        assert_eq!(s, "completed_with_errors");
+        assert_eq!(s, RunStatus::Completed);
         assert!(e.unwrap().starts_with("2 object(s) failed"));
-        assert_eq!(settle_status(0, 3, 1).0, "completed_with_errors");
-        assert_eq!(settle_status(0, 0, 4).0, "failed", "all objects failed");
+        let (s, e) = settle_status(0, 3, 1);
+        assert_eq!(s, RunStatus::Completed);
+        assert!(e.is_some(), "a run with errors carries the summary");
+        assert_eq!(
+            settle_status(0, 0, 4).0,
+            RunStatus::Failed,
+            "all objects failed"
+        );
     }
 
     #[test]

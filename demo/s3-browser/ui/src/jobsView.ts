@@ -16,6 +16,8 @@ import { ruleUid } from './ruleUid';
 
 export type JobKind = 'replication' | 'lifecycle' | 'reencrypt' | 'migrate' | string;
 export type JobAction = 'pause' | 'resume' | 'run-now' | 'preview' | 'cancel' | 'delete' | 'kill';
+/** THE run status: every job kind, every API. */
+export type RunStatus = 'queued' | 'running' | 'paused' | 'cancelling' | 'cancelled' | 'deferred' | 'completed' | 'failed';
 
 export interface JobRow {
   id: string; // "replication:<rule>" | "lifecycle:<rule>" | "maintenance:<n>"
@@ -25,9 +27,8 @@ export interface JobRow {
   trigger: 'continuous' | 'scheduled' | 'oneoff' | string;
   enabled?: boolean;
   paused?: boolean;
-  /** normalized: idle|queued|running|cancelling|paused|deferred|succeeded|completed_with_errors|failed|cancelled */
-  status: string;
-  status_raw: string;
+  /** The newest run's status; `idle`: the rule never ran. */
+  status: RunStatus | 'idle';
   phase?: string;
   percent?: number | null;
   progress: {
@@ -149,7 +150,7 @@ export function runEndedMessage(row: JobRow, verb?: LifecycleVerb): { type: 'suc
     input.scanned > 0 || row.trigger === 'oneoff' ? deriveMeter(input).label : 'the Runs tab has its counts';
   const what = `${kindLabel(row.kind)} "${row.name}"`;
   if (row.status === 'failed') return { type: 'error', text: `${what}: the run failed${row.last_error ? ` — ${row.last_error}` : ''}` };
-  if (row.status === 'completed_with_errors' || row.progress.failed > 0)
+  if (row.progress.failed > 0)
     return { type: 'warning', text: `${what}: the run finished with errors — ${label}` };
   if (row.status === 'cancelled' || row.status === 'paused') return { type: 'warning', text: `${what}: the run stopped — ${label}` };
   if (row.status === 'deferred')
@@ -291,19 +292,24 @@ export function jobStrategyMix(
  * disable (the run continues); otherwise pause/disable win over the last
  * status.
  */
-export function jobStatusTone(row: Pick<JobRow, 'status' | 'paused' | 'enabled'>): string {
+type StatusInput = Pick<JobRow, 'status' | 'paused' | 'enabled'> & { progress?: { failed: number } };
+
+/** A completed run whose objects partly failed. */
+function completedWithFailures(row: StatusInput): boolean {
+  return row.status === 'completed' && (row.progress?.failed ?? 0) > 0;
+}
+
+export function jobStatusTone(row: StatusInput): string {
   if (row.status === 'running' || row.status === 'cancelling') return 'processing';
   if (row.enabled === false) return 'default';
   if (row.paused || row.status === 'paused' || row.status === 'deferred') return 'warning';
   switch (row.status) {
     case 'queued':
       return 'default';
-    case 'succeeded':
-      return 'success';
-    case 'completed_with_errors':
-      // Amber, NOT red: the sweep finished and copied everything it could —
-      // a transient per-object error doesn't make the run a failure.
-      return 'warning';
+    case 'completed':
+      // Amber, NOT red, with failed objects: the sweep finished and copied
+      // everything it could; a per-object error doesn't fail the run.
+      return completedWithFailures(row) ? 'warning' : 'success';
     case 'failed':
       return 'error';
     case 'cancelled':
@@ -318,7 +324,7 @@ export function jobStatusTone(row: Pick<JobRow, 'status' | 'paused' | 'enabled'>
  * rule does not stop the run that is going, it stops the NEXT one, so a
  * paused rule mid-run says so. Otherwise pause/disable beat the last status.
  */
-export function jobStatusLabel(row: Pick<JobRow, 'status' | 'paused' | 'enabled'>): string {
+export function jobStatusLabel(row: StatusInput): string {
   if (row.status === 'running') return row.paused ? 'running · pauses after this run' : 'running';
   if (row.status === 'cancelling') return 'cancelling';
   if (row.enabled === false) return 'disabled';
@@ -333,9 +339,8 @@ export function jobStatusLabel(row: Pick<JobRow, 'status' | 'paused' | 'enabled'
   // reason (a minute, or the rule's interval and at least 5 minutes for a full
   // disk), so no time is named.
   if (row.status === 'deferred') return 'deferred · continues at the next run';
-  // Shorten the verbose backend status for the chip; the run's error count is
-  // shown separately in the Runs table.
-  if (row.status === 'completed_with_errors') return 'completed · errors';
+  // A completed run with failed objects; the Runs table shows the count.
+  if (completedWithFailures(row)) return 'completed · errors';
   return row.status;
 }
 
@@ -360,7 +365,7 @@ export function kindLabel(kind: JobKind): string {
 
 /** AntD tag color for a job kind chip: rules blue/purple, one-offs gold. */
 /** The tag colour of a job kind: neutral for every kind. The kind is a
- *  label, not a state; a gold "Delete" next to a green "succeeded" read as
+ *  label, not a state; a gold "Delete" next to a green "completed" read as
  *  a warning (UX harvest D66). Colour is for the status tag. */
 export function kindTone(_kind: JobKind): string {
   return 'default';
@@ -648,7 +653,7 @@ export function lastReencryptText(rows: readonly JobRow[], bucket: string): { te
     return { text: `${bucket}: a re-encrypt job is still running. Wait until it finishes.`, clean: false };
   }
   switch (last.status) {
-    case 'succeeded':
+    case 'completed':
       if (failed === 0) return { text: `${bucket}: the last re-encrypt job finished with no failures.`, clean: true };
       break;
     case 'failed':
@@ -659,8 +664,8 @@ export function lastReencryptText(rows: readonly JobRow[], bucket: string): { te
     case 'cancelled':
       return { text: `${bucket}: the last re-encrypt job was cancelled before it finished.`, clean: false };
   }
-  if (failed > 0 || last.status === 'completed_with_errors') {
-    const count = failed > 0 ? `${failed.toLocaleString('en-US')} ${failed === 1 ? 'failure' : 'failures'}` : 'errors';
+  if (failed > 0) {
+    const count = `${failed.toLocaleString('en-US')} ${failed === 1 ? 'failure' : 'failures'}`;
     return { text: `${bucket}: the last re-encrypt job finished with ${count}.`, clean: false };
   }
   return { text: `${bucket}: the last re-encrypt job is ${jobStatusLabel(last)}.`, clean: false };
@@ -896,7 +901,6 @@ export function mergeDraftRules(
           enabled: undefined,
           paused: undefined,
           status: 'idle',
-          status_raw: 'draft',
           progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
           detail: {},
         },
@@ -1028,7 +1032,7 @@ export interface OutcomeMeterInput {
   copied: number;
   errors: number;
   skipped: number;
-  status: string;
+  status: JobRow['status'];
   /** Live percent for a running run; null/undefined = unknown (indeterminate). */
   percent?: number | null;
   /** Selects the words (default: replication's). */

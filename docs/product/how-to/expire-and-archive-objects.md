@@ -168,7 +168,7 @@ The design also protects you in these ways:
 
 ## Verify
 
-1. After the first run, check that the **Runs** tab of the rule shows `succeeded`, and that the number of affected objects matches the preview.
+1. After the first run, check that the **Runs** tab of the rule shows `completed`, and that the number of affected objects matches the preview.
 2. Check that an expired key is gone, or that it is in the cold prefix after an archive:
 
    ```bash

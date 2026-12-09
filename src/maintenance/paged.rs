@@ -18,8 +18,8 @@ use tracing::warn;
 use crate::config_db::JobsDb;
 use crate::job_loop::{list_retry_delay, ListFailure, Pager, LIST_ATTEMPTS};
 
-use super::store::MaintenanceJob;
 use super::worker::{check_cancel, heartbeat, stop_if_shutting_down, Holder, PhaseStop};
+use crate::config_db::job_store::JobRun;
 
 /// Objects of one page that a phase works on at the same time. One object
 /// costs several round trips (HEADs, a GET, a PUT), so one at a time made
@@ -32,7 +32,7 @@ pub(crate) const PAGE_CONCURRENCY: usize = 4;
 pub(crate) struct JobCtx<'a> {
     pub db: &'a Arc<Mutex<JobsDb>>,
     pub holder: Holder<'a>,
-    pub job: &'a MaintenanceJob,
+    pub job: &'a JobRun,
 }
 
 /// A paged phase also checks for a cancel, and saves its counters, every
@@ -434,7 +434,7 @@ async fn run_objects<S: PageStep>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::maintenance::store::current_unix_seconds;
+    use crate::config_db::job_store::current_unix_seconds;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A phase over canned pages that records what the loop asked of it.
@@ -559,15 +559,17 @@ mod tests {
             .collect()
     }
 
-    fn claimed(db: &JobsDb) -> MaintenanceJob {
+    fn claimed(db: &JobsDb) -> JobRun {
         let id = db
-            .maintenance_create_job("reencrypt", "b", "objects", None, "admin", 1)
+            .jobs()
+            .oneoff_create("reencrypt", "b", "objects", None, "admin", 1)
             .unwrap()
             .unwrap();
-        db.maintenance_claim_next_job("inst", current_unix_seconds(), 60)
+        db.jobs()
+            .oneoff_claim_next(None, "inst", current_unix_seconds(), 60)
             .unwrap()
             .unwrap();
-        db.maintenance_job_by_id(id).unwrap().unwrap()
+        db.jobs().run(id).unwrap().unwrap()
     }
 
     fn spec(resume: Option<&str>, cancel_every: Option<usize>) -> PhaseSpec<'static> {
@@ -589,7 +591,7 @@ mod tests {
 
     struct Db {
         db: Arc<Mutex<JobsDb>>,
-        job: MaintenanceJob,
+        job: JobRun,
     }
 
     fn db() -> Db {
@@ -822,7 +824,8 @@ mod tests {
 
         d.db.lock()
             .await
-            .maintenance_request_cancel(d.job.id)
+            .jobs()
+            .oneoff_request_cancel(d.job.id)
             .unwrap();
         let mut f = two_pages();
         assert_eq!(

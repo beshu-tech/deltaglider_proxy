@@ -21,6 +21,7 @@ import '@fontsource-variable/jetbrains-mono';
 import '@fontsource-variable/fraunces/full.css';
 import './theme.css';
 import { installThemeVars } from './themeVars';
+import type { RunStatus } from './jobsView';
 
 installThemeVars();
 
@@ -344,14 +345,14 @@ const RUN_BAR_CASES: Array<{
   copied: number;
   errors: number;
   skipped: number;
-  status: string;
+  status: RunStatus;
   percent?: number | null;
 }> = [
-  { label: 'Incremental (all in sync)', scanned: 3400, copied: 0, errors: 0, skipped: 3400, status: 'succeeded' },
-  { label: 'Copied a few', scanned: 3400, copied: 7, errors: 0, skipped: 3393, status: 'succeeded' },
-  { label: 'One transient error', scanned: 4100, copied: 10, errors: 1, skipped: 4089, status: 'succeeded' },
+  { label: 'Incremental (all in sync)', scanned: 3400, copied: 0, errors: 0, skipped: 3400, status: 'completed' },
+  { label: 'Copied a few', scanned: 3400, copied: 7, errors: 0, skipped: 3393, status: 'completed' },
+  { label: 'One transient error', scanned: 4100, copied: 10, errors: 1, skipped: 4089, status: 'completed' },
   { label: 'Failed, nothing copied', scanned: 58, copied: 0, errors: 58, skipped: 0, status: 'failed' },
-  { label: 'Balanced copy (60/40)', scanned: 200, copied: 120, errors: 80, skipped: 0, status: 'succeeded' },
+  { label: 'Balanced copy (60/40)', scanned: 200, copied: 120, errors: 80, skipped: 0, status: 'completed' },
   { label: 'Running (known %)', scanned: 1000, copied: 400, errors: 0, skipped: 0, status: 'running', percent: 40 },
   { label: 'Running (unknown %)', scanned: 0, copied: 120, errors: 0, skipped: 0, status: 'running', percent: null },
   { label: 'Cancelled', scanned: 500, copied: 30, errors: 0, skipped: 470, status: 'cancelled' },

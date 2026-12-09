@@ -33,7 +33,6 @@ const row: JobRow = {
   enabled: true,
   paused: false,
   status: 'idle',
-  status_raw: 'idle',
   progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
   detail: {},
 };
@@ -212,7 +211,7 @@ test('a run-now ends with a toast that counts what it did', async () => {
   http.on('GET', `/_/api/admin/jobs/${ID}/runs`, () => json({
     runs: [{
       id: 7, triggered_by: 'run-now', started_at: Math.floor(Date.now() / 1000), finished_at: Math.floor(Date.now() / 1000),
-      status: 'succeeded', status_raw: 'succeeded', objects_scanned: 40, objects_processed: 2, objects_skipped: 38,
+      status: 'completed', objects_scanned: 40, objects_processed: 2, objects_skipped: 38,
       objects_deleted: 2, objects_moved: 0, objects_copied: 0, bytes: 3, errors: 0,
     }],
   }));

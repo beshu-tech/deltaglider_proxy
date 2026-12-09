@@ -19,7 +19,6 @@ const job: JobRow = {
   scope: { bucket: 'releases', target: 'aws-dr' },
   trigger: 'oneoff',
   status: 'running',
-  status_raw: 'running',
   phase: 'copy',
   percent: null,
   progress: { processed: 10, bytes: 0, failed: 0, skipped: 0 },

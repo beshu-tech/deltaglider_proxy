@@ -920,7 +920,7 @@ async fn async_main(
     if let Some(db) = jobs_db.as_ref() {
         let db = db.lock().await;
         write_gate.sync_from(&db);
-        if let Ok(arms) = db.maintenance_gate_arms() {
+        if let Ok(arms) = db.jobs().oneoff_gate_arms() {
             for a in arms {
                 tracing::info!("maintenance: re-arming write gate for '{}'", a.key);
             }
@@ -954,7 +954,8 @@ async fn async_main(
     if let Some(db) = jobs_db.as_ref() {
         let active: std::collections::HashSet<String> = {
             let db = db.lock().await;
-            db.maintenance_active_transient_keys()
+            db.jobs()
+                .oneoff_active_transient_keys()
                 .unwrap_or_default()
                 .into_iter()
                 .collect()

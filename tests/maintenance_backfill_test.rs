@@ -410,7 +410,7 @@ async fn backfill_stamps_canonical_metadata_and_preserves_served_time() {
         .find(|j| j["kind"] == "backfill-metadata")
         .expect("backfill job row")
         .clone();
-    assert_eq!(job["status_raw"], "completed", "job: {job}");
+    assert_eq!(job["status"], "completed", "job: {job}");
     assert_eq!(job["progress"]["processed"], 1, "job: {job}");
     assert_eq!(job["progress"]["failed"], 0, "job: {job}");
     assert!(

@@ -1439,7 +1439,7 @@ async fn test_delete_jobs_delete_folders_on_the_server() {
             .find(|j| j["id"] == format!("maintenance:{id}"))
             .unwrap_or_else(|| panic!("job {id} not listed: {all}"));
         assert_eq!(row["kind"], "delete", "{row}");
-        assert_eq!(row["status"], "succeeded", "{row}");
+        assert_eq!(row["status"], "completed", "{row}");
         assert_eq!(row["progress"]["processed"], 1_206, "{row}");
     }
 }
