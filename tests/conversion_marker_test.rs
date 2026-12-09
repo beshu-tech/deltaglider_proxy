@@ -1100,6 +1100,8 @@ async fn a_job_without_a_run_never_extends_a_replayed_marker() {
         "convreopen",
         N,
         &[
+            // The job must not close the marker before the test reads it.
+            STALL,
             ("DGP_TEST_CONVERSION_GRACE_SECS", "0"),
             ("DGP_TEST_CONVERSION_WINDOW_SECS", "3"),
         ],
