@@ -105,9 +105,10 @@ pub trait CoordinationLease: Send + Sync {
 /// Node-local lease in the jobs DB. This is the single-instance default:
 /// correct within one node's process restarts, invisible to peers. Selecting
 /// this impl is what "HA inactive" means: no coordination bucket, no S3
-/// traffic. A rule kind's lease is its `job_rules` row. A one-off's bucket
-/// is already held node-locally by its claim (one active holder per bucket,
-/// `idx_job_runs_bucket_holder`), so its bucket lease here is always granted.
+/// traffic. A rule kind's lease is its `job_rules` row. A one-off is already
+/// held node-locally by its claim (one active holder per bucket,
+/// `idx_job_runs_bucket_holder`; one active verify per rule), so its lease
+/// here is always granted.
 pub struct LocalLease {
     db: Arc<Mutex<JobsDb>>,
 }
@@ -123,12 +124,15 @@ enum LocalRow {
     Rule(RuleKind),
     /// A one-off's bucket: the claim's row is the node-local holder.
     Bucket,
+    /// A verify of a rule: its claimed run row (one active per rule).
+    Verify,
 }
 
 fn local_row(kind: Kind) -> Result<LocalRow, LeaseError> {
     namespace_of(kind)?;
     Ok(match kind.rule_kind() {
         Some(rule) => LocalRow::Rule(rule),
+        None if kind == Kind::Verify => LocalRow::Verify,
         None => LocalRow::Bucket,
     })
 }
@@ -187,6 +191,10 @@ impl CoordinationLease for LocalLease {
             LocalRow::Bucket => db
                 .jobs()
                 .oneoff_holder_of_bucket(rule)
+                .map(|h| h.is_some_and(|j| j.lease_expires_at.is_some_and(|at| at >= now))),
+            LocalRow::Verify => db
+                .jobs()
+                .oneoff_latest_verify(rule, true)
                 .map(|h| h.is_some_and(|j| j.lease_expires_at.is_some_and(|at| at >= now))),
         }
         .map_err(LeaseError::backend)

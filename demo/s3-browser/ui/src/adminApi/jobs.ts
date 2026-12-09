@@ -2,6 +2,7 @@
 import { adminJson, adminPostOrRefusal, adminRequest, confirmHeaderMap, safeJson } from './core';
 import type { AtomicWritesRefusal, ConfirmHeaders } from './core';
 import { JOBS_START_PATH, startJobRequest } from './bulkObjects';
+import type { JobStarted } from './bulkObjects';
 import type { JobAction, JobRow, RunStatus } from '../jobsView';
 
 interface JobsOverview {
@@ -200,24 +201,28 @@ export async function getJobs(): Promise<JobsOverview> {
 }
 
 /**
- * On-demand source-vs-dest parity audit for a replication rule.
- * Server-side background job. POST kicks one off (202 + running status); the
- * result is persisted server-side so it survives navigation + restart. Poll
- * `getVerifyStatus` for progress + the final verdict.
+ * The Verify of a replication rule: its newest `verify` job run and the kept
+ * result. A verify starts at `POST /jobs` (`startVerifyParity`) and stops like
+ * every run (`cancelVerifyParity`); the result survives navigation + restart.
  */
 export interface ParityStatus {
-  status: 'idle' | 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled';
+  /** The newest verify run's status; `idle` when the rule has none. */
+  status: 'idle' | RunStatus;
+  /** That run (`maintenance:<job_id>` in the jobs API). */
+  job_id?: number;
+  scope?: VerifyScope;
   /** Objects done in the current `phase`. */
   progress_scanned: number;
   /** Objects of the current `phase` (0/absent = unknown → indeterminate bar). */
   progress_total?: number;
-  /** What a running audit does now (absent when none runs). */
+  /** What an active run does now. */
   phase?: ParityPhase;
   scanned_at?: number;
   outcome?: ParityOutcome;
-  /** While an audit runs: the result of the previous one (shown dimmed). */
+  /** While a run is active: the result of the previous one (shown dimmed). */
   previous_outcome?: ParityOutcome;
   previous_scanned_at?: number;
+  /** Why the run failed, or why a queued run waits. */
   error?: string;
 }
 
@@ -225,32 +230,26 @@ export interface ParityStatus {
  *  could not read. */
 export type VerifyScope = 'all' | 'unresolved';
 
-/** POST: start (or report) the background parity audit. `unresolved` re-checks
- *  only the objects the last audit could not read (409 when there are none). */
-export async function startVerifyParity(
-  ruleName: string,
-  scope: VerifyScope = 'all',
-): Promise<ParityStatus> {
-  const query = scope === 'unresolved' ? '?scope=unresolved' : '';
-  return adminJson(`/api/admin/jobs/replication:${encodeURIComponent(ruleName)}/verify${query}`, {
+/** Start a verify job of the rule. `unresolved` re-checks only the objects
+ *  the last audit could not read (409 when there are none). */
+export async function startVerifyParity(ruleName: string, scope: VerifyScope = 'all'): Promise<JobStarted> {
+  return adminJson(JOBS_START_PATH, {
     method: 'POST',
+    body: startJobRequest('verify', { rule: ruleName, scope }),
     context: scope === 'unresolved' ? 'Re-check unread objects' : 'Verify replication parity',
   });
 }
 
-/** GET: poll the current parity audit status / last result (no scan started). */
+/** The rule's verify view (starts nothing). */
 export async function getVerifyStatus(ruleName: string): Promise<ParityStatus> {
   return adminJson(`/api/admin/jobs/replication:${encodeURIComponent(ruleName)}/verify`, {
     context: 'Verify status',
   });
 }
 
-/** POST: cancel a running parity audit. */
-export async function cancelVerifyParity(ruleName: string): Promise<ParityStatus> {
-  return adminJson(`/api/admin/jobs/replication:${encodeURIComponent(ruleName)}/verify/cancel`, {
-    method: 'POST',
-    context: 'Cancel verification',
-  });
+/** Cancel a verify run, like any one-off run. */
+export async function cancelVerifyParity(jobId: number): Promise<unknown> {
+  return runJobAction(`maintenance:${jobId}`, 'cancel');
 }
 
 /** One job row by id (also a one-off that the list no longer carries). */

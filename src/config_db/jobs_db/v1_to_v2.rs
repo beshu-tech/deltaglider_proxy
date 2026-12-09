@@ -29,6 +29,7 @@ pub(crate) const V1_RUN_TABLES: &[&str] = &[
     "replication_state",
     "maintenance_failures",
     "maintenance_jobs",
+    "replication_parity",
 ];
 
 /// Refuse a v1 file that holds an active one-off job. Reads only: the file

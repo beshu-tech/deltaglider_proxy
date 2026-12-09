@@ -12,6 +12,7 @@ import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const VERIFY = '/_/api/admin/jobs/replication:copyHzToBackup/verify';
+const START = '/_/api/admin/jobs';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -32,8 +33,8 @@ function partial(unresolved: number, kept: number, rechecked_at?: number, error?
 function serve(outcome: ParityOutcome) {
   const http = mockFetch();
   http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
-  http.on('GET', VERIFY, json({ status: 'done', progress_scanned: 0, progress_total: 0, outcome }));
-  http.on('POST', VERIFY, json({ status: 'running', progress_scanned: 0, progress_total: 36 }, 202));
+  http.on('GET', VERIFY, json({ status: 'completed', job_id: 6, progress_scanned: 0, progress_total: 0, outcome }));
+  http.on('POST', START, json({ job_id: 7, id: 'maintenance:7' }, 202));
   return http;
 }
 
@@ -46,8 +47,12 @@ test('the banner re-checks only the objects that could not be read', async () =>
   // The concurrency hint waits until a re-check also fails.
   expect(screen.queryByText('DGP_PARITY_HEAD_CONCURRENCY')).toBeNull();
   await userEvent.setup().click(button);
-  await waitFor(() => expect(http.callsTo('POST', VERIFY)).toHaveLength(1));
-  expect(http.callsTo('POST', VERIFY)[0].path).toBe(`${VERIFY}?scope=unresolved`);
+  // A verify is a job: it starts at POST /jobs with its rule and scope.
+  await waitFor(() => expect(http.callsTo('POST', START)).toHaveLength(1));
+  expect(http.callsTo('POST', START)[0].body).toEqual({
+    kind: 'verify',
+    params: { rule: 'copyHzToBackup', scope: 'unresolved' },
+  });
 });
 
 test('a capped list says how many objects the re-check reads', async () => {

@@ -27,6 +27,7 @@ import {
   computeRate,
   conflictPolicyLabel,
   fixActionMeta,
+  isActiveJobStatus,
   parityKindMeta,
   rerunVerdictMeta,
   stepPendingReverify,
@@ -181,7 +182,9 @@ export default function VerifyTab({ ruleName }: Props) {
 
   const s = status.data;
   const cancelling = s?.status === 'cancelling' || cancel.isPending;
-  const running = s?.status === 'running' || cancelling || start.isPending;
+  // The verify is a job run: queued, running or cancelling is active.
+  const active = !!s && s.status !== 'idle' && isActiveJobStatus(s.status);
+  const running = active || cancelling || start.isPending;
   // While an audit runs, the server hands over the previous verdict apart
   // (`previous_outcome`); it stays in view, dimmed, under the live progress.
   const outcome = s?.outcome ?? (running ? s?.previous_outcome : undefined);
@@ -196,8 +199,11 @@ export default function VerifyTab({ ruleName }: Props) {
   const recheck = () => {
     if (!blocked) start.mutate('unresolved');
   };
-  const rechecking = running && start.variables === 'unresolved';
-  const onCancel = () => cancel.mutate();
+  const rechecking = running && (s?.scope ?? start.variables) === 'unresolved';
+  const jobId = s?.job_id;
+  const onCancel = () => {
+    if (jobId != null) cancel.mutate(jobId);
+  };
   // The one executable per-finding fix: run the rule, then re-verify once the
   // run settles. Run-now answers 202 while the run still holds the lease, and
   // the verify endpoint 409s until that lease is released.

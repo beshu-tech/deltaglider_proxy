@@ -362,6 +362,8 @@ export function kindLabel(kind: JobKind): string {
       return 'Copy';
     case 'move':
       return 'Move';
+    case 'verify':
+      return 'Verify';
     default:
       return kind;
   }
@@ -993,6 +995,8 @@ function kindWords(kind: JobKind, verb?: LifecycleVerb): KindWords {
       return { done: 'copied', skipped: 'kept an existing object', nothing: 'nothing to copy' };
     case 'move':
       return { done: 'copied', skipped: 'kept an existing object', nothing: 'nothing to move' };
+    case 'verify':
+      return { done: 'matched', skipped: 'not read', nothing: 'nothing to compare' };
     default:
       return { done: 'processed', skipped: 'skipped', nothing: 'nothing to do' };
   }
@@ -1027,6 +1031,14 @@ export function phaseWord(kind: JobKind, phase: string | null | undefined): stri
       return 'copying';
     case 'deleting':
       return 'deleting';
+    case 'listing_source':
+      return 'listing the source';
+    case 'listing_destination':
+      return 'listing the destination';
+    case 'reading':
+      return 'reading metadata';
+    case 'comparing':
+      return 'comparing';
     default:
       return null;
   }
@@ -1358,6 +1370,13 @@ export function oneOffDefinition(row: JobRow, nowSec: number): Array<[string, st
       out.push(['Existing objects', d.no_overwrite ? 'kept, except the ones chosen to replace' : 'replaced']);
   } else if (row.scope.target) {
     out.push(['Target', row.scope.target]);
+  }
+  if (row.kind === 'verify') {
+    if (typeof d.rule === 'string') out.push(['Rule', d.rule]);
+    out.push([
+      'Reads',
+      d.scope === 'unresolved' ? 'only the objects the last verify could not read' : 'every object of the rule',
+    ]);
   }
   if (row.kind === 'backfill-metadata' && typeof d.refresh_last_modified === 'boolean')
     out.push([

@@ -33,29 +33,28 @@ use super::planner::{
 };
 use super::remediation::{analyze_finding, FindingFacts, Remediation};
 
-/// Live-progress + cancel control for a background parity audit. The driver
-/// reports `objects scanned so far` into the parity row (throttled — every
-/// `PROGRESS_FLUSH_EVERY_N_PAGES` pages), and checks for cancellation. Cancel uses
-/// TWO signals: a fast in-process `AtomicBool` (no lock, checked every page)
-/// AND the durable `cancelling` DB row (checked at phase boundaries — covers a
-/// cancel from ANOTHER instance / after a restart, where the in-process flag is
-/// absent). Passing `None` runs without progress/cancel (no-DB fallback path).
+/// Progress and stop of a Verify run: the audit writes its phase and its
+/// count of the phase onto the run's row (throttled, see
+/// `PROGRESS_FLUSH_EVERY_N_PAGES`) and stops through the run's `Control`.
+/// Passing `None` runs without either (a test, or a kernel caller).
 pub struct ParityProgress<'a> {
-    pub db: &'a tokio::sync::Mutex<JobsDb>,
-    pub rule: &'a str,
-    /// In-process cancel flag set by this instance's `verify_cancel`.
-    pub cancel: &'a std::sync::atomic::AtomicBool,
+    db: &'a tokio::sync::Mutex<JobsDb>,
+    /// The verify run (`job_runs.id`).
+    run_id: i64,
+    control: &'a crate::jobs::Control,
     /// The object counts of the previous audit (source, destination), the
     /// first estimate of each listing phase. 0 = unknown.
-    pub estimate: (u64, u64),
+    estimate: (u64, u64),
+    /// The current phase and its total (0 = unknown).
+    phase: parking_lot::Mutex<(ParityPhase, u64)>,
 }
 
 /// What a running audit is doing. Each phase counts OBJECTS against its own
 /// total, so the bar never mixes units: the listing phases count listed
 /// objects (total = the previous audit's count of that side, an estimate),
 /// `reading` counts objects whose metadata it read (total exact), and
-/// `comparing` has no count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// `comparing` has no count. The run row's `phase` holds its word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ParityPhase {
     ListingSource,
@@ -64,20 +63,27 @@ pub enum ParityPhase {
     Comparing,
 }
 
-/// The phase of each running audit, by rule. In memory and node-local, like
-/// the live walk progress: a running audit exists only in its process.
-static PARITY_PHASE: std::sync::LazyLock<
-    parking_lot::Mutex<std::collections::HashMap<String, ParityPhase>>,
-> = std::sync::LazyLock::new(Default::default);
+impl ParityPhase {
+    /// The word of the run row's `phase`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ListingSource => "listing_source",
+            Self::ListingDestination => "listing_destination",
+            Self::Reading => "reading",
+            Self::Comparing => "comparing",
+        }
+    }
 
-/// The phase of the running audit of `rule`, if one runs here.
-pub fn parity_phase(rule: &str) -> Option<ParityPhase> {
-    PARITY_PHASE.lock().get(rule).copied()
-}
-
-/// Forget the phase of `rule`'s audit (it settled).
-pub fn clear_parity_phase(rule: &str) {
-    PARITY_PHASE.lock().remove(rule);
+    pub fn parse(s: &str) -> Option<Self> {
+        [
+            Self::ListingSource,
+            Self::ListingDestination,
+            Self::Reading,
+            Self::Comparing,
+        ]
+        .into_iter()
+        .find(|p| p.as_str() == s)
+    }
 }
 
 /// Progress of the `reading` phase, in objects. A key read on both sides
@@ -136,19 +142,19 @@ fn should_flush_now(page: u64, every: u64, elapsed_ms: u64, min_interval_ms: u64
     should_flush(page, every) || elapsed_ms >= min_interval_ms
 }
 
-/// Sentinel error string an audit returns when cancelled, so the caller can
-/// settle the row as `cancelled` rather than `failed`. `ponytail`: a sentinel
-/// over a custom error enum — the audit's error channel is already `String`,
-/// and cancel is the single case that needs distinguishing.
+/// Sentinel error string an audit returns when its run stops, so the job
+/// asks the run's `Control` why. `ponytail`: a sentinel over a custom error
+/// enum — the audit's error channel is already `String`, and a stop is the
+/// single case that needs distinguishing.
 pub const CANCELLED: &str = "__parity_cancelled__";
 
-/// Monotonic counter bumped each time a background parity audit SETTLES
-/// (done/failed/cancelled). Mirrors `IAM_VERSION` — lets integration tests poll
+/// Monotonic counter bumped each time a verify run SETTLES (completed,
+/// failed, cancelled). Mirrors `IAM_VERSION` — lets integration tests poll
 /// `parity` of `GET …/versions` for a deterministic completion barrier instead of
 /// sleeping. Process-local (one per proxy), matching one-process-per-TestServer.
 static PARITY_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Bump on settle. Call AFTER the terminal status row is written so a poller
+/// Bump on settle. Call AFTER the terminal run row is written so a poller
 /// that sees the new version also sees the settled row.
 pub fn bump_parity_version() -> u64 {
     PARITY_VERSION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
@@ -159,41 +165,55 @@ pub fn current_parity_version() -> u64 {
     PARITY_VERSION.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-impl ParityProgress<'_> {
-    /// Fast in-process cancel check (no lock) — every page.
-    fn cancelled_local(&self) -> bool {
-        self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+impl<'a> ParityProgress<'a> {
+    pub(crate) fn new(
+        db: &'a tokio::sync::Mutex<JobsDb>,
+        run_id: i64,
+        control: &'a crate::jobs::Control,
+        estimate: (u64, u64),
+    ) -> Self {
+        Self {
+            db,
+            run_id,
+            control,
+            estimate,
+            phase: parking_lot::Mutex::new((ParityPhase::ListingSource, 0)),
+        }
     }
 
-    /// Cancel check at phase boundaries OUTSIDE the per-page loop (the
-    /// resolve/HEAD-burst tail can be slow on a cold cache). Checks the
-    /// in-process flag first (cheap), then the durable `cancelling` row (covers
-    /// a cancel from another instance / after a restart).
+    /// The stop of the run, without a DB read (the `Control` watcher reads it).
+    fn stop_now(&self) -> Option<crate::jobs::Stop> {
+        self.control.stop_now()
+    }
+
+    /// Stop check at phase boundaries OUTSIDE the per-page loop (the
+    /// resolve/HEAD-burst tail can be slow on a cold cache): reads the DB.
     async fn check_cancel(&self) -> Result<(), String> {
-        if self.cancelled_local() {
-            return Err(CANCELLED.to_string());
-        }
-        let db = self.db.lock().await;
-        if matches!(db.parity_status(self.rule).ok().flatten(), Some(s) if s == "cancelling") {
-            return Err(CANCELLED.to_string());
-        }
-        Ok(())
+        self.control
+            .check()
+            .await
+            .map_err(|_| CANCELLED.to_string())
     }
 
     /// Enter a phase: its count starts at 0 against `total` (0 = unknown).
     /// Best-effort; a failed write just leaves the bar indeterminate.
     async fn set_phase(&self, phase: ParityPhase, total: u64) {
-        PARITY_PHASE.lock().insert(self.rule.to_string(), phase);
-        let now = super::current_unix_seconds();
-        let db = self.db.lock().await;
-        let _ = db.parity_result_set_phase(self.rule, total as i64, now);
+        *self.phase.lock() = (phase, total);
+        self.flush_scanned(0).await;
     }
 
-    /// Best-effort write of the running objects-examined counter.
+    /// Best-effort write of the phase and its running count onto the run.
     async fn flush_scanned(&self, scanned: u64) {
+        let (phase, total) = *self.phase.lock();
+        let counters = crate::config_db::job_store::RunCounters {
+            total: Some(total as i64),
+            processed: scanned as i64,
+            ..Default::default()
+        };
         let db = self.db.lock().await;
-        let now = super::current_unix_seconds();
-        let _ = db.parity_result_progress(self.rule, scanned as i64, now);
+        let _ = db
+            .jobs()
+            .oneoff_update_progress(self.run_id, phase.as_str(), &counters, None);
     }
 }
 
@@ -1422,8 +1442,9 @@ async fn scan_prefix(
         Ok(end) => Ok((end.budget_spent, step.seen)),
         Err(Stop::Deferred(why)) if why == SCAN_CAP => Ok((true, step.seen)),
         Err(Stop::Failed(e) | Stop::FailedTransient(e)) => Err(e),
-        Err(Stop::Cancelled) => Err(CANCELLED.to_string()),
-        Err(other) => Err(other.to_string()),
+        Err(Stop::Deferred(why)) => Err(why),
+        // The job reads the reason from the run's Control.
+        Err(_) => Err(CANCELLED.to_string()),
     }
 }
 
@@ -1459,9 +1480,13 @@ where
             return Err(Stop::Deferred(SCAN_CAP.into()));
         }
         if let Some(p) = self.progress {
-            // Fast cancel check every page: an in-process AtomicBool, no lock.
-            if p.cancelled_local() {
-                return Err(Stop::Cancelled);
+            // Stop check every page: the run's Control, no DB read.
+            if let Some(stop) = p.stop_now() {
+                return Err(stop);
+            }
+            let stall = crate::maintenance::paged::object_stall_ms();
+            if stall > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(stall)).await;
             }
             // A throttled progress write: after N pages or 250 ms, whichever comes first.
             let elapsed_ms = self
@@ -2676,24 +2701,40 @@ mod tests {
             .collect()
     }
 
+    /// A Verify writes its phase and count onto its run row, and stops on
+    /// the run's cancel.
     #[tokio::test]
-    async fn check_cancel_honours_in_process_flag_without_a_db_hit() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let db = tokio::sync::Mutex::new(crate::config_db::JobsDb::in_memory("t").unwrap());
-        let flag = AtomicBool::new(true);
-        let p = ParityProgress {
-            db: &db,
-            rule: "r",
-            cancel: &flag,
-            estimate: (0, 0),
+    async fn progress_goes_to_the_run_row_and_a_cancel_stops_the_audit() {
+        use crate::config_db::job_store::RunStatus;
+        let db = std::sync::Arc::new(tokio::sync::Mutex::new(
+            crate::config_db::JobsDb::in_memory("t").unwrap(),
+        ));
+        let id = {
+            let db = db.lock().await;
+            let id = db
+                .jobs()
+                .oneoff_create("verify", "b", "", None, "admin", 1)
+                .unwrap()
+                .unwrap();
+            db.jobs().oneoff_claim_next(None, "w", 1, 60).unwrap();
+            id
         };
-        assert!(p.cancelled_local());
-        assert_eq!(p.check_cancel().await.unwrap_err(), CANCELLED);
-        // Cleared flag → local check is false (DB branch would run; here the row
-        // is absent so it returns Ok).
-        flag.store(false, Ordering::Relaxed);
-        assert!(!p.cancelled_local());
+        let control =
+            crate::jobs::Control::of_run(db.clone(), id, crate::background::LeaseAlive::always());
+        let p = ParityProgress::new(&db, id, &control, (0, 0));
+        p.set_phase(ParityPhase::Reading, 40).await;
+        p.flush_scanned(7).await;
+        let row = db.lock().await.jobs().run(id).unwrap().unwrap();
+        assert_eq!(row.phase, "reading");
+        assert_eq!((row.counters.processed, row.counters.total), (7, Some(40)));
         assert!(p.check_cancel().await.is_ok());
+        assert!(p.stop_now().is_none());
+
+        db.lock().await.jobs().oneoff_request_cancel(id).unwrap();
+        assert_eq!(p.check_cancel().await.unwrap_err(), CANCELLED);
+        assert_eq!(p.stop_now(), Some(crate::jobs::Stop::Cancelled));
+        let row = db.lock().await.jobs().run(id).unwrap().unwrap();
+        assert_eq!(row.status, RunStatus::Cancelling);
     }
 
     #[test]

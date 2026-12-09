@@ -769,10 +769,13 @@ pub async fn bucket_status(
             .oneoff_active_for_bucket(&bucket.to_ascii_lowercase())
     })
     .await?;
-    let (bulk, mut holding): (Vec<_>, Vec<_>) = jobs
+    let (bulk, others): (Vec<_>, Vec<_>) = jobs
         .into_iter()
         .partition(|j| super::objects::BULK_KINDS.contains(&j.kind.as_str()));
-    let job = (!holding.is_empty()).then(|| holding.remove(0));
+    // Only a kind that holds the bucket is its `active` job (a verify reads).
+    let job = others
+        .into_iter()
+        .find(|j| crate::jobs::Kind::parse(&j.kind).is_some_and(crate::jobs::Kind::holds_bucket));
     // `active` is the job row (until it settles); `writes_blocked` is the
     // write gate.
     // They differ: a cancelled migrate releases the source while it still

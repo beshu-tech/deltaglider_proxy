@@ -36,7 +36,7 @@ pub use rules::{RuleKind, RuleState};
 pub use runs::{RunPageFilter, RunSelector, RunStatusFilter};
 pub use status::RunStatus;
 
-use rusqlite::{params, Connection, ToSql};
+use rusqlite::{Connection, ToSql};
 use serde::{Deserialize, Serialize};
 
 use super::{ConfigDbError, JobsDb};
@@ -280,17 +280,6 @@ impl LeaseRow {
         }
     }
 
-    /// The Verify lease of a replication rule (`replication_parity`).
-    pub(crate) fn parity(rule: &str) -> Self {
-        Self {
-            table: "replication_parity",
-            owner_col: "leader_instance_id",
-            expires_col: "leader_expires_at",
-            key_sql: "rule_name = ?",
-            keys: vec![rule.to_string().into()],
-        }
-    }
-
     fn params<'p>(
         &'p self,
         before: &[&'p dyn ToSql],
@@ -432,18 +421,6 @@ pub(crate) fn lease_is_held(
         |r| r.get(0),
     )?;
     Ok(held > 0)
-}
-
-/// Clear every expired Verify lease (boot reconcile of `replication_parity`).
-pub(crate) fn clear_stale_parity_leases(
-    conn: &Connection,
-    now: i64,
-) -> Result<usize, ConfigDbError> {
-    Ok(conn.execute(
-        "UPDATE replication_parity SET leader_instance_id = NULL, leader_expires_at = NULL
-          WHERE leader_expires_at IS NOT NULL AND leader_expires_at < ?",
-        params![now],
-    )?)
 }
 
 #[cfg(test)]

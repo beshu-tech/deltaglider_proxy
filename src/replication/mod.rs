@@ -7,8 +7,9 @@
 //! Module layout:
 //! - `planner` — pure functions (rewrite_key, should_replicate,
 //!   plan_batch). No I/O; heavily unit-tested.
-//! - `parity_store` — the Verify result + cache and the object-failure
+//! - `parity_store` — the kept Verify result + cache and the object-failure
 //!   ledger (rules, runs and failures live in `config_db::job_store`).
+//! - `verify` — the `verify` job kind (the parity audit as a one-off run).
 //! - `worker` — async copy loop. Calls engine.retrieve on source,
 //!   engine.store on destination. Added later.
 //!
@@ -25,12 +26,13 @@ pub mod parity_store;
 pub mod planner;
 pub mod remediation;
 pub mod scheduler;
+pub mod verify;
 pub mod walk;
 pub mod worker;
 
 pub use backend_gate::RunHealthGate;
 pub use parity::{parity_audit, parity_recheck_unresolved, ParityOutcome};
-pub use parity_store::{current_unix_seconds, ObjectFailure, ParityResultRow};
+pub use parity_store::{current_unix_seconds, ObjectFailure, VerifyResult};
 pub use planner::{
     destination_covers_source, normalize_prefix, plan_batch, rewrite_key, should_replicate,
     BatchPlan, Decision,

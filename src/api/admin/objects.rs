@@ -486,7 +486,7 @@ pub struct JobStarted {
 }
 
 impl JobStarted {
-    fn accepted(job_id: i64) -> (StatusCode, Json<Self>) {
+    pub(crate) fn accepted(job_id: i64) -> (StatusCode, Json<Self>) {
         let id = format!("maintenance:{job_id}");
         (StatusCode::ACCEPTED, Json(Self { job_id, id }))
     }

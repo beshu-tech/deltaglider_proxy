@@ -399,22 +399,14 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         .route("/_/api/admin/jobs/{id}", get(admin::jobs_get))
         .route("/_/api/admin/jobs/{id}/runs", get(admin::jobs_runs))
         .route("/_/api/admin/jobs/{id}/failures", get(admin::jobs_failures))
-        // `verify` is a LITERAL segment handling BOTH GET (poll status) and POST
-        // (kick off the background audit). It must carry the POST too: a literal
-        // path segment shadows the `:action` param at this position, so routing
-        // POST through `:action` here would 405. pause/resume/run-now still go
-        // via `:action`.
+        // `verify`: the rule's newest verify run and its kept result (a
+        // verify starts at `POST /jobs`; a literal segment shadows `:action`).
         .route(
             "/_/api/admin/jobs/{id}/verify",
-            get(admin::jobs_verify_status).post(admin::jobs_verify_start),
-        )
-        .route(
-            "/_/api/admin/jobs/{id}/verify/cancel",
-            post(admin::jobs_verify_cancel),
+            get(admin::jobs_verify_status),
         )
         // `preview`: GET polls the progress of a running preview walk, POST
-        // is the preview action (a literal segment shadows `:action`, as
-        // for `verify` above).
+        // is the preview action (a literal segment shadows `:action`).
         .route(
             "/_/api/admin/jobs/{id}/preview",
             get(admin::jobs_preview_status).post(admin::jobs_preview),

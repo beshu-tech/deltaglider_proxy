@@ -4,7 +4,8 @@
  * progress names its phase, an audit that did not finish says so, and the
  * audit buttons are off (with the reason) while a run of the rule copies.
  */
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { ParityOutcome } from '../adminApi';
 import VerifyTab from '../components/jobs/VerifyTab';
@@ -83,9 +84,18 @@ test('a failed audit shows the server error, not a generic hint', async () => {
 });
 
 test('while a run of the rule copies, the audit button is off and says why', async () => {
-  serve({ status: 'done', progress_scanned: 0, progress_total: 0, outcome: safe }, 'running');
+  serve({ status: 'completed', progress_scanned: 0, progress_total: 0, outcome: safe }, 'running');
   renderWithQuery(<VerifyTab ruleName={RULE} />);
   const button = await screen.findByRole('button', { name: /Re-audit/ });
   expect(await screen.findByRole('note')).toHaveTextContent(/run of this rule is in progress/);
   expect(button).toBeDisabled();
+});
+
+test('a queued verify shows as active, and Cancel stops its job run', async () => {
+  const http = serve({ status: 'queued', job_id: 9, progress_scanned: 0, progress_total: 0 });
+  const cancel = '/_/api/admin/jobs/maintenance%3A9/cancel';
+  http.on('POST', cancel, json({ status: 'cancelling' }));
+  renderWithQuery(<VerifyTab ruleName={RULE} />);
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(http.callsTo('POST', cancel)).toHaveLength(1));
 });

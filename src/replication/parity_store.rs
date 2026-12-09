@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The replication tables outside the job spine: the Verify (parity)
-//! result and its per-object cache, and the consecutive-failure ledger that
-//! poison-skips an object. Their rows are rule-keyed; a rule delete purges
-//! them (`JobStore::rules_reconcile`).
+//! The replication tables outside the job spine: the kept Verify result
+//! of each rule and its per-object cache, and the consecutive-failure ledger
+//! that poison-skips an object. Their rows are rule-keyed; a rule delete
+//! purges them (`JobStore::rules_reconcile`). A Verify run itself (status,
+//! progress, lease) is a `verify` row of the job spine.
 
-use crate::config_db::job_store::{self, LeaseRow};
 use crate::config_db::{ConfigDbError, JobsDb};
 use rusqlite::{params, OptionalExtension};
 
@@ -332,269 +332,53 @@ impl JobsDb {
         Ok(removed)
     }
 
-    // ── Parity RESULT cache + background-job lease (v19) ──────────────────────
+    // ── The kept Verify result ──────────────────────────────────────────────
 
-    /// Load the cached parity result row for a rule (status + last outcome).
-    pub fn parity_result_load(&self, rule: &str) -> Result<Option<ParityResultRow>, ConfigDbError> {
-        let row = self
-            .conn
-            .query_row(
-                "SELECT status, scanned_at, progress_scanned, progress_total, outcome_json, last_error
-                 FROM replication_parity WHERE rule_name = ?",
-                [rule],
-                |r| {
-                    Ok(ParityResultRow {
-                        status: r.get(0)?,
-                        scanned_at: r.get(1)?,
-                        progress_scanned: r.get(2)?,
-                        progress_total: r.get(3)?,
-                        outcome_json: r.get(4)?,
-                        last_error: r.get(5)?,
-                    })
-                },
-            )
-            .optional()?;
-        Ok(row)
-    }
-
-    /// Mark a rule's parity audit as RUNNING (clears the prior outcome's error,
-    /// keeps the last outcome_json visible while the new scan runs). `est_total`
-    /// seeds `progress_total` with an ESTIMATE (the prior run's object count) so
-    /// the bar goes determinate from the first poll instead of showing a rising
-    /// count against a zero denominator (the "looked frozen" kill). Each phase
-    /// then sets its own total (`parity_result_set_phase`). Pass
-    /// 0 on a first-ever run (no prior estimate → indeterminate, as before).
-    pub fn parity_result_set_running(
-        &self,
-        rule: &str,
-        est_total: i64,
-        now: i64,
-    ) -> Result<(), ConfigDbError> {
-        self.conn.execute(
-            "INSERT INTO replication_parity (rule_name, status, progress_scanned, progress_total, updated_at)
-             VALUES (?, 'running', 0, ?, ?)
-             ON CONFLICT(rule_name) DO UPDATE SET
-                status = 'running', progress_scanned = 0, progress_total = ?, last_error = NULL, updated_at = ?",
-            params![rule, est_total, now, est_total, now],
-        )?;
-        Ok(())
-    }
-
-    /// Enter a new phase of a running parity audit: its count starts at 0
-    /// against `total` (0 = unknown → indeterminate bar).
-    pub fn parity_result_set_phase(
-        &self,
-        rule: &str,
-        total: i64,
-        now: i64,
-    ) -> Result<(), ConfigDbError> {
-        self.conn.execute(
-            "UPDATE replication_parity SET progress_scanned = 0, progress_total = ?, updated_at = ?
-             WHERE rule_name = ?",
-            params![total, now, rule],
-        )?;
-        Ok(())
-    }
-
-    /// Update the live progress counter of a running parity audit.
-    /// Called by the audit on a throttled cadence (every N list pages / HEAD
-    /// completions) — feeds the live count + rate + x-of-y bar in the UI.
-    pub fn parity_result_progress(
-        &self,
-        rule: &str,
-        scanned: i64,
-        now: i64,
-    ) -> Result<(), ConfigDbError> {
-        self.conn.execute(
-            "UPDATE replication_parity SET progress_scanned = ?, updated_at = ?
-             WHERE rule_name = ?",
-            params![scanned, now, rule],
-        )?;
-        Ok(())
-    }
-
-    /// Persist a COMPLETED parity audit (the serialized outcome + verdict).
-    pub fn parity_result_done(
-        &self,
-        rule: &str,
-        in_sync: bool,
-        outcome_json: &str,
-        now: i64,
-    ) -> Result<(), ConfigDbError> {
-        self.conn.execute(
-            "INSERT INTO replication_parity
-                (rule_name, status, scanned_at, in_sync, outcome_json, last_error, updated_at)
-             VALUES (?, 'done', ?, ?, ?, NULL, ?)
-             ON CONFLICT(rule_name) DO UPDATE SET
-                status = 'done', scanned_at = ?, in_sync = ?,
-                outcome_json = ?, last_error = NULL, updated_at = ?",
-            params![
-                rule,
-                now,
-                in_sync as i64,
-                outcome_json,
-                now,
-                now,
-                in_sync as i64,
-                outcome_json,
-                now
-            ],
-        )?;
-        Ok(())
-    }
-
-    /// Mark a parity audit FAILED with the error message.
-    pub fn parity_result_failed(
-        &self,
-        rule: &str,
-        error: &str,
-        now: i64,
-    ) -> Result<(), ConfigDbError> {
-        self.conn.execute(
-            "INSERT INTO replication_parity (rule_name, status, last_error, updated_at)
-             VALUES (?, 'failed', ?, ?)
-             ON CONFLICT(rule_name) DO UPDATE SET
-                status = 'failed', last_error = ?, updated_at = ?",
-            params![rule, error, now, error, now],
-        )?;
-        Ok(())
-    }
-
-    /// Request cancellation: flip a RUNNING audit to 'cancelling'. The scan loop
-    /// polls this between pages and bails. No-op (returns false) if the row isn't
-    /// currently running. Returns true if a running audit was signalled.
-    pub fn parity_request_cancel(&self, rule: &str, now: i64) -> Result<bool, ConfigDbError> {
-        let n = self.conn.execute(
-            "UPDATE replication_parity SET status = 'cancelling', updated_at = ?
-             WHERE rule_name = ? AND status = 'running'",
-            params![now, rule],
-        )?;
-        Ok(n > 0)
-    }
-
-    /// Settle a cancelled audit to its terminal 'cancelled' state.
-    pub fn parity_result_cancelled(&self, rule: &str, now: i64) -> Result<(), ConfigDbError> {
-        self.conn.execute(
-            "UPDATE replication_parity
-             SET status = 'cancelled', last_error = NULL, updated_at = ?
-             WHERE rule_name = ?",
-            params![now, rule],
-        )?;
-        Ok(())
-    }
-
-    /// Try to acquire the parity background-job lease for a rule.
-    pub fn parity_try_acquire_lease(
-        &self,
-        rule: &str,
-        owner: &str,
-        now: i64,
-        ttl_secs: i64,
-    ) -> Result<bool, ConfigDbError> {
-        // Ensure a row exists so the lease UPDATE has a target.
-        self.conn.execute(
-            "INSERT OR IGNORE INTO replication_parity (rule_name, updated_at) VALUES (?, ?)",
-            params![rule, now],
-        )?;
-        job_store::try_acquire_lease(&self.conn, &LeaseRow::parity(rule), owner, now, ttl_secs)
-    }
-
-    /// True when SOME owner holds an unexpired parity (verify) lease on the
-    /// rule — an in-flight background verify. The delete-rule H2 guard consults
-    /// it so a rule isn't purged out from under a running scan (finding #30).
-    pub fn parity_lease_is_held(&self, rule: &str, now: i64) -> Result<bool, ConfigDbError> {
-        job_store::lease_is_held(&self.conn, &LeaseRow::parity(rule), now)
-    }
-
-    /// Renew the parity lease this owner still holds (heartbeat during a long
-    /// scan). Returns false if the owner lost it (lapsed / taken) — the caller
-    /// should then stop, since another owner may have started a fresh scan.
-    pub fn parity_renew_lease(
-        &self,
-        rule: &str,
-        owner: &str,
-        now: i64,
-        ttl_secs: i64,
-    ) -> Result<bool, ConfigDbError> {
-        job_store::renew_lease(&self.conn, &LeaseRow::parity(rule), owner, now, ttl_secs)
-    }
-
-    /// Release the parity lease this owner holds.
-    pub fn parity_release_lease(&self, rule: &str, owner: &str) -> Result<(), ConfigDbError> {
-        job_store::release_lease(&self.conn, &LeaseRow::parity(rule), owner)?;
-        Ok(())
-    }
-
-    /// Boot reconcile: mark any in-flight row ('running' OR 'cancelling') failed
-    /// (a previous process died mid-audit) AND clear its lease UNCONDITIONALLY.
-    /// A process restart means the holding process is gone, so the lease is dead
-    /// even if it hasn't expired — leaving it would block re-verify for the full
-    /// TTL; and a row stuck at 'cancelling' would make the UI poll forever.
-    /// Returns rows reconciled.
-    pub fn parity_reconcile_on_boot(&self) -> Result<usize, ConfigDbError> {
-        let now = current_unix_seconds();
-        let n = self.conn.execute(
-            "UPDATE replication_parity
-             SET status = 'failed',
-                 last_error = 'proxy restarted mid-audit',
-                 leader_instance_id = NULL,
-                 leader_expires_at = NULL,
-                 updated_at = ?
-             WHERE status IN ('running', 'cancelling')",
-            params![now],
-        )?;
-        // Also clear any other stale (expired) leases on non-running rows.
-        job_store::clear_stale_parity_leases(&self.conn, now)?;
-        Ok(n)
-    }
-
-    /// Read-time zombie reaper: settle a row stuck 'running'/'cancelling' whose
-    /// lease has EXPIRED. A live audit renews its lease every TTL/3 (heartbeat),
-    /// so an expired lease on a running row means the task/process is dead —
-    /// boot reconcile handles restarts, but this heals the case where the audit
-    /// died WITHOUT a subsequent boot (SIGKILL of the task, a re-launch that
-    /// crashed again), which otherwise leaves the UI polling 'running' forever.
-    /// Returns true if it reaped this row. `now`-driven so it's pure/testable.
-    pub fn parity_reap_if_dead(&self, rule: &str, now: i64) -> Result<bool, ConfigDbError> {
-        let n = self.conn.execute(
-            "UPDATE replication_parity
-                SET status = 'failed',
-                    last_error = 'proxy died mid-audit (lease expired)',
-                    leader_instance_id = NULL,
-                    leader_expires_at = NULL,
-                    updated_at = ?
-              WHERE rule_name = ?
-                AND status IN ('running', 'cancelling')
-                AND (leader_expires_at IS NULL OR leader_expires_at < ?)",
-            params![now, rule, now],
-        )?;
-        Ok(n > 0)
-    }
-
-    /// Cheap status-only read for the per-page cancel check — avoids loading the
-    /// (possibly large) outcome_json just to compare the status string.
-    pub fn parity_status(&self, rule: &str) -> Result<Option<String>, ConfigDbError> {
+    /// The kept result of `rule`: the outcome of its newest completed verify.
+    pub fn verify_result_load(&self, rule: &str) -> Result<Option<VerifyResult>, ConfigDbError> {
         Ok(self
             .conn
             .query_row(
-                "SELECT status FROM replication_parity WHERE rule_name = ?",
+                "SELECT run_id, scanned_at, outcome_json FROM verify_results WHERE rule_name = ?",
                 [rule],
-                |r| r.get::<_, String>(0),
+                |r| {
+                    Ok(VerifyResult {
+                        run_id: r.get(0)?,
+                        scanned_at: r.get(1)?,
+                        outcome_json: r.get(2)?,
+                    })
+                },
             )
             .optional()?)
     }
+
+    /// Keep the outcome of verify run `run_id` as `rule`'s result.
+    pub fn verify_result_save(
+        &self,
+        rule: &str,
+        run_id: i64,
+        in_sync: bool,
+        outcome_json: &str,
+        scanned_at: i64,
+    ) -> Result<(), ConfigDbError> {
+        self.conn.execute(
+            "INSERT INTO verify_results (rule_name, run_id, scanned_at, in_sync, outcome_json)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(rule_name) DO UPDATE SET
+                run_id = ?2, scanned_at = ?3, in_sync = ?4, outcome_json = ?5",
+            params![rule, run_id, scanned_at, in_sync as i64, outcome_json],
+        )?;
+        Ok(())
+    }
 }
 
-/// The cached parity result row (the background-job state the UI polls).
+/// The kept result of a rule's newest completed verify.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParityResultRow {
-    pub status: String,
-    pub scanned_at: Option<i64>,
-    pub progress_scanned: i64,
-    /// Compare-phase denominator (0 = unknown → indeterminate bar).
-    pub progress_total: i64,
-    pub outcome_json: Option<String>,
-    pub last_error: Option<String>,
+pub struct VerifyResult {
+    /// The verify run that wrote it.
+    pub run_id: i64,
+    pub scanned_at: i64,
+    pub outcome_json: String,
 }
 
 /// Which side of a replication rule a cached parity entry describes. Source and
@@ -749,118 +533,25 @@ mod tests {
     }
 
     #[test]
-    fn parity_result_lifecycle_running_then_done() {
+    fn a_verify_result_is_kept_per_rule_and_replaced_by_the_next() {
         let db = db();
-        assert!(
-            db.parity_result_load("r").unwrap().is_none(),
-            "idle = no row"
-        );
-        // Seed with an ESTIMATE (prior run's object count) → determinate bar
-        // from the first poll; scanned still resets to 0.
-        db.parity_result_set_running("r", 8500, 100).unwrap();
-        let row = db.parity_result_load("r").unwrap().unwrap();
-        assert_eq!(row.status, "running");
-        assert_eq!(row.progress_scanned, 0);
-        assert_eq!(row.progress_total, 8500, "estimate seeds the denominator");
-
-        db.parity_result_progress("r", 4200, 110).unwrap();
-        let row = db.parity_result_load("r").unwrap().unwrap();
-        assert_eq!(row.progress_scanned, 4200);
-        // A new phase counts from 0 against its own total.
-        db.parity_result_set_phase("r", 9000, 110).unwrap();
-        let row = db.parity_result_load("r").unwrap().unwrap();
-        assert_eq!((row.progress_scanned, row.progress_total), (0, 9000));
-        // A new run resets scanned to 0 and re-seeds the denominator with the
-        // new estimate (0 here = first-ever-style → indeterminate).
-        db.parity_result_set_running("r", 0, 115).unwrap();
-        let row = db.parity_result_load("r").unwrap().unwrap();
-        assert_eq!((row.progress_scanned, row.progress_total), (0, 0));
-
-        db.parity_result_done("r", true, "{\"in_sync\":true}", 120)
+        assert!(db.verify_result_load("r").unwrap().is_none());
+        db.verify_result_save("r", 7, true, "{\"in_sync\":true}", 120)
             .unwrap();
-        let row = db.parity_result_load("r").unwrap().unwrap();
-        assert_eq!(row.status, "done");
-        assert_eq!(row.scanned_at, Some(120));
-        assert_eq!(row.outcome_json.as_deref(), Some("{\"in_sync\":true}"));
-        assert!(row.last_error.is_none());
-
-        db.parity_result_failed("r", "boom", 130).unwrap();
-        let row = db.parity_result_load("r").unwrap().unwrap();
-        assert_eq!(row.status, "failed");
-        assert_eq!(row.last_error.as_deref(), Some("boom"));
-    }
-
-    #[test]
-    fn parity_cancel_flow_running_to_cancelled() {
-        let db = db();
-        // Cancelling an idle audit is a no-op.
-        assert!(!db.parity_request_cancel("r", 100).unwrap());
-        db.parity_result_set_running("r", 0, 100).unwrap();
-        // Now a running audit can be signalled.
-        assert!(db.parity_request_cancel("r", 110).unwrap());
+        db.verify_result_save("other", 8, false, "{}", 121).unwrap();
+        let kept = db.verify_result_load("r").unwrap().unwrap();
         assert_eq!(
-            db.parity_result_load("r").unwrap().unwrap().status,
-            "cancelling"
+            kept,
+            VerifyResult {
+                run_id: 7,
+                scanned_at: 120,
+                outcome_json: "{\"in_sync\":true}".into()
+            }
         );
-        // The scan settles it.
-        db.parity_result_cancelled("r", 120).unwrap();
-        let row = db.parity_result_load("r").unwrap().unwrap();
-        assert_eq!(row.status, "cancelled");
-        assert!(row.last_error.is_none());
-        // Cancelling a non-running (cancelled) row is again a no-op.
-        assert!(!db.parity_request_cancel("r", 130).unwrap());
-    }
-
-    #[test]
-    fn parity_lease_serialises_and_boot_reconcile_clears_running() {
-        let db = db();
-        assert!(db
-            .parity_try_acquire_lease("r", "owner-a", 100, 60)
-            .unwrap());
-        // A second owner can't take a live lease.
-        assert!(!db
-            .parity_try_acquire_lease("r", "owner-b", 110, 60)
-            .unwrap());
-        db.parity_result_set_running("r", 0, 110).unwrap();
-
-        // Boot reconcile: stale-lease clear + mark a 'running' row failed.
-        let n = db.parity_reconcile_on_boot().unwrap();
-        assert_eq!(n, 1, "the running audit is reconciled to failed");
-        assert_eq!(
-            db.parity_result_load("r").unwrap().unwrap().status,
-            "failed"
-        );
-
-        db.parity_release_lease("r", "owner-a").unwrap();
-        // After release a fresh owner can acquire.
-        assert!(db
-            .parity_try_acquire_lease("r", "owner-c", 200, 60)
-            .unwrap());
-    }
-
-    #[test]
-    fn parity_reap_if_dead_settles_expired_lease_but_spares_live() {
-        let db = db();
-        // Live lease (expires at 100+60=160), running row.
-        db.parity_try_acquire_lease("r", "owner-a", 100, 60)
-            .unwrap();
-        db.parity_result_set_running("r", 0, 100).unwrap();
-
-        // Before expiry: NOT reaped, still running.
-        assert!(!db.parity_reap_if_dead("r", 150).unwrap());
-        assert_eq!(
-            db.parity_result_load("r").unwrap().unwrap().status,
-            "running"
-        );
-
-        // After expiry (now > 160): reaped to failed.
-        assert!(db.parity_reap_if_dead("r", 200).unwrap());
-        let row = db.parity_result_load("r").unwrap().unwrap();
-        assert_eq!(row.status, "failed");
-        assert!(row.last_error.unwrap().contains("lease expired"));
-
-        // Idempotent — a settled row isn't re-reaped.
-        assert!(!db.parity_reap_if_dead("r", 300).unwrap());
+        db.verify_result_save("r", 9, false, "{}", 130).unwrap();
+        let kept = db.verify_result_load("r").unwrap().unwrap();
+        assert_eq!((kept.run_id, kept.scanned_at), (9, 130));
+        assert_eq!(db.verify_result_load("other").unwrap().unwrap().run_id, 8);
     }
 
     #[test]

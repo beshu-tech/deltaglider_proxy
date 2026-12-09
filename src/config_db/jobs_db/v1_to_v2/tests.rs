@@ -182,7 +182,6 @@ fn rules_keep_pause_schedule_and_counters_and_history_goes() {
     };
     for t in [
         "replication_object_failures",
-        "replication_parity",
         "replication_parity_objects",
         "event_outbox",
         "listener_cursors",

@@ -89,6 +89,7 @@ impl LeaseAlive {
     }
 
     /// Resolves once the lease is lost; never while it is held.
+    #[cfg(test)]
     pub(crate) async fn lost(&self) {
         let mut rx = self.0.clone();
         if rx.wait_for(|alive| !*alive).await.is_err() {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Integration coverage for the replication parity audit
-//! (`POST /_/api/admin/jobs/replication:<rule>/verify`).
+//! Integration coverage for the replication parity audit: the `verify` job
+//! kind (`POST /_/api/admin/jobs {kind: verify}`) and the rule's view of it
+//! (`GET /_/api/admin/jobs/replication:<rule>/verify`).
 //!
 //! TIGHT by design — the verdict truth table is exhaustively covered by
 //! the pure tests in `src/replication/parity.rs`. This exercises only the
@@ -18,8 +19,8 @@ use aws_sdk_s3::primitives::ByteStream;
 use common::{admin_http_client, minio_endpoint_url, wait_for_run, TestServer, MINIO_BUCKET};
 use serde_json::Value;
 
-// Replication rule + a lifecycle rule (the latter only to assert that
-// `verify` is rejected for non-replication job ids). One fragment because
+// Replication rule + a lifecycle rule (the latter only to assert that a
+// verify names a replication rule). One fragment because
 // `extra_yaml_storage_section` is single-valued.
 const PARITY_RULE_YAML: &str = "
 replication:
@@ -47,61 +48,70 @@ lifecycle:
       expire_after: \"30d\"
 ";
 
-/// Kick off the background parity audit (POST → 202) then poll the status
-/// (GET) until it reaches a terminal state, returning the `outcome` object so
-/// the existing assertions (out["in_sync"], out["matched"], …) keep working.
 async fn parity_version(client: &reqwest::Client, endpoint: &str) -> u64 {
     common::get_version(client, endpoint, "parity").await
+}
+
+/// `POST /jobs {kind: verify}` for `rule` (scope `all` when `None`).
+async fn start_verify(
+    admin: &reqwest::Client,
+    endpoint: &str,
+    rule: &str,
+    scope: Option<&str>,
+) -> reqwest::Response {
+    let mut params = serde_json::json!({ "rule": rule });
+    if let Some(scope) = scope {
+        params["scope"] = scope.into();
+    }
+    admin
+        .post(format!("{endpoint}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "verify", "params": params }))
+        .send()
+        .await
+        .expect("verify start")
+}
+
+/// The rule's verify view (`GET /jobs/replication:<rule>/verify`).
+async fn verify_view(admin: &reqwest::Client, endpoint: &str, rule: &str) -> Value {
+    admin
+        .get(format!(
+            "{endpoint}/_/api/admin/jobs/replication:{rule}/verify"
+        ))
+        .send()
+        .await
+        .expect("verify GET")
+        .json()
+        .await
+        .unwrap()
 }
 
 async fn verify(admin: &reqwest::Client, endpoint: &str) -> Value {
     verify_rule(admin, endpoint, "parity-a-to-b").await
 }
 
+/// Start a verify of `rule`, wait for its run to settle (the `parity`
+/// settle counter) and return the kept `outcome`.
 async fn verify_rule(admin: &reqwest::Client, endpoint: &str, rule: &str) -> Value {
-    verify_rule_with_start(admin, endpoint, rule).await.1
-}
-
-/// [`verify_rule`], also returning the body of the starting POST.
-async fn verify_rule_with_start(
-    admin: &reqwest::Client,
-    endpoint: &str,
-    rule: &str,
-) -> (Value, Value) {
-    let url = format!("{endpoint}/_/api/admin/jobs/replication:{rule}/verify");
-    // The versions route is public, so the settle
-    // barrier can be polled with a plain, unauthenticated client. `admin` is
-    // still used for the verify POST/GET (those remain session-gated).
+    // The versions route is public: the barrier needs no session.
     let barrier = reqwest::Client::new();
-    // Capture the settle-counter BEFORE kicking off — the audit bumps it on
-    // terminal write, giving a deterministic barrier (no status-row polling).
     let before = parity_version(&barrier, endpoint).await;
-    let resp = admin.post(&url).send().await.expect("verify POST");
-    let code = resp.status().as_u16();
-    assert!(
-        code == 202 || code == 200,
-        "verify POST should be 202 (background) or 200 (no-DB), got {code}"
-    );
-    let start: Value = resp.json().await.expect("verify POST body");
-    // Wait for the counter to advance (≤ ~10s), then read the settled status.
-    for _ in 0..100 {
+    let resp = start_verify(admin, endpoint, rule, None).await;
+    assert_eq!(resp.status().as_u16(), 202, "verify start");
+    let start: Value = resp.json().await.expect("verify start body");
+    let job_id = start["job_id"].as_i64().expect("job_id");
+    assert_eq!(start["id"], format!("maintenance:{job_id}"), "{start}");
+    for _ in 0..300 {
         if parity_version(&barrier, endpoint).await > before {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    let s: Value = admin
-        .get(&url)
-        .send()
-        .await
-        .expect("verify GET")
-        .json()
-        .await
-        .unwrap();
+    let s = verify_view(admin, endpoint, rule).await;
+    assert_eq!(s["job_id"].as_i64(), Some(job_id), "{s}");
     match s.get("status").and_then(|v| v.as_str()) {
-        Some("done") => (start, s.get("outcome").cloned().expect("done has outcome")),
+        Some("completed") => s.get("outcome").cloned().expect("completed has outcome"),
         Some("failed") => panic!("parity audit failed: {:?}", s.get("error")),
-        other => panic!("parity audit did not settle to done; status={other:?}"),
+        other => panic!("parity audit did not complete; status={other:?}: {s}"),
     }
 }
 
@@ -169,20 +179,6 @@ async fn test_parity_audit_lifecycle() {
         "{out}"
     );
 
-    // 1b. A re-audit keeps the previous verdict in view: while it runs, the
-    //     status carries it as `previous_outcome` (the UI dims it), never as
-    //     `outcome` (which reads as the current result).
-    let (start, again) = verify_rule_with_start(&admin, &server.endpoint(), "parity-a-to-b").await;
-    assert_eq!(start["status"].as_str(), Some("running"), "{start}");
-    assert!(start.get("outcome").is_none(), "{start}");
-    assert_eq!(
-        start["previous_outcome"]["matched"].as_u64(),
-        Some(N as u64),
-        "{start}"
-    );
-    assert!(start["previous_scanned_at"].as_i64().is_some(), "{start}");
-    assert_eq!(again["in_sync"].as_bool(), Some(true), "{again}");
-
     // 2. Delete one dest object out-of-band → missing_on_dest == 1.
     client
         .delete_object()
@@ -238,78 +234,60 @@ async fn test_parity_audit_lifecycle() {
     );
     assert_eq!(out["in_sync"].as_bool(), Some(false), "{out}");
 
-    // 5. Verify on a lifecycle job id → 404 (parity verify is replication-only;
-    //    the literal verify route rejects non-replication subsystems).
-    let lc = admin
-        .post(format!(
+    // 5. A verify names a replication rule: a lifecycle rule is not one (404).
+    let lc = start_verify(&admin, &server.endpoint(), "lc-expire", None).await;
+    assert_eq!(lc.status().as_u16(), 404, "lifecycle rules have no verify");
+    let lc_view = admin
+        .get(format!(
             "{}/_/api/admin/jobs/lifecycle:lc-expire/verify",
             server.endpoint()
         ))
         .send()
         .await
-        .expect("lifecycle verify request");
-    assert_eq!(
-        lc.status().as_u16(),
-        404,
-        "parity verify is replication-only — lifecycle jobs have no verify"
-    );
+        .unwrap();
+    assert_eq!(lc_view.status().as_u16(), 404);
 
-    // 6. Cancel contract: cancelling a finished (done) audit is a 200 no-op that
-    //    leaves the verdict intact; cancel on a lifecycle id is 404.
-    let cancel = admin
-        .post(format!(
-            "{}/_/api/admin/jobs/replication:parity-a-to-b/verify/cancel",
-            server.endpoint()
-        ))
-        .send()
-        .await
-        .expect("verify cancel request");
-    assert_eq!(cancel.status().as_u16(), 200, "cancel returns 200");
-    let cs: Value = cancel.json().await.unwrap();
-    assert_eq!(
-        cs["status"].as_str(),
-        Some("done"),
-        "cancelling a finished audit is a no-op — status stays done"
-    );
-
-    let lc_cancel = admin
-        .post(format!(
-            "{}/_/api/admin/jobs/lifecycle:lc-expire/verify/cancel",
-            server.endpoint()
-        ))
-        .send()
-        .await
-        .expect("lifecycle cancel request");
-    assert_eq!(
-        lc_cancel.status().as_u16(),
-        404,
-        "verify cancel is replication-only"
-    );
+    // 6. The old start and cancel routes are gone.
+    for path in ["verify", "verify/cancel"] {
+        let old = admin
+            .post(format!(
+                "{}/_/api/admin/jobs/replication:parity-a-to-b/{path}",
+                server.endpoint()
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            matches!(old.status().as_u16(), 404 | 405),
+            "{path}: {}",
+            old.status()
+        );
+    }
 
     // 7. Targeted re-check: the last audit read every object, so there is
     //    nothing to re-check (409); an unknown scope is a 400.
-    let url = format!(
-        "{}/_/api/admin/jobs/replication:parity-a-to-b/verify",
-        server.endpoint()
-    );
-    let recheck = admin
-        .post(format!("{url}?scope=unresolved"))
-        .send()
-        .await
-        .expect("re-check request");
+    let recheck = start_verify(
+        &admin,
+        &server.endpoint(),
+        "parity-a-to-b",
+        Some("unresolved"),
+    )
+    .await;
     assert_eq!(recheck.status().as_u16(), 409);
     let body = recheck.text().await.unwrap();
     assert!(body.contains("nothing to re-check"), "{body}");
-    let bogus = admin
-        .post(format!("{url}?scope=everything"))
-        .send()
-        .await
-        .expect("bogus scope request");
+    let bogus = start_verify(
+        &admin,
+        &server.endpoint(),
+        "parity-a-to-b",
+        Some("everything"),
+    )
+    .await;
     assert_eq!(bogus.status().as_u16(), 400);
-    let st: Value = admin.get(&url).send().await.unwrap().json().await.unwrap();
+    let st = verify_view(&admin, &server.endpoint(), "parity-a-to-b").await;
     assert_eq!(
         st["status"].as_str(),
-        Some("done"),
+        Some("completed"),
         "a refusal leaves the result"
     );
 }
@@ -469,4 +447,234 @@ replication:
         foreign2, 0,
         "SECOND verify: still no foreign downgrade: {out2}"
     );
+}
+
+/// The rule's filters bound a Verify through the whole request path: a
+/// destination object outside the include globs is no orphan, and a source
+/// object outside them is not missing.
+#[tokio::test]
+async fn test_parity_audit_follows_the_rule_filters() {
+    const RULE: &str = "
+replication:
+  enabled: true
+  tick_interval: \"30s\"
+  rules:
+    - name: parity-filtered
+      enabled: true
+      source: { bucket: pf-src, prefix: \"\" }
+      destination: { bucket: pf-dst, prefix: \"\" }
+      include_globs: [\"keep/**\"]
+      interval: \"1h\"
+      batch_size: 100
+";
+    let server = TestServer::builder()
+        .auth("bootstrap_key", "bootstrap_secret")
+        .extra_yaml_storage_section(RULE)
+        .build()
+        .await;
+    let client = server.s3_client().await;
+    for b in ["pf-src", "pf-dst"] {
+        client.create_bucket().bucket(b).send().await.ok();
+    }
+    for key in ["keep/a.bin", "keep/b.bin", "skip/c.bin"] {
+        client
+            .put_object()
+            .bucket("pf-src")
+            .key(key)
+            .body(ByteStream::from(key.as_bytes().to_vec()))
+            .send()
+            .await
+            .expect("seed source");
+    }
+    let admin = admin_http_client(&server.endpoint()).await;
+    let resp = admin
+        .post(format!(
+            "{}/_/api/admin/jobs/replication:parity-filtered/run-now",
+            server.endpoint()
+        ))
+        .send()
+        .await
+        .expect("run-now");
+    assert_eq!(resp.status().as_u16(), 202);
+    let run = wait_for_run(&admin, &server.endpoint(), "parity-filtered").await;
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
+    // An object outside the filters on the destination: not the rule's.
+    client
+        .put_object()
+        .bucket("pf-dst")
+        .key("other/x.bin")
+        .body(ByteStream::from(b"outside".to_vec()))
+        .send()
+        .await
+        .expect("put outside object");
+
+    let out = verify_rule(&admin, &server.endpoint(), "parity-filtered").await;
+    assert_eq!(out["in_sync"].as_bool(), Some(true), "{out}");
+    assert_eq!(out["matched"].as_u64(), Some(2), "{out}");
+    assert_eq!(out["source_objects"].as_u64(), Some(2), "{out}");
+    assert_eq!(out["orphan_on_dest"].as_u64(), Some(0), "{out}");
+    assert_eq!(out["missing_on_dest"].as_u64(), Some(0), "{out}");
+}
+
+/// A verify is a job run: it shows in the runs list under its rule's name,
+/// one runs per rule at a time, a cancel stops it like any run, the rule
+/// page keeps the last result in view while it runs, and only an admin
+/// session starts it.
+#[tokio::test]
+async fn test_verify_is_a_job_run() {
+    let server = TestServer::builder()
+        .auth("bootstrap_key", "bootstrap_secret")
+        .extra_yaml_storage_section(PARITY_RULE_YAML)
+        // Each listing page of a verify waits: the run stays active.
+        .env("DGP_TEST_MAINTENANCE_OBJECT_STALL_MS", "1500")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let client = server.s3_client().await;
+    for b in ["parity-src", "parity-dst"] {
+        client.create_bucket().bucket(b).send().await.ok();
+    }
+    for i in 0..2 {
+        client
+            .put_object()
+            .bucket("parity-src")
+            .key(format!("obj-{i}.bin"))
+            .body(ByteStream::from(format!("payload-{i}").into_bytes()))
+            .send()
+            .await
+            .expect("seed source object");
+    }
+    let admin = admin_http_client(&ep).await;
+    let resp = admin
+        .post(format!(
+            "{ep}/_/api/admin/jobs/replication:parity-a-to-b/run-now"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 202);
+    let run = wait_for_run(&admin, &ep, "parity-a-to-b").await;
+    assert_eq!(run["status"].as_str(), Some("completed"), "{run}");
+    let first = verify(&admin, &ep).await;
+    assert_eq!(first["matched"].as_u64(), Some(2), "{first}");
+
+    // A second verify: the rule page shows the last result as previous.
+    let resp = start_verify(&admin, &ep, "parity-a-to-b", None).await;
+    assert_eq!(resp.status().as_u16(), 202);
+    let job_id = resp.json::<Value>().await.unwrap()["job_id"]
+        .as_i64()
+        .unwrap();
+    let view = verify_view(&admin, &ep, "parity-a-to-b").await;
+    assert!(
+        matches!(view["status"].as_str(), Some("queued" | "running")),
+        "{view}"
+    );
+    assert!(view.get("outcome").is_none(), "{view}");
+    assert_eq!(
+        view["previous_outcome"]["matched"].as_u64(),
+        Some(2),
+        "{view}"
+    );
+
+    // One active verify per rule.
+    let again = start_verify(&admin, &ep, "parity-a-to-b", None).await;
+    assert_eq!(again.status().as_u16(), 409);
+    assert!(again.text().await.unwrap().contains("already active"));
+
+    // The runs list and the job row name the rule.
+    let runs: Value = admin
+        .get(format!("{ep}/_/api/admin/jobs/runs?kind=verify"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ids: Vec<&str> = runs["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            format!("maintenance:{job_id}"),
+            format!("maintenance:{}", job_id - 1)
+        ],
+        "{runs}"
+    );
+    let row: Value = admin
+        .get(format!("{ep}/_/api/admin/jobs/maintenance:{job_id}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(row["kind"], "verify", "{row}");
+    assert_eq!(row["name"], "parity-a-to-b", "{row}");
+    assert_eq!(row["detail"]["scope"], "all", "{row}");
+
+    // A cancel stops it; the kept result stays the rule's result.
+    let cancel = admin
+        .post(format!("{ep}/_/api/admin/jobs/maintenance:{job_id}/cancel"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cancel.status().as_u16(), 200);
+    let mut view = Value::Null;
+    for _ in 0..100 {
+        view = verify_view(&admin, &ep, "parity-a-to-b").await;
+        if view["status"] == "cancelled" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(view["status"], "cancelled", "{view}");
+    assert_eq!(view["outcome"]["matched"].as_u64(), Some(2), "{view}");
+
+    // A browser session of a non-admin cannot start one.
+    let resp = admin
+        .post(format!("{ep}/_/api/admin/users"))
+        .json(&serde_json::json!({
+            "name": "dana",
+            "permissions": [{ "actions": ["read", "list"], "resources": ["*"] }],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 201);
+    let dana: Value = resp.json().await.unwrap();
+    let lift = reqwest::Client::builder()
+        .cookie_store(true)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let resp = lift
+        .post(format!("{ep}/_/api/admin/session/browser-connect"))
+        .json(&serde_json::json!({
+            "access_key_id": dana["access_key_id"],
+            "secret_access_key": dana["secret_access_key"],
+            "endpoint": ep, "bucket": "", "region": "us-east-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let refused = start_verify(&lift, &ep, "parity-a-to-b", None).await;
+    assert_eq!(refused.status().as_u16(), 403);
+    assert!(refused
+        .text()
+        .await
+        .unwrap()
+        .contains("admin_session_required"));
+    let hidden = lift
+        .get(format!(
+            "{ep}/_/api/admin/jobs/replication:parity-a-to-b/verify"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hidden.status().as_u16(), 403);
 }

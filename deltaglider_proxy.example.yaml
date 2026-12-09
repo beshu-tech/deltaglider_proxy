@@ -301,8 +301,8 @@ storage:
 #   # the request's Host header. Set it when OAuth providers exist.
 #   public_url: "https://s3.acme.example"
 #
-#   # One lease setting for maintenance jobs, lifecycle rules, parity audits
-#   # and rule deletes. Unset: each kind's default (60s / 5m / 30m / 60s).
+#   # One lease setting for maintenance jobs (verify included), lifecycle
+#   # rules and rule deletes. Unset: each kind's default (60s / 5m / 60s).
 #   # Replication keeps storage.replication.lease_ttl.
 #   # jobs:
 #   #   lease_ttl: "2m"

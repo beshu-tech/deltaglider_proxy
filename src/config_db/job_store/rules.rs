@@ -48,7 +48,7 @@ impl RuleKind {
         match self {
             Self::Replication => &[
                 "replication_parity_objects",
-                "replication_parity",
+                "verify_results",
                 "replication_object_failures",
             ],
             Self::Lifecycle => &[],

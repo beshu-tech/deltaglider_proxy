@@ -47,7 +47,7 @@ pub mod delete;
 pub mod gate;
 pub mod live;
 pub mod migrate;
-mod paged;
+pub(crate) mod paged;
 pub mod principal;
 pub mod probes;
 pub mod worker;

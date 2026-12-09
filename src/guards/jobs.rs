@@ -285,16 +285,11 @@ fn the_cancel_of_a_run_is_read_only_by_its_control() {
 }
 
 /// Every job lease renews in the keeper of its run (`RunCtx`): a second
-/// renewer kept a lease of a dead run alive. The Verify audit keeps its own.
+/// renewer kept a lease of a dead run alive.
 #[test]
 fn job_leases_are_renewed_only_by_the_run_ctx() {
     let mut offenders = crate::source_scan::ast::outside(
-        &[
-            "src/jobs/run_ctx.rs",
-            "src/background.rs",
-            // The parity audit (Verify): not a run of the job spine yet.
-            "src/api/admin/replication.rs",
-        ],
+        &["src/jobs/run_ctx.rs", "src/background.rs"],
         keeper_spawns,
     );
     offenders.extend(crate::source_scan::ast::outside(
@@ -441,6 +436,7 @@ fn jobs_start_only_through_the_one_start_route() {
                 "start_migrate",
                 "start_delete_job",
                 "start_transfer_job",
+                "start_verify",
             ],
         )
     });
@@ -450,14 +446,29 @@ fn jobs_start_only_through_the_one_start_route() {
             // The starters of the one start route.
             "src/api/admin/maintenance.rs",
             "src/api/admin/objects.rs",
+            "src/api/admin/replication.rs",
             // The re-encrypt job that boot queues for a never-encrypted bucket.
             "src/maintenance/conversion.rs",
         ],
-        |src| calls_to(src, &["oneoff_create"]),
+        |src| calls_to(src, &["oneoff_create", "oneoff_create_scoped"]),
     ));
     assert!(
         offenders.is_empty(),
         "start a job through POST /jobs (job_start.rs):\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// A parity audit runs only as a `verify` job (`replication/verify.rs`): an
+/// audit started anywhere else has no run row, no lease and no cancel.
+#[test]
+fn parity_audits_run_only_as_verify_jobs() {
+    let offenders = crate::source_scan::ast::outside(&["src/replication/verify.rs"], |src| {
+        calls_to(src, &["parity_audit", "parity_recheck_unresolved"])
+    });
+    assert!(
+        offenders.is_empty(),
+        "run a parity audit through a verify job:\n{}",
         offenders.join("\n")
     );
 }

@@ -118,16 +118,6 @@ pub struct RunsPage {
     pub next_cursor: Option<String>,
 }
 
-/// The kinds of one-off job.
-const ONEOFF_KINDS: &[&str] = &[
-    crate::maintenance::delete::KIND,
-    crate::maintenance::bulk_copy::COPY,
-    crate::maintenance::bulk_copy::MOVE,
-    "reencrypt",
-    "migrate",
-    "backfill-metadata",
-];
-
 /// GET /_/api/admin/jobs/runs
 pub async fn list_runs(
     State(state): State<Arc<AdminState>>,
@@ -167,7 +157,7 @@ pub async fn list_runs(
         None => {}
         Some("replication") => (lc_on, oneoffs_on) = (false, false),
         Some("lifecycle") => (repl_on, oneoffs_on) = (false, false),
-        Some(k) if ONEOFF_KINDS.contains(&k) => {
+        Some(k) if crate::jobs::Kind::parse(k).is_some_and(|k| k.rule_kind().is_none()) => {
             (repl_on, lc_on) = (false, false);
             oneoff_kinds = Some(vec![k.to_string()]);
         }

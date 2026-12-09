@@ -2525,7 +2525,8 @@ async fn test_replication_verify_refused_under_live_run() {
 
     // The lease is held in the acquire-to-run-row gap → verify must 409.
     let code = admin
-        .post(format!("{ep}/_/api/admin/jobs/replication:del-rule/verify"))
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(&serde_json::json!({ "kind": "verify", "params": { "rule": "del-rule" } }))
         .send()
         .await
         .expect("verify")
@@ -2533,20 +2534,21 @@ async fn test_replication_verify_refused_under_live_run() {
         .as_u16();
     assert_eq!(code, 409, "verify under a live run (lease held) must 409");
 
-    // After kill + settle, verify is allowed again (202/200).
+    // After kill + settle, a verify job starts (202).
     fire_kill(&admin, &ep, "del-rule").await;
     let run = wait_for_latest_run(&admin, &ep, "del-rule").await;
     assert_eq!(run["status"].as_str(), Some("cancelled"), "{run}");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         let code = admin
-            .post(format!("{ep}/_/api/admin/jobs/replication:del-rule/verify"))
+            .post(format!("{ep}/_/api/admin/jobs"))
+            .json(&serde_json::json!({ "kind": "verify", "params": { "rule": "del-rule" } }))
             .send()
             .await
             .expect("verify")
             .status()
             .as_u16();
-        if code == 202 || code == 200 {
+        if code == 202 {
             break;
         }
         assert_eq!(code, 409, "verify after settle: unexpected {code}");

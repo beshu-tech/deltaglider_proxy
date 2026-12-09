@@ -1005,16 +1005,6 @@ pub fn init_jobs_db(
             warn!("Failed to reconcile replication runtime state on boot: {err}");
         }
     }
-    // Clear a parity audit left 'running' by a crashed process + its lease.
-    match db.parity_reconcile_on_boot() {
-        Ok(count) if count > 0 => {
-            warn!("Reconciled {count} parity audit(s) left running by a previous process");
-        }
-        Ok(_) => {}
-        Err(err) => {
-            warn!("Failed to reconcile parity audit state on boot: {err}");
-        }
-    }
     // Rows of rules the YAML no longer names (removed or renamed
     // while the proxy was down, or by an apply that predates this).
     deltaglider_proxy::config_apply::reconcile_job_rules(&db, config);

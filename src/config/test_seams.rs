@@ -34,8 +34,8 @@ pub struct TestSeams {
     /// `DGP_TEST_COPY_STALL_MS`: stall per replicated / deleted object.
     pub copy_stall_ms: u64,
     /// `DGP_TEST_MAINTENANCE_OBJECT_STALL_MS`: stall before each object of
-    /// a paged maintenance phase (reencrypt, backfill, migrate), so a test
-    /// can act while the job is still running.
+    /// a paged maintenance phase (reencrypt, backfill, migrate) and each
+    /// listing page of a verify, so a test can act while the job runs.
     pub maintenance_object_stall_ms: u64,
     /// `DGP_TEST_LIFECYCLE_OBJECT_STALL_MS`: stall before each object of a
     /// lifecycle run, so a test can watch its progress and pause or kill

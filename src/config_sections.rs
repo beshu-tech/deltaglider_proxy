@@ -309,14 +309,14 @@ pub(crate) fn is_default_lifecycle(l: &LifecycleConfig) -> bool {
 }
 
 /// `advanced.jobs`: ONE lease setting for the leases that maintenance
-/// jobs, lifecycle rules, parity audits and rule deletes take. A field left
+/// jobs (verify included), lifecycle rules and rule deletes take. A field left
 /// unset keeps each subsystem's own default ([`LeaseTiming`]). Replication
 /// keeps its own `replication.lease_ttl` / `heartbeat_interval`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobsConfig {
     /// How long one renewal holds a job lease (humantime, min `15s`). A dead
     /// runner's job becomes claimable after this. Unset: 60s for maintenance
-    /// and rule deletes, 5m for lifecycle, 30m for parity audits.
+    /// jobs and rule deletes, 5m for lifecycle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_ttl: Option<String>,
 
@@ -349,11 +349,6 @@ impl LeaseTiming {
     pub const LIFECYCLE: Self = Self {
         ttl_secs: 300,
         heartbeat_secs: 60,
-    };
-    /// A parity audit lists both sides in full.
-    pub const PARITY: Self = Self {
-        ttl_secs: 1800,
-        heartbeat_secs: 600,
     };
     /// A rule delete only bounds a crash mid-purge (a persist plus a few
     /// DB deletes); it never renews.
@@ -2770,16 +2765,15 @@ mod tests {
         use LeaseTiming as L;
         assert_eq!(t(None, None, L::MAINTENANCE), (60, 20));
         assert_eq!(t(None, None, L::LIFECYCLE), (300, 60));
-        assert_eq!(t(None, None, L::PARITY), (1800, 600));
         assert_eq!(t(None, None, L::RULE_DELETE), (60, 20));
-        for d in [L::MAINTENANCE, L::LIFECYCLE, L::PARITY, L::RULE_DELETE] {
+        for d in [L::MAINTENANCE, L::LIFECYCLE, L::RULE_DELETE] {
             assert_eq!(t(Some("2m"), None, d), (120, 40));
             assert_eq!(t(Some("2m"), Some("30s"), d), (120, 30));
         }
         // Heartbeat alone keeps the subsystem TTL; at or above it → TTL/2.
         assert_eq!(t(None, Some("30s"), L::LIFECYCLE), (300, 30));
         assert_eq!(t(None, Some("90s"), L::MAINTENANCE), (60, 30));
-        assert_eq!(t(Some("30s"), Some("30s"), L::PARITY), (30, 15));
+        assert_eq!(t(Some("30s"), Some("30s"), L::LIFECYCLE), (30, 15));
         // Unparseable or below the minimum: ignored.
         assert_eq!(t(Some("soon"), None, L::LIFECYCLE), (300, 60));
         assert_eq!(t(Some("10s"), Some("1s"), L::MAINTENANCE), (60, 20));

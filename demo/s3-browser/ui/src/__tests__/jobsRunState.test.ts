@@ -27,6 +27,7 @@ import {
   statusCellView,
   liveCopySummary,
   jobStatusLabel,
+  kindLabel,
   watchSettled,
   type JobRow,
 } from '../jobsView';
@@ -189,6 +190,24 @@ test('oneOffDefinition: parameters, counts, bytes, duration', () => {
   assert.equal(b['Last-Modified'], 'set to the time of the heal');
   assert.equal(b['Phase'], 'counting objects');
   assert.equal(b['Running for'], '10s');
+});
+
+test('oneOffDefinition: a verify names its rule, what it reads and its phase', () => {
+  const v = row({
+    id: 'maintenance:8',
+    kind: 'verify',
+    name: 'nightly-dr',
+    trigger: 'oneoff',
+    status: 'running',
+    phase: 'listing_destination',
+    started_at: 190,
+    detail: { rule: 'nightly-dr', scope: 'unresolved' },
+  });
+  const d = Object.fromEntries(oneOffDefinition(v, 200));
+  assert.equal(d['Rule'], 'nightly-dr');
+  assert.equal(d['Reads'], 'only the objects the last verify could not read');
+  assert.equal(d['Phase'], 'listing the destination');
+  assert.equal(kindLabel('verify'), 'Verify');
 });
 
 test('oneOffDefinition of a move: destination, the existing-object rule, and the deleted sources', () => {

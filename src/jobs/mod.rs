@@ -39,6 +39,7 @@ pub enum Kind {
     Delete,
     Copy,
     Move,
+    Verify,
 }
 
 /// An operator action on a job (`POST /jobs/:id/:action`).
@@ -49,19 +50,17 @@ pub enum Action {
     RunNow,
     Preview,
     Cancel,
-    Verify,
     Delete,
     Kill,
 }
 
 impl Action {
-    pub const ALL: [Action; 8] = [
+    pub const ALL: [Action; 7] = [
         Self::Pause,
         Self::Resume,
         Self::RunNow,
         Self::Preview,
         Self::Cancel,
-        Self::Verify,
         Self::Delete,
         Self::Kill,
     ];
@@ -78,7 +77,6 @@ impl Action {
             Self::RunNow => "run-now",
             Self::Preview => "preview",
             Self::Cancel => "cancel",
-            Self::Verify => "verify",
             Self::Delete => "delete",
             Self::Kill => "kill",
         }
@@ -86,7 +84,7 @@ impl Action {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Self::Replication,
         Self::Lifecycle,
         Self::Reencrypt,
@@ -95,6 +93,7 @@ impl Kind {
         Self::Delete,
         Self::Copy,
         Self::Move,
+        Self::Verify,
     ];
 
     /// The wire and database word (`job_runs.kind`).
@@ -108,6 +107,7 @@ impl Kind {
             Self::Delete => crate::maintenance::delete::KIND,
             Self::Copy => crate::maintenance::bulk_copy::COPY,
             Self::Move => crate::maintenance::bulk_copy::MOVE,
+            Self::Verify => crate::replication::verify::KIND,
         }
     }
 
@@ -145,14 +145,7 @@ impl Kind {
     pub const fn caps(self) -> &'static [Action] {
         use Action as A;
         match self {
-            Self::Replication => &[
-                A::Pause,
-                A::Resume,
-                A::RunNow,
-                A::Verify,
-                A::Delete,
-                A::Kill,
-            ],
+            Self::Replication => &[A::Pause, A::Resume, A::RunNow, A::Delete, A::Kill],
             Self::Lifecycle => &[
                 A::Pause,
                 A::Resume,
@@ -166,19 +159,21 @@ impl Kind {
             | Self::Backfill
             | Self::Delete
             | Self::Copy
-            | Self::Move => &[A::Cancel, A::Delete],
+            | Self::Move
+            | Self::Verify => &[A::Cancel, A::Delete],
         }
     }
 
     /// The cross-instance lease of a run, under `_dgp/leases/<namespace>/`:
     /// a rule kind leases its rule; a one-off that holds its bucket leases
     /// the bucket (one namespace for every such kind: one job per bucket
-    /// across instances). A delete job holds no bucket and takes none.
+    /// across instances); a verify leases its rule. A browser job takes none.
     pub const fn lease_namespace(self) -> Option<&'static str> {
         match self {
             Self::Replication => Some("replication"),
             Self::Lifecycle => Some("lifecycle"),
             Self::Reencrypt | Self::Migrate | Self::Backfill => Some("bucket"),
+            Self::Verify => Some("verify"),
             Self::Delete | Self::Copy | Self::Move => None,
         }
     }
@@ -274,6 +269,8 @@ mod tests {
         }
         assert_eq!(Kind::parse("bulk"), None);
         assert_eq!(Action::parse("stop"), None);
+        // Verify is a job kind (`POST /jobs`), no action of a rule.
+        assert_eq!(Action::parse("verify"), None);
     }
 
     /// THE capability matrix, one row per kind. Every other surface (the
@@ -281,17 +278,10 @@ mod tests {
     #[test]
     fn capability_matrix() {
         use Action as A;
-        let table: [(Kind, &[Action]); 8] = [
+        let table: [(Kind, &[Action]); 9] = [
             (
                 Kind::Replication,
-                &[
-                    A::Pause,
-                    A::Resume,
-                    A::RunNow,
-                    A::Verify,
-                    A::Delete,
-                    A::Kill,
-                ],
+                &[A::Pause, A::Resume, A::RunNow, A::Delete, A::Kill],
             ),
             (
                 Kind::Lifecycle,
@@ -310,6 +300,7 @@ mod tests {
             (Kind::Delete, &[A::Cancel, A::Delete]),
             (Kind::Copy, &[A::Cancel, A::Delete]),
             (Kind::Move, &[A::Cancel, A::Delete]),
+            (Kind::Verify, &[A::Cancel, A::Delete]),
         ];
         for (kind, caps) in table {
             assert_eq!(kind.caps(), caps, "{kind}");
@@ -351,7 +342,8 @@ mod tests {
                 Some("bucket"),
                 None,
                 None,
-                None
+                None,
+                Some("verify"),
             ]
         );
         // A rule kind's namespace is its word: the S3 lease objects of a

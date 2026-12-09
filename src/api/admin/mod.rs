@@ -98,7 +98,6 @@ pub use job_start::{start_job as jobs_start, MAX_JOB_START_BODY_BYTES};
 pub use jobs::{
     get_job as jobs_get, job_action as jobs_action, job_failures as jobs_failures,
     job_preview as jobs_preview, job_preview_status as jobs_preview_status, job_runs as jobs_runs,
-    job_verify_cancel as jobs_verify_cancel, job_verify_start as jobs_verify_start,
     job_verify_status as jobs_verify_status, list_jobs as jobs_list,
 };
 pub use logs::{get_logs, get_logs_stream};
@@ -174,16 +173,12 @@ pub struct AdminState {
     /// currently derived from). See [`crate::admission`] for the type
     /// shape and evaluator.
     pub admission_chain: crate::admission::SharedAdmissionChain,
-    /// In-process cancel flags for running parity audits, keyed by rule name.
-    /// `verify_cancel` sets the flag for a fast (lock-free) abort; the durable
-    /// `cancelling` DB row remains the cross-instance / post-restart signal.
-    pub parity_cancels: ParityCancels,
     /// The job plane (jobs DB + coordination lease), `Some` exactly when
     /// `jobs_db` is. See [`JobPlane`].
     pub job_plane: Option<JobPlane>,
 }
 
-/// What the job handlers (run-now, verify, delete, kill) need: the jobs DB
+/// What the job handlers (run-now, verify start, delete, kill) need: the jobs DB
 /// that holds the job rows AND the coordination lease the schedulers take
 /// (S3 when a coordination bucket is configured, else node-local SQLite).
 /// One value, so a handler never holds one without the other and never
@@ -212,10 +207,6 @@ impl AdminState {
         self.job_plane.as_ref().ok_or_else(AdminError::no_jobs_db)
     }
 }
-
-/// Per-rule cancel flags for in-flight parity audits (see [`AdminState`]).
-pub type ParityCancels =
-    Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>;
 
 /// Outcome of an awaited config-sync push (see [`push_config_sync_now`]).
 pub(crate) enum SyncPush {

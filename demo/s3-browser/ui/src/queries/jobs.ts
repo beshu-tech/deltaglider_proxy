@@ -18,7 +18,7 @@ import {
   runJobAction,
   startVerifyParity,
 } from '../adminApi';
-import type { ParityStatus, RunFilters, VerifyScope } from '../adminApi';
+import type { JobStarted, ParityStatus, RunFilters, VerifyScope } from '../adminApi';
 import { isActiveJobStatus, jobsPollInterval, runsPollInterval, ACTIVE_POLL_MS } from '../jobsView';
 import type { JobWatch } from '../jobsView';
 import { qk } from './keys';
@@ -148,11 +148,9 @@ export function useLifecyclePreviewProgress(id: string | null, active: boolean) 
 }
 
 /**
- * Server-side parity verification status for a replication rule. The audit is a
- * BACKGROUND job: the result is persisted server-side, so this query gives an
- * instant cached verdict on mount (survives navigation + restart) and polls
- * (800ms while running — faster than the 2s generic jobs poll) so the progress
- * bar animates smoothly. `useStartVerify` POSTs to kick one off.
+ * The Verify of a replication rule: its newest `verify` job run and the kept
+ * result. Instant cached verdict on mount (survives navigation + restart);
+ * polls every 800ms while the run is active so the progress bar moves.
  */
 export function useParityStatus(ruleName: string) {
   return useQuery<ParityStatus, Error>({
@@ -161,34 +159,28 @@ export function useParityStatus(ruleName: string) {
     enabled: !!ruleName,
     refetchInterval: (q) => {
       const st = q.state.data?.status;
-      return st === 'running' || st === 'cancelling' ? VERIFY_POLL_MS : false;
+      return st && st !== 'idle' && isActiveJobStatus(st) ? VERIFY_POLL_MS : false;
     },
   });
 }
 
-/** Kick off the background parity audit, then refetch its status.
- *  `mutate('unresolved')` re-checks only the objects the last audit could
- *  not read; `mutate()` audits the whole mirror. */
+/** Start a verify job, then refetch the rule's view. `mutate('unresolved')`
+ *  re-checks only the objects the last audit could not read; `mutate()`
+ *  audits the whole mirror. */
 export function useStartVerify(ruleName: string) {
   const qc = useQueryClient();
-  return useMutation<ParityStatus, Error, VerifyScope | void>({
+  return useMutation<JobStarted, Error, VerifyScope | void>({
     mutationFn: (scope) => startVerifyParity(ruleName, scope ?? 'all'),
-    onSuccess: (data) => {
-      qc.setQueryData(qk.jobs.verify(ruleName), data);
-      qc.invalidateQueries({ queryKey: qk.jobs.verify(ruleName) });
-    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.jobs.all() }),
   });
 }
 
-/** Cancel a running parity audit; refetch status so the UI settles. */
+/** Cancel the rule's verify run `jobId`; refetch so the UI settles. */
 export function useCancelVerify(ruleName: string) {
   const qc = useQueryClient();
-  return useMutation<ParityStatus, Error, void>({
-    mutationFn: () => cancelVerifyParity(ruleName),
-    onSuccess: (data) => {
-      qc.setQueryData(qk.jobs.verify(ruleName), data);
-      qc.invalidateQueries({ queryKey: qk.jobs.verify(ruleName) });
-    },
+  return useMutation<unknown, Error, number>({
+    mutationFn: (jobId) => cancelVerifyParity(jobId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.jobs.verify(ruleName) }),
   });
 }
 

@@ -87,6 +87,7 @@ fn kinds_of(sub: JobSubsystem) -> &'static [Kind] {
             Kind::Delete,
             Kind::Copy,
             Kind::Move,
+            Kind::Verify,
         ],
     }
 }
@@ -103,7 +104,6 @@ enum Route {
     ReplicationPause,
     ReplicationResume,
     ReplicationRunNow,
-    ReplicationVerify,
     ReplicationKill,
     LifecyclePause,
     LifecycleResume,
@@ -124,7 +124,6 @@ fn route(sub: JobSubsystem, action: Action) -> Option<Route> {
         (S::Replication, A::Pause) => Route::ReplicationPause,
         (S::Replication, A::Resume) => Route::ReplicationResume,
         (S::Replication, A::RunNow) => Route::ReplicationRunNow,
-        (S::Replication, A::Verify) => Route::ReplicationVerify,
         (S::Replication, A::Kill) => Route::ReplicationKill,
         (S::Lifecycle, A::Pause) => Route::LifecyclePause,
         (S::Lifecycle, A::Resume) => Route::LifecycleResume,
@@ -373,12 +372,26 @@ pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
                 Err(_) => (None, serde_json::json!({})),
             }
         }
+        (crate::replication::verify::KIND, p) => {
+            match crate::replication::verify::parse_params(p) {
+                Ok(vp) => (
+                    None,
+                    serde_json::json!({ "rule": vp.rule, "scope": vp.scope }),
+                ),
+                Err(_) => (None, serde_json::json!({})),
+            }
+        }
         _ => (None, serde_json::json!({})),
     };
+    // A verify is named after its rule; every other one-off after its bucket.
+    let name = detail
+        .get("rule")
+        .and_then(|r| r.as_str())
+        .map_or_else(|| j.bucket.clone(), str::to_string);
     JobView {
         id: format!("maintenance:{}", j.id),
         kind: j.kind.clone(),
-        name: j.bucket.clone(),
+        name,
         scope: JobScope {
             bucket: j.bucket.clone(),
             prefix: None,
@@ -769,9 +782,9 @@ pub struct LimitQuery {
     pub limit: Option<u32>,
 }
 
-/// GET /_/api/admin/jobs/:id/verify — poll the server-side parity audit status
-/// (replication only). No scan is started; the result survives navigation +
-/// restart.
+/// GET /_/api/admin/jobs/:id/verify — the newest verify run of a
+/// replication rule and its kept result (`replication::verify::VerifyView`).
+/// A verify starts at `POST /jobs` and stops like every one-off run.
 pub async fn job_verify_status(
     Path(id): Path<String>,
     State(state): State<Arc<AdminState>>,
@@ -781,48 +794,6 @@ pub async fn job_verify_status(
         return Err(not_found());
     }
     let resp = super::replication::verify_status(state, key.to_string()).await?;
-    Ok(Json(serde_json::to_value(resp).map_err(internal)?))
-}
-
-/// Options of `POST …/verify`. `scope=unresolved` re-reads only the objects
-/// the last audit could not read; absent (or `all`) audits the whole mirror.
-#[derive(Debug, Default, Deserialize)]
-pub struct VerifyQuery {
-    #[serde(default)]
-    pub scope: super::replication::VerifyScope,
-}
-
-/// POST /_/api/admin/jobs/:id/verify — kick off the background parity audit
-/// (replication only). Returns 202 + the running status. The literal `verify`
-/// route carries this POST because it shadows the `:action` param at this path.
-/// `?scope=unresolved` re-checks only the last audit's unread objects (409
-/// when there are none, or an audit is running).
-pub async fn job_verify_start(
-    Path(id): Path<String>,
-    State(state): State<Arc<AdminState>>,
-    AdminQuery(q): AdminQuery<VerifyQuery>,
-    headers: HeaderMap,
-) -> Result<(StatusCode, Json<serde_json::Value>), AdminError> {
-    let (sub, key) = parse_job_id(&id).ok_or(not_found())?;
-    if sub != JobSubsystem::Replication {
-        return Err(not_found());
-    }
-    let (code, resp) =
-        super::replication::verify(state, key.to_string(), &headers, q.scope).await?;
-    Ok((code, Json(serde_json::to_value(resp).map_err(internal)?)))
-}
-
-/// POST /_/api/admin/jobs/:id/verify/cancel — cancel a running parity audit
-/// (replication only).
-pub async fn job_verify_cancel(
-    Path(id): Path<String>,
-    State(state): State<Arc<AdminState>>,
-) -> Result<Json<serde_json::Value>, AdminError> {
-    let (sub, key) = parse_job_id(&id).ok_or(not_found())?;
-    if sub != JobSubsystem::Replication {
-        return Err(not_found());
-    }
-    let resp = super::replication::verify_cancel(state, key.to_string()).await?;
     Ok(Json(serde_json::to_value(resp).map_err(internal)?))
 }
 
@@ -1051,17 +1022,6 @@ pub async fn job_action(
             let (code, resp) = super::replication::run_now(state, name, &headers).await?;
             Ok((code, Json(serde_json::to_value(resp).map_err(internal)?)).into_response())
         }
-        Route::ReplicationVerify => {
-            // Kicks off a BACKGROUND audit; returns 202 + the (running) status.
-            let (code, resp) = super::replication::verify(
-                state,
-                name,
-                &headers,
-                super::replication::VerifyScope::All,
-            )
-            .await?;
-            Ok((code, Json(serde_json::to_value(resp).map_err(internal)?)).into_response())
-        }
         Route::LifecyclePause => {
             super::lifecycle::pause(state, name, &headers).await?;
             Ok(StatusCode::NO_CONTENT.into_response())
@@ -1233,7 +1193,7 @@ async fn delete_rule_locked(
         hold,
         |cfg, (db, remaining)| {
             // H2: refuse to delete a rule with a LIVE run: a running/cancelling
-            // row OR an unexpired run lease (replication: or verify lease).
+            // row, an unexpired run lease, or an active verify run (replication).
             if let Some(db) = db.as_ref() {
                 let now = current_unix_seconds();
                 let blocked = match sub {
@@ -1249,8 +1209,13 @@ async fn delete_rule_locked(
                                 .jobs()
                                 .rule_lease_held(RuleKind::Replication, name, now)
                                 .unwrap_or(false);
-                        let lease_live =
-                            run_lease_live || db.parity_lease_is_held(name, now).unwrap_or(false);
+                        let verify_live = db
+                            .jobs()
+                            .oneoff_latest_verify(name, true)
+                            .ok()
+                            .flatten()
+                            .is_some();
+                        let lease_live = run_lease_live || verify_live;
                         delete_blocked_by_live_run(run_status, lease_live)
                     }
                     JobSubsystem::Lifecycle => {
@@ -1518,7 +1483,7 @@ mod tests {
         use Action::*;
         assert_eq!(
             supported_actions(JobSubsystem::Replication),
-            &[Pause, Resume, RunNow, Verify, Delete, Kill]
+            &[Pause, Resume, RunNow, Delete, Kill]
         );
         assert_eq!(
             supported_actions(JobSubsystem::Lifecycle),
@@ -1529,11 +1494,10 @@ mod tests {
             &[Cancel, Delete]
         );
         assert_eq!(Action::parse("run-now"), Some(RunNow));
-        assert_eq!(Action::parse("verify"), Some(Verify));
+        // A verify is a job run of its own (kind `verify`), not an action.
+        assert_eq!(Action::parse("verify"), None);
         assert_eq!(Action::parse("delete"), Some(Delete));
         assert_eq!(Action::parse("nope"), None);
-        // Verify is replication-only.
-        assert!(!supported_actions(JobSubsystem::Lifecycle).contains(&Verify));
     }
 
     fn oneoff(status: RunStatus, phase: &str) -> JobRun {

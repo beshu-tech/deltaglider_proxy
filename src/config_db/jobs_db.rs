@@ -33,7 +33,6 @@ pub(crate) const JOBS_SCHEMA_VERSION: i32 = 2;
 pub(crate) const SHARED_TABLES: &[&str] = &[
     "replication_object_failures",
     "replication_parity_objects",
-    "replication_parity",
     "event_outbox",
     "event_deliveries",
     "listener_cursors",
@@ -49,6 +48,7 @@ pub(crate) const JOBS_ONLY_TABLES: &[&str] = &[
     "lifecycle_scan_cache",
     "encrypts_record",
     "sync_floors",
+    "verify_results",
 ];
 
 /// The most a `-wal` file keeps after a checkpoint (`journal_size_limit`).
@@ -401,6 +401,15 @@ CREATE TABLE IF NOT EXISTS sync_floors (
     target     TEXT PRIMARY KEY,
     generation INTEGER NOT NULL
 );
+-- The kept result of the newest completed verify job of each replication
+-- rule (`replication::parity_store`); progress and status live on the run.
+CREATE TABLE IF NOT EXISTS verify_results (
+    rule_name    TEXT PRIMARY KEY,
+    run_id       INTEGER NOT NULL,
+    scanned_at   INTEGER NOT NULL,
+    in_sync      INTEGER NOT NULL,
+    outcome_json TEXT NOT NULL
+);
 ";
 
 /// The job spine of schema v2 (see `job_store`). The v1 -> v2 step creates
@@ -492,20 +501,6 @@ CREATE TABLE replication_parity_objects (
     updated_at  INTEGER NOT NULL,
     created_at  INTEGER,
     PRIMARY KEY (rule_name, side, dest_key)
-);
-
-CREATE TABLE replication_parity (
-    rule_name           TEXT PRIMARY KEY,
-    status              TEXT NOT NULL DEFAULT 'idle',
-    scanned_at          INTEGER,
-    progress_scanned    INTEGER NOT NULL DEFAULT 0,
-    in_sync             INTEGER NOT NULL DEFAULT 0,
-    outcome_json        TEXT,
-    last_error          TEXT,
-    leader_instance_id  TEXT,
-    leader_expires_at   INTEGER,
-    updated_at          INTEGER,
-    progress_total      INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE event_outbox (

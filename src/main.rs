@@ -1210,7 +1210,6 @@ async fn async_main(
         external_auth,
         public_prefix_snapshot,
         admission_chain,
-        parity_cancels: Default::default(),
         job_plane,
     });
 

@@ -101,13 +101,13 @@ fn reconcile_rules_purges_every_rule_keyed_table() {
         .unwrap();
     db.replication_record_object_failure("gone", "k", "boom", 100)
         .unwrap();
-    db.parity_try_acquire_lease("gone", "w", 100, 60).unwrap();
+    db.verify_result_save("gone", 1, true, "{}", 100).unwrap();
     assert_eq!(
         rule_name_tables(&db),
         vec![
             "replication_object_failures",
-            "replication_parity",
-            "replication_parity_objects"
+            "replication_parity_objects",
+            "verify_results"
         ],
         "a new rule-keyed table must join RuleKind::own_rule_tables"
     );
@@ -329,16 +329,6 @@ fn keeper_step_truth_table() {
     assert_eq!(keeper_step(&err, secs(239), hb, ttl), KeeperStep::Retry);
     // The next retry would land at the expiry: lost now.
     assert_eq!(keeper_step(&err, secs(240), hb, ttl), KeeperStep::Lost);
-}
-
-#[test]
-fn clear_stale_parity_leases_only_clears_expired() {
-    let db = db();
-    db.parity_try_acquire_lease("a", "w1", 100, 60).unwrap(); // exp 160
-    db.parity_try_acquire_lease("b", "w2", 100, 600).unwrap(); // exp 700
-    assert_eq!(clear_stale_parity_leases(&db.conn, 200).unwrap(), 1);
-    assert!(!db.parity_lease_is_held("a", 150).unwrap());
-    assert!(db.parity_lease_is_held("b", 200).unwrap());
 }
 
 #[test]

@@ -66,7 +66,7 @@ const TRANSIENT_RETRY_SECS: i64 = 60;
 pub(crate) const PAGE_SIZE: u32 = 1000;
 /// Browser jobs (delete, copy, move) that run at the same time.
 pub const PARALLEL_JOBS: usize = 4;
-const MAX_FAILURES_RETAINED: usize = 200;
+pub(crate) const MAX_FAILURES_RETAINED: usize = 200;
 const DRAIN_POLL_MS: u64 = 250;
 /// Objects of a page that the re-encrypt job converts at once (the cursor
 /// is saved after the whole page).
@@ -459,31 +459,46 @@ pub(crate) struct JobDeps<'a> {
     pub coordination: Option<&'a Arc<DynCoordinationLease<'static>>>,
 }
 
-type BucketLease = Option<(Arc<DynCoordinationLease<'static>>, Kind, String)>;
+type SharedLease = Option<(Arc<DynCoordinationLease<'static>>, Kind, String)>;
 
-/// The bucket's shared lease of a kind that holds its bucket. A peer that
-/// holds it defers this run; a store error is a transient failure.
-async fn take_bucket_lease(
+/// Pure: what the shared lease of a one-off names: the rule of a verify,
+/// else the bucket.
+fn lease_key(kind: Kind, job: &JobRun) -> String {
+    match kind {
+        Kind::Verify => crate::replication::verify::parse_params(job.params.as_deref())
+            .map(|p| p.rule)
+            .unwrap_or_default(),
+        _ => job.bucket.clone(),
+    }
+}
+
+/// The shared lease of a kind that takes one ([`Kind::lease_namespace`]).
+/// A peer that holds it defers this run; a store error is a transient
+/// failure.
+async fn take_shared_lease(
     kind: Option<Kind>,
     coordination: Option<&Arc<DynCoordinationLease<'static>>>,
     holder: Holder<'_>,
-    bucket: &str,
-) -> Result<BucketLease, Stop> {
+    job: &JobRun,
+) -> Result<SharedLease, Stop> {
     let (Some(kind), Some(c)) = (kind.filter(|k| k.lease_namespace().is_some()), coordination)
     else {
         return Ok(None);
     };
+    let key = lease_key(kind, job);
+    let what = match kind {
+        Kind::Verify => format!("the verify of rule '{key}'"),
+        _ => format!("a job on bucket '{key}'"),
+    };
     let now = current_unix_seconds();
     match c
-        .try_acquire(kind, bucket, holder.id, now, holder.lease.ttl_secs)
+        .try_acquire(kind, &key, holder.id, now, holder.lease.ttl_secs)
         .await
     {
-        Ok(true) => Ok(Some((c.clone(), kind, bucket.to_string()))),
-        Ok(false) => Err(Stop::Deferred(format!(
-            "another instance runs a job on bucket '{bucket}'"
-        ))),
+        Ok(true) => Ok(Some((c.clone(), kind, key))),
+        Ok(false) => Err(Stop::Deferred(format!("another instance runs {what}"))),
         Err(e) => Err(Stop::FailedTransient(format!(
-            "the lease of bucket '{bucket}' could not be taken: {e}"
+            "the lease of {what} could not be taken: {e}"
         ))),
     }
 }
@@ -504,6 +519,7 @@ struct BackfillJob<'a>(OneoffJob<'a>);
 struct DeleteJob<'a>(OneoffJob<'a>);
 struct CopyJob<'a>(OneoffJob<'a>);
 struct MoveJob<'a>(OneoffJob<'a>);
+struct VerifyJob<'a>(OneoffJob<'a>);
 
 impl JobKind for ReencryptJob<'_> {
     const KIND: Kind = Kind::Reencrypt;
@@ -590,6 +606,20 @@ impl JobKind for MoveJob<'_> {
     }
 }
 
+impl JobKind for VerifyJob<'_> {
+    const KIND: Kind = Kind::Verify;
+    type Outcome = ();
+
+    async fn run(&self, ctx: &RunCtx) -> Result<(), Stop> {
+        let j = &self.0;
+        let engine = j.state.engine.load().clone();
+        Box::pin(crate::replication::verify::run_verify(
+            j.config, &engine, j.db, ctx, j.job,
+        ))
+        .await
+    }
+}
+
 /// Runs one kind's phases under its run context.
 async fn run_kind<K: JobKind<Outcome = ()>>(kind: K, run: &RunCtx, id: i64) -> Result<(), Stop> {
     debug!("maintenance job {id}: {} phases start", K::KIND);
@@ -628,7 +658,7 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
     );
 
     let kind = Kind::parse(&job.kind);
-    let bucket_lease = take_bucket_lease(kind, coordination, holder, &bucket).await;
+    let bucket_lease = take_shared_lease(kind, coordination, holder, &job).await;
     let mut run = RunCtx::oneoff(
         db.clone(),
         job.id,
@@ -698,6 +728,7 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
         Some(Kind::Delete) => run_kind(DeleteJob(one), &run, job.id).await,
         Some(Kind::Copy) => run_kind(CopyJob(one), &run, job.id).await,
         Some(Kind::Move) => run_kind(MoveJob(one), &run, job.id).await,
+        Some(Kind::Verify) => run_kind(VerifyJob(one), &run, job.id).await,
         _ => Err(format!("unknown maintenance job kind '{}'", job.kind).into()),
     };
     // Stop renewing; release the bucket lease.
@@ -838,6 +869,9 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
         let row = db.jobs().run(job.id).ok().flatten();
         settled_status(status, row.as_ref().map(|j| j.status)).to_string()
     };
+    if kind == Some(Kind::Verify) {
+        crate::replication::parity::bump_parity_version();
+    }
     info!(
         "maintenance: job #{} on '{}' finished: {}{}",
         job.id,
@@ -959,10 +993,14 @@ fn backend_check(
     // A migrate writes its copies through the staging route (the target
     // storage): the encryption witness is asked about it too.
     let mut buckets = vec![job.bucket.clone()];
-    let is_migrate = job.kind == "migrate";
+    // A migrate writes past a read-only bucket; a verify only reads.
+    let past_read_only = matches!(
+        job.kind.as_str(),
+        "migrate" | crate::replication::verify::KIND
+    );
     buckets.extend(migrate.map(|p| p.transient_key));
     let check = super::gate::BackendCheck::new(state.clone(), config.clone(), buckets, backends);
-    if is_migrate {
+    if past_read_only {
         check.ignoring_read_only()
     } else {
         check

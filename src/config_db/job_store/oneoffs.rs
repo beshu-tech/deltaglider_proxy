@@ -77,8 +77,22 @@ impl JobStore<'_> {
         origin: &str,
         now: i64,
     ) -> Result<Option<i64>, ConfigDbError> {
-        use crate::config_db::{classify_sqlite_error, SqliteErrorClass};
         let scope = serde_json::json!({ "bucket": bucket }).to_string();
+        self.oneoff_create_scoped(kind, &scope, initial_phase, params_json, origin, now)
+    }
+
+    /// [`JobStore::oneoff_create`] with the scope JSON (`bucket`, and `rule`
+    /// for a verify).
+    pub fn oneoff_create_scoped(
+        &self,
+        kind: &str,
+        scope: &str,
+        initial_phase: &str,
+        params_json: Option<&str>,
+        origin: &str,
+        now: i64,
+    ) -> Result<Option<i64>, ConfigDbError> {
+        use crate::config_db::{classify_sqlite_error, SqliteErrorClass};
         match self.conn().execute(
             "INSERT INTO job_runs
                 (kind, origin, scope, params, status, phase, created_at, updated_at)
@@ -180,6 +194,29 @@ impl JobStore<'_> {
                       WHERE {ONEOFF} AND bucket = ? AND kind = ? ORDER BY id DESC LIMIT 1"
                 ),
                 params![bucket, kind],
+                row_to_run,
+            )
+            .optional()?)
+    }
+
+    /// The newest verify run of replication rule `rule`; `active_only`: only
+    /// a queued, running or cancelling one.
+    pub fn oneoff_latest_verify(
+        &self,
+        rule: &str,
+        active_only: bool,
+    ) -> Result<Option<JobRun>, ConfigDbError> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {RUN_COLUMNS} FROM job_runs
+                      WHERE {ONEOFF} AND kind = 'verify' AND json_extract(scope, '$.rule') = ?1
+                        AND (?2 = 0 OR status IN {})
+                      ORDER BY id DESC LIMIT 1",
+                    active_sql()
+                ),
+                params![rule, active_only],
                 row_to_run,
             )
             .optional()?)
