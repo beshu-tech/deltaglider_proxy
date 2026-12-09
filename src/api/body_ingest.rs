@@ -238,8 +238,8 @@ pub(crate) fn body_read_error(e: s3s::StdError) -> S3Error {
 /// verdict goes to `store_client_write` (`ClientWrite::early_quota`).
 pub(crate) async fn ingest_client_body(
     state: &Arc<AppState>,
-    bucket: &str,
-    key: &str,
+    permit: &crate::maintenance::gate::Admitted,
+    (bucket, key): (&str, &str),
     body: Option<s3s::dto::StreamingBlob>,
     ctx: &BodyContext,
     limit: u64,
@@ -247,13 +247,9 @@ pub(crate) async fn ingest_client_body(
 ) -> Result<(IngestedBody, QuotaVerdict), S3Error> {
     let engine = state.engine.load_full();
     let body = ClientBody::precheck(&engine, body, ctx, limit, content_md5)?;
-    let quota = crate::api::handlers::object_helpers::check_quota_for_write(
-        state,
-        bucket,
-        key,
-        body.declared(),
-    )
-    .await?;
+    let quota = permit
+        .reserve_bytes(state, bucket, key, body.declared())
+        .await?;
     let ingested = body
         .ingest(&engine, bucket, HeldSpool::NOTHING, Destination::Object)
         .await?;

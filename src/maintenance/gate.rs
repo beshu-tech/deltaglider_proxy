@@ -80,6 +80,9 @@ pub struct WriteGate {
     /// level critical). A write that frees space never asks it
     /// ([`WriteKind::FreesSpace`]). Set once at boot.
     disk_refusal: std::sync::OnceLock<ProbeCell>,
+    /// Why requests to a bucket are refused now: its backend is unhealthy
+    /// (`coordination::health`). Set once at boot; asked by [`AppState::admit`](crate::api::handlers::AppState::admit).
+    health_refusal: std::sync::OnceLock<ProbeCell>,
     /// The job that arms each busy key (same keys as `busy`).
     busy_job: ArcSwap<HashMap<String, i64>>,
     /// Jobs that wait for DISK space, with the unix second at which the wait
@@ -131,6 +134,7 @@ impl Default for WriteGate {
             inflight_background: DashMap::new(),
             write_refusal: std::sync::OnceLock::new(),
             disk_refusal: std::sync::OnceLock::new(),
+            health_refusal: std::sync::OnceLock::new(),
             busy_job: ArcSwap::from_pointee(HashMap::new()),
             disk_deferred: DashMap::new(),
         }
@@ -219,6 +223,42 @@ impl WriteGate {
         let _ = self.disk_refusal.set(ProbeCell(probe));
     }
 
+    /// Install the backend-health probe (boot): see [`AppState::admit`](crate::api::handlers::AppState::admit).
+    pub fn set_health_refusal_probe(&self, probe: WriteRefusalProbe) {
+        let _ = self.health_refusal.set(ProbeCell(probe));
+    }
+
+    /// The job that holds `bucket`, as the maintenance fact of [`verdict`].
+    pub fn busy_job(&self, bucket: &str) -> Option<BusyJob> {
+        let key = bucket.to_ascii_lowercase();
+        let kind = self.busy.load().get(&key).cloned()?;
+        let waits_for_disk = self
+            .busy_job
+            .load()
+            .get(&key)
+            .is_some_and(|id| self.is_disk_deferred(*id));
+        Some(BusyJob {
+            kind,
+            waits_for_disk,
+        })
+    }
+
+    /// The facts of a background write into `bucket`, from memory: the
+    /// job that holds it, the write probe and (a store) the disk probe.
+    fn background_facts(&self, bucket: &str, kind: WriteKind) -> GateFacts {
+        let ask =
+            |cell: &std::sync::OnceLock<ProbeCell>| cell.get().and_then(|probe| (probe.0)(bucket));
+        GateFacts {
+            maintenance: self.busy_job(bucket),
+            witness: ask(&self.write_refusal),
+            disk: match kind {
+                WriteKind::Store => ask(&self.disk_refusal),
+                WriteKind::FreesSpace => None,
+            },
+            ..GateFacts::default()
+        }
+    }
+
     /// THE check of a background writer that FREES space or stores no
     /// bytes (a delete) before it writes into `bucket`: why it must stop as
     /// deferred (a maintenance job rewrites the bucket, or the encryption
@@ -255,19 +295,8 @@ impl WriteGate {
 
     /// [`Self::blocked`], with the cause kept apart.
     fn refusal_of(&self, bucket: &str, kind: WriteKind) -> Option<WriteRefusal> {
-        if let Some(job) = self.busy_kind_for(bucket, kind) {
-            return Some(WriteRefusal::Maintenance(format!(
-                "bucket '{bucket}' has an active maintenance job ({job})"
-            )));
-        }
-        let ask =
-            |cell: &std::sync::OnceLock<ProbeCell>| cell.get().and_then(|probe| (probe.0)(bucket));
-        ask(&self.write_refusal)
-            .map(WriteRefusal::Refused)
-            .or_else(|| match kind {
-                WriteKind::Store => ask(&self.disk_refusal).map(WriteRefusal::Disk),
-                WriteKind::FreesSpace => None,
-            })
+        let facts = self.background_facts(bucket, kind);
+        verdict(bucket, &facts, Writer::Background, Access::Write(kind)).err()
     }
 
     /// THE admission of one background write that STORES bytes (a
@@ -664,21 +693,283 @@ pub fn admit_buckets(
             return Err(refusal); // `guards` drop: no longer counted.
         }
     }
-    Ok(Admitted {
-        buckets: buckets.iter().map(|(b, _)| b.to_string()).collect(),
-        guards,
-    })
+    Ok(Admitted::new(buckets.iter().map(|(b, _)| *b), guards))
 }
 
-/// Why [`WriteGate::admit_background_write`] refused a write. Either
-/// way the writer defers (the key waits), it never records a failure.
+impl Admitted {
+    /// THE constructor (source guard `admitted_has_one_constructor`).
+    fn new<'a>(buckets: impl Iterator<Item = &'a str>, guards: Vec<Option<WriteGuard>>) -> Self {
+        Admitted {
+            buckets: buckets.map(str::to_string).collect(),
+            guards,
+        }
+    }
+
+    /// The quota gate of a write of `incoming` bytes of `key` into
+    /// `bucket`, which this admission must cover. See
+    /// [`crate::api::handlers::object_helpers::check_quota_for_write`].
+    pub(crate) async fn reserve_bytes(
+        &self,
+        state: &Arc<crate::api::handlers::AppState>,
+        bucket: &str,
+        key: &str,
+        incoming: u64,
+    ) -> Result<crate::api::handlers::object_helpers::QuotaVerdict, crate::api::errors::S3Error>
+    {
+        debug_assert!(self.covers(bucket), "a quota check outside the admission");
+        crate::api::handlers::object_helpers::check_quota_for_write(state, bucket, key, incoming)
+            .await
+    }
+
+    /// An admission of writes under test, counted by nothing (leaked, so a
+    /// detached test future may hold it).
+    #[cfg(test)]
+    pub(crate) fn for_test(buckets: &[&str]) -> &'static Self {
+        Box::leak(Box::new(Self {
+            buckets: buckets.iter().map(|b| b.to_string()).collect(),
+            guards: vec![],
+        }))
+    }
+}
+
+/// Who writes into a bucket: [`verdict`] asks a different set of gates for
+/// each. JobKind arrives with the job spine (P6b); until then every job is
+/// `Background`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writer {
+    /// An S3 request: the s3s handlers and the form POST.
+    Client,
+    /// An admin API write: a bulk copy or move, the start of a delete job.
+    Admin,
+    /// A job: replication, lifecycle, maintenance. Not refused by
+    /// `replication_target_only` (replication is the single writer of a
+    /// mirror); backend health is its job-level check (`BackendCheck`).
+    Background,
+}
+
+/// What a request does to its bucket. A read asks only the gates that
+/// refuse every request (reserved bucket, backend health).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write(WriteKind),
+}
+
+/// The job that holds a bucket ([`GateFacts::maintenance`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusyJob {
+    /// Its kind (`reencrypt`, `migrate`, …), for the refusal's words.
+    pub kind: String,
+    /// It waits for disk space: a write that frees space passes.
+    pub waits_for_disk: bool,
+}
+
+/// What the gates know about one bucket now; `None` = that gate passes.
+/// Who gathers which fact: the hook ([`check_verified_request_q`]),
+/// [`AppState::admit`](crate::api::handlers::AppState::admit) (client and admin) and the background admission.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GateFacts {
+    /// A maintenance job holds the bucket.
+    pub maintenance: Option<BusyJob>,
+    /// The coordination bucket: the reason.
+    pub reserved: Option<String>,
+    /// The bucket's backend is unhealthy: the message.
+    pub unhealthy: Option<String>,
+    /// The encryption witness or the key sentinel refuses this node's
+    /// writes (background writers; it also carries the atomic-write block).
+    pub witness: Option<String>,
+    /// The write rule of proxy-encrypted buckets (N2).
+    pub atomic: Option<crate::coordination::atomicity::WriteBlock>,
+    /// `replication_target_only`: the reason.
+    pub target_only: Option<String>,
+    /// The disk of the bucket's filesystem backend is at level critical.
+    pub disk: Option<String>,
+}
+
+impl GateFacts {
+    /// Only the facts of the configuration (reserved bucket, the
+    /// atomic-write block, `replication_target_only`): what refuses the
+    /// START of a job that waits out the others (a delete job).
+    pub fn lasting(self) -> Self {
+        Self {
+            reserved: self.reserved,
+            atomic: self.atomic,
+            target_only: self.target_only,
+            ..Self::default()
+        }
+    }
+}
+
+/// THE refusal vocabulary: every refused write names one of these, as
+/// `x-deltaglider-reason` on the S3 wire and as `reason` in the admin error.
+/// In gate order ([`verdict`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RefusalReason {
+    Maintenance,
+    ReservedBucket,
+    BackendUnavailable,
+    WritesRefused,
+    EncryptionUnverified,
+    ReadOnly,
+    ReplicationTargetOnly,
+    UploadsPaused,
+}
+
+impl RefusalReason {
+    /// The wire name.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Maintenance => "maintenance",
+            Self::ReservedBucket => "reserved-bucket",
+            Self::BackendUnavailable => "backend-unavailable",
+            Self::WritesRefused => "writes-refused",
+            Self::EncryptionUnverified => "encryption-unverified",
+            Self::ReadOnly => "read-only",
+            Self::ReplicationTargetOnly => "replication-target-only",
+            Self::UploadsPaused => crate::disk_watch::UPLOADS_PAUSED_REASON,
+        }
+    }
+}
+
+/// THE decision of every write gate, in ONE fixed order: maintenance,
+/// reserved bucket, backend health, encryption (witness, then the
+/// atomic-write block), `replication_target_only`, disk. The first gate
+/// that refuses answers. A read asks only the reserved bucket and backend
+/// health; a write that frees space never asks the disk, and passes a job
+/// that waits for disk space. The spool level is asked at each spool
+/// reservation (`SpoolDir::write_refusal`), not here: only a write that
+/// needs a spool file asks it. Pure.
+pub fn verdict(
+    bucket: &str,
+    facts: &GateFacts,
+    writer: Writer,
+    access: Access,
+) -> Result<(), WriteRefusal> {
+    let request = writer != Writer::Background;
+    let write = match access {
+        Access::Read => None,
+        Access::Write(kind) => Some(kind),
+    };
+    if let (Some(kind), Some(job)) = (write, &facts.maintenance) {
+        if !(kind == WriteKind::FreesSpace && job.waits_for_disk) {
+            return Err(WriteRefusal::Maintenance {
+                bucket: bucket.to_string(),
+                job: job.kind.clone(),
+            });
+        }
+    }
+    if request {
+        if let Some(reason) = &facts.reserved {
+            return Err(WriteRefusal::Reserved(reason.clone()));
+        }
+        if let Some(message) = &facts.unhealthy {
+            return Err(WriteRefusal::Unhealthy(message.clone()));
+        }
+    }
+    let Some(kind) = write else {
+        return Ok(());
+    };
+    if let Some(why) = &facts.witness {
+        return Err(WriteRefusal::Refused(why.clone()));
+    }
+    if let Some(block) = &facts.atomic {
+        return Err(WriteRefusal::Atomic {
+            bucket: bucket.to_string(),
+            block: block.clone(),
+        });
+    }
+    if request {
+        if let Some(reason) = &facts.target_only {
+            return Err(WriteRefusal::TargetOnly(reason.clone()));
+        }
+    }
+    if kind == WriteKind::Store {
+        if let Some(why) = &facts.disk {
+            return Err(WriteRefusal::Disk(why.clone()));
+        }
+    }
+    Ok(())
+}
+
+impl crate::api::handlers::AppState {
+    /// THE admission of a client or admin write: every gate of [`verdict`]
+    /// for each `(bucket, kind)`, the first refusal in gate order. A
+    /// client's in-flight count is its request's ([`RequestWriteCount`]);
+    /// an admin bulk loop counts each item. So the permit holds no count.
+    pub async fn admit(
+        &self,
+        writer: Writer,
+        targets: &[(&str, WriteKind)],
+    ) -> Result<Admitted, WriteRefusal> {
+        debug_assert!(writer != Writer::Background, "a job asks admit_buckets");
+        for (bucket, kind) in targets {
+            let facts = self.write_facts(bucket, *kind).await;
+            if let Err(refusal) = verdict(bucket, &facts, writer, Access::Write(*kind)) {
+                // A refusal before any handler logs (#187).
+                tracing::warn!(
+                    "{} write to bucket {bucket} refused: {}",
+                    if writer == Writer::Client {
+                        "client"
+                    } else {
+                        "admin"
+                    },
+                    refusal.reason()
+                );
+                return Err(refusal);
+            }
+        }
+        Ok(Admitted::new(
+            targets.iter().map(|(b, _)| *b),
+            targets.iter().map(|_| None).collect(),
+        ))
+    }
+
+    /// The facts of a client or admin write into `bucket`. The router
+    /// resolves a bucket whose home it does not know yet (one HeadBucket
+    /// round), so the atomic-write block and the disk judge its real backend.
+    pub async fn write_facts(&self, bucket: &str, kind: WriteKind) -> GateFacts {
+        let engine = self.engine.load_full();
+        let registry = engine.bucket_policy_registry();
+        let gate = &self.write_gate;
+        GateFacts {
+            maintenance: gate.busy_job(bucket),
+            reserved: registry.reserved_bucket_reason(bucket),
+            unhealthy: gate
+                .health_refusal
+                .get()
+                .and_then(|probe| (probe.0)(bucket)),
+            witness: None,
+            atomic: self.atomic_write_block(bucket).await,
+            target_only: registry.client_write_block_reason(bucket),
+            disk: match kind {
+                WriteKind::Store => crate::disk_watch::bucket_write_refusal(&engine, bucket).await,
+                WriteKind::FreesSpace => None,
+            },
+        }
+    }
+}
+
+/// Why a write was refused: one [`RefusalReason`] and what its answer
+/// needs. A background writer defers (the key waits), it never records a
+/// failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteRefusal {
     /// A maintenance job rewrites the bucket: it ends on its own.
-    Maintenance(String),
-    /// This node refuses writes to the bucket (the encryption witness): it
-    /// may last.
+    Maintenance { bucket: String, job: String },
+    /// The coordination bucket: no client or admin write, ever.
+    Reserved(String),
+    /// The bucket's backend is unhealthy.
+    Unhealthy(String),
+    /// This node refuses writes to the bucket (the encryption witness, the
+    /// key sentinel): it may last.
     Refused(String),
+    /// The write rule of proxy-encrypted buckets: pending or read-only.
+    Atomic {
+        bucket: String,
+        block: crate::coordination::atomicity::WriteBlock,
+    },
+    /// `replication_target_only`: replication is the single writer.
+    TargetOnly(String),
     /// The disk of the bucket's filesystem backend is at level critical: a
     /// copy waits, a delete does not (it frees space), so the writer defers
     /// the ITEM and goes on with what frees space.
@@ -686,25 +977,79 @@ pub enum WriteRefusal {
 }
 
 impl WriteRefusal {
-    pub fn reason(&self) -> &str {
+    /// The reason of [`RefusalReason`]'s list.
+    pub fn reason_kind(&self) -> RefusalReason {
         match self {
-            WriteRefusal::Maintenance(r) | WriteRefusal::Refused(r) | WriteRefusal::Disk(r) => r,
+            Self::Maintenance { .. } => RefusalReason::Maintenance,
+            Self::Reserved(_) => RefusalReason::ReservedBucket,
+            Self::Unhealthy(_) => RefusalReason::BackendUnavailable,
+            Self::Refused(_) => RefusalReason::WritesRefused,
+            Self::Atomic { block, .. } if block.is_read_only() => RefusalReason::ReadOnly,
+            Self::Atomic { .. } => RefusalReason::EncryptionUnverified,
+            Self::TargetOnly(_) => RefusalReason::ReplicationTargetOnly,
+            Self::Disk(_) => RefusalReason::UploadsPaused,
+        }
+    }
+
+    /// The words for a log line or a job's run history.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Maintenance { bucket, job } => {
+                format!("bucket '{bucket}' has an active maintenance job ({job})")
+            }
+            Self::Atomic { bucket, block } => block.admin_message(bucket),
+            Self::Reserved(r)
+            | Self::Unhealthy(r)
+            | Self::Refused(r)
+            | Self::TargetOnly(r)
+            | Self::Disk(r) => r.clone(),
         }
     }
 
     pub fn into_reason(self) -> String {
-        match self {
-            WriteRefusal::Maintenance(r) | WriteRefusal::Refused(r) | WriteRefusal::Disk(r) => r,
-        }
+        self.reason()
     }
 
     pub fn is_maintenance(&self) -> bool {
-        matches!(self, WriteRefusal::Maintenance(_))
+        matches!(self, WriteRefusal::Maintenance { .. })
     }
 
     /// A full disk and nothing else: the refusal of a copy only.
     pub fn is_disk(&self) -> bool {
         matches!(self, WriteRefusal::Disk(_))
+    }
+
+    /// The S3 answer: fixed phrases (the admin texts name backends) and
+    /// the reason as `x-deltaglider-reason`.
+    pub fn to_s3_error(&self) -> crate::api::errors::S3Error {
+        use crate::api::errors::S3Error;
+        let error = match self {
+            Self::Maintenance { bucket, job } => S3Error::SlowDown(refusal_message(bucket, job)),
+            Self::Reserved(r) | Self::TargetOnly(r) => S3Error::AccessDeniedReason(r.clone()),
+            Self::Unhealthy(m) => S3Error::ServiceUnavailable(m.clone()),
+            Self::Refused(m) => S3Error::SlowDown(m.clone()),
+            Self::Atomic { bucket, block } => block.to_s3_error(bucket, false),
+            // Carries its reason already.
+            Self::Disk(_) => return S3Error::UploadsPaused,
+        };
+        S3Error::Gated {
+            reason: self.reason_kind().slug(),
+            error: Box::new(error),
+        }
+    }
+
+    /// The admin answer: 409 for a maintenance job, 403 for a refusal by
+    /// configuration, 503 for a state that passes; `reason` names it.
+    pub fn to_admin_error(&self) -> crate::api::admin::AdminError {
+        use crate::api::admin::AdminError;
+        let error = match self {
+            Self::Maintenance { bucket, job } => AdminError::conflict(refusal_message(bucket, job)),
+            Self::Reserved(r) | Self::TargetOnly(r) => AdminError::forbidden(r.clone()),
+            Self::Unhealthy(m) | Self::Refused(m) => AdminError::unavailable(m.clone()),
+            Self::Atomic { bucket, block } => AdminError::write_block(block, bucket),
+            Self::Disk(_) => AdminError::uploads_paused(),
+        };
+        error.with_reason(self.reason_kind().slug())
     }
 }
 
@@ -887,17 +1232,30 @@ pub fn write_gate_refusal_q(
     path: &str,
     query: Option<&str>,
 ) -> Option<crate::api::errors::S3Error> {
-    if !is_write_method(method) {
-        return None;
-    }
     let bucket = bucket_from_path(path)?;
-    let kind = if request_frees_space(method, path, query) {
-        WriteKind::FreesSpace
-    } else {
-        WriteKind::Store
+    let facts = GateFacts {
+        maintenance: gate.busy_job(&bucket),
+        ..GateFacts::default()
     };
-    gate.busy_kind_for(&bucket, kind)
-        .map(|job| crate::api::errors::S3Error::SlowDown(refusal_message(&bucket, &job)))
+    verdict(
+        &bucket,
+        &facts,
+        Writer::Client,
+        request_access(method, path, query),
+    )
+    .err()
+    .map(|r| r.to_s3_error())
+}
+
+/// Pure: what a request of `method` does to its bucket.
+fn request_access(method: &Method, path: &str, query: Option<&str>) -> Access {
+    if !is_write_method(method) {
+        Access::Read
+    } else if request_frees_space(method, path, query) {
+        Access::Write(WriteKind::FreesSpace)
+    } else {
+        Access::Write(WriteKind::Store)
+    }
 }
 
 /// The request gates whose refusal reveals internal state (a busy bucket,
@@ -960,22 +1318,32 @@ fn verified_request_refusal(
     path: &str,
     query: Option<&str>,
 ) -> Result<(), crate::api::errors::S3Error> {
-    if let Some(gate) = extensions.get::<crate::coordination::health::BackendHealthGate>() {
-        if let Some(refusal) = crate::coordination::health::reserved_bucket_refusal(gate, path) {
-            return Err(refusal);
-        }
-    }
-    if let Some(gate) = extensions.get::<Arc<WriteGate>>() {
-        if let Some(refusal) = write_gate_refusal_q(gate, method, path, query) {
-            return Err(refusal);
-        }
-    }
-    if let Some(gate) = extensions.get::<crate::coordination::health::BackendHealthGate>() {
-        if let Some(refusal) = crate::coordination::health::health_gate_refusal(gate, path) {
-            return Err(refusal);
-        }
-    }
-    Ok(())
+    let Some(bucket) = bucket_from_path(path) else {
+        return Ok(());
+    };
+    let health = extensions.get::<crate::coordination::health::BackendHealthGate>();
+    let facts = GateFacts {
+        maintenance: extensions
+            .get::<Arc<WriteGate>>()
+            .and_then(|gate| gate.busy_job(&bucket)),
+        reserved: health.and_then(|h| {
+            h.app
+                .engine
+                .load()
+                .bucket_policy_registry()
+                .reserved_bucket_reason(&bucket)
+        }),
+        unhealthy: health
+            .and_then(|h| crate::coordination::health::bucket_health_refusal(h, &bucket)),
+        ..GateFacts::default()
+    };
+    verdict(
+        &bucket,
+        &facts,
+        Writer::Client,
+        request_access(method, path, query),
+    )
+    .map_err(|r| r.to_s3_error())
 }
 
 /// The backend-health check of background work (lifecycle, maintenance).
@@ -1080,14 +1448,22 @@ mod tests {
     fn a_full_disk_defers_only_a_run_that_has_nothing_to_delete() {
         let disk = || Some(WriteRefusal::Disk("full".into()));
         let witness = || Some(WriteRefusal::Refused("witness".into()));
-        let job = || Some(WriteRefusal::Maintenance("job".into()));
+        let job = || {
+            Some(WriteRefusal::Maintenance {
+                bucket: "b".into(),
+                job: "job".into(),
+            })
+        };
         assert_eq!(run_verdict(None, false), None);
         assert_eq!(run_verdict(None, true), None);
         assert_eq!(run_verdict(disk(), false).as_deref(), Some("full"));
         assert_eq!(run_verdict(disk(), true), None, "its deletes free space");
         for deletes in [false, true] {
             assert_eq!(run_verdict(witness(), deletes).as_deref(), Some("witness"));
-            assert_eq!(run_verdict(job(), deletes).as_deref(), Some("job"));
+            assert_eq!(
+                run_verdict(job(), deletes).as_deref(),
+                Some("bucket 'b' has an active maintenance job (job)")
+            );
         }
         // Through the gate.
         let g = WriteGate::new();
@@ -1260,7 +1636,7 @@ mod tests {
         for kind in [WriteKind::Store, WriteKind::FreesSpace] {
             assert!(matches!(
                 g.refusal_of("roomy", kind),
-                Some(WriteRefusal::Maintenance(_))
+                Some(WriteRefusal::Maintenance { .. })
             ));
         }
     }
@@ -2227,7 +2603,10 @@ mod tests {
         let g = WriteGate::new();
         g.sync_from(&db);
         let text = |path: &str| match write_gate_refusal(&g, &Method::PUT, path) {
-            Some(crate::api::errors::S3Error::SlowDown(m)) => m,
+            Some(crate::api::errors::S3Error::Gated { reason, error }) => match *error {
+                crate::api::errors::S3Error::SlowDown(m) if reason == "maintenance" => m,
+                other => panic!("expected SlowDown, got {other:?}"),
+            },
             other => panic!("expected SlowDown, got {other:?}"),
         };
         assert!(

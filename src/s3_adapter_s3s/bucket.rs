@@ -154,7 +154,9 @@ pub(super) async fn delete_bucket(
     let bucket = req.input.bucket.clone();
     // A client must not delete a replication mirror (an object-empty or
     // freshly-marked destination would otherwise be destructible).
-    crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &bucket).await?;
+    let _permit =
+        crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &bucket)
+            .await?;
     let engine = svc.state.engine.load();
 
     // Check object emptiness first: only visible objects are hard blockers.

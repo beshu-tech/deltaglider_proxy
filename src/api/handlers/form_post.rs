@@ -1217,16 +1217,15 @@ where
         );
         return Err(S3Error::from(&refusal));
     }
-    // The client-write gate (a replication_target_only bucket, a read-only
-    // encrypted bucket), after the signature check: its 403 names the
-    // bucket's configuration and backend, which an unverified caller must
-    // not learn (S23). Still before any backend I/O (403-before-404 parity
-    // with the PUT path, commit b1b2249).
-    check_client_store_allowed(state, bucket).await?;
+    // THE client-write admission (every write gate, in gate order), after
+    // the signature check: its answers name the bucket's configuration, a
+    // busy bucket and backends, which an unverified caller must not learn
+    // (S23). Still before any backend I/O (403-before-404 parity with the
+    // PUT path, commit b1b2249).
+    let permit = check_client_store_allowed(state, bucket).await?;
     // A refused key fails before the file is read, as at PutObject.
     super::object_helpers::check_client_key(bucket, &head.resolved_key)?;
-    // Only now, with the policy signature verified: the gates' 503 names a
-    // busy bucket or a backend's state.
+    // The request's in-flight count, then the request gates again under it.
     crate::maintenance::gate::check_verified_request(
         extensions,
         &axum::http::Method::POST,
@@ -1243,13 +1242,9 @@ where
     // the cap is the most the file can be. The exact check runs again on
     // the received size, in `store_client_write`, unless this one was
     // optimistic (`exact_quota_check_after_body`).
-    let early_quota = crate::api::handlers::object_helpers::check_quota_for_write(
-        state,
-        bucket,
-        &head.resolved_key,
-        cap.bytes,
-    )
-    .await?;
+    let early_quota = permit
+        .reserve_bytes(state, bucket, &head.resolved_key, cap.bytes)
+        .await?;
     meter.unbound();
     let body = ingest_form_file(
         &engine,
@@ -1268,6 +1263,7 @@ where
     let result = store_client_write(
         state,
         ClientWrite {
+            permit: &permit,
             bucket,
             key: &head.resolved_key,
             body,

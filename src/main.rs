@@ -878,6 +878,7 @@ async fn async_main(
         &write_gate,
         Arc::downgrade(&state),
         disk_watch.clone(),
+        shared_config.clone(),
     );
     // The storage wrappers skip their own writes (listing tokens, key
     // claims) into encrypted buckets on a backend without proven atomic

@@ -60,12 +60,22 @@ pub fn backend_store_refusal_with(
     watch.and_then(|w| crate::disk_watch::bucket_write_refusal_now(w, &state.engine.load(), bucket))
 }
 
-/// Install both probes on `gate` (boot). `watch` is `None` when the disk
+/// Install the probes on `gate` (boot). `watch` is `None` when the disk
 /// monitor is off: no disk probe then.
-pub fn install(gate: &WriteGate, state: Weak<AppState>, watch: Option<Arc<DiskWatch>>) {
+pub fn install(
+    gate: &WriteGate,
+    state: Weak<AppState>,
+    watch: Option<Arc<DiskWatch>>,
+    config: crate::config::SharedConfig,
+) {
     let weak = state.clone();
     gate.set_write_refusal_probe(Arc::new(move |bucket: &str| {
         weak.upgrade().and_then(|s| write_refusal(&s, bucket))
+    }));
+    let weak = state.clone();
+    gate.set_health_refusal_probe(Arc::new(move |bucket: &str| {
+        let s = weak.upgrade()?;
+        crate::coordination::health::health_refusal(&s.backend_health, &config, &s, bucket)
     }));
     if let Some(watch) = watch {
         gate.set_disk_refusal_probe(Arc::new(move |bucket: &str| {
@@ -157,6 +167,10 @@ mod tests {
         );
     }
 
+    fn shared() -> crate::config::SharedConfig {
+        crate::config::Config::default().into_shared()
+    }
+
     fn tick(watch: &DiskWatch, free_gib: u64) {
         let tuning = crate::config::tuning::RuntimeTuning::default().disk_monitor;
         let targets = Targets {
@@ -191,7 +205,7 @@ mod tests {
             state.engine.load().spool_dir().gate().clone(),
         ));
         let gate = state.write_gate.clone();
-        install(&gate, Arc::downgrade(&state), Some(watch.clone()));
+        install(&gate, Arc::downgrade(&state), Some(watch.clone()), shared());
 
         tick(&watch, 50);
         assert_eq!(gate.store_blocked("b"), None, "room: nothing waits");
@@ -207,7 +221,7 @@ mod tests {
 
         // The monitor off: no disk probe, no refusal.
         let (_d2, state2) = self::state().await;
-        install(&state2.write_gate, Arc::downgrade(&state2), None);
+        install(&state2.write_gate, Arc::downgrade(&state2), None, shared());
         assert_eq!(state2.write_gate.store_blocked("b"), None);
     }
 
@@ -227,17 +241,17 @@ mod tests {
         ));
         crate::disk_watch::install_for_this_test(watch.clone());
         tick(&watch, 50);
-        check_client_store_allowed(&state, "b").await.unwrap();
+        let _ = check_client_store_allowed(&state, "b").await.unwrap();
         tick(&watch, 3);
         match check_client_store_allowed(&state, "b").await {
             Err(S3Error::UploadsPaused) => {}
             other => panic!("a store at level critical: {other:?}"),
         }
-        check_client_write_allowed(&state, "b")
+        let _ = check_client_write_allowed(&state, "b")
             .await
             .expect("a delete asks the write gate, which has no disk");
         tick(&watch, 50);
-        check_client_store_allowed(&state, "b").await.unwrap();
+        let _ = check_client_store_allowed(&state, "b").await.unwrap();
     }
 
     /// Source guard of the wiring: the boot installs the probes through

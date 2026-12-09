@@ -159,6 +159,15 @@ impl AdminError {
         }
     }
 
+    /// The refusal's reason (`x-deltaglider-reason` and `reason`), from the
+    /// one list of `maintenance::gate::RefusalReason`.
+    pub(crate) fn with_reason(self, reason: &'static str) -> Self {
+        Self {
+            reason: Some(reason),
+            ..self
+        }
+    }
+
     /// 503 "config DB not available": the answer of a handler that needs
     /// the config DB on an instance without one.
     pub(crate) fn no_config_db() -> Self {

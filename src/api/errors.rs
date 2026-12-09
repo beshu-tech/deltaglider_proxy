@@ -223,6 +223,14 @@ pub enum S3Error {
     /// detail, so a path or a figure cannot reach a client through it.
     #[error("ServiceUnavailable: {}", crate::disk_watch::UPLOADS_PAUSED_MESSAGE)]
     UploadsPaused,
+
+    /// A refusal of the write gates (`maintenance::gate::verdict`): the
+    /// answer of `error`, plus `x-deltaglider-reason: <reason>`.
+    #[error("{error}")]
+    Gated {
+        reason: &'static str,
+        error: Box<S3Error>,
+    },
 }
 
 impl S3Error {
@@ -258,6 +266,7 @@ impl S3Error {
             S3Error::PreconditionFailed => "PreconditionFailed",
             S3Error::ServiceUnavailable(_) => "ServiceUnavailable",
             S3Error::UploadsPaused => "ServiceUnavailable",
+            S3Error::Gated { error, .. } => error.code(),
         }
     }
 
@@ -298,17 +307,29 @@ impl S3Error {
             S3Error::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
             S3Error::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             S3Error::UploadsPaused => StatusCode::SERVICE_UNAVAILABLE,
+            S3Error::Gated { error, .. } => error.status_code(),
         }
     }
 
     /// The `Retry-After` of a 503 (`SlowDown`, `ServiceUnavailable`): both
     /// say that a retry can succeed. `None` for every other answer.
     pub fn retry_after_secs(&self) -> Option<u64> {
-        matches!(
-            self,
-            S3Error::SlowDown(_) | S3Error::ServiceUnavailable(_) | S3Error::UploadsPaused
-        )
-        .then_some(RETRY_AFTER_SECS)
+        match self {
+            S3Error::Gated { error, .. } => error.retry_after_secs(),
+            S3Error::SlowDown(_) | S3Error::ServiceUnavailable(_) | S3Error::UploadsPaused => {
+                Some(RETRY_AFTER_SECS)
+            }
+            _ => None,
+        }
+    }
+
+    /// The `x-deltaglider-reason` of a refusal of the write gates.
+    pub fn refusal_reason(&self) -> Option<&'static str> {
+        match self {
+            S3Error::UploadsPaused => Some(crate::disk_watch::UPLOADS_PAUSED_REASON),
+            S3Error::Gated { reason, .. } => Some(reason),
+            _ => None,
+        }
     }
 
     /// Generate XML error response with a unique request ID.
@@ -316,6 +337,7 @@ impl S3Error {
         // The disk-full text is the same fixed sentence on every wire path.
         let message = match self {
             S3Error::UploadsPaused => crate::disk_watch::UPLOADS_PAUSED_MESSAGE.to_string(),
+            S3Error::Gated { error, .. } => return error.to_xml(request_id),
             other => other.to_string(),
         };
         let resource = match self {
@@ -348,16 +370,16 @@ impl IntoResponse for S3Error {
         let body = self.to_xml(&request_id);
 
         let retry_after = self.retry_after_secs();
-        let self_is_paused = matches!(self, S3Error::UploadsPaused);
+        let reason = self.refusal_reason();
         let mut response = (status, [("Content-Type", "application/xml")], body).into_response();
         response.headers_mut().insert(
             "x-amz-request-id",
             axum::http::HeaderValue::from_str(&request_id).unwrap(),
         );
-        if self_is_paused {
+        if let Some(reason) = reason {
             response
                 .headers_mut()
-                .insert(REASON_HEADER, UPLOADS_PAUSED_REASON_VALUE);
+                .insert(REASON_HEADER, axum::http::HeaderValue::from_static(reason));
         }
         if let Some(secs) = retry_after {
             response
@@ -441,6 +463,11 @@ impl From<S3Error> for s3s::S3Error {
             S3Error::SlowDown(msg) => s3s::s3_error!(SlowDown, "{}", msg),
             // A backend that did not answer: 503 (retryable), naming the backend.
             S3Error::ServiceUnavailable(msg) => s3s::s3_error!(ServiceUnavailable, "{}", msg),
+            S3Error::Gated { reason, error } => {
+                let mut headers = axum::http::HeaderMap::new();
+                headers.insert(REASON_HEADER, axum::http::HeaderValue::from_static(reason));
+                crate::s3_adapter_s3s::error_with_headers(s3s::S3Error::from(*error), headers)
+            }
             S3Error::UploadsPaused => {
                 let mut headers = axum::http::HeaderMap::new();
                 headers.insert(REASON_HEADER, UPLOADS_PAUSED_REASON_VALUE);
@@ -1207,6 +1234,10 @@ mod tests {
             S3Error::PreconditionFailed,
             S3Error::ServiceUnavailable("x".into()),
             S3Error::UploadsPaused,
+            S3Error::Gated {
+                reason: "maintenance",
+                error: Box::new(S3Error::SlowDown("x".into())),
+            },
         ];
         assert_eq!(
             all.len(),

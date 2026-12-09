@@ -878,3 +878,50 @@ fn the_admission_scan_sees_a_missing_check() {
     let right_file = crate::source_scan::ast::parse("src/api/admin/objects.rs", wrong_file);
     assert!(unasked_functions(&right_file).is_empty());
 }
+
+/// The write permit (`maintenance::gate::Admitted`) has ONE constructor
+/// outside tests: `Admitted::new`, which only the admissions call
+/// (`admit_buckets`, `AppState::admit`).
+#[test]
+fn admitted_has_one_constructor() {
+    let mut sites = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        sites.extend(
+            admitted_literals(&src.prod)
+                .into_iter()
+                .map(|n| format!("{}:{n}", src.rel)),
+        );
+    }
+    assert_eq!(sites.len(), 1, "Admitted built at {sites:?}");
+    assert!(
+        sites[0].starts_with("src/maintenance/gate.rs:"),
+        "{sites:?}"
+    );
+}
+
+/// Lines of every `Admitted { .. }` literal in `f`.
+fn admitted_literals(f: &crate::source_scan::ast::Facts) -> Vec<usize> {
+    f.struct_lits
+        .iter()
+        .filter(|l| l.path_last == "Admitted")
+        .map(|l| l.line)
+        .collect()
+}
+
+#[test]
+fn the_admitted_guard_sees_a_second_constructor() {
+    use crate::source_scan::ast::parse;
+    let n = |t: &str| admitted_literals(&parse("f.rs", t).prod).len();
+    assert_eq!(
+        n("fn a() -> Admitted { Admitted { buckets: v, guards: g } }"),
+        1
+    );
+    assert_eq!(
+        n("fn b() { let x = gate::Admitted { buckets, guards }; }"),
+        1
+    );
+    assert_eq!(
+        n("#[cfg(test)] fn c() { let x = Admitted { buckets, guards }; }"),
+        0
+    );
+}

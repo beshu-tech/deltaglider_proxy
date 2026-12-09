@@ -36,8 +36,9 @@ pub(super) async fn copy_object(
     let precondition = destination_precondition(&req.headers)?;
     // Gate on the DESTINATION bucket first — copy-into is a client write,
     // refused regardless of backend reachability (403-before-404).
-    crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
-        .await?;
+    let permit =
+        crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
+            .await?;
     let directive = input
         .metadata_directive
         .as_ref()
@@ -115,6 +116,7 @@ pub(super) async fn copy_object(
             &source_meta,
         )?;
         let copy = crate::api::handlers::object_helpers::ClientStoredCopy {
+            permit: &permit,
             source: (&source_bucket, &source_key),
             bucket: &input.bucket,
             key: &input.key,
@@ -137,6 +139,7 @@ pub(super) async fn copy_object(
         None => {
             copy_through_store(
                 svc,
+                &permit,
                 &engine,
                 (&source_bucket, &source_key),
                 &input,
@@ -165,6 +168,7 @@ pub(super) async fn copy_object(
 #[allow(clippy::too_many_arguments)]
 async fn copy_through_store(
     svc: &DeltaGliderS3Service,
+    permit: &crate::maintenance::gate::Admitted,
     engine: &crate::deltaglider::DynEngine,
     (source_bucket, source_key): (&str, &str),
     input: &s3s::dto::CopyObjectInput,
@@ -193,6 +197,7 @@ async fn copy_through_store(
     Ok(crate::api::handlers::object_helpers::store_client_write(
         &svc.state,
         crate::api::handlers::object_helpers::ClientWrite {
+            permit,
             bucket: &input.bucket,
             key: &input.key,
             body,
@@ -368,9 +373,10 @@ pub(super) async fn upload_part_copy(
         &req.headers,
     )?;
     // Gate on the DESTINATION bucket — part-copy feeds a client write
-    // (403-before-404, no backend I/O for a doomed request).
-    crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
-        .await?;
+    // (403-before-404, no backend I/O for a doomed request). Quota: at Complete.
+    let _permit =
+        crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
+            .await?;
     // A part of the destination upload: the write paths' brief bucket cache.
     crate::api::handlers::ensure_bucket_exists(&svc.state, &input.bucket).await?;
     let engine = svc.state.engine.load();

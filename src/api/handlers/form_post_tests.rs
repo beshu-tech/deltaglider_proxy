@@ -930,8 +930,8 @@ fn no_form_part_is_read_whole() {
 }
 
 /// Signature first, file last: the handler reads the form head, checks the
-/// signature and the policy, runs the client-write gates, and only then
-/// ingests the file, once.
+/// signature and the policy, runs the client-write admission (every write
+/// gate), the quota on its permit, and only then ingests the file, once.
 #[test]
 fn the_file_is_ingested_only_after_the_signature_and_the_policy() {
     let file = "src/api/handlers/form_post.rs";
@@ -947,7 +947,7 @@ fn the_file_is_ingested_only_after_the_signature_and_the_policy() {
         "check_client_store_allowed(",
         "check_verified_request(",
         "ensure_bucket_exists(",
-        "check_quota_for_write(",
+        ".reserve_bytes(",
         "ingest_form_file(",
         "check_file_len(",
         "ignore_trailing_fields(",

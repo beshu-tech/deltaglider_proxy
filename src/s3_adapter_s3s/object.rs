@@ -405,8 +405,9 @@ pub(super) async fn delete_object(
 ) -> s3s::S3Result<s3s::S3Response<s3s::dto::DeleteObjectOutput>> {
     let counted = crate::maintenance::gate::request_counted(&req.extensions);
     let input = req.input;
-    crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &input.bucket)
-        .await?;
+    let _permit =
+        crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &input.bucket)
+            .await?;
     // `DELETE photos/` deletes the folder marker `photos/` only, as on S3
     // (review D3). Folder deletes list and batch-delete the keys.
     // The delete and its event are one unit: a dropped request neither
@@ -460,8 +461,9 @@ pub(super) async fn delete_objects(
     use crate::deltaglider::{DeleteHooks, DeleteItem, DeleteOutcome};
     let headers = req.headers.clone();
     let input = req.input;
-    crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &input.bucket)
-        .await?;
+    let _permit =
+        crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &input.bucket)
+            .await?;
     validate_delete_objects_count(input.delete.objects.len())?;
     // Per-key misses are successes, so a missing bucket is asked here.
     crate::api::handlers::ensure_bucket_exists(&svc.state, &input.bucket).await?;
@@ -615,8 +617,9 @@ pub(super) async fn put_object(
     // Gate BEFORE the bucket check: a marked bucket refuses client bytes
     // regardless of backend reachability (403-before-404, no backend I/O
     // for a doomed request).
-    crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
-        .await?;
+    let permit =
+        crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
+            .await?;
     check_user_metadata_size_s3s(input.metadata.as_ref())?;
     // A refused key fails here, before the body is read (as at CreateMultipartUpload).
     crate::api::handlers::object_helpers::check_client_key(&input.bucket, &input.key)?;
@@ -627,8 +630,8 @@ pub(super) async fn put_object(
     // lock is held for the store, never for the upload.
     let (body, early_quota) = crate::api::body_ingest::ingest_client_body(
         &svc.state,
-        &input.bucket,
-        &input.key,
+        &permit,
+        (&input.bucket, &input.key),
         input.body,
         &body_ctx,
         engine.max_object_size(),
@@ -640,6 +643,7 @@ pub(super) async fn put_object(
     let result = crate::api::handlers::object_helpers::store_client_write(
         &svc.state,
         crate::api::handlers::object_helpers::ClientWrite {
+            permit: &permit,
             bucket: &input.bucket,
             key: &input.key,
             body,

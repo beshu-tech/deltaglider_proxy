@@ -14,9 +14,10 @@ pub(super) async fn create_multipart_upload(
     );
     let input = req.input;
     // Earliest reject: refusing at create saves the client uploading the
-    // parts at all (403-before-404).
-    crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
-        .await?;
+    // parts at all (403-before-404). Quota: at Complete.
+    let _permit =
+        crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
+            .await?;
     check_user_metadata_size_s3s(input.metadata.as_ref())?;
     // The key rule of PutObject, at create: a refused key (`.dg` segment, `//`,
     // `.delta` name, folder marker) fails here, not after all parts.
@@ -62,8 +63,9 @@ pub(super) async fn upload_part(
     let input = req.input;
     // A part is bytes for a bucket: refuse at a critical disk of its backend
     // before the client sends more parts that Complete would then refuse.
-    crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
-        .await?;
+    let _permit =
+        crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
+            .await?;
     // Cached briefly per bucket: one HeadBucket per upload, not per part.
     crate::api::handlers::ensure_bucket_exists(&svc.state, &input.bucket).await?;
     let max_object_size = svc.state.engine.load().max_object_size();
@@ -178,8 +180,9 @@ pub(super) async fn complete_multipart_upload(
     // critical DURING the upload gets here: Complete writes the assembled
     // object onto that disk, so it is refused with a retryable 503 and the
     // parts stay for the retry. It needs no new spool for the parts it holds.
-    crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
-        .await?;
+    let permit =
+        crate::api::handlers::object_helpers::check_client_store_allowed(&svc.state, &input.bucket)
+            .await?;
     crate::api::handlers::ensure_bucket_exists(&svc.state, &input.bucket).await?;
     let requested_parts = completed_parts_to_request(input.multipart_upload.as_ref())?;
     svc.state
@@ -262,6 +265,7 @@ pub(super) async fn complete_multipart_upload(
             // upload's object, else its own preconditions are judged).
             let write_lock = crate::api::handlers::object_helpers::store_client_multipart_admit(
                 &svc.state,
+                &permit,
                 &input.bucket,
                 &input.key,
                 total_parts_size,

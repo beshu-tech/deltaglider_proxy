@@ -375,7 +375,8 @@ fn spool_response_streams_are_made_in_one_charging_function() {
 /// CLASS GUARD: every client verb that STORES bytes asks the store gate (it
 /// adds the critical-disk refusal of a filesystem backend to the write
 /// gate); a verb that only deletes asks the plain write gate. The admin bulk
-/// copy and move ask the disk refusal for their destination.
+/// copy and move admit their destination as a store (`copy_gates`,
+/// `move_gates`; the kinds: `the_admin_entry_checks_name_the_kind_of_their_write`).
 #[test]
 fn every_storing_verb_asks_the_store_gate_and_no_delete_does() {
     for (file, f) in [
@@ -406,11 +407,20 @@ fn every_storing_verb_asks_the_store_gate_and_no_delete_does() {
             "{file} {f} frees space and must not ask the store gate"
         );
     }
-    for f in ["copy_objects", "move_objects"] {
+    for (f, admission) in [
+        (
+            "copy_objects",
+            "copy_gates(&state.s3_state, &req.dest_bucket)",
+        ),
+        (
+            "move_objects",
+            "move_gates(&state.s3_state, &req.dest_bucket, &req.source_bucket)",
+        ),
+    ] {
         let body = crate::source_scan::prod_fn_text("src/api/admin/objects.rs", f);
         assert!(
-            body.contains("reject_if_disk_critical(&state, &req.dest_bucket)"),
-            "{f} stores into its destination and must ask reject_if_disk_critical"
+            body.contains(admission),
+            "{f} stores into its destination and must ask {admission}"
         );
     }
     let form = crate::source_scan::read("src/api/handlers/form_post.rs");

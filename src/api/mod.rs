@@ -18,6 +18,8 @@ pub mod s3s_hooks;
 
 #[cfg(test)]
 mod s3s_contract_tests;
+#[cfg(test)]
+mod write_admission_tests;
 
 pub use errors::S3Error;
 

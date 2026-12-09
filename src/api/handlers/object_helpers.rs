@@ -61,6 +61,8 @@ pub(crate) async fn enqueue_object_events(state: &Arc<AppState>, events: &[NewEv
 
 /// One client write of a whole body (PutObject, CopyObject, form POST).
 pub(crate) struct ClientWrite<'a> {
+    /// The admission of the write ([`check_client_store_allowed`]).
+    pub permit: &'a crate::maintenance::gate::Admitted,
     pub bucket: &'a str,
     pub key: &'a str,
     /// The body as its ingest read it: in memory (shared, never copied,
@@ -89,7 +91,10 @@ pub(crate) async fn store_client_write(
 ) -> Result<crate::types::StoreResult, S3Error> {
     let size = write.body.size();
     if exact_quota_check_after_body(write.early_quota) {
-        check_quota_for_write(state, write.bucket, write.key, size).await?;
+        write
+            .permit
+            .reserve_bytes(state, write.bucket, write.key, size)
+            .await?;
     }
     let engine = state.engine.load_full();
     let (bucket, key) = (write.bucket.to_string(), write.key.to_string());
@@ -125,6 +130,8 @@ pub(crate) async fn store_client_write(
 /// A client CopyObject that copies the stored object as it is (see
 /// [`store_client_delta_copy`], [`store_client_server_copy`]).
 pub(crate) struct ClientStoredCopy<'a> {
+    /// The admission of the write ([`check_client_store_allowed`]).
+    pub permit: &'a crate::maintenance::gate::Admitted,
     pub source: (&'a str, &'a str),
     pub bucket: &'a str,
     pub key: &'a str,
@@ -150,7 +157,9 @@ pub(crate) async fn store_client_delta_copy(
     copy: ClientStoredCopy<'_>,
 ) -> Result<Option<crate::types::StoreResult>, S3Error> {
     let size = copy.source_head.file_size;
-    check_quota_for_write(state, copy.bucket, copy.key, size).await?;
+    copy.permit
+        .reserve_bytes(state, copy.bucket, copy.key, size)
+        .await?;
     let engine = state.engine.load_full();
     let unit_state = state.clone();
     let owned = (
@@ -226,7 +235,9 @@ pub(crate) async fn store_client_server_copy(
     ) else {
         return Ok(None);
     };
-    check_quota_for_write(state, copy.bucket, copy.key, size).await?;
+    copy.permit
+        .reserve_bytes(state, copy.bucket, copy.key, size)
+        .await?;
     let result = {
         let guard = engine
             .lock_and_check(
@@ -298,12 +309,13 @@ async fn object_created(
 /// [`store_client_multipart_commit`].
 pub(crate) async fn store_client_multipart_admit(
     state: &Arc<AppState>,
+    permit: &crate::maintenance::gate::Admitted,
     bucket: &str,
     key: &str,
     total_size: u64,
     precondition: &crate::deltaglider::Precondition,
 ) -> Result<crate::deltaglider::ObjectWriteGuard, S3Error> {
-    check_quota_for_write(state, bucket, key, total_size).await?;
+    permit.reserve_bytes(state, bucket, key, total_size).await?;
     Ok(state
         .engine
         .load()
@@ -347,45 +359,34 @@ fn object_created_event(
     )
 }
 
-/// Client-write boundary gate. A bucket marked `replication_target_only`
-/// refuses ALL client writes (PUT/DELETE/multipart/copy-into/admin bulk)
-/// with 403 so replication remains the single writer — the property that
-/// makes a non-CAS backend (e.g. B2) safe as a mirror. Replication,
-/// lifecycle, and maintenance call the engine directly and never pass
-/// through this gate.
-///
-/// The same gate refuses every client write to a bucket that encrypts with
-/// the proxy on a backend without proven atomic writes (N2,
-/// `BackendCapabilityCache::write_block`): reads keep working. 403
-/// AccessDenied, like the marker above: the refusal is the operator's
-/// configuration, not a transient state, so a client must not retry it
-/// (a 503 would be retried), and S3 has no "read-only bucket" code. The
-/// background writers ask the same rule through the maintenance gate's
-/// `write_blocked`. Before the backend's first verdict (boot, a config
-/// change) the same gate answers 503 SlowDown: it fails closed, and S3
-/// clients retry.
+/// THE admission of a client write that FREES space or stores no bytes
+/// (DeleteObject, DeleteObjects, DeleteBucket): every gate of
+/// [`crate::maintenance::gate::verdict`] but the disk. Among them: a bucket
+/// marked `replication_target_only` refuses all client writes with 403 so
+/// replication remains the single writer, and a bucket that encrypts with
+/// the proxy on a backend without proven atomic writes (N2) is read-only
+/// (403; before the backend's first verdict 503 SlowDown, retried).
 pub(crate) async fn check_client_write_allowed(
     state: &Arc<AppState>,
     bucket: &str,
-) -> Result<(), S3Error> {
-    if let Some(block) = state.atomic_write_block(bucket).await {
-        let err = block.to_s3_error(bucket, false);
-        // A refusal before any handler logs: without this line the request
-        // leaves no trace in the proxy log (#187).
-        tracing::warn!("client write to bucket {bucket} refused: {err}");
-        return Err(err);
-    }
-    let engine = state.engine.load();
-    // Blocks the configured marked name AND an unconfigured name that resolves
-    // onto marked storage (the alias hole). Registry lowercases internally.
-    if let Some(reason) = engine
-        .bucket_policy_registry()
-        .client_write_block_reason(bucket)
-    {
-        tracing::warn!("client write to bucket {bucket} refused: {reason}");
-        return Err(S3Error::AccessDeniedReason(reason));
-    }
-    Ok(())
+) -> Result<crate::maintenance::gate::Admitted, S3Error> {
+    admit_client(
+        state,
+        bucket,
+        crate::maintenance::gate::WriteKind::FreesSpace,
+    )
+    .await
+}
+
+async fn admit_client(
+    state: &Arc<AppState>,
+    bucket: &str,
+    kind: crate::maintenance::gate::WriteKind,
+) -> Result<crate::maintenance::gate::Admitted, S3Error> {
+    state
+        .admit(crate::maintenance::gate::Writer::Client, &[(bucket, kind)])
+        .await
+        .map_err(|refusal| refusal.to_s3_error())
 }
 
 /// The key rule of a client write (`WriteOrigin::Client`), asked before the
@@ -398,24 +399,15 @@ pub(crate) fn check_client_key(bucket: &str, key: &str) -> Result<(), S3Error> {
 }
 
 /// [`check_client_write_allowed`] for a request that STORES bytes (PutObject,
-/// CopyObject, UploadPartCopy, CreateMultipartUpload, CompleteMultipartUpload,
-/// form POST): it also
-/// refuses while the disk of the filesystem backend that holds the bucket
-/// is at level critical (`disk_watch`), with `S3Error::UploadsPaused`: a
-/// retryable 503 with a fixed text and no path. A delete never asks this gate: it frees space.
+/// CopyObject, UploadPartCopy, CreateMultipartUpload, UploadPart,
+/// CompleteMultipartUpload, form POST): it also refuses while the disk of
+/// the filesystem backend that holds the bucket is at level critical
+/// (`disk_watch`), with `S3Error::UploadsPaused`. A delete never asks it.
 pub(crate) async fn check_client_store_allowed(
     state: &Arc<AppState>,
     bucket: &str,
-) -> Result<(), S3Error> {
-    check_client_write_allowed(state, bucket).await?;
-    let engine = state.engine.load_full();
-    if crate::disk_watch::bucket_write_refusal(&engine, bucket)
-        .await
-        .is_some()
-    {
-        return Err(S3Error::UploadsPaused);
-    }
-    Ok(())
+) -> Result<crate::maintenance::gate::Admitted, S3Error> {
+    admit_client(state, bucket, crate::maintenance::gate::WriteKind::Store).await
 }
 
 /// What the quota gate saw when it let a write through.
@@ -795,6 +787,7 @@ mod write_path_tests {
         store_client_write(
             state,
             ClientWrite {
+                permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
                 bucket: "b",
                 key,
                 body: crate::deltaglider::ingest::IngestedBody::hashed_from_bytes(
@@ -978,6 +971,7 @@ mod dropped_write_tests {
         let write = store_client_write(
             &state,
             ClientWrite {
+                permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
                 bucket: "b",
                 key: "pics/a.jpg",
                 body,
@@ -1004,6 +998,7 @@ mod dropped_write_tests {
         store_client_write(
             &state,
             ClientWrite {
+                permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
                 bucket: "b",
                 key: "pics/a.jpg",
                 body,
@@ -1030,6 +1025,7 @@ mod dropped_write_tests {
         let copy = store_client_delta_copy(
             &state,
             ClientStoredCopy {
+                permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
                 source: ("b", &keys[0]),
                 bucket: "b",
                 key: "run/copy.zip",
@@ -1067,6 +1063,7 @@ mod dropped_write_tests {
         let copy = store_client_server_copy(
             &state,
             ClientStoredCopy {
+                permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
                 source: ("b", "pics/a.jpg"),
                 bucket: "b",
                 key: "pics/b.jpg",

@@ -515,23 +515,6 @@ impl BulkActor {
     }
 }
 
-/// 409 when the bucket is under maintenance for a write of `kind` (re-encryption
-/// rewrites the bucket in place; admin writes bypass the S3 gate, so check
-/// explicitly). A job that waits for disk space holds back a write that stores
-/// bytes and lets one that frees space pass, as the S3 gate does.
-fn reject_if_under_maintenance(
-    state: &std::sync::Arc<crate::api::admin::AdminState>,
-    bucket: &str,
-    write: crate::maintenance::gate::WriteKind,
-) -> Result<(), AdminError> {
-    if let Some(kind) = state.s3_state.write_gate.busy_kind_for(bucket, write) {
-        return Err(AdminError::conflict(
-            crate::maintenance::gate::refusal_message(bucket, &kind),
-        ));
-    }
-    Ok(())
-}
-
 /// A copy or move with its two buckets admitted (not the coordination
 /// bucket): the copy loop reads names only from here.
 struct BulkPlan {
@@ -568,34 +551,58 @@ impl BulkPlan {
     }
 }
 
-/// 403 when the bucket is `replication_target_only` — admin bulk ops are
-/// client writes too (same seam as the S3 gate, adapted to admin errors).
-async fn reject_if_replication_target_only(
-    state: &std::sync::Arc<crate::api::admin::AdminState>,
-    bucket: &str,
-) -> Result<(), AdminError> {
-    // The write rule of encrypted buckets, with the admin's message (it
-    // names the backend and the reason).
-    if let Some(b) = state.s3_state.atomic_write_block(bucket).await {
-        return Err(AdminError::write_block(&b, bucket));
-    }
-    crate::api::handlers::object_helpers::check_client_write_allowed(&state.s3_state, bucket)
+/// THE admission of an admin write into `targets` (every gate of
+/// `maintenance::gate::verdict`, the first refusal in gate order).
+async fn admit_admin(
+    s3: &crate::api::handlers::AppState,
+    targets: &[(&str, crate::maintenance::gate::WriteKind)],
+) -> Result<crate::maintenance::gate::Admitted, AdminError> {
+    s3.admit(crate::maintenance::gate::Writer::Admin, targets)
         .await
-        .map_err(|e| AdminError::forbidden(e.to_string()))
+        .map_err(|refusal| refusal.to_admin_error())
 }
 
-/// 503 while the disk of the filesystem backend that holds `bucket` is at
-/// level critical (`disk_watch`): a bulk copy or move STORES into it. A
-/// delete never asks: it frees space.
-async fn reject_if_disk_critical(
-    state: &std::sync::Arc<crate::api::admin::AdminState>,
+/// The admission of a bulk copy into `dest`.
+pub(crate) async fn copy_gates(
+    s3: &crate::api::handlers::AppState,
+    dest: &str,
+) -> Result<crate::maintenance::gate::Admitted, AdminError> {
+    admit_admin(s3, &[(dest, crate::maintenance::gate::WriteKind::Store)]).await
+}
+
+/// The admission of a bulk move: it stores into `dest` and frees space in
+/// `source` (a job's disk wait lets the source delete in).
+pub(crate) async fn move_gates(
+    s3: &crate::api::handlers::AppState,
+    dest: &str,
+    source: &str,
+) -> Result<crate::maintenance::gate::Admitted, AdminError> {
+    use crate::maintenance::gate::WriteKind;
+    admit_admin(
+        s3,
+        &[(dest, WriteKind::Store), (source, WriteKind::FreesSpace)],
+    )
+    .await
+}
+
+/// The admission of the start of a delete job on `bucket`: only the gates
+/// that last (configuration). The job waits out the others page by page.
+pub(crate) async fn delete_job_gates(
+    s3: &crate::api::handlers::AppState,
     bucket: &str,
 ) -> Result<(), AdminError> {
-    let engine = state.s3_state.engine.load_full();
-    match crate::disk_watch::bucket_write_refusal(&engine, bucket).await {
-        Some(_) => Err(AdminError::uploads_paused()),
-        None => Ok(()),
-    }
+    use crate::maintenance::gate::{verdict, Access, WriteKind, Writer};
+    let facts = s3
+        .write_facts(bucket, WriteKind::FreesSpace)
+        .await
+        .lasting();
+    verdict(
+        bucket,
+        &facts,
+        Writer::Admin,
+        Access::Write(WriteKind::FreesSpace),
+    )
+    .map_err(|refusal| refusal.to_admin_error())
 }
 
 pub async fn copy_objects(
@@ -612,13 +619,7 @@ pub async fn copy_objects(
         req.items,
         req.no_overwrite,
     )?;
-    reject_if_under_maintenance(
-        &state,
-        &req.dest_bucket,
-        crate::maintenance::gate::WriteKind::Store,
-    )?;
-    reject_if_replication_target_only(&state, &req.dest_bucket).await?;
-    reject_if_disk_critical(&state, &req.dest_bucket).await?;
+    let permit = copy_gates(&state.s3_state, &req.dest_bucket).await?;
     if req.items.is_empty() {
         return Err(AdminError::invalid("no items to copy"));
     }
@@ -636,7 +637,7 @@ pub async fn copy_objects(
 
     let actor = BulkActor::for_session(&state, &session)?;
     let s3 = state.s3_state.clone();
-    let (res, _) = run_copy_loop(&s3, &req, &actor, false).await;
+    let (res, _) = run_copy_loop(&s3, &permit, &req, &actor, false).await;
     invalidate_savings(&state, &req, false).await;
     info!(
         "bulk copy: src={} dst={}/{} succeeded={} failed={}",
@@ -699,6 +700,7 @@ enum CopyOutcome {
 /// time. The response lists failures in request order.
 async fn run_copy_loop(
     s3: &Arc<AppState>,
+    permit: &crate::maintenance::gate::Admitted,
     req: &BulkPlan,
     actor: &BulkActor,
     delete_source: bool,
@@ -766,7 +768,7 @@ async fn run_copy_loop(
                         Some(proof) => {
                             copy_one(
                                 proof,
-                                commit,
+                                (permit, commit),
                                 s3,
                                 engine,
                                 (&req.source_bucket, &it.source_key),
@@ -898,7 +900,10 @@ async fn copy_one(
     // The proof of the caller's count of the destination bucket: a copy
     // runs only inside one.
     write: crate::maintenance::gate::DestWrite<'_>,
-    commit: &crate::maintenance::gate::Counted,
+    (permit, commit): (
+        &crate::maintenance::gate::Admitted,
+        &crate::maintenance::gate::Counted,
+    ),
     s3: &Arc<AppState>,
     engine: &Arc<crate::deltaglider::DynEngine>,
     (src_bucket, src_key): (&str, &str),
@@ -912,14 +917,10 @@ async fn copy_one(
         .map_err(|e| CopyFault::failed(format!("head {}/{}: {}", src_bucket, src_key, e)))?;
     // An overwrite nets the size of the object it replaces, as a client
     // PUT does.
-    crate::api::handlers::object_helpers::check_quota_for_write(
-        s3,
-        dst_bucket,
-        dst_key,
-        head.file_size,
-    )
-    .await
-    .map_err(|e| CopyFault::failed(e.to_string()))?;
+    permit
+        .reserve_bytes(s3, dst_bucket, dst_key, head.file_size)
+        .await
+        .map_err(|e| CopyFault::failed(e.to_string()))?;
     // The transfer takes the destination's object write lock itself (as
     // every write does), so the copy never lands inside a conditional
     // PUT's check-then-store. Taking it here too would wait forever: the
@@ -1021,21 +1022,7 @@ pub async fn move_objects(
         req.items,
         req.no_overwrite,
     )?;
-    reject_if_under_maintenance(
-        &state,
-        &req.dest_bucket,
-        crate::maintenance::gate::WriteKind::Store,
-    )?;
-    // The source delete of a move frees space.
-    reject_if_under_maintenance(
-        &state,
-        &req.source_bucket,
-        crate::maintenance::gate::WriteKind::FreesSpace,
-    )?;
-    // Move = store into dest + delete from source: both are client writes.
-    reject_if_replication_target_only(&state, &req.dest_bucket).await?;
-    reject_if_disk_critical(&state, &req.dest_bucket).await?;
-    reject_if_replication_target_only(&state, &req.source_bucket).await?;
+    let permit = move_gates(&state.s3_state, &req.dest_bucket, &req.source_bucket).await?;
     if req.items.is_empty() {
         return Err(AdminError::invalid("no items to move"));
     }
@@ -1066,7 +1053,7 @@ pub async fn move_objects(
 
     let s3 = state.s3_state.clone();
     let actor = BulkActor::for_session(&state, &session)?;
-    let (copy_result, copied) = run_copy_loop(&s3, &req, &actor, true).await;
+    let (copy_result, copied) = run_copy_loop(&s3, &permit, &req, &actor, true).await;
 
     // Atomicity rule: only delete sources if EVERY copy succeeded.
     // Pre-migration the client implemented this same rule client-side;
@@ -1286,7 +1273,7 @@ pub async fn start_delete_job(
 ) -> Result<(StatusCode, Json<DeleteJobStarted>), AdminError> {
     use crate::maintenance::delete::{self as job, DeleteParams};
     let bucket = req.bucket.admit(&state)?;
-    reject_if_replication_target_only(&state, &bucket).await?;
+    delete_job_gates(&state.s3_state, &bucket).await?;
     if req.prefixes.is_empty() && req.keys.is_empty() {
         return Err(AdminError::invalid("nothing to delete"));
     }
@@ -2717,7 +2704,14 @@ mod tests {
             state.bucket_usage = Some(usage);
             let state = Arc::new(state);
 
-            let (res, _) = run_copy_loop(&state, &plan, &BulkActor::Unrestricted, false).await;
+            let (res, _) = run_copy_loop(
+                &state,
+                crate::maintenance::gate::Admitted::for_test(&[&*plan.dest_bucket]),
+                &plan,
+                &BulkActor::Unrestricted,
+                false,
+            )
+            .await;
 
             assert_eq!(
                 (res.succeeded, res.failed),
@@ -2782,7 +2776,13 @@ mod tests {
             );
             let cut = tokio::time::timeout(
                 Duration::from_millis(800),
-                run_copy_loop(&state, &plan, &BulkActor::Unrestricted, false),
+                run_copy_loop(
+                    &state,
+                    crate::maintenance::gate::Admitted::for_test(&[&*plan.dest_bucket]),
+                    &plan,
+                    &BulkActor::Unrestricted,
+                    false,
+                ),
             )
             .await;
             assert!(cut.is_err(), "the copy must still wait for its write");
@@ -2967,29 +2967,25 @@ mod tests {
         /// lets copies into a held bucket.
         #[test]
         fn the_admin_entry_checks_name_the_kind_of_their_write() {
+            let flat = |f: &str| -> String {
+                crate::source_scan::prod_fn_text("src/api/admin/objects.rs", f)
+                    .split_whitespace()
+                    .collect()
+            };
+            assert!(flat("copy_gates")
+                .contains("admit_admin(s3,&[(dest,crate::maintenance::gate::WriteKind::Store)])"));
+            assert!(flat("move_gates")
+                .contains("&[(dest,WriteKind::Store),(source,WriteKind::FreesSpace)]"));
+            assert!(flat("copy_objects").contains("copy_gates(&state.s3_state,&req.dest_bucket)"));
+            assert!(flat("move_objects")
+                .contains("move_gates(&state.s3_state,&req.dest_bucket,&req.source_bucket)"));
             let text = crate::source_scan::prod_text(&crate::source_scan::read(
                 "src/api/admin/objects.rs",
             ));
-            let flat: String = text.split_whitespace().collect();
-            let call = |bucket: &str, kind: &str| {
-                format!(
-                    "reject_if_under_maintenance(&state,&req.{bucket},crate::maintenance::gate::WriteKind::{kind},)?;"
-                )
-            };
             assert_eq!(
-                flat.matches(&call("dest_bucket", "Store")).count(),
-                2,
-                "copy and move"
-            );
-            assert_eq!(
-                flat.matches(&call("source_bucket", "FreesSpace")).count(),
-                1,
-                "move source"
-            );
-            assert_eq!(
-                flat.matches("reject_if_under_maintenance(&state,").count(),
+                text.matches("admit_admin(").count(),
                 3,
-                "no entry check without a named kind"
+                "the definition, copy_gates and move_gates: no admission without a named kind"
             );
         }
 
@@ -3046,7 +3042,14 @@ mod tests {
             let state = AppState::for_tests(engine);
             hold_for_disk(&state);
 
-            let (res, copied) = run_copy_loop(&state, &plan, &BulkActor::Unrestricted, false).await;
+            let (res, copied) = run_copy_loop(
+                &state,
+                crate::maintenance::gate::Admitted::for_test(&[&*plan.dest_bucket]),
+                &plan,
+                &BulkActor::Unrestricted,
+                false,
+            )
+            .await;
 
             assert_eq!((res.succeeded, res.failed), (0, keys.len()), "{res:?}");
             assert!(copied.iter().all(Option::is_none));
@@ -3194,7 +3197,14 @@ mod tests {
             // A server-side copy (CopyObject) writes as a PUT does.
             fake.set_delay_ms("COPY", 50);
 
-            let (res, copied) = run_copy_loop(&state, &plan, &BulkActor::Unrestricted, false).await;
+            let (res, copied) = run_copy_loop(
+                &state,
+                crate::maintenance::gate::Admitted::for_test(&[&*plan.dest_bucket]),
+                &plan,
+                &BulkActor::Unrestricted,
+                false,
+            )
+            .await;
 
             assert_eq!(
                 (res.succeeded, res.failed),
@@ -3223,7 +3233,14 @@ mod tests {
             let state = AppState::for_tests(engine);
             state.write_gate.set_busy("b");
 
-            let (res, _) = run_copy_loop(&state, &plan, &BulkActor::Unrestricted, false).await;
+            let (res, _) = run_copy_loop(
+                &state,
+                crate::maintenance::gate::Admitted::for_test(&[&*plan.dest_bucket]),
+                &plan,
+                &BulkActor::Unrestricted,
+                false,
+            )
+            .await;
 
             assert_eq!(
                 (res.succeeded, res.failed, res.failures.len()),

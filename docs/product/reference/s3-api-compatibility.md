@@ -81,6 +81,22 @@ When the proxy stores an object as it is, instead of as a delta, it records the 
 
 The header appears only on an object that the proxy stored whole after it made that decision. An object that is a delta or a reference has no such header, and neither has an object that an older release or another tool wrote. A bucket with proxy-side encryption does not keep the header, because the sealed metadata of an encrypted object holds only the facts that the seal lists. The same rule that hides `x-amz-meta-dg-note` hides this header from a reader that may not read the whole folder of the key, because the reason describes how the object relates to the other objects of its folder.
 
+### Why a write is refused
+
+Before the proxy reads the body of a write, it checks the bucket in a fixed order. The first check that fails answers the request, and the response has the header `x-deltaglider-reason`, so that a client can tell the refusals apart:
+
+| Order | Check | Answer | `x-deltaglider-reason` |
+|---|---|---|---|
+| 1 | A maintenance job (a migrate or a re-encrypt) rewrites the bucket. A delete still passes while the job waits for free disk space. | `503 SlowDown` | `maintenance` |
+| 2 | The bucket is the coordination bucket of the proxy. | `403 AccessDenied` | `reserved-bucket` |
+| 3 | The health check closed the backend of the bucket. | `503 ServiceUnavailable` | `backend-unavailable` |
+| 4 | The bucket encrypts with the proxy, and the check of atomic writes on its backend has no result yet. | `503 SlowDown` | `encryption-unverified` |
+| 4 | The bucket encrypts with the proxy on a backend without atomic writes, so it is read-only. | `403 AccessDenied` | `read-only` |
+| 5 | The bucket has the `replication_target_only` marker. | `403 AccessDenied` | `replication-target-only` |
+| 6 | The disk of the filesystem backend of the bucket is full. Only a write that stores bytes asks this check; a delete never does. | `503 ServiceUnavailable` | `uploads-paused` |
+
+Checks 2 and 3 also refuse reads. The other checks refuse only writes. The spool disk is checked later, when a request needs a spool file, and its refusal also carries `uploads-paused`.
+
 ### A request to a missing bucket
 
 Every object and list request to a bucket that does not exist gets `404 NoSuchBucket`, as on S3. This includes a `ListObjects` request (it does not get an empty `200`), a `GetObject` or `HeadObject` request (it does not get `NoSuchKey`), and a `DeleteObject` request (it does not get `204`). The proxy checks the bucket only after the object is not found, so a request that finds its object costs no extra backend request. When the proxy finds that a bucket exists, it remembers this for 5 seconds. In that time, no request sends a `HeadBucket` request for that bucket: this covers writes, multipart requests, `CopyObject` and `UploadPartCopy`, the bucket sub-resource requests (location, ACL, versioning, tagging), a request that does not find its object, and a `ListObjects` request that finds no keys. When many requests reach a bucket that the proxy does not remember yet, they share one `HeadBucket` request. A copy does not check its source bucket first: when the source object is not found, the proxy then checks the source bucket, so a missing source bucket still gets `NoSuchBucket`. Only a `HeadBucket` request from a client always asks the backend, because a client uses it to confirm that a bucket exists or is gone. A `DeleteBucket` request through this proxy instance clears what it remembers about that bucket, so the next request gets `NoSuchBucket` at once. A bucket that is deleted in another way, for example through another proxy instance or directly on the backend, can still answer `NoSuchKey` to a `GetObject` or `HeadObject` request, `204` to a `DeleteObject` request, and an empty list to a `ListObjects` request, until the 5 seconds end. A `PutObject` request into such a bucket still fails, because the backend refuses the write.

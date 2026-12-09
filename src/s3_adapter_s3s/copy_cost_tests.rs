@@ -130,6 +130,7 @@ impl Fixture {
         let precondition = crate::deltaglider::Precondition::none();
         copy::copy_through_store(
             &self.svc,
+            crate::maintenance::gate::Admitted::for_test(&[dest.0]),
             &engine,
             source,
             &input,
@@ -480,6 +481,7 @@ async fn a_source_that_changes_under_a_fast_copy_answers_slowdown() {
     let err = crate::api::handlers::object_helpers::store_client_delta_copy(
         &f.state,
         crate::api::handlers::object_helpers::ClientStoredCopy {
+            permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
             source: ("b", &f.keys[1]),
             bucket: "b",
             key: "run/copy.zip",
@@ -747,6 +749,7 @@ async fn a_source_that_changes_under_a_server_side_copy_answers_slowdown() {
         let err = crate::api::handlers::object_helpers::store_client_server_copy(
             &f.state,
             crate::api::handlers::object_helpers::ClientStoredCopy {
+                permit: crate::maintenance::gate::Admitted::for_test(&["c1"]),
                 source: ("b", "pics/a.jpg"),
                 bucket: "c1",
                 key: "pics/a.jpg",
@@ -959,16 +962,22 @@ async fn a_dropped_delete_objects_keeps_its_write_count_until_its_delete_returns
     let mut req = request(input);
     req.extensions
         .insert(crate::maintenance::gate::RequestWriteCount::admitted_for_test(&gate, "b"));
-    let cut = tokio::time::timeout(
-        std::time::Duration::from_millis(800),
-        object::delete_objects(&f.svc, req),
-    )
-    .await;
-    assert!(cut.is_err(), "the batch must still wait for its DELETE");
-    assert!(
-        faults.fired(crate::storage::FaultPoint::DeleteDelta, &format!("b/{key}")) > 0,
-        "the batch never reached its DELETE"
-    );
+    let fired = || faults.fired(crate::storage::FaultPoint::DeleteDelta, &format!("b/{key}"));
+    {
+        let batch = object::delete_objects(&f.svc, req);
+        tokio::pin!(batch);
+        // The request is dropped at the end of this block, while its DELETE waits.
+        let reached = async {
+            while fired() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        tokio::select! {
+            _ = &mut batch => panic!("the batch must still wait for its DELETE"),
+            _ = tokio::time::timeout(std::time::Duration::from_secs(30), reached) => {}
+        }
+    }
+    assert!(fired() > 0, "the batch never reached its DELETE");
     assert!(
         gate.inflight_writes("b") > 0,
         "the count ended while the DELETE was still pending"

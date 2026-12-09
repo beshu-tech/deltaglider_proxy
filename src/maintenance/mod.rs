@@ -50,6 +50,9 @@ mod paged;
 pub mod probes;
 pub mod worker;
 
+#[cfg(test)]
+mod verdict_tests;
+
 /// Wake the maintenance worker after a job row changes. Every lane waits
 /// on the same `Notify`: `notify_waiters` wakes each lane that waits now,
 /// and `notify_one` keeps a permit for a lane that is between its drain and

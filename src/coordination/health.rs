@@ -1182,11 +1182,27 @@ pub fn reserved_bucket_refusal(gate: &BackendHealthGate, path: &str) -> Option<S
 /// internal backend topology and credential state.
 /// See `maintenance::gate::check_verified_request`.
 pub fn health_gate_refusal(gate: &BackendHealthGate, path: &str) -> Option<S3Error> {
+    let bucket = crate::maintenance::gate::bucket_from_path(path)?;
+    bucket_health_refusal(gate, &bucket).map(S3Error::ServiceUnavailable)
+}
+
+/// [`health_refusal`] of the router's gate.
+pub fn bucket_health_refusal(gate: &BackendHealthGate, bucket: &str) -> Option<String> {
+    health_refusal(&gate.health, &gate.config, &gate.app, bucket)
+}
+
+/// THE health fact of a bucket: the message of a request to `bucket` while
+/// its backend has a gating verdict, or `None`.
+pub fn health_refusal(
+    health: &BackendHealthCache,
+    config: &crate::config::SharedConfig,
+    app: &crate::api::handlers::AppState,
+    bucket: &str,
+) -> Option<String> {
     // Fast path: nothing unhealthy → pass without touching the config lock.
-    if gate.health.unhealthy_names().is_empty() {
+    if health.unhealthy_names().is_empty() {
         return None;
     }
-    let bucket = crate::maintenance::gate::bucket_from_path(path)?;
     // Resolve the bucket's backend NAME + DEFINITION, then consult the cache
     // fingerprint-checked: a verdict established against a DIFFERENT
     // definition (e.g. a rejected apply's probe, or a pre-rotation entry)
@@ -1198,26 +1214,21 @@ pub fn health_gate_refusal(gate: &BackendHealthGate, path: &str) -> Option<S3Err
     // would be a self-inflicted global stall; failing open for the apply's
     // duration just restores pre-gate behavior for a few seconds.
     let (backend_name, backend_cfg) = {
-        let cfg = gate.config.try_read().ok()?;
-        let routed = gate
-            .app
-            .engine
-            .load()
-            .storage()
-            .resolved_backend_name(&bucket);
+        let cfg = config.try_read().ok()?;
+        let routed = app.engine.load().storage().resolved_backend_name(bucket);
         // Route to an undefined backend: unreachable in practice (check_fatal
         // blocks it at boot + apply) — fail-open rather than double-enforce.
-        gated_backend(&cfg, &bucket, routed)?
+        gated_backend(&cfg, bucket, routed)?
     };
-    let verdict = gate.health.get(&backend_name, &backend_cfg)?;
+    let verdict = health.get(&backend_name, &backend_cfg)?;
     verdict.is_gating().then(|| {
-        S3Error::ServiceUnavailable(format!(
+        format!(
             "bucket '{bucket}' is on backend '{backend_name}', which is currently \
              unavailable: {}. Requests are blocked until the backend recovers \
              (re-checked every {}s); see Storage → Backends for live status",
             verdict.cause(),
             health_probe_interval().map_or(30, |d| d.as_secs())
-        ))
+        )
     })
 }
 
