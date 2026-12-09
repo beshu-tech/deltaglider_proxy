@@ -582,9 +582,12 @@ enum Node {
 
 impl Node {
     async fn open(&self, bucket: &str) -> [u8; 16] {
+        self.open_for(bucket, 7 * 86_400).await
+    }
+    async fn open_for(&self, bucket: &str, secs: i64) -> [u8; 16] {
         match self {
-            Node::Fs(w) => w.open_conversion_secs(bucket, 7 * 86_400).await.unwrap(),
-            Node::S3(w) => w.open_conversion_secs(bucket, 7 * 86_400).await.unwrap(),
+            Node::Fs(w) => w.open_conversion_secs(bucket, secs).await.unwrap(),
+            Node::S3(w) => w.open_conversion_secs(bucket, secs).await.unwrap(),
         }
     }
     async fn status(&self, bucket: &str) -> MarkerState {
@@ -1099,27 +1102,17 @@ async fn a_job_without_a_run_never_extends_a_replayed_marker() {
     let c = Conv::start(
         "convreopen",
         N,
-        &[
-            // The job must not close the marker before the test reads it.
-            STALL,
-            ("DGP_TEST_CONVERSION_GRACE_SECS", "0"),
-            ("DGP_TEST_CONVERSION_WINDOW_SECS", "3"),
-        ],
+        &[("DGP_TEST_CONVERSION_GRACE_SECS", "0")],
         false,
     )
     .await;
-    let id = c.reencrypt(true).await;
-    let old_body = std::fs::read(c.marker_file()).expect("the marker of open_window");
-    c.wait_done().await;
-    assert_eq!(c.job(id).await["status"], "succeeded");
-    assert!(!c.marker_file().exists(), "closed on success");
+    // A window of an earlier run that its deadline has closed (no job races for it).
+    c.node(TEST_KEY).await.open_for(&c.bucket, 1).await;
     let extended_before = c.audit("encryption_conversion_extended").await.len();
-    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     // A rollback to an old plaintext object (old stored time).
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     c.plant("rolled.txt", b"ROLLED_BACK", old);
-    // The backend writer replays the expired marker.
-    std::fs::write(c.marker_file(), &old_body).unwrap();
     assert_eq!(c.get("rolled.txt").await.0, 500, "expired replay: closed");
     // A routine re-encrypt job (no open_window).
     let id2 = c.reencrypt(false).await;
