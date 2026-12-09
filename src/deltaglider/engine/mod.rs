@@ -324,7 +324,7 @@ pub struct DeltaGliderEngine<S: StorageBackend> {
     bucket_policies: Arc<crate::bucket_policy::BucketPolicyRegistry>,
     /// Per-instance running usage counter (None in tests / when unavailable).
     /// Updated best-effort after each successful store/delete.
-    bucket_usage: Option<Arc<crate::bucket_usage::BucketUsage>>,
+    census: Option<Arc<crate::census::Census>>,
     /// Quota'd temp space for streaming delta reconstruction (Phase 3). Large
     /// delta GETs decode to a spool file here, then stream the file to the
     /// client — bounded memory regardless of object size.
@@ -367,7 +367,7 @@ impl<S: StorageBackend> Clone for DeltaGliderEngine<S> {
             metrics: self.metrics.clone(),
             metadata_cache: self.metadata_cache.clone(),
             bucket_policies: self.bucket_policies.clone(),
-            bucket_usage: self.bucket_usage.clone(),
+            census: self.census.clone(),
             spool: self.spool.clone(),
             range_spools: self.range_spools.clone(),
             reference_policy: self.reference_policy.clone(),

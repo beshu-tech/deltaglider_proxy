@@ -4,7 +4,7 @@
 //! (the counter is what makes a PUT read the key it replaces).
 
 use super::*;
-use crate::bucket_usage::BucketUsage;
+use crate::census::Census;
 use crate::storage::{DynStorageBackend, FakeS3};
 
 /// An engine on a fake S3 with bucket `b` and a usage counter.
@@ -16,8 +16,7 @@ pub(super) async fn counted_s3_engine() -> (Arc<DynEngine>, Arc<FakeS3>) {
 /// [`counted_s3_engine`], and the fake's endpoint (for a peer engine).
 async fn counted_s3_engine_and_endpoint() -> (Arc<DynEngine>, Arc<FakeS3>, String) {
     let (endpoint, fake) = crate::storage::fake_s3::start().await;
-    let engine = s3_engine_at(&endpoint)
-        .with_bucket_usage(Some(Arc::new(BucketUsage::in_memory().unwrap())));
+    let engine = s3_engine_at(&endpoint).with_census(Some(Arc::new(Census::in_memory().unwrap())));
     engine.create_bucket("b").await.unwrap();
     (Arc::new(engine), fake, endpoint)
 }
@@ -445,7 +444,7 @@ async fn a_large_client_put_is_hashed_by_its_ingest_not_from_the_spool() {
     let s3 = crate::storage::s3_test_support::for_test_endpoint(&endpoint);
     let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(s3);
     let engine = DeltaGliderEngine::new_with_backend(Arc::new(backend), &config, None)
-        .with_bucket_usage(Some(Arc::new(BucketUsage::in_memory().unwrap())));
+        .with_census(Some(Arc::new(Census::in_memory().unwrap())));
     engine.create_bucket("b").await.unwrap();
     super::store::SPOOL_HASH_READS.with(|n| n.set(0));
     let base = noise(31, 64 * 1024);

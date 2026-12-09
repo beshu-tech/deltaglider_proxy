@@ -598,10 +598,10 @@ pub(super) fn engine_to_storage(e: EngineError) -> StorageError {
 /// also holds the write window of the bucket's usage counter: a reference
 /// write or a reclaim stores or removes a file and records its size under
 /// this lock, and a usage scan must not be trusted when it ends between the
-/// two ([`crate::bucket_usage::scan_is_quiet`]).
+/// two ([`crate::census::scan_is_quiet`]).
 pub(super) struct PrefixLockGuard {
     _lock: tokio::sync::OwnedMutexGuard<()>,
-    _window: Option<crate::bucket_usage::WriteWindow>,
+    _window: Option<crate::census::WriteWindow>,
 }
 
 impl<S: StorageBackend> DeltaGliderEngine<S> {

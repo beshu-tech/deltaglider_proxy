@@ -3,8 +3,8 @@
 //! One proxy process per state directory.
 //!
 //! The state directory (the folder of the config DB) holds the SQLite files
-//! `deltaglider_config.db`, `deltaglider_jobs.db` and `deltaglider_usage.db`.
-//! Two processes on them corrupt the job state and the usage counters. The
+//! `deltaglider_config.db` and `deltaglider_jobs.db`. Two processes on them
+//! corrupt the job state and the bucket census. The
 //! first process takes an exclusive `flock` on `.deltaglider.lock` in that
 //! folder and keeps it until it exits; the kernel drops it on a crash, so a
 //! stale file never blocks a restart. A second process waits a bounded time

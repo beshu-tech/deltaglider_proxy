@@ -392,7 +392,7 @@ async fn run_totals(
     let started = std::time::Instant::now();
     // The ticket marks the scan start: a write that lands while the scan
     // runs is kept on top of the scan result (H14b).
-    let usage = state.bucket_usage.clone();
+    let usage = state.census.clone();
     let ticket = usage.as_deref().map(|u| u.begin_scan(bucket));
     let latest = Arc::new(parking_lot::Mutex::new(None::<RunCounters>));
     let opts = super::savings::TotalsScanOpts {

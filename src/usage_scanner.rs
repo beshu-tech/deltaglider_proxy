@@ -452,7 +452,7 @@ impl UsageScanner {
 
     /// The body of a scan task: scan, publish the snapshot at once, and
     /// when the scan was complete but not trusted (it ended inside a write,
-    /// see [`crate::bucket_usage::scan_is_quiet`]) scan again after the
+    /// see [`crate::census::scan_is_quiet`]) scan again after the
     /// writes in their window ended, publishing each result. The scan
     /// starts inside the write request that asked for it, so such a scan is
     /// common; the repeat gives a bucket with one writer after the other a
@@ -496,7 +496,7 @@ impl UsageScanner {
                     // refresh counter so test barriers (and future operators)
                     // can detect it deterministically instead of blind-sleeping.
                     crate::usage_scanner::bump_usage_scan_version();
-                    let Some(usage) = s3_state.bucket_usage.as_deref() else {
+                    let Some(usage) = s3_state.census.as_deref() else {
                         return;
                     };
                     if stamp != Stamp::Declined || repeats >= STAMP_REPEATS {
@@ -567,10 +567,7 @@ impl UsageScanner {
         // A scan of the whole bucket can stamp the usage counter (below).
         // The ticket marks the scan start: a write that lands while the
         // scan runs is kept on top of the scan result.
-        let usage = s3_state
-            .bucket_usage
-            .as_deref()
-            .filter(|_| prefix.is_empty());
+        let usage = s3_state.census.as_deref().filter(|_| prefix.is_empty());
         let ticket = usage.map(|u| u.begin_scan(bucket));
         // One key past the cap tells whether the prefix goes on.
         let listing = engine
@@ -685,15 +682,15 @@ pub(crate) mod test_support {
         Arc<crate::api::handlers::AppState>,
         Arc<FakeS3>,
         String,
-        Arc<crate::bucket_usage::BucketUsage>,
+        Arc<crate::census::Census>,
     ) {
         let (engine, fake, endpoint) = fake_s3_engine().await;
-        let usage = Arc::new(crate::bucket_usage::BucketUsage::in_memory().unwrap());
-        let engine = engine.with_bucket_usage(Some(usage.clone()));
+        let usage = Arc::new(crate::census::Census::in_memory().unwrap());
+        let engine = engine.with_census(Some(usage.clone()));
         let mut state = Arc::try_unwrap(crate::api::handlers::AppState::for_tests(engine))
             .ok()
             .expect("a new state has one owner");
-        state.bucket_usage = Some(usage.clone());
+        state.census = Some(usage.clone());
         (Arc::new(state), fake, endpoint, usage)
     }
 
@@ -1219,19 +1216,19 @@ mod tests {
 #[cfg(test)]
 mod stamp_tests {
     use super::*;
-    use crate::bucket_usage::BucketUsage;
+    use crate::census::Census;
     use crate::storage::FakeS3;
 
-    async fn state(n: usize) -> (Arc<AppState>, Arc<BucketUsage>, Arc<FakeS3>) {
+    async fn state(n: usize) -> (Arc<AppState>, Arc<Census>, Arc<FakeS3>) {
         let (st, usage, fake, _endpoint) = state_at(n).await;
         (st, usage, fake)
     }
 
     /// [`state`], and the fake's endpoint (for a write past the proxy).
-    async fn state_at(n: usize) -> (Arc<AppState>, Arc<BucketUsage>, Arc<FakeS3>, String) {
+    async fn state_at(n: usize) -> (Arc<AppState>, Arc<Census>, Arc<FakeS3>, String) {
         let (engine, fake, endpoint) = test_support::fake_s3_engine().await;
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
-        let engine = engine.with_bucket_usage(Some(usage.clone()));
+        let usage = Arc::new(Census::in_memory().unwrap());
+        let engine = engine.with_census(Some(usage.clone()));
         for i in 0..n {
             engine
                 .store(
@@ -1245,7 +1242,7 @@ mod stamp_tests {
                 .unwrap();
         }
         let mut st = Arc::try_unwrap(AppState::for_tests(engine)).ok().unwrap();
-        st.bucket_usage = Some(usage.clone());
+        st.census = Some(usage.clone());
         (Arc::new(st), usage, fake, endpoint)
     }
 

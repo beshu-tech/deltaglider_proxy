@@ -7,7 +7,7 @@
 //! N²/2 HEADs.
 
 use super::*;
-use crate::bucket_usage::BucketUsage;
+use crate::census::Census;
 use crate::storage::{DynStorageBackend, FakeS3, FilesystemBackend};
 
 /// An engine on a fake S3 with bucket `b`.
@@ -192,9 +192,9 @@ async fn reclaiming_an_encrypted_reference_takes_out_the_bytes_its_store_added()
     )));
     let backend: Box<DynStorageBackend<'static>> =
         DynStorageBackend::new_box(crate::storage::EncryptingBackend::new(s3, cfg));
-    let usage = Arc::new(BucketUsage::in_memory().unwrap());
+    let usage = Arc::new(Census::in_memory().unwrap());
     let engine = DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None)
-        .with_bucket_usage(Some(usage.clone()));
+        .with_census(Some(usage.clone()));
     engine.create_bucket("b").await.unwrap();
     // An object that stays, so the counter cannot clamp at zero.
     engine
@@ -230,8 +230,8 @@ async fn reclaiming_an_encrypted_reference_takes_out_the_bytes_its_store_added()
 async fn deleting_a_folder_key_by_key_heads_each_object_a_bounded_number_of_times() {
     const N: usize = 20;
     let (engine, fake) = s3_engine().await;
-    let usage = Arc::new(BucketUsage::in_memory().unwrap());
-    let engine = engine.with_bucket_usage(Some(usage.clone()));
+    let usage = Arc::new(Census::in_memory().unwrap());
+    let engine = engine.with_census(Some(usage.clone()));
     let keys = store_deltas(&engine, "reports/run-1", N).await;
     usage.flush_pending();
     let stored = usage.read("b").unwrap().unwrap();
@@ -329,8 +329,8 @@ fn only_the_efficiency_verify_endpoint_scans_with_heads() {
 #[tokio::test]
 async fn a_delete_cut_in_its_reclaim_check_is_still_counted() {
     let (engine, fake) = s3_engine().await;
-    let usage = Arc::new(BucketUsage::in_memory().unwrap());
-    let engine = engine.with_bucket_usage(Some(usage.clone()));
+    let usage = Arc::new(Census::in_memory().unwrap());
+    let engine = engine.with_census(Some(usage.clone()));
     let keys = store_deltas(&engine, "run", 1).await;
     // The reclaim check's LIST never answers; the delete is cut there.
     fake.set_delay_ms("LIST", 3_600_000);

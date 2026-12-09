@@ -75,7 +75,7 @@ impl AppState {
             ),
             metrics: Arc::new(crate::metrics::Metrics::new()),
             usage_scanner: Arc::new(crate::usage_scanner::UsageScanner::new()),
-            bucket_usage: None,
+            census: None,
             reference_lock: None,
             config_db: None,
             jobs_db: None,
@@ -98,10 +98,10 @@ pub struct AppState {
     /// Per-instance running bucket-size counter (O(1) reads; None in open-mode
     /// dev when the usage DB couldn't be opened). Re-attached to the engine on
     /// every rebuild so a config reload never drops the counter.
-    pub bucket_usage: Option<Arc<crate::bucket_usage::BucketUsage>>,
+    pub census: Option<Arc<crate::census::Census>>,
     /// Cross-instance per-deltaspace reference lock (multi-instance only; `None`
     /// single-instance). Re-attached to the engine on every rebuild, mirroring
-    /// `bucket_usage`, so a config reload never drops the cross-node protection.
+    /// `census`, so a config reload never drops the cross-node protection.
     pub reference_lock: Option<Arc<crate::coordination::DynReferenceLock<'static>>>,
     pub config_db: Option<Arc<tokio::sync::Mutex<ConfigDb>>>,
     /// The node-local jobs DB: event outbox, job state (see

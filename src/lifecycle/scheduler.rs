@@ -384,7 +384,7 @@ mod tests {
             )),
             metrics: Arc::new(crate::metrics::Metrics::new()),
             usage_scanner: Arc::new(crate::usage_scanner::UsageScanner::new()),
-            bucket_usage: None,
+            census: None,
             reference_lock: None,
             config_db: None,
             jobs_db: None,

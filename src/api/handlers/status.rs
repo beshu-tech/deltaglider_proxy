@@ -73,7 +73,7 @@ async fn compute_stats(
     // counter is maintained inline on every PUT/DELETE and reconciled by the
     // explicit Refresh endpoint. savings% is derived from the SAME logical-vs-
     // stored math the scan uses (see `SavingsTotals`), just pre-aggregated.
-    let Some(usage) = state.bucket_usage.as_ref() else {
+    let Some(usage) = state.census.as_ref() else {
         // Open-mode dev with no usage DB: report zeros rather than fall back to
         // an unbounded scan. (Counters are the one size system now.)
         return Ok(StatsResponse {
@@ -109,7 +109,7 @@ async fn compute_stats(
         total_objects: object_count,
         total_original_size: logical,
         total_stored_size: stored,
-        savings_percentage: crate::bucket_usage::savings_pct(logical, stored).unwrap_or(0.0),
+        savings_percentage: crate::census::savings_pct(logical, stored).unwrap_or(0.0),
     })
 }
 

@@ -6,7 +6,7 @@
 //! metadata, usage accounting).
 
 use super::*;
-use crate::bucket_usage::{BucketUsage, BucketUsageRow};
+use crate::census::{Census, CensusRow};
 use crate::config::Config;
 use crate::deltaglider::RelayPart;
 use md5::{Digest, Md5};
@@ -22,7 +22,7 @@ const PATHS: [Path; 2] = [Path::Buffered, Path::Spooled];
 
 struct Harness {
     _tmp: tempfile::TempDir,
-    usage: Arc<BucketUsage>,
+    usage: Arc<Census>,
     engine: DynEngine,
 }
 
@@ -51,11 +51,11 @@ storage:
         tmp.path().display()
     );
     let cfg = Config::from_yaml_str(&yaml).unwrap();
-    let usage = Arc::new(BucketUsage::in_memory().unwrap());
+    let usage = Arc::new(Census::in_memory().unwrap());
     let engine = DeltaGliderEngine::new(&cfg, None)
         .await
         .unwrap()
-        .with_bucket_usage(Some(usage.clone()));
+        .with_census(Some(usage.clone()));
     let engine = adapt(engine);
     engine.create_bucket("b").await.unwrap();
     engine.create_bucket("nocomp").await.unwrap();
@@ -171,7 +171,7 @@ async fn read_back(h: &Harness, bucket: &str, key: &str) -> Vec<u8> {
 
 fn row(h: &Harness, bucket: &str) -> (u64, u64, u64) {
     h.usage.flush_pending();
-    let r = h.usage.read(bucket).unwrap().unwrap_or(BucketUsageRow {
+    let r = h.usage.read(bucket).unwrap().unwrap_or(CensusRow {
         object_count: 0,
         logical_bytes: 0,
         stored_bytes: 0,

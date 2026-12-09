@@ -53,7 +53,7 @@ pub async fn build_engine(app: &AppState, cfg: &Config) -> Result<DynEngine, Str
     // running engine) — a rebuild must not drop any.
     let memory = app.engine.load().memory_budget().clone();
     Ok(new_engine
-        .with_bucket_usage(app.bucket_usage.clone())
+        .with_census(app.census.clone())
         .with_reference_lock(app.reference_lock.clone())
         .with_memory_budget(memory))
 }

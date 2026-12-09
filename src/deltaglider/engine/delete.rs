@@ -482,7 +482,7 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
         // Mirror `delete`'s accounting: the reclaimed reference bytes leave
         // stored_bytes (no object count change — the objects were counted as
         // they were individually deleted).
-        if let Some(u) = &self.bucket_usage {
+        if let Some(u) = &self.census {
             u.apply_net(bucket, None, None, -(reclaimed_ref_bytes as i64));
         }
         Ok(())

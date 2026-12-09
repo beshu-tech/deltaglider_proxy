@@ -1214,7 +1214,7 @@ mod tests {
     /// 10 B adds nothing and is allowed.
     #[tokio::test]
     async fn a_copy_over_an_object_nets_its_size() {
-        use crate::bucket_usage::BucketUsage;
+        use crate::census::Census;
         use crate::deltaglider::savings::SavingsTotals;
         use crate::storage::{DynStorageBackend, FilesystemBackend};
         let tmp = tempfile::tempdir().unwrap();
@@ -1231,13 +1231,13 @@ mod tests {
                 .await
                 .unwrap(),
         );
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
+        let usage = Arc::new(Census::in_memory().unwrap());
         let engine = crate::deltaglider::DeltaGliderEngine::new_with_backend(
             Arc::new(backend),
             &config,
             None,
         )
-        .with_bucket_usage(Some(usage.clone()));
+        .with_census(Some(usage.clone()));
         engine.create_bucket("b").await.unwrap();
         let mut totals = SavingsTotals::default();
         for (key, size) in [("src/k.jpg", 10), ("copy/k.jpg", 10), ("big.jpg", 80)] {
@@ -1252,7 +1252,7 @@ mod tests {
             .overwrite_from_scan(usage.begin_scan("b"), &totals, 1)
             .unwrap();
         let mut state = Arc::try_unwrap(AppState::for_tests(engine)).ok().unwrap();
-        state.bucket_usage = Some(usage);
+        state.census = Some(usage);
         let state = Arc::new(state);
         let mut p = params("copy/", vec![item("src/k.jpg", "k.jpg")]);
         (p.source_bucket, p.dest_bucket) = ("b".into(), "b".into());

@@ -4453,27 +4453,27 @@ mod multipart_abort_tests {
 #[cfg(test)]
 mod request_count_tests {
     use super::*;
-    use crate::bucket_usage::BucketUsage;
+    use crate::census::Census;
     use crate::config::Config;
     use crate::deltaglider::DeltaGliderEngine;
     use crate::storage::{DynStorageBackend, FakeS3, StorageBackendExt};
 
     async fn engine_on(
         backend: crate::storage::S3Backend,
-        usage: Option<Arc<BucketUsage>>,
+        usage: Option<Arc<Census>>,
         buckets: &[&str],
     ) -> Arc<DynEngine> {
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(backend);
         let engine =
             DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None)
-                .with_bucket_usage(usage);
+                .with_census(usage);
         for b in buckets {
             engine.create_bucket(b).await.unwrap();
         }
         Arc::new(engine)
     }
 
-    async fn s3_engine(usage: Option<Arc<BucketUsage>>) -> (Arc<DynEngine>, Arc<FakeS3>) {
+    async fn s3_engine(usage: Option<Arc<Census>>) -> (Arc<DynEngine>, Arc<FakeS3>) {
         let (s3, fake) = crate::storage::fake_s3_backend().await;
         (engine_on(s3, usage, &["src", "dst", "dst2"]).await, fake)
     }
@@ -4574,7 +4574,7 @@ mod request_count_tests {
     /// holds `path` fail once, retry the copy once if it failed, and compare
     /// the counter of `dst` with a clean copy into `dst2`.
     async fn seeded_reference_counted_despite(op: &str, path: &str) {
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
+        let usage = Arc::new(Census::in_memory().unwrap());
         let (engine, fake) = s3_engine(Some(usage.clone())).await;
         let n = 256 * 1024;
         for (key, seed) in [("p/a.zip", 1u8), ("p/b.zip", 2u8)] {
@@ -4699,7 +4699,7 @@ mod request_count_tests {
     /// (`a_form_written_after_the_read_ahead_is_dropped_by_the_copy`).
     #[tokio::test]
     async fn the_callers_destination_head_is_the_counter_prior() {
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
+        let usage = Arc::new(Census::in_memory().unwrap());
         let (engine, fake) = s3_engine(Some(usage.clone())).await;
         let head = seeded_delta_pair(&engine).await;
         for round in 0..2 {
@@ -4731,7 +4731,7 @@ mod request_count_tests {
     /// client's object, newer than the replica's kept created-at, hid it.
     #[tokio::test]
     async fn a_form_written_after_the_read_ahead_is_dropped_by_the_copy() {
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
+        let usage = Arc::new(Census::in_memory().unwrap());
         let (engine, _fake) = s3_engine(Some(usage)).await;
         let head = seeded_delta_pair(&engine).await;
         let (dest, prior) = engine
@@ -4774,7 +4774,7 @@ mod request_count_tests {
     /// (here a replica: the same metadata as its source, created-at kept).
     #[tokio::test]
     async fn a_passthrough_copy_inside_one_backend_moves_no_bytes() {
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
+        let usage = Arc::new(Census::in_memory().unwrap());
         let (engine, fake) = s3_engine(Some(usage.clone())).await;
         let body = versioned(9, 128 * 1024);
         engine

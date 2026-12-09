@@ -1,52 +1,56 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Per-bucket running usage counter — the O(1) "how big is this bucket".
+//! The bucket census: per-bucket running totals, the O(1) "how big is
+//! this bucket".
 //!
 //! S3 has no protocol call for bucket size; the only primitive is an O(n)
-//! `ListObjectsV2` sweep (see `status.rs::compute_stats`, capped at 1000
-//! objects and therefore wrong for big buckets). Ceph/B2 show a precise
-//! number instantly because the backend keeps a *running counter* updated on
-//! every write/delete. DGP is the only layer that sees every mutation, so it
-//! keeps the same counter here — and uniquely in LOGICAL (pre-delta) bytes,
-//! which a backend counter can't report.
+//! `ListObjectsV2` sweep. Ceph/B2 show a precise number instantly because
+//! the backend keeps a *running counter* updated on every write/delete. DGP
+//! is the only layer that sees every mutation, so it keeps the same counter
+//! here, and in LOGICAL (pre-delta) bytes too, which a backend cannot report.
 //!
-//! Maintained inline at the engine `store()`/`delete()` choke point. An
-//! explicit Refresh overwrites a bucket's row with a full-scan ground truth.
+//! Maintained inline at the engine `store()`/`delete()` choke point. A
+//! `scan` job overwrites a bucket's row with a full-scan ground truth.
 //!
-//! ## Why its own DB file
+//! ## Where it lives
 //!
-//! The encrypted config DB (`deltaglider_config.db`) is synced across
-//! instances as a whole-file compare-and-swap blob (`config_db_sync.rs`).
-//! A counter that increments concurrently on two instances does NOT compose
-//! under whole-file last-writer-wins — it would corrupt or clobber IAM. So
-//! the counter lives in a SEPARATE, never-synced file
-//! (`deltaglider_usage.db`): per-instance, approximate across a fleet, and
-//! reconciled by Refresh. No secrets here (just counts) → plain SQLite, no
-//! SQLCipher, opens unconditionally even in open-mode dev.
+//! In the node-local jobs DB (`deltaglider_jobs.db`, table `census`), never
+//! in the synced config DB: increments on two instances do not compose
+//! under the whole-file compare-and-swap of the config sync. Per instance,
+//! approximate across a fleet, reconciled by a scan. The census has its own
+//! connection to that file, so a write never waits for a job's statement
+//! and the lock order below stays local. No jobs DB (its key does not open
+//! it): no census, and the quota is not enforced.
 
 use crate::deltaglider::savings::SavingsTotals;
 use crate::types::{FileMetadata, StorageInfo};
 use dashmap::DashMap;
 use rusqlite::{params, Connection};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::{debug, warn};
 
-/// SCHEMA_VERSION for the usage DB — independent of the config DB's version.
-const SCHEMA_VERSION: i32 = 2;
+/// The census table, in the jobs DB. `last_scan_at`: see [`CensusRow`];
+/// `baselined`: a scan ever set the row (a negative column is a miscount).
+pub(crate) const CENSUS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS census (
+    bucket        TEXT PRIMARY KEY,
+    object_count  INTEGER NOT NULL DEFAULT 0,
+    logical_bytes INTEGER NOT NULL DEFAULT 0,
+    stored_bytes  INTEGER NOT NULL DEFAULT 0,
+    last_scan_at  INTEGER,
+    baselined     INTEGER NOT NULL DEFAULT 0
+);";
 
-/// Path to the usage DB — beside the config DB (same dir-derivation rule).
-pub fn bucket_usage_db_path() -> PathBuf {
-    let db_dir = crate::config::process_env("DGP_CONFIG")
-        .and_then(|p| Path::new(&p).parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."));
-    db_dir.join("deltaglider_usage.db")
+/// The usage DB of releases before the census, beside the jobs DB. Its
+/// rows move into the census once, then the file goes.
+fn legacy_usage_db_path(jobs_db: &Path) -> std::path::PathBuf {
+    jobs_db.with_file_name("deltaglider_usage.db")
 }
 
 /// One bucket's running totals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BucketUsageRow {
+pub struct CensusRow {
     pub object_count: u64,
     pub logical_bytes: u64,
     pub stored_bytes: u64,
@@ -68,7 +72,7 @@ pub fn savings_pct(logical_bytes: u64, stored_bytes: u64) -> Option<f64> {
     Some(((1.0 - stored_bytes as f64 / logical_bytes as f64) * 100.0).clamp(0.0, 99.99))
 }
 
-impl BucketUsageRow {
+impl CensusRow {
     /// This row's savings % (see [`savings_pct`]).
     pub fn savings_pct(&self) -> Option<f64> {
         savings_pct(self.logical_bytes, self.stored_bytes)
@@ -114,7 +118,7 @@ pub fn usage_delta_for(meta: &FileMetadata, sign: i8) -> (i64, i64, i64) {
 /// warn-and-continue, drift is repairable by Refresh). A crash now loses at
 /// most the un-flushed pending map — the same class of loss a power cut
 /// already caused, just with a slightly larger window.
-pub struct BucketUsage {
+pub struct Census {
     conn: Mutex<Connection>,
     /// Un-flushed net deltas keyed by bucket, plus the journal of each
     /// Refresh scan that runs on the bucket.
@@ -172,11 +176,11 @@ struct Journal {
     recount: bool,
 }
 
-/// A Refresh scan in flight, from [`BucketUsage::begin_scan`]. Consumed by
-/// [`BucketUsage::overwrite_from_scan`]; a dropped ticket (failed scan)
+/// A Refresh scan in flight, from [`Census::begin_scan`]. Consumed by
+/// [`Census::overwrite_from_scan`]; a dropped ticket (failed scan)
 /// removes its journal.
 pub struct ScanTicket<'a> {
-    db: &'a BucketUsage,
+    db: &'a Census,
     bucket: String,
     id: u64,
     consumed: bool,
@@ -202,14 +206,14 @@ pub struct ScanTicket<'a> {
 /// neither blocks a stamp. A write that
 /// entered and left the window during the scan recorded its change during
 /// the scan, so the journal has it. The count is read in the same critical
-/// section that cuts the journal ([`BucketUsage::cut_scan`]), so a write
+/// section that cuts the journal ([`Census::cut_scan`]), so a write
 /// cannot record between the two.
 pub(crate) fn scan_is_quiet(journal_is_empty: bool, writes_in_window: u32) -> bool {
     journal_is_empty && writes_in_window == 0
 }
 
 /// A write between its first storage write and the record of its change.
-/// Made by [`BucketUsage::open_write_window`] BEFORE the storage write (the
+/// Made by [`Census::open_write_window`] BEFORE the storage write (the
 /// object is visible to a listing from the write on), and dropped after the
 /// record. The engine holds one inside every object write lock and every
 /// deltaspace lock, which is where every storage write and its record sit.
@@ -219,7 +223,7 @@ pub(crate) fn scan_is_quiet(journal_is_empty: bool, writes_in_window: u32) -> bo
 #[must_use = "the window ends when the guard drops"]
 pub struct WriteWindow {
     /// `None`: a bucket the counter skips.
-    open: Option<(Arc<BucketUsage>, String)>,
+    open: Option<(Arc<Census>, String)>,
 }
 
 impl Drop for WriteWindow {
@@ -284,90 +288,42 @@ impl Drop for ScanTicket<'_> {
     }
 }
 
-impl BucketUsage {
-    /// Open (creating if absent) the usage DB at `path` and run migrations.
-    ///
-    /// PERF: every object PUT/DELETE applies a counter delta here, so this DB is
-    /// on the hot S3 write path. With SQLite's defaults (`journal_mode=DELETE`,
-    /// `synchronous=FULL`) each of those is a separate fsync'd commit — measured
-    /// at ~270ms per object on a loaded host, which made a 1100-object prefix
-    /// sweep take over 300s and trip the request timeout. WAL + `synchronous
-    /// = NORMAL` removes the per-write fsync.
-    ///
-    /// This is the right durability trade for THIS DB specifically: it is a
-    /// best-effort derived counter, not a source of truth. Every call site
-    /// already treats a failure as non-fatal (warn-and-continue), and drift is
-    /// repairable on demand by the usage scanner's Refresh. The worst case on a
-    /// power cut is a few lost counter deltas that a Refresh reconciles — which
-    /// is exactly what the existing drift-reconciliation path exists to fix.
-    pub fn open(path: &Path) -> Result<Self, rusqlite::Error> {
-        let conn = crate::sqlite_open::open(path)?;
-        // Best-effort: a backend that refuses WAL (rare, e.g. some network FS)
-        // still works correctly, just slower — never fail startup over a pragma.
-        let _ = conn.pragma_update(None, "journal_mode", "WAL");
-        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
-        let db = Self {
+impl Census {
+    fn with_conn(conn: Connection) -> Self {
+        Self {
             conn: Mutex::new(conn),
             pending: DashMap::new(),
             next_scan: AtomicU64::new(0),
             window_closed: tokio::sync::Notify::new(),
-        };
-        db.migrate()?;
-        Ok(db)
+        }
+    }
+
+    /// Open the census on the jobs DB at `jobs_db` (already opened and
+    /// migrated by `JobsDb::open_live`, so `key` is its key now), and move
+    /// the rows of the old usage DB in once.
+    ///
+    /// PERF: every object PUT/DELETE folds a delta into the pending map, and
+    /// the flush commits them. The jobs DB is in WAL mode; this connection
+    /// commits with `synchronous = NORMAL`, like the job tables: a power
+    /// loss can drop the last flush, which the next scan repairs.
+    pub fn open(jobs_db: &Path, key: &str) -> Result<Self, crate::config_db::ConfigDbError> {
+        let (conn, _) = crate::config_db::open_encrypted(
+            jobs_db,
+            key,
+            "Cannot decrypt the jobs database for the census",
+        )?;
+        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+        conn.execute_batch(CENSUS_SCHEMA)?;
+        adopt_legacy_usage_db(&conn, &legacy_usage_db_path(jobs_db));
+        Ok(Self::with_conn(conn))
     }
 
     /// In-memory instance for tests.
     #[cfg(test)]
     pub fn in_memory() -> Result<Self, rusqlite::Error> {
         let conn = crate::sqlite_open::open_in_memory()?;
-        let db = Self {
-            conn: Mutex::new(conn),
-            pending: DashMap::new(),
-            next_scan: AtomicU64::new(0),
-            window_closed: tokio::sync::Notify::new(),
-        };
-        db.migrate()?;
-        Ok(db)
-    }
-
-    fn migrate(&self) -> Result<(), rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
-        let version: i32 = conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap_or(0);
-        // A DB of a newer release is left as it is, never stamped down.
-        if version >= SCHEMA_VERSION {
-            return Ok(());
-        }
-        // One transaction: a crash leaves the old version. An older release
-        // stamps version 1 over a DB that already has the column, so the
-        // column is added only when `table_info` does not list it.
-        let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS bucket_usage (
-                bucket        TEXT PRIMARY KEY,
-                object_count  INTEGER NOT NULL DEFAULT 0,
-                logical_bytes INTEGER NOT NULL DEFAULT 0,
-                stored_bytes  INTEGER NOT NULL DEFAULT 0,
-                last_scan_at  INTEGER
-            );",
-        )?;
-        let has_column: bool = tx.query_row(
-            "SELECT COUNT(*) > 0 FROM pragma_table_info('bucket_usage') WHERE name = 'baselined'",
-            [],
-            |r| r.get(0),
-        )?;
-        if !has_column {
-            tx.execute_batch(
-                "ALTER TABLE bucket_usage ADD COLUMN baselined INTEGER NOT NULL DEFAULT 0;",
-            )?;
-        }
-        // A scanned row has a baseline; a row with no stamp is unknown. A row
-        // that an older release scanned lost its mark: the stamp restores it.
-        tx.execute_batch("UPDATE bucket_usage SET baselined = 1 WHERE last_scan_at IS NOT NULL;")?;
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        tx.commit()?;
-        Ok(())
+        conn.execute_batch(CENSUS_SCHEMA)?;
+        Ok(Self::with_conn(conn))
     }
 
     /// Apply a signed delta to a bucket's counters (upsert: creates the row on
@@ -456,10 +412,7 @@ impl BucketUsage {
                 Err(e) => {
                     // Re-queue: the caller's apply_delta already "succeeded"
                     // in-memory; dropping here would silently lose it.
-                    warn!(
-                        "bucket_usage: flush failed for '{}': {} (re-queued)",
-                        bucket, e
-                    );
+                    warn!("census: flush failed for '{}': {} (re-queued)", bucket, e);
                     // Not through apply_delta: the scan journals hold
                     // this delta already.
                     let mut e = self.pending.entry(bucket).or_default();
@@ -469,8 +422,10 @@ impl BucketUsage {
             }
         }
         debug!(
-            "bucket_usage: flush drained {} bucket delta(s), {} re-queued on failure, {} still pending",
-            drained_len, drained_len - flushed_ok, self.pending.len()
+            "census: flush drained {} bucket delta(s), {} re-queued on failure, {} still pending",
+            drained_len,
+            drained_len - flushed_ok,
+            self.pending.len()
         );
     }
 
@@ -485,13 +440,13 @@ impl BucketUsage {
     ) -> Result<(), rusqlite::Error> {
         if recount {
             conn.execute(
-                "UPDATE bucket_usage SET last_scan_at = NULL WHERE bucket = ?1",
+                "UPDATE census SET last_scan_at = NULL WHERE bucket = ?1",
                 params![bucket],
             )?;
         }
         if (d_count, d_logical, d_stored) != (0, 0, 0) {
             let (oc, lb, sb, scanned) = conn.query_row(
-                "INSERT INTO bucket_usage (bucket, object_count, logical_bytes, stored_bytes)
+                "INSERT INTO census (bucket, object_count, logical_bytes, stored_bytes)
                      VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(bucket) DO UPDATE SET
                      object_count  = object_count  + excluded.object_count,
@@ -515,7 +470,7 @@ impl BucketUsage {
             // design. The read path clamps at 0 for display.
             if scanned && (oc < 0 || lb < 0 || sb < 0) {
                 warn!(
-                    "bucket_usage: counter for '{}' went negative (count={}, logical={}, stored={}) — \
+                    "census: counter for '{}' went negative (count={}, logical={}, stored={}) — \
                      an upstream mutation was miscounted; run Refresh to reconcile",
                     bucket, oc, lb, sb
                 );
@@ -663,12 +618,12 @@ impl BucketUsage {
     /// makes it impossible to read a stored row that predates a flush and
     /// then miss the delta that flush just moved out of `pending` (#85
     /// review). No site takes `pending → conn`, so there is no deadlock.
-    pub fn read(&self, bucket: &str) -> Result<Option<BucketUsageRow>, rusqlite::Error> {
+    pub fn read(&self, bucket: &str) -> Result<Option<CensusRow>, rusqlite::Error> {
         let conn = self.conn.lock().unwrap();
         let stored = conn
             .query_row(
                 "SELECT object_count, logical_bytes, stored_bytes, last_scan_at
-                   FROM bucket_usage WHERE bucket = ?1",
+                   FROM census WHERE bucket = ?1",
                 params![bucket],
                 |r| Self::map_row_at(r, 0),
             )
@@ -683,7 +638,7 @@ impl BucketUsage {
             if dc == 0 && dl == 0 && ds == 0 {
                 return Ok(None);
             }
-            return Ok(Some(BucketUsageRow {
+            return Ok(Some(CensusRow {
                 object_count: dc.max(0) as u64,
                 logical_bytes: dl.max(0) as u64,
                 stored_bytes: ds.max(0) as u64,
@@ -703,11 +658,11 @@ impl BucketUsage {
     /// Read every bucket's counters (for the aggregate `/_/stats`), merging
     /// un-flushed pending deltas over the stored rows. Holds the connection
     /// across the pending read for the same reason as [`Self::read`].
-    pub fn read_all(&self) -> Result<Vec<(String, BucketUsageRow)>, rusqlite::Error> {
+    pub fn read_all(&self) -> Result<Vec<(String, CensusRow)>, rusqlite::Error> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT bucket, object_count, logical_bytes, stored_bytes, last_scan_at
-               FROM bucket_usage",
+               FROM census",
         )?;
         let mut rows = stmt
             .query_map([], |r| {
@@ -738,7 +693,7 @@ impl BucketUsage {
             }
             rows.push((
                 bucket.clone(),
-                BucketUsageRow {
+                CensusRow {
                     object_count: dc.max(0) as u64,
                     logical_bytes: dl.max(0) as u64,
                     stored_bytes: ds.max(0) as u64,
@@ -810,7 +765,7 @@ impl BucketUsage {
         // interpretation as usage_delta_for, so inline + scan agree.
         let object_count = (totals.delta_count + totals.passthrough_count) as i64;
         conn.execute(
-            "INSERT OR REPLACE INTO bucket_usage
+            "INSERT OR REPLACE INTO census
                 (bucket, object_count, logical_bytes, stored_bytes, last_scan_at, baselined)
              VALUES (?1, ?2, ?3, ?4, ?5, 1)",
             params![
@@ -855,24 +810,96 @@ impl BucketUsage {
         let _ = self.take_delta(bucket);
         self.pending
             .remove_if(bucket, |_, p| p.scans.is_empty() && p.windows == 0);
-        conn.execute(
-            "DELETE FROM bucket_usage WHERE bucket = ?1",
-            params![bucket],
-        )?;
+        conn.execute("DELETE FROM census WHERE bucket = ?1", params![bucket])?;
         Ok(())
     }
 
     /// Map a row whose count/logical/stored/last_scan_at columns start at
     /// `base` (counters clamped at 0 — a negative is a bug, never a real size).
     /// `read` selects from offset 0; `read_all` puts `bucket` first so offset 1.
-    fn map_row_at(r: &rusqlite::Row<'_>, base: usize) -> Result<BucketUsageRow, rusqlite::Error> {
-        Ok(BucketUsageRow {
+    fn map_row_at(r: &rusqlite::Row<'_>, base: usize) -> Result<CensusRow, rusqlite::Error> {
+        Ok(CensusRow {
             object_count: r.get::<_, i64>(base)?.max(0) as u64,
             logical_bytes: r.get::<_, i64>(base + 1)?.max(0) as u64,
             stored_bytes: r.get::<_, i64>(base + 2)?.max(0) as u64,
             last_scan_at: r.get::<_, Option<i64>>(base + 3)?,
         })
     }
+}
+
+/// Move the rows of the usage DB of an older release (`legacy`, plain
+/// SQLite) into the census once, then delete the file. A row the census
+/// has already wins. A file that does not read is deleted too: the next
+/// scan of each bucket repairs its totals.
+fn adopt_legacy_usage_db(census: &Connection, legacy: &Path) {
+    if !legacy.exists() {
+        return;
+    }
+    let moved = read_legacy_rows(legacy).and_then(|rows| {
+        let tx = census.unchecked_transaction()?;
+        for r in &rows {
+            tx.execute(
+                "INSERT OR IGNORE INTO census
+                    (bucket, object_count, logical_bytes, stored_bytes, last_scan_at, baselined)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![r.0, r.1, r.2, r.3, r.4, r.5],
+            )?;
+        }
+        tx.commit()?;
+        Ok(rows.len())
+    });
+    match moved {
+        Ok(n) => tracing::info!(
+            "census: moved {n} bucket row(s) from {} into the jobs DB",
+            legacy.display()
+        ),
+        Err(e) => warn!(
+            "census: could not read {} ({e}); it is deleted, and a scan repairs the totals",
+            legacy.display()
+        ),
+    }
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut p = legacy.as_os_str().to_owned();
+        p.push(suffix);
+        let _ = std::fs::remove_file(std::path::PathBuf::from(p));
+    }
+}
+
+/// A row of the old usage DB: bucket, count, logical, stored, last scan, baselined.
+type LegacyRow = (String, i64, i64, i64, Option<i64>, bool);
+
+fn read_legacy_rows(legacy: &Path) -> Result<Vec<LegacyRow>, rusqlite::Error> {
+    let conn =
+        crate::sqlite_open::open_with_flags(legacy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // A stamped row has a baseline (schema v1 had no `baselined`).
+    let has_baselined: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('bucket_usage') WHERE name = 'baselined'",
+        [],
+        |r| r.get(0),
+    )?;
+    let sql = if has_baselined {
+        "SELECT bucket, object_count, logical_bytes, stored_bytes, last_scan_at,
+                baselined OR last_scan_at IS NOT NULL
+           FROM bucket_usage"
+    } else {
+        "SELECT bucket, object_count, logical_bytes, stored_bytes, last_scan_at,
+                last_scan_at IS NOT NULL
+           FROM bucket_usage"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
+        .collect();
+    rows
 }
 
 /// Transient internal buckets/routes the counter must IGNORE — migration
@@ -885,7 +912,7 @@ pub fn is_transient_bucket(bucket: &str) -> bool {
     bucket.starts_with("__dgmigrate_")
 }
 
-impl BucketUsage {
+impl Census {
     /// The ONE counter mutation every write path goes through. Applies a single
     /// net delta: subtract `removed`'s contribution (the prior object on an
     /// overwrite, or the deleted object), add `added`'s (the new object), and
@@ -991,7 +1018,7 @@ mod tests {
     // ── store roundtrip ───────────────────────────────────────────────
     #[test]
     fn apply_read_and_clamp() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         db.apply_object("b", &meta_delta(1000, 30), 1);
         db.apply_object("b", &meta_passthrough(100), 1);
         let row = db.read("b").unwrap().unwrap();
@@ -1053,7 +1080,7 @@ mod tests {
     fn a_stamp_is_exact_under_concurrent_writers() {
         use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
         const WRITERS: usize = 3;
-        let db = Arc::new(BucketUsage::in_memory().unwrap());
+        let db = Arc::new(Census::in_memory().unwrap());
         // Objects stored so far (what a listing sees).
         let visible = Arc::new(AtomicU64::new(0));
         let pause = Arc::new(AtomicBool::new(false));
@@ -1133,7 +1160,7 @@ mod tests {
     #[test]
     fn only_a_scanned_row_warns_when_it_goes_negative() {
         let log = crate::test_log_capture::capture("warn");
-        let db = Arc::new(BucketUsage::in_memory().unwrap());
+        let db = Arc::new(Census::in_memory().unwrap());
         db.apply_object("fresh", &meta_passthrough(10), -1);
         db.flush_pending();
         assert!(
@@ -1163,7 +1190,7 @@ mod tests {
         let totals = totals_of(&[meta_passthrough(10)]);
         for how in ["busy scan", "recount mark"] {
             let log = crate::test_log_capture::capture("warn");
-            let db = Arc::new(BucketUsage::in_memory().unwrap());
+            let db = Arc::new(Census::in_memory().unwrap());
             let ticket = db.begin_scan("b");
             if how == "busy scan" {
                 db.apply_object("b", &meta_passthrough(10), 1);
@@ -1186,113 +1213,131 @@ mod tests {
         }
     }
 
-    /// A row of the first schema gets the baseline mark from its scan stamp.
-    #[test]
-    fn the_baseline_mark_follows_the_stamp_of_an_older_database() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("usage.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE bucket_usage (
-                    bucket TEXT PRIMARY KEY,
-                    object_count INTEGER NOT NULL DEFAULT 0,
-                    logical_bytes INTEGER NOT NULL DEFAULT 0,
-                    stored_bytes INTEGER NOT NULL DEFAULT 0,
-                    last_scan_at INTEGER);
-                 INSERT INTO bucket_usage VALUES ('scanned', 1, 1, 1, 7);
-                 INSERT INTO bucket_usage VALUES ('fresh', 1, 1, 1, NULL);
-                 PRAGMA user_version = 1;",
-            )
-            .unwrap();
-        }
-        let db = BucketUsage::open(&path).unwrap();
-        let conn = db.conn.lock().unwrap();
-        let mark = |b: &str| -> i64 {
-            conn.query_row(
-                "SELECT baselined FROM bucket_usage WHERE bucket = ?1",
-                params![b],
+    /// A jobs DB in `dir`, created as the boot creates it.
+    fn jobs_db_in(dir: &std::path::Path) -> std::path::PathBuf {
+        let path = dir.join("deltaglider_jobs.db");
+        drop(crate::config_db::JobsDb::open_or_create(&path, "k").unwrap());
+        path
+    }
+
+    /// A usage DB of an older release in `dir`: schema v1 (no `baselined`)
+    /// or v2.
+    fn legacy_db_in(dir: &std::path::Path, v2: bool) {
+        let conn = crate::sqlite_open::open(&dir.join("deltaglider_usage.db")).unwrap();
+        let extra = if v2 {
+            ", baselined INTEGER NOT NULL DEFAULT 0"
+        } else {
+            ""
+        };
+        conn.execute_batch(&format!(
+            "CREATE TABLE bucket_usage (
+                bucket TEXT PRIMARY KEY,
+                object_count INTEGER NOT NULL DEFAULT 0,
+                logical_bytes INTEGER NOT NULL DEFAULT 0,
+                stored_bytes INTEGER NOT NULL DEFAULT 0,
+                last_scan_at INTEGER{extra});
+             INSERT INTO bucket_usage (bucket, object_count, logical_bytes, stored_bytes, last_scan_at)
+                VALUES ('scanned', 2, 20, 10, 7), ('fresh', 1, 5, 5, NULL);"
+        ))
+        .unwrap();
+    }
+
+    fn baselined(db: &Census, bucket: &str) -> i64 {
+        db.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT baselined FROM census WHERE bucket = ?1",
+                params![bucket],
                 |r| r.get(0),
             )
             .unwrap()
-        };
-        assert_eq!((mark("scanned"), mark("fresh")), (1, 0));
     }
 
-    /// A DB with the `baselined` column and `user_version = 1` (an upgrade, a
-    /// downgrade to a release that stamps 1, an upgrade again; or a crash
-    /// after the ALTER) opens, and the marks that the older release lost return.
+    /// The rows of an older usage DB move into the census once, the stamp
+    /// and the baseline mark with them, and the old file goes.
     #[test]
-    fn the_migration_runs_again_over_a_partly_applied_database() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("usage.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE bucket_usage (
-                    bucket TEXT PRIMARY KEY,
-                    object_count INTEGER NOT NULL DEFAULT 0,
-                    logical_bytes INTEGER NOT NULL DEFAULT 0,
-                    stored_bytes INTEGER NOT NULL DEFAULT 0,
-                    last_scan_at INTEGER,
-                    baselined INTEGER NOT NULL DEFAULT 0);
-                 INSERT INTO bucket_usage VALUES ('rescanned', 1, 1, 1, 7, 0);
-                 INSERT INTO bucket_usage VALUES ('fresh', 1, 1, 1, NULL, 0);
-                 PRAGMA user_version = 1;",
-            )
-            .unwrap();
+    fn the_old_usage_db_moves_into_the_census_once() {
+        for v2 in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let jobs = jobs_db_in(dir.path());
+            legacy_db_in(dir.path(), v2);
+            let db = Census::open(&jobs, "k").unwrap();
+            let row = db.read("scanned").unwrap().unwrap();
+            assert_eq!(
+                (
+                    row.object_count,
+                    row.logical_bytes,
+                    row.stored_bytes,
+                    row.last_scan_at
+                ),
+                (2, 20, 10, Some(7)),
+                "v2={v2}"
+            );
+            assert_eq!(db.read("fresh").unwrap().unwrap().last_scan_at, None);
+            assert_eq!((baselined(&db, "scanned"), baselined(&db, "fresh")), (1, 0));
+            assert!(!dir.path().join("deltaglider_usage.db").exists(), "v2={v2}");
+            drop(db);
+            let db = Census::open(&jobs, "k").unwrap();
+            assert_eq!(
+                db.read_all().unwrap().len(),
+                2,
+                "a second open adds nothing"
+            );
         }
-        let mark = |db: &BucketUsage, b: &str| -> i64 {
-            db.conn
-                .lock()
-                .unwrap()
-                .query_row(
-                    "SELECT baselined FROM bucket_usage WHERE bucket = ?1",
-                    params![b],
-                    |r| r.get(0),
-                )
-                .unwrap()
-        };
-        let db = BucketUsage::open(&path).expect("a DB with the column opens");
-        assert_eq!((mark(&db, "rescanned"), mark(&db, "fresh")), (1, 0));
+    }
+
+    /// A census row wins over the old file's row of the same bucket, and a
+    /// file that does not read is deleted with a warning.
+    #[test]
+    fn a_census_row_wins_and_a_broken_old_file_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = jobs_db_in(dir.path());
+        let db = Census::open(&jobs, "k").unwrap();
+        db.apply_delta("scanned", 9, 9, 9);
+        db.flush_pending();
         drop(db);
-        // And again: the second open changes nothing.
-        let db = BucketUsage::open(&path).unwrap();
-        assert_eq!((mark(&db, "rescanned"), mark(&db, "fresh")), (1, 0));
+        legacy_db_in(dir.path(), true);
+        let db = Census::open(&jobs, "k").unwrap();
+        assert_eq!(db.read("scanned").unwrap().unwrap().object_count, 9);
+        drop(db);
+        std::fs::write(dir.path().join("deltaglider_usage.db"), b"not a database").unwrap();
+        let log = crate::test_log_capture::capture("warn");
+        drop(Census::open(&jobs, "k").unwrap());
+        assert!(log.text().contains("could not read"), "{}", log.text());
+        assert!(!dir.path().join("deltaglider_usage.db").exists());
     }
 
-    /// A DB of a newer release is never stamped to a lower version.
+    /// The census is a table of the jobs DB file: a write through the
+    /// census reads back through a second open with the same key.
     #[test]
-    fn a_newer_database_keeps_its_version() {
+    fn the_census_lives_in_the_jobs_db() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("usage.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE bucket_usage (
-                    bucket TEXT PRIMARY KEY,
-                    object_count INTEGER NOT NULL DEFAULT 0,
-                    logical_bytes INTEGER NOT NULL DEFAULT 0,
-                    stored_bytes INTEGER NOT NULL DEFAULT 0,
-                    last_scan_at INTEGER,
-                    baselined INTEGER NOT NULL DEFAULT 0);
-                 PRAGMA user_version = 9;",
+        let jobs = jobs_db_in(dir.path());
+        let db = Census::open(&jobs, "k").unwrap();
+        db.apply_delta("b", 1, 2, 3);
+        db.flush_pending();
+        let count: i64 = crate::config_db::JobsDb::open_or_create(&jobs, "k")
+            .unwrap()
+            .conn
+            .query_row(
+                "SELECT object_count FROM census WHERE bucket = 'b'",
+                [],
+                |r| r.get(0),
             )
             .unwrap();
-        }
-        drop(BucketUsage::open(&path).unwrap());
-        let conn = Connection::open(&path).unwrap();
-        let v: i32 = conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
-        assert_eq!(v, 9);
+        assert_eq!(count, 1);
+        assert!(
+            Census::open(&jobs, "wrong").is_err(),
+            "another key does not open it"
+        );
     }
 
     /// A window is a count in the bucket's entry: it blocks the stamp while
     /// open, a flush keeps it, and the entry goes with the last window.
     #[test]
     fn a_write_window_blocks_the_stamp_and_survives_a_flush() {
-        let db = Arc::new(BucketUsage::in_memory().unwrap());
+        let db = Arc::new(Census::in_memory().unwrap());
         let window = db.open_write_window("b");
         db.apply_object("b", &meta_passthrough(10), 1);
         db.flush_pending();
@@ -1326,7 +1371,7 @@ mod tests {
     /// where a count could have been read).
     #[test]
     fn a_write_that_enters_its_window_before_the_cut_blocks_the_stamp() {
-        let db = Arc::new(BucketUsage::in_memory().unwrap());
+        let db = Arc::new(Census::in_memory().unwrap());
         let totals = totals_of(&[meta_passthrough(40)]); // the scan listed it
         let ticket = db.begin_scan("b");
         let writer = db.clone();
@@ -1357,7 +1402,7 @@ mod tests {
     /// between the cut and the take).
     #[test]
     fn a_write_that_records_right_after_the_cut_is_kept() {
-        let db = Arc::new(BucketUsage::in_memory().unwrap());
+        let db = Arc::new(Census::in_memory().unwrap());
         db.apply_object("b", &meta_passthrough(100), 1);
         let totals = totals_of(&[meta_passthrough(100)]);
         let ticket = db.begin_scan("b");
@@ -1386,7 +1431,7 @@ mod tests {
     /// began: the journal has it, the scan is not stamped, the row is exact.
     #[test]
     fn a_write_that_records_right_before_the_cut_is_in_the_journal() {
-        let db = Arc::new(BucketUsage::in_memory().unwrap());
+        let db = Arc::new(Census::in_memory().unwrap());
         let totals = totals_of(&[meta_passthrough(100), meta_passthrough(7)]);
         let ticket = db.begin_scan("b");
         let writer = db.clone();
@@ -1407,13 +1452,13 @@ mod tests {
 
     #[test]
     fn read_missing_is_none() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         assert_eq!(db.read("nope").unwrap(), None);
     }
 
     #[test]
     fn overwrite_from_scan_sets_truth_and_timestamp() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         // drift the inline counter first
         db.apply_object("b", &meta_passthrough(5), 1);
         let mut totals = SavingsTotals::default();
@@ -1434,7 +1479,7 @@ mod tests {
 
     #[test]
     fn read_all_returns_every_bucket() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         db.apply_object("a", &meta_passthrough(10), 1);
         db.apply_object("b", &meta_passthrough(20), 1);
         let mut all = db.read_all().unwrap();
@@ -1448,7 +1493,7 @@ mod tests {
     // ── pending/flush semantics (#85) ────────────────────────────────
     #[test]
     fn read_merges_pending_before_flush() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         // Pending-only bucket: visible BEFORE any flush ran.
         db.apply_object("fresh", &meta_passthrough(42), 1);
         assert_eq!(db.pending.len(), 1, "delta folded into pending, not SQL");
@@ -1460,7 +1505,7 @@ mod tests {
 
     #[test]
     fn flush_persists_and_clears_pending() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         db.apply_object("b", &meta_delta(1000, 30), 1);
         db.apply_object("b", &meta_passthrough(100), 1);
         db.flush_pending();
@@ -1479,7 +1524,7 @@ mod tests {
 
     #[test]
     fn read_all_surfaces_pending_only_buckets() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         // One flushed, one pending-only.
         db.apply_object("flushed", &meta_passthrough(10), 1);
         db.flush_pending();
@@ -1494,7 +1539,7 @@ mod tests {
 
     #[test]
     fn scan_overwrite_supersedes_pending_deltas() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         // Stale inline drift + a scan that says otherwise: ground truth wins,
         // and nothing double-applies after the REPLACE.
         db.apply_object("b", &meta_passthrough(5), 1);
@@ -1528,7 +1573,7 @@ mod tests {
         totals.accumulate(&meta_passthrough(100));
         totals.accumulate(&meta_passthrough(50)); // the late write, listed
 
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         db.apply_object("b", &meta_passthrough(100), 1);
         db.flush_pending();
         let ticket = db.begin_scan("b");
@@ -1541,7 +1586,7 @@ mod tests {
             "a busy Refresh shows its totals but is not trusted"
         );
 
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         db.apply_object("b", &meta_passthrough(100), 1);
         db.flush_pending();
         let ticket = db.begin_scan("b");
@@ -1573,7 +1618,7 @@ mod tests {
     /// still superseded.
     #[test]
     fn scan_keeps_deltas_that_arrive_during_the_scan() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         db.apply_object("b", &meta_passthrough(5), 1); // before: superseded
         let ticket = db.begin_scan("b");
         db.apply_object("b", &meta_passthrough(7), 1); // during, flushed
@@ -1602,7 +1647,7 @@ mod tests {
     /// its own start. An abandoned scan (dropped ticket) leaves nothing.
     #[test]
     fn overlapping_and_abandoned_scans() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         let first = db.begin_scan("b");
         db.apply_object("b", &meta_passthrough(1), 1);
         let second = db.begin_scan("b");
@@ -1620,7 +1665,7 @@ mod tests {
 
     #[test]
     fn concurrent_apply_then_flush_is_lossless() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         db.apply_object("b", &meta_passthrough(1), 1);
         std::thread::scope(|s| {
             let db = &db;
@@ -1642,7 +1687,7 @@ mod tests {
     /// both show it as not scanned until the next Refresh stamps it.
     #[test]
     fn a_recount_mark_clears_the_scan_stamp() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         let mut totals = SavingsTotals::default();
         totals.accumulate(&meta_passthrough(10));
         db.overwrite_from_scan(db.begin_scan("b"), &totals, 7)
@@ -1666,7 +1711,7 @@ mod tests {
     /// have missed that write's change, so its result is not stamped.
     #[test]
     fn a_recount_mark_during_a_scan_leaves_the_row_unstamped() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         db.mark_for_recount("b"); // before the scan: superseded
         let ticket = db.begin_scan("b");
         let mut totals = SavingsTotals::default();
@@ -1685,7 +1730,7 @@ mod tests {
     /// keep theirs, and a later write starts from zero.
     #[test]
     fn forget_drops_the_row_and_its_pending_delta() {
-        let db = BucketUsage::in_memory().unwrap();
+        let db = Census::in_memory().unwrap();
         db.apply_object("b", &meta_passthrough(10), 1);
         db.apply_object("other", &meta_passthrough(3), 1);
         db.flush_pending();
@@ -1765,11 +1810,11 @@ mod census_model_tests {
         #![proptest_config(ProptestConfig::with_cases(512))]
         #[test]
         fn a_stamped_row_equals_the_stored_truth(ops in proptest::collection::vec(op(), 1..80)) {
-            let db = Arc::new(BucketUsage::in_memory().unwrap());
+            let db = Arc::new(Census::in_memory().unwrap());
             let mut store: BTreeMap<u8, u64> = BTreeMap::new();
             let mut writes: Vec<Write> = Vec::new();
             let mut scan: Option<(ScanTicket<'_>, u8, SavingsTotals)> = None;
-            let db_ref: &BucketUsage = &db;
+            let db_ref: &Census = &db;
             for op in ops {
                 match op {
                     Op::Start(key, size) => {

@@ -554,44 +554,10 @@ async fn async_main(
     // --- Metrics ---
     let metrics = init_metrics(&config);
 
-    // --- Per-instance bucket usage counter (O(1) sizes) ---
-    // Lives in its OWN unsynced DB file beside the config DB — never goes
-    // through config_db_sync (whole-file CAS can't compose increments). Plain
-    // SQLite, no secrets; a failure to open degrades to None (scans still work).
-    let bucket_usage: Option<Arc<deltaglider_proxy::bucket_usage::BucketUsage>> = {
-        let path = deltaglider_proxy::bucket_usage::bucket_usage_db_path();
-        match deltaglider_proxy::bucket_usage::BucketUsage::open(&path) {
-            Ok(u) => Some(Arc::new(u)),
-            Err(e) => {
-                tracing::warn!(
-                    "bucket usage counter disabled (could not open {}): {}",
-                    path.display(),
-                    e
-                );
-                None
-            }
-        }
-    };
-    // #85: counter deltas fold into an in-process pending map on the S3 path
-    // (never SQLite, never a global lock); this background task is the single
-    // writer that drains the map into the DB. SQLite under the connection
-    // mutex runs here, on the blocking pool — never on a request worker.
-    if let Some(ref usage) = bucket_usage {
-        let usage = Arc::clone(usage);
-        let flush_interval_secs: u64 = config.tuning.bucket_usage_flush_secs;
-        spawn_periodic_blocking(
-            "bucket-usage-flush",
-            Duration::from_secs(flush_interval_secs.max(1)),
-            move || {
-                usage.flush_pending();
-            },
-        );
-    }
-
     // --- Engine ---
     // Cross-instance reference lock (multi-instance only; None single-instance).
     // Built from config before the engine so it can be attached at construction
-    // and re-attached on every rebuild via AppState, exactly like bucket_usage.
+    // and re-attached on every rebuild via AppState, like the census.
     // The coordination bucket is validated once; the reference lock, the
     // job-plane lease and the config sync share the verdict.
     let coordination_check = validate_coordination_once(&config).await;
@@ -602,7 +568,6 @@ async fn async_main(
         deltaglider_proxy::deltaglider::memory_budget::MemoryBudget::from_tuning(&config.tuning);
     let engine = DynEngine::new(&config, Some(metrics.clone()))
         .await?
-        .with_bucket_usage(bucket_usage.clone())
         .with_reference_lock(reference_lock.clone())
         .with_memory_budget(ingest_memory);
     // #63 + browser review #24: create the buckets DECLARED in storage.buckets
@@ -794,6 +759,32 @@ async fn async_main(
     );
     // The node-local job state, in its own unsynced file next to the config DB.
     let jobs_db = init_jobs_db(&db_keys, &config_db, config_db_mismatch, &config);
+    // The bucket census: a table of the jobs DB, on its own connection. No
+    // jobs DB, no census (the quota is not enforced then).
+    let census: Option<Arc<deltaglider_proxy::census::Census>> = jobs_db.as_ref().and_then(|_| {
+        let path = deltaglider_proxy::config_db::jobs_db_path();
+        match deltaglider_proxy::census::Census::open(&path, db_keys.primary.expose()) {
+            Ok(c) => Some(Arc::new(c)),
+            Err(e) => {
+                tracing::warn!(
+                    "bucket census disabled (could not open {}): {e}",
+                    path.display()
+                );
+                None
+            }
+        }
+    });
+    // #85: counter deltas fold into an in-process pending map on the S3 path
+    // (never SQLite, never a global lock); this task drains it into the DB.
+    if let Some(ref census) = census {
+        let census = Arc::clone(census);
+        spawn_periodic_blocking(
+            "census-flush",
+            Duration::from_secs(config.tuning.bucket_usage_flush_secs.max(1)),
+            move || census.flush_pending(),
+        );
+    }
+    let engine = engine.with_census(census.clone());
     // The node's record of the buckets it encrypted lives in the jobs DB.
     if let Some(db) = jobs_db.as_ref() {
         engine
@@ -860,7 +851,7 @@ async fn async_main(
         multipart,
         metrics: metrics.clone(),
         usage_scanner: usage_scanner.clone(),
-        bucket_usage: bucket_usage.clone(),
+        census: census.clone(),
         reference_lock: reference_lock.clone(),
         config_db: config_db.clone(),
         jobs_db: jobs_db.clone(),
@@ -1285,7 +1276,7 @@ async fn async_main(
     // (restart, deploy, SIGTERM) discards up to that window, where the old
     // write-through design lost nothing. Best-effort: a crash still loses
     // the window and Refresh reconciles it.
-    if let Some(usage) = bucket_usage.as_ref() {
+    if let Some(usage) = census.as_ref() {
         usage.flush_pending();
     }
 

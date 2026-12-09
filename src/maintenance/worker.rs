@@ -1736,7 +1736,7 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
 /// stamped its row (the quota gate's trust rule): the job's progress
 /// total without a counting listing. `None`: unknown until the walk ends.
 pub(crate) fn trusted_object_count(state: &AppState, bucket: &str) -> Option<i64> {
-    let row = state.bucket_usage.as_ref()?.read(bucket).ok().flatten()?;
+    let row = state.census.as_ref()?.read(bucket).ok().flatten()?;
     row.last_scan_at?;
     i64::try_from(row.object_count).ok()
 }
@@ -2637,7 +2637,7 @@ mod tests {
             )),
             metrics: Arc::new(crate::metrics::Metrics::new()),
             usage_scanner: Arc::new(crate::usage_scanner::UsageScanner::new()),
-            bucket_usage: None,
+            census: None,
             reference_lock: None,
             config_db: None,
             jobs_db: None,

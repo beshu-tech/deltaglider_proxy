@@ -2403,7 +2403,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
 #[cfg(test)]
 mod counter_tests {
     use super::*;
-    use crate::bucket_usage::{BucketUsage, BucketUsageRow};
+    use crate::census::{Census, CensusRow};
     use crate::config::Config;
     use crate::storage::FilesystemBackend;
 
@@ -2411,7 +2411,7 @@ mod counter_tests {
 
     pub(super) struct Harness {
         _tmp: tempfile::TempDir,
-        usage: Arc<BucketUsage>,
+        usage: Arc<Census>,
         pub(super) engine: DeltaGliderEngine<FilesystemBackend>,
     }
 
@@ -2421,10 +2421,10 @@ mod counter_tests {
             .await
             .unwrap();
         backend.create_bucket(BUCKET).await.unwrap();
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
+        let usage = Arc::new(Census::in_memory().unwrap());
         let engine =
             DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None)
-                .with_bucket_usage(Some(usage.clone()));
+                .with_census(Some(usage.clone()));
         Harness {
             _tmp: tmp,
             usage,
@@ -2434,7 +2434,7 @@ mod counter_tests {
 
     fn row(h: &Harness) -> (u64, u64, u64) {
         h.usage.flush_pending();
-        let r: BucketUsageRow = h.usage.read(BUCKET).unwrap().unwrap_or(BucketUsageRow {
+        let r: CensusRow = h.usage.read(BUCKET).unwrap().unwrap_or(CensusRow {
             object_count: 0,
             logical_bytes: 0,
             stored_bytes: 0,
@@ -3458,7 +3458,7 @@ storage:
 mod other_form_tests {
     use super::counter_tests::versions;
     use super::*;
-    use crate::bucket_usage::BucketUsage;
+    use crate::census::Census;
     use crate::storage::{DynStorageBackend, FakeS3};
 
     /// An engine on a fake S3 with bucket `b` and a usage counter, so each
@@ -3468,7 +3468,7 @@ mod other_form_tests {
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(s3);
         let engine =
             DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None)
-                .with_bucket_usage(Some(Arc::new(BucketUsage::in_memory().unwrap())));
+                .with_census(Some(Arc::new(Census::in_memory().unwrap())));
         engine.create_bucket("b").await.unwrap();
         (engine, fake)
     }

@@ -109,7 +109,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         added: &FileMetadata,
     ) {
         lock.note_commit();
-        let Some(u) = &self.bucket_usage else { return };
+        let Some(u) = &self.census else { return };
         match prior.counted() {
             // `counted()` unwraps a ReadAhead: never one here.
             CounterPrior::Untracked | CounterPrior::ReadAhead(_) => {}
@@ -121,25 +121,20 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         }
     }
 
-    /// Open the [`crate::bucket_usage::WriteWindow`] of a write to `bucket`
+    /// Open the [`crate::census::WriteWindow`] of a write to `bucket`
     /// (`None` without a counter). The object write lock and the deltaspace
     /// lock each hold one, from their acquisition until they drop: every
     /// storage write of the engine, and the record of its change, happen
     /// under one of the two, so a usage scan can tell that it ended between
     /// a write and its record.
-    pub(super) fn open_write_window(
-        &self,
-        bucket: &str,
-    ) -> Option<crate::bucket_usage::WriteWindow> {
-        self.bucket_usage
-            .as_ref()
-            .map(|u| u.open_write_window(bucket))
+    pub(super) fn open_write_window(&self, bucket: &str) -> Option<crate::census::WriteWindow> {
+        self.census.as_ref().map(|u| u.open_write_window(bucket))
     }
 
     /// A write of `bucket` landed that no counter recorded (a cut request
     /// dropped its store after the backend committed): count the bucket again.
     pub fn note_unrecorded_write(&self, bucket: &str) {
-        if let Some(u) = &self.bucket_usage {
+        if let Some(u) = &self.census {
             u.mark_for_recount(bucket);
         }
     }
@@ -148,7 +143,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// (`-bytes`), right after that storage write. The size is exact, so it
     /// is recorded also when the object's own change is unknown.
     pub(super) fn record_reference(&self, bucket: &str, bytes: i64) {
-        let Some(u) = &self.bucket_usage else { return };
+        let Some(u) = &self.census else { return };
         u.apply_net(bucket, None, None, bytes);
     }
 
@@ -160,14 +155,14 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         meta: &FileMetadata,
         reclaimed_ref_bytes: u64,
     ) {
-        let Some(u) = &self.bucket_usage else { return };
+        let Some(u) = &self.census else { return };
         u.apply_net(bucket, Some(meta), None, -(reclaimed_ref_bytes as i64));
     }
 
     /// A change whose size the counter cannot know (the deleted object's
     /// facts did not open): the bucket is recounted.
     pub(super) fn record_unknown_change(&self, bucket: &str) {
-        if let Some(u) = &self.bucket_usage {
+        if let Some(u) = &self.census {
             u.mark_for_recount(bucket);
         }
     }
@@ -177,7 +172,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// skips (`is_transient_bucket`): migration staging paid 2 HEADs per
     /// copy whose result the counter threw away.
     pub(super) async fn prior_for_counter(&self, bucket: &str, key: &str) -> CounterPrior {
-        if self.bucket_usage.is_none() || crate::bucket_usage::is_transient_bucket(bucket) {
+        if self.census.is_none() || crate::census::is_transient_bucket(bucket) {
             return CounterPrior::Untracked;
         }
         let Ok((obj_key, deltaspace_id)) = self.validated_key(bucket, key) else {
@@ -225,8 +220,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         bucket: &str,
         key: &str,
     ) -> Result<(Option<FileMetadata>, CounterPrior), EngineError> {
-        let tracked =
-            self.bucket_usage.is_some() && !crate::bucket_usage::is_transient_bucket(bucket);
+        let tracked = self.census.is_some() && !crate::census::is_transient_bucket(bucket);
         match self.head_with_forms(bucket, key).await {
             Ok((meta, forms)) => {
                 let prior = if tracked {
@@ -279,7 +273,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bucket_usage::{usage_delta_for, BucketUsage, BucketUsageRow};
+    use crate::census::{usage_delta_for, Census, CensusRow};
     use crate::deltaglider::savings::SavingsTotals;
     use crate::metrics::Metrics;
     use crate::storage::{DynStorageBackend, FakeS3};
@@ -287,13 +281,13 @@ mod tests {
     /// An engine on a fake S3 with bucket `b` and a usage counter.
     async fn counted_s3_engine(
         metrics: Option<Arc<Metrics>>,
-    ) -> (Arc<DynEngine>, Arc<FakeS3>, Arc<BucketUsage>) {
+    ) -> (Arc<DynEngine>, Arc<FakeS3>, Arc<Census>) {
         let (s3, fake) = crate::storage::fake_s3_backend().await;
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(s3);
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
+        let usage = Arc::new(Census::in_memory().unwrap());
         let engine =
             DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), metrics)
-                .with_bucket_usage(Some(usage.clone()));
+                .with_census(Some(usage.clone()));
         engine.create_bucket("b").await.unwrap();
         (Arc::new(engine), fake, usage)
     }
@@ -342,7 +336,7 @@ mod tests {
     /// the baseline, a batch delete) no change is recorded outside one.
     #[tokio::test]
     async fn every_counter_change_of_the_engine_is_recorded_in_a_window() {
-        use crate::bucket_usage::UNWINDOWED_CHANGES;
+        use crate::census::UNWINDOWED_CHANGES;
         let (engine, _fake, usage) = counted_s3_engine(None).await;
         UNWINDOWED_CHANGES.with(|c| c.set(0));
         let put = |key: &'static str, body: Vec<u8>| {
@@ -395,9 +389,9 @@ mod tests {
         assert_eq!(row(&usage).object_count, 0, "the counter ends at zero");
     }
 
-    fn row(usage: &BucketUsage) -> BucketUsageRow {
+    fn row(usage: &Census) -> CensusRow {
         usage.flush_pending();
-        usage.read("b").unwrap().unwrap_or(BucketUsageRow {
+        usage.read("b").unwrap().unwrap_or(CensusRow {
             object_count: 0,
             logical_bytes: 0,
             stored_bytes: 0,

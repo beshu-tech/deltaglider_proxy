@@ -206,7 +206,7 @@ pub(super) async fn delete_bucket(
     crate::api::handlers::forget_bucket(&bucket);
     // The usage row goes with the bucket: `/_/stats` sums every row, and a
     // bucket created again under this name must start at zero.
-    if let Some(usage) = &svc.state.bucket_usage {
+    if let Some(usage) = &svc.state.census {
         if let Err(e) = usage.forget(&bucket) {
             tracing::warn!("DELETE bucket {bucket}: its usage row stays: {e}");
         }
@@ -315,7 +315,7 @@ pub(super) fn list_buckets_output_from_rows(
 #[cfg(test)]
 mod delete_bucket_usage_tests {
     use super::*;
-    use crate::bucket_usage::BucketUsage;
+    use crate::census::Census;
     use crate::storage::DynStorageBackend;
 
     /// DeleteBucket forgets the bucket's usage row: `/_/stats` sums every
@@ -329,14 +329,14 @@ mod delete_bucket_usage_tests {
                 .await
                 .unwrap(),
         );
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
+        let usage = Arc::new(Census::in_memory().unwrap());
         let engine: crate::deltaglider::DynEngine =
             crate::deltaglider::DeltaGliderEngine::new_with_backend(
                 Arc::new(backend),
                 &crate::config::Config::default(),
                 None,
             )
-            .with_bucket_usage(Some(usage.clone()));
+            .with_census(Some(usage.clone()));
         engine.create_bucket("b").await.unwrap();
         engine
             .store("b", "k.txt", b"hello", None, Default::default())
@@ -352,7 +352,7 @@ mod delete_bucket_usage_tests {
         assert!(usage.read("b").unwrap().is_some());
 
         let mut state = Arc::try_unwrap(AppState::for_tests(engine)).ok().unwrap();
-        state.bucket_usage = Some(usage.clone());
+        state.census = Some(usage.clone());
         let svc = DeltaGliderS3Service::new(
             Arc::new(state),
             Arc::new(tokio::sync::RwLock::new(crate::config::Config::default())),

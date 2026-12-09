@@ -464,7 +464,7 @@ pub(crate) async fn check_quota_for_write(
         return Err(S3Error::AccessDeniedReason(reason));
     }
     let prior_stored = match engine.head(bucket, key).await {
-        Ok(meta) => crate::bucket_usage::usage_delta_for(&meta, 1).2.max(0) as u64,
+        Ok(meta) => crate::census::usage_delta_for(&meta, 1).2.max(0) as u64,
         // Absent, or unknown: judged as a new object.
         Err(_) => 0,
     };
@@ -484,7 +484,7 @@ pub(crate) async fn check_quota_for_write(
 /// The STORED bytes a quota check counts (delta baselines included; the
 /// LOGICAL size is the wrong figure for a storage quota).
 ///
-/// The O(1) running counter (`bucket_usage`) is trusted only after a full
+/// The O(1) running counter (`census`) is trusted only after a full
 /// scan stamped its row (`last_scan_at`). A never-scanned row holds only
 /// the writes since the counter started: data that was in the bucket before
 /// (a bucket adopted in place, data from before the counter, writes through
@@ -495,7 +495,7 @@ pub(crate) async fn check_quota_for_write(
 /// through optimistically.
 fn quota_used(state: &Arc<AppState>, bucket: &str) -> Option<u64> {
     let row = state
-        .bucket_usage
+        .census
         .as_ref()
         .and_then(|u| u.read(bucket).ok().flatten());
     if let Some(row) = row.filter(|r| r.last_scan_at.is_some()) {
@@ -729,7 +729,7 @@ mod quota_tests {
 #[cfg(test)]
 mod write_path_tests {
     use super::*;
-    use crate::bucket_usage::BucketUsage;
+    use crate::census::Census;
     use crate::deltaglider::savings::SavingsTotals;
     use crate::storage::{DynStorageBackend, FilesystemBackend, StorageBackendExt};
     use crate::types::FileMetadata;
@@ -738,7 +738,7 @@ mod write_path_tests {
     struct Fixture {
         _tmp: tempfile::TempDir,
         state: Arc<AppState>,
-        usage: Arc<BucketUsage>,
+        usage: Arc<Census>,
         /// The same storage as the engine's, for out-of-band writes.
         raw: FilesystemBackend,
     }
@@ -758,16 +758,16 @@ mod write_path_tests {
                 .await
                 .unwrap(),
         );
-        let usage = Arc::new(BucketUsage::in_memory().unwrap());
+        let usage = Arc::new(Census::in_memory().unwrap());
         let engine = crate::deltaglider::DeltaGliderEngine::new_with_backend(
             Arc::new(backend),
             &config,
             None,
         )
-        .with_bucket_usage(Some(usage.clone()));
+        .with_census(Some(usage.clone()));
         engine.create_bucket("b").await.unwrap();
         let mut state = Arc::try_unwrap(AppState::for_tests(engine)).ok().unwrap();
-        state.bucket_usage = Some(usage.clone());
+        state.census = Some(usage.clone());
         state.jobs_db = Some(Arc::new(tokio::sync::Mutex::new(
             crate::config_db::JobsDb::in_memory("pw").unwrap(),
         )));

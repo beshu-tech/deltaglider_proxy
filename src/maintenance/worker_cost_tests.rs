@@ -274,9 +274,7 @@ async fn run_kind(engine: crate::deltaglider::DynEngine, fake: &FakeS3, kind: &s
 /// An engine on a fake S3 with the usage counter on, as in production.
 async fn counted_engine() -> (crate::deltaglider::DynEngine, Arc<FakeS3>) {
     let (engine, fake) = s3_engine().await;
-    let engine = engine.with_bucket_usage(Some(Arc::new(
-        crate::bucket_usage::BucketUsage::in_memory().unwrap(),
-    )));
+    let engine = engine.with_census(Some(Arc::new(crate::census::Census::in_memory().unwrap())));
     (engine, fake)
 }
 
@@ -384,8 +382,8 @@ async fn reencrypt_rewrite_reuses_the_jobs_head() {
 #[tokio::test]
 async fn a_rewrite_with_the_jobs_prior_keeps_the_counter() {
     let (engine, fake) = s3_engine().await;
-    let usage = Arc::new(crate::bucket_usage::BucketUsage::in_memory().unwrap());
-    let engine = engine.with_bucket_usage(Some(usage.clone()));
+    let usage = Arc::new(crate::census::Census::in_memory().unwrap());
+    let engine = engine.with_census(Some(usage.clone()));
     store_marked(&engine, 3).await;
     let before = usage.read("b").unwrap().unwrap();
     assert_eq!(before.object_count, 3, "{before:?}");
@@ -581,10 +579,10 @@ async fn backfill_lists_the_bucket_once() {
 /// [`AppState`] for `engine` with the usage counter `usage`.
 fn state_with_usage(
     engine: crate::deltaglider::DynEngine,
-    usage: Arc<crate::bucket_usage::BucketUsage>,
+    usage: Arc<crate::census::Census>,
 ) -> Arc<AppState> {
     let mut state = Arc::try_unwrap(AppState::for_tests(engine)).ok().unwrap();
-    state.bucket_usage = Some(usage);
+    state.census = Some(usage);
     Arc::new(state)
 }
 
@@ -593,8 +591,8 @@ fn state_with_usage(
 #[tokio::test]
 async fn the_total_comes_from_a_scanned_counter_only() {
     let (engine, _fake) = s3_engine().await;
-    let usage = Arc::new(crate::bucket_usage::BucketUsage::in_memory().unwrap());
-    let engine = engine.with_bucket_usage(Some(usage.clone()));
+    let usage = Arc::new(crate::census::Census::in_memory().unwrap());
+    let engine = engine.with_census(Some(usage.clone()));
     store_marked(&engine, 3).await;
     let state = state_with_usage(engine, usage.clone());
     // Writes alone: the row holds only what this counter saw.

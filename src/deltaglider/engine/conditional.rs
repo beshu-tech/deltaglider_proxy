@@ -112,9 +112,9 @@ impl From<ConditionalError> for crate::api::S3Error {
 pub struct ObjectWriteGuard {
     _guard: tokio::sync::OwnedMutexGuard<()>,
     /// The write is between its first storage write and the record of its
-    /// change until this guard drops ([`crate::bucket_usage::WriteWindow`]):
+    /// change until this guard drops ([`crate::census::WriteWindow`]):
     /// a usage scan that ends in that time is not trusted.
-    _window: Option<crate::bucket_usage::WriteWindow>,
+    _window: Option<crate::census::WriteWindow>,
     /// The lock entry, for the write counter that `Drop` bumps.
     lock: Arc<ObjectWriteLock>,
     /// The object this guard locks, as the engine parses its key.
@@ -623,15 +623,15 @@ mod tests {
     async fn counted_s3_engine() -> (
         DynEngine,
         Arc<crate::storage::FakeS3>,
-        Arc<crate::bucket_usage::BucketUsage>,
+        Arc<crate::census::Census>,
     ) {
         use crate::storage::DynStorageBackend;
         let (s3, fake) = crate::storage::fake_s3_backend().await;
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(s3);
-        let usage = Arc::new(crate::bucket_usage::BucketUsage::in_memory().unwrap());
+        let usage = Arc::new(crate::census::Census::in_memory().unwrap());
         let engine =
             DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None)
-                .with_bucket_usage(Some(usage.clone()));
+                .with_census(Some(usage.clone()));
         engine.create_bucket("b").await.unwrap();
         (engine, fake, usage)
     }

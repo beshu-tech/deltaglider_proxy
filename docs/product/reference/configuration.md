@@ -1393,7 +1393,7 @@ These variables tune the streaming multipart copy of large objects (replication 
 | `DGP_ENCRYPTION_WITNESS_POLL_SECS` | 30 | How often each instance compares its per-bucket encryption with the encryption that the instances share in the sync bucket. A verdict holds two intervals; then the witnessed buckets refuse writes until a check succeeds. See [How to run multiple instances](../how-to/run-multiple-instances.md#8-keep-the-encryption-of-each-bucket-the-same-on-every-instance) |
 | `DGP_REFERENCE_LOCK_ACQUIRE_TIMEOUT_SECS` | 30 | How long a PUT waits for the cross-instance reference lock before it fails |
 | `DGP_NODE_ID` | `HOSTNAME`, else generated | Stable node label for coordination leases. When `DGP_NODE_ID` is unset, the proxy uses the `HOSTNAME` variable. When that is unset too, the proxy generates an id and saves it in the `node-id` file next to the config database. A restarted instance takes back its own live lease at once only when the `boot-id` file next to the config database names the process that wrote the lease, so two live instances with one node id never take a lease from each other |
-| `DGP_BUCKET_USAGE_FLUSH_SECS` | 10 | How often the per-bucket usage counters are written to their own file (`deltaglider_usage.db`), in seconds |
+| `DGP_BUCKET_USAGE_FLUSH_SECS` | 10 | How often the per-bucket usage counters are written to the jobs database (`deltaglider_jobs.db`), in seconds |
 | `DGP_ENCRYPTION_KEY` | — | The AES-256 key (64 hex characters) of the backend named `default`. Other backends use `DGP_BACKEND_<NAME>_ENCRYPTION_KEY`. |
 | `DGP_SSE_KMS_KEY_ID` | — | The SSE-KMS key ARN or alias of the backend named `default`. Other backends use `DGP_BACKEND_<NAME>_SSE_KMS_KEY_ID`. |
 

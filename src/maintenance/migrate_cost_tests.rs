@@ -39,9 +39,7 @@ async fn env_with(phase: &str, objects: usize, in_target: bool) -> Env {
             crate::deltaglider::spool::SpoolDir::new(dir.path().join("spool"), 64 * 1024 * 1024)
                 .unwrap(),
         )
-        .with_bucket_usage(Some(Arc::new(
-            crate::bucket_usage::BucketUsage::in_memory().unwrap(),
-        )));
+        .with_census(Some(Arc::new(crate::census::Census::in_memory().unwrap())));
     engine.create_bucket("t").await.unwrap();
     let params = MigrateParams {
         disk_wait: false,
@@ -320,12 +318,12 @@ async fn the_flip_marks_the_usage_row_for_a_recount() {
     let engine = crate::deltaglider::DynEngine::new(&cfg, None)
         .await
         .unwrap();
-    let usage = Arc::new(crate::bucket_usage::BucketUsage::in_memory().unwrap());
+    let usage = Arc::new(crate::census::Census::in_memory().unwrap());
     usage
         .overwrite_from_scan(usage.begin_scan("b"), &Default::default(), 100)
         .unwrap();
     let state = Arc::new(AppState {
-        bucket_usage: Some(usage.clone()),
+        census: Some(usage.clone()),
         ..Arc::into_inner(AppState::for_tests(engine)).unwrap()
     });
     let db = JobsDb::in_memory("k").unwrap();

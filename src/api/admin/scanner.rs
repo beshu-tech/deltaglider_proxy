@@ -92,7 +92,7 @@ pub async fn get_usage(
 }
 
 /// JSON body of the O(1) bucket-usage counter.
-fn usage_json(bucket: &str, row: Option<crate::bucket_usage::BucketUsageRow>) -> serde_json::Value {
+fn usage_json(bucket: &str, row: Option<crate::census::CensusRow>) -> serde_json::Value {
     match row {
         Some(r) => {
             serde_json::json!({
@@ -124,7 +124,7 @@ pub async fn get_bucket_usage(
     Path(bucket): Path<AdminBucket>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     let bucket = bucket.admit(&state)?;
-    let Some(usage) = state.s3_state.bucket_usage.as_ref() else {
+    let Some(usage) = state.s3_state.census.as_ref() else {
         return Ok(Json(
             serde_json::json!({"bucket": bucket, "disabled": true}),
         ));
@@ -150,7 +150,7 @@ pub async fn get_all_bucket_usage(
 /// reserved bucket). A bucket with no counter row is left out; the
 /// dashboard shows it as 0, as a `never_scanned` row of zeros.
 fn all_usage_json(s3_state: &crate::api::handlers::AppState) -> Result<serde_json::Value, String> {
-    let Some(usage) = s3_state.bucket_usage.as_ref() else {
+    let Some(usage) = s3_state.census.as_ref() else {
         return Ok(serde_json::json!({"disabled": true}));
     };
     let engine = s3_state.engine.load();
@@ -160,8 +160,7 @@ fn all_usage_json(s3_state: &crate::api::handlers::AppState) -> Result<serde_jso
         .map_err(|e| e.to_string())?
         .into_iter()
         .filter(|(bucket, _)| {
-            !crate::bucket_usage::is_transient_bucket(bucket)
-                && registry.client_bucket(bucket).is_ok()
+            !crate::census::is_transient_bucket(bucket) && registry.client_bucket(bucket).is_ok()
         })
         .map(|(bucket, row)| usage_json(&bucket, Some(row)))
         .collect();
@@ -179,7 +178,7 @@ pub async fn refresh_bucket_usage(
     AdminQuery(q): AdminQuery<UsageQuery>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     let bucket = q.bucket.admit(&state)?;
-    let Some(usage) = state.s3_state.bucket_usage.as_ref() else {
+    let Some(usage) = state.s3_state.census.as_ref() else {
         return Ok(Json(
             serde_json::json!({"bucket": bucket, "disabled": true}),
         ));
@@ -198,7 +197,7 @@ pub async fn refresh_bucket_usage(
 /// `estimated: true` and the scan's numbers in `estimate`.
 fn refresh_answer(
     bucket: &str,
-    row: Option<crate::bucket_usage::BucketUsageRow>,
+    row: Option<crate::census::CensusRow>,
     end: super::bucket_scan::ScanEnd,
 ) -> Result<serde_json::Value, String> {
     let result = match end {

@@ -1333,7 +1333,7 @@ impl MigrateRun<'_> {
         // The usage counter still holds the source's layout (deltas are
         // encoded again against new references on the target): its row is
         // marked for a recount.
-        if let Some(usage) = &self.state.bucket_usage {
+        if let Some(usage) = &self.state.census {
             usage.mark_for_recount(bucket);
         }
         // A save that fails stops the job here: the cleanup (the source

@@ -715,7 +715,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
                 )
                 .with_reserved_bucket(config.config_sync_bucket.as_deref()),
             ),
-            bucket_usage: None,
+            census: None,
             spool,
             range_spools,
             reference_policy: "".into(),
@@ -768,11 +768,8 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// Attach the per-instance usage counter (builder; called once at startup
     /// after the usage DB is opened). The handle survives engine rebuilds by
     /// being re-attached.
-    pub fn with_bucket_usage(
-        mut self,
-        usage: Option<Arc<crate::bucket_usage::BucketUsage>>,
-    ) -> Self {
-        self.bucket_usage = usage;
+    pub fn with_census(mut self, usage: Option<Arc<crate::census::Census>>) -> Self {
+        self.census = usage;
         self
     }
 
@@ -787,7 +784,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     }
 
     /// Attach the cross-instance reference lock (builder; re-attached on engine
-    /// rebuild, mirroring `with_bucket_usage`). `None` keeps single-instance
+    /// rebuild, mirroring `with_census`). `None` keeps single-instance
     /// behavior — the in-process `prefix_locks` mutex is the only lock and no S3
     /// round-trip is paid.
     pub fn with_reference_lock(
