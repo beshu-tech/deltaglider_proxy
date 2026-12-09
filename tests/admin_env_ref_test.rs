@@ -262,10 +262,10 @@ async fn an_alias_cannot_copy_an_accepted_reference_to_another_field() {
     }
 }
 
-/// `$${env:DGP_CONFIG_DB_KEY}` in a document and a raw `${env:...}` by PATCH
-/// are literal text: after a restart the fields hold the text, not the key.
+/// `$${env:DGP_CONFIG_DB_KEY}` in a document and in a section update is
+/// literal text: after a restart the fields hold the text, not the key.
 #[tokio::test]
-async fn an_escaped_or_patched_reference_stays_literal_after_a_restart() {
+async fn an_escaped_reference_stays_literal_after_a_restart() {
     let mut server = server().await;
     let admin = admin_http_client(&server.endpoint()).await;
 
@@ -279,10 +279,10 @@ async fn an_escaped_or_patched_reference_stays_literal_after_a_restart() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["applied"], true, "{body}");
 
-    // A raw reference by PATCH: stored as the text.
+    // An escaped reference in a section update: stored as the text.
     let resp = admin
-        .put(url(&server, "config"))
-        .json(&json!({ "access_key_id": "${env:DGP_CONFIG_DB_KEY}" }))
+        .put(url(&server, "config/section/access"))
+        .json(&json!({ "access_key_id": "$${env:DGP_CONFIG_DB_KEY}" }))
         .send()
         .await
         .unwrap();
@@ -460,16 +460,16 @@ async fn a_webhook_url_with_no_env_credential_beside_it_moves_freely() {
     assert!(file.contains("${env:AUDIT_CACHE}"), "{file}");
 }
 
-/// A PATCH that writes a field of the frozen set is refused whatever it
-/// writes: the right guess and a wrong one get the same answer.
+/// A section update that writes a field of the frozen set is refused whatever
+/// it writes: the right guess and a wrong one get the same answer.
 #[tokio::test]
-async fn a_patch_of_a_frozen_field_has_no_equality_oracle() {
+async fn a_section_update_of_a_frozen_field_has_no_equality_oracle() {
     let server = server().await;
     let admin = admin_http_client(&server.endpoint()).await;
     let mut answers = Vec::new();
     for guess in [S3_SECRET, "a-wrong-guess-0123456789"] {
         let resp = admin
-            .put(url(&server, "config"))
+            .put(url(&server, "config/section/access"))
             .json(&json!({ "secret_access_key": guess }))
             .send()
             .await
@@ -488,13 +488,13 @@ async fn a_patch_of_a_frozen_field_has_no_equality_oracle() {
     assert_eq!(answers[0], answers[1], "the answer tells the guesses apart");
     // Control: a field that the file does not give to the environment.
     let resp = admin
-        .put(url(&server, "config"))
+        .put(url(&server, "config/section/advanced"))
         .json(&json!({ "max_delta_ratio": 0.4 }))
         .send()
         .await
         .unwrap();
     assert!(resp.status().is_success(), "{}", resp.status());
-    assert_no_leak(&admin, &server, "after the patches").await;
+    assert_no_leak(&admin, &server, "after the updates").await;
 }
 
 const CORP_SECRET: &str = "corp-oidc-secret-77aa88bb99cc";
@@ -1334,20 +1334,26 @@ async fn an_unrelated_bucket_policy_edit_is_accepted_while_a_bucket_key_is_froze
         .json()
         .await
         .unwrap();
-    let mut policies = cfg["bucket_policies"].clone();
-    policies["other"] = json!({ "compression": false });
+    // The redacted buckets of the section GET go back with one new bucket.
+    let storage: Value = admin
+        .get(url(&server, "config/section/storage"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut buckets = storage["buckets"].clone();
+    buckets["other"] = json!({ "compression": false });
     let resp = admin
-        .put(url(&server, "config"))
-        .json(&json!({ "bucket_policies": policies }))
+        .put(url(&server, "config/section/storage"))
+        .json(&json!({ "buckets": buckets }))
         .send()
         .await
         .unwrap();
     let status = resp.status();
     let body = resp.text().await.unwrap();
-    assert!(
-        status.is_success(),
-        "PATCH bucket_policies: {status} {body}"
-    );
+    assert!(status.is_success(), "storage buckets: {status} {body}");
     let file = std::fs::read_to_string(server.config_path()).unwrap();
     assert!(file.contains("${env:AUDIT_KB_KEY}"), "{file}");
     assert!(
@@ -1552,11 +1558,6 @@ async fn no_admin_request_makes_changes_or_removes_a_migrate_route() {
     for (method, path, body) in [
         ("PUT", "config/section/storage", section.clone()),
         ("POST", "config/section/storage/validate", section),
-        (
-            "PUT",
-            "config",
-            json!({ "bucket_policies": { route: { "compression": false } } }),
-        ),
     ] {
         let req = match method {
             "PUT" => admin.put(url(&server, path)),

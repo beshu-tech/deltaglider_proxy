@@ -92,9 +92,12 @@ async fn test_acceptance_anonymous_get_on_public_bucket_allowed() {
 
     // Configure a public prefix on `mybucket`.
     let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/storage",
+            server.endpoint()
+        ))
         .json(&json!({
-            "bucket_policies": {
+            "buckets": {
                 "mybucket": {
                     "public_prefixes": ["releases/"]
                 }
@@ -178,9 +181,12 @@ async fn test_acceptance_authenticated_put_on_public_bucket_goes_through_auth() 
 
     // Configure public prefix on `mybucket` (same as scenario 1).
     let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/storage",
+            server.endpoint()
+        ))
         .json(&json!({
-            "bucket_policies": {
+            "buckets": {
                 "mybucket": { "public_prefixes": ["releases/"] }
             }
         }))
@@ -235,11 +241,14 @@ async fn test_chain_rebuilds_on_bucket_policy_hot_reload() {
         .unwrap();
     assert_eq!(before["admission"]["decision"], "continue");
 
-    // Configure a public prefix via update_config.
+    // Configure a public prefix.
     admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/storage",
+            server.endpoint()
+        ))
         .json(&json!({
-            "bucket_policies": {
+            "buckets": {
                 "rolling": { "public_prefixes": ["releases/"] }
             }
         }))
@@ -276,9 +285,12 @@ async fn test_trace_parses_path_components_same_as_middleware() {
     // Configure a public prefix with a specific bucket case / encoded key
     // to exercise the normalisation edge cases.
     admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/storage",
+            server.endpoint()
+        ))
         .json(&json!({
-            "bucket_policies": {
+            "buckets": {
                 "parse-bucket": { "public_prefixes": ["deep/path/"] }
             }
         }))

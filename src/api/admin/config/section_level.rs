@@ -988,6 +988,7 @@ impl BackendEncryptionKeyProbe {
     }
 
     /// No body to probe: every field reads as absent (keep).
+    #[cfg(test)]
     pub(crate) fn empty() -> Self {
         Self {
             named: Default::default(),

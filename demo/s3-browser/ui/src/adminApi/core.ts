@@ -236,8 +236,6 @@ export interface AdminConfig {
   // IAM source-of-truth mode (Phase 3c.1). `"gui"` (DB authoritative)
   // or `"declarative"` (YAML authoritative; IAM mutation routes 403).
   iam_mode: IamMode;
-  // Taint detection
-  tainted_fields: string[];
   /** Fields a `DGP_*` environment variable controls (secrets carry no value). */
   env_overrides?: EnvOverride[];
   /** The file an apply persists to, and whether that write can work. */
@@ -443,12 +441,6 @@ export async function checkSession(): Promise<{ valid: boolean; admin_gui: boole
   return { valid: data.valid === true, admin_gui: data.admin_gui === true };
 }
 
-interface ConfigUpdateResponse {
-  success: boolean;
-  warnings: string[];
-  requires_restart: boolean;
-}
-
 /** Safely parse JSON from response, falling back to text for non-JSON content types. */
 export async function safeJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -471,10 +463,6 @@ export async function safeJson<T>(res: Response): Promise<T> {
   } catch {
     throw new Error(text || `Unexpected response (${res.status})`);
   }
-}
-
-export async function updateAdminConfig(updates: Record<string, unknown>): Promise<ConfigUpdateResponse> {
-  return adminJson('/api/admin/config', { method: 'PUT', body: updates });
 }
 
 /**

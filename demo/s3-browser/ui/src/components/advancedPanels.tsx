@@ -48,6 +48,7 @@ import { cssVar, tint } from '../themeVars';
 import { sizeWords } from '../storageStatusView';
 import { limitSizeError } from '../limitSize';
 import { derivedLimitRows } from '../derivedLimits';
+import { envOverrideHelp, envOverrideSource } from '../envOverrides';
 
 
 // ───────────────────────────────────────────────────────────
@@ -85,6 +86,12 @@ const CACHES_INITIAL: Pick<
   blocking_threads: undefined,
 };
 
+/** The server's default ratio; the GET omits it. */
+const DELTA_RATIO_ON = 0.75;
+const DELTA_DEFAULT_INITIAL: Pick<AdvancedSectionBody, 'max_delta_ratio'> = {
+  max_delta_ratio: DELTA_RATIO_ON,
+};
+
 const SIZE_LIMIT_INITIAL: Pick<AdvancedSectionBody, 'max_object_size'> = {
   max_object_size: undefined,
 };
@@ -107,6 +114,8 @@ interface AdvancedSectionBody {
   blocking_threads?: number;
   log_level?: string;
   config_sync_bucket?: string;
+  /** 0 turns delta compression off for buckets without their own setting. */
+  max_delta_ratio?: number;
   /** Bytes, or the word `auto` (the server omits `auto` on GET). */
   max_object_size?: number | 'auto';
   tls?: {
@@ -553,6 +562,50 @@ export function StorageLimitEditor({ onSessionExpired, onApplied }: PanelProps &
         </div>
       )}
       <AdvancedApplyRail editor={subset} form={form} />
+    </div>
+  );
+}
+
+/**
+ * The delta compression default of new buckets (`advanced.max_delta_ratio`),
+ * staged like every section edit. The Backends page shows it under Defaults.
+ */
+export function DeltaDefaultEditor({ onSessionExpired }: PanelProps) {
+  const { TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, ACCENT_GREEN } = useColors();
+  const subset = useAdvancedSubset(DELTA_DEFAULT_INITIAL, onSessionExpired, 'storage/backends');
+  const { value, setValue } = subset;
+  const env = useEnvOverride('advanced.max_delta_ratio');
+  const gate = loadGate(subset);
+  if (gate) return gate;
+  const on = (value.max_delta_ratio ?? DELTA_RATIO_ON) > 0;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: SPACE.sm, marginTop: SPACE.md }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: SPACE.md }}>
+        <Switch
+          data-testid="delta-compression-switch"
+          aria-label="Delta compression default"
+          checked={on}
+          disabled={env !== null}
+          onChange={(next) => setValue({ ...value, max_delta_ratio: next ? DELTA_RATIO_ON : 0 })}
+        />
+        <div>
+          <div style={{ fontSize: TYPE.md, fontWeight: 700, color: TEXT_PRIMARY }}>
+            Delta compression: <span style={{ color: on ? ACCENT_GREEN : TEXT_SECONDARY }}>{on ? 'on' : 'off'}</span>
+            {env && (
+              <span style={{ fontWeight: 400, color: TEXT_MUTED, marginLeft: SPACE.sm, fontSize: TYPE.sm }}>
+                {`from env ${envOverrideSource(env)}`}
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: TYPE.sm, color: TEXT_SECONDARY, marginTop: SPACE.xxs, lineHeight: 1.6 }}>
+            {env && `${envOverrideHelp(env)} `}
+            {on
+              ? 'Versioned binaries are stored as xdelta3 deltas (30-70% smaller); reads reconstruct transparently. Already-compressed formats (images, video) are skipped.'
+              : 'Files are stored as-is. Compression can still be enabled per bucket.'}
+          </div>
+        </div>
+      </div>
+      <AdvancedApplyRail editor={subset} />
     </div>
   );
 }

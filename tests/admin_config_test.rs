@@ -34,36 +34,16 @@ async fn test_config_get_returns_current_state() {
     assert!(cfg["backends"].is_array());
     assert!(cfg["auth_enabled"].is_boolean());
     assert!(cfg["bucket_policies"].is_object());
-}
+    assert!(cfg.get("tainted_fields").is_none(), "{cfg}");
 
-#[tokio::test]
-async fn test_config_update_max_delta_ratio() {
-    let server = TestServer::builder()
-        .auth("CFGKEY2", "CFGSECRET2")
-        .max_delta_ratio(0.75)
-        .build()
-        .await;
-    let admin = admin_http_client(&server.endpoint()).await;
-
-    // Change delta ratio
-    let resp = admin
+    // The field-level PUT is gone: config writes are section or document writes.
+    let put = admin
         .put(format!("{}/_/api/admin/config", server.endpoint()))
         .json(&json!({ "max_delta_ratio": 0.5 }))
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body: serde_json::Value = resp.json().await.unwrap();
-    assert_eq!(body["success"], true);
-
-    // Verify change persisted
-    let resp = admin
-        .get(format!("{}/_/api/admin/config", server.endpoint()))
-        .send()
-        .await
-        .unwrap();
-    let cfg: serde_json::Value = resp.json().await.unwrap();
-    assert_eq!(cfg["max_delta_ratio"].as_f64().unwrap(), 0.5);
+    assert_eq!(put.status(), StatusCode::METHOD_NOT_ALLOWED);
 }
 
 #[tokio::test]
@@ -76,9 +56,12 @@ async fn test_config_update_bucket_policies_with_quota() {
 
     // Set a bucket policy with quota
     let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/storage",
+            server.endpoint()
+        ))
         .json(&json!({
-            "bucket_policies": {
+            "buckets": {
                 "testbucket": {
                     "compression": false,
                     "quota_bytes": 1073741824
@@ -102,63 +85,8 @@ async fn test_config_update_bucket_policies_with_quota() {
     assert_eq!(policies["quota_bytes"], 1073741824u64);
 }
 
-/// Regression test for C1 from Phase 3b.1 adversarial review: a PATCH
-/// that sets `public: true` on a bucket (from the GUI's "Public read"
-/// toggle, or any scripted admin-API client) must expand the shorthand
-/// into `public_prefixes: [""]` before the runtime snapshot rebuilds.
-/// Previously the bucket looked public in the UI but anonymous reads
-/// 403'd because the snapshot filters buckets with empty prefix lists.
 #[tokio::test]
-async fn test_config_patch_expands_public_shorthand() {
-    let server = TestServer::builder()
-        .auth("PUBPKEY", "PUBPSECRET")
-        .build()
-        .await;
-    let admin = admin_http_client(&server.endpoint()).await;
-
-    let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
-        .json(&json!({
-            "bucket_policies": {
-                "publicbucket": {
-                    "public": true
-                }
-            }
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    let cfg: serde_json::Value = admin
-        .get(format!("{}/_/api/admin/config", server.endpoint()))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let policy = &cfg["bucket_policies"]["publicbucket"];
-    // Core assertion: the shorthand `public: true` is expanded on PATCH
-    // so `public_prefixes` carries the empty-string sentinel the
-    // runtime consumes. Before the fix this was the empty vector.
-    let prefixes = policy["public_prefixes"]
-        .as_array()
-        .expect("public_prefixes must be an array");
-    assert_eq!(
-        prefixes.len(),
-        1,
-        "public: true on PATCH must yield exactly one prefix, got: {policy:?}"
-    );
-    assert_eq!(
-        prefixes[0].as_str(),
-        Some(""),
-        "public: true must expand to `public_prefixes: [\"\"]`, got: {policy:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_config_patch_rejects_conflicting_public_and_prefixes() {
+async fn test_section_put_rejects_conflicting_public_and_prefixes() {
     let server = TestServer::builder()
         .auth("PUBCFK", "PUBCFSECRET")
         .build()
@@ -166,9 +94,12 @@ async fn test_config_patch_rejects_conflicting_public_and_prefixes() {
     let admin = admin_http_client(&server.endpoint()).await;
 
     let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/storage",
+            server.endpoint()
+        ))
         .json(&json!({
-            "bucket_policies": {
+            "buckets": {
                 "conflict": {
                     "public": true,
                     "public_prefixes": ["releases/"]
@@ -178,8 +109,7 @@ async fn test_config_patch_rejects_conflicting_public_and_prefixes() {
         .send()
         .await
         .unwrap();
-    // Review 4: PATCH refuses a policy that the YAML loader refuses (one
-    // normalize rule); it used to store it with only a warning.
+    // A section write refuses a policy that the YAML loader refuses.
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     let body = resp.text().await.unwrap();
     assert!(
@@ -209,15 +139,21 @@ async fn test_config_update_restart_required() {
     let admin = admin_http_client(&server.endpoint()).await;
 
     let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/advanced",
+            server.endpoint()
+        ))
         .json(&json!({ "listen_addr": "0.0.0.0:9999" }))
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let body: serde_json::Value = resp.json().await.unwrap();
-    assert_eq!(body["requires_restart"], true);
-    assert!(!body["warnings"].as_array().unwrap().is_empty());
+    assert_eq!(body["requires_restart"], true, "{body}");
+    assert!(
+        !body["restart_reasons"].as_array().unwrap().is_empty(),
+        "{body}"
+    );
 }
 
 /// The engine is rebuilt on a cache_size_mb change, so the new reference
@@ -231,7 +167,10 @@ async fn test_cache_size_change_is_live_without_restart() {
     let admin = admin_http_client(&server.endpoint()).await;
 
     let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/advanced",
+            server.endpoint()
+        ))
         .json(&json!({ "cache_size_mb": 321 }))
         .send()
         .await
@@ -1392,11 +1331,8 @@ async fn test_backend_mutations_persist_to_configured_file_not_cwd_default() {
 // ═══════════════════════════════════════════════════
 
 #[tokio::test]
-async fn test_update_config_rejects_invalid_log_level() {
-    // Regression: the PATCH path used to write the bad filter into
-    // `cfg.log_level` and then warn. That poisoned the on-disk config;
-    // the document-level APPLY path already validated up-front. Fix
-    // makes PATCH symmetric with APPLY.
+async fn test_section_put_rejects_invalid_log_level() {
+    // A bad filter must never reach `cfg.log_level` or the file.
     let server = TestServer::builder()
         .auth("PATCHLL", "PATCHLLSECRET")
         .build()
@@ -1415,20 +1351,17 @@ async fn test_update_config_rejects_invalid_log_level() {
     let baseline = before["log_level"].as_str().unwrap().to_string();
 
     let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/advanced",
+            server.endpoint()
+        ))
         .json(&json!({ "log_level": "!!!invalid filter!!!" }))
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body: serde_json::Value = resp.json().await.unwrap();
-    let warnings = body["warnings"].as_array().unwrap();
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.as_str().unwrap().contains("log_level")),
-        "expected log_level warning, got {warnings:?}"
-    );
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = resp.text().await.unwrap();
+    assert!(body.contains("log_level"), "{body}");
 
     // Invalid filter must NOT have been stored.
     let after: serde_json::Value = admin
@@ -1443,60 +1376,6 @@ async fn test_update_config_rejects_invalid_log_level() {
         after["log_level"].as_str().unwrap(),
         baseline,
         "bad filter must not be persisted to runtime config"
-    );
-}
-
-#[tokio::test]
-async fn test_update_config_rejects_empty_backend_path() {
-    // Empty PathBuf silently becomes CWD on filesystem backends — almost
-    // always an uncleared GUI form field. Reject up-front.
-    let server = TestServer::builder()
-        .auth("PATCHBP", "PATCHBPSECRET")
-        .build()
-        .await;
-    let admin = admin_http_client(&server.endpoint()).await;
-
-    let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
-        .json(&json!({ "backend_path": "" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body: serde_json::Value = resp.json().await.unwrap();
-    let warnings = body["warnings"].as_array().unwrap();
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.as_str().unwrap().contains("backend_path")),
-        "expected backend_path warning, got {warnings:?}"
-    );
-}
-
-#[tokio::test]
-async fn test_update_config_accepts_case_insensitive_backend_type() {
-    // A client sending `backend_type: "S3"` (uppercase) used to get an
-    // "Unknown backend type" warning. The canonical on-the-wire value is
-    // lowercase, so re-POSTing what ConfigResponse exposed was fine, but
-    // manual API callers got bitten. Normalise on the receive side.
-    let server = TestServer::builder()
-        .auth("PATCHBTT", "PATCHBTTSECRET")
-        .build()
-        .await;
-    let admin = admin_http_client(&server.endpoint()).await;
-
-    let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
-        .json(&json!({ "backend_type": "S3" }))
-        .send()
-        .await
-        .unwrap();
-    // The switch itself is refused (an S3 backend with no endpoint), but
-    // for the S3 reason, not for the casing.
-    let body = resp.text().await.unwrap();
-    assert!(
-        !body.contains("Unknown backend type"),
-        "uppercase 'S3' must be accepted, got: {body}"
     );
 }
 
@@ -1756,8 +1635,8 @@ async fn enabling_config_sync_without_the_db_key_is_refused() {
 // Write-surface contract (characterisation)
 // ═══════════════════════════════════════════════════
 
-/// Characterisation test for the three config write surfaces (field PATCH,
-/// section PUT/validate, document apply/validate): status, ETag presence and
+/// Characterisation test for the config write surfaces (section
+/// PUT/validate, document apply/validate): status, ETag presence and
 /// the full JSON body of every main arm, compared with a golden file. It
 /// pins what clients see while the write pipeline moves under them.
 #[tokio::test]
@@ -1802,32 +1681,6 @@ async fn config_write_surfaces_answer_as_the_golden_file() {
             other => other,
         }
     }
-
-    // ── Field-level PATCH ──
-    let r = admin.put(url("")).json(&json!({ "max_delta_ratio": 0.5 }));
-    record(&mut out, "patch_ok", r.send().await.unwrap()).await;
-    let r = admin
-        .put(url(""))
-        .header("if-match", stale)
-        .json(&json!({ "max_delta_ratio": 0.4 }));
-    record(&mut out, "patch_409", r.send().await.unwrap()).await;
-    let r = admin
-        .put(url(""))
-        .json(&json!({ "access_key_id": "", "secret_access_key": "" }));
-    record(
-        &mut out,
-        "patch_transition_refused",
-        r.send().await.unwrap(),
-    )
-    .await;
-    let r = admin.put(url("")).json(&json!({
-        "bucket_policies": { "b1": { "public": true, "public_prefixes": ["x/"] } }
-    }));
-    record(&mut out, "patch_bad_bucket", r.send().await.unwrap()).await;
-    let r = admin
-        .put(url(""))
-        .json(&json!({ "log_level": "not==valid", "listen_addr": "0.0.0.0:9999" }));
-    record(&mut out, "patch_warnings_restart", r.send().await.unwrap()).await;
 
     // ── Section PUT / validate ──
     let adv = "/section/advanced";
@@ -2505,7 +2358,7 @@ async fn a_config_apply_keeps_the_limits_and_takes_a_new_max_object_size() {
     let admin = admin_http_client(&server.endpoint()).await;
     let put = |body: serde_json::Value| {
         let admin = admin.clone();
-        let url = format!("{}/_/api/admin/config", server.endpoint());
+        let url = format!("{}/_/api/admin/config/section/advanced", server.endpoint());
         async move {
             let r = admin.put(url).json(&body).send().await.unwrap();
             assert_eq!(r.status(), StatusCode::OK, "{:?}", r.text().await);

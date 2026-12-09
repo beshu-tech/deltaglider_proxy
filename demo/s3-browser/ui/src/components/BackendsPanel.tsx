@@ -12,7 +12,7 @@ import type { BackendEncryptionMode, BackendHealthEntry, BackendInfo, ConfirmHea
 import { conversionCountText, offersPurge, versionedWarnings } from '../conversionView';
 import PurgeVersionsBox from './PurgeVersionsBox';
 import { confirmDialog } from '../confirmDialog';
-import { backendHealthSentence, createBackend, deleteBackend, plainError, probeBackend, testS3Connection, updateAdminConfig, getSectionVersioned, validateSection } from '../adminApi';
+import { backendHealthSentence, createBackend, deleteBackend, plainError, probeBackend, testS3Connection, getSectionVersioned, validateSection } from '../adminApi';
 import type { PlainError } from '../adminApi';
 import PlainErrorAlert from './PlainErrorAlert';
 import { applySection, persistFailureText, sectionApplyErrorText } from '../applySection';
@@ -45,7 +45,8 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { isSessionExpired } from '../errorHandling';
 import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from '../utils';
 import RowActionsMenu, { type RowActionConfirm } from './RowActionsMenu';
-import { backendEncryptionEnvPath, envOverrideHelp, envOverrideSource, findEnvOverride } from '../envOverrides';
+import { backendEncryptionEnvPath, envOverrideHelp, findEnvOverride } from '../envOverrides';
+import { DeltaDefaultEditor } from './advancedPanels';
 
 const { Text } = Typography;
 
@@ -479,9 +480,6 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
     }
   };
 
-  const globalCompressionOn = (config?.max_delta_ratio ?? 0.75) > 0;
-  // DGP_MAX_DELTA_RATIO controls the switch's field: show it read-only.
-  const ratioEnv = findEnvOverride(config?.env_overrides, 'advanced.max_delta_ratio');
   // The definition of the backend `default`, when DGP_S3_* or DGP_DATA_DIR sets it.
   const defaultEnv = findEnvOverride(config?.env_overrides, 'storage.backends[default].type');
   /** The env override for a backend's encryption key or KMS key id, if any. */
@@ -841,36 +839,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
             title="Defaults"
             description="What new buckets inherit. Per-bucket overrides on the Buckets page always win."
           />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 }}>
-            <Switch
-              data-testid="delta-compression-switch"
-              aria-label="Delta compression default"
-              checked={globalCompressionOn}
-              disabled={ratioEnv !== null}
-              onChange={async (on) => {
-                try {
-                  await updateAdminConfig({ max_delta_ratio: on ? 0.75 : 0 });
-                  await refresh();
-                } catch (e) {
-                  message.error(plainError(e, 'The proxy did not change delta compression.').text);
-                }
-              }}
-            />
-            <div>
-              <Text style={{ fontSize: 13, fontWeight: 700, fontFamily: 'var(--font-ui)', color: colors.TEXT_PRIMARY }}>
-                Delta compression: <span style={{ color: globalCompressionOn ? colors.ACCENT_GREEN : colors.TEXT_SECONDARY }}>{globalCompressionOn ? 'on' : 'off'}</span>
-                <span style={{ fontWeight: 400, color: colors.TEXT_MUTED, marginLeft: 8, fontSize: 12 }}>
-                  {ratioEnv ? `from env ${envOverrideSource(ratioEnv)}` : 'applies immediately'}
-                </span>
-              </Text>
-              <Text type="secondary" style={{ fontSize: 12, fontFamily: 'var(--font-ui)', display: 'block', marginTop: 2, lineHeight: 1.6 }}>
-                {ratioEnv && `${envOverrideHelp(ratioEnv)} `}
-                {globalCompressionOn
-                  ? 'Versioned binaries are stored as xdelta3 deltas (30-70% smaller); reads reconstruct transparently. Already-compressed formats (images, video) are skipped.'
-                  : 'Files are stored as-is. Compression can still be enabled per bucket.'}
-              </Text>
-            </div>
-          </div>
+          <DeltaDefaultEditor onSessionExpired={onSessionExpired} />
         </div>
 
       </Space>

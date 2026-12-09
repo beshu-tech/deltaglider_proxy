@@ -73,12 +73,11 @@ pub use config::{
     apply_config_doc, apply_declarative_iam, change_password, config_defaults, export_config,
     export_declarative_iam, get_config, get_section, install_config_version_key, put_section,
     recover_db, remove_bootstrap_credentials, reset_sync_floor, sync_now, sync_status,
-    test_s3_connection, trace_config, trace_config_get, update_config, validate_config_doc,
+    test_s3_connection, trace_config, trace_config_get, validate_config_doc,
     validate_declarative_iam, validate_section, BackendInfoResponse, ConfigApplyResponse,
-    ConfigDocumentRequest, ConfigResponse, ConfigUpdateRequest, ConfigUpdateResponse,
-    ConfigValidateResponse, PasswordChangeRequest, PasswordChangeResponse, SectionApplyResponse,
-    SyncFloorResetResponse, SyncNowResponse, TestS3Request, TestS3Response, TraceRequest,
-    TraceResolved, TraceResponse,
+    ConfigDocumentRequest, ConfigResponse, ConfigValidateResponse, PasswordChangeRequest,
+    PasswordChangeResponse, SectionApplyResponse, SyncFloorResetResponse, SyncNowResponse,
+    TestS3Request, TestS3Response, TraceRequest, TraceResolved, TraceResponse,
 };
 pub(crate) use config::{apply_config_transition, TransitionCtx};
 pub use delta_efficiency::{

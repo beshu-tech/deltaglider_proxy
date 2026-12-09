@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
 /** Functions that write config outside a section editor's own Apply. */
-const ONE_SHOT_WRITERS = ['applySection', 'putSection', 'removeBootstrapCredentials', 'applyConfigYaml', 'updateAdminConfig'];
+const ONE_SHOT_WRITERS = ['applySection', 'putSection', 'removeBootstrapCredentials', 'applyConfigYaml'];
 
 function components(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

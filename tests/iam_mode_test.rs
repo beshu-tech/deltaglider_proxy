@@ -292,7 +292,10 @@ async fn test_declarative_mode_does_not_block_config_routes() {
     // Config PUT still works — declarative mode only blocks IAM
     // mutations.
     let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/advanced",
+            server.endpoint()
+        ))
         .json(&json!({ "max_delta_ratio": 0.42 }))
         .send()
         .await
@@ -395,7 +398,10 @@ async fn test_mode_flip_cycle_preserves_session_and_chain() {
 
     // Config PUT is still allowed even after multiple flips.
     let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/advanced",
+            server.endpoint()
+        ))
         .json(&json!({ "max_delta_ratio": 0.33 }))
         .send()
         .await

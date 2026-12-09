@@ -159,6 +159,8 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
         label: 'Backends',
         icon: <DatabaseOutlined />,
         section: 'storage',
+        dirtyKeys: ['storage/backends'],
+        applyKey: 'storage/backends',
         description: 'Storage backends, connection tests, encryption at rest.',
       },
       {

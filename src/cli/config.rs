@@ -198,10 +198,8 @@ pub fn lint(file: &str) -> i32 {
             eprintln!("error: {e}");
             return EXIT_PARSE;
         }
-        Err(R::LogFilter(filter)) => {
-            eprintln!(
-                "error: invalid log_level filter '{filter}' — expected a tracing-subscriber EnvFilter"
-            );
+        Err(R::LogFilter(refusal)) => {
+            eprintln!("error: {refusal}");
             return EXIT_REJECTED;
         }
         Err(R::Fatal(fatal)) => {

@@ -189,7 +189,7 @@ A change that makes a bucket store new objects in plaintext, where it encrypted 
 - The backend's own encryption becomes `mode: none`. This is a downgrade for every bucket on that backend without its own block.
 - `default_backend` changes to a backend that stores plaintext, or the backend list changes so that the default backend stores plaintext where it encrypted before. This is a downgrade for every bucket that the config does not name. Its subject is `route:default`.
 
-To confirm, send the header `X-DGP-Confirm-Encryption-Downgrade: <subject>` with the request (comma-separated for several subjects), or use `config apply --confirm-encryption-downgrade <subject>`. The subject is the bucket name. For a backend's own downgrade, the subject is `backend:<name>`, and that one confirmation covers every bucket that inherits the backend's encryption. The refusal names the subject that it needs. Every config write runs this gate: the document apply, a section PUT, a field PATCH, the backend endpoints, a backup restore, and `config apply`. The migrate start (`POST /_/api/admin/buckets/<bucket>/migrate`) runs it too, and answers `400` without the confirmation; the flip at the end of the migrate is then not checked again. Objects stored before a downgrade keep their encryption, and they stay readable.
+To confirm, send the header `X-DGP-Confirm-Encryption-Downgrade: <subject>` with the request (comma-separated for several subjects), or use `config apply --confirm-encryption-downgrade <subject>`. The subject is the bucket name. For a backend's own downgrade, the subject is `backend:<name>`, and that one confirmation covers every bucket that inherits the backend's encryption. The refusal names the subject that it needs. Every config write runs this gate: the document apply, a section PUT, the backend endpoints, a backup restore, and `config apply`. The migrate start (`POST /_/api/admin/buckets/<bucket>/migrate`) runs it too, and answers `400` without the confirmation; the flip at the end of the migrate is then not checked again. Objects stored before a downgrade keep their encryption, and they stay readable.
 
 A change from one encrypting mode to another (for example from `aes256-gcm-proxy` to `sse-kms`) and a key rotation are not downgrades.
 
@@ -197,7 +197,7 @@ These gates run on an apply through the admin API. A proxy that starts from an e
 
 #### Audit entries
 
-Every change of a bucket's write encryption writes one audit entry per subject, whatever the write path: a config apply, a section PUT, a field PATCH, the backend endpoints, a backup restore, or the flip of a migrate. The entry names the mode and the key id before and after the change, never key material. The action is one of these:
+Every change of a bucket's write encryption writes one audit entry per subject, whatever the write path: a config apply, a section PUT, the backend endpoints, a backup restore, or the flip of a migrate. The entry names the mode and the key id before and after the change, never key material. The action is one of these:
 
 | Action | Change |
 |---|---|
@@ -561,7 +561,7 @@ A config write starts a conversion for a bucket when all of these are true:
 - Before the write, clients could read plaintext in the bucket: it stored plaintext, used SSE-KMS or SSE-S3, or used a proxy mode without a key.
 - The bucket holds at least one object. An empty bucket has no history.
 
-Every config write does this: a section PUT, a field PATCH (`PUT /_/api/admin/config`), `POST /_/api/admin/config/apply`, `config apply`, the backend and bucket endpoints, and a backup restore. A key rotation starts no conversion. The steps are:
+Every config write does this: a section PUT, `POST /_/api/admin/config/apply`, `config apply`, the backend and bucket endpoints, and a backup restore. A key rotation starts no conversion. The steps are:
 
 1. Before the config commits, the proxy refuses the write with `409` when a job other than a delete is active on the bucket. The message names the job. Wait for the job, or cancel it, and then apply again.
 2. The proxy opens the window, for up to 8 buckets at once. When the bucket already holds a marker that opens with its keys (from an earlier write, from another instance, a marker whose deadline passed, or one that a stopped conversion left behind), the proxy keeps the run id of that marker, but it writes a new cutoff and a new deadline into it, by identity. The cutoff must be new, because the bucket could store plaintext since the old cutoff, and an old cutoff would refuse those objects. When the bucket holds a marker that does not open, the write fails. When the proxy cannot write a marker, it removes the markers that this write created, and the write fails.

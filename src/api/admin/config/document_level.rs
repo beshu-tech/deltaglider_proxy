@@ -277,10 +277,7 @@ fn parse_and_validate_yaml(
             scrub(match refusal {
                 R::Empty => EMPTY_DOCUMENT.to_string(),
                 R::Parse(e) => parse_refusal_text(&yaml, &e),
-                R::LogFilter(filter) => format!(
-                    "invalid log_level filter '{filter}': expected a tracing-subscriber \
-                     EnvFilter (e.g. 'info', 'deltaglider_proxy=debug')"
-                ),
+                R::LogFilter(refusal) => refusal,
                 R::Fatal(fatal) => format!("config refused: {}", fatal.join("; ")),
             })
         })?;

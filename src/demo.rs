@@ -176,10 +176,7 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             "/_/api/admin/ext-auth/providers/{id}/test",
             post(admin::external_auth::test_provider),
         )
-        .route(
-            "/_/api/admin/config",
-            get(admin::get_config).put(admin::update_config),
-        )
+        .route("/_/api/admin/config", get(admin::get_config))
         // Document-level config operations (Phase 1 — GitOps + Copy-as-YAML)
         .route("/_/api/admin/config/export", get(admin::export_config))
         .route(

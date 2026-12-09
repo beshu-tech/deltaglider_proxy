@@ -69,9 +69,9 @@ fn every_encryption_site_goes_through_the_visitor() {
         );
     }
     // An API response that hands out the bucket policies redacts them.
-    let field_level = crate::source_scan::read("src/api/admin/config/field_level.rs");
+    let config_view = crate::source_scan::read("src/api/admin/config/config_view.rs");
     assert!(
-        !prod_lines(&field_level)
+        !prod_lines(&config_view)
             .iter()
             .any(|(_, l)| l.contains("buckets.clone()")),
         "GET /config must use Config::redacted_bucket_policies"

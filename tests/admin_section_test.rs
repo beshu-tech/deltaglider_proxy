@@ -9,8 +9,8 @@
 //! - `GET  /api/admin/config/defaults?section=<name>`
 //! - `GET  /api/admin/config/trace?method=&path=&...` (query-param variant)
 //!
-//! The section endpoints overlap with the field-level PATCH and document-
-//! level APPLY surfaces tested in `admin_config_test.rs`. Tests here
+//! The section endpoints overlap with the document-level APPLY surface
+//! tested in `admin_config_test.rs`. Tests here
 //! cover only the behaviours unique to the section scope:
 //!   * section-specific serialization shape,
 //!   * section-body validation errors,
@@ -189,7 +189,7 @@ async fn section_put_advanced_max_delta_ratio_persists_and_diffs() {
     assert!((diff["before"].as_f64().unwrap() - 0.8).abs() < 1e-3);
     assert!((diff["after"].as_f64().unwrap() - 0.42).abs() < 1e-3);
 
-    // The field-level GET must reflect the change (hot-reloaded).
+    // `GET /config` must reflect the change (hot-reloaded).
     let resp = admin
         .get(format!("{}/_/api/admin/config", server.endpoint()))
         .send()
@@ -252,11 +252,13 @@ async fn section_put_is_merge_not_replace() {
         .await;
     let admin = admin_http_client(&server.endpoint()).await;
 
-    // Pre-seed cache_size_mb via the field-level PATCH so we have
-    // two non-default fields in `advanced`. TestServer doesn't take
-    // cache_size_mb directly.
+    // Pre-seed cache_size_mb so we have two non-default fields in
+    // `advanced`. TestServer doesn't take cache_size_mb directly.
     let resp = admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/advanced",
+            server.endpoint()
+        ))
         .json(&json!({ "cache_size_mb": 512 }))
         .send()
         .await
@@ -360,11 +362,14 @@ async fn section_put_storage_preserves_other_buckets() {
         .await;
     let admin = admin_http_client(&server.endpoint()).await;
 
-    // Seed two buckets through the field-level PATCH.
+    // Seed two buckets.
     admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/storage",
+            server.endpoint()
+        ))
         .json(&json!({
-            "bucket_policies": {
+            "buckets": {
                 "alpha": { "compression": false },
                 "beta":  { "compression": true }
             }
@@ -418,9 +423,12 @@ async fn section_put_storage_compression_null_clears_explicit_override() {
     let admin = admin_http_client(&server.endpoint()).await;
 
     admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/storage",
+            server.endpoint()
+        ))
         .json(&json!({
-            "bucket_policies": {
+            "buckets": {
                 "alpha": { "compression": false }
             }
         }))
@@ -801,7 +809,7 @@ async fn section_put_access_round_trip_preserves_redacted_creds() {
         .await;
     let admin = admin_http_client(&server.endpoint()).await;
 
-    // Baseline: field-level GET confirms auth is enabled.
+    // Baseline: `GET /config` confirms auth is enabled.
     let resp = admin
         .get(format!("{}/_/api/admin/config", server.endpoint()))
         .send()
@@ -1050,9 +1058,12 @@ async fn section_put_storage_buckets_are_merged_not_replaced() {
 
     // Seed two buckets.
     admin
-        .put(format!("{}/_/api/admin/config", server.endpoint()))
+        .put(format!(
+            "{}/_/api/admin/config/section/storage",
+            server.endpoint()
+        ))
         .json(&json!({
-            "bucket_policies": {
+            "buckets": {
                 "alpha": { "compression": true },
                 "beta":  { "compression": false }
             }
@@ -1560,14 +1571,16 @@ async fn bootstrap_credentials_are_removed_explicitly_and_never_leave_auth_off()
     let body: serde_json::Value = r.json().await.unwrap();
     assert!(body["message"].as_str().unwrap().contains("IAM"), "{body}");
 
-    // "Clear both fields" through the field-level PATCH is refused too.
+    // Nulls in the access section keep the redacted pair: nothing changes.
     let r = admin
-        .put(format!("{ep}/_/api/admin/config"))
-        .json(&serde_json::json!({ "access_key_id": "", "secret_access_key": "" }))
+        .put(format!("{ep}/_/api/admin/config/section/access"))
+        .json(&serde_json::json!({ "access_key_id": null, "secret_access_key": null }))
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.status(), StatusCode::OK);
+    let body: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(body["diff"], serde_json::json!({ "access": {} }), "{body}");
     let cfg: serde_json::Value = admin
         .get(format!("{ep}/_/api/admin/config"))
         .send()

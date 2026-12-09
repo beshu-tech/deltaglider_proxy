@@ -9,7 +9,7 @@
 //!
 //! | Submodule            | Endpoints                                                             | Persona          |
 //! |----------------------|-----------------------------------------------------------------------|------------------|
-//! | [`field_level`]      | `GET/PUT /api/admin/config`                                            | Admin GUI forms  |
+//! | [`config_view`]      | `GET /api/admin/config`                                                | Admin GUI        |
 //! | [`document_level`]   | `GET /config/export`, `/defaults`, `POST /config/validate`, `/apply`   | GitOps operators |
 //! | [`password`]         | `PUT /api/admin/password`, `POST /api/admin/recover-db`                | Security-critical|
 //! | [`trace`]            | `POST /api/admin/config/trace`                                         | Admission debug  |
@@ -24,9 +24,9 @@
 //! `document_level::config_defaults`) agree on the wire-level name
 //! spelling and 404 message.
 
+pub mod config_view;
 pub(crate) mod conversion_start;
 pub mod document_level;
-pub mod field_level;
 pub mod password;
 pub mod section_level;
 pub mod trace;
@@ -91,15 +91,12 @@ pub(super) fn unknown_section_error(name: &str) -> String {
     )
 }
 
+pub use config_view::{get_config, BackendInfoResponse, ConfigResponse};
 pub(crate) use document_level::apply_config_inner_with_env;
 pub use document_level::{
     apply_config_doc, apply_declarative_iam, config_defaults, export_config,
     export_declarative_iam, validate_config_doc, validate_declarative_iam, ConfigApplyResponse,
     ConfigDocumentRequest, ConfigValidateResponse,
-};
-pub use field_level::{
-    get_config, update_config, BackendInfoResponse, ConfigResponse, ConfigUpdateRequest,
-    ConfigUpdateResponse,
 };
 pub use password::{change_password, recover_db, PasswordChangeRequest, PasswordChangeResponse};
 // `sync_now` + `SyncNowResponse` are defined inline further down in
@@ -1819,15 +1816,6 @@ advanced:
         e.max_delta_ratio = 0.5;
         preserve_all(&mut e, &run);
         assert_no_leak("section PUT (redacted GET)", &run, e, &env, &check);
-
-        // Field PATCH of one backend member.
-        let mut e = run.clone();
-        let req: super::ConfigUpdateRequest =
-            serde_json::from_value(serde_json::json!({ "backend_region": "eu-edit-1" })).unwrap();
-        let mut w = Vec::new();
-        super::field_level::apply_backend_patch(&mut *e.default_backend_mut(), &req, &mut w)
-            .unwrap();
-        assert_no_leak("field PATCH region", &run, e, &env, &check);
 
         // Document apply of the export (redacted secrets refilled from the
         // running config).

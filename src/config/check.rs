@@ -17,7 +17,7 @@ pub enum DocumentRefusal {
     /// Shape or semantic parse error (unknown field, bad value, admission
     /// spec, shorthand conflict).
     Parse(ConfigError),
-    /// `log_level` is not a tracing `EnvFilter` (the value in the file).
+    /// `log_level` is not a tracing `EnvFilter`: the refusal text.
     LogFilter(String),
     /// Fatal `check_all` errors: the ones boot refuses too.
     Fatal(Vec<String>),
@@ -61,18 +61,28 @@ impl Config {
         let mut cfg = Config::from_yaml_str(text).map_err(DocumentRefusal::Parse)?;
         // A malformed filter must not enter the runtime config and then fail
         // at the next restart.
-        if cfg
-            .log_level
-            .parse::<tracing_subscriber::EnvFilter>()
-            .is_err()
-        {
-            return Err(DocumentRefusal::LogFilter(cfg.log_level));
+        if let Some(refusal) = cfg.log_filter_refusal() {
+            return Err(DocumentRefusal::LogFilter(refusal));
         }
         // The document is not env-applied here, but its advisories judge it
         // with the environment it runs under (DGP_TRUST_PROXY_HEADERS).
         cfg.tuning = super::RuntimeTuning::from_env(&super::process_env);
         let warnings = cfg.check_all().map_err(DocumentRefusal::Fatal)?;
         Ok((cfg, warnings))
+    }
+
+    /// The refusal of a `log_level` that is not a tracing-subscriber filter.
+    pub fn log_filter_refusal(&self) -> Option<String> {
+        self.log_level
+            .parse::<tracing_subscriber::EnvFilter>()
+            .err()
+            .map(|_| {
+                format!(
+                    "invalid log_level filter '{}': expected a tracing-subscriber \
+                     EnvFilter (e.g. 'info', 'deltaglider_proxy=debug')",
+                    self.log_level
+                )
+            })
     }
 
     /// The changed-only rule gates of a write from `old` to `self`: a fatal
@@ -1031,5 +1041,24 @@ mod backend_resolution_tests {
             apply.contains("new_cfg.backend_resolution_errors(Some(old_cfg))"),
             "an apply must refuse a new or changed backend host that resolves only to refused addresses"
         );
+    }
+}
+
+#[cfg(test)]
+mod log_filter_tests {
+    use super::Config;
+
+    #[test]
+    fn a_log_filter_that_does_not_parse_is_refused() {
+        let with = |level: &str| Config {
+            log_level: level.into(),
+            ..Config::default()
+        };
+        for good in ["info", "deltaglider_proxy=debug,tower_http=warn"] {
+            assert_eq!(with(good).log_filter_refusal(), None, "{good}");
+        }
+        for bad in ["not==valid", "!!!invalid filter!!!"] {
+            assert!(with(bad).log_filter_refusal().is_some(), "{bad}");
+        }
     }
 }

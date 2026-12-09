@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! THE config write pipeline. The field-level PATCH (`PUT /config`), the
-//! section PUT / validate and the document apply / validate all feed it: a
-//! handler only builds the `incoming` config (patch, merge-patch, or parse)
+//! THE config write pipeline. The section PUT / validate, the document
+//! apply / validate and the internal writers all feed it: a handler only
+//! builds the `incoming` config (merge-patch, parse, or edit)
 //! and shapes the typed outcome into its own response body.
 //!
 //! One ordered step list, run by [`run`]:
@@ -48,8 +48,6 @@ pub(super) type ScrubMap = BTreeMap<String, String>;
 /// tell an absent key from `null` read.
 #[derive(Clone, Copy)]
 pub(super) enum Surface<'a> {
-    /// `PUT /config`: the running config with the field patch applied.
-    Patch,
     /// `PUT|POST /config/section/:name[/validate]`: the merge-patch body.
     Section {
         section: SectionName,
@@ -76,7 +74,6 @@ struct Steps {
     /// Refuse a changed `bootstrap_password_hash` (403).
     bootstrap_guard: bool,
     /// Secret preservation + `check_all` + the lifecycle/replication gates.
-    /// PATCH starts from the running config and validates its own fields.
     validate: bool,
     /// `normalize_shorthands` (the document parser already runs it).
     normalize: bool,
@@ -87,11 +84,6 @@ impl Surface<'_> {
     /// checks of its apply, so a validate answers what the apply answers.
     fn steps(self) -> Steps {
         match self {
-            Surface::Patch => Steps {
-                bootstrap_guard: false,
-                validate: false,
-                normalize: false,
-            },
             Surface::Section { .. } => Steps {
                 bootstrap_guard: true,
                 validate: true,
@@ -134,8 +126,7 @@ pub(super) struct ConfigWrite<'a> {
 /// What the handler's build step returns.
 pub(super) struct Built {
     pub incoming: Config,
-    /// Warnings of the build itself (PATCH field errors, the document's
-    /// parse-time check warnings).
+    /// Warnings of the build itself (the document's parse-time check warnings).
     pub warnings: Vec<String>,
 }
 
@@ -194,17 +185,6 @@ impl Rejection {
             diff: None,
             details: None,
         }
-    }
-
-    /// Add the structured part of the refusal to a JSON `body` object.
-    pub(super) fn attach_details(
-        details: Option<serde_json::Value>,
-        mut body: serde_json::Value,
-    ) -> serde_json::Value {
-        if let (Some(d), Some(obj)) = (details, body.as_object_mut()) {
-            obj.insert("atomic_writes".to_string(), d);
-        }
-        body
     }
 }
 
@@ -515,7 +495,7 @@ fn build_over_masked_frozen(
     build: impl FnOnce(&Config) -> Result<Built, Rejection>,
 ) -> Result<Built, Rejection> {
     use crate::config::env_mask::MaskedView;
-    let by_field = matches!(surface, Surface::Patch | Surface::Internal { .. });
+    let by_field = matches!(surface, Surface::Internal { .. });
     if !by_field {
         return build(old);
     }
@@ -607,8 +587,8 @@ pub(super) fn prepare_with_refs(
 
     // Env-ref provenance. A document and a section body were judged and
     // expanded by `env_template` before this step (S7), and their configs
-    // carry the running provenance plus what the allowlist added; PATCH and
-    // the internal writers carry none and take it from the running config.
+    // carry the running provenance plus what the allowlist added; the internal
+    // writers carry none and take it from the running config.
     let mut provenance = old.env_refs.clone();
     provenance.merge(std::mem::take(&mut incoming.env_refs));
     incoming.env_refs = provenance;
@@ -633,13 +613,19 @@ pub(super) fn prepare_with_refs(
             Surface::Document { yaml } => Some(super::document_level::document_probe(yaml)),
             // Nothing redacted: the running config carries its secrets.
             Surface::Internal { .. } => None,
-            Surface::Patch => unreachable!("PATCH does not preserve"),
         };
         if let Some(probe) = probe {
             match super::preserve_runtime_secrets(&mut incoming, old, &probe) {
                 Ok(pw) => w.preserve = pw,
                 Err(e) => reject!(Stage::Preserve, StatusCode::BAD_REQUEST, e),
             }
+        }
+    }
+
+    // A new log filter must parse, also under RUST_LOG: the file keeps it.
+    if incoming.log_level != old.log_level {
+        if let Some(e) = incoming.log_filter_refusal() {
+            reject!(Stage::Check, StatusCode::BAD_REQUEST, e);
         }
     }
 
@@ -1162,7 +1148,6 @@ mod tests {
     fn every_surface_scrubs_its_incoming_refs() {
         let body = serde_json::json!({});
         let surfaces = [
-            Surface::Patch,
             Surface::Section {
                 section: super::SectionName::Storage,
                 body: &body,
@@ -1175,10 +1160,7 @@ mod tests {
         ];
         for surface in surfaces {
             match surface {
-                Surface::Patch
-                | Surface::Section { .. }
-                | Surface::Document { .. }
-                | Surface::Internal { .. } => {}
+                Surface::Section { .. } | Surface::Document { .. } | Surface::Internal { .. } => {}
             }
             let mut old = running();
             // The section surface starts from the running provenance.
@@ -1320,7 +1302,7 @@ mod tests {
     }
 
     #[test]
-    fn patch_skips_validation_and_section_runs_the_gates() {
+    fn a_section_write_runs_the_gates() {
         let old = running();
         // A fatal lifecycle rule (delete without expire_after).
         let mut bad = old.clone();
@@ -1328,12 +1310,6 @@ mod tests {
             "enabled: true\nrules:\n  - name: r\n    bucket: b\n    prefix: ''\n",
         )
         .unwrap();
-        let p = prepare(
-            &old,
-            built(bad.clone()),
-            &write(Surface::Patch, Mode::Apply),
-        );
-        assert!(p.is_ok(), "PATCH validates only its own fields");
         let body = serde_json::json!({});
         let section = SectionName::Storage;
         let w = write(
@@ -1651,7 +1627,6 @@ mod tests {
         };
         let body = serde_json::json!({});
         for surface in [
-            Surface::Patch,
             Surface::Section {
                 section: super::SectionName::Storage,
                 body: &body,
