@@ -2,8 +2,8 @@
  * A failed compression-health scan was only logged on the server, so every
  * poll found no result and started a new full bucket scan (one every 3 s
  * for 5 minutes). The server now answers the failure without a new scan;
- * the panel stops polling, shows the error, and its button asks for a new
- * scan (POST) instead of reading the same failure again.
+ * the panel stops polling, shows the error, and its button starts a new
+ * scan job instead of reading the same failure again.
  */
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -13,7 +13,7 @@ import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const GET = /^\/_\/api\/admin\/diagnostics\/delta-efficiency\?/;
-const POST = '/_/api/admin/diagnostics/delta-efficiency/scan';
+const POST = '/_/api/admin/jobs';
 let http: ReturnType<typeof mockFetch>;
 
 beforeEach(() => {
@@ -22,7 +22,7 @@ beforeEach(() => {
   http.on('GET', GET, json({
     bucket: 'releases', min_deltas: 3, scanning: false, status: 'scan_failed', error: 'listing releases failed: SlowDown',
   }, 202));
-  http.on('POST', POST, json({ bucket: 'releases', min_deltas: 3, scanning: true, status: 'scan_started' }, 202));
+  http.on('POST', POST, json({ job_id: 4, id: 'maintenance:4' }, 202));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -38,6 +38,10 @@ test('a failed scan shows its error after one poll, and the button starts a new 
 
   await userEvent.click(screen.getByRole('button', { name: /Retry/ }));
   await waitFor(() => expect(http.callsTo('POST', POST)).toHaveLength(1));
+  expect(http.callsTo('POST', POST)[0].body).toEqual({
+    kind: 'scan',
+    params: { bucket: 'releases', what: 'delta_efficiency' },
+  });
 });
 
 test('a minimum that is not a whole number from 1 to 1000 shows an error and is not clamped', async () => {

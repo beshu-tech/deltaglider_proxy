@@ -1,11 +1,12 @@
 /**
  * Compression-health scan of one bucket (Diagnostics → Delta efficiency).
  *
- * The GET answers 200 with the report, or 202 while a background scan runs:
- * the query then polls every POLL_MS until the report lands. A 202 with
- * `scanning: false` is the failure of the last scan; the server starts no
- * new scan for a GET, so it is an error, not a reason to poll. The forced
- * re-scan (POST) resets the query so it polls the new scan from scratch.
+ * The GET answers 200 with the kept report, or 202 while a scan job runs:
+ * the query then polls every POLL_MS until the report lands. The GET starts
+ * no scan: when the bucket has no report younger than 1 hour (`idle`), the
+ * query starts a scan job (`POST /jobs`) and polls it. A 202 `scan_failed`
+ * is the failure of the newest scan: an error, not a reason to poll. The
+ * forced re-scan resets the query so it polls the new scan from scratch.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchDeltaEfficiency, triggerDeltaEfficiencyScan } from '../adminApi';
@@ -35,7 +36,11 @@ export function useDeltaEfficiency(
   return useQuery({
     queryKey: qk.deltaEfficiency(bucket ?? '', minDeltas),
     queryFn: async () => {
-      const r = await fetchDeltaEfficiency(bucket ?? '', minDeltas);
+      let r = await fetchDeltaEfficiency(bucket ?? '', minDeltas);
+      if ('scanning' in r && r.status === 'idle') {
+        const started = await triggerDeltaEfficiencyScan(bucket ?? '');
+        r = { ...r, scanning: true, status: 'scan_running', listed_keys: 0, job_id: started.job_id };
+      }
       if ('scanning' in r && !r.scanning) throw new Error(r.error);
       if ('scanning' in r) {
         const seen = opts.progress();
@@ -60,7 +65,7 @@ export function useDeltaEfficiency(
 export function useTriggerDeltaEfficiencyScan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { bucket: string; minDeltas: number }) => triggerDeltaEfficiencyScan(v.bucket, v.minDeltas),
+    mutationFn: (v: { bucket: string; minDeltas: number }) => triggerDeltaEfficiencyScan(v.bucket),
     // Drop the old report and poll the new scan.
     onSuccess: (_r, v) => qc.resetQueries({ queryKey: qk.deltaEfficiency(v.bucket, v.minDeltas) }),
   });

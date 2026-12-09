@@ -2,6 +2,8 @@
 // Compression health diagnostics
 // ─────────────────────────────────────────────────────────────
 import { adminJson } from './core';
+import { JOBS_START_PATH, startJobRequest } from './bulkObjects';
+import type { JobStarted } from './bulkObjects';
 
 /**
  * Coarse health classification for a single deltaspace, mirroring the
@@ -68,27 +70,27 @@ export interface DeltaEfficiencyResponse {
 }
 
 /**
- * 202 Accepted shape — server has enqueued (or already running) a
- * background scan. Caller should poll `fetchDeltaEfficiency` until it
- * returns the full `DeltaEfficiencyResponse`.
+ * 202 Accepted shape while a scan job of the bucket runs. Caller polls
+ * `fetchDeltaEfficiency` until it returns the full `DeltaEfficiencyResponse`.
  *
  * Not exported: callers see this shape only via the function return
- * types (`fetchDeltaEfficiency`, `triggerDeltaEfficiencyScan`) and use
- * the `'scanning' in r` discriminator to branch.
+ * types and use the `'scanning' in r` discriminator to branch.
  */
 interface DeltaEfficiencyScanning {
   scanning: true;
   bucket: string;
   min_deltas: number;
-  status: 'scan_started' | 'scan_already_running';
+  status: 'scan_running';
   /** Keys the scan listed so far; grows while it makes progress. */
   listed_keys: number;
+  /** The scan run (`maintenance:<job_id>`). */
+  job_id?: number;
 }
 
 /**
- * 202 Accepted shape when the last scan failed a short time ago. The
- * server starts no new scan for this answer (every poll after a failure
- * once started a new full bucket scan); `POST .../scan` starts one.
+ * 202 Accepted shape when the newest scan of the bucket failed or was
+ * cancelled. The server starts no scan for a GET; a new one starts at
+ * `POST /jobs`.
  */
 interface DeltaEfficiencyScanFailed {
   scanning: false;
@@ -98,19 +100,29 @@ interface DeltaEfficiencyScanFailed {
   error: string;
 }
 
-/**
- * Discriminated union: a fresh/cached result, a 202 saying "we're working
- * on it, poll again", or a 202 with the failure of the last scan. Callers
- * switch on `'scanning' in r`, then on `r.scanning`.
- */
-type DeltaEfficiencyFetchResult = DeltaEfficiencyResponse | DeltaEfficiencyScanning | DeltaEfficiencyScanFailed;
+/** 202 Accepted shape when the bucket has no result younger than 1 hour. */
+interface DeltaEfficiencyIdle {
+  scanning: false;
+  bucket: string;
+  min_deltas: number;
+  status: 'idle';
+}
 
 /**
- * Scan one bucket's deltaspaces and surface those whose reference
- * baseline produces too-large deltas. Same shape as the usage scanner:
- *   - 200 OK with the result if a fresh cached scan exists (1-hour TTL).
- *   - 202 Accepted with `{ scanning: true }` when a background scan
- *     was just enqueued (or one is already running). Caller polls.
+ * Discriminated union: a kept result, a 202 saying "a scan runs, poll
+ * again", a 202 with the failure of the newest scan, or a 202 saying there
+ * is no result to show. Callers switch on `'scanning' in r`, then on
+ * `r.status`.
+ */
+type DeltaEfficiencyFetchResult =
+  | DeltaEfficiencyResponse
+  | DeltaEfficiencyScanning
+  | DeltaEfficiencyScanFailed
+  | DeltaEfficiencyIdle;
+
+/**
+ * The kept compression-health result of one bucket (results younger than
+ * 1 hour), or the state of its scan. The GET starts no scan.
  */
 export async function fetchDeltaEfficiency(
   bucket: string,
@@ -120,24 +132,18 @@ export async function fetchDeltaEfficiency(
     bucket,
     min_deltas: String(minDeltas),
   });
-  // 202 (scan enqueued) is a 2xx, so it parses like the 200 result; the
-  // caller tells them apart with `'scanning' in r`.
+  // A 202 is a 2xx, so it parses like the 200 result; the caller tells
+  // them apart with `'scanning' in r`.
   return adminJson(`/api/admin/diagnostics/delta-efficiency?${qs.toString()}`, {
     context: 'Compression health fetch',
   });
 }
 
-/**
- * Force a re-scan even when a fresh cached result exists. Returns
- * 202 immediately; the caller should then poll `fetchDeltaEfficiency`.
- */
-export async function triggerDeltaEfficiencyScan(
-  bucket: string,
-  minDeltas = 3,
-): Promise<DeltaEfficiencyScanning> {
-  return adminJson('/api/admin/diagnostics/delta-efficiency/scan', {
+/** Start a compression-health scan job of the bucket, or join its active one. */
+export async function triggerDeltaEfficiencyScan(bucket: string): Promise<JobStarted> {
+  return adminJson(JOBS_START_PATH, {
     method: 'POST',
-    body: { bucket, min_deltas: minDeltas },
+    body: startJobRequest('scan', { bucket, what: 'delta_efficiency' }),
     context: 'Compression health scan trigger',
   });
 }

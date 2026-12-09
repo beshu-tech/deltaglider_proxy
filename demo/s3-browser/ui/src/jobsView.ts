@@ -1384,7 +1384,12 @@ export function oneOffDefinition(row: JobRow, nowSec: number): Array<[string, st
       d.scope === 'unresolved' ? 'only the objects the last verify could not read' : 'every object of the rule',
     ]);
   }
-  if (row.kind === 'scan') out.push(['Counts', 'objects, original bytes and stored bytes of the whole bucket']);
+  if (row.kind === 'scan')
+    out.push(
+      d.what === 'delta_efficiency'
+        ? ['Measures', 'the delta sizes of every folder against its reference (compression health)']
+        : ['Counts', 'objects, original bytes and stored bytes of the whole bucket'],
+    );
   if (row.kind === 'backfill-metadata' && typeof d.refresh_last_modified === 'boolean')
     out.push([
       'Last-Modified',

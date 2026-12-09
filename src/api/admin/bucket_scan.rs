@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `scan` job kind: a walk of one whole bucket that counts its objects,
-//! their original bytes and their stored bytes (references included).
+//! The `scan` job kind: a walk of one whole bucket. `what` names the
+//! result: `totals` (objects, original and stored bytes, references
+//! included) or `delta_efficiency` (the compression health of each folder).
 //!
-//! `POST /jobs {kind: "scan", params: {bucket}}` queues the run, or joins
-//! the active scan of that bucket. The maintenance worker claims it in the
-//! parallel lane, holds its lease (`_dgp/leases/scan/totals:<bucket>` with
-//! a coordination bucket) and stops it through its `Control`. The run row
-//! carries the running counts. A completed run keeps its result per bucket
-//! in `scan_results` (`JobStore`), which the dashboard reads through
-//! `GET /diagnostics/scan/status`. A cancelled or failed run keeps the
-//! previous result.
+//! `POST /jobs {kind: "scan", params: {bucket, what}}` queues the run, or
+//! joins the active scan of that bucket and `what`. The maintenance worker
+//! claims it in the parallel lane, holds its lease
+//! (`_dgp/leases/scan/<what>:<bucket>` with a coordination bucket) and stops
+//! it through its `Control`. The run row carries the running counts. A
+//! completed run keeps its result per bucket and `what` in `scan_results`
+//! (`JobStore`): the dashboard reads the totals through
+//! `GET /diagnostics/scan/status`, the compression-health panel reads its
+//! result through `GET /diagnostics/delta-efficiency`. A cancelled or failed
+//! run keeps the previous result.
 //!
-//! A scan is also THE usage Refresh (`POST /usage/refresh` starts or joins
-//! it): a completed scan whose sizes are all known overwrites the bucket's
-//! usage counter. An `estimated` scan (some size unknown) never does.
+//! A totals scan is also THE usage Refresh (`POST /usage/refresh` starts or
+//! joins it): a completed scan whose sizes are all known overwrites the
+//! bucket's usage counter. An `estimated` scan (some size unknown) never does.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,9 +30,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::{DateTime, Utc};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
-use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use super::extract::AdminQuery;
@@ -55,12 +60,15 @@ pub enum ScanWhat {
     /// Objects, original bytes and stored bytes of the whole bucket.
     #[default]
     Totals,
+    /// The delta sizes of each folder against its reference.
+    DeltaEfficiency,
 }
 
 impl ScanWhat {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Totals => "totals",
+            Self::DeltaEfficiency => "delta_efficiency",
         }
     }
 }
@@ -288,7 +296,6 @@ pub(crate) async fn run_scan(
     job: &JobRun,
 ) -> Result<(), Stop> {
     let params = parse_params(job.params.as_deref())?;
-    let bucket = params.bucket.as_str();
     // Test seam: hold the run before its walk, so a test can act on it.
     let stall = crate::maintenance::paged::object_stall_ms();
     if stall > 0 {
@@ -298,13 +305,95 @@ pub(crate) async fn run_scan(
             tokio::time::sleep(FLUSH_EVERY).await;
         }
     }
+    match params.what {
+        ScanWhat::Totals => run_totals(state, db, run, job, &params.bucket).await,
+        ScanWhat::DeltaEfficiency => run_efficiency(state, db, run, job, &params.bucket).await,
+    }
+}
+
+/// Drive `walk` to its end, writing `progress()` to the run row every
+/// [`FLUSH_EVERY`]. A stop or the shutdown drops the walk: `Err(Stop)`.
+async fn drive<T>(
+    db: &Arc<Mutex<JobsDb>>,
+    run: &RunCtx,
+    job_id: i64,
+    walk: impl Future<Output = T>,
+    progress: impl Fn() -> Option<RunCounters>,
+) -> Result<T, Stop> {
+    tokio::pin!(walk);
+    let mut tick = tokio::time::interval(FLUSH_EVERY);
+    loop {
+        tokio::select! {
+            r = &mut walk => return Ok(r),
+            _ = tick.tick() => {
+                if let Some(c) = progress() {
+                    let _ = db.lock().await.jobs().oneoff_update_progress(job_id, LISTING, &c, None);
+                }
+                if run.control.stop_now().is_some() || crate::shutdown::is_shutting_down() {
+                    break;
+                }
+            }
+        }
+    }
+    run.control.check().await?;
+    crate::jobs::stop_if_shutting_down()?;
+    Err(Stop::Failed("the scan stopped before its end".into()))
+}
+
+/// The result a completed scan keeps.
+struct Kept<'a, R> {
+    what: ScanWhat,
+    result: &'a R,
+    completed_at: DateTime<Utc>,
+}
+
+/// Keep `kept` as the result of `bucket` and settle the run as completed
+/// with `final_counters` and `note`.
+async fn complete<R: Serialize>(
+    db: &Arc<Mutex<JobsDb>>,
+    job: &JobRun,
+    bucket: &str,
+    kept: Kept<'_, R>,
+    final_counters: &RunCounters,
+    note: &str,
+) -> Result<(), Stop> {
+    let Kept {
+        what,
+        result,
+        completed_at,
+    } = kept;
+    let json = serde_json::to_string(result)
+        .map_err(|e| format!("could not serialize the scan result: {e}"))?;
+    let db = db.lock().await;
+    let jobs = db.jobs();
+    jobs.scan_result_save(
+        bucket,
+        what.as_str(),
+        job.id,
+        completed_at.timestamp(),
+        &json,
+    )
+    .map_err(|e| Stop::FailedTransient(format!("could not keep the scan result: {e}")))?;
+    let _ = jobs.oneoff_update_progress(job.id, LISTING, final_counters, None);
+    jobs.oneoff_finish(job.id, RunStatus::Completed, Some(note))
+        .map_err(|e| Stop::FailedTransient(format!("could not settle the scan run: {e}")))?;
+    Ok(())
+}
+
+/// The totals scan of `bucket`.
+async fn run_totals(
+    state: &Arc<AppState>,
+    db: &Arc<Mutex<JobsDb>>,
+    run: &RunCtx,
+    job: &JobRun,
+    bucket: &str,
+) -> Result<(), Stop> {
     let started_at = Utc::now();
     let started = std::time::Instant::now();
     // The ticket marks the scan start: a write that lands while the scan
     // runs is kept on top of the scan result (H14b).
     let usage = state.bucket_usage.clone();
     let ticket = usage.as_deref().map(|u| u.begin_scan(bucket));
-    let cancel = CancellationToken::new();
     let latest = Arc::new(parking_lot::Mutex::new(None::<RunCounters>));
     let opts = super::savings::TotalsScanOpts {
         prefix: "",
@@ -312,7 +401,7 @@ pub(crate) async fn run_scan(
         ref_limit: None,
         head_unknown: true,
         folder_totals: false,
-        cancel: Some(&cancel),
+        cancel: None,
     };
     let on_page = {
         let latest = latest.clone();
@@ -325,31 +414,17 @@ pub(crate) async fn run_scan(
             ));
         }
     };
-    let scan = super::savings::scan_totals(state, bucket, opts, on_page);
-    tokio::pin!(scan);
-    let mut tick = tokio::time::interval(FLUSH_EVERY);
-    let walked = loop {
-        tokio::select! {
-            r = &mut scan => break r,
-            _ = tick.tick() => {
-                let now = latest.lock().take();
-                if let Some(c) = now {
-                    let _ = db.lock().await.jobs().oneoff_update_progress(job.id, LISTING, &c, None);
-                }
-                if run.control.stop_now().is_some() || crate::shutdown::is_shutting_down() {
-                    cancel.cancel();
-                }
-            }
-        }
-    };
-    let scan = match walked {
+    let walk = super::savings::scan_totals(state, bucket, opts, on_page);
+    let scan = match drive(db, run, job.id, walk, || latest.lock().take()).await? {
         Ok(s) => s,
-        Err(super::savings::TotalsScanError::Cancelled) => {
-            run.control.check().await?;
-            crate::jobs::stop_if_shutting_down()?;
-            return Err(Stop::Failed("the scan stopped before its end".into()));
+        Err(e) => {
+            return Err(Stop::Failed(match e {
+                super::savings::TotalsScanError::Failed(e) => e,
+                super::savings::TotalsScanError::Cancelled => {
+                    "the scan stopped before its end".into()
+                }
+            }))
         }
-        Err(super::savings::TotalsScanError::Failed(e)) => return Err(Stop::Failed(e)),
     };
     // A cancel that landed after the walk's last check still wins, before
     // the usage counter changes.
@@ -379,39 +454,59 @@ pub(crate) async fn run_scan(
         estimated: scan.estimated,
         job_id: job.id,
     };
-    let json = serde_json::to_string(&result)
-        .map_err(|e| format!("could not serialize the scan result: {e}"))?;
     let pages = latest.lock().take().map_or(job.counters.pages, |c| c.pages);
-    let db = db.lock().await;
-    let jobs = db.jobs();
-    jobs.scan_result_save(
-        bucket,
-        params.what.as_str(),
-        job.id,
-        completed_at.timestamp(),
-        &json,
-    )
-    .map_err(|e| Stop::FailedTransient(format!("could not keep the scan result: {e}")))?;
-    let _ = jobs.oneoff_update_progress(
-        job.id,
-        LISTING,
-        &counters(
-            result.total_objects,
-            result.total_original_bytes,
-            result.total_stored_bytes,
-            pages.clamp(0, i64::from(u32::MAX)) as u32,
-        ),
-        None,
+    let last = counters(
+        result.total_objects,
+        result.total_original_bytes,
+        result.total_stored_bytes,
+        pages.clamp(0, i64::from(u32::MAX)) as u32,
     );
-    jobs.oneoff_finish(job.id, RunStatus::Completed, Some(&result_note(&result)))
-        .map_err(|e| Stop::FailedTransient(format!("could not settle the scan run: {e}")))?;
-    Ok(())
+    let note = result_note(&result);
+    let kept = Kept {
+        what: ScanWhat::Totals,
+        result: &result,
+        completed_at,
+    };
+    complete(db, job, bucket, kept, &last, &note).await
+}
+
+/// The compression-health scan of `bucket`. `processed` counts the listed keys.
+async fn run_efficiency(
+    state: &Arc<AppState>,
+    db: &Arc<Mutex<JobsDb>>,
+    run: &RunCtx,
+    job: &JobRun,
+    bucket: &str,
+) -> Result<(), Stop> {
+    let listed = Arc::new(AtomicU64::new(0));
+    let flushed = AtomicU64::new(u64::MAX);
+    let progress = || {
+        let n = listed.load(Ordering::Relaxed);
+        (flushed.swap(n, Ordering::Relaxed) != n).then(|| counters(n, 0, 0, 0))
+    };
+    let walk = super::delta_efficiency::scan_bucket(state, bucket, &listed);
+    let result = drive(db, run, job.id, walk, progress)
+        .await?
+        .map_err(Stop::Failed)?;
+    run.control.check().await?;
+    let last = counters(listed.load(Ordering::Relaxed), 0, 0, 0);
+    let note = super::delta_efficiency::result_note(&result);
+    let kept = Kept {
+        what: ScanWhat::DeltaEfficiency,
+        result: &result,
+        completed_at: result.computed_at,
+    };
+    complete(db, job, bucket, kept, &last, &note).await
 }
 
 // ─── The status ──────────────────────────────────────────────────────
 
 /// The kept `what` result of `bucket`, if one parses.
-fn kept_result(db: &JobsDb, bucket: &str, what: ScanWhat) -> Option<ScanResult> {
+pub(crate) fn kept_result<T: DeserializeOwned>(
+    db: &JobsDb,
+    bucket: &str,
+    what: ScanWhat,
+) -> Option<T> {
     let row = db
         .jobs()
         .scan_result(bucket, what.as_str())
@@ -618,12 +713,17 @@ mod tests {
     use crate::jobs::OneoffLease;
     use crate::usage_scanner::test_support::{counted_state, put_raw};
 
-    /// A claimed scan of bucket `b`, and its run context.
+    /// A claimed totals scan of bucket `b`, and its run context.
     fn claimed_scan() -> (Arc<Mutex<JobsDb>>, JobRun, RunCtx) {
+        claimed(ScanWhat::Totals)
+    }
+
+    /// A claimed `what` scan of bucket `b`, and its run context.
+    fn claimed(what: ScanWhat) -> (Arc<Mutex<JobsDb>>, JobRun, RunCtx) {
         let db = JobsDb::in_memory("testpass").unwrap();
         let p = ScanParams {
             bucket: "b".into(),
-            what: ScanWhat::Totals,
+            what,
         };
         let json = serde_json::to_string(&p).unwrap();
         db.jobs()
@@ -673,7 +773,7 @@ mod tests {
         run_scan(&state, &db, &run, &job).await.unwrap();
         let counter = usage.read("b").unwrap().unwrap();
         assert_eq!(counter.object_count, 4, "the scan replaced the counter");
-        let kept = kept_result(&*db.lock().await, "b", ScanWhat::Totals).unwrap();
+        let kept = kept_result::<ScanResult>(&*db.lock().await, "b", ScanWhat::Totals).unwrap();
         assert_eq!((kept.total_objects, kept.job_id), (4, job.id));
         assert!(kept.total_reference_bytes > 0 && !kept.estimated);
         let r = row(&db, job.id).await;
@@ -712,7 +812,7 @@ mod tests {
             ),
             "an estimate overwrote the counter"
         );
-        let kept = kept_result(&*db.lock().await, "b", ScanWhat::Totals).unwrap();
+        let kept = kept_result::<ScanResult>(&*db.lock().await, "b", ScanWhat::Totals).unwrap();
         assert!(kept.estimated);
         assert_eq!(kept.total_objects, 5);
         assert!(row(&db, job.id).await.note.unwrap().contains("an estimate"));
@@ -739,7 +839,7 @@ mod tests {
         fake.fail("LIST", "", 500, "InternalError", u32::MAX);
         let stop = run_scan(&state, &db, &run, &job).await.unwrap_err();
         assert!(matches!(stop, Stop::Failed(_)), "{stop:?}");
-        let kept = kept_result(&*db.lock().await, "b", ScanWhat::Totals).unwrap();
+        let kept = kept_result::<ScanResult>(&*db.lock().await, "b", ScanWhat::Totals).unwrap();
         assert_eq!(kept.total_objects, 9, "the previous result stays");
     }
 
@@ -766,7 +866,81 @@ mod tests {
             at.elapsed() < Duration::from_millis(1_500),
             "the walk ran on"
         );
-        assert!(kept_result(&*db.lock().await, "b", ScanWhat::Totals).is_none());
+        assert!(kept_result::<ScanResult>(&*db.lock().await, "b", ScanWhat::Totals).is_none());
         assert_eq!(usage.read("b").unwrap().unwrap().object_count, 7);
+    }
+
+    /// A compression-health scan keeps its report per bucket, apart from
+    /// the totals, and settles its run with the listed keys and a note.
+    #[tokio::test]
+    async fn a_completed_efficiency_scan_keeps_its_report() {
+        let (state, _fake, _, usage) = counted_state().await;
+        let engine = state.engine.load_full();
+        crate::deltaglider::store_deltas(&engine, "r", 3).await;
+        usage.apply_delta("b", 7, 70, 7);
+        usage.flush_pending();
+        let before = usage.read("b").unwrap().unwrap().object_count;
+        let (db, job, run) = claimed(ScanWhat::DeltaEfficiency);
+        run_scan(&state, &db, &run, &job).await.unwrap();
+        let db = db.lock().await;
+        let kept: super::super::delta_efficiency::EfficiencyResponse =
+            kept_result(&db, "b", ScanWhat::DeltaEfficiency).expect("the report is kept");
+        assert_eq!(kept.reported_deltaspaces, 1, "{kept:?}");
+        assert_eq!(kept.reports[0].deltas, 3, "{kept:?}");
+        assert!(kept_result::<ScanResult>(&db, "b", ScanWhat::Totals).is_none());
+        let r = db.jobs().run(job.id).unwrap().unwrap();
+        assert_eq!(r.status, RunStatus::Completed);
+        assert!(r.counters.processed >= 3, "{:?}", r.counters);
+        assert_eq!(
+            r.note.as_deref(),
+            Some("1 of 1 folder holds deltas; 0 need a new reference")
+        );
+        let after = usage.read("b").unwrap().unwrap().object_count;
+        assert_eq!(after, before, "the counter is not its business");
+    }
+
+    /// A failed listing fails the compression-health run and keeps no report.
+    #[tokio::test]
+    async fn a_failed_efficiency_listing_fails_the_run() {
+        let (state, fake, endpoint, _) = counted_state().await;
+        put_raw(&endpoint, "a.txt", b"x").await;
+        fake.fail("LIST", "", 503, "SlowDown", u32::MAX);
+        let (db, job, run) = claimed(ScanWhat::DeltaEfficiency);
+        let stop = run_scan(&state, &db, &run, &job).await.unwrap_err();
+        assert!(
+            matches!(stop, Stop::Failed(ref e) if !e.is_empty()),
+            "{stop:?}"
+        );
+        let db = db.lock().await;
+        assert!(
+            kept_result::<super::super::delta_efficiency::EfficiencyResponse>(
+                &db,
+                "b",
+                ScanWhat::DeltaEfficiency
+            )
+            .is_none()
+        );
+    }
+
+    /// A cancel stops the compression-health walk mid-listing.
+    #[tokio::test]
+    async fn a_cancel_stops_the_efficiency_walk() {
+        let (state, fake, endpoint, _) = counted_state().await;
+        put_raw(&endpoint, "a.txt", b"x").await;
+        fake.set_delay_ms("LIST", 2_000);
+        let (db, job, mut run) = claimed(ScanWhat::DeltaEfficiency);
+        run.control.watch(Duration::from_millis(20)).await;
+        db.lock()
+            .await
+            .jobs()
+            .oneoff_request_cancel(job.id)
+            .unwrap();
+        let at = std::time::Instant::now();
+        let stop = run_scan(&state, &db, &run, &job).await.unwrap_err();
+        assert!(matches!(stop, Stop::Cancelled), "{stop:?}");
+        assert!(
+            at.elapsed() < Duration::from_millis(1_500),
+            "the walk ran on"
+        );
     }
 }

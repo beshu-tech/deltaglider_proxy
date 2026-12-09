@@ -13,36 +13,29 @@
 //! prefix into a coarse health bucket. Re-uploading a flagged prefix
 //! via the proxy picks a better seed and recovers the savings.
 //!
-//! ## Concurrency model
+//! ## The scan is a job
 //!
-//! Mirrors [`crate::usage_scanner::UsageScanner`] — same
-//! background-task + cache + dedup shape so an operator clicking
-//! "Scan" doesn't accidentally fan out a dozen parallel scans on a
-//! flaky page-reload, and so a fresh page-load on a previously
-//! scanned bucket gets an instant answer from cache.
-//!
-//! - [`DeltaEfficiencyScanner::get`]: read cached result for a
-//!   `(bucket, min_deltas)` pair if present and not stale.
-//! - [`DeltaEfficiencyScanner::is_scanning`]: tell the UI whether to
-//!   poll vs. show empty-state.
-//! - [`DeltaEfficiencyScanner::enqueue_scan`]: spawn a background
-//!   scan if not already running. RAII-cleaned dedup key (panic-safe,
-//!   same fix as `usage_scanner::ScanInProgressGuard`).
+//! The walk ([`scan_bucket`]) runs as a `scan` job with `what:
+//! delta_efficiency` (`super::bucket_scan`): one active scan per bucket, a
+//! kept result per bucket in the jobs DB. [`get_delta_efficiency`] only
+//! reads: the active run, the kept result, or the failure of the newest run.
 //!
 //! ## Pure-function core
 //!
 //! [`classify_deltaspace`] takes only `(reference_size, &[delta_size])`
 //! and returns an [`Efficiency`] verdict. No I/O, fully unit-testable.
 
+use super::bucket_scan::{ScanParams, ScanWhat};
 use super::path_guard::{AdminBucket, AdminObjectPath};
 use crate::api::admin::extract::{AdminJson, AdminQuery};
+use crate::config_db::job_store::{JobRun, RunStatus};
+use crate::jobs::Kind;
 use crate::storage::StorageBackend;
 use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 use chrono::{DateTime, Utc};
 use futures::{FutureExt, StreamExt};
-use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tracing::{debug, warn};
@@ -51,10 +44,9 @@ use super::{AdminError, AdminState};
 use crate::api::handlers::AppState;
 use crate::types::{FileMetadata, StorageInfo};
 
-/// Cache TTL. A scan of a large bucket on a slow backend takes minutes, so
-/// its result must outlive the scan: with the old 5 minutes, a result that
-/// landed after the UI stopped polling expired unseen, and the next visit
-/// started the whole scan again. Re-scan forces a new one.
+/// How long a kept result is shown. A scan of a large bucket on a slow
+/// backend takes minutes, so its result must outlive the scan. Re-scan
+/// starts a new one.
 const CACHE_TTL_SECS: i64 = 3600;
 
 // ─── Pure-function core ──────────────────────────────────────────────
@@ -247,206 +239,76 @@ impl EfficiencyResponse {
     }
 }
 
-// ─── Background scanner with cache + dedup ──────────────────────────
+// ─── The walk ───────────────────────────────────────────────────────
 
-/// Background scanner. Same `Arc<RwLock<...>>` shape as
-/// [`UsageScanner`](crate::usage_scanner::UsageScanner) — one cache
-/// (`bucket` → `EfficiencyResponse`), one dedup set.
-pub struct DeltaEfficiencyScanner {
-    cache: Arc<RwLock<HashMap<String, EfficiencyResponse>>>,
-    /// The running scans, with the number of keys each one listed so far.
-    scanning: Arc<RwLock<HashMap<String, Arc<AtomicU64>>>>,
-    /// Scans that failed a short time ago. A GET in this window answers
-    /// the failure and starts no new scan (before, every poll after a
-    /// failure started another full bucket scan).
-    failures: crate::usage_scanner::ScanFailures,
-}
-
-impl Default for DeltaEfficiencyScanner {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// RAII guard mirroring `UsageScanner::ScanInProgressGuard` — clears
-/// the dedup entry on drop, including drop-on-panic. Without this, a
-/// panic in the scan future would leave the bucket permanently marked
-/// "in progress" until process restart.
-struct ScanInProgressGuard {
-    scanner: Arc<DeltaEfficiencyScanner>,
-    key: String,
-}
-
-impl Drop for ScanInProgressGuard {
-    fn drop(&mut self) {
-        self.scanner.scanning.write().remove(&self.key);
-    }
-}
-
-impl DeltaEfficiencyScanner {
-    pub fn new() -> Self {
-        Self {
-            cache: Arc::new(RwLock::new(HashMap::new())),
-            scanning: Arc::new(RwLock::new(HashMap::new())),
-            failures: Default::default(),
+/// Walk every deltaspace in `bucket` and build the efficiency
+/// response, with a report for every deltaspace that holds a delta
+/// (`min_deltas` filters on read, `EfficiencyResponse::with_min_deltas`).
+/// `listed` counts the listed keys while the walk runs.
+///
+/// ## Cost model
+///
+/// ONE lite listing of the bucket, paged by [`LIST_PAGE_KEYS`] keys
+/// (one LIST request each on S3), grouped by directory in memory. **No
+/// HEAD**: the listing carries the delta sizes and the `reference.bin`
+/// baselines. Memory per directory is one size per delta.
+///
+/// A bucket that does not fit in one page is read as
+/// [`SCAN_RANGES`] key ranges, [`SCAN_PARALLEL`] at a time: one page
+/// waits for the one before it, so on a backend that answers a page in
+/// seconds a 100 000-key bucket took minutes read in one sequence
+/// (prod: more than the 300 s the UI waited). The ranges add about one
+/// request each, for the page that crosses the end of a range.
+pub(crate) async fn scan_bucket(
+    s3_state: &AppState,
+    bucket: &str,
+    listed: &AtomicU64,
+) -> Result<EfficiencyResponse, String> {
+    let storage = || s3_state.engine.load_full();
+    let first = list_page(&storage(), bucket, None).await?;
+    listed.fetch_add(first.objects.len() as u64, Ordering::Relaxed);
+    let mut dirs = BTreeMap::new();
+    fold_page(&mut dirs, &first, None);
+    let rest = match &first.next_start_after {
+        Some(next) => {
+            let seeds = coarsen(partition_seeds(&storage(), bucket).await, SCAN_RANGES);
+            ranges_after(next, seeds)
         }
-    }
+        None => Vec::new(),
+    };
 
-    /// Read the cached scan of `bucket` if present AND younger than
-    /// `CACHE_TTL_SECS`, filtered to `min_deltas` (the filter applies on
-    /// read, so another value never repeats the scan). Stale entries are
-    /// ignored on read; they get overwritten by the next scan.
-    pub fn get(&self, bucket: &str, min_deltas: usize) -> Option<EfficiencyResponse> {
-        let cache = self.cache.read();
-        let entry = cache.get(bucket)?.clone();
-        let age = Utc::now()
-            .signed_duration_since(entry.computed_at)
-            .num_seconds();
-        if age > CACHE_TTL_SECS {
-            return None;
-        }
-        Some(EfficiencyResponse {
-            cached: true,
-            ..entry.with_min_deltas(min_deltas)
+    // Built before the stream: a closure that returns a borrowing future
+    // inside `tokio::spawn` is not general enough for the compiler.
+    let jobs: Vec<_> = rest
+        .into_iter()
+        .map(|range| {
+            let engine = storage();
+            async move { scan_range(&engine, bucket, range, listed).await }.boxed()
         })
-    }
-
-    pub fn is_scanning(&self, bucket: &str) -> bool {
-        self.scanning.read().contains_key(bucket)
-    }
-
-    /// The keys that the running scan of `bucket` listed so far, or `None`
-    /// when no scan runs. The UI shows it and judges a stall by it.
-    pub fn listed_keys(&self, bucket: &str) -> Option<u64> {
-        self.scanning
-            .read()
-            .get(bucket)
-            .map(|n| n.load(Ordering::Relaxed))
-    }
-
-    /// The error of the last scan of `bucket`, when it failed a short time
-    /// ago and no new scan runs.
-    pub fn failure(&self, bucket: &str) -> Option<String> {
-        if self.is_scanning(bucket) {
-            return None;
+        .collect();
+    let ranges = futures::stream::iter(jobs).buffer_unordered(SCAN_PARALLEL);
+    futures::pin_mut!(ranges);
+    while let Some(part) = ranges.next().await {
+        for (dir, stats) in part? {
+            dirs.entry(dir).or_default().merge(stats);
         }
-        self.failures.get(bucket)
     }
 
-    /// Spawn a background scan of `bucket` if none is running. Returns
-    /// true if a new scan was started, false if one was already in flight.
-    pub fn enqueue_scan(self: &Arc<Self>, bucket: String, s3_state: Arc<AppState>) -> bool {
-        // Dedup: skip if already scanning this bucket.
-        let listed = Arc::new(AtomicU64::new(0));
-        {
-            let mut scanning = self.scanning.write();
-            if scanning.contains_key(&bucket) {
-                debug!(bucket = %bucket, "Delta-efficiency scan already in progress, skipping");
-                return false;
-            }
-            scanning.insert(bucket.clone(), Arc::clone(&listed));
-        }
-        self.failures.clear(&bucket);
-
-        let scanner = Arc::clone(self);
-        tokio::spawn(async move {
-            debug!(bucket = %bucket, "Starting delta-efficiency scan");
-
-            let _scan_guard = ScanInProgressGuard {
-                scanner: scanner.clone(),
-                key: bucket.clone(),
-            };
-
-            match Self::scan_bucket(&s3_state, &bucket, &listed).await {
-                Ok(entry) => {
-                    debug!(
-                        bucket = %bucket,
-                        scanned = entry.scanned_deltaspaces,
-                        reported = entry.reported_deltaspaces,
-                        "Delta-efficiency scan complete"
-                    );
-                    scanner.cache.write().insert(bucket.clone(), entry);
-                }
-                Err(e) => {
-                    warn!(bucket = %bucket, error = %e, "Delta-efficiency scan failed");
-                    // Recorded before the guard clears the dedup key.
-                    scanner.failures.record(&bucket, e);
-                }
-            }
-            // _scan_guard drops here, removing the dedup key.
-        });
-
-        true
-    }
-
-    /// Walk every deltaspace in `bucket` and build the efficiency
-    /// response, with a report for every deltaspace that holds a delta
-    /// (`min_deltas` filters on read, [`Self::get`]).
-    ///
-    /// ## Cost model
-    ///
-    /// ONE lite listing of the bucket, paged by [`LIST_PAGE_KEYS`] keys
-    /// (one LIST request each on S3), grouped by directory in memory. **No
-    /// HEAD**: the listing carries the delta sizes and the `reference.bin`
-    /// baselines. Memory per directory is one size per delta.
-    ///
-    /// A bucket that does not fit in one page is read as
-    /// [`SCAN_RANGES`] key ranges, [`SCAN_PARALLEL`] at a time: one page
-    /// waits for the one before it, so on a backend that answers a page in
-    /// seconds a 100 000-key bucket took minutes read in one sequence
-    /// (prod: more than the 300 s the UI waited). The ranges add about one
-    /// request each, for the page that crosses the end of a range.
-    async fn scan_bucket(
-        s3_state: &AppState,
-        bucket: &str,
-        listed: &AtomicU64,
-    ) -> Result<EfficiencyResponse, String> {
-        let storage = || s3_state.engine.load_full();
-        let first = list_page(&storage(), bucket, None).await?;
-        listed.fetch_add(first.objects.len() as u64, Ordering::Relaxed);
-        let mut dirs = BTreeMap::new();
-        fold_page(&mut dirs, &first, None);
-        let rest = match &first.next_start_after {
-            Some(next) => {
-                let seeds = coarsen(partition_seeds(&storage(), bucket).await, SCAN_RANGES);
-                ranges_after(next, seeds)
-            }
-            None => Vec::new(),
-        };
-
-        // Built before the stream: a closure that returns a borrowing future
-        // inside `tokio::spawn` is not general enough for the compiler.
-        let jobs: Vec<_> = rest
-            .into_iter()
-            .map(|range| {
-                let engine = storage();
-                async move { scan_range(&engine, bucket, range, listed).await }.boxed()
-            })
-            .collect();
-        let ranges = futures::stream::iter(jobs).buffer_unordered(SCAN_PARALLEL);
-        futures::pin_mut!(ranges);
-        while let Some(part) = ranges.next().await {
-            for (dir, stats) in part? {
-                dirs.entry(dir).or_default().merge(stats);
-            }
-        }
-
-        let scanned = dirs.len();
-        let mut reports: Vec<DeltaspaceReport> = dirs
-            .into_iter()
-            .filter_map(|(prefix, stats)| stats.report(bucket, prefix, 1))
-            .collect();
-        sort_reports_worst_first(&mut reports);
-        Ok(EfficiencyResponse {
-            bucket: bucket.to_string(),
-            scanned_deltaspaces: scanned,
-            reported_deltaspaces: reports.len(),
-            min_deltas: 1,
-            reports,
-            computed_at: Utc::now(),
-            cached: false,
-        })
-    }
+    let scanned = dirs.len();
+    let mut reports: Vec<DeltaspaceReport> = dirs
+        .into_iter()
+        .filter_map(|(prefix, stats)| stats.report(bucket, prefix, 1))
+        .collect();
+    sort_reports_worst_first(&mut reports);
+    Ok(EfficiencyResponse {
+        bucket: bucket.to_string(),
+        scanned_deltaspaces: scanned,
+        reported_deltaspaces: reports.len(),
+        min_deltas: 1,
+        reports,
+        computed_at: Utc::now(),
+        cached: false,
+    })
 }
 
 /// The keys `after < key < before` of a bucket (`None`: unbounded).
@@ -780,111 +642,97 @@ pub struct EfficiencyQuery {
     pub min_deltas: Option<usize>,
 }
 
-/// `GET /_/api/admin/diagnostics/delta-efficiency?bucket=X&min_deltas=N`
-///
-/// Returns:
-/// * `200 OK` with the full response when a fresh cached result
-///   (or one we just computed inline) is available.
-/// * `202 Accepted` with `{ scanning: true }` when no fresh cache
-///   exists and a background scan is now running. The frontend
-///   should poll the same endpoint until it gets a 200.
-/// * `202 Accepted` with `{ scanning: false, status: "scan_failed",
-///   error }` when the last scan failed a short time ago. No new scan
-///   starts until the failure expires or `POST .../scan` asks for one.
-pub async fn get_delta_efficiency(
-    State(state): State<Arc<AdminState>>,
-    AdminQuery(q): AdminQuery<EfficiencyQuery>,
-) -> impl IntoResponse {
-    let bucket = match q.bucket.admit(&state) {
-        Ok(b) => b,
-        Err(e) => return e.into_response(),
-    };
-    let min_deltas = clamp_min_deltas(q.min_deltas);
+/// PURE: the note of a completed compression-health scan.
+pub(crate) fn result_note(r: &EfficiencyResponse) -> String {
+    let poor = r
+        .reports
+        .iter()
+        .filter(|x| matches!(x.efficiency, Efficiency::Poor | Efficiency::NoReference))
+        .count();
+    let (with, all) = (r.reported_deltaspaces, r.scanned_deltaspaces);
+    let folders = if all == 1 { "folder" } else { "folders" };
+    let hold = if with == 1 { "holds" } else { "hold" };
+    let need = if poor == 1 { "needs" } else { "need" };
+    format!("{with} of {all} {folders} {hold} deltas; {poor} {need} a new reference")
+}
 
-    // Cache hit → return immediately.
-    if let Some(cached) = state.delta_efficiency_scanner.get(&bucket, min_deltas) {
-        return (StatusCode::OK, Json(cached)).into_response();
-    }
-    if let Some(body) = failed_scan_body(&state.delta_efficiency_scanner, &bucket, min_deltas) {
-        return (StatusCode::ACCEPTED, Json(body)).into_response();
-    }
-
-    // No fresh cache → enqueue a background scan and tell the caller
-    // to poll. Same affordance as `UsageScanner::enqueue_scan` →
-    // `get_usage`'s 404+`scanning: true` shape, but we use 202 here
-    // because "the work has been accepted" is the more accurate
-    // semantic than "not found".
-    let started = state
-        .delta_efficiency_scanner
-        .enqueue_scan(bucket.to_string(), state.s3_state.clone());
-    let scanning = started || state.delta_efficiency_scanner.is_scanning(&bucket);
-
-    (
-        StatusCode::ACCEPTED,
-        Json(serde_json::json!({
+/// PURE: the answer of a GET from the newest scan run of the bucket and its
+/// kept result: the active run, else a kept result younger than
+/// [`CACHE_TTL_SECS`], else the failure of the newest run, else `idle`.
+fn efficiency_answer(
+    bucket: &str,
+    min_deltas: usize,
+    run: Option<&JobRun>,
+    kept: Option<EfficiencyResponse>,
+    now: DateTime<Utc>,
+) -> (StatusCode, serde_json::Value) {
+    let head = |status: &str, scanning: bool| {
+        serde_json::json!({
             "bucket": bucket,
             "min_deltas": min_deltas,
             "scanning": scanning,
-            "status": if started { "scan_started" } else { "scan_already_running" },
-            // Grows while the scan lists; the UI judges a stall by it.
-            "listed_keys": state.delta_efficiency_scanner.listed_keys(&bucket).unwrap_or(0),
-        })),
-    )
-        .into_response()
-}
-
-/// The body of a GET while the last scan of `bucket` failed a short time
-/// ago, or `None` to scan.
-fn failed_scan_body(
-    scanner: &DeltaEfficiencyScanner,
-    bucket: &str,
-    min_deltas: usize,
-) -> Option<serde_json::Value> {
-    let error = scanner.failure(bucket)?;
-    Some(serde_json::json!({
-        "bucket": bucket,
-        "min_deltas": min_deltas,
-        "scanning": false,
-        "status": "scan_failed",
-        "error": error,
-    }))
-}
-
-#[derive(Deserialize)]
-pub struct EfficiencyScanRequest {
-    pub bucket: AdminBucket,
-    #[serde(default)]
-    pub min_deltas: Option<usize>,
-}
-
-/// `POST /_/api/admin/diagnostics/delta-efficiency/scan` — operator
-/// "Re-scan" affordance. Force-enqueues a background scan, ignoring
-/// the cache (the cache will be overwritten on completion). Always
-/// returns 202.
-pub async fn post_delta_efficiency_scan(
-    State(state): State<Arc<AdminState>>,
-    AdminJson(req): AdminJson<EfficiencyScanRequest>,
-) -> axum::response::Response {
-    let bucket = match req.bucket.admit(&state) {
-        Ok(b) => b,
-        Err(e) => return e.into_response(),
+            "status": status,
+        })
     };
-    let min_deltas = clamp_min_deltas(req.min_deltas);
-    let started = state
-        .delta_efficiency_scanner
-        .enqueue_scan(bucket.to_string(), state.s3_state.clone());
-    (
-        StatusCode::ACCEPTED,
-        Json(serde_json::json!({
-            "bucket": bucket,
-            "min_deltas": min_deltas,
-            // Started now or already running: a scan runs either way.
-            "scanning": true,
-            "status": if started { "scan_started" } else { "scan_already_running" },
-            "listed_keys": state.delta_efficiency_scanner.listed_keys(&bucket).unwrap_or(0),
-        })),
-    )
-        .into_response()
+    if let Some(r) = run.filter(|r| r.status.is_active()) {
+        let mut body = head("scan_running", true);
+        // Grows while the scan lists; the UI judges a stall by it.
+        body["listed_keys"] = r.counters.processed.max(0).into();
+        body["job_id"] = r.id.into();
+        return (StatusCode::ACCEPTED, body);
+    }
+    if let Some(k) =
+        kept.filter(|k| now.signed_duration_since(k.computed_at).num_seconds() <= CACHE_TTL_SECS)
+    {
+        let body = EfficiencyResponse {
+            cached: true,
+            ..k.with_min_deltas(min_deltas)
+        };
+        return (
+            StatusCode::OK,
+            serde_json::to_value(body).unwrap_or_default(),
+        );
+    }
+    if let Some(r) = run.filter(|r| r.status != RunStatus::Completed) {
+        let mut body = head("scan_failed", false);
+        body["error"] = r
+            .note
+            .clone()
+            .unwrap_or_else(|| format!("the scan ended as {}", r.status.as_str()))
+            .into();
+        body["job_id"] = r.id.into();
+        return (StatusCode::ACCEPTED, body);
+    }
+    (StatusCode::ACCEPTED, head("idle", false))
+}
+
+/// `GET /_/api/admin/diagnostics/delta-efficiency?bucket=X&min_deltas=N`:
+/// reads only, never starts a scan (a scan starts at `POST /jobs` with
+/// kind `scan`, `what: delta_efficiency`).
+///
+/// * `200 OK` with the kept result when it is younger than 1 hour.
+/// * `202 Accepted` with `{ scanning: true, status: "scan_running",
+///   listed_keys, job_id }` while a scan of the bucket runs.
+/// * `202 Accepted` with `{ scanning: false, status: "scan_failed", error }`
+///   when the newest scan failed or was cancelled.
+/// * `202 Accepted` with `{ scanning: false, status: "idle" }` otherwise.
+pub async fn get_delta_efficiency(
+    State(state): State<Arc<AdminState>>,
+    AdminQuery(q): AdminQuery<EfficiencyQuery>,
+) -> Result<axum::response::Response, AdminError> {
+    let bucket = q.bucket.admit(&state)?;
+    let min_deltas = clamp_min_deltas(q.min_deltas);
+    let plane = state.job_plane()?;
+    let db = plane.db.lock().await;
+    let key = ScanParams {
+        bucket: bucket.to_string(),
+        what: ScanWhat::DeltaEfficiency,
+    }
+    .lease_key();
+    let run = db.jobs().oneoff_latest_by(Kind::Scan, &key, false)?;
+    let kept = super::bucket_scan::kept_result(&db, &bucket, ScanWhat::DeltaEfficiency);
+    let (code, body) = efficiency_answer(&bucket, min_deltas, run.as_ref(), kept, Utc::now());
+    Ok((code, Json(body)).into_response())
 }
 
 // ─── Per-prefix verified scan (HEAD-based, opt-in) ──────────────────
@@ -1179,86 +1027,125 @@ mod tests {
         }
     }
 
-    // ── Cache + dedup behaviour ────────────────────────────────────
+    // ── The answer of a GET ────────────────────────────────────────
 
-    /// Fresh cache entry is returned with `cached: true`.
-    #[test]
-    fn get_returns_cached_with_flag_set() {
-        let scanner = DeltaEfficiencyScanner::new();
-        scanner.cache.write().insert(
-            "bucket".into(),
-            EfficiencyResponse {
-                bucket: "bucket".into(),
-                scanned_deltaspaces: 0,
-                reported_deltaspaces: 0,
-                min_deltas: 3,
-                reports: vec![],
-                computed_at: Utc::now(),
-                cached: false, // stored as false
-            },
-        );
-        let got = scanner.get("bucket", 3).expect("present");
-        assert!(got.cached, "get() must mark response as cached");
-    }
-
-    /// Stale cache entries are ignored on read.
-    #[test]
-    fn get_returns_none_when_entry_is_stale() {
-        let scanner = DeltaEfficiencyScanner::new();
-        scanner.cache.write().insert(
-            "bucket".into(),
-            EfficiencyResponse {
-                bucket: "bucket".into(),
-                scanned_deltaspaces: 0,
-                reported_deltaspaces: 0,
-                min_deltas: 3,
-                reports: vec![],
-                computed_at: Utc::now() - chrono::Duration::seconds(CACHE_TTL_SECS + 1),
-                cached: false,
-            },
-        );
-        assert!(
-            scanner.get("bucket", 3).is_none(),
-            "stale cache entry must be ignored"
-        );
-    }
-
-    /// `is_scanning` reflects the dedup set, one entry per bucket.
-    #[test]
-    fn is_scanning_tracks_dedup() {
-        let scanner = DeltaEfficiencyScanner::new();
-        assert!(!scanner.is_scanning("bucket"));
-        scanner
-            .scanning
-            .write()
-            .insert("bucket".into(), Arc::new(AtomicU64::new(7)));
-        assert!(scanner.is_scanning("bucket"));
-        assert_eq!(scanner.listed_keys("bucket"), Some(7));
-        assert_eq!(scanner.listed_keys("other"), None);
-        assert!(!scanner.is_scanning("other"));
-    }
-
-    /// RAII guard removes its key on drop.
-    #[test]
-    fn scan_guard_clears_dedup_on_drop() {
-        let scanner = Arc::new(DeltaEfficiencyScanner::new());
-        scanner
-            .scanning
-            .write()
-            .insert("bucket".into(), Arc::new(AtomicU64::new(7)));
-        assert!(scanner.is_scanning("bucket"));
-        assert_eq!(scanner.listed_keys("bucket"), Some(7));
-        assert_eq!(scanner.listed_keys("other"), None);
-        {
-            let _g = ScanInProgressGuard {
-                scanner: scanner.clone(),
-                key: "bucket".into(),
-            };
-            // Still in set during guard's lifetime.
-            assert!(scanner.is_scanning("bucket"));
+    fn kept(at: DateTime<Utc>) -> EfficiencyResponse {
+        let report = |prefix: &str, deltas| DeltaspaceReport {
+            bucket: "b".into(),
+            prefix: prefix.into(),
+            deltas,
+            passthrough: 0,
+            reference_bytes: Some(100),
+            total_delta_bytes: 10,
+            total_original_bytes: 0,
+            median_delta_bytes: 60,
+            max_delta_bytes: 60,
+            savings_bytes: 0,
+            efficiency: Efficiency::Poor,
+            ratio_median: Some(0.6),
+            original_size_estimated: true,
+            explanation: String::new(),
+        };
+        EfficiencyResponse {
+            bucket: "b".into(),
+            scanned_deltaspaces: 3,
+            reported_deltaspaces: 2,
+            min_deltas: 1,
+            reports: vec![report("many", 5), report("few", 1)],
+            computed_at: at,
+            cached: false,
         }
-        // Cleared on drop.
-        assert!(!scanner.is_scanning("bucket"));
+    }
+
+    fn scan_run(status: RunStatus, note: Option<&str>) -> JobRun {
+        let mut r = JobRun::oneoff_for_test("scan", "b", status, "listing");
+        r.counters.processed = 42;
+        r.note = note.map(Into::into);
+        r
+    }
+
+    /// A kept result younger than an hour is served, marked cached and
+    /// filtered on read: one scan serves every `min_deltas`.
+    #[test]
+    fn a_fresh_kept_result_is_served_for_every_min_deltas() {
+        let now = Utc::now();
+        let (code, three) = efficiency_answer("b", 3, None, Some(kept(now)), now);
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(
+            (
+                three["reported_deltaspaces"].as_u64(),
+                three["cached"].as_bool()
+            ),
+            (Some(1), Some(true))
+        );
+        let (_, one) = efficiency_answer("b", 1, None, Some(kept(now)), now);
+        assert_eq!(
+            (
+                one["reported_deltaspaces"].as_u64(),
+                one["min_deltas"].as_u64()
+            ),
+            (Some(2), Some(1))
+        );
+    }
+
+    /// A kept result older than an hour is not served, and a GET starts no scan.
+    #[test]
+    fn a_stale_kept_result_is_idle() {
+        let now = Utc::now();
+        let old = now - chrono::Duration::seconds(CACHE_TTL_SECS + 1);
+        let (code, body) = efficiency_answer("b", 3, None, Some(kept(old)), now);
+        assert_eq!(code, StatusCode::ACCEPTED);
+        assert_eq!(
+            (body["status"].as_str(), body["scanning"].as_bool()),
+            (Some("idle"), Some(false))
+        );
+        let done = scan_run(RunStatus::Completed, None);
+        assert_eq!(
+            efficiency_answer("b", 3, Some(&done), None, now).1["status"],
+            "idle"
+        );
+    }
+
+    /// An active run is answered with its listed keys, before a kept result.
+    #[test]
+    fn an_active_scan_is_answered_with_its_listed_keys() {
+        let now = Utc::now();
+        let run = scan_run(RunStatus::Running, None);
+        let (code, body) = efficiency_answer("b", 3, Some(&run), Some(kept(now)), now);
+        assert_eq!(code, StatusCode::ACCEPTED);
+        assert_eq!(body["status"], "scan_running", "{body}");
+        assert_eq!(
+            (body["listed_keys"].as_i64(), body["job_id"].as_i64()),
+            (Some(42), Some(run.id))
+        );
+    }
+
+    /// The newest run failed: its note is the error, unless a fresh result is kept.
+    #[test]
+    fn a_failed_newest_scan_is_answered_with_its_note() {
+        let now = Utc::now();
+        let failed = scan_run(RunStatus::Failed, Some("listing b failed: 503"));
+        let (code, body) = efficiency_answer("b", 3, Some(&failed), None, now);
+        assert_eq!(code, StatusCode::ACCEPTED);
+        assert_eq!(
+            (body["status"].as_str(), body["error"].as_str()),
+            (Some("scan_failed"), Some("listing b failed: 503"))
+        );
+        let cancelled = scan_run(RunStatus::Cancelled, None);
+        let (_, body) = efficiency_answer("b", 3, Some(&cancelled), None, now);
+        assert_eq!(body["error"], "the scan ended as cancelled");
+        assert_eq!(
+            efficiency_answer("b", 3, Some(&failed), Some(kept(now)), now).0,
+            StatusCode::OK
+        );
+    }
+
+    #[test]
+    fn the_note_counts_the_folders_that_need_a_new_reference() {
+        assert_eq!(
+            result_note(&kept(Utc::now())),
+            "2 of 3 folders hold deltas; 2 need a new reference"
+        );
     }
 
     // ── build_report_for_prefix ────────────────────────────────────
@@ -1692,9 +1579,7 @@ mod tests {
         put_raw_many(&endpoint, delta_folders(50, 9)).await;
         let state = AppState::for_tests(engine);
         fake.clear();
-        let r = DeltaEfficiencyScanner::scan_bucket(&state, "b", &AtomicU64::new(0))
-            .await
-            .unwrap();
+        let r = scan_bucket(&state, "b", &AtomicU64::new(0)).await.unwrap();
         let lists = scope_lists(&fake);
         assert!(
             lists.len() <= 2,
@@ -1721,9 +1606,7 @@ mod tests {
         let state = AppState::for_tests(engine);
         fake.clear();
         let listed = AtomicU64::new(0);
-        let r = DeltaEfficiencyScanner::scan_bucket(&state, "b", &listed)
-            .await
-            .unwrap();
+        let r = scan_bucket(&state, "b", &listed).await.unwrap();
         assert_eq!(r.scanned_deltaspaces, 61, "60 folders and the root");
         assert_eq!(r.reported_deltaspaces, 60);
         for report in &r.reports {
@@ -1768,59 +1651,5 @@ mod tests {
         assert_eq!(few.len(), 7, "8 ranges need 7 boundaries");
         assert!(few.windows(2).all(|w| w[0] < w[1]));
         assert_eq!(coarsen(seeds[..5].to_vec(), 8), seeds[..5].to_vec());
-    }
-
-    /// Cockroach scan (ui.md I): `min_deltas` was part of the cache key, so
-    /// each value repeated the same walk.
-    #[tokio::test]
-    async fn one_scan_serves_every_min_deltas() {
-        let (engine, _fake, endpoint) = fake_s3_engine().await;
-        let mut keys = delta_folders(1, 5);
-        keys.extend(["two/reference.bin".into(), "two/a.zip.delta".into()]);
-        keys.push("two/b.zip.delta".into());
-        put_raw_many(&endpoint, keys).await;
-        let state = AppState::for_tests(engine);
-        let scanner = Arc::new(DeltaEfficiencyScanner::new());
-        assert!(scanner.enqueue_scan("b".into(), state.clone()));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while scanner.is_scanning("b") {
-            assert!(std::time::Instant::now() < deadline, "the scan never ended");
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let three = scanner.get("b", 3).expect("the scan result is cached");
-        assert_eq!(three.reported_deltaspaces, 1);
-        let one = scanner
-            .get("b", 1)
-            .expect("another min_deltas reads the same cached scan");
-        assert_eq!((one.reported_deltaspaces, one.min_deltas), (2, 1));
-    }
-
-    /// A failed scan was only logged: every poll after it found no cache
-    /// and started a new full bucket scan (one every 3 s from the panel).
-    /// The failure is now answered, and no scan starts while it is recent.
-    #[tokio::test]
-    async fn a_failed_scan_is_answered_without_a_new_scan() {
-        let (engine, fake, endpoint) = fake_s3_engine().await;
-        put_raw_many(&endpoint, delta_folders(1, 3)).await;
-        let state = AppState::for_tests(engine);
-        let scanner = Arc::new(DeltaEfficiencyScanner::new());
-        fake.fail("LIST", "", 503, "SlowDown", u32::MAX);
-        assert!(scanner.enqueue_scan("b".into(), state.clone()));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while scanner.is_scanning("b") {
-            assert!(std::time::Instant::now() < deadline, "the scan never ended");
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let body = failed_scan_body(&scanner, "b", 3).expect("the failure is answered");
-        assert_eq!(body["status"], "scan_failed", "{body}");
-        assert_eq!(body["scanning"], false, "{body}");
-        assert!(
-            body["error"].as_str().is_some_and(|e| !e.is_empty()),
-            "{body}"
-        );
-        assert!(failed_scan_body(&scanner, "other", 3).is_none());
-        // An explicit scan forgets the failure.
-        assert!(scanner.enqueue_scan("b".into(), state.clone()));
-        assert!(scanner.failures.get("b").is_none());
     }
 }

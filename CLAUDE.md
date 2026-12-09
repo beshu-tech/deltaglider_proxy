@@ -207,7 +207,7 @@ HTTP request (axum Router; cross-cutting layers: TraceLayer, body limit, timeout
                             bootstrap removal, backup secrets, backends, bucket-on-backend, rule delete — goes through ONE pipeline in
                             api/admin/config/write.rs (run / run_internal / run_internal_held); a source guard refuses hand persists
   → jobs/                   `Kind` (capabilities `caps()`, lease namespace: replication/lifecycle/verify per rule, bucket for reencrypt/migrate/
-                            backfill, scan per `<what>:<bucket>` (the run's scope names it: `lease_scope_field`), none for delete/copy/move) and `Action` (the admin route table `api/admin/jobs.rs::route` is tested against `caps()`);
+                            backfill, scan per `<what>:<bucket>` (the run's scope names it: `lease_scope_field`; `what` = `totals` or `delta_efficiency`, the compression-health walk `delta_efficiency::scan_bucket`), none for delete/copy/move) and `Action` (the admin route table `api/admin/jobs.rs::route` is tested against `caps()`);
                             `Control` = THE stop decision (pure `verdict`: cancel > lease lost > pause unless a run-now waived it), read from the DB
                             by `check()` and by an optional watcher for the sync `stop_now()`; `RunCtx` = control + lease keeper + release (`rule` /
                             `oneoff`); `JobKind` = a one-off kind's run; `deferral` = the in-memory "why a due rule did not run"; `ObjectWalk`

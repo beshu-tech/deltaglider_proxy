@@ -643,3 +643,94 @@ async fn test_scan_is_a_job_run() {
         .unwrap();
     assert_eq!(hidden.status().as_u16(), 403);
 }
+
+/// P6d: the compression-health scan is a `scan` job (`what:
+/// delta_efficiency`). The GET reads and never starts a scan; the start
+/// joins an active scan; the GET serves the kept report when the run ends;
+/// the old start route is gone.
+#[tokio::test]
+async fn test_delta_efficiency_scan_is_a_job_run() {
+    let server = TestServer::builder()
+        .bucket("releases")
+        .bootstrap_password(TEST_BOOTSTRAP_PASSWORD)
+        .env("DGP_TEST_MAINTENANCE_OBJECT_STALL_MS", "1000")
+        .build()
+        .await;
+    upload_sibling_family(&server, "v1/").await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let get = || async {
+        let resp = admin
+            .get(format!(
+                "{ep}/_/api/admin/diagnostics/delta-efficiency?bucket=releases&min_deltas=1"
+            ))
+            .send()
+            .await
+            .unwrap();
+        let code = resp.status().as_u16();
+        (code, resp.json::<serde_json::Value>().await.unwrap())
+    };
+    let (code, idle) = get().await;
+    assert_eq!(
+        (code, idle["status"].as_str()),
+        (202, Some("idle")),
+        "{idle}"
+    );
+    let (_, still) = get().await;
+    assert_eq!(still["status"], "idle", "a GET started a scan: {still}");
+
+    let params = serde_json::json!({ "bucket": "releases", "what": "delta_efficiency" });
+    let id = common::start_job_ok(&admin, &ep, "scan", params.clone()).await;
+    let joined = common::start_job_ok(&admin, &ep, "scan", params).await;
+    assert_eq!(joined, id, "a start while the scan is active joins it");
+    let (code, running) = get().await;
+    assert_eq!(code, 202, "{running}");
+    assert_eq!(running["status"], "scan_running", "{running}");
+    assert_eq!(running["job_id"].as_i64(), Some(id), "{running}");
+    // A totals scan of the same bucket is another run.
+    let totals = common::start_job_ok(
+        &admin,
+        &ep,
+        "scan",
+        serde_json::json!({ "bucket": "releases" }),
+    )
+    .await;
+    assert_ne!(totals, id);
+
+    let mut report = serde_json::Value::Null;
+    for _ in 0..200 {
+        let (code, body) = get().await;
+        if code == 200 {
+            report = body;
+            break;
+        }
+        assert_eq!(body["status"], "scan_running", "{body}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(report["reported_deltaspaces"].as_u64(), Some(1), "{report}");
+    assert_eq!(report["reports"][0]["prefix"], "v1", "{report}");
+    let row: serde_json::Value = admin
+        .get(format!("{ep}/_/api/admin/jobs/maintenance:{id}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(row["detail"]["what"], "delta_efficiency", "{row}");
+    assert_eq!(row["status"], "completed", "{row}");
+
+    let old = admin
+        .post(format!(
+            "{ep}/_/api/admin/diagnostics/delta-efficiency/scan"
+        ))
+        .json(&serde_json::json!({ "bucket": "releases" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        matches!(old.status().as_u16(), 404 | 405),
+        "the old start route answered {}",
+        old.status()
+    );
+}

@@ -1,7 +1,7 @@
 /**
  * The compression-health scan as a query: a 202 polls every 3 s until the
  * report lands, the report belongs to its (bucket, min deltas), and a
- * re-scan POSTs a new scan and polls it from scratch.
+ * re-scan starts a new scan job and polls it from scratch; no report starts one.
  */
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -11,8 +11,9 @@ import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const GET = /^\/_\/api\/admin\/diagnostics\/delta-efficiency\?/;
-const POST = '/_/api/admin/diagnostics/delta-efficiency/scan';
-const RUNNING = { bucket: 'releases', min_deltas: 3, scanning: true, status: 'scan_started', listed_keys: 0 };
+const POST = '/_/api/admin/jobs';
+const START = { kind: 'scan', params: { bucket: 'db-archive', what: 'delta_efficiency' } };
+const RUNNING = { bucket: 'releases', min_deltas: 3, scanning: true, status: 'scan_running', listed_keys: 0 };
 const report = (bucket: string, prefix: string, efficiency: string) => ({
   bucket, prefix, deltas: 5, passthrough: 0, reference_bytes: 1000, total_delta_bytes: 4000,
   total_original_bytes: 5000, median_delta_bytes: 800, max_delta_bytes: 900, savings_bytes: 1000,
@@ -125,7 +126,7 @@ test('Re-scan POSTs a new scan, then reads its result', async () => {
   http.on('GET', GET, () => json(result('db-archive', rescanned ? [report('db-archive', 'nightly/', 'poor')] : [])));
   http.on('POST', POST, () => {
     rescanned = true;
-    return json(RUNNING, 202);
+    return json({ job_id: 4, id: 'maintenance:4' }, 202);
   });
   const user = userEvent.setup();
   renderWithQuery(<DeltaEfficiencyPanel />);
@@ -133,9 +134,28 @@ test('Re-scan POSTs a new scan, then reads its result', async () => {
   await screen.findByText('No folder to report');
   await user.click(screen.getByRole('button', { name: /Re-scan/ }));
   await waitFor(() => expect(http.callsTo('POST', POST)).toHaveLength(1));
-  expect(http.callsTo('POST', POST)[0].body).toEqual({ bucket: 'db-archive', min_deltas: 3 });
+  expect(http.callsTo('POST', POST)[0].body).toEqual(START);
   expect(await screen.findByText('1 of 1 folder needs a new reference')).toBeInTheDocument();
   expect(gets()).toHaveLength(2);
+});
+
+test('no report younger than 1 hour starts a scan job and polls it', async () => {
+  let started = false;
+  http.on('GET', GET, () =>
+    started
+      ? json(result('db-archive', [report('db-archive', 'nightly/', 'poor')]))
+      : json({ bucket: 'db-archive', min_deltas: 3, scanning: false, status: 'idle' }, 202),
+  );
+  http.on('POST', POST, () => {
+    started = true;
+    return json({ job_id: 4, id: 'maintenance:4' }, 202);
+  });
+  const user = userEvent.setup();
+  renderWithQuery(<DeltaEfficiencyPanel />);
+  await clickScan(user);
+  await waitFor(() => expect(http.callsTo('POST', POST)).toHaveLength(1));
+  expect(http.callsTo('POST', POST)[0].body).toEqual(START);
+  expect(await screen.findByText('1 of 1 folder needs a new reference')).toBeInTheDocument();
 });
 
 test('an expired session sends the user to sign in', async () => {

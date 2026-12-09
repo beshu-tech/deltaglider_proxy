@@ -290,21 +290,12 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         // `SavingsTotals` accumulator — no other call site is allowed
         // to compute "savings %" without going through that module.
         .route("/_/api/admin/deltaspace/savings", get(admin::get_savings))
-        // Delta-efficiency diagnostics: scan a bucket's deltaspaces
-        // and surface prefixes whose reference baseline is producing
-        // larger deltas than expected. GET returns the cached result
-        // if fresh (5-min TTL), or 202 + a background scan kicked off
-        // (the lite path — no HEAD storm). POST /scan forces a fresh
-        // bulk re-scan. POST /verify is the per-prefix opt-in deep
-        // dive: HEAD-fetches originals so the response carries true
-        // savings rather than the lite proxy ratio.
+        // Delta-efficiency diagnostics. GET reads the kept result of the
+        // bucket's `scan` job (what: delta_efficiency) or its active run;
+        // POST /verify HEADs one prefix for true savings.
         .route(
             "/_/api/admin/diagnostics/delta-efficiency",
             get(admin::get_delta_efficiency),
-        )
-        .route(
-            "/_/api/admin/diagnostics/delta-efficiency/scan",
-            post(admin::post_delta_efficiency_scan),
         )
         .route(
             "/_/api/admin/diagnostics/delta-efficiency/verify",

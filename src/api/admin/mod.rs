@@ -80,8 +80,7 @@ pub use config::{
 };
 pub(crate) use config::{apply_config_transition, TransitionCtx};
 pub use delta_efficiency::{
-    classify_deltaspace, get_delta_efficiency, post_delta_efficiency_scan, verify_delta_efficiency,
-    DeltaEfficiencyScanner, Efficiency,
+    classify_deltaspace, get_delta_efficiency, verify_delta_efficiency, Efficiency,
 };
 pub use event_outbox::{
     list as event_outbox_list, purge_failed as event_outbox_purge_failed,
@@ -140,11 +139,6 @@ pub struct AdminState {
     pub jobs_db: Option<Arc<tokio::sync::Mutex<JobsDb>>>,
     /// Background usage scanner for computing prefix sizes.
     pub usage_scanner: Arc<UsageScanner>,
-    /// Background delta-efficiency scanner. Same shape as
-    /// `usage_scanner` (cache + dedup) so the diagnostics panel
-    /// gets instant cached reads on reload, and a "Re-scan" button
-    /// kicks off a fresh background scan.
-    pub delta_efficiency_scanner: Arc<delta_efficiency::DeltaEfficiencyScanner>,
     /// Per-prefix savings cache for the SPA chip + any other UI that
     /// asks "how much did this prefix save?". 30 s TTL — see
     /// `savings.rs`.

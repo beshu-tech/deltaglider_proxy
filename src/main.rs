@@ -1197,9 +1197,6 @@ async fn async_main(
         config_db: config_db.clone(),
         jobs_db: jobs_db.clone(),
         usage_scanner: usage_scanner.clone(),
-        delta_efficiency_scanner: Arc::new(
-            deltaglider_proxy::api::admin::DeltaEfficiencyScanner::new(),
-        ),
         savings_cache,
         rate_limiter,
         config_sync,

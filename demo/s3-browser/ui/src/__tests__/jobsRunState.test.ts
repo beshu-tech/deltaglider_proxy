@@ -225,6 +225,10 @@ test('oneOffDefinition: a bucket scan says what it counts and its phase', () => 
   assert.equal(d['Counts'], 'objects, original bytes and stored bytes of the whole bucket');
   assert.equal(d['Phase'], 'listing the bucket');
   assert.equal(kindLabel('scan'), 'Bucket scan');
+  const h = row({ ...v, detail: { what: 'delta_efficiency' } });
+  const dh = Object.fromEntries(oneOffDefinition(h, 200));
+  assert.equal(dh['Measures'], 'the delta sizes of every folder against its reference (compression health)');
+  assert.equal(dh['Counts'], undefined);
 });
 
 test('oneOffDefinition of a move: destination, the existing-object rule, and the deleted sources', () => {
