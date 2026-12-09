@@ -891,10 +891,7 @@ async fn probe_client(config: &BackendConfig) -> Result<aws_sdk_s3::Client, Stri
         crate::storage::HEALTH_PROBE,
     )
     .await?;
-    let connect = std::time::Duration::from_secs(crate::config::env_parse_with_default(
-        "DGP_S3_CONNECT_TIMEOUT_SECS",
-        10u64,
-    ));
+    let connect = probe_connect_timeout();
     // Named by a hash: the fingerprint holds the secret.
     let hash = hex::encode(sha2::Sha256::digest(fp.as_bytes()));
     let conf = built
@@ -1117,6 +1114,14 @@ pub enum BootProbeMode {
     Warn,
     /// Skip probing entirely.
     Off,
+}
+
+/// The connect timeout of a health probe client (`DGP_S3_CONNECT_TIMEOUT_SECS`).
+pub(crate) fn probe_connect_timeout() -> std::time::Duration {
+    std::time::Duration::from_secs(crate::config::env_parse_with_default(
+        "DGP_S3_CONNECT_TIMEOUT_SECS",
+        10u64,
+    ))
 }
 
 /// `DGP_BOOT_BACKEND_PROBE` = enforce (default) | warn | off.

@@ -106,6 +106,12 @@ fn cache_key(id: &StoredObjectId<'_>) -> String {
 /// bytes, and 32 MiB holds about 120,000 objects.
 const DEFAULT_BUDGET_MB: u64 = 32;
 
+/// The byte budget of the cache (tests).
+#[cfg(test)]
+pub(crate) fn budget_bytes() -> u64 {
+    CACHE.policy().max_capacity().unwrap_or(0)
+}
+
 static CACHE: LazyLock<Cache<String, LogicalFacts>> = LazyLock::new(|| {
     let mb = crate::config::env_parse_with_default("DGP_LIST_SIZE_CACHE_MB", DEFAULT_BUDGET_MB);
     Cache::builder()

@@ -95,7 +95,7 @@ const UNNAMED: &str = "unnamed";
 /// `DGP_BACKEND_SLOW_REQUEST_SECS` (default 5; 0 turns the log off): an S3
 /// operation that takes this long or longer logs one WARN line (see
 /// [`is_slow`]). Read when a client is built.
-fn slow_request_threshold() -> Option<Duration> {
+pub(crate) fn slow_request_threshold() -> Option<Duration> {
     match crate::config::env_parse_with_default("DGP_BACKEND_SLOW_REQUEST_SECS", 5u64) {
         0 => None,
         secs => Some(Duration::from_secs(secs)),

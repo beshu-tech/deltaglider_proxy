@@ -30,3 +30,5 @@ mod replication_env_tests;
 mod review2_tests;
 #[cfg(test)]
 mod storage_identity_pin_tests;
+#[cfg(test)]
+mod tuning_pin_tests;

@@ -42,7 +42,7 @@ pub fn current_usage_scan_version() -> u64 {
 /// `DGP_USAGE_CACHE_TTL_SECS`. Lower values mean more frequent
 /// re-scans on PUT/COPY but tighter quota enforcement after writes.
 /// Read once, when the scanner is built.
-fn cache_ttl_secs() -> i64 {
+pub(crate) fn cache_ttl_secs() -> i64 {
     crate::config::env_parse_with_default("DGP_USAGE_CACHE_TTL_SECS", 300i64)
 }
 

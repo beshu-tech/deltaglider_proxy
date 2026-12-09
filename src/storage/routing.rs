@@ -486,6 +486,27 @@ const RESOLVE_HARD_EXPIRY: std::time::Duration = RESOLVE_TTL.saturating_mul(5);
 /// a bucket that a peer creates on a non-default backend is seen this late.
 const MISS_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The listing-resilience knobs: cooldown, per-call timeout (at least 1 s: a 0
+/// would elapse before any network call), and the freshness window (0 = off).
+pub(crate) fn listing_knobs() -> (
+    std::time::Duration,
+    std::time::Duration,
+    std::time::Duration,
+) {
+    let secs = std::time::Duration::from_secs;
+    (
+        secs(crate::config::env_parse_with_default(
+            "DGP_BACKEND_LIST_COOLDOWN_SECS",
+            30u64,
+        )),
+        secs(crate::config::env_parse_with_default("DGP_BACKEND_LIST_TIMEOUT_SECS", 5u64).max(1)),
+        secs(crate::config::env_parse_with_default(
+            "DGP_BACKEND_LIST_FRESH_SECS",
+            5u64,
+        )),
+    )
+}
+
 impl RoutingBackend {
     /// Create a new routing backend.
     ///
@@ -498,20 +519,7 @@ impl RoutingBackend {
     ) -> Result<Self, StorageError> {
         // Read the listing-resilience knobs once (rebuilt fresh with the engine,
         // so a hot config reload clears cooldowns for free).
-        let list_cooldown = std::time::Duration::from_secs(crate::config::env_parse_with_default(
-            "DGP_BACKEND_LIST_COOLDOWN_SECS",
-            30u64,
-        ));
-        // Floor the timeout at 1s: a 0 would make tokio::time::timeout elapse
-        // before any real network call, cycling every backend through cooldown.
-        let list_timeout = std::time::Duration::from_secs(
-            crate::config::env_parse_with_default("DGP_BACKEND_LIST_TIMEOUT_SECS", 5u64).max(1),
-        );
-        // 0 disables the freshness window (every call probes upstream).
-        let list_fresh = std::time::Duration::from_secs(crate::config::env_parse_with_default(
-            "DGP_BACKEND_LIST_FRESH_SECS",
-            5u64,
-        ));
+        let (list_cooldown, list_timeout, list_fresh) = listing_knobs();
         Self::with_health_config(
             backends,
             routes,

@@ -1,0 +1,141 @@
+GOLDEN	DGP_AUDIT_RING_SIZE	500	123	500	500
+GOLDEN	DGP_BACKEND_ALLOW_LOCAL	Backend	BackendDev	Backend	Backend
+GOLDEN	DGP_BACKEND_HEALTH_INTERVAL_SECS	Some(30s)	Some(15s)	None	Some(30s)
+GOLDEN	DGP_BACKEND_LIST_COOLDOWN_SECS	30s	31s	0ns	30s
+GOLDEN	DGP_BACKEND_LIST_FRESH_SECS	5s	7s	0ns	5s
+GOLDEN	DGP_BACKEND_LIST_TIMEOUT_SECS	5s	6s	1s	5s
+GOLDEN	DGP_BACKEND_REQUEST_TIMEOUT_SECS	Some(30s)	Some(11s)	None	Some(30s)
+GOLDEN	DGP_BACKEND_SHARE_PERCENT	75	60	1	75
+GOLDEN	DGP_BACKEND_SLOW_REQUEST_SECS	Some(5s)	Some(9s)	None	Some(5s)
+GOLDEN	DGP_BOOT_BACKEND_PROBE	Enforce	Warn	Enforce	Enforce
+GOLDEN	DGP_CLOCK_SKEW_SECONDS	900	100	1	900
+GOLDEN	DGP_CODEC_ABSOLUTE_SECS	7200	13	1	7200
+GOLDEN	DGP_CODEC_STALL_SECS	30	12	1	30
+GOLDEN	DGP_CODEC_TIMEOUT_SECS	60	11	1	60
+GOLDEN	DGP_CORS_PERMISSIVE	false	true	false	false
+GOLDEN	DGP_DEBUG_HEADERS	false	true	false	false
+GOLDEN	DGP_DISK_CRITICAL_MAX_BYTES	10737418240	100	0	10737418240
+GOLDEN	DGP_DISK_CRITICAL_PERCENT	5	6	1	5
+GOLDEN	DGP_DISK_HIGH_MAX_BYTES	26843545600	500	0	26843545600
+GOLDEN	DGP_DISK_HIGH_PERCENT	10	12	1	10
+GOLDEN	DGP_DISK_LOW_MAX_BYTES	53687091200	1000	0	53687091200
+GOLDEN	DGP_DISK_LOW_PERCENT	15	20	1	15
+GOLDEN	DGP_DISK_MEASURE_TIMEOUT_SECS	5	4	1	5
+GOLDEN	DGP_DISK_MONITOR_INTERVAL_SECS	30	17	1	30
+GOLDEN	DGP_DISK_RECOVER_POINTS	2	3	1	2
+GOLDEN	DGP_H2_IDLE_TIMEOUT_SECS	120	99	1	120
+GOLDEN	DGP_HEADER_READ_TIMEOUT_SECS	30	12	1	30
+GOLDEN	DGP_IAM_SERVE_UNCONFIRMED	false	true	false	false
+GOLDEN	DGP_INGEST_MEMORY_MAX_BYTES	1073741824	4096	0	1073741824
+GOLDEN	DGP_LISTING_FACTS_GC	true	false	false	true
+GOLDEN	DGP_LIST_SIZE_CACHE_MB	33554432	8388608	0	33554432
+GOLDEN	DGP_LOG_RING_LEVEL	Level(Info)	Level(Debug)	Level(Info)	Level(Info)
+GOLDEN	DGP_LOG_RING_SIZE	2000	77	2000	2000
+GOLDEN	DGP_MAX_CONCURRENT_REQUESTS	1024	55	1	1024
+GOLDEN	DGP_MAX_CONNECTIONS	None	Some(5000)	Some(1)	None
+GOLDEN	DGP_MAX_CONNECTIONS_PER_IP	None	Some(40)	Some(1)	None
+GOLDEN	DGP_MAX_MULTIPART_UPLOADS	1000	17	0	1000
+GOLDEN	DGP_MAX_TOTAL_MULTIPART_BYTES	None	Some(16384)	Some(0)	None
+GOLDEN	DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES	67108864	1000	0	67108864
+GOLDEN	DGP_MULTIPART_IDLE_TTL_HOURS	24	5	0	24
+GOLDEN	DGP_MULTIPART_PART_SIZE	67108864	10000000	5242880	67108864
+GOLDEN	DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT	25	40	1	25
+GOLDEN	DGP_OUTBOUND_USE_SYSTEM_PROXY	false	true	false	false
+GOLDEN	DGP_PARITY_HEAD_CONCURRENCY	15	20	1	15
+GOLDEN	DGP_PARITY_MAX_OBJECTS	1000000	5000	1000	1000000
+GOLDEN	DGP_RATE_LIMIT_ACCOUNT_LOCKOUT_SECS	3600s	900s	0ns	3600s
+GOLDEN	DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS	10	3	0	10
+GOLDEN	DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS	3600s	1800s	0ns	3600s
+GOLDEN	DGP_RATE_LIMIT_LOCKOUT_SECS	600s	120s	0ns	600s
+GOLDEN	DGP_RATE_LIMIT_MAX_ATTEMPTS	100	5	0	100
+GOLDEN	DGP_RATE_LIMIT_WINDOW_SECS	300s	60s	0ns	300s
+GOLDEN	DGP_READY_CACHE_TTL_SECS	0	60	0	0
+GOLDEN	DGP_READY_RETRIES	2	5	0	2
+GOLDEN	DGP_READY_TIMEOUT_SECS	3	8	1	3
+GOLDEN	DGP_REFERENCE_CACHE_MAX_BYTES	None	Some(32768)	Some(0)	None
+GOLDEN	DGP_REFERENCE_SCAN_LIMIT	1000	77	0	1000
+GOLDEN	DGP_RELAY_FOREIGN_MIN_AGE_SECS	3600s	90s	0ns	3600s
+GOLDEN	DGP_REPLAY_WINDOW_SECS	1800	123	0	1800
+GOLDEN	DGP_RESPONSE_MAX_HOLD_SECS	21600	1000	1	21600
+GOLDEN	DGP_RESPONSE_STALL_SECS	60	45	1	60
+GOLDEN	DGP_S3_COMPLETE_TIMEOUT_SECS	900s	42s	1s	900s
+GOLDEN	DGP_S3_CONNECT_TIMEOUT_SECS	10	11	0	10
+GOLDEN	DGP_S3_OPERATION_ATTEMPT_TIMEOUT_SECS	300	301	0	300
+GOLDEN	DGP_S3_READ_TIMEOUT_SECS	60	61	0	60
+GOLDEN	DGP_S3_STALL_GRACE_SECS	20	21	0	20
+GOLDEN	DGP_SECURE_COOKIES	None	Some(true)	Some(false)	None
+GOLDEN	DGP_SESSION_TTL_HOURS	14400s	7200s	3600s	14400s
+GOLDEN	DGP_SHUTDOWN_TIMEOUT_SECS	10	7	1	10
+GOLDEN	DGP_SPOOL_ACQUIRE_TIMEOUT_SECS	120	21	1	120
+GOLDEN	DGP_SPOOL_MAX_BYTES	Auto	Percent(40)	Bytes(0)	Auto
+GOLDEN	DGP_SPOOL_READ_MAX_PERCENT	75	50	1	75
+GOLDEN	DGP_SPOOL_READ_SHARE_PERCENT	25	30	1	25
+GOLDEN	DGP_SPOOL_RELAY_UPLOAD_MAX_BYTES	None	Some(8192)	Some(0)	None
+GOLDEN	DGP_SPOOL_THRESHOLD_BYTES	None	Some(4096)	Some(0)	None
+GOLDEN	DGP_STATE_LOCK_WAIT_SECS	60	9	0	60
+GOLDEN	DGP_STREAM_COPY_THRESHOLD	67108864	5000	1	67108864
+GOLDEN	DGP_TRUST_PROXY_HEADERS	false	true	false	false
+GOLDEN	DGP_UPLOAD_CONCURRENCY	4	6	1	4
+GOLDEN	DGP_USAGE_CACHE_TTL_SECS	300	60	0	300
+GOLDEN	advisories rate_limit_enabled	true	true	false	true
+GOLDEN	disk monitor notes	[]	[]	["DGP_DISK_LOW_PERCENT=0 is outside 1 to 50; 1 applies (0 would never start the level, above 50 it would cover a half-empty disk). To turn a level off set its DGP_DISK_*_MAX_BYTES to 0", "DGP_DISK_HIGH_PERCENT=0 is outside 1 to 50; 1 applies (0 would never start the level, above 50 it would cover a half-empty disk). To turn a level off set its DGP_DISK_*_MAX_BYTES to 0", "DGP_DISK_CRITICAL_PERCENT=0 is outside 1 to 50; 1 applies (0 would never start the level, above 50 it would cover a half-empty disk). To turn a level off set its DGP_DISK_*_MAX_BYTES to 0", "DGP_DISK_RECOVER_POINTS=0 is outside 1 to 50; 1 applies (0 would never start the level, above 50 it would cover a half-empty disk). To turn a level off set its DGP_DISK_*_MAX_BYTES to 0", "DGP_DISK_MONITOR_INTERVAL_SECS=0 is not allowed; 1 applies", "DGP_DISK_MEASURE_TIMEOUT_SECS=0 is not allowed; 1 applies"]	["DGP_DISK_LOW_PERCENT=\"abc\" is not a whole number; the default applies. Write a plain number (bytes, seconds or percent), not a size with a unit", "DGP_DISK_HIGH_PERCENT=\"abc\" is not a whole number; the default applies. Write a plain number (bytes, seconds or percent), not a size with a unit", "DGP_DISK_CRITICAL_PERCENT=\"abc\" is not a whole number; the default applies. Write a plain number (bytes, seconds or percent), not a size with a unit", "DGP_DISK_RECOVER_POINTS=\"abc\" is not a whole number; the default applies. Write a plain number (bytes, seconds or percent), not a size with a unit", "DGP_DISK_MONITOR_INTERVAL_SECS=\"abc\" is not a whole number; the default applies. Write a plain number (bytes, seconds or percent), not a size with a unit", "DGP_DISK_MEASURE_TIMEOUT_SECS=\"abc\" is not a whole number; the default applies. Write a plain number (bytes, seconds or percent), not a size with a unit", "DGP_DISK_LOW_MAX_BYTES=\"abc\" is not a whole number; the default applies. Write a plain number (bytes, seconds or percent), not a size with a unit", "DGP_DISK_HIGH_MAX_BYTES=\"abc\" is not a whole number; the default applies. Write a plain number (bytes, seconds or percent), not a size with a unit", "DGP_DISK_CRITICAL_MAX_BYTES=\"abc\" is not a whole number; the default applies. Write a plain number (bytes, seconds or percent), not a size with a unit"]
+WARNING	Warning: ignoring invalid DGP_AUDIT_RING_SIZE="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_BACKEND_HEALTH_INTERVAL_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_BACKEND_LIST_COOLDOWN_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_BACKEND_LIST_FRESH_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_BACKEND_LIST_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_BACKEND_REQUEST_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_BACKEND_SHARE_PERCENT="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_BACKEND_SLOW_REQUEST_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_CLOCK_SKEW_SECONDS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_CODEC_ABSOLUTE_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_CODEC_STALL_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_CODEC_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_H2_IDLE_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_HEADER_READ_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_INGEST_MEMORY_MAX_BYTES="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_LIST_SIZE_CACHE_MB="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_LOG_RING_SIZE="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_MAX_CONCURRENT_REQUESTS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_MAX_CONNECTIONS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_MAX_CONNECTIONS_PER_IP="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_MAX_MULTIPART_UPLOADS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_MAX_TOTAL_MULTIPART_BYTES="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_MPU_DELTA_RECONSTRUCT_MAX_BYTES="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_MULTIPART_IDLE_TTL_HOURS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_MULTIPART_PART_SIZE="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_PARITY_HEAD_CONCURRENCY="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_PARITY_MAX_OBJECTS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_RATE_LIMIT_ACCOUNT_LOCKOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_RATE_LIMIT_LOCKOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_RATE_LIMIT_MAX_ATTEMPTS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_RATE_LIMIT_WINDOW_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_READY_CACHE_TTL_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_READY_RETRIES="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_READY_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_REFERENCE_CACHE_MAX_BYTES="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_REFERENCE_SCAN_LIMIT="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_RELAY_FOREIGN_MIN_AGE_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_REPLAY_WINDOW_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_REQUEST_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_RESPONSE_MAX_HOLD_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_RESPONSE_STALL_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_S3_COMPLETE_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_S3_CONNECT_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_S3_OPERATION_ATTEMPT_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_S3_READ_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_S3_STALL_GRACE_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_SESSION_TTL_HOURS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_SHUTDOWN_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_SPOOL_ACQUIRE_TIMEOUT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_SPOOL_READ_MAX_PERCENT="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_SPOOL_READ_SHARE_PERCENT="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_SPOOL_RELAY_UPLOAD_MAX_BYTES="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_SPOOL_THRESHOLD_BYTES="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_STATE_LOCK_WAIT_SECS="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_STREAM_COPY_THRESHOLD="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_UPLOAD_CONCURRENCY="abc": invalid digit found in string
+WARNING	Warning: ignoring invalid DGP_USAGE_CACHE_TTL_SECS="abc": invalid digit found in string

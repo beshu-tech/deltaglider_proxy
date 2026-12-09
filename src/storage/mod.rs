@@ -3,7 +3,7 @@
 //! Storage backend abstraction
 
 pub mod encrypting;
-mod facts_cleanup;
+pub(crate) mod facts_cleanup;
 #[cfg(test)]
 pub(crate) mod fake_s3;
 #[cfg(test)]
@@ -13,7 +13,7 @@ pub mod list_size_cache;
 pub mod listing_facts;
 pub mod mpu_guard;
 pub(crate) mod routing;
-mod s3;
+pub(crate) mod s3;
 
 /// Lock for tests that toggle `DGP_BACKEND_ALLOW_LOCAL` (the SSRF guard's
 /// legacy env override), so parallel test threads do not race on it.

@@ -373,7 +373,7 @@ fn example_config_names_every_field() {
 /// lock, plus two reads that are not config.
 #[test]
 fn test_modules_do_not_read_process_env() {
-    const ALLOWED: [(&str, &str); 7] = [
+    const ALLOWED: [(&str, &str); 8] = [
         (
             "src/test_root.rs",
             "reads DGP_TEST_REQUIRE_NONROOT (read-only flag of the non-root CI job)",
@@ -397,6 +397,10 @@ fn test_modules_do_not_read_process_env() {
         (
             "src/sqlite_open.rs",
             "child-process marker of a re-exec race test",
+        ),
+        (
+            "src/config/tests/tuning_pin_tests.rs",
+            "child process that reads its own, fully controlled env",
         ),
         (
             "src/api/admin/config/document_level.rs",

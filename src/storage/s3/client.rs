@@ -116,6 +116,16 @@ pub(crate) fn backend_request_timeout() -> Option<std::time::Duration> {
     }
 }
 
+/// Read, connect, per-attempt and stall-grace timeouts (seconds) of a client.
+pub(crate) fn client_timeout_secs() -> (u64, u64, u64, u64) {
+    (
+        crate::config::env_parse_with_default("DGP_S3_READ_TIMEOUT_SECS", 60u64),
+        crate::config::env_parse_with_default("DGP_S3_CONNECT_TIMEOUT_SECS", 10u64),
+        crate::config::env_parse_with_default("DGP_S3_OPERATION_ATTEMPT_TIMEOUT_SECS", 300u64),
+        crate::config::env_parse_with_default("DGP_S3_STALL_GRACE_SECS", 20u64),
+    )
+}
+
 /// The slowest body rate that an upload's deadline allows for.
 const UPLOAD_FLOOR_BYTES_PER_SEC: u64 = 1024 * 1024;
 
@@ -165,7 +175,7 @@ pub(super) fn upload_timeouts(
 /// `DGP_S3_COMPLETE_TIMEOUT_SECS` (default 900): how long one attempt of a
 /// CompleteMultipartUpload may wait for its answer. The backend joins the
 /// parts before it answers. Read when a backend is built.
-pub(super) fn complete_timeout() -> std::time::Duration {
+pub(crate) fn complete_timeout() -> std::time::Duration {
     std::time::Duration::from_secs(
         crate::config::env_parse_with_default("DGP_S3_COMPLETE_TIMEOUT_SECS", 900u64).max(1),
     )
@@ -299,12 +309,7 @@ impl S3Backend {
         // fast (per multipart part) instead of hanging the whole copy
         // until lease lapse. Phase B streaming relies on these to bound a
         // mid-part GET/PUT. All env-overridable in seconds.
-        let read_timeout = crate::config::env_parse_with_default("DGP_S3_READ_TIMEOUT_SECS", 60u64);
-        let connect_timeout =
-            crate::config::env_parse_with_default("DGP_S3_CONNECT_TIMEOUT_SECS", 10u64);
-        let attempt_timeout =
-            crate::config::env_parse_with_default("DGP_S3_OPERATION_ATTEMPT_TIMEOUT_SECS", 300u64);
-        let stall_grace = crate::config::env_parse_with_default("DGP_S3_STALL_GRACE_SECS", 20u64);
+        let (read_timeout, connect_timeout, attempt_timeout, stall_grace) = client_timeout_secs();
         let mut timeout_config = aws_sdk_s3::config::timeout::TimeoutConfig::builder()
             .read_timeout(std::time::Duration::from_secs(read_timeout))
             .connect_timeout(std::time::Duration::from_secs(connect_timeout))

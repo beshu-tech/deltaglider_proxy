@@ -231,7 +231,7 @@ const DEFAULT_RING_SIZE: usize = 500;
 /// warn-on-invalid behaviour; a parsed `0` is also treated as invalid
 /// (an empty ring would silently drop every entry) and falls back to
 /// the default.
-fn ring_capacity() -> usize {
+pub(crate) fn ring_capacity() -> usize {
     let cap = crate::config::env_parse_with_default("DGP_AUDIT_RING_SIZE", DEFAULT_RING_SIZE);
     if cap == 0 {
         DEFAULT_RING_SIZE

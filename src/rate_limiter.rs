@@ -212,6 +212,16 @@ impl RateLimiter {
         self
     }
 
+    /// The per-account policy: max attempts, window, lockout (tests).
+    #[cfg(test)]
+    pub(crate) fn account_policy(&self) -> (u32, Duration, Duration) {
+        (
+            self.account_max_attempts,
+            self.account_window,
+            self.account_lockout,
+        )
+    }
+
     /// The per-IP policy: max attempts, window, lockout.
     pub fn per_ip_policy(&self) -> (u32, Duration, Duration) {
         (self.max_attempts, self.window, self.lockout)

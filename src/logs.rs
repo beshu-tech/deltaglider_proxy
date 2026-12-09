@@ -46,7 +46,7 @@ pub struct LogEntry {
 const DEFAULT_RING_SIZE: usize = 2000;
 const DEFAULT_BROADCAST_CAP: usize = 256;
 
-fn ring_capacity() -> usize {
+pub(crate) fn ring_capacity() -> usize {
     let cap = crate::config::env_parse_with_default("DGP_LOG_RING_SIZE", DEFAULT_RING_SIZE);
     if cap == 0 {
         DEFAULT_RING_SIZE
@@ -88,7 +88,7 @@ pub fn recent_logs(limit: usize) -> Vec<LogEntry> {
 }
 
 /// Parse the capture floor from `DGP_LOG_RING_LEVEL` (default INFO).
-fn ring_min_level() -> Level {
+pub(crate) fn ring_min_level() -> Level {
     // Default + any unrecognised value → INFO.
     level_from_str(&crate::config::process_env("DGP_LOG_RING_LEVEL").unwrap_or_default())
         .unwrap_or(Level::INFO)

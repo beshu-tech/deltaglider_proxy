@@ -367,7 +367,7 @@ struct ValidatedParts {
 
 /// Default maximum number of concurrent multipart uploads.
 /// Overridable via `DGP_MAX_MULTIPART_UPLOADS` env var.
-fn default_max_uploads() -> usize {
+pub(crate) fn default_max_uploads() -> usize {
     crate::config::env_parse_with_default("DGP_MAX_MULTIPART_UPLOADS", 1000)
 }
 
@@ -397,8 +397,16 @@ pub fn byte_shares(total_cap: u64, percent: u8) -> crate::budget_share::Shares {
 /// garbage-collected. Overridable via `DGP_MULTIPART_IDLE_TTL_HOURS`.
 /// Default 24h — matches AWS's default abort-incomplete-multipart-upload
 /// lifecycle recommendation.
-fn default_multipart_idle_ttl_hours() -> i64 {
+pub(crate) fn default_multipart_idle_ttl_hours() -> i64 {
     crate::config::env_parse_with_default("DGP_MULTIPART_IDLE_TTL_HOURS", 24)
+}
+
+/// `DGP_RELAY_FOREIGN_MIN_AGE_SECS` (default 3600).
+pub(crate) fn relay_foreign_min_age() -> std::time::Duration {
+    std::time::Duration::from_secs(crate::config::env_parse_with_default(
+        "DGP_RELAY_FOREIGN_MIN_AGE_SECS",
+        3600,
+    ))
 }
 
 /// Outcome of a completion, shareable with retried Complete requests.
@@ -1914,9 +1922,7 @@ impl MultipartStore {
         // leftovers of a process that is gone. A root named by a LIVE pid is a
         // sibling proxy's (its upload may run for hours), never ours to sweep;
         // the age bound still guards a dead pid's root that is young.
-        let foreign_min_age = std::time::Duration::from_secs(
-            crate::config::env_parse_with_default("DGP_RELAY_FOREIGN_MIN_AGE_SECS", 3600),
-        );
+        let foreign_min_age = relay_foreign_min_age();
         let mine = self.relay_root_dir();
         for entry in fs::read_dir(self.relay_parent_dir())
             .into_iter()

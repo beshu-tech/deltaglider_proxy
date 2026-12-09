@@ -22,7 +22,7 @@
 
 mod body;
 mod claim;
-mod client;
+pub(crate) mod client;
 mod copy;
 mod errors;
 mod facts;
@@ -34,7 +34,7 @@ mod mpu_put;
 mod objects;
 #[cfg(test)]
 mod tests;
-mod timing;
+pub(crate) mod timing;
 mod versions;
 #[cfg(test)]
 pub(crate) use tests::test_support;

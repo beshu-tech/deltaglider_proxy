@@ -243,6 +243,10 @@ pub const MAX_PARITY_OBJECTS: usize = 1_000_000;
 pub fn max_parity_objects() -> usize {
     crate::config::env_parse_with_default("DGP_PARITY_MAX_OBJECTS", MAX_PARITY_OBJECTS).max(1000)
 }
+/// `DGP_PARITY_HEAD_CONCURRENCY` (default 15, clamped 1-64).
+pub(crate) fn head_concurrency() -> usize {
+    crate::config::env_parse_with_default("DGP_PARITY_HEAD_CONCURRENCY", 15usize).clamp(1, 64)
+}
 /// Objects per `list_objects` page.
 const PAGE_SIZE: u32 = 1000;
 /// Per-page list retries on a transient throttle (503) before giving up.
@@ -1253,8 +1257,7 @@ async fn head_burst(
     // adaptive rate limiter paces ALL requests after one 503, and the
     // consecutive-transient circuit breaker below aborts a throttled sweep.
     // Default 15 (modestly above 10); env-tunable for cautious prod dialing.
-    let concurrency: usize =
-        crate::config::env_parse_with_default("DGP_PARITY_HEAD_CONCURRENCY", 15usize).clamp(1, 64);
+    let concurrency: usize = head_concurrency();
     // Abort on a SUSTAINED transient failure RATIO over a sliding window, not a
     // consecutive run: under `buffer_unordered` outcomes arrive out of order, so
     // an occasional lucky Resolved would reset a consecutive counter and let a
