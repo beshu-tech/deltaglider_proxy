@@ -100,20 +100,13 @@ fn cache_key(id: &StoredObjectId<'_>) -> String {
     )
 }
 
-/// Default byte budget. An entry weighs its cache key (endpoint, bucket,
+/// An entry weighs its cache key (endpoint, bucket,
 /// stored key, stored ETag, size: about 145 bytes with a 60-byte object key)
 /// plus the original ETag (32) plus 100 bytes of overhead, so about 275
-/// bytes, and 32 MiB holds about 120,000 objects.
-const DEFAULT_BUDGET_MB: u64 = 32;
-
-/// The byte budget of the cache (tests).
-#[cfg(test)]
-pub(crate) fn budget_bytes() -> u64 {
-    CACHE.policy().max_capacity().unwrap_or(0)
-}
-
+/// bytes, and 32 MiB holds about 120,000 objects. The budget is
+/// `DGP_LIST_SIZE_CACHE_MB` (default 32), read when the cache is first used.
 static CACHE: LazyLock<Cache<String, LogicalFacts>> = LazyLock::new(|| {
-    let mb = crate::config::env_parse_with_default("DGP_LIST_SIZE_CACHE_MB", DEFAULT_BUDGET_MB);
+    let mb = crate::config::tuning::current().list_size_cache_mb;
     Cache::builder()
         .max_capacity(mb.saturating_mul(1024 * 1024))
         .weigher(|k: &String, v: &LogicalFacts| -> u32 {

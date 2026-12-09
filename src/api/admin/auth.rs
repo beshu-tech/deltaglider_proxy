@@ -2435,15 +2435,9 @@ mod tests {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-        let prev_tls = std::env::var("DGP_TLS_ENABLED").ok();
-        let prev_trust = std::env::var("DGP_TRUST_PROXY_HEADERS").ok();
-        unsafe {
-            std::env::remove_var("DGP_TLS_ENABLED");
-        }
-
         // Case A: trust=false, XFP=https → still NOT secure (we don't
         // trust the header).
-        unsafe { std::env::remove_var("DGP_TRUST_PROXY_HEADERS") };
+        rate_limiter::uninstall_proxy_trust();
         let mut h = HeaderMap::new();
         h.insert("x-forwarded-proto", "https".parse().unwrap());
         assert!(
@@ -2455,7 +2449,10 @@ mod tests {
         // only a DGP_TRUSTED_PROXY_CIDRS peer's XFP counts (the positive
         // case, over a real connection, is the integration test
         // `forwarded_host_and_proto_count_only_from_a_trusted_proxy`).
-        unsafe { std::env::set_var("DGP_TRUST_PROXY_HEADERS", "true") };
+        rate_limiter::install_proxy_trust(rate_limiter::ProxyTrust {
+            trust: true,
+            cidrs: Vec::new(),
+        });
         assert!(
             !secure_cookies_with(None, Some(&h)),
             "XFP=https from no trusted proxy must not yield a Secure cookie"
@@ -2468,17 +2465,7 @@ mod tests {
         assert!(secure_cookies_with(Some(true), None));
         assert!(!secure_cookies_with(Some(false), Some(&h)));
 
-        // Restore.
-        unsafe {
-            match prev_tls {
-                Some(v) => std::env::set_var("DGP_TLS_ENABLED", v),
-                None => std::env::remove_var("DGP_TLS_ENABLED"),
-            }
-            match prev_trust {
-                Some(v) => std::env::set_var("DGP_TRUST_PROXY_HEADERS", v),
-                None => std::env::remove_var("DGP_TRUST_PROXY_HEADERS"),
-            }
-        }
+        rate_limiter::uninstall_proxy_trust();
     }
 
     #[test]

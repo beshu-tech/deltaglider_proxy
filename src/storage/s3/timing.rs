@@ -92,16 +92,6 @@ pub(crate) fn backend_request_samples(backend: &str, operation: &str, outcome: &
 /// connection test).
 const UNNAMED: &str = "unnamed";
 
-/// `DGP_BACKEND_SLOW_REQUEST_SECS` (default 5; 0 turns the log off): an S3
-/// operation that takes this long or longer logs one WARN line (see
-/// [`is_slow`]). Read when a client is built.
-pub(crate) fn slow_request_threshold() -> Option<Duration> {
-    match crate::config::env_parse_with_default("DGP_BACKEND_SLOW_REQUEST_SECS", 5u64) {
-        0 => None,
-        secs => Some(Duration::from_secs(secs)),
-    }
-}
-
 /// The `backend` label of a client. An engine backend learns its name
 /// after its clients are built (`S3Backend::with_health_name`), so the
 /// label is set once, later; clones share it.
@@ -139,9 +129,14 @@ impl RequestTimer {
         Self { label, slow }
     }
 
-    /// A timer with the slow-request threshold `DGP_BACKEND_SLOW_REQUEST_SECS`.
-    pub(crate) fn from_env(label: BackendLabel) -> Self {
-        Self::new(label, slow_request_threshold())
+    /// A timer with the slow-request threshold `DGP_BACKEND_SLOW_REQUEST_SECS`
+    /// (default 5; 0 turns the log off) of the installed tuning, read when a
+    /// client is built (see [`is_slow`]).
+    pub(crate) fn from_tuning(label: BackendLabel) -> Self {
+        Self::new(
+            label,
+            crate::config::tuning::current().slow_request_threshold(),
+        )
     }
 
     /// THE place where the proxy builds an S3 client: `builder` with this

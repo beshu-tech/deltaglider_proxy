@@ -72,7 +72,7 @@ impl Advisory {
 pub struct EnvView {
     pub trust_proxy_headers: bool,
     /// Whether per-IP auth rate limiting is active. It's on unless explicitly
-    /// disabled — mirror `RateLimiter::default_auth()`'s enablement.
+    /// disabled — mirror `RateLimiter::from_tuning()`'s enablement.
     pub rate_limit_enabled: bool,
 }
 
@@ -81,10 +81,7 @@ impl EnvView {
         Self {
             trust_proxy_headers: cfg.tuning.trust_proxy_headers,
             // Rate limiting is on by default; only an explicit 0-attempts disables it.
-            rate_limit_enabled: crate::config::env_parse_with_default(
-                "DGP_RATE_LIMIT_MAX_ATTEMPTS",
-                100u32,
-            ) > 0,
+            rate_limit_enabled: cfg.tuning.rate_limit_max_attempts > 0,
         }
     }
 }

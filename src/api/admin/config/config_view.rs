@@ -323,7 +323,7 @@ pub async fn get_config(State(state): State<Arc<AdminState>>) -> impl IntoRespon
             cache_size_mb: cfg.cache_size_mb,
             metadata_cache_mb: cfg.metadata_cache_mb,
             codec_concurrency: cfg.effective_codec_concurrency(),
-            codec_timeout_secs: tuning.codec.buffered_secs,
+            codec_timeout_secs: tuning.codec_buffered_secs,
             // Limits
             request_timeout_secs: tuning.request_timeout_secs,
             max_concurrent_requests: tuning.max_concurrent_requests,

@@ -432,7 +432,9 @@ impl FactsCleanupQueue {
             rewritten.clone(),
             outstanding.clone(),
         ));
-        let gc = gc_enabled().then(|| tokio::spawn(gc_loop(client)));
+        let gc = crate::config::tuning::current()
+            .listing_facts_gc
+            .then(|| tokio::spawn(gc_loop(client)));
         Self {
             writer: FactsWriter {
                 tx,
@@ -751,13 +753,6 @@ const GC_FACTS_PAGES_PER_RUN: usize = 20;
 const GC_VERIFY_PAGES: usize = 5;
 /// An entry younger than this is never collected (its PUT may be in flight).
 const GC_GRACE_SECS: i64 = 3600;
-/// `false` turns the garbage collection off (default on).
-pub(super) const GC_ENV: &str = "DGP_LISTING_FACTS_GC";
-
-/// `DGP_LISTING_FACTS_GC` (default true).
-pub(crate) fn gc_enabled() -> bool {
-    crate::config::env_bool(GC_ENV, true)
-}
 
 /// Periodic garbage collection of facts entries whose object is gone
 /// (`listing_facts::gc_doomed`). Every node runs it; deletes are idempotent,

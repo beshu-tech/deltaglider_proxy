@@ -10,7 +10,7 @@ use super::*;
 pub(crate) fn s3_endpoint_kind(allow_local: bool) -> crate::security::UrlKind {
     s3_endpoint_kind_with(
         allow_local,
-        crate::config::env_bool("DGP_BACKEND_ALLOW_LOCAL", false),
+        crate::config::tuning::current().backend_allow_local,
     )
 }
 
@@ -110,20 +110,7 @@ pub(super) fn ssrf_guarded_http_client(
 /// deadline for one backend request without a large body, retries included.
 /// A hung backend then costs a request this long, not minutes.
 pub(crate) fn backend_request_timeout() -> Option<std::time::Duration> {
-    match crate::config::env_parse_with_default("DGP_BACKEND_REQUEST_TIMEOUT_SECS", 30u64) {
-        0 => None,
-        secs => Some(std::time::Duration::from_secs(secs)),
-    }
-}
-
-/// Read, connect, per-attempt and stall-grace timeouts (seconds) of a client.
-pub(crate) fn client_timeout_secs() -> (u64, u64, u64, u64) {
-    (
-        crate::config::env_parse_with_default("DGP_S3_READ_TIMEOUT_SECS", 60u64),
-        crate::config::env_parse_with_default("DGP_S3_CONNECT_TIMEOUT_SECS", 10u64),
-        crate::config::env_parse_with_default("DGP_S3_OPERATION_ATTEMPT_TIMEOUT_SECS", 300u64),
-        crate::config::env_parse_with_default("DGP_S3_STALL_GRACE_SECS", 20u64),
-    )
+    crate::config::tuning::current().backend_request_timeout()
 }
 
 /// The slowest body rate that an upload's deadline allows for.
@@ -175,10 +162,8 @@ pub(super) fn upload_timeouts(
 /// `DGP_S3_COMPLETE_TIMEOUT_SECS` (default 900): how long one attempt of a
 /// CompleteMultipartUpload may wait for its answer. The backend joins the
 /// parts before it answers. Read when a backend is built.
-pub(crate) fn complete_timeout() -> std::time::Duration {
-    std::time::Duration::from_secs(
-        crate::config::env_parse_with_default("DGP_S3_COMPLETE_TIMEOUT_SECS", 900u64).max(1),
-    )
+pub(super) fn complete_timeout() -> std::time::Duration {
+    crate::config::tuning::current().s3_complete_timeout()
 }
 
 /// Pure: the timeouts of a CompleteMultipartUpload: an attempt and its read
@@ -232,7 +217,7 @@ impl S3Backend {
         config: &BackendConfig,
         operation_timeout: Option<std::time::Duration>,
     ) -> Result<Client, StorageError> {
-        let timer = super::timing::RequestTimer::from_env(Default::default());
+        let timer = super::timing::RequestTimer::from_tuning(Default::default());
         Self::build_client_in(
             config,
             operation_timeout,
@@ -309,7 +294,13 @@ impl S3Backend {
         // fast (per multipart part) instead of hanging the whole copy
         // until lease lapse. Phase B streaming relies on these to bound a
         // mid-part GET/PUT. All env-overridable in seconds.
-        let (read_timeout, connect_timeout, attempt_timeout, stall_grace) = client_timeout_secs();
+        let tuning = crate::config::tuning::current();
+        let (read_timeout, connect_timeout, attempt_timeout, stall_grace) = (
+            tuning.s3_read_timeout_secs,
+            tuning.s3_connect_timeout_secs,
+            tuning.s3_attempt_timeout_secs,
+            tuning.s3_stall_grace_secs,
+        );
         let mut timeout_config = aws_sdk_s3::config::timeout::TimeoutConfig::builder()
             .read_timeout(std::time::Duration::from_secs(read_timeout))
             .connect_timeout(std::time::Duration::from_secs(connect_timeout))

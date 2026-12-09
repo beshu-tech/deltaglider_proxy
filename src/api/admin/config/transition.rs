@@ -377,6 +377,7 @@ pub(crate) async fn apply_config_transition(
     // backends; the atomicity watch probes a backend of an encrypted
     // bucket that has no verdict yet.
     ctx.app().backend_capabilities.set_encrypted_plan(&new_cfg);
+    crate::config::tuning::install(&new_cfg.tuning);
     // The engine store and the config swap are the LAST steps: every check
     // above passed, and the write guard is held across both.
     let engine_rebuilt = new_engine.is_some();

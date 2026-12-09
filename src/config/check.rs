@@ -573,7 +573,7 @@ impl Config {
     pub async fn backend_resolution_errors(&self, previous: Option<&Config>) -> Vec<String> {
         self.backend_resolution_errors_with(
             previous,
-            crate::config::env_bool("DGP_BACKEND_ALLOW_LOCAL", false),
+            crate::config::tuning::current().backend_allow_local,
         )
         .await
     }

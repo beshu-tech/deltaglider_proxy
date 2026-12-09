@@ -365,12 +365,6 @@ struct ValidatedParts {
     total_size: u64,
 }
 
-/// Default maximum number of concurrent multipart uploads.
-/// Overridable via `DGP_MAX_MULTIPART_UPLOADS` env var.
-pub(crate) fn default_max_uploads() -> usize {
-    crate::config::env_parse_with_default("DGP_MAX_MULTIPART_UPLOADS", 1000)
-}
-
 /// Env var: a principal's share of the open uploads and of the part bytes
 /// (percent, 1-100): see [`crate::budget_share`].
 pub const PRINCIPAL_SHARE_ENV: &str = "DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT";
@@ -391,22 +385,6 @@ pub fn upload_shares(max_uploads: usize, percent: u8) -> crate::budget_share::Sh
 /// least one part ([`part_charge`] of one byte).
 pub fn byte_shares(total_cap: u64, percent: u8) -> crate::budget_share::Shares {
     crate::budget_share::Shares::new(total_cap, percent, part_charge(1))
-}
-
-/// TTL before an idle (no recent UploadPart activity) multipart upload is
-/// garbage-collected. Overridable via `DGP_MULTIPART_IDLE_TTL_HOURS`.
-/// Default 24h — matches AWS's default abort-incomplete-multipart-upload
-/// lifecycle recommendation.
-pub(crate) fn default_multipart_idle_ttl_hours() -> i64 {
-    crate::config::env_parse_with_default("DGP_MULTIPART_IDLE_TTL_HOURS", 24)
-}
-
-/// `DGP_RELAY_FOREIGN_MIN_AGE_SECS` (default 3600).
-pub(crate) fn relay_foreign_min_age() -> std::time::Duration {
-    std::time::Duration::from_secs(crate::config::env_parse_with_default(
-        "DGP_RELAY_FOREIGN_MIN_AGE_SECS",
-        3600,
-    ))
 }
 
 /// Outcome of a completion, shareable with retried Complete requests.
@@ -689,22 +667,25 @@ fn check_part_number(part_number: u32) -> Result<(), S3Error> {
 }
 
 impl MultipartStore {
-    pub fn new(max_object_size: u64) -> Self {
+    /// A store with the limits of `tuning`: the open-upload cap, the shares of
+    /// a principal, the multipart byte caps and the idle TTL (`DGP_MAX_MULTIPART_UPLOADS`,
+    /// `DGP_MULTIPART_PRINCIPAL_SHARE_PERCENT`, `DGP_MAX_TOTAL_MULTIPART_BYTES`,
+    /// `DGP_SPOOL_RELAY_UPLOAD_MAX_BYTES`, `DGP_MULTIPART_IDLE_TTL_HOURS`; the idle
+    /// TTL default of 24 h is AWS's recommendation for aborting incomplete uploads).
+    pub fn new(max_object_size: u64, tuning: &crate::config::RuntimeTuning) -> Self {
         Self {
             uploads: RwLock::new(HashMap::new()),
             completions: parking_lot::Mutex::new(HashMap::new()),
             max_object_size: std::sync::atomic::AtomicU64::new(max_object_size),
-            max_uploads: default_max_uploads(),
-            principal_share_percent: crate::config::tuning::multipart_principal_share_percent(
-                &crate::config::process_env,
-            ),
+            max_uploads: tuning.max_multipart_uploads,
+            principal_share_percent: tuning.multipart_principal_share_percent,
             payer_bytes: Default::default(),
             in_flight_bytes: std::sync::atomic::AtomicU64::new(0),
             admitted: Default::default(),
-            max_total_configured: crate::config::env_parse::<u64>(MAX_TOTAL_MULTIPART_ENV),
-            idle_ttl: Duration::hours(default_multipart_idle_ttl_hours()),
+            max_total_configured: tuning.multipart_total_max,
+            idle_ttl: Duration::hours(tuning.multipart_idle_ttl_hours),
             spool: shared_spool(),
-            relay_upload_max: crate::config::env_parse(RELAY_UPLOAD_MAX_ENV),
+            relay_upload_max: tuning.multipart_relay_upload_max,
         }
     }
 
@@ -745,7 +726,7 @@ impl MultipartStore {
             idle_ttl,
             relay_upload_max: None,
             principal_share_percent: 100,
-            ..Self::new(max_object_size)
+            ..Self::new(max_object_size, &crate::config::RuntimeTuning::default())
         }
     }
 
@@ -1922,7 +1903,9 @@ impl MultipartStore {
         // leftovers of a process that is gone. A root named by a LIVE pid is a
         // sibling proxy's (its upload may run for hours), never ours to sweep;
         // the age bound still guards a dead pid's root that is young.
-        let foreign_min_age = relay_foreign_min_age();
+        let foreign_min_age = std::time::Duration::from_secs(
+            crate::config::tuning::current().relay_foreign_min_age_secs,
+        );
         let mine = self.relay_root_dir();
         for entry in fs::read_dir(self.relay_parent_dir())
             .into_iter()

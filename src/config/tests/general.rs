@@ -267,7 +267,7 @@ fn classify_auth_config_missing_is_fatal() {
 #[test]
 fn every_registered_env_var_is_documented() {
     let doc = crate::source_scan::read("docs/product/reference/configuration.md");
-    let missing: Vec<&str> = ENV_VAR_REGISTRY
+    let missing: Vec<&str> = crate::config::env_var_registry()
         .iter()
         .map(|e| e.name)
         .filter(|n| !doc.contains(&format!("`{n}`")))
@@ -295,7 +295,7 @@ fn every_dgp_literal_in_src_is_registered() {
             || (n.starts_with("DGP_BACKEND_")
                 && (n.ends_with("_ENCRYPTION_KEY") || n.ends_with("_SSE_KMS_KEY_ID")))
     };
-    let registry: Vec<&str> = crate::config::ENV_VAR_REGISTRY
+    let registry: Vec<&str> = crate::config::env_var_registry()
         .iter()
         .map(|e| e.name)
         .collect();
@@ -326,13 +326,74 @@ fn every_dgp_literal_in_src_is_registered() {
         missing.is_empty(),
         "DGP_* variables read in src/ but missing from ENV_VAR_REGISTRY: {missing:?}"
     );
-    // And the reverse: a registry entry that nothing else names is dead.
+    // And the reverse: a registry entry that nothing else names is dead. A
+    // tunables row is its own declaration and parse: its field is checked by
+    // `every_tunable_is_read_by_its_owner`.
+    let tunable: Vec<&str> = crate::config::tuning::TUNABLE_ENTRIES
+        .iter()
+        .map(|e| e.name)
+        .collect();
     let dead: Vec<&str> = registry
         .iter()
         .copied()
+        .filter(|n| !tunable.contains(n))
         .filter(|n| seen.get(*n).copied().unwrap_or(0) < 2)
         .collect();
     assert!(dead.is_empty(), "registry entries no code reads: {dead:?}");
+}
+
+/// A name is listed in `registry.rs` or declared by a tunables row, never both.
+#[test]
+fn no_variable_is_listed_twice() {
+    let all = crate::config::env_var_registry();
+    let mut seen = std::collections::BTreeSet::new();
+    for e in &all {
+        assert!(seen.insert(e.name), "{} is listed twice", e.name);
+    }
+}
+
+/// Every field that a tunables row declares is read by an owner outside
+/// `tuning.rs` (the field name followed by no `:`, i.e. not a struct literal),
+/// so a setting that nothing uses cannot stay in the table.
+#[test]
+fn every_tunable_is_read_by_its_owner() {
+    let mut owners = String::new();
+    for f in crate::source_scan::rust_files("src") {
+        if f.ends_with("config/tuning.rs") || f.to_string_lossy().contains("tuning_pin") {
+            continue;
+        }
+        owners.push_str(&std::fs::read_to_string(&f).unwrap());
+    }
+    // A field that only an accessor of `RuntimeTuning` reads: the owner calls the accessor.
+    const VIA_ACCESSOR: &[(&str, &str)] = &[
+        ("session_ttl_hours", "session_ttl"),
+        ("codec_buffered_secs", "codec_timeouts"),
+        ("codec_stall_secs", "codec_timeouts"),
+        ("codec_absolute_secs", "codec_timeouts"),
+        ("ready_timeout_secs", "ready_settings"),
+        ("ready_retries", "ready_settings"),
+        ("ready_cache_ttl_secs", "ready_settings"),
+        ("backend_request_timeout_secs", "backend_request_timeout"),
+        ("s3_complete_timeout_secs", "s3_complete_timeout"),
+        ("backend_list_cooldown_secs", "listing_knobs"),
+        ("backend_list_timeout_secs", "listing_knobs"),
+        ("backend_list_fresh_secs", "listing_knobs"),
+        ("backend_slow_request_secs", "slow_request_threshold"),
+        ("backend_health_interval_secs", "health_probe_interval"),
+    ];
+    let read = |field: &str| {
+        let name = VIA_ACCESSOR
+            .iter()
+            .find(|(f, _)| *f == field)
+            .map_or(field, |(_, accessor)| *accessor);
+        owners.contains(&format!(".{name}"))
+    };
+    let unread: Vec<&str> = crate::config::tuning::TUNABLE_FIELDS
+        .iter()
+        .filter(|(field, _)| !read(field))
+        .map(|(_, env)| *env)
+        .collect();
+    assert!(unread.is_empty(), "no owner reads: {unread:?}");
 }
 
 #[test]
@@ -341,7 +402,7 @@ fn test_print_env_vars_output() {
     // We just verify it doesn't panic and covers all registry entries
     let mut output = String::new();
     let mut current_category = "";
-    for entry in crate::config::ENV_VAR_REGISTRY {
+    for entry in crate::config::env_var_registry() {
         if entry.category != current_category {
             if !current_category.is_empty() {
                 output.push('\n');

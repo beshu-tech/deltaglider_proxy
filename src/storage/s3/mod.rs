@@ -22,7 +22,7 @@
 
 mod body;
 mod claim;
-pub(crate) mod client;
+mod client;
 mod copy;
 mod errors;
 mod facts;
@@ -34,7 +34,7 @@ mod mpu_put;
 mod objects;
 #[cfg(test)]
 mod tests;
-pub(crate) mod timing;
+mod timing;
 mod versions;
 #[cfg(test)]
 pub(crate) use tests::test_support;
@@ -348,7 +348,7 @@ impl S3Backend {
         // this backend.
         let partition = client::backend_retry_partition(config);
         let request_label = timing::BackendLabel::default();
-        let timer = timing::RequestTimer::from_env(request_label.clone());
+        let timer = timing::RequestTimer::from_tuning(request_label.clone());
         let client = Self::build_client_in(
             config,
             backend_request_timeout(),

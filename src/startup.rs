@@ -249,7 +249,7 @@ pub fn init_metrics(config: &Config) -> Arc<Metrics> {
     let backend_type = backend_type_label(config);
     // The public scrape carries the exact version only on operator opt-in.
     let version = deltaglider_proxy::metrics::build_info_version_label(
-        deltaglider_proxy::config::env_bool("DGP_METRICS_EXPOSE_VERSION", false),
+        deltaglider_proxy::config::tuning::current().metrics_expose_version,
     );
     metrics
         .build_info
@@ -1609,12 +1609,8 @@ pub async fn build_reference_lock(
             .parent()
             .unwrap_or_else(|| std::path::Path::new(".")),
     );
-    let ttl_secs: i64 =
-        deltaglider_proxy::config::env_parse_with_default("DGP_REFERENCE_LOCK_TTL_SECS", 120);
-    let acquire_timeout_secs: u64 = deltaglider_proxy::config::env_parse_with_default(
-        "DGP_REFERENCE_LOCK_ACQUIRE_TIMEOUT_SECS",
-        30,
-    );
+    let ttl_secs: i64 = config.tuning.reference_lock_ttl_secs;
+    let acquire_timeout_secs: u64 = config.tuning.reference_lock_acquire_timeout_secs;
     match ConfigDbSync::build_client(coordination_backend(config)).await {
         Ok(client) => {
             match &boot.verdict {
@@ -1663,13 +1659,7 @@ pub async fn build_reference_lock(
 
 /// `DGP_ENCRYPTION_WITNESS_POLL_SECS` (default 30, at least 1).
 pub fn encryption_witness_poll_interval() -> Duration {
-    Duration::from_secs(
-        deltaglider_proxy::config::env_parse_with_default(
-            "DGP_ENCRYPTION_WITNESS_POLL_SECS",
-            deltaglider_proxy::coordination::encryption_witness::DEFAULT_POLL_SECS,
-        )
-        .max(1),
-    )
+    Duration::from_secs(deltaglider_proxy::config::tuning::current().encryption_witness_poll_secs)
 }
 
 /// Build the multi-instance encryption witness (issue #116 P3) and run its

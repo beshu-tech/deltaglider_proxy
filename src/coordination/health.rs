@@ -736,16 +736,7 @@ pub async fn confirm_suspect(
 /// how often every backend is health-probed. `DGP_BOOT_BACKEND_PROBE=off`
 /// ("skip probing entirely") turns it off too.
 pub fn health_probe_interval() -> Option<std::time::Duration> {
-    if boot_probe_mode() == BootProbeMode::Off {
-        return None;
-    }
-    match crate::config::env_parse_with_default(
-        "DGP_BACKEND_HEALTH_INTERVAL_SECS",
-        DEFAULT_HEALTH_INTERVAL.as_secs(),
-    ) {
-        0 => None,
-        secs => Some(std::time::Duration::from_secs(secs)),
-    }
+    crate::config::tuning::current().health_probe_interval()
 }
 
 /// One round of the health loop: probe EVERY configured backend, at the
@@ -891,7 +882,8 @@ async fn probe_client(config: &BackendConfig) -> Result<aws_sdk_s3::Client, Stri
         crate::storage::HEALTH_PROBE,
     )
     .await?;
-    let connect = probe_connect_timeout();
+    let connect =
+        std::time::Duration::from_secs(crate::config::tuning::current().s3_connect_timeout_secs);
     // Named by a hash: the fingerprint holds the secret.
     let hash = hex::encode(sha2::Sha256::digest(fp.as_bytes()));
     let conf = built
@@ -1116,24 +1108,19 @@ pub enum BootProbeMode {
     Off,
 }
 
-/// The connect timeout of a health probe client (`DGP_S3_CONNECT_TIMEOUT_SECS`).
-pub(crate) fn probe_connect_timeout() -> std::time::Duration {
-    std::time::Duration::from_secs(crate::config::env_parse_with_default(
-        "DGP_S3_CONNECT_TIMEOUT_SECS",
-        10u64,
-    ))
-}
-
 /// `DGP_BOOT_BACKEND_PROBE` = enforce (default) | warn | off.
 pub fn boot_probe_mode() -> BootProbeMode {
-    match crate::config::env_parse::<String>("DGP_BOOT_BACKEND_PROBE")
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "off" => BootProbeMode::Off,
-        "warn" => BootProbeMode::Warn,
-        _ => BootProbeMode::Enforce,
+    crate::config::tuning::current().boot_backend_probe
+}
+
+impl BootProbeMode {
+    /// The setting `DGP_BOOT_BACKEND_PROBE`: `off`, `warn`, else `enforce`.
+    pub fn parse(raw: &str) -> Self {
+        match raw.to_ascii_lowercase().as_str() {
+            "off" => Self::Off,
+            "warn" => Self::Warn,
+            _ => Self::Enforce,
+        }
     }
 }
 
@@ -1584,8 +1571,18 @@ storage:
 
     #[test]
     fn boot_probe_mode_parses() {
-        // No env manipulation (cross-test contamination) — just the default.
         assert_eq!(boot_probe_mode(), BootProbeMode::Enforce);
+        for (raw, want) in [
+            ("", BootProbeMode::Enforce),
+            ("enforce", BootProbeMode::Enforce),
+            ("garbage", BootProbeMode::Enforce),
+            ("warn", BootProbeMode::Warn),
+            ("WARN", BootProbeMode::Warn),
+            ("off", BootProbeMode::Off),
+            ("Off", BootProbeMode::Off),
+        ] {
+            assert_eq!(BootProbeMode::parse(raw), want, "{raw:?}");
+        }
     }
 
     #[test]
@@ -1730,17 +1727,6 @@ mod slow_backend_tests {
 mod review2_tests {
     use super::*;
 
-    /// Puts `DGP_BACKEND_ALLOW_LOCAL` back on drop (also on a failed assert).
-    struct RestoreEnv(Option<std::ffi::OsString>);
-    impl Drop for RestoreEnv {
-        fn drop(&mut self) {
-            if let Some(v) = self.0.take() {
-                // SAFETY: still under SSRF_ENV_LOCK (dropped after this guard).
-                unsafe { std::env::set_var("DGP_BACKEND_ALLOW_LOCAL", v) };
-            }
-        }
-    }
-
     /// Whether a SigV4-signed request reaches `listener` within `wait`.
     /// Other local software (a dev-server port scanner) may open unsigned
     /// connections to any new port; only a signed request is the probe's.
@@ -1775,16 +1761,12 @@ mod review2_tests {
     #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn review2_probe_never_contacts_an_endpoint_the_backend_validator_refuses() {
-        // The env override lets every builder accept a local endpoint, so the
-        // premise (the engine refuses it) needs it unset, whatever the runner
-        // exports. The lock serialises this with the other SSRF env tests.
+        // The tuning opt-in lets every builder accept a local endpoint, so the
+        // premise (the engine refuses it) needs it off; the lock serialises
+        // this with the tests that turn it on.
         let _g = crate::storage::SSRF_ENV_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var_os("DGP_BACKEND_ALLOW_LOCAL");
-        // SAFETY: the SSRF env tests are serialised on SSRF_ENV_LOCK.
-        unsafe { std::env::remove_var("DGP_BACKEND_ALLOW_LOCAL") };
-        let _restore = RestoreEnv(prev);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let accepted = tokio::spawn(signed_request_arrives(

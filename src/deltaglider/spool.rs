@@ -573,17 +573,11 @@ impl SpoolDir {
         if let Some(raw) = &invalid {
             tracing::warn!("{}", crate::config::limits::invalid_spool_message(raw));
         }
-        let share: u8 = crate::config::env_parse_with_default(
-            "DGP_BACKEND_SHARE_PERCENT",
-            crate::config::tuning::DEFAULT_BACKEND_SHARE_PERCENT,
-        );
-        let read_share: u8 = crate::config::env_parse_with_default(
-            "DGP_SPOOL_READ_SHARE_PERCENT",
-            crate::config::tuning::DEFAULT_SPOOL_READ_SHARE_PERCENT,
-        );
-        let read_max: u8 = crate::config::env_parse_with_default(
-            "DGP_SPOOL_READ_MAX_PERCENT",
-            crate::config::tuning::DEFAULT_SPOOL_READ_MAX_PERCENT,
+        let tuning = crate::config::tuning::current();
+        let (share, read_share, read_max) = (
+            tuning.backend_share_percent,
+            tuning.spool_read_share_percent,
+            tuning.spool_read_max_percent,
         );
         Self::build(
             dir,

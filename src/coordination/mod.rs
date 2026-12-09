@@ -88,7 +88,7 @@ pub fn node_id_label_with(env: crate::config::EnvLookup, dir: &std::path::Path) 
 
 fn resolve_node_id(env: crate::config::EnvLookup, dir: &std::path::Path, persist: bool) -> String {
     for var in ["DGP_NODE_ID", "HOSTNAME"] {
-        if let Some(id) = crate::config::lookup_parse::<String>(env, var) {
+        if let Some(id) = env(var) {
             if !id.trim().is_empty() {
                 return id;
             }

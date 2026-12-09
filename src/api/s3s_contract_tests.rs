@@ -354,6 +354,7 @@ async fn harness_full(
         engine: arc_swap::ArcSwap::from_pointee(engine),
         multipart: Arc::new(crate::multipart::MultipartStore::new(
             config.max_object_size_bytes(),
+            &config.tuning,
         )),
         metrics: metrics.clone(),
         usage_scanner: Arc::new(crate::usage_scanner::UsageScanner::new()),

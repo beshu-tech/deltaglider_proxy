@@ -644,7 +644,7 @@ impl ConfigDbSync {
 
         // Timed like the engine's backends, under `label`.
         let timer =
-            crate::storage::RequestTimer::from_env(crate::storage::BackendLabel::named(label));
+            crate::storage::RequestTimer::from_tuning(crate::storage::BackendLabel::named(label));
         Ok(timer.client(builder))
     }
 

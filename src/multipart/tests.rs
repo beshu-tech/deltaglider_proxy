@@ -10,7 +10,8 @@ const MIB: u64 = 1024 * 1024;
 /// A store without shares: tests that are not about the shares have one
 /// principal, which may then use the whole cap.
 pub(super) fn unshared(max_object_size: u64) -> MultipartStore {
-    MultipartStore::new(max_object_size).with_principal_share(100)
+    MultipartStore::new(max_object_size, &crate::config::RuntimeTuning::default())
+        .with_principal_share(100)
 }
 
 /// `data` as an ingested part body in `store`'s spool, the way the ingest

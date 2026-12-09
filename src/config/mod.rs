@@ -2450,7 +2450,7 @@ impl Config {
     /// Print all recognised environment variables in `.env` format, grouped by category.
     pub fn print_env_vars() {
         let mut current_category = "";
-        for entry in ENV_VAR_REGISTRY {
+        for entry in env_var_registry() {
             if entry.category != current_category {
                 if !current_category.is_empty() {
                     println!();

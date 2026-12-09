@@ -364,7 +364,7 @@ async fn live_backend_readiness(engine: Arc<crate::deltaglider::DynEngine>) -> &
         timeout_secs,
         retries,
         cache_ttl_secs: cache_ttl,
-    } = engine.tuning().ready;
+    } = engine.tuning().ready_settings();
     let per_attempt = Duration::from_secs(timeout_secs);
     let now = crate::event_outbox::current_unix_seconds();
 
@@ -1504,9 +1504,14 @@ mod readiness_tests {
 
     /// Production code that cannot refuse a client request: the backends
     /// RAISE these errors on every fault (the bridges decide the answer),
-    /// the config registry holds help text, and the replication workers run
+    /// the config registry and the tunables table hold help text, and the replication workers run
     /// in the background (they log a throttled backend and stop a run).
-    const NOT_SCANNED: &[&str] = &["src/storage/", "src/config/registry.rs", "src/replication/"];
+    const NOT_SCANNED: &[&str] = &[
+        "src/storage/",
+        "src/config/registry.rs",
+        "src/config/tuning.rs",
+        "src/replication/",
+    ];
 
     /// `(file, trimmed line)` of every site in the production code of
     /// `src/` (minus [`NOT_SCANNED`] and test modules).

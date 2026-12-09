@@ -15,6 +15,10 @@
 
 ### Changed
 
+- **One table declares every env-only setting.** The 80 or so `DGP_*` variables that only the environment sets (limits, timeouts, ring sizes, probes, shares) now have one row each in `src/config/tuning.rs`. A row holds the default, the bounds and the help text. `--show-env` and the "from env" badge of the admin UI read the same rows. The value of every variable, its default and its warning text stay the same, with three differences:
+  - **A junk value warns once for each config load.** Before, a setting that an owner read at its use (for example `DGP_SESSION_TTL_HOURS=abc`) printed its warning at each read. Now the warning is printed when the config loads or applies.
+  - **The log ring level applies from the first config load.** `DGP_LOG_RING_LEVEL` was read for each event. A log line that comes before the config loads is kept at `info`.
+  - **The S3 client, health probe and spool settings come from the config that is loaded.** A change of the environment after the start never had an effect. This is now true for all of them, and a test cannot change one by `set_var`.
 - **Dependencies are at their current major versions.** The proxy moves to `axum` 0.8, `s3s` 0.17, `reqwest` 0.13, `schemars` 1, `jsonwebtoken` 12, `rand` 0.10 and the current RustCrypto crates; the operator moves to `kube` 5 and `k8s-openapi` 0.29; the admin UI and the website use the latest versions of their packages. Four changes are visible:
   - **Outbound HTTPS trusts the certificate store of the system.** Webhook, Slack and OIDC requests used a list of root certificates that was built into the binary. They now use the certificate store of the operating system, so a host without one (the official image has `ca-certificates`) refuses every public HTTPS endpoint. A CA that you configure for an OIDC provider still works.
   - **A request with an `x-id` query parameter must name the operation that it sends.** The AWS SDKs add this parameter. The proxy now answers `InvalidRequest` when the parameter names another operation than the request is.

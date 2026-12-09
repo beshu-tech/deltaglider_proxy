@@ -43,16 +43,12 @@ pub struct LogEntry {
     pub fields: serde_json::Map<String, serde_json::Value>,
 }
 
-const DEFAULT_RING_SIZE: usize = 2000;
 const DEFAULT_BROADCAST_CAP: usize = 256;
 
-pub(crate) fn ring_capacity() -> usize {
-    let cap = crate::config::env_parse_with_default("DGP_LOG_RING_SIZE", DEFAULT_RING_SIZE);
-    if cap == 0 {
-        DEFAULT_RING_SIZE
-    } else {
-        cap
-    }
+/// The ring capacity (`DGP_LOG_RING_SIZE`, default 2000; a `0` reads as the
+/// default).
+fn ring_capacity() -> usize {
+    crate::config::tuning::current().log_ring_size
 }
 
 static LOG_RING: OnceLock<Mutex<VecDeque<LogEntry>>> = OnceLock::new();
@@ -87,25 +83,21 @@ pub fn recent_logs(limit: usize) -> Vec<LogEntry> {
     guard.iter().rev().take(take).cloned().collect()
 }
 
-/// Parse the capture floor from `DGP_LOG_RING_LEVEL` (default INFO).
-pub(crate) fn ring_min_level() -> Level {
-    // Default + any unrecognised value → INFO.
-    level_from_str(&crate::config::process_env("DGP_LOG_RING_LEVEL").unwrap_or_default())
-        .unwrap_or(Level::INFO)
-}
-
 /// A `tracing` Layer that captures events (at/above its floor) into the ring +
 /// broadcast. Add it to the subscriber registry in `init_tracing`.
 pub struct LogCaptureLayer {
     tx: broadcast::Sender<LogEntry>,
-    min_level: Level,
+    /// A floor of its own (tests); `None`: `DGP_LOG_RING_LEVEL` of the
+    /// installed tuning, read per event because the layer is built before the
+    /// config is loaded.
+    min_level: Option<Level>,
 }
 
 impl LogCaptureLayer {
     pub fn new() -> Self {
         Self {
             tx: log_broadcast(),
-            min_level: ring_min_level(),
+            min_level: None,
         }
     }
 }
@@ -167,7 +159,10 @@ impl<S: Subscriber> Layer<S> for LogCaptureLayer {
         // tracing Level ordering: ERROR < WARN < INFO < DEBUG < TRACE (more
         // verbose = "greater"). We keep events at/above our floor in severity,
         // i.e. level <= min_level numerically.
-        if *meta.level() > self.min_level {
+        let floor = self
+            .min_level
+            .unwrap_or_else(|| crate::config::tuning::current().log_ring_level);
+        if *meta.level() > floor {
             return;
         }
         let mut visitor = FieldVisitor::default();
@@ -372,7 +367,7 @@ mod tests {
         // don't fight the global one.
         let layer = LogCaptureLayer {
             tx: broadcast::channel(16).0,
-            min_level: Level::INFO,
+            min_level: Some(Level::INFO),
         };
         let subscriber = tracing_subscriber::registry().with(layer);
         let target_marker = "logs_layer_test";

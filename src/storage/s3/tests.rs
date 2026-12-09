@@ -1442,11 +1442,6 @@ mod classify_tests {
         // Ensure dev allowlist is off for this test (it would defeat
         // the check).
         let _g = SSRF_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var("DGP_BACKEND_ALLOW_LOCAL").ok();
-        // SAFETY: tests serialised on `LOCK`; no other thread mutates this
-        // env var during the test window.
-        unsafe { std::env::remove_var("DGP_BACKEND_ALLOW_LOCAL") };
-
         for bad in [
             "http://169.254.169.254/",
             "https://169.254.169.254/",
@@ -1493,12 +1488,6 @@ mod classify_tests {
                 .await
                 .unwrap_or_else(|e| panic!("legitimate endpoint {good} rejected: {e}"));
         }
-
-        // Restore prior env state.
-        match prev {
-            Some(v) => unsafe { std::env::set_var("DGP_BACKEND_ALLOW_LOCAL", v) },
-            None => unsafe { std::env::remove_var("DGP_BACKEND_ALLOW_LOCAL") },
-        };
     }
 
     /// S18: the S3 client resolves its endpoint through the SSRF guard. A
@@ -1566,8 +1555,10 @@ mod classify_tests {
     #[tokio::test]
     async fn build_client_allows_dev_local_when_opted_in() {
         let _g = SSRF_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var("DGP_BACKEND_ALLOW_LOCAL").ok();
-        unsafe { std::env::set_var("DGP_BACKEND_ALLOW_LOCAL", "true") };
+        let _installed = crate::config::tuning::install_for_test(&crate::config::RuntimeTuning {
+            backend_allow_local: true,
+            ..Default::default()
+        });
 
         let cfg = BackendConfig::S3 {
             session_token: None,
@@ -1593,11 +1584,6 @@ mod classify_tests {
             allow_local: false,
         };
         assert!(S3Backend::build_client(&cfg).await.is_err());
-
-        match prev {
-            Some(v) => unsafe { std::env::set_var("DGP_BACKEND_ALLOW_LOCAL", v) },
-            None => unsafe { std::env::remove_var("DGP_BACKEND_ALLOW_LOCAL") },
-        };
     }
 
     /// `BackendConfig::S3.allow_local = true` is the preferred path for
@@ -1607,10 +1593,7 @@ mod classify_tests {
     #[tokio::test]
     async fn build_client_allows_dev_local_when_config_field_set() {
         let _g = SSRF_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var("DGP_BACKEND_ALLOW_LOCAL").ok();
-        // Explicitly ensure env is unset so we prove the field path works
-        // independently of the env fallback.
-        unsafe { std::env::remove_var("DGP_BACKEND_ALLOW_LOCAL") };
+        // The default tuning (no env opt-in) proves the field path works alone.
 
         // localhost permitted by typed field (no env mutation).
         let cfg = BackendConfig::S3 {
@@ -1652,11 +1635,6 @@ mod classify_tests {
             S3Backend::build_client(&cfg).await.is_err(),
             "with neither field nor env opt-in, localhost must be rejected"
         );
-
-        match prev {
-            Some(v) => unsafe { std::env::set_var("DGP_BACKEND_ALLOW_LOCAL", v) },
-            None => unsafe { std::env::remove_var("DGP_BACKEND_ALLOW_LOCAL") },
-        };
     }
 }
 

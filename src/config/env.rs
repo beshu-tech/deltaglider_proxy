@@ -2,17 +2,8 @@
 
 //! Typed environment-variable parsing helpers.
 //!
-//! These are the DRY convention for reading `DGP_*` env vars — parse through
-//! `env_parse` / `env_bool` / `env_parse_with_default` rather than hand-rolling
-//! `std::env::var(...).ok().and_then(...)` at call sites.
-
-/// Parse an env var into a typed value, warning on invalid input.
-pub fn env_parse<T: std::str::FromStr>(var: &str) -> Option<T>
-where
-    T::Err: std::fmt::Display,
-{
-    lookup_parse(&process_env, var)
-}
+//! A `DGP_*` setting is parsed once, by its row of the `tunables!` table
+//! (`tuning.rs`), through `lookup_parse` / `lookup_bool` over an injected lookup.
 
 /// An environment lookup. Injected so env-reading logic is testable without
 /// touching the process environment.
@@ -38,7 +29,7 @@ pub fn process_env_os(name: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(name)
 }
 
-/// [`env_parse`] over an injected lookup.
+/// Parse an env var into a typed value, warning on invalid input.
 pub fn lookup_parse<T: std::str::FromStr>(env: EnvLookup, var: &str) -> Option<T>
 where
     T::Err: std::fmt::Display,
@@ -50,26 +41,12 @@ where
     })
 }
 
-/// Parse an env var into a typed value, returning `default` if absent or invalid.
-/// Logs a warning on invalid input (same as `env_parse`).
-pub fn env_parse_with_default<T: std::str::FromStr>(var: &str, default: T) -> T
-where
-    T::Err: std::fmt::Display,
-{
-    env_parse(var).unwrap_or(default)
-}
-
 /// Parse a boolean env var, returning `default` if absent or
 /// unrecognised. Accepts (case-insensitive, trimmed): `true`, `1`,
 /// `yes`, `on` as true; `false`, `0`, `no`, `off` as false.
 ///
 /// Unrecognised values log a warning and fall back to `default` so
 /// operator typos don't silently flip behaviour in either direction.
-pub fn env_bool(var: &str, default: bool) -> bool {
-    lookup_bool(&process_env, var, default)
-}
-
-/// [`env_bool`] over an injected lookup.
 pub fn lookup_bool(env: EnvLookup, var: &str, default: bool) -> bool {
     let Some(raw) = env(var) else {
         return default;

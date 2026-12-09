@@ -698,7 +698,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             storage,
             codec: Arc::new(
                 DeltaCodec::new(config.max_object_size_bytes() as usize)
-                    .with_timeouts(config.tuning.codec),
+                    .with_timeouts(config.tuning.codec_timeouts()),
             ),
             cache: Arc::new(ReferenceCache::new(config.cache_size_mb)),
             max_object_size: config.max_object_size_bytes(),

@@ -199,7 +199,7 @@ pub fn admin_env_lookup(name: &str) -> Option<String> {
 /// Is `name` on the operator's `DGP_CONFIG_ENV_ALLOWLIST`? The one place
 /// that reads the list; the request path passes the answer down.
 pub fn admin_env_allowed(name: &str) -> bool {
-    super::env_parse::<String>(CONFIG_ENV_ALLOWLIST_VAR)
+    super::process_env(CONFIG_ENV_ALLOWLIST_VAR)
         .is_some_and(|list| env_name_allowlisted(name, &list))
 }
 

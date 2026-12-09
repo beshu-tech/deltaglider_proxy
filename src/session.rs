@@ -23,12 +23,9 @@ const MAX_BOOTSTRAP_SESSIONS: usize = 100;
 /// eviction then prefers browser-lift sessions over admin sessions.
 const MAX_SESSIONS: usize = 1024;
 
-/// Default session TTL: 4 hours.
-/// Overridable at startup via `DGP_SESSION_TTL_HOURS` env var.
-pub(crate) fn default_session_ttl() -> Duration {
-    // 0 would expire every session at once: at least one hour.
-    let hours: u64 = crate::config::env_parse_with_default("DGP_SESSION_TTL_HOURS", 4).max(1);
-    Duration::from_secs(hours * 3600)
+/// Default session TTL: 4 hours (`DGP_SESSION_TTL_HOURS`, at least 1).
+fn default_session_ttl() -> Duration {
+    crate::config::tuning::current().session_ttl()
 }
 
 fn now_unix() -> i64 {

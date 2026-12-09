@@ -8,7 +8,7 @@
 //! same-origin (single-port architecture), so cross-origin browser requests
 //! are blocked by the browser's same-origin policy without any CORS config.
 //!
-//! The decision (`env_bool("DGP_CORS_PERMISSIVE", false)`) is made at the call
+//! The decision (`tuning.cors_permissive`) is made at the call
 //! site; [`cors_layer_for`] is a pure `bool → CorsLayer` mapping so the
 //! decision is unit-testable without booting axum or touching the process
 //! environment.

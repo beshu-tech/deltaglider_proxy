@@ -373,22 +373,10 @@ fn example_config_names_every_field() {
 /// lock, plus two reads that are not config.
 #[test]
 fn test_modules_do_not_read_process_env() {
-    const ALLOWED: [(&str, &str); 8] = [
+    const ALLOWED: [(&str, &str); 5] = [
         (
             "src/test_root.rs",
             "reads DGP_TEST_REQUIRE_NONROOT (read-only flag of the non-root CI job)",
-        ),
-        (
-            "src/api/admin/auth.rs",
-            "cookie-flag env parsing, under LOCK",
-        ),
-        (
-            "src/storage/s3/tests.rs",
-            "the SSRF env override, under SSRF_ENV_LOCK",
-        ),
-        (
-            "src/coordination/health.rs",
-            "unsets the SSRF override, under SSRF_ENV_LOCK",
         ),
         (
             "src/config/tests/general.rs",
@@ -568,6 +556,56 @@ fn rekey_has_no_caller_outside_a_lock_holder() {
     }
 }
 
+/// A `DGP_*` setting is parsed once, by its row of the `tunables!` table.
+/// `lookup_parse` / `lookup_bool` (the typed parse of an env value) appear
+/// only in the files below; every other owner reads the installed snapshot.
+#[test]
+fn env_is_parsed_only_by_the_tunables_table() {
+    const ALLOWED: &[(&str, &str)] = &[
+        (
+            "src/config/tuning.rs",
+            "the table: the one parse of an env-only setting",
+        ),
+        (
+            "src/config/mod.rs",
+            "the YAML-bound S3 path style, allow_local and TLS flag, set over a loaded config",
+        ),
+        (
+            "src/config/test_seams.rs",
+            "the debug-only DGP_TEST_* seams",
+        ),
+    ];
+    let mut offenders = Vec::new();
+    let mut hit = std::collections::BTreeSet::new();
+    for src in crate::source_scan::ast::src() {
+        let uses = src.prod.paths.iter().filter(|p| {
+            matches!(
+                p.segs.last().map(String::as_str),
+                Some("lookup_parse" | "lookup_bool")
+            )
+        });
+        for p in uses {
+            if ALLOWED.iter().any(|(f, _)| *f == src.rel) {
+                hit.insert(src.rel.clone());
+            } else {
+                offenders.push(format!("{}:{}: {}", src.rel, p.line, p.segs.join("::")));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "an env value is parsed outside the tunables table; add a row to \
+         `tunables!` in src/config/tuning.rs and read it from the snapshot:\n{}",
+        offenders.join("\n")
+    );
+    for (f, why) in ALLOWED {
+        assert!(
+            hit.contains(*f),
+            "{f} ({why}) no longer parses env: drop it from ALLOWED"
+        );
+    }
+}
+
 #[test]
 fn request_path_reads_no_env() {
     // A file of the request path that reads the environment on purpose
@@ -593,10 +631,6 @@ fn request_path_reads_no_env() {
         (
             "src/deltaglider/engine/construction.rs",
             "engine BUILD: warns once that a key is not from env",
-        ),
-        (
-            "src/deltaglider/memory_budget.rs",
-            "MemoryBudget::from_env runs once, where the process builds its AppState",
         ),
         (
             "src/deltaglider/spool.rs",

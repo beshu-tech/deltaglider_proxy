@@ -928,7 +928,7 @@ storage:
 
     #[test]
     fn every_static_binding_is_a_registered_env_var() {
-        let registry: Vec<&str> = super::super::ENV_VAR_REGISTRY
+        let registry: Vec<&str> = super::super::env_var_registry()
             .iter()
             .map(|e| e.name)
             .collect();

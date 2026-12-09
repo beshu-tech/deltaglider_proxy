@@ -219,25 +219,10 @@ pub struct AuditEntry {
 /// the right capacity (from `DGP_AUDIT_RING_SIZE`, default 500).
 static AUDIT_RING: OnceLock<Mutex<VecDeque<AuditEntry>>> = OnceLock::new();
 
-/// Default ring capacity when `DGP_AUDIT_RING_SIZE` is unset or
-/// invalid. 500 entries is big enough for ad-hoc incident
-/// debugging, small enough that the process memory footprint is
-/// trivial (~500 * ~1KB per entry = 0.5 MB in the absolute worst
-/// case of maxed-out sanitised strings).
-const DEFAULT_RING_SIZE: usize = 500;
-
-/// Resolve the audit-ring capacity from `DGP_AUDIT_RING_SIZE` (default
-/// 500). Routed through `config::env_parse_with_default` for consistent
-/// warn-on-invalid behaviour; a parsed `0` is also treated as invalid
-/// (an empty ring would silently drop every entry) and falls back to
-/// the default.
-pub(crate) fn ring_capacity() -> usize {
-    let cap = crate::config::env_parse_with_default("DGP_AUDIT_RING_SIZE", DEFAULT_RING_SIZE);
-    if cap == 0 {
-        DEFAULT_RING_SIZE
-    } else {
-        cap
-    }
+/// The audit-ring capacity (`DGP_AUDIT_RING_SIZE`, default 500; a `0` reads
+/// as the default, because an empty ring would drop every entry).
+fn ring_capacity() -> usize {
+    crate::config::tuning::current().audit_ring_size
 }
 
 fn ring() -> &'static Mutex<VecDeque<AuditEntry>> {

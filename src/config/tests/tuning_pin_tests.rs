@@ -161,12 +161,12 @@ fn dump() -> Vec<(String, String)> {
     );
     put(
         "DGP_CODEC_TIMEOUT_SECS",
-        format!("{:?}", t.codec.buffered_secs),
+        format!("{:?}", t.codec_buffered_secs),
     );
-    put("DGP_CODEC_STALL_SECS", format!("{:?}", t.codec.stall_secs));
+    put("DGP_CODEC_STALL_SECS", format!("{:?}", t.codec_stall_secs));
     put(
         "DGP_CODEC_ABSOLUTE_SECS",
-        format!("{:?}", t.codec.absolute_secs),
+        format!("{:?}", t.codec_absolute_secs),
     );
     put(
         "DGP_SPOOL_THRESHOLD_BYTES",
@@ -219,12 +219,12 @@ fn dump() -> Vec<(String, String)> {
     );
     put(
         "DGP_READY_TIMEOUT_SECS",
-        format!("{:?}", t.ready.timeout_secs),
+        format!("{:?}", t.ready_timeout_secs),
     );
-    put("DGP_READY_RETRIES", format!("{:?}", t.ready.retries));
+    put("DGP_READY_RETRIES", format!("{:?}", t.ready_retries));
     put(
         "DGP_READY_CACHE_TTL_SECS",
-        format!("{:?}", t.ready.cache_ttl_secs),
+        format!("{:?}", t.ready_cache_ttl_secs),
     );
     put(
         "DGP_DISK_MONITOR_INTERVAL_SECS",
@@ -268,23 +268,12 @@ fn dump() -> Vec<(String, String)> {
         format!("{:?}", t.reference_scan_limit),
     );
 
-    put(
-        "DGP_AUDIT_RING_SIZE",
-        format!("{:?}", crate::audit::ring_capacity()),
-    );
-    put(
-        "DGP_LOG_RING_SIZE",
-        format!("{:?}", crate::logs::ring_capacity()),
-    );
-    put(
-        "DGP_LOG_RING_LEVEL",
-        format!("{:?}", crate::logs::ring_min_level()),
-    );
-    put(
-        "DGP_SESSION_TTL_HOURS",
-        format!("{:?}", crate::session::default_session_ttl()),
-    );
-    let rl = crate::rate_limiter::RateLimiter::default_auth();
+    let secs = std::time::Duration::from_secs;
+    put("DGP_AUDIT_RING_SIZE", format!("{:?}", t.audit_ring_size));
+    put("DGP_LOG_RING_SIZE", format!("{:?}", t.log_ring_size));
+    put("DGP_LOG_RING_LEVEL", format!("{:?}", t.log_ring_level));
+    put("DGP_SESSION_TTL_HOURS", format!("{:?}", t.session_ttl()));
+    let rl = crate::rate_limiter::RateLimiter::from_tuning(&t);
     put(
         "DGP_RATE_LIMIT_MAX_ATTEMPTS",
         format!("{:?}", rl.per_ip_policy().0),
@@ -313,86 +302,93 @@ fn dump() -> Vec<(String, String)> {
         "DGP_INGEST_MEMORY_MAX_BYTES",
         format!(
             "{:?}",
-            crate::deltaglider::memory_budget::MemoryBudget::from_env().max_bytes()
+            crate::deltaglider::memory_budget::MemoryBudget::from_tuning(&t).max_bytes()
         ),
     );
     put(
         "DGP_MAX_MULTIPART_UPLOADS",
-        format!("{:?}", crate::multipart::default_max_uploads()),
+        format!("{:?}", t.max_multipart_uploads),
     );
     put(
         "DGP_MULTIPART_IDLE_TTL_HOURS",
-        format!("{:?}", crate::multipart::default_multipart_idle_ttl_hours()),
+        format!("{:?}", t.multipart_idle_ttl_hours),
     );
     put(
         "DGP_RELAY_FOREIGN_MIN_AGE_SECS",
-        format!("{:?}", crate::multipart::relay_foreign_min_age()),
+        format!("{:?}", secs(t.relay_foreign_min_age_secs)),
     );
     put(
         "DGP_LIST_SIZE_CACHE_MB",
-        format!("{:?}", crate::storage::list_size_cache::budget_bytes()),
+        format!("{:?}", t.list_size_cache_mb * 1024 * 1024),
     );
-    put(
-        "DGP_LISTING_FACTS_GC",
-        format!("{:?}", crate::storage::facts_cleanup::gc_enabled()),
-    );
+    put("DGP_LISTING_FACTS_GC", format!("{:?}", t.listing_facts_gc));
     put(
         "DGP_BACKEND_REQUEST_TIMEOUT_SECS",
-        format!(
-            "{:?}",
-            crate::storage::s3::client::backend_request_timeout()
-        ),
+        format!("{:?}", t.backend_request_timeout()),
     );
     put(
         "DGP_S3_COMPLETE_TIMEOUT_SECS",
-        format!("{:?}", crate::storage::s3::client::complete_timeout()),
+        format!("{:?}", t.s3_complete_timeout()),
     );
-    let (read, connect, attempt, stall) = crate::storage::s3::client::client_timeout_secs();
-    put("DGP_S3_READ_TIMEOUT_SECS", format!("{read:?}"));
-    put("DGP_S3_CONNECT_TIMEOUT_SECS", format!("{connect:?}"));
+    put(
+        "DGP_S3_READ_TIMEOUT_SECS",
+        format!("{:?}", t.s3_read_timeout_secs),
+    );
+    put(
+        "DGP_S3_CONNECT_TIMEOUT_SECS",
+        format!("{:?}", t.s3_connect_timeout_secs),
+    );
     put(
         "DGP_S3_OPERATION_ATTEMPT_TIMEOUT_SECS",
-        format!("{attempt:?}"),
+        format!("{:?}", t.s3_attempt_timeout_secs),
     );
-    put("DGP_S3_STALL_GRACE_SECS", format!("{stall:?}"));
-    let (cooldown, timeout, fresh) = crate::storage::routing::listing_knobs();
+    put(
+        "DGP_S3_STALL_GRACE_SECS",
+        format!("{:?}", t.s3_stall_grace_secs),
+    );
+    let (cooldown, timeout, fresh) = t.listing_knobs();
     put("DGP_BACKEND_LIST_COOLDOWN_SECS", format!("{cooldown:?}"));
     put("DGP_BACKEND_LIST_TIMEOUT_SECS", format!("{timeout:?}"));
     put("DGP_BACKEND_LIST_FRESH_SECS", format!("{fresh:?}"));
     put(
         "DGP_BACKEND_SLOW_REQUEST_SECS",
-        format!("{:?}", crate::storage::s3::timing::slow_request_threshold()),
+        format!("{:?}", t.slow_request_threshold()),
     );
     put(
         "DGP_USAGE_CACHE_TTL_SECS",
-        format!("{:?}", crate::usage_scanner::cache_ttl_secs()),
+        format!("{:?}", t.usage_cache_ttl_secs),
     );
     put(
         "DGP_PARITY_MAX_OBJECTS",
-        format!("{:?}", crate::replication::parity::max_parity_objects()),
+        format!("{:?}", t.parity_max_objects),
     );
     put(
         "DGP_PARITY_HEAD_CONCURRENCY",
-        format!("{:?}", crate::replication::parity::head_concurrency()),
+        format!("{:?}", t.parity_head_concurrency),
     );
     put(
         "DGP_BACKEND_HEALTH_INTERVAL_SECS",
-        format!("{:?}", crate::coordination::health::health_probe_interval()),
+        format!("{:?}", t.health_probe_interval()),
     );
     put(
         "DGP_BOOT_BACKEND_PROBE",
-        format!("{:?}", crate::coordination::health::boot_probe_mode()),
+        format!("{:?}", t.boot_backend_probe),
     );
-    put(
-        "DGP_BACKEND_ALLOW_LOCAL",
-        format!("{:?}", crate::storage::s3::client::s3_endpoint_kind(false)),
-    );
+    let kind = if t.backend_allow_local {
+        "BackendDev"
+    } else {
+        "Backend"
+    };
+    put("DGP_BACKEND_ALLOW_LOCAL", kind.to_string());
     put(
         "advisories rate_limit_enabled",
         format!(
             "{:?}",
-            crate::config::advisories::EnvView::of(&crate::config::Config::default())
-                .rate_limit_enabled
+            crate::config::advisories::EnvView::of(&crate::config::Config {
+                tuning: t.clone(),
+                ..Default::default()
+            })
+            .rate_limit_enabled
         ),
     );
     out
@@ -400,7 +396,7 @@ fn dump() -> Vec<(String, String)> {
 
 /// The child half: prints the dump when the parent asks for it.
 #[test]
-#[ignore = "run by tuning_pin_matches_the_golden_table in a child process"]
+#[ignore = "manual: cargo test --lib config::tests::tuning_pin_tests::tuning_pin_child -- --ignored (the golden test runs it in a child process)"]
 fn tuning_pin_child() {
     for (k, v) in dump() {
         println!("PIN\t{k}\t{v}");
@@ -450,7 +446,7 @@ fn case(value_of: impl Fn(&str, &str) -> Option<String>) -> Vec<(String, String)
 
 /// Writes the golden table. Run by hand when the table must be regenerated.
 #[test]
-#[ignore = "prints the golden table"]
+#[ignore = "manual: cargo test --lib tuning_pin_print_golden -- --ignored --nocapture"]
 fn tuning_pin_print_golden() {
     let default = run_case(&[]);
     let set = run_case(&case(|_, s| Some(s.to_string())));

@@ -80,13 +80,10 @@ impl MemoryBudget {
         }))
     }
 
-    /// The budget from `DGP_INGEST_MEMORY_MAX_BYTES`. Read once, where the
+    /// The budget of `DGP_INGEST_MEMORY_MAX_BYTES`. Built once, where the
     /// process builds its `AppState`; never on the request path.
-    pub fn from_env() -> Self {
-        Self::new(crate::config::env_parse_with_default(
-            "DGP_INGEST_MEMORY_MAX_BYTES",
-            DEFAULT_INGEST_MEMORY_MAX_BYTES,
-        ))
+    pub fn from_tuning(tuning: &crate::config::RuntimeTuning) -> Self {
+        Self::new(tuning.ingest_memory_max_bytes)
     }
 
     /// A budget that grants every request (tests).

@@ -14,7 +14,7 @@ use axum::middleware;
 use clap::{Parser, Subcommand};
 use deltaglider_proxy::api::admin::AdminState;
 use deltaglider_proxy::api::handlers::AppState;
-use deltaglider_proxy::config::{env_parse_with_default, Config};
+use deltaglider_proxy::config::Config;
 use deltaglider_proxy::deltaglider::DynEngine;
 use deltaglider_proxy::multipart::MultipartStore;
 use deltaglider_proxy::rate_limiter::RateLimiter;
@@ -470,6 +470,9 @@ async fn async_main(
         })?;
     }
 
+    // Every owner of an env-only setting reads this snapshot; boot installs it first.
+    deltaglider_proxy::config::tuning::install(&config.tuning);
+
     // FATAL config-graph errors: a bucket routed to an undefined backend or
     // duplicate backend names must be impossible to RUN with (the misroute
     // silently falls to the default backend and 404s — the beshu-b2
@@ -483,7 +486,8 @@ async fn async_main(
     }
     // Parsed once here (warnings too); no request reads these env vars.
     // Trust in X-Forwarded-For needs the list of proxies that may send it.
-    let proxy_trust = deltaglider_proxy::rate_limiter::install_proxy_trust_from_env();
+    let proxy_trust =
+        deltaglider_proxy::rate_limiter::install_proxy_trust_from_tuning(&config.tuning);
     deltaglider_proxy::security::install_outbound_egress(config.tuning.outbound_via_system_proxy);
     if let Some(msg) = deltaglider_proxy::rate_limiter::proxy_trust_config_error(
         proxy_trust.trust,
@@ -574,7 +578,7 @@ async fn async_main(
     // mutex runs here, on the blocking pool — never on a request worker.
     if let Some(ref usage) = bucket_usage {
         let usage = Arc::clone(usage);
-        let flush_interval_secs: u64 = env_parse_with_default("DGP_BUCKET_USAGE_FLUSH_SECS", 10);
+        let flush_interval_secs: u64 = config.tuning.bucket_usage_flush_secs;
         spawn_periodic_blocking(
             "bucket-usage-flush",
             Duration::from_secs(flush_interval_secs.max(1)),
@@ -594,7 +598,8 @@ async fn async_main(
     let reference_lock = build_reference_lock(&config, &coordination_check).await;
     // The RAM budget of request bodies: one per process, carried from
     // engine to engine on every rebuild (`config_apply::build_engine`).
-    let ingest_memory = deltaglider_proxy::deltaglider::memory_budget::MemoryBudget::from_env();
+    let ingest_memory =
+        deltaglider_proxy::deltaglider::memory_budget::MemoryBudget::from_tuning(&config.tuning);
     let engine = DynEngine::new(&config, Some(metrics.clone()))
         .await?
         .with_bucket_usage(bucket_usage.clone())
@@ -607,7 +612,7 @@ async fn async_main(
     // DGP_BOOT_CREATE_DECLARED_BUCKETS=false turns it off for every backend.
     // All at once: a slow or dead backend costs one request timeout, not one
     // per declared bucket.
-    if deltaglider_proxy::config::env_bool("DGP_BOOT_CREATE_DECLARED_BUCKETS", true) {
+    if config.tuning.boot_create_declared_buckets {
         let storage = engine.storage();
         let results = futures::future::join_all(
             config
@@ -646,15 +651,13 @@ async fn async_main(
         .set(engine.cache_max_capacity() as f64);
 
     // --- Multipart uploads ---
-    let multipart = Arc::new(MultipartStore::new(config.max_object_size_bytes()));
-    let multipart_sweep_interval_secs: u64 =
-        env_parse_with_default("DGP_MULTIPART_SWEEP_INTERVAL_SECS", 300);
-    let multipart_sweep_max_age_secs: u64 =
-        env_parse_with_default("DGP_MULTIPART_SWEEP_MAX_AGE_SECS", 3600);
-    let multipart_completing_timeout_secs: u64 = env_parse_with_default(
-        "DGP_MULTIPART_COMPLETING_TIMEOUT_SECS",
-        multipart_sweep_max_age_secs,
-    );
+    let multipart = Arc::new(MultipartStore::new(
+        config.max_object_size_bytes(),
+        &config.tuning,
+    ));
+    let multipart_sweep_interval_secs: u64 = config.tuning.multipart_sweep_interval_secs;
+    let multipart_sweep_max_age_secs: u64 = config.tuning.multipart_sweep_max_age_secs;
+    let multipart_completing_timeout_secs: u64 = config.tuning.multipart_completing_timeout_secs;
     let multipart_sweep_interval = Duration::from_secs(multipart_sweep_interval_secs.max(1));
     let multipart_sweep_max_age = Duration::from_secs(multipart_sweep_max_age_secs.max(1));
     let multipart_completing_timeout =
@@ -730,7 +733,7 @@ async fn async_main(
     });
 
     // --- Rate limiter & replay cache ---
-    let rate_limiter = RateLimiter::default_auth();
+    let rate_limiter = RateLimiter::from_tuning(&config.tuning);
     spawn_periodic("rate-limiter-cleanup", Duration::from_secs(300), {
         let rl = rate_limiter.clone();
         move || rl.cleanup_expired()
@@ -745,7 +748,7 @@ async fn async_main(
     // --- Proxy header trust ---
     // Raw read ONLY for the unset-vs-set log distinction; the truth value comes
     // from the canonical parse so the banner can't disagree with the runtime
-    // (which also accepts yes/on via env_bool).
+    // (which also accepts yes/on via the tunables table).
     let trust_proxy_explicit = deltaglider_proxy::config::process_env("DGP_TRUST_PROXY_HEADERS");
     let trust_proxy = deltaglider_proxy::rate_limiter::trust_proxy_headers();
     let trusted_cidrs = deltaglider_proxy::rate_limiter::trusted_proxy_cidrs();
@@ -905,7 +908,7 @@ async fn async_main(
              running; writes to those buckets answer 503 until it ends"
         );
     }
-    if deltaglider_proxy::config::env_bool("DGP_BOOT_PLAINTEXT_CHECK", true) {
+    if config.tuning.boot_plaintext_check {
         startup::spawn_plaintext_refusal_check(&state, &config);
     }
     if let Some(witness) = &encryption_witness {

@@ -181,7 +181,7 @@ impl RateLimiter {
     /// (10 attempts / 1h window / 1h lockout). Use
     /// `with_account_policy` to override.
     ///
-    /// See `default_auth()` for production env-driven defaults.
+    /// See `from_tuning()` for the production settings.
     pub fn new(max_attempts: u32, window: Duration, lockout: Duration) -> Self {
         Self {
             entries: Arc::new(DashMap::new()),
@@ -227,7 +227,7 @@ impl RateLimiter {
         (self.max_attempts, self.window, self.lockout)
     }
 
-    /// Create a rate limiter from environment variables with defaults:
+    /// Create a rate limiter from the settings of `tuning`:
     /// - `DGP_RATE_LIMIT_MAX_ATTEMPTS`: max failures before lockout (default: 100, per-IP)
     /// - `DGP_RATE_LIMIT_WINDOW_SECS`: rolling window in seconds (default: 300 = 5 min, per-IP)
     /// - `DGP_RATE_LIMIT_LOCKOUT_SECS`: lockout duration in seconds (default: 600 = 10 min, per-IP)
@@ -239,14 +239,13 @@ impl RateLimiter {
     /// rotating IPs across a botnet shouldn't be able to chew through
     /// more than 10 password guesses per hour against any single
     /// account.
-    pub fn default_auth() -> Self {
-        use crate::config::env_parse_with_default;
-        let max_attempts: u32 = env_parse_with_default("DGP_RATE_LIMIT_MAX_ATTEMPTS", 100);
-        let window_secs: u64 = env_parse_with_default("DGP_RATE_LIMIT_WINDOW_SECS", 300);
-        let lockout_secs: u64 = env_parse_with_default("DGP_RATE_LIMIT_LOCKOUT_SECS", 600);
-        let acct_max: u32 = env_parse_with_default("DGP_RATE_LIMIT_ACCOUNT_MAX_ATTEMPTS", 10);
-        let acct_win: u64 = env_parse_with_default("DGP_RATE_LIMIT_ACCOUNT_WINDOW_SECS", 3600);
-        let acct_lock: u64 = env_parse_with_default("DGP_RATE_LIMIT_ACCOUNT_LOCKOUT_SECS", 3600);
+    pub fn from_tuning(tuning: &crate::config::RuntimeTuning) -> Self {
+        let max_attempts = tuning.rate_limit_max_attempts;
+        let window_secs = tuning.rate_limit_window_secs;
+        let lockout_secs = tuning.rate_limit_lockout_secs;
+        let acct_max = tuning.rate_limit_account_max_attempts;
+        let acct_win = tuning.rate_limit_account_window_secs;
+        let acct_lock = tuning.rate_limit_account_lockout_secs;
         tracing::info!(
             "Rate limiter: per-IP {}/{}s/{}s lockout, per-account {}/{}s/{}s lockout",
             max_attempts,
@@ -549,24 +548,27 @@ pub struct ProxyTrust {
 }
 
 impl ProxyTrust {
-    /// Parse both variables through `env` (injected, so unit tests never
-    /// read the process env). Also returns the invalid CIDR entries.
-    pub fn from_env_with(env: crate::config::EnvLookup) -> (Self, Vec<String>) {
-        let trust = crate::config::lookup_bool(env, "DGP_TRUST_PROXY_HEADERS", false);
-        let (cidrs, invalid) =
-            parse_trusted_proxy_cidrs(&env("DGP_TRUSTED_PROXY_CIDRS").unwrap_or_default());
-        (Self { trust, cidrs }, invalid)
+    /// Both settings of `tuning`, parsed. Also returns the invalid CIDR entries.
+    pub fn from_tuning(tuning: &crate::config::RuntimeTuning) -> (Self, Vec<String>) {
+        let (cidrs, invalid) = parse_trusted_proxy_cidrs(&tuning.trusted_proxy_cidrs);
+        (
+            Self {
+                trust: tuning.trust_proxy_headers,
+                cidrs,
+            },
+            invalid,
+        )
     }
 }
 
 /// The snapshot `main` installs at boot, so no request parses the env.
 static PROXY_TRUST: arc_swap::ArcSwapOption<ProxyTrust> = arc_swap::ArcSwapOption::const_empty();
 
-/// Parse the env once and install it as THE proxy trust of this process;
-/// each invalid `DGP_TRUSTED_PROXY_CIDRS` entry is warned about here, once.
-/// Env is not hot-reloaded, so the snapshot holds for the process's life.
-pub fn install_proxy_trust_from_env() -> Arc<ProxyTrust> {
-    let (trust, invalid) = ProxyTrust::from_env_with(&crate::config::process_env);
+/// Install the trust of `tuning` as THE proxy trust of this process; each
+/// invalid `DGP_TRUSTED_PROXY_CIDRS` entry is warned about here, once. Env is
+/// not hot-reloaded, so the snapshot holds for the process's life.
+pub fn install_proxy_trust_from_tuning(tuning: &crate::config::RuntimeTuning) -> Arc<ProxyTrust> {
+    let (trust, invalid) = ProxyTrust::from_tuning(tuning);
     for entry in invalid {
         tracing::warn!("DGP_TRUSTED_PROXY_CIDRS: ignoring invalid entry {entry:?}");
     }
@@ -580,12 +582,18 @@ pub fn install_proxy_trust(trust: ProxyTrust) -> Arc<ProxyTrust> {
     trust
 }
 
+/// Remove the installed snapshot (a test that installed one).
+#[cfg(test)]
+pub(crate) fn uninstall_proxy_trust() {
+    PROXY_TRUST.store(None);
+}
+
 /// The installed snapshot; without one (unit tests, library callers) the
-/// env is parsed on the spot, silently.
+/// trust of the installed tuning, silently.
 fn proxy_trust() -> Arc<ProxyTrust> {
     PROXY_TRUST
         .load_full()
-        .unwrap_or_else(|| Arc::new(ProxyTrust::from_env_with(&crate::config::process_env).0))
+        .unwrap_or_else(|| Arc::new(ProxyTrust::from_tuning(&crate::config::tuning::current()).0))
 }
 
 /// The trusted proxy networks (see [`ProxyTrust`]). A bare IP becomes a
@@ -1168,6 +1176,23 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Installs a proxy trust for one test and removes it on drop (hold `env_lock`).
+    struct TrustGuard;
+
+    impl TrustGuard {
+        fn install(trust: bool, cidrs: &str) -> Self {
+            let (cidrs, _) = parse_trusted_proxy_cidrs(cidrs);
+            install_proxy_trust(ProxyTrust { trust, cidrs });
+            Self
+        }
+    }
+
+    impl Drop for TrustGuard {
+        fn drop(&mut self) {
+            PROXY_TRUST.store(None);
+        }
+    }
+
     // ── resolve_client_ip (pure — no env, no lock) ────────────────────────
     fn hdrs(pairs: &[(&str, &str)]) -> axum::http::HeaderMap {
         let mut h = axum::http::HeaderMap::new();
@@ -1460,9 +1485,7 @@ mod tests {
     #[test]
     fn test_extract_client_ip_ignores_xff_by_default() {
         let _g = env_lock();
-        // Defensive: ensure the var is not set when we enter (a prior
-        // test may have left it set if it panicked before cleanup).
-        std::env::remove_var("DGP_TRUST_PROXY_HEADERS");
+        PROXY_TRUST.store(None);
         let mut headers = axum::http::HeaderMap::new();
         headers.insert("x-forwarded-for", "1.2.3.4".parse().unwrap());
         let ip = extract_client_ip_with_peer(&headers, None);
@@ -1482,7 +1505,7 @@ mod tests {
     #[test]
     fn test_extract_client_ip_uses_peer_when_proxy_headers_untrusted() {
         let _g = env_lock();
-        std::env::remove_var("DGP_TRUST_PROXY_HEADERS");
+        PROXY_TRUST.store(None);
         let headers = axum::http::HeaderMap::new();
         let peer = Some(IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3)));
         assert_eq!(extract_client_ip_with_peer(&headers, peer), peer);
@@ -1587,15 +1610,12 @@ mod tests {
     #[test]
     fn test_extract_client_ip_collapses_v4_mapped_from_xff() {
         let _g = env_lock();
-        std::env::set_var("DGP_TRUST_PROXY_HEADERS", "true");
-        std::env::set_var("DGP_TRUSTED_PROXY_CIDRS", "10.0.0.0/8");
+        let _t = TrustGuard::install(true, "10.0.0.0/8");
         let mut headers = axum::http::HeaderMap::new();
         headers.insert("x-forwarded-for", "::ffff:1.2.3.4".parse().unwrap());
         let ip =
             extract_client_ip_with_peer(&headers, Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))))
                 .unwrap();
-        std::env::remove_var("DGP_TRUST_PROXY_HEADERS");
-        std::env::remove_var("DGP_TRUSTED_PROXY_CIDRS");
         assert_eq!(ip, IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)));
     }
 
@@ -1877,19 +1897,17 @@ mod tests {
             "DGP_TRUSTED_PROXY_CIDRS" => Some("10.0.0.0/8,bad".to_string()),
             _ => None,
         };
-        let (t, invalid) = ProxyTrust::from_env_with(&env);
+        let (t, invalid) = ProxyTrust::from_tuning(&crate::config::RuntimeTuning::from_env(&env));
         assert!(t.trust);
         assert_eq!(t.cidrs, vec![cidr("10.0.0.0/8")]);
         assert_eq!(invalid, vec!["bad".to_string()]);
 
-        // Once installed, the snapshot answers; the env is not read again.
+        // Once installed, the snapshot answers.
         let _g = env_lock();
-        std::env::remove_var("DGP_TRUST_PROXY_HEADERS");
-        std::env::remove_var("DGP_TRUSTED_PROXY_CIDRS");
         install_proxy_trust(t);
         let (trust, cidrs) = (trust_proxy_headers(), trusted_proxy_cidrs());
         PROXY_TRUST.store(None);
-        assert!(trust, "the snapshot, not the (empty) env");
+        assert!(trust, "the installed snapshot");
         assert_eq!(cidrs, vec![cidr("10.0.0.0/8")]);
     }
 
@@ -1920,9 +1938,8 @@ mod tests {
     #[allow(clippy::await_holding_lock)] // env_lock serialises the env var
     async fn review2_forged_xff_cannot_claim_known_good_exemption() {
         let _g = env_lock();
-        std::env::set_var("DGP_TRUST_PROXY_HEADERS", "true");
         // The operator's proxies; the attacker connects from outside them.
-        std::env::set_var("DGP_TRUSTED_PROXY_CIDRS", "10.0.0.0/8");
+        let _t = TrustGuard::install(true, "10.0.0.0/8");
         let rl = RateLimiter::new(100, Duration::from_secs(60), Duration::from_secs(60))
             .with_account_policy(3, Duration::from_secs(60), Duration::from_secs(60));
         let op = hdrs(&[("x-forwarded-for", "203.0.113.10")]);
@@ -1948,8 +1965,6 @@ mod tests {
             "t",
         )
         .await;
-        std::env::remove_var("DGP_TRUST_PROXY_HEADERS");
-        std::env::remove_var("DGP_TRUSTED_PROXY_CIDRS");
         assert!(
             r.is_err(),
             "an attacker claimed the operator's known-good IP through XFF"
