@@ -326,16 +326,37 @@ storage:
 #   #   key_path: /etc/ssl/private/deltaglider.key
 #
 #   # Durable event outbox delivery. Disabled by default; when enabled,
-#   # a background worker POSTs object mutation events to all webhooks.
-#   # S3 operations only append rows and never wait on the webhook.
+#   # a background worker posts each object event to every destination
+#   # that selects it. S3 operations only append rows and never wait on a
+#   # destination.
 #   # event_delivery:
 #   #   enabled: true
-#   #   webhook_url: "https://events.example.com/deltaglider"
-#   #   webhook_urls:
-#   #     - "https://audit.example.com/deltaglider"
-#   #   webhook_headers:
-#   #     authorization: "Bearer redacted-token"
-#   #     x-dgp-env: "prod"
+#   #   destinations:
+#   #     # A webhook gets the {schema, event} JSON envelope.
+#   #     - name: audit
+#   #       type: webhook
+#   #       url: "https://audit.example.com/deltaglider"
+#   #       headers:                         # values are masked on export
+#   #         authorization: "Bearer redacted-token"
+#   #       events: [ObjectCreated, ObjectDeleted]   # empty = every kind
+#   #       select:                          # empty = every object
+#   #         bucket: releases
+#   #         include: ["builds/**"]
+#   #         exclude: ["**/*.tmp"]
+#   #     # Slack through an Incoming Webhook URL (one channel).
+#   #     - name: releases-chat
+#   #       type: slack
+#   #       url: "https://hooks.slack.com/services/T000/B000/XXXX"
+#   #       username: "DeltaGlider"
+#   #       icon_emoji: ":package:"
+#   #       events: [ObjectCreated]
+#   #     # Slack through a bot token (any channel; needs chat:write and
+#   #     # chat:write.public). One destination per channel.
+#   #     - name: backup-alerts
+#   #       type: slack
+#   #       channel: "C_BACKUPS"
+#   #       bot_token: "xoxb-..."
+#   #       select: { bucket: db-archive }
 #   #   # true: allow http:// and private/loopback webhook URLs (a receiver
 #   #   # on this host or network). Cloud-metadata addresses stay refused.
 #   #   allow_local: false
@@ -349,32 +370,3 @@ storage:
 #   #   delivered_retention: "24h"
 #   #   delivered_max_rows: 10000
 #   #   prune_batch: 100
-#   #
-#   #   # Slack notifications (no OAuth — paste a credential; works on private
-#   #   # instances, outbound HTTPS only). Set format: slack, then EITHER point
-#   #   # webhook_url at an Incoming Webhook, OR set slack_bot_token + slack_channel.
-#   #   format: slack
-#   #   # Incoming Webhook mode (simplest, single channel):
-#   #   webhook_url: "https://hooks.slack.com/services/T000/B000/XXXX"
-#   #   slack_username: "DeltaGlider"
-#   #   slack_icon_emoji: ":package:"
-#   #   # Bot-token mode (multi-channel + @mentions) — set these INSTEAD of webhook_url:
-#   #   # slack_bot_token: "xoxb-..."   # needs chat:write + chat:write.public scopes
-#   #   # slack_channel: "C0123456"     # channel id or #name
-#   #   # What gets posted:
-#   #   slack_notify_kinds: ["ObjectCreated"]   # add ObjectDeleted, etc.
-#   #   slack_include_globs: ["builds/**"]      # empty = all user objects
-#   #   slack_exclude_globs: ["**/*.tmp"]
-#   #
-#   #   # Route different buckets/prefixes to different channels (bot-token mode
-#   #   # only — Incoming Webhook URLs are bound to one channel). An event posts
-#   #   # to EVERY route it matches. When slack_routes is set, slack_channel is
-#   #   # the fallback only for events that match no route.
-#   #   slack_routes:
-#   #     - name: "Releases → #ci"
-#   #       bucket: "releases"
-#   #       prefix_globs: ["builds/**"]   # empty = any key in the bucket
-#   #       channel: "C_CI"
-#   #     - name: "Audit → #security"
-#   #       bucket: "audit"
-#   #       channel: "C_SECURITY"

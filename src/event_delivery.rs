@@ -3,14 +3,14 @@
 //! Background delivery for the durable event outbox.
 //!
 //! The dispatcher is intentionally conservative: it is disabled unless
-//! `advanced.event_delivery.enabled=true` and a delivery target is set (a
-//! webhook URL, or — in `format = slack` bot-token mode — a Slack bot token).
+//! `advanced.event_delivery.enabled=true` and a destination is set
+//! (`advanced.event_delivery.destinations`: a webhook or Slack).
 //! Request handlers never call this module; they only append to `event_outbox`.
 
 use crate::background::parse_duration_or;
 use crate::config::SharedConfig;
 use crate::config_db::JobsDb;
-use crate::config_sections::{EventDeliveryConfig, EventDeliveryFormat};
+use crate::config_sections::{DestinationTarget, EventDeliveryConfig, EventDestination};
 use crate::event_outbox::{
     current_unix_seconds, EndpointOutcome, EventOutboxRecord, Settlement, STATUS_DELIVERED,
     STATUS_FAILED, STATUS_IN_PROGRESS, STATUS_PENDING,
@@ -92,135 +92,114 @@ pub trait EventDeliveryClient: Send + Sync {
     }
 }
 
-/// One place an event is delivered to.
+/// Where one delivery request goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DeliveryTarget {
-    /// A raw or Slack Incoming Webhook URL, at position `slot` of the
-    /// configured endpoints.
-    Webhook { url: String, slot: usize },
-    /// A Slack channel (bot-token mode, `chat.postMessage`).
-    SlackChannel(String),
+pub enum Post {
+    /// A webhook endpoint: the `{schema, event}` envelope.
+    Webhook { url: String },
+    /// A Slack Incoming Webhook URL.
+    SlackWebhook { url: String },
+    /// A Slack channel through `chat.postMessage` and the bot token.
+    SlackChannel { channel: String, bot_token: String },
+}
+
+/// One destination that an event goes to, with its resolved post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveryTarget {
+    pub destination: EventDestination,
+    pub post: Post,
 }
 
 impl DeliveryTarget {
-    /// The `event_deliveries.endpoint_id` of this target. A webhook is the
-    /// configured endpoint at its position and origin, not its full URL: a
-    /// rotated token in the path or query is the same endpoint, and keeps
-    /// its delivered state (a retry does not post to it again). A removal
-    /// that moves another host into the position is a new endpoint.
-    pub fn id(&self) -> String {
-        match self {
-            DeliveryTarget::Webhook { url, slot } => {
-                endpoint_id(&format!("webhook:{slot}:{}", url_origin(url)))
-            }
-            DeliveryTarget::SlackChannel(c) => endpoint_id(&format!("slack-channel:{c}")),
-        }
-    }
-
-    /// The id rows written before the position-keyed id carry (the URL
-    /// hash): still honoured, so an upgrade does not re-post.
-    fn legacy_id(&self) -> Option<String> {
-        match self {
-            DeliveryTarget::Webhook { url, .. } => Some(endpoint_id(url)),
-            DeliveryTarget::SlackChannel(_) => None,
-        }
-    }
-}
-
-/// `scheme://host[:port]` of a URL (no path, query or credentials), or the
-/// trimmed input when it does not parse.
-fn url_origin(raw: &str) -> String {
-    match Url::parse(raw.trim()) {
-        Ok(u) => u.origin().ascii_serialization(),
-        Err(_) => raw.trim().to_string(),
-    }
-}
-
-/// The webhook endpoints as targets. The same URL listed twice is one
-/// endpoint (posted once).
-fn webhook_targets(config: &EventDeliveryConfig) -> Vec<DeliveryTarget> {
-    let mut seen = std::collections::HashSet::new();
-    config
-        .webhook_endpoints()
-        .into_iter()
-        .enumerate()
-        .filter(|(_, u)| seen.insert(endpoint_id(u)))
-        .map(|(slot, u)| DeliveryTarget::Webhook {
-            url: u.to_string(),
-            slot,
+    /// The destination's post, or the config fault that prevents it.
+    pub fn new(destination: &EventDestination) -> Result<Self, String> {
+        let post = match destination.target()? {
+            DestinationTarget::Webhook(url) => Post::Webhook { url: url.into() },
+            DestinationTarget::SlackWebhook(url) => Post::SlackWebhook { url: url.into() },
+            DestinationTarget::SlackChannel { channel, bot_token } => Post::SlackChannel {
+                channel: channel.into(),
+                bot_token: bot_token.into(),
+            },
+        };
+        Ok(Self {
+            destination: destination.clone(),
+            post,
         })
-        .collect()
+    }
+
+    /// The `event_deliveries.endpoint_id` of this target: its destination
+    /// name, so a rotated URL or token keeps the delivered state.
+    pub fn id(&self) -> String {
+        endpoint_id(&format!("dest:{}", self.destination.name))
+    }
+
+    /// A Slack post: no idempotency key, posted one at a time.
+    pub fn is_slack(&self) -> bool {
+        !matches!(self.post, Post::Webhook { .. })
+    }
+
+    /// What makes two posts the same message to the same receiver.
+    fn receiver(&self) -> String {
+        match &self.post {
+            Post::Webhook { url } => format!("webhook {url}"),
+            Post::SlackWebhook { url } => format!("slack-webhook {url}"),
+            Post::SlackChannel { channel, .. } => format!("slack-channel {channel}"),
+        }
+    }
+
+    /// A readable, non-secret label (a URL path can carry a token).
+    fn label(&self) -> String {
+        let name = &self.destination.name;
+        match &self.post {
+            Post::Webhook { url } => format!("webhook {name}: {}", redact_url_for_error(url)),
+            Post::SlackWebhook { url } => format!("slack {name}: {}", redact_url_for_error(url)),
+            Post::SlackChannel { channel, .. } => format!("slack {name}: channel {channel}"),
+        }
+    }
 }
 
-/// Pure: the targets `event` goes to under `config`. `Ok(empty)` means consume
-/// without posting (a Slack filter or route did not match); `Err` is a config
-/// fault that the row reports as its error.
+/// Pure: the targets `event` goes to under `config`, in destination order.
+/// `Ok(empty)` means consume without posting (no destination selects it);
+/// `Err` is a config fault that the row reports as its error. Two
+/// destinations that post to the same receiver get one post (the first).
 pub fn delivery_targets(
     config: &EventDeliveryConfig,
     event: &EventOutboxRecord,
 ) -> Result<Vec<DeliveryTarget>, String> {
-    let webhooks = || webhook_targets(config);
-    match config.format {
-        EventDeliveryFormat::Raw => {
-            let t = webhooks();
-            if t.is_empty() {
-                return Err("event delivery enabled without webhook endpoint".to_string());
-            }
-            Ok(t)
+    if config.destinations.is_empty() {
+        return Err("event delivery enabled without a destination".to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for d in &config.destinations {
+        if !d.wants_kind(&event.kind) {
+            continue;
         }
-        EventDeliveryFormat::Slack => {
-            let (include, exclude) = crate::slack_format::compile_slack_globs(config)?;
-            if !crate::slack_format::should_notify(event, config, &include, &exclude) {
-                return Ok(Vec::new());
-            }
-            if config.uses_slack_bot_token() {
-                let channels = crate::slack_format::resolve_channels(event, config);
-                if channels.is_empty() && config.slack_routes.is_empty() {
-                    return Err("slack bot-token mode requires slack_channel".to_string());
-                }
-                return Ok(channels
-                    .into_iter()
-                    .map(DeliveryTarget::SlackChannel)
-                    .collect());
-            }
-            let t = webhooks();
-            if t.is_empty() {
-                return Err("slack delivery enabled without a webhook URL or bot token".to_string());
-            }
-            Ok(t)
+        let selector = d
+            .select
+            .compile()
+            .map_err(|e| format!("event destination '{}': {e}", d.name))?;
+        if !selector.selects(&event.bucket, &event.key) {
+            continue;
+        }
+        let target = DeliveryTarget::new(d)?;
+        if seen.insert(target.receiver()) {
+            out.push(target);
         }
     }
+    Ok(out)
 }
 
 /// Pure: a readable, non-secret label for every target the current config can
-/// deliver to, keyed by its `event_deliveries.endpoint_id`. URLs are redacted
-/// (a path can carry a token); the position tells two URLs on one host apart.
-/// An id missing from the map is an endpoint removed from the config.
+/// deliver to, keyed by its `event_deliveries.endpoint_id`. An id missing
+/// from the map is a destination removed from the config.
 pub fn endpoint_labels(config: &EventDeliveryConfig) -> std::collections::HashMap<String, String> {
-    let mut out = std::collections::HashMap::new();
-    for target in webhook_targets(config) {
-        if let DeliveryTarget::Webhook { url, slot } = &target {
-            let label = format!("webhook {}: {}", slot + 1, redact_url_for_error(url));
-            if let Some(legacy) = target.legacy_id() {
-                out.insert(legacy, label.clone());
-            }
-            out.insert(target.id(), label);
-        }
-    }
-    let channels = config
-        .slack_channel
+    config
+        .destinations
         .iter()
-        .map(String::as_str)
-        .chain(config.slack_routes.iter().map(|r| r.channel.as_str()))
-        .map(str::trim)
-        .filter(|c| !c.is_empty());
-    for c in channels {
-        out.insert(
-            DeliveryTarget::SlackChannel(c.to_string()).id(),
-            format!("slack channel {c}"),
-        );
-    }
-    out
+        .filter_map(|d| DeliveryTarget::new(d).ok())
+        .map(|t| (t.id(), t.label()))
+        .collect()
 }
 
 /// Stable, non-secret id of a webhook endpoint URL: the URL can carry a token
@@ -477,15 +456,11 @@ impl EventDeliveryClient for HttpWebhookDeliveryClient {
             MIN_TIMEOUT,
             "event_delivery.request_timeout",
         );
-        let req = post_request(config, event, target);
-        match (config.format, target) {
-            (EventDeliveryFormat::Raw, DeliveryTarget::Webhook { .. }) => {
-                self.post_raw(config, req, timeout).await
-            }
-            (EventDeliveryFormat::Slack, DeliveryTarget::Webhook { .. }) => {
-                self.post_slack_webhook(config, req, timeout).await
-            }
-            (_, DeliveryTarget::SlackChannel(channel)) => {
+        let req = post_request(event, target);
+        match &target.post {
+            Post::Webhook { .. } => self.post_raw(config, req, timeout).await,
+            Post::SlackWebhook { .. } => self.post_slack_webhook(config, req, timeout).await,
+            Post::SlackChannel { channel, .. } => {
                 self.post_slack_channel(config, req, channel, timeout).await
             }
         }
@@ -506,18 +481,26 @@ pub(crate) struct PostRequest {
     pub body: Value,
 }
 
-/// Pure: the request that delivers `event` to `target` under `config`.
-pub(crate) fn post_request(
-    config: &EventDeliveryConfig,
-    event: &EventOutboxRecord,
-    target: &DeliveryTarget,
-) -> PostRequest {
-    match (config.format, target) {
-        (EventDeliveryFormat::Raw, DeliveryTarget::Webhook { url, .. }) => PostRequest {
+/// Pure: the request that delivers `event` to `target`.
+pub(crate) fn post_request(event: &EventOutboxRecord, target: &DeliveryTarget) -> PostRequest {
+    let d = &target.destination;
+    let slack_body = |extra: &[(&str, Option<&str>)]| {
+        let mut body = crate::slack_format::slack_message(event);
+        if let Value::Object(ref mut map) = body {
+            for (k, v) in extra {
+                if let Some(v) = v.filter(|v| !v.is_empty()) {
+                    map.insert((*k).to_string(), Value::String(v.to_string()));
+                }
+            }
+        }
+        body
+    };
+    match &target.post {
+        Post::Webhook { url } => PostRequest {
             url: url.clone(),
             bearer: None,
-            headers: config
-                .webhook_headers
+            headers: d
+                .headers
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
@@ -527,42 +510,21 @@ pub(crate) fn post_request(
             })
             .unwrap_or(Value::Null),
         },
-        (EventDeliveryFormat::Slack, DeliveryTarget::Webhook { url, .. }) => {
-            let mut body = crate::slack_format::slack_message(event, config);
-            if let Value::Object(ref mut map) = body {
-                if let Some(u) = config.slack_username.as_deref().filter(|s| !s.is_empty()) {
-                    map.insert("username".to_string(), Value::String(u.to_string()));
-                }
-                if let Some(i) = config.slack_icon_emoji.as_deref().filter(|s| !s.is_empty()) {
-                    map.insert("icon_emoji".to_string(), Value::String(i.to_string()));
-                }
-            }
-            PostRequest {
-                url: url.clone(),
-                bearer: None,
-                headers: Vec::new(),
-                body,
-            }
-        }
-        (_, DeliveryTarget::SlackChannel(channel)) => {
-            let mut body = crate::slack_format::slack_message(event, config);
-            if let Value::Object(ref mut map) = body {
-                map.insert("channel".to_string(), Value::String(channel.to_string()));
-            }
-            PostRequest {
-                url: SLACK_POST_MESSAGE_URL.to_string(),
-                bearer: Some(
-                    config
-                        .slack_bot_token
-                        .as_deref()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_string(),
-                ),
-                headers: Vec::new(),
-                body,
-            }
-        }
+        Post::SlackWebhook { url } => PostRequest {
+            url: url.clone(),
+            bearer: None,
+            headers: Vec::new(),
+            body: slack_body(&[
+                ("username", d.username.as_deref()),
+                ("icon_emoji", d.icon_emoji.as_deref()),
+            ]),
+        },
+        Post::SlackChannel { channel, bot_token } => PostRequest {
+            url: SLACK_POST_MESSAGE_URL.to_string(),
+            bearer: Some(bot_token.clone()),
+            headers: Vec::new(),
+            body: slack_body(&[("channel", Some(channel))]),
+        },
     }
 }
 
@@ -806,9 +768,10 @@ const DELIVERY_CONCURRENCY: usize = 8;
 /// a time: `chat.postMessage` and Incoming Webhooks answer about one message
 /// per second per channel with 429, and posts in order read in order.
 pub(crate) fn delivery_concurrency(config: &EventDeliveryConfig) -> usize {
-    match config.format {
-        EventDeliveryFormat::Slack => 1,
-        _ => DELIVERY_CONCURRENCY,
+    if config.has_slack_destination() {
+        1
+    } else {
+        DELIVERY_CONCURRENCY
     }
 }
 
@@ -1139,14 +1102,13 @@ fn settlement(
     }
 }
 
-/// Pure: `true` when a post under `config` cannot be deduplicated by the
+/// Pure: `true` when a post to `target` cannot be deduplicated by the
 /// receiver, so a success must be saved before the next post. A Slack post
 /// (`chat.postMessage` or an Incoming Webhook) has no idempotency key: a
-/// second post is a second message. A raw webhook carries `event.id`, and
-/// its receiver deduplicates on it, so its outcome waits for the batch
-/// commit.
-pub(crate) fn saves_each_success(config: &EventDeliveryConfig) -> bool {
-    config.format == EventDeliveryFormat::Slack
+/// second post is a second message. A webhook carries `event.id`, and its
+/// receiver deduplicates on it, so its outcome waits for the batch commit.
+pub(crate) fn saves_each_success(target: &DeliveryTarget) -> bool {
+    target.is_slack()
 }
 
 /// Fan-out: deliver to every target that has not yet received this event
@@ -1174,12 +1136,12 @@ async fn deliver_to_targets(
     let mut errors = Vec::new();
     for target in targets {
         let id = target.id();
-        if done.contains(&id) || target.legacy_id().is_some_and(|l| done.contains(&l)) {
+        if done.contains(&id) {
             continue;
         }
         let outcome = client.deliver_target(config, event, &target).await;
         let error = outcome.as_ref().err().map(|e| persistable_error(e));
-        if error.is_none() && saves_each_success(config) {
+        if error.is_none() && saves_each_success(&target) {
             match db
                 .lock()
                 .await
@@ -1308,6 +1270,7 @@ mod tests {
         let out = truncate_error(&multi);
         assert!(out.ends_with("..."));
     }
+    use crate::config_sections::DestinationType;
     use crate::event_outbox::{EventKind, EventSource, NewEvent};
     use axum::{
         http::{HeaderMap, StatusCode},
@@ -1338,10 +1301,65 @@ mod tests {
         }
     }
 
+    fn hook(name: &str, url: &str) -> EventDestination {
+        EventDestination::webhook(name, url)
+    }
+
+    fn slack_url(name: &str, url: &str) -> EventDestination {
+        EventDestination {
+            url: Some(url.into()),
+            ..EventDestination::new(name, DestinationType::Slack)
+        }
+    }
+
+    fn slack_channel(name: &str, channel: &str) -> EventDestination {
+        EventDestination {
+            channel: Some(channel.into()),
+            bot_token: Some("xoxb-test".into()),
+            ..EventDestination::new(name, DestinationType::Slack)
+        }
+    }
+
+    /// One webhook destination per URL, named `h0`, `h1`, …
+    fn hooks(urls: &[&str]) -> Vec<EventDestination> {
+        urls.iter()
+            .enumerate()
+            .map(|(i, u)| hook(&format!("h{i}"), u))
+            .collect()
+    }
+
+    /// The URL or the channel a target posts to.
+    fn receiver_of(target: &DeliveryTarget) -> String {
+        match &target.post {
+            Post::Webhook { url } | Post::SlackWebhook { url } => url.clone(),
+            Post::SlackChannel { channel, .. } => channel.clone(),
+        }
+    }
+
+    fn claimed_record() -> EventOutboxRecord {
+        EventOutboxRecord {
+            id: 1,
+            kind: "ObjectCreated".into(),
+            bucket: "b".into(),
+            key: "k".into(),
+            source: "s3".into(),
+            occurred_at: 0,
+            payload: json!({}),
+            status: "in_progress".into(),
+            attempts: 1,
+            next_attempt_at: None,
+            claimed_by: None,
+            claimed_at: None,
+            delivered_at: None,
+            last_error: None,
+            created_at: 0,
+        }
+    }
+
     fn cfg() -> EventDeliveryConfig {
         EventDeliveryConfig {
             enabled: true,
-            webhook_url: Some("http://example.invalid/hook".to_string()),
+            destinations: vec![hook("hook", "http://example.invalid/hook")],
             tick_interval: "1s".to_string(),
             batch_size: 10,
             request_timeout: "1s".to_string(),
@@ -1485,8 +1503,7 @@ mod tests {
         ] {
             // Raw webhook format.
             let mut c = cfg();
-            c.webhook_url = Some(url.to_string());
-            c.webhook_urls = Vec::new();
+            c.destinations = vec![hook("raw", url)];
             let err = prod
                 .deliver(&c, &rec)
                 .await
@@ -1498,10 +1515,7 @@ mod tests {
 
             // Slack incoming-webhook format.
             let mut s = cfg();
-            s.format = EventDeliveryFormat::Slack;
-            s.webhook_url = Some(url.to_string());
-            s.webhook_urls = Vec::new();
-            s.slack_bot_token = None;
+            s.destinations = vec![slack_url("slack", url)];
             let err = prod
                 .deliver(&s, &rec)
                 .await
@@ -1591,11 +1605,8 @@ mod tests {
             _event: &EventOutboxRecord,
             target: &DeliveryTarget,
         ) -> Result<(), String> {
-            let endpoint = match target {
-                DeliveryTarget::Webhook { url, .. } => url.as_str(),
-                DeliveryTarget::SlackChannel(c) => c.as_str(),
-            };
-            self.posts.lock().unwrap().push(endpoint.to_string());
+            let endpoint = receiver_of(target);
+            self.posts.lock().unwrap().push(endpoint.clone());
             if endpoint == self.fail_url
                 && self.failed.fetch_add(1, Ordering::SeqCst) < self.fail_times
             {
@@ -1617,11 +1628,11 @@ mod tests {
             posts: Default::default(),
         };
         let config = EventDeliveryConfig {
-            webhook_url: Some("http://a.invalid/hook".into()),
-            webhook_urls: vec![
-                "http://b.invalid/hook".into(),
-                "http://c.invalid/hook".into(),
-            ],
+            destinations: hooks(&[
+                "http://a.invalid/hook",
+                "http://b.invalid/hook",
+                "http://c.invalid/hook",
+            ]),
             ..cfg()
         };
 
@@ -1636,13 +1647,13 @@ mod tests {
             ]
         );
         let deliveries = db.lock().await.event_deliveries_for(id).unwrap();
-        let slot = |url: &str| config.webhook_endpoints().iter().position(|u| *u == url);
         let wid = |url: &str| {
-            DeliveryTarget::Webhook {
-                url: url.to_string(),
-                slot: slot(url).unwrap(),
-            }
-            .id()
+            let d = config
+                .destinations
+                .iter()
+                .find(|d| d.url.as_deref() == Some(url))
+                .unwrap();
+            DeliveryTarget::new(d).unwrap().id()
         };
         let status = |url: &str| {
             deliveries
@@ -1677,10 +1688,9 @@ mod tests {
         );
     }
 
-    /// An operator rotates the token in the URL of endpoint A (the same
-    /// configured endpoint) while an event waits for a retry of B. A had
-    /// the event already; the retry must post to B only. Keyed by the URL
-    /// hash, A's new URL looked like a new endpoint and got it again.
+    /// An operator rotates the token in the URL of destination A while an
+    /// event waits for a retry of B. A had the event already; the retry must
+    /// post to B only: the delivered state is kept by destination name.
     #[tokio::test]
     async fn a_rotated_endpoint_url_keeps_its_delivered_state() {
         let db = Arc::new(Mutex::new(JobsDb::in_memory("test-pass").unwrap()));
@@ -1692,13 +1702,12 @@ mod tests {
             posts: Default::default(),
         };
         let mut config = EventDeliveryConfig {
-            webhook_url: Some("http://a.invalid/hook?token=old".into()),
-            webhook_urls: vec!["http://b.invalid/hook".into()],
+            destinations: hooks(&["http://a.invalid/hook?token=old", "http://b.invalid/hook"]),
             ..cfg()
         };
         dispatch_once(&db, &client, &config, "w", 200).await;
         client.posts.lock().unwrap().clear();
-        config.webhook_url = Some("http://a.invalid/hook?token=new".into());
+        config.destinations[0].url = Some("http://a.invalid/hook?token=new".into());
         dispatch_once(&db, &client, &config, "w", 205).await;
         assert_eq!(*client.posts.lock().unwrap(), vec!["http://b.invalid/hook"]);
     }
@@ -1721,8 +1730,7 @@ mod tests {
             posts: Default::default(),
         };
         let config = EventDeliveryConfig {
-            webhook_url: Some("http://a.invalid/hook".into()),
-            webhook_urls: vec!["http://b.invalid/hook".into()],
+            destinations: hooks(&["http://a.invalid/hook", "http://b.invalid/hook"]),
             batch_size: 100,
             ..cfg()
         };
@@ -1767,8 +1775,7 @@ mod tests {
             posts: Default::default(),
         };
         let config = EventDeliveryConfig {
-            webhook_url: Some("http://a.invalid/hook".into()),
-            webhook_urls: vec!["http://b.invalid/hook".into()],
+            destinations: hooks(&["http://a.invalid/hook", "http://b.invalid/hook"]),
             ..cfg()
         };
         // The crash: claim and post, then drop the settlement unwritten.
@@ -1802,27 +1809,18 @@ mod tests {
     /// whole batch was posted to every channel a second time.
     #[tokio::test]
     async fn a_crash_before_the_settle_posts_no_slack_message_twice() {
-        let route = |c: &str| crate::config_sections::SlackRoute {
-            name: None,
-            bucket: None,
-            prefix_globs: vec![],
-            channel: c.into(),
-        };
         let bot = EventDeliveryConfig {
-            format: EventDeliveryFormat::Slack,
-            webhook_url: None,
-            slack_bot_token: Some("xoxb-test".into()),
-            slack_routes: vec![route("C1"), route("C2")],
+            destinations: vec![slack_channel("c1", "C1"), slack_channel("c2", "C2")],
             ..cfg()
         };
-        let hooks = EventDeliveryConfig {
-            format: EventDeliveryFormat::Slack,
-            webhook_url: Some("https://hooks.slack.test/a".into()),
-            webhook_urls: vec!["https://hooks.slack.test/b".into()],
-            slack_bot_token: None,
+        let incoming = EventDeliveryConfig {
+            destinations: vec![
+                slack_url("a", "https://hooks.slack.test/a"),
+                slack_url("b", "https://hooks.slack.test/b"),
+            ],
             ..cfg()
         };
-        for config in [bot, hooks] {
+        for config in [bot, incoming] {
             let db = Arc::new(Mutex::new(JobsDb::in_memory("test-pass").unwrap()));
             let ids: Vec<i64> = (0..3)
                 .map(|_| {
@@ -1865,7 +1863,7 @@ mod tests {
         }
     }
 
-    /// The same URL listed twice is one endpoint: one post.
+    /// Two destinations with the same URL that both select an event: one post.
     #[tokio::test]
     async fn a_url_listed_twice_gets_one_post() {
         let db = Arc::new(Mutex::new(JobsDb::in_memory("test-pass").unwrap()));
@@ -1877,8 +1875,7 @@ mod tests {
             posts: Default::default(),
         };
         let config = EventDeliveryConfig {
-            webhook_url: Some("http://a.invalid/hook".into()),
-            webhook_urls: vec!["http://a.invalid/hook".into()],
+            destinations: hooks(&["http://a.invalid/hook", "http://a.invalid/hook"]),
             ..cfg()
         };
         dispatch_once(&db, &client, &config, "w", 200).await;
@@ -1926,10 +1923,10 @@ mod tests {
     #[tokio::test]
     async fn slack_webhook_retry_posts_only_to_the_failed_url() {
         let config = EventDeliveryConfig {
-            format: EventDeliveryFormat::Slack,
-            webhook_url: Some("https://hooks.slack.test/a".into()),
-            webhook_urls: vec!["https://hooks.slack.test/b".into()],
-            slack_bot_token: None,
+            destinations: vec![
+                slack_url("a", "https://hooks.slack.test/a"),
+                slack_url("b", "https://hooks.slack.test/b"),
+            ],
             ..cfg()
         };
         let (first, retry) = fan_out_twice(config, "https://hooks.slack.test/b").await;
@@ -1942,17 +1939,8 @@ mod tests {
 
     #[tokio::test]
     async fn slack_channel_retry_posts_only_to_the_failed_channel() {
-        let route = |c: &str| crate::config_sections::SlackRoute {
-            name: None,
-            bucket: None,
-            prefix_globs: vec![],
-            channel: c.into(),
-        };
         let config = EventDeliveryConfig {
-            format: EventDeliveryFormat::Slack,
-            webhook_url: None,
-            slack_bot_token: Some("xoxb-test".into()),
-            slack_routes: vec![route("C1"), route("C2")],
+            destinations: vec![slack_channel("c1", "C1"), slack_channel("c2", "C2")],
             ..cfg()
         };
         let (first, retry) = fan_out_twice(config, "C2").await;
@@ -1963,20 +1951,26 @@ mod tests {
     #[test]
     fn endpoint_labels_name_every_target_without_secrets() {
         let config = EventDeliveryConfig {
-            webhook_url: Some("https://hooks.slack.test/services/T/B/SECRET".into()),
-            webhook_urls: vec!["https://hooks.slack.test/services/T/B/OTHER".into()],
-            slack_channel: Some("#ops".into()),
+            destinations: vec![
+                hook("ops", "https://hooks.example.test/services/T/B/SECRET"),
+                slack_url("chat", "https://hooks.slack.test/services/T/B/OTHER"),
+                slack_channel("releases", "#ops"),
+                hook("broken", ""),
+            ],
             ..cfg()
         };
         let labels = endpoint_labels(&config);
-        let a = &labels[&endpoint_id("https://hooks.slack.test/services/T/B/SECRET")];
-        let b = &labels[&endpoint_id("https://hooks.slack.test/services/T/B/OTHER")];
-        assert_eq!(a, "webhook 1: https://hooks.slack.test/<redacted>");
-        assert_eq!(b, "webhook 2: https://hooks.slack.test/<redacted>");
+        let id = |name: &str| endpoint_id(&format!("dest:{name}"));
         assert_eq!(
-            labels[&DeliveryTarget::SlackChannel("#ops".into()).id()],
-            "slack channel #ops"
+            labels[&id("ops")],
+            "webhook ops: https://hooks.example.test/<redacted>"
         );
+        assert_eq!(
+            labels[&id("chat")],
+            "slack chat: https://hooks.slack.test/<redacted>"
+        );
+        assert_eq!(labels[&id("releases")], "slack releases: channel #ops");
+        assert_eq!(labels.len(), 3, "a destination with no target has no label");
         assert!(labels.values().all(|l| !l.contains("SECRET")));
     }
 
@@ -2016,42 +2010,84 @@ mod tests {
             last_error: None,
             created_at: 0,
         };
-        let slack = EventDeliveryConfig {
-            format: EventDeliveryFormat::Slack,
-            ..cfg()
+        let names = |config: &EventDeliveryConfig, kind: EventKind, bucket: &str, key: &str| {
+            let mut r = rec(kind);
+            r.bucket = bucket.into();
+            r.key = key.into();
+            delivery_targets(config, &r).map(|t| {
+                t.iter()
+                    .map(|t| t.destination.name.clone())
+                    .collect::<Vec<_>>()
+            })
         };
-        // A filtered-out kind is consumed without posting.
-        assert_eq!(
-            delivery_targets(&slack, &rec(EventKind::ObjectDeleted)),
-            Ok(vec![])
-        );
-        assert_eq!(
-            delivery_targets(&slack, &rec(EventKind::ObjectCreated)),
-            Ok(vec![DeliveryTarget::Webhook {
-                url: "http://example.invalid/hook".into(),
-                slot: 0
-            }])
-        );
-        // Bot token without a channel is a config error; routed-but-unmatched is not.
-        let bot = EventDeliveryConfig {
-            slack_bot_token: Some("xoxb".into()),
-            ..slack.clone()
-        };
-        assert!(delivery_targets(&bot, &rec(EventKind::ObjectCreated)).is_err());
-        let raw = EventDeliveryConfig {
-            webhook_url: None,
-            ..cfg()
-        };
-        assert!(delivery_targets(&raw, &rec(EventKind::ObjectCreated)).is_err());
-        // Channel and URL ids never collide.
-        assert_ne!(
-            DeliveryTarget::SlackChannel("x".into()).id(),
-            DeliveryTarget::Webhook {
-                url: "x".into(),
-                slot: 0
+        let select = |bucket: Option<&str>, prefix: &str, include: &[&str], exclude: &[&str]| {
+            crate::glob_filter::ObjectSelector {
+                bucket: bucket.map(Into::into),
+                prefix: prefix.into(),
+                include: include.iter().map(|g| g.to_string()).collect(),
+                exclude: exclude.iter().map(|g| g.to_string()).collect(),
             }
-            .id()
+        };
+        let config = EventDeliveryConfig {
+            destinations: vec![
+                hook("all", "http://all.invalid/"),
+                EventDestination {
+                    events: vec![EventKind::ObjectDeleted],
+                    ..hook("deletes", "http://deletes.invalid/")
+                },
+                EventDestination {
+                    select: select(Some("builds"), "ror/", &[], &["**/*.tmp"]),
+                    ..slack_channel("ror", "#ror")
+                },
+                EventDestination {
+                    select: select(None, "", &["**/*.zip"], &[]),
+                    ..slack_channel("zips", "#ror")
+                },
+            ],
+            ..cfg()
+        };
+        let created = EventKind::ObjectCreated;
+        let ok = |v: &[&str]| Ok(v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        // `zips` selects it too, but posts to the same channel as `ror`: one post.
+        assert_eq!(
+            names(&config, created, "builds", "ror/app.zip"),
+            ok(&["all", "ror"])
         );
+        assert_eq!(names(&config, created, "builds", "ror/a.tmp"), ok(&["all"]));
+        assert_eq!(
+            names(&config, created, "other", "ror/app.zip"),
+            ok(&["all", "zips"])
+        );
+        assert_eq!(names(&config, created, "builds", "x/app.bin"), ok(&["all"]));
+        assert_eq!(
+            names(&config, EventKind::ObjectDeleted, "other", "x"),
+            ok(&["all", "deletes"])
+        );
+        // No destination gets a key that is not a user object.
+        for key in [
+            "ror/.dg/reference.bin",
+            "ror/",
+            "ror/a.zip.delta",
+            ".deltaglider/config.db",
+        ] {
+            assert_eq!(names(&config, created, "builds", key), ok(&[]), "{key}");
+        }
+        // A selecting destination with no target, and no destination at all,
+        // are config faults; one that does not select the event is no fault.
+        let broken = EventDeliveryConfig {
+            destinations: vec![EventDestination {
+                select: select(Some("builds"), "", &[], &[]),
+                ..hook("broken", "")
+            }],
+            ..cfg()
+        };
+        assert!(names(&broken, created, "builds", "k").is_err());
+        assert_eq!(names(&broken, created, "other", "k"), ok(&[]));
+        let none = EventDeliveryConfig {
+            destinations: vec![],
+            ..cfg()
+        };
+        assert!(names(&none, created, "builds", "k").is_err());
     }
 
     /// Browser review #9: the redaction pass mangled our own advice text
@@ -2096,7 +2132,7 @@ mod tests {
         let id = db.lock().await.event_outbox_insert(&event("ssrf")).unwrap();
         let mut config = cfg();
         config.max_attempts = 8;
-        config.webhook_url = Some("http://127.0.0.1:5056/deltaglider".to_string());
+        config.destinations = vec![hook("local", "http://127.0.0.1:5056/deltaglider")];
         let client = HttpWebhookDeliveryClient::default();
         dispatch_once(&db, &client, &config, "test-worker", 200).await;
         let row = db
@@ -2135,7 +2171,7 @@ mod tests {
         assert_eq!(delivery_state(&c, Some(&failed)), DeliveryState::Failing);
         assert_eq!(delivery_state(&c, Some(&ok)), DeliveryState::Active);
         assert_eq!(delivery_state(&c, None), DeliveryState::Active);
-        c.webhook_url = None;
+        c.destinations.clear();
         assert_eq!(delivery_state(&c, Some(&failed)), DeliveryState::NoEndpoint);
         c.enabled = false;
         assert_eq!(delivery_state(&c, Some(&failed)), DeliveryState::Disabled);
@@ -2227,11 +2263,11 @@ mod tests {
             db.event_outbox_insert(&event("webhook")).unwrap()
         };
         let mut config = cfg();
-        config.webhook_url = Some(format!("{base_url}/hook"));
-        config.webhook_urls = vec![format!("{base_url}/hook2")];
-        config
-            .webhook_headers
-            .insert("x-dgp-token".to_string(), "secret".to_string());
+        config.destinations = hooks(&[&format!("{base_url}/hook"), &format!("{base_url}/hook2")]);
+        for d in &mut config.destinations {
+            d.headers
+                .insert("x-dgp-token".to_string(), "secret".to_string());
+        }
         let client = HttpWebhookDeliveryClient::for_tests();
 
         dispatch_once(&db, &client, &config, "test-worker", 200).await;
@@ -2299,7 +2335,7 @@ mod tests {
                     json!({ "content_length": 2048, "storage_type": "delta" }),
                 ))
                 .unwrap();
-            // A delete — NOT in default notify_kinds → must be skipped (delivered, no POST).
+            // A delete — not in the destination's `events` → skipped (delivered, no POST).
             db.event_outbox_insert(&NewEvent::new(
                 EventKind::ObjectDeleted,
                 "builds",
@@ -2313,9 +2349,10 @@ mod tests {
         };
 
         let mut config = cfg();
-        config.format = EventDeliveryFormat::Slack;
-        config.webhook_url = Some(format!("{base}/services/T/B/X"));
-        config.webhook_urls = Vec::new();
+        config.destinations = vec![EventDestination {
+            events: vec![EventKind::ObjectCreated],
+            ..slack_url("slack", &format!("{base}/services/T/B/X"))
+        }];
 
         let client = HttpWebhookDeliveryClient::for_tests();
         dispatch_once(&db, &client, &config, "test-worker", 200).await;
@@ -2357,17 +2394,16 @@ mod tests {
     /// persisted `last_error`, for raw and Slack formats alike.
     #[tokio::test]
     async fn transport_error_does_not_persist_the_webhook_secret() {
-        for format in [EventDeliveryFormat::Raw, EventDeliveryFormat::Slack] {
+        let url = "http://127.0.0.1:1/services/T0/B0/SECRETTOKEN";
+        for destination in [hook("raw", url), slack_url("slack", url)] {
             let db = Arc::new(Mutex::new(JobsDb::in_memory("test-pass").unwrap()));
             db.lock()
                 .await
                 .event_outbox_insert(&event("ror/app.zip"))
                 .unwrap();
             let mut config = cfg();
-            config.format = format;
             // Port 1: connection refused → a reqwest transport error.
-            config.webhook_url = Some("http://127.0.0.1:1/services/T0/B0/SECRETTOKEN".into());
-            config.webhook_urls = Vec::new();
+            config.destinations = vec![destination.clone()];
             dispatch_once(
                 &db,
                 &HttpWebhookDeliveryClient::for_tests(),
@@ -2380,7 +2416,8 @@ mod tests {
             let err = rows[0].last_error.clone().expect("delivery must fail");
             assert!(
                 !err.contains("SECRETTOKEN"),
-                "{format:?}: webhook secret persisted in last_error: {err}"
+                "{:?}: webhook secret persisted in last_error: {err}",
+                destination.kind
             );
         }
     }
@@ -2599,15 +2636,22 @@ mod tests {
     }
 
     /// Slack takes one post at a time (the target answers about one message
-    /// per second per channel with 429; messages read in order).
+    /// per second per channel with 429; messages read in order). One Slack
+    /// destination beside webhooks makes the whole batch go one at a time.
     #[tokio::test]
     async fn slack_posts_one_at_a_time() {
         let mut config = cfg();
-        config.format = EventDeliveryFormat::Slack;
-        config.webhook_url = Some("http://example.invalid/services/T/B/X".to_string());
-        assert_eq!(delivery_concurrency(&config), 1);
-        config.format = EventDeliveryFormat::Raw;
         assert_eq!(delivery_concurrency(&config), DELIVERY_CONCURRENCY);
+        config
+            .destinations
+            .push(slack_url("slack", "http://example.invalid/services/T/B/X"));
+        assert_eq!(delivery_concurrency(&config), 1);
+        let targets = delivery_targets(&config, &claimed_record()).unwrap();
+        assert_eq!(
+            targets.iter().map(saves_each_success).collect::<Vec<_>>(),
+            vec![false, true],
+            "only the Slack post is saved before the next"
+        );
     }
 
     #[test]
@@ -2658,7 +2702,7 @@ mod tests {
     #[tokio::test]
     async fn slack_posts_go_out_in_claim_order_with_repeated_keys() {
         let mut config = cfg();
-        config.format = EventDeliveryFormat::Slack;
+        config.destinations = vec![slack_url("slack", "http://example.invalid/services/T/B/X")];
         config.batch_size = 10;
         let db = seeded(["a", "b", "a", "c", "b"].map(String::from)).await;
         let client = SinkClient::new(Duration::ZERO, false);
@@ -2710,14 +2754,13 @@ mod tests {
             rec(5, "b"),
         ];
         let mut slack = cfg();
-        slack.format = EventDeliveryFormat::Slack;
+        slack.destinations = vec![slack_channel("slack", "#ops")];
         assert_eq!(
             post_groups(&slack, &claimed),
             vec![vec![0], vec![1], vec![2], vec![3], vec![4]],
             "Slack: one row per group, claim order"
         );
-        let mut raw = cfg();
-        raw.format = EventDeliveryFormat::Raw;
+        let raw = cfg();
         assert_eq!(
             post_groups(&raw, &claimed),
             vec![vec![0, 2], vec![1, 4], vec![3]],
@@ -2813,7 +2856,7 @@ mod tests {
         });
         let db = seeded((0..25).map(|i| format!("k{i}"))).await;
         let mut config = cfg();
-        config.webhook_url = Some(format!("{base}/hook"));
+        config.destinations = vec![hook("hook", &format!("{base}/hook"))];
         config.max_attempts = 5;
         let client = HttpWebhookDeliveryClient::for_tests();
         let t0 = current_unix_seconds();
@@ -2874,8 +2917,7 @@ mod tests {
         });
         let db = seeded((0..12).map(|i| format!("slack-{i:02}"))).await;
         let mut config = cfg();
-        config.format = EventDeliveryFormat::Slack;
-        config.webhook_url = Some(format!("{base}/services/T/B/X"));
+        config.destinations = vec![slack_url("slack", &format!("{base}/services/T/B/X"))];
         let report = drain_outbox(
             &db,
             &client,

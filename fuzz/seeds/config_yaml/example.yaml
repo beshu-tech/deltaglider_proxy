@@ -39,9 +39,15 @@ storage:
   #     public: true
   #   releases:
   #     public_prefixes: ["builds/", "stable/"]
+  #     # alias: releases-2026   # the real bucket name on the backend
   #     quota_bytes: 10737418240   # 10 GiB
   #     compression: true
   #     max_delta_ratio: 0.5
+  #     # File types tried as deltas: the built-in list (zip, tar, bin, img,
+  #     # exe, safetensors, ...) plus `add`, minus `remove`.
+  #     delta_extensions:
+  #       add: [pkl]
+  #       remove: [sql]
   #
   #   # A cheap mirror on a backend WITHOUT conditional-write support
   #   # (e.g. Backblaze B2): mark it replication_target_only so client
@@ -66,7 +72,7 @@ storage:
   #       action: delete
   #       expire_after: "30d"
   #       include_globs: ["builds/**/*.zip"]
-  #       exclude_globs: [".deltaglider/**", "builds/golden/**"]
+  #       exclude_globs: ["builds/golden/**"]
   #
   #     - name: archive-old-builds
   #       enabled: false
@@ -80,7 +86,90 @@ storage:
   #         delete_source_after_success: false
   #       expire_after: "90d"
   #       include_globs: ["builds/**/*.zip"]
-  #       exclude_globs: [".deltaglider/**"]
+  #       exclude_globs: []
+  #
+  #     # Count-based retention: keep the newest `count` qualifying objects.
+  #     - name: keep-last-nightlies
+  #       enabled: false
+  #       bucket: db-archive
+  #       prefix: "nightly/"
+  #       action:
+  #         type: retain-newest
+  #         count: 7
+  #         qualify:                  # only these objects are counted
+  #           min_size_bytes: 1048576
+  #           min_age: "1h"
+  #         protect_younger_than: "24h"
+  #
+  # Encryption at rest belongs to a backend entry, so it needs the list
+  # form instead of the shorthand above. Modes:
+  # none | aes256-gcm-proxy | sse-kms | sse-s3. `legacy_key` /
+  # `legacy_key_id` keep old objects readable after a key or mode change.
+  # backends:
+  #   - name: default
+  #     type: filesystem
+  #     path: /var/lib/deltaglider
+  #     encryption:
+  #       mode: aes256-gcm-proxy
+  #       key: "${env:DGP_ENCRYPTION_KEY}"   # 64 hex characters
+  #       key_id: releases-2026
+  #   legacy_key: "..."
+  #   legacy_key_id: releases-2025
+  #
+  # Named backends (instead of `s3:` / `filesystem:`): each bucket routes
+  # to one with `buckets.<name>.backend`; the rest go to default_backend.
+  # backends:
+  #   - name: hetzner-fsn1
+  #     type: s3
+  #     endpoint: https://fsn1.your-objectstorage.com
+  #     region: fsn1
+  #     force_path_style: true
+  #     access_key_id: "${env:HETZNER_KEY_ID}"
+  #     secret_access_key: "${env:HETZNER_SECRET}"
+  #   - name: aws-dr
+  #     type: s3
+  #     region: eu-central-1
+  #     encryption:
+  #       mode: sse-kms
+  #       kms_key_id: arn:aws:kms:eu-central-1:111122223333:alias/dgp
+  #       bucket_key_enabled: true
+  #   - name: local-disk
+  #     type: filesystem
+  #     path: /var/lib/deltaglider
+  #     encryption:
+  #       mode: aes256-gcm-proxy
+  #       key: "${env:DGP_BACKEND_LOCAL_DISK_ENCRYPTION_KEY}"
+  # default_backend: hetzner-fsn1
+  #
+  # Bucket replication. Nothing runs until a rule is enabled; preview a
+  # rule first on the Jobs screen. The runner values are the defaults.
+  # replication:
+  #   enabled: true
+  #   tick_interval: "30s"
+  #   lease_ttl: "300s"
+  #   heartbeat_interval: "60s"
+  #   max_failures_retained: 100
+  #   object_timeout: "30m"          # 0s disables
+  #   object_skip_after_failures: 5  # 0 = never skip a failing object
+  #   transfers: 4                   # objects copied at once
+  #   upload_concurrency: 4          # parts in flight per large object
+  #   dir_concurrency: 4             # listings in flight during a walk
+  #   rules:
+  #     - name: mirror-releases-to-dr
+  #       enabled: false
+  #       source:
+  #         bucket: releases
+  #         prefix: "builds/"
+  #       destination:
+  #         bucket: releases-mirror
+  #         prefix: ""
+  #       interval: "24h"
+  #       batch_size: 100
+  #       replicate_deletes: false
+  #       conflict: newer-wins       # or content-diff, skip-if-dest-exists
+  #       strict_content_diff: false
+  #       include_globs: []
+  #       exclude_globs: []
 
 
 # ── access — SigV4 credentials + IAM source-of-truth mode ──────────
@@ -96,6 +185,60 @@ storage:
 #   # iam_mode: declarative  — YAML is authoritative; admin API
 #   #                          IAM mutation routes return 403.
 #   iam_mode: gui
+#
+#   # "none" turns SigV4 off (development only). Absent = auto-detect.
+#   # authentication: none
+#
+#   # Declarative mode only: the IAM state itself. Groups and providers
+#   # are referenced by NAME. See docs/product/reference/declarative-iam.md.
+#   iam_users:
+#     - name: ci-uploader
+#       access_key_id: "${env:CI_UPLOADER_KEY_ID}"
+#       secret_access_key: "${env:CI_UPLOADER_SECRET}"
+#       enabled: true
+#       groups: [Engineering]
+#       permissions:
+#         - effect: Allow
+#           actions: [read, write, list]
+#           resources: ["releases/builds/*"]
+#           conditions:
+#             StringLike:
+#               s3:prefix: ["builds/"]
+#       # auth_source: local        # "external" for OAuth-provisioned users
+#   iam_groups:
+#     - name: Engineering
+#       description: Read builds
+#       permissions:
+#         - effect: Allow
+#           actions: [read, list]
+#           resources: ["releases/*"]
+#   auth_providers:
+#     - name: google-sso
+#       provider_type: oidc
+#       enabled: true
+#       priority: 0
+#       display_name: Google
+#       client_id: "${env:OIDC_CLIENT_ID}"
+#       client_secret: "${env:OIDC_CLIENT_SECRET}"
+#       issuer_url: https://accounts.google.com
+#       scopes: openid email profile
+#       # extra_config: { allow_local: true, ca_cert_path: /etc/deltaglider/idp-ca.pem }
+#   group_mapping_rules:
+#     - provider: google-sso
+#       priority: 0
+#       match_type: email_domain
+#       match_field: email
+#       match_value: acme.example
+#       group: Engineering
+#   # Written by the full-IAM export only (user <-> IdP subject bindings):
+#   # external_identities:
+#   #   - user: dana
+#   #     provider: google-sso
+#   #     subject: "1234567890"
+#   #     email: dana@acme.example
+#   #     display_name: Dana
+#   #     email_verified: true
+#   #     raw_claims: {}
 
 
 # ── admission — operator-authored pre-auth request gating ──────────
@@ -128,6 +271,13 @@ storage:
 #         bucket: releases
 #         path_glob: "*.zip"
 #       action: allow-anonymous
+#
+#     - name: deny-anonymous-writes-from-one-host
+#       match:
+#         method: [PUT, POST, DELETE]
+#         source_ip_list: ["203.0.113.9"]
+#         authenticated: false
+#       action: deny
 
 
 # ── advanced — process-level tunables ──────────────────────────────
@@ -138,6 +288,34 @@ storage:
 #   max_delta_ratio: 0.75           # default
 #   cache_size_mb: 2048             # production recommended ≥1 GiB
 #   metadata_cache_mb: 50
+#   filtered_list_max_engine_pages: 50   # backend pages one filtered LIST may read
+#   max_object_size: auto           # bytes or "auto" (default): 37.5 % of the spool budget
+                                    # with the default limits (DGP_SPOOL_MAX_BYTES=auto)
+#   max_passthrough_object_size: 68719476736   # default 64 GiB
+#   range_spool_ttl_secs: 60        # keep a verified delta reconstruction for more range reads
+                                    # (0 = off; also turns off the reference cache, DGP_REFERENCE_CACHE_MAX_BYTES)
+#   codec_concurrency: 16           # xdelta3 processes at once
+#   blocking_threads: 512
+#
+#   # Public URL of the proxy: the OAuth callback URL uses it and ignores
+#   # the request's Host header. Set it when OAuth providers exist.
+#   public_url: "https://s3.acme.example"
+#
+#   # One lease setting for maintenance jobs, lifecycle rules, parity audits
+#   # and rule deletes. Unset: each kind's default (60s / 5m / 30m / 60s).
+#   # Replication keeps storage.replication.lease_ttl.
+#   # jobs:
+#   #   lease_ttl: "2m"
+#   #   heartbeat_interval: "40s"
+#
+#   # Multi-instance: share the encrypted IAM DB through an S3 bucket.
+#   # Every instance needs the same DGP_CONFIG_DB_KEY.
+#   config_sync_bucket: dgp-iam-sync
+#   config_sync_object_key: .deltaglider/config.db
+#
+#   # Bcrypt hash of the admin password (an infra secret; prefer the
+#   # DGP_BOOTSTRAP_PASSWORD_HASH env var).
+#   bootstrap_password_hash: "${env:DGP_BOOTSTRAP_PASSWORD_HASH}"
 #
 #   # TLS — both S3 and admin GUI served over HTTPS on the same port.
 #   # `enabled: true` is REQUIRED to serve HTTPS: supplying the paths alone
@@ -148,16 +326,40 @@ storage:
 #   #   key_path: /etc/ssl/private/deltaglider.key
 #
 #   # Durable event outbox delivery. Disabled by default; when enabled,
-#   # a background worker POSTs object mutation events to all webhooks.
-#   # S3 operations only append rows and never wait on the webhook.
+#   # a background worker posts each object event to every destination
+#   # that selects it. S3 operations only append rows and never wait on a
+#   # destination.
 #   # event_delivery:
 #   #   enabled: true
-#   #   webhook_url: "https://events.example.com/deltaglider"
-#   #   webhook_urls:
-#   #     - "https://audit.example.com/deltaglider"
-#   #   webhook_headers:
-#   #     authorization: "Bearer redacted-token"
-#   #     x-dgp-env: "prod"
+#   #   destinations:
+#   #     # A webhook gets the {schema, event} JSON envelope.
+#   #     - name: audit
+#   #       type: webhook
+#   #       url: "https://audit.example.com/deltaglider"
+#   #       headers:                         # values are masked on export
+#   #         authorization: "Bearer redacted-token"
+#   #       events: [ObjectCreated, ObjectDeleted]   # empty = every kind
+#   #       select:                          # empty = every object
+#   #         bucket: releases
+#   #         include: ["builds/**"]
+#   #         exclude: ["**/*.tmp"]
+#   #     # Slack through an Incoming Webhook URL (one channel).
+#   #     - name: releases-chat
+#   #       type: slack
+#   #       url: "https://hooks.slack.com/services/T000/B000/XXXX"
+#   #       username: "DeltaGlider"
+#   #       icon_emoji: ":package:"
+#   #       events: [ObjectCreated]
+#   #     # Slack through a bot token (any channel; needs chat:write and
+#   #     # chat:write.public). One destination per channel.
+#   #     - name: backup-alerts
+#   #       type: slack
+#   #       channel: "C_BACKUPS"
+#   #       bot_token: "xoxb-..."
+#   #       select: { bucket: db-archive }
+#   #   # true: allow http:// and private/loopback webhook URLs (a receiver
+#   #   # on this host or network). Cloud-metadata addresses stay refused.
+#   #   allow_local: false
 #   #   tick_interval: "10s"
 #   #   batch_size: 50
 #   #   request_timeout: "5s"
@@ -168,32 +370,3 @@ storage:
 #   #   delivered_retention: "24h"
 #   #   delivered_max_rows: 10000
 #   #   prune_batch: 100
-#   #
-#   #   # Slack notifications (no OAuth — paste a credential; works on private
-#   #   # instances, outbound HTTPS only). Set format: slack, then EITHER point
-#   #   # webhook_url at an Incoming Webhook, OR set slack_bot_token + slack_channel.
-#   #   format: slack
-#   #   # Incoming Webhook mode (simplest, single channel):
-#   #   webhook_url: "https://hooks.slack.com/services/T000/B000/XXXX"
-#   #   slack_username: "DeltaGlider"
-#   #   slack_icon_emoji: ":package:"
-#   #   # Bot-token mode (multi-channel + @mentions) — set these INSTEAD of webhook_url:
-#   #   # slack_bot_token: "xoxb-..."   # needs chat:write + chat:write.public scopes
-#   #   # slack_channel: "C0123456"     # channel id or #name
-#   #   # What gets posted:
-#   #   slack_notify_kinds: ["ObjectCreated"]   # add ObjectDeleted, etc.
-#   #   slack_include_globs: ["builds/**"]      # empty = all user objects
-#   #   slack_exclude_globs: ["**/*.tmp"]
-#   #
-#   #   # Route different buckets/prefixes to different channels (bot-token mode
-#   #   # only — Incoming Webhook URLs are bound to one channel). An event posts
-#   #   # to EVERY route it matches. When slack_routes is set, slack_channel is
-#   #   # the fallback only for events that match no route.
-#   #   slack_routes:
-#   #     - name: "Releases → #ci"
-#   #       bucket: "releases"
-#   #       prefix_globs: ["builds/**"]   # empty = any key in the bucket
-#   #       channel: "C_CI"
-#   #     - name: "Audit → #security"
-#   #       bucket: "audit"
-#   #       channel: "C_SECURITY"

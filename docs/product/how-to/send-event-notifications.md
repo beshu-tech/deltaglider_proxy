@@ -36,13 +36,15 @@ The steps above write this configuration into the `advanced` section of `deltagl
 advanced:
   event_delivery:
     enabled: true
-    webhook_urls:
-      - "https://events.acme.example/deltaglider"
-    webhook_headers:
-      Authorization: "Bearer YOUR-TOKEN"
+    destinations:
+      - name: events
+        type: webhook
+        url: "https://events.acme.example/deltaglider"
+        headers:
+          Authorization: "Bearer YOUR-TOKEN"
 ```
 
-Write the endpoints as the list `webhook_urls`, even for one endpoint. The older single field `webhook_url` still loads, but the admin UI saves every endpoint into `webhook_urls` and clears `webhook_url`, so a file that uses the list stays the same after a change in the UI. Keep the token out of the file with a `${env:NAME}` reference, for example `Authorization: "Bearer ${env:EVENTS_TOKEN}"`. Add `allow_local: true` for a receiver on a private address.
+Each receiver is one entry of `destinations`, with a unique `name`. Keep the token out of the file with a `${env:NAME}` reference, for example `Authorization: "Bearer ${env:EVENTS_TOKEN}"`. Add `allow_local: true` for a receiver on a private address.
 
 After you edit the file, restart the proxy, or apply the file to the running proxy with `POST /_/api/admin/config/apply` or with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`. Delivery reads its settings on every tick, so no restart is needed.
 
@@ -94,12 +96,14 @@ The Incoming Webhook steps and the filters of section 2 write this configuration
 advanced:
   event_delivery:
     enabled: true
-    format: slack
-    webhook_urls:
-      - "https://hooks.slack.com/services/T000/B000/XXXX"
-    slack_notify_kinds: ["ObjectCreated", "ObjectDeleted"]
-    slack_include_globs: ["firmware/**"]
-    slack_exclude_globs: ["**/*.tmp"]
+    destinations:
+      - name: releases-chat
+        type: slack
+        url: "https://hooks.slack.com/services/T000/B000/XXXX"
+        events: [ObjectCreated, ObjectDeleted]
+        select:
+          include: ["firmware/**"]
+          exclude: ["**/*.tmp"]
 ```
 
 The bot token steps, with one route, write this configuration instead:
@@ -109,14 +113,20 @@ The bot token steps, with one route, write this configuration instead:
 advanced:
   event_delivery:
     enabled: true
-    format: slack
-    slack_bot_token: "xoxb-0000-0000-example"
-    slack_channel: "#ops"
-    slack_routes:
-      - name: "Releases to #ci"
-        bucket: "releases"
-        prefix_globs: ["firmware/**"]
+    destinations:
+      - name: ops
+        type: slack
+        channel: "#ops"
+        bot_token: "xoxb-0000-0000-example"
+        events: [ObjectCreated]
+      - name: releases-ci
+        type: slack
         channel: "C_CI"
+        bot_token: "xoxb-0000-0000-example"
+        events: [ObjectCreated]
+        select:
+          bucket: releases
+          include: ["firmware/**"]
 ```
 
 Keep the bot token out of the file with a `${env:NAME}` reference. Apply the file in the same way as in section 1.

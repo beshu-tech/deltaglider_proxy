@@ -186,6 +186,18 @@ const COPY_SITES: &[(&str, &str, usize, &str)] = &[
         1,
         "read only",
     ),
+    (
+        "src/api/admin/config/mod.rs",
+        ".secrets()",
+        1,
+        "preserve: the same destination and field, so the same path",
+    ),
+    (
+        "src/api/admin/backup.rs",
+        ".secrets()",
+        1,
+        "backup: literals only; a reference stays in config.yaml",
+    ),
 ];
 
 const COPY_NEEDLES: &[&str] = &[
@@ -196,7 +208,7 @@ const COPY_NEEDLES: &[&str] = &[
     "old_primary.clone()",
     "prev.secret_access_key.clone()",
     "prev.client_secret.clone()",
-    "webhook_headers.clone()",
+    ".secrets()",
     "event_delivery.clone()",
     "auth_providers.clone()",
     "iam_users.clone()",

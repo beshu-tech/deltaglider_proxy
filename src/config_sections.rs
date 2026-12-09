@@ -931,29 +931,21 @@ fn default_lifecycle_batch_size() -> u32 {
 /// Disabled-by-default delivery for rows in the durable `event_outbox`.
 ///
 /// The request path only appends rows; when this config is active a background
-/// worker claims due rows and POSTs them to the configured webhook endpoint(s)
-/// with at-least-once semantics. Empty/default config preserves the
+/// worker claims due rows and posts each one to every destination that selects
+/// it, with at-least-once semantics. Empty/default config preserves the
 /// persistence-only behavior.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct EventDeliveryConfig {
     /// Master switch. Delivery is inactive unless this is true AND at least one
-    /// webhook endpoint is present.
+    /// destination is set.
     #[serde(default)]
     pub enabled: bool,
 
-    /// HTTP endpoint that receives `{ schema, event }` JSON payloads.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub webhook_url: Option<String>,
-
-    /// Additional HTTP endpoints that receive the same payload. Delivery marks
-    /// an event delivered only after every configured endpoint returns 2xx.
+    /// Where events go. Each destination selects its own events and objects;
+    /// an event goes to every destination that selects it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub webhook_urls: Vec<String>,
-
-    /// Static HTTP headers sent with every webhook request. Useful for routing
-    /// or bearer-token style authentication without changing payload shape.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub webhook_headers: BTreeMap<String, String>,
+    pub destinations: Vec<EventDestination>,
 
     /// Allow webhook URLs on `http://` and on private or loopback addresses
     /// (a receiver on the same host or network), like a backend's
@@ -972,7 +964,7 @@ pub struct EventDeliveryConfig {
     #[serde(default = "default_event_delivery_batch_size")]
     pub batch_size: u32,
 
-    /// Per-webhook HTTP timeout. Defaults to `5s`.
+    /// Per-request HTTP timeout. Defaults to `5s`.
     #[serde(default = "default_event_delivery_timeout")]
     pub request_timeout: String,
 
@@ -1006,116 +998,196 @@ pub struct EventDeliveryConfig {
     /// deletes fewer).
     #[serde(default = "default_event_delivery_prune_batch")]
     pub prune_batch: u32,
-
-    /// Payload format. `raw` (default) posts the `{schema,event}` JSON envelope
-    /// to the webhook endpoints. `slack` formats each event as a Slack message
-    /// (Block Kit + text fallback) — delivered either to an Incoming Webhook URL
-    /// (`webhook_url`/`webhook_urls` pointed at `hooks.slack.com`) or, when
-    /// `slack_bot_token` is set, via the Slack Web API `chat.postMessage`.
-    #[serde(default)]
-    pub format: EventDeliveryFormat,
-
-    /// Slack bot token (`xoxb-…`). When set with `format = slack`, delivery uses
-    /// the Slack Web API (posts to `slack_channel`, supports `@`-mentions and any
-    /// channel via `chat:write.public`) instead of an Incoming Webhook URL.
-    /// SECRET — masked on export, preserved on an untouched round-trip.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slack_bot_token: Option<String>,
-
-    /// Target Slack channel (id like `C0123` or `#name`). Required in bot-token
-    /// mode; ignored for Incoming Webhook URLs (which are bound to one channel).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slack_channel: Option<String>,
-
-    /// Cosmetic sender name override (Incoming Webhook mode).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slack_username: Option<String>,
-
-    /// Cosmetic icon emoji override, e.g. `:package:` (Incoming Webhook mode).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slack_icon_emoji: Option<String>,
-
-    /// Only object keys matching at least one of these globs notify Slack. Empty
-    /// = all user-object keys. Reuses the replication globset engine.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub slack_include_globs: Vec<String>,
-
-    /// Object keys matching any of these globs are NEVER posted to Slack
-    /// (exclude wins over include).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub slack_exclude_globs: Vec<String>,
-
-    /// Which event kinds post to Slack. Default `["ObjectCreated"]`. Add
-    /// `ObjectDeleted`, `ObjectCopied`, etc. to widen.
-    #[serde(
-        default = "default_slack_notify_kinds",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub slack_notify_kinds: Vec<String>,
-
-    /// Per-bucket / per-prefix channel routing (bot-token mode only). When
-    /// NON-EMPTY, an eligible event is posted to EVERY route it matches — so
-    /// different buckets/prefixes can fan out to different channels (and one
-    /// object can hit several). When EMPTY, delivery falls back to the single
-    /// `slack_channel` (the default single-destination behavior).
-    ///
-    /// The top-level `slack_notify_kinds` + `slack_include/exclude_globs` are a
-    /// global pre-filter (what's eligible at all); routes then pick channels.
-    /// Incoming Webhook URLs are each bound to one channel by Slack, so routing
-    /// requires a bot token (`chat.postMessage`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub slack_routes: Vec<SlackRoute>,
 }
 
-/// One bucket/prefix → channel routing rule. See [`EventDeliveryConfig::slack_routes`].
+/// One place that events go to: a webhook that gets the `{schema, event}`
+/// JSON envelope, or Slack (an Incoming Webhook URL, or a channel through a
+/// bot token).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SlackRoute {
-    /// Optional human label for the route (shown in the GUI; ignored by routing).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+#[serde(deny_unknown_fields)]
+pub struct EventDestination {
+    /// Unique name (`[A-Za-z0-9_.-]`, max 64). The delivery state of an
+    /// event is kept by this name: a renamed destination is a new one.
+    pub name: String,
 
-    /// Match only this bucket. `None`/absent = any bucket.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bucket: Option<String>,
+    /// `webhook` or `slack`.
+    #[serde(rename = "type")]
+    pub kind: DestinationType,
 
-    /// Match only keys matching at least one of these globs. Empty = any key
-    /// (within the bucket constraint).
+    /// The receiver URL: a webhook endpoint, or a Slack Incoming Webhook URL.
+    /// A Slack URL is a SECRET (masked on export); a webhook URL is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+
+    /// Static HTTP headers of every webhook request (webhook only). The
+    /// values are SECRETS: masked on export, kept on an untouched round-trip.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+
+    /// Slack channel (id like `C0123` or `#name`), posted to with `bot_token`
+    /// through `chat.postMessage`. Slack only, instead of `url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+
+    /// Slack bot token (`xoxb-…`) for `channel`. SECRET.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_token: Option<String>,
+
+    /// Sender name of a Slack Incoming Webhook message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+
+    /// Icon emoji of a Slack Incoming Webhook message, e.g. `:package:`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_emoji: Option<String>,
+
+    /// The event kinds this destination gets. Empty = every kind.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub prefix_globs: Vec<String>,
+    pub events: Vec<crate::event_outbox::EventKind>,
 
-    /// Slack channel to post to (id like `C0123` or `#name`). Required.
-    pub channel: String,
+    /// The objects whose events this destination gets. Empty = every object.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::glob_filter::ObjectSelector::is_empty"
+    )]
+    pub select: crate::glob_filter::ObjectSelector,
 }
 
-/// Event-delivery payload format. See [`EventDeliveryConfig::format`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+/// What an [`EventDestination`] posts to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum EventDeliveryFormat {
-    /// The `{schema,event}` JSON envelope (existing behavior).
-    #[default]
-    Raw,
-    /// A Slack message (Block Kit + text fallback).
+pub enum DestinationType {
+    /// A webhook that gets the `{schema, event}` JSON envelope.
+    Webhook,
+    /// Slack: a Block Kit message.
     Slack,
 }
 
-fn default_slack_notify_kinds() -> Vec<String> {
-    vec!["ObjectCreated".to_string()]
+/// Where a valid destination sends its requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DestinationTarget<'a> {
+    /// A webhook endpoint (`{schema, event}` envelope).
+    Webhook(&'a str),
+    /// A Slack Incoming Webhook URL.
+    SlackWebhook(&'a str),
+    /// A Slack channel through the bot token.
+    SlackChannel {
+        channel: &'a str,
+        bot_token: &'a str,
+    },
+}
+
+fn non_blank(v: &Option<String>) -> Option<&str> {
+    v.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+impl EventDestination {
+    /// A destination with only a name and a type.
+    pub fn new(name: &str, kind: DestinationType) -> Self {
+        Self {
+            name: name.to_string(),
+            kind,
+            url: None,
+            headers: BTreeMap::new(),
+            channel: None,
+            bot_token: None,
+            username: None,
+            icon_emoji: None,
+            events: Vec::new(),
+            select: crate::glob_filter::ObjectSelector::default(),
+        }
+    }
+
+    /// A webhook destination.
+    pub fn webhook(name: &str, url: &str) -> Self {
+        Self {
+            url: Some(url.to_string()),
+            ..Self::new(name, DestinationType::Webhook)
+        }
+    }
+
+    /// Pure: where this destination posts, or why it cannot.
+    pub fn target(&self) -> Result<DestinationTarget<'_>, String> {
+        let name = &self.name;
+        let url = non_blank(&self.url);
+        let channel = non_blank(&self.channel);
+        let token = non_blank(&self.bot_token);
+        match self.kind {
+            DestinationType::Webhook => {
+                if channel.is_some() || token.is_some() {
+                    return Err(format!(
+                        "event destination '{name}': `channel` and `bot_token` are for type slack"
+                    ));
+                }
+                url.map(DestinationTarget::Webhook)
+                    .ok_or_else(|| format!("event destination '{name}' (webhook) needs a `url`"))
+            }
+            DestinationType::Slack => {
+                if !self.headers.is_empty() {
+                    return Err(format!(
+                        "event destination '{name}': `headers` are for type webhook"
+                    ));
+                }
+                match (url, channel, token) {
+                    (Some(u), None, None) => Ok(DestinationTarget::SlackWebhook(u)),
+                    (None, Some(channel), Some(bot_token)) => {
+                        Ok(DestinationTarget::SlackChannel { channel, bot_token })
+                    }
+                    _ => Err(format!(
+                        "event destination '{name}' (slack) needs either a `url` (Incoming \
+                         Webhook) or a `channel` with a `bot_token`"
+                    )),
+                }
+            }
+        }
+    }
+
+    /// Every secret of this destination, by field: header values, the bot
+    /// token, and a Slack URL (its path is the credential). THE list that
+    /// export masks, config writes restore and backups carry.
+    pub fn secrets_mut(&mut self) -> Vec<(String, &mut String)> {
+        let mut out: Vec<(String, &mut String)> = self
+            .headers
+            .iter_mut()
+            .map(|(k, v)| (format!("headers.{k}"), v))
+            .collect();
+        out.extend(
+            self.bot_token
+                .as_mut()
+                .map(|t| ("bot_token".to_string(), t)),
+        );
+        if self.kind == DestinationType::Slack {
+            out.extend(self.url.as_mut().map(|u| ("url".to_string(), u)));
+        }
+        out
+    }
+
+    /// The secrets of [`Self::secrets_mut`] as owned values.
+    pub fn secrets(&self) -> Vec<(String, String)> {
+        self.clone()
+            .secrets_mut()
+            .into_iter()
+            .map(|(k, v)| (k, v.clone()))
+            .collect()
+    }
+
+    /// Pure: whether this destination gets events of `kind`.
+    pub fn wants_kind(&self, kind: &str) -> bool {
+        self.events.is_empty() || self.events.iter().any(|k| k.as_str() == kind)
+    }
 }
 
 impl EventDeliveryConfig {
     pub fn is_active(&self) -> bool {
-        self.enabled && (!self.webhook_endpoints().is_empty() || self.uses_slack_bot_token())
+        self.enabled && self.destinations.iter().any(|d| d.target().is_ok())
     }
 
-    /// `true` when Slack delivery is configured to use the Web API (bot token)
-    /// rather than an Incoming Webhook URL.
-    pub fn uses_slack_bot_token(&self) -> bool {
-        self.format == EventDeliveryFormat::Slack
-            && self
-                .slack_bot_token
-                .as_deref()
-                .map(|t| !t.trim().is_empty())
-                .unwrap_or(false)
+    /// `true` when a Slack destination is configured: posts then go one at a
+    /// time (Slack rate limits, message order).
+    pub fn has_slack_destination(&self) -> bool {
+        self.destinations
+            .iter()
+            .any(|d| d.kind == DestinationType::Slack)
     }
 
     /// The outbound-URL policy for this config's webhook URLs:
@@ -1129,25 +1201,78 @@ impl EventDeliveryConfig {
         }
     }
 
-    /// Every configured webhook URL that the SSRF policy refuses, as
-    /// `(yaml path, url, reason)`. The dispatcher refuses them at delivery
-    /// time; an apply that adds one is refused (see `apply_config_transition`).
-    pub fn refused_webhook_urls(&self) -> Vec<(&'static str, String, String)> {
-        self.webhook_url
-            .as_deref()
-            .map(|u| ("event_delivery.webhook_url", u))
-            .into_iter()
-            .chain(
-                self.webhook_urls
-                    .iter()
-                    .map(|u| ("event_delivery.webhook_urls", u.as_str())),
-            )
-            .map(|(label, u)| (label, u.trim()))
-            .filter(|(_, u)| !u.is_empty())
-            .filter_map(|(label, u)| {
+    /// Pure: the faults that make a destination list unusable (bad or
+    /// duplicate names, no target, a glob that does not compile).
+    pub fn destination_errors(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for d in &self.destinations {
+            let name = &d.name;
+            if name.is_empty()
+                || name.len() > 64
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+            {
+                errors.push(format!(
+                    "event destination name {name:?} must be 1-64 characters of [A-Za-z0-9_.-]"
+                ));
+            }
+            if !seen.insert(name.as_str()) {
+                errors.push(format!(
+                    "event destination name '{name}' is duplicated — rename one copy"
+                ));
+            }
+            if let Err(e) = d.target() {
+                errors.push(e);
+            }
+            if let Err(e) = d.select.compile() {
+                errors.push(format!("event destination '{name}': {e}"));
+            }
+            for (header, value) in &d.headers {
+                if reqwest::header::HeaderName::from_bytes(header.as_bytes()).is_err() {
+                    errors.push(format!(
+                        "event destination '{name}': invalid header name {header:?}"
+                    ));
+                }
+                if reqwest::header::HeaderValue::from_str(value).is_err() {
+                    errors.push(format!(
+                        "event destination '{name}': header {header:?} is not a valid HTTP header value"
+                    ));
+                }
+            }
+        }
+        errors
+    }
+
+    /// Changed-only fatal gate: an apply that changes the destination list
+    /// must leave none of [`Self::destination_errors`].
+    pub fn destination_gate(&self, old: &Self) -> Vec<String> {
+        if self.destinations == old.destinations {
+            Vec::new()
+        } else {
+            self.destination_errors()
+        }
+    }
+
+    /// Every webhook or Slack Incoming Webhook URL that the SSRF policy
+    /// refuses, as `(yaml path, url, reason)`. The dispatcher refuses them at
+    /// delivery time; an apply that adds one is refused (see
+    /// `apply_config_transition`).
+    pub fn refused_webhook_urls(&self) -> Vec<(String, String, String)> {
+        self.destinations
+            .iter()
+            .filter_map(|d| non_blank(&d.url).map(|u| (d, u)))
+            .filter_map(|(d, u)| {
                 crate::security::validate_outbound_url(u, self.webhook_url_kind())
                     .err()
-                    .map(|e| (label, u.to_string(), e.to_string()))
+                    .map(|e| {
+                        (
+                            format!("event_delivery.destinations[{}].url", d.name),
+                            u.to_string(),
+                            e.to_string(),
+                        )
+                    })
             })
             .collect()
     }
@@ -1178,25 +1303,13 @@ impl EventDeliveryConfig {
             })
             .collect()
     }
-
-    pub fn webhook_endpoints(&self) -> Vec<&str> {
-        self.webhook_url
-            .as_deref()
-            .into_iter()
-            .chain(self.webhook_urls.iter().map(String::as_str))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect()
-    }
 }
 
 impl Default for EventDeliveryConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            webhook_url: None,
-            webhook_urls: Vec::new(),
-            webhook_headers: BTreeMap::new(),
+            destinations: Vec::new(),
             allow_local: false,
             tick_interval: default_event_delivery_tick(),
             batch_size: default_event_delivery_batch_size(),
@@ -1208,15 +1321,6 @@ impl Default for EventDeliveryConfig {
             delivered_retention: default_event_delivery_retention(),
             delivered_max_rows: default_event_delivery_delivered_max_rows(),
             prune_batch: default_event_delivery_prune_batch(),
-            format: EventDeliveryFormat::default(),
-            slack_bot_token: None,
-            slack_channel: None,
-            slack_username: None,
-            slack_icon_emoji: None,
-            slack_include_globs: Vec::new(),
-            slack_exclude_globs: Vec::new(),
-            slack_notify_kinds: default_slack_notify_kinds(),
-            slack_routes: Vec::new(),
         }
     }
 }
@@ -2401,12 +2505,14 @@ pub fn validate_lifecycle(cfg: &LifecycleConfig) -> Vec<String> {
 /// the dispatcher still treats invalid/missing webhook config as inactive.
 pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
     let mut warnings = Vec::new();
-    if cfg.enabled && cfg.webhook_endpoints().is_empty() && !cfg.uses_slack_bot_token() {
+    if cfg.enabled && cfg.destinations.is_empty() {
         warnings.push(
-            "event_delivery.enabled=true but no webhook endpoint (or Slack bot token) is configured; dispatcher will stay inactive"
+            "event_delivery.enabled=true but no destination is configured; dispatcher will stay inactive"
                 .to_string(),
         );
     }
+    // An apply that changes the destinations refuses these; a boot only warns.
+    warnings.extend(cfg.destination_errors());
 
     // The SAME policy the dispatcher enforces at delivery time. An apply that
     // ADDS such a URL is refused; one already in the config (an older
@@ -2416,19 +2522,6 @@ pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
             "{label} {url:?} will be refused when events are delivered: {e}. \
              Set event_delivery.allow_local: true for a receiver on http:// or a private address"
         ));
-    }
-
-    for (name, value) in &cfg.webhook_headers {
-        if reqwest::header::HeaderName::from_bytes(name.as_bytes()).is_err() {
-            warnings.push(format!(
-                "event_delivery.webhook_headers has invalid header name {name:?}"
-            ));
-        }
-        if reqwest::header::HeaderValue::from_str(value).is_err() {
-            warnings.push(format!(
-                "event_delivery.webhook_headers[{name:?}] is not a valid HTTP header value"
-            ));
-        }
     }
 
     for (label, value) in [
@@ -2466,68 +2559,6 @@ pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
             "event_delivery.delivered_max_rows=0 prunes delivered rows on the next dispatcher tick"
                 .to_string(),
         );
-    }
-
-    // Slack-format validation.
-    if cfg.format == EventDeliveryFormat::Slack {
-        // A bot-token config needs SOME destination: either per-route channels
-        // OR the single slack_channel fallback.
-        let has_single_channel = cfg
-            .slack_channel
-            .as_deref()
-            .map(|c| !c.trim().is_empty())
-            .unwrap_or(false);
-        if cfg.uses_slack_bot_token() && cfg.slack_routes.is_empty() && !has_single_channel {
-            warnings.push(
-                "event_delivery: Slack bot-token mode needs either slack_channel or slack_routes; messages will fail until one is set"
-                    .to_string(),
-            );
-        }
-        if !cfg.slack_routes.is_empty() && !cfg.uses_slack_bot_token() {
-            warnings.push(
-                "event_delivery.slack_routes only applies in bot-token mode (Incoming Webhook URLs are bound to one channel); routes will be ignored"
-                    .to_string(),
-            );
-        }
-        for (i, route) in cfg.slack_routes.iter().enumerate() {
-            if route.channel.trim().is_empty() {
-                warnings.push(format!(
-                    "event_delivery.slack_routes[{i}] has an empty channel"
-                ));
-            }
-            for p in &route.prefix_globs {
-                if crate::glob_filter::check(p).is_err() {
-                    warnings.push(format!(
-                        "event_delivery.slack_routes[{i}].prefix_globs has invalid glob {p:?}"
-                    ));
-                }
-            }
-        }
-        for (label, patterns) in [
-            ("slack_include_globs", &cfg.slack_include_globs),
-            ("slack_exclude_globs", &cfg.slack_exclude_globs),
-        ] {
-            for p in patterns {
-                if crate::glob_filter::check(p).is_err() {
-                    warnings.push(format!("event_delivery.{label} has invalid glob {p:?}"));
-                }
-            }
-        }
-        const KNOWN_KINDS: [&str; 6] = [
-            "ObjectCreated",
-            "ObjectDeleted",
-            "ObjectCopied",
-            "ReplicationObjectCopied",
-            "LifecycleTransitioned",
-            "LifecycleExpired",
-        ];
-        for k in &cfg.slack_notify_kinds {
-            if !KNOWN_KINDS.contains(&k.as_str()) {
-                warnings.push(format!(
-                    "event_delivery.slack_notify_kinds has unknown kind {k:?}"
-                ));
-            }
-        }
     }
 
     warnings
@@ -2600,11 +2631,15 @@ pub(crate) fn detect_replication_cycles(rules: &[ReplicationRule]) -> Vec<String
 mod tests {
     use super::*;
 
+    fn webhook(name: &str, url: &str) -> EventDestination {
+        EventDestination::webhook(name, url)
+    }
+
     #[test]
     fn only_added_refused_webhook_urls_block_an_apply() {
         let local = |allow_local| EventDeliveryConfig {
             enabled: true,
-            webhook_urls: vec!["http://127.0.0.1:5056/hook".into()],
+            destinations: vec![webhook("hook", "http://127.0.0.1:5056/hook")],
             allow_local,
             ..Default::default()
         };
@@ -2622,7 +2657,7 @@ mod tests {
         );
         // Metadata is refused even with allow_local.
         let imds = EventDeliveryConfig {
-            webhook_url: Some("http://169.254.169.254/x".into()),
+            destinations: vec![webhook("imds", "http://169.254.169.254/x")],
             allow_local: true,
             ..Default::default()
         };
@@ -2635,10 +2670,10 @@ mod tests {
     fn event_delivery_warns_about_urls_the_dispatcher_refuses() {
         let cfg = EventDeliveryConfig {
             enabled: true,
-            webhook_urls: vec![
-                "http://hooks.example.com/x".into(),
-                "https://127.0.0.1/x".into(),
-                "https://hooks.example.com/ok".into(),
+            destinations: vec![
+                webhook("a", "http://hooks.example.com/x"),
+                webhook("b", "https://127.0.0.1/x"),
+                webhook("c", "https://hooks.example.com/ok"),
             ],
             ..Default::default()
         };
@@ -2654,6 +2689,71 @@ mod tests {
             "a valid https URL is fine: {w:?}"
         );
     }
+
+    /// Each destination fault is named; a changed list with one is refused,
+    /// an unchanged one is not.
+    #[test]
+    fn destination_errors_truth_table() {
+        let slack =
+            |url: Option<&str>, channel: Option<&str>, token: Option<&str>| EventDestination {
+                kind: DestinationType::Slack,
+                url: url.map(Into::into),
+                channel: channel.map(Into::into),
+                bot_token: token.map(Into::into),
+                ..webhook("s", "")
+            };
+        let errs = |d: Vec<EventDestination>| {
+            EventDeliveryConfig {
+                destinations: d,
+                ..Default::default()
+            }
+            .destination_errors()
+        };
+        assert!(errs(vec![webhook("ok", "https://h.example/x")]).is_empty());
+        assert!(errs(vec![slack(Some("https://hooks.slack.com/x"), None, None)]).is_empty());
+        assert!(errs(vec![slack(None, Some("#releases"), Some("xoxb-1"))]).is_empty());
+        let cases: Vec<(Vec<EventDestination>, &str)> = vec![
+            (vec![webhook("w", " ")], "needs a `url`"),
+            (vec![slack(None, Some("#c"), None)], "either a `url`"),
+            (
+                vec![slack(Some("https://x"), Some("#c"), Some("t"))],
+                "either a `url`",
+            ),
+            (vec![webhook("bad name", "https://x")], "must be 1-64"),
+            (
+                vec![webhook("d", "https://x"), webhook("d", "https://y")],
+                "duplicated",
+            ),
+            (
+                vec![EventDestination {
+                    channel: Some("#c".into()),
+                    ..webhook("w", "https://x")
+                }],
+                "are for type slack",
+            ),
+            (
+                vec![EventDestination {
+                    select: crate::glob_filter::ObjectSelector {
+                        include: vec!["a[".into()],
+                        ..Default::default()
+                    },
+                    ..webhook("g", "https://x")
+                }],
+                "a[",
+            ),
+        ];
+        for (d, want) in cases {
+            let e = errs(d.clone());
+            assert!(e.iter().any(|m| m.contains(want)), "{d:?}: {e:?}");
+        }
+        let bad = EventDeliveryConfig {
+            destinations: vec![webhook("w", "")],
+            ..Default::default()
+        };
+        assert!(bad.destination_gate(&bad).is_empty());
+        assert_eq!(bad.destination_gate(&Default::default()).len(), 1);
+    }
+
     /// R7: one `advanced.jobs` setting. Unset keeps each subsystem's own
     /// default; a TTL alone gives a third of it as heartbeat; the heartbeat
     /// always stays below the TTL; a bad value is ignored.

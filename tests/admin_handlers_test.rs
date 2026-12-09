@@ -2212,7 +2212,9 @@ async fn object_events_are_recorded_only_while_something_reads_them() {
             "event_delivery": {
                 "enabled": true,
                 "allow_local": true,
-                "webhook_urls": ["http://127.0.0.1:9/never"],
+                "destinations": [
+                    { "name": "never", "type": "webhook", "url": "http://127.0.0.1:9/never" }
+                ],
                 "tick_interval": "1h"
             }
         }))
@@ -2239,7 +2241,7 @@ async fn object_events_are_recorded_only_while_something_reads_them() {
 async fn event_outbox_list_filters_requeue_and_purge() {
     let server = TestServer::builder()
         .extra_yaml_section("advanced", 
-            "event_delivery:\n  enabled: true\n  webhook_urls:\n    - \"https://hooks.dgp-test.invalid/in?token=s3cr3t-token\"\n    - \"http://127.0.0.1:9/local\"\n  tick_interval: 1s\n  max_attempts: 1\n  retry_base: 1s\n",
+            "event_delivery:\n  enabled: true\n  destinations:\n    - name: remote\n      type: webhook\n      url: \"https://hooks.dgp-test.invalid/in?token=s3cr3t-token\"\n    - name: local\n      type: webhook\n      url: \"http://127.0.0.1:9/local\"\n  tick_interval: 1s\n  max_attempts: 1\n  retry_base: 1s\n",
         )
         .build()
         .await;

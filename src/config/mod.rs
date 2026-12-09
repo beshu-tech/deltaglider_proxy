@@ -2744,45 +2744,13 @@ impl Config {
             }
         }
         clear_unless_ref(&mut export.secret_access_key);
-        // Webhook header values may carry bearer tokens. Mask the VALUE but keep
-        // the KEY so the GUI shows which headers exist; the section-PUT preserve
-        // path restores any value left as this sentinel. Endpoint URLs are left
-        // visible on purpose (operators must verify them; credentials belong in
-        // headers, not the URL).
-        for value in export.event_delivery.webhook_headers.values_mut() {
-            if !holds_env_ref(value) {
-                *value = REDACTED_SENTINEL.to_string();
-            }
-        }
-        // Slack bot token is a secret too — mask it (keep Some so the GUI shows a
-        // token IS configured), preserved on an untouched round-trip.
-        if export
-            .event_delivery
-            .slack_bot_token
-            .as_deref()
-            .is_some_and(|t| !holds_env_ref(t))
-        {
-            export.event_delivery.slack_bot_token = Some(REDACTED_SENTINEL.to_string());
-        }
-        // Slack INCOMING-WEBHOOK URLs are bearer-equivalent: the `hooks.slack.com`
-        // path token IS the credential. In incoming-webhook mode (format=slack,
-        // no bot token) mask the webhook URL(s) like any other secret, preserved
-        // on an untouched round-trip. Raw-webhook URLs stay visible (their
-        // credentials live in headers, which are already masked above).
-        if export.event_delivery.format == crate::config_sections::EventDeliveryFormat::Slack
-            && !export.event_delivery.uses_slack_bot_token()
-        {
-            if export
-                .event_delivery
-                .webhook_url
-                .as_deref()
-                .is_some_and(|u| !holds_env_ref(u))
-            {
-                export.event_delivery.webhook_url = Some(REDACTED_SENTINEL.to_string());
-            }
-            for url in export.event_delivery.webhook_urls.iter_mut() {
-                if !holds_env_ref(url) {
-                    *url = REDACTED_SENTINEL.to_string();
+        // Event-destination secrets (header values, bot tokens, Slack URLs):
+        // masked, with the field kept so the GUI shows it is set; a write
+        // restores a value left as this sentinel. Webhook URLs stay visible.
+        for d in &mut export.event_delivery.destinations {
+            for (_, value) in d.secrets_mut() {
+                if !holds_env_ref(value) {
+                    *value = REDACTED_SENTINEL.to_string();
                 }
             }
         }

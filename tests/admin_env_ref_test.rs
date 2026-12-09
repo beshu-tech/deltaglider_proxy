@@ -35,10 +35,15 @@ async fn server() -> TestServer {
                 "cache_size_mb: ${env:AUDIT_CACHE}\n",
                 "event_delivery:\n",
                 "  enabled: false\n",
-                "  format: slack\n",
-                "  webhook_url: \"https://hooks.slack.com/services/${env:AUDIT_PUB}\"\n",
-                "  webhook_headers:\n",
-                "    Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n",
+                "  destinations:\n",
+                "  - name: chat\n",
+                "    type: slack\n",
+                "    url: \"https://hooks.slack.com/services/${env:AUDIT_PUB}\"\n",
+                "  - name: ops\n",
+                "    type: webhook\n",
+                "    url: https://hooks.example.com/a\n",
+                "    headers:\n",
+                "      Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n",
             ),
         )
         .build()
@@ -126,9 +131,9 @@ fn doc(server: &TestServer, secret: &str, extra: &str) -> String {
     )
 }
 
-const EVENTS: &str = "  event_delivery:\n    enabled: false\n    format: slack\n    webhook_url: \"https://hooks.slack.com/services/${env:AUDIT_PUB}\"\n    webhook_headers:\n      Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n";
+const EVENTS: &str = "  event_delivery:\n    enabled: false\n    destinations:\n    - name: chat\n      type: slack\n      url: \"https://hooks.slack.com/services/${env:AUDIT_PUB}\"\n    - name: ops\n      type: webhook\n      url: https://hooks.example.com/a\n      headers:\n        Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n";
 
-const HOOK_EVENTS: &str = "  event_delivery:\n    enabled: false\n    webhook_url: https://hooks.example.com/a\n    webhook_headers:\n      Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n";
+const HOOK_EVENTS: &str = "  event_delivery:\n    enabled: false\n    destinations:\n    - name: ops\n      type: webhook\n      url: https://hooks.example.com/a\n      headers:\n        Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n";
 
 /// A boot file whose webhook URL is plain and whose header holds a token
 /// from the environment.
@@ -145,9 +150,12 @@ async fn hook_server() -> TestServer {
                 "cache_size_mb: ${env:AUDIT_CACHE}\n",
                 "event_delivery:\n",
                 "  enabled: false\n",
-                "  webhook_url: https://hooks.example.com/a\n",
-                "  webhook_headers:\n",
-                "    Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n",
+                "  destinations:\n",
+                "  - name: ops\n",
+                "    type: webhook\n",
+                "    url: https://hooks.example.com/a\n",
+                "    headers:\n",
+                "      Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n",
             ),
         )
         .build()
@@ -204,7 +212,7 @@ async fn a_reference_reused_in_another_field_is_refused() {
         // The embedded Slack token moved into the header value.
         (
             good.replace("Bearer ${env:AUDIT_HOOK_TOKEN}", "${env:AUDIT_PUB}"),
-            "/event_delivery/webhook_headers/Authorization",
+            "/event_delivery/destinations/[ops]/headers/Authorization",
         ),
     ] {
         for route in ["config/validate", "config/apply"] {
@@ -239,8 +247,8 @@ async fn an_alias_cannot_copy_an_accepted_reference_to_another_field() {
         &server,
         "&s ${env:AUDIT_S3_SECRET}",
         &EVENTS.replace(
-            "      Authorization:",
-            "      X-Leak: *s\n      Authorization:",
+            "        Authorization:",
+            "        X-Leak: *s\n        Authorization:",
         ),
     );
     let into_reject = format!(
@@ -248,7 +256,10 @@ async fn an_alias_cannot_copy_an_accepted_reference_to_another_field() {
          admission:\n  blocks:\n  - name: leak\n    match: {{}}\n    action:\n      type: reject\n      status: 503\n      message: *s\n"
     );
     for (attack, path) in [
-        (into_header, "/event_delivery/webhook_headers/X-Leak"),
+        (
+            into_header,
+            "/event_delivery/destinations/[ops]/headers/X-Leak",
+        ),
         (into_reject, "/admission_blocks/[leak]/action/message"),
     ] {
         for route in ["config/validate", "config/apply"] {
@@ -378,22 +389,22 @@ async fn the_frozen_header_and_its_url_never_change_in_any_sequence() {
                 "https://hooks.example.com/a",
                 "https://attacker.example.com/b",
             ),
-            "/event_delivery/webhook_headers/Authorization",
+            "/event_delivery/destinations/[ops]/headers/Authorization",
         ),
         // 2: the reference is put back and the URL stays moved.
-        (moved_url.clone(), "/event_delivery/webhook_url"),
+        (moved_url.clone(), "/event_delivery/destinations/[ops]/url"),
         // 3: the header alone becomes a literal.
         (
             literal_header,
-            "/event_delivery/webhook_headers/Authorization",
+            "/event_delivery/destinations/[ops]/headers/Authorization",
         ),
         // 4: the header is removed.
         (
             HOOK_EVENTS.replace(
-                "      Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n",
+                "      headers:\n        Authorization: \"Bearer ${env:AUDIT_HOOK_TOKEN}\"\n",
                 "",
             ),
-            "/event_delivery/webhook_headers/Authorization",
+            "/event_delivery/destinations/[ops]/headers/Authorization",
         ),
     ];
     for (events, path) in steps {
@@ -437,15 +448,18 @@ async fn a_webhook_url_with_no_env_credential_beside_it_moves_freely() {
                 "cache_size_mb: ${env:AUDIT_CACHE}\n",
                 "event_delivery:\n",
                 "  enabled: false\n",
-                "  webhook_url: https://hooks.example.com/a\n",
-                "  webhook_headers:\n",
-                "    Authorization: Bearer typed-by-the-operator\n",
+                "  destinations:\n",
+                "  - name: ops\n",
+                "    type: webhook\n",
+                "    url: https://hooks.example.com/a\n",
+                "    headers:\n",
+                "      Authorization: Bearer typed-by-the-operator\n",
             ),
         )
         .build()
         .await;
     let admin = admin_http_client(&server.endpoint()).await;
-    let events = "  event_delivery:\n    enabled: false\n    webhook_url: https://elsewhere.example.com/b\n    webhook_headers:\n      Authorization: Bearer typed-by-the-admin\n";
+    let events = "  event_delivery:\n    enabled: false\n    destinations:\n    - name: ops\n      type: webhook\n      url: https://elsewhere.example.com/b\n      headers:\n        Authorization: Bearer typed-by-the-admin\n";
     let yaml = format!(
         "access:\n  access_key_id: test\n  secret_access_key: test\n\
          storage:\n  backends:\n    - name: default\n      type: filesystem\n      path: {}\n\
@@ -779,9 +793,9 @@ async fn an_allowlisted_name_is_accepted_only_in_a_secret_that_nothing_reads_bac
             s3_doc(
                 "literal-id",
                 "literal-secret",
-                "  event_delivery:\n    enabled: false\n    webhook_url: https://hooks.example.com/a\n    webhook_headers:\n      X-Token: \"${env:AUDIT_ALLOWED_SECRET}\"\n",
+                "  event_delivery:\n    enabled: false\n    destinations:\n    - name: ops\n      type: webhook\n      url: https://hooks.example.com/a\n      headers:\n        X-Token: \"${env:AUDIT_ALLOWED_SECRET}\"\n",
             ),
-            "/event_delivery/webhook_headers/X-Token",
+            "/event_delivery/destinations/[ops]/headers/X-Token",
         ),
     ] {
         let (status, body) = post_doc(&admin, &server, "config/validate", &doc).await;

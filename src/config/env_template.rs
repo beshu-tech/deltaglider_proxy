@@ -568,14 +568,12 @@ fn is_credential_field(path: &str) -> bool {
     let mut segs = path.rsplit('/');
     let leaf = segs.next().unwrap_or("");
     let parent = segs.next().unwrap_or("");
+    let destination_secret = path.starts_with("/event_delivery/destinations/")
+        && (matches!(leaf, "url" | "bot_token") || parent == "headers");
     matches!(
         leaf,
-        "secret_access_key"
-            | "client_secret"
-            | "slack_bot_token"
-            | "bootstrap_password_hash"
-            | "webhook_url"
-    ) || matches!(parent, "webhook_headers" | "webhook_urls")
+        "secret_access_key" | "client_secret" | "bootstrap_password_hash"
+    ) || destination_secret
         || is_key_material(path)
 }
 
@@ -996,9 +994,14 @@ pub struct CredentialSite {
 /// holds a reference.
 pub const CREDENTIAL_DESTINATIONS: &[CredentialSite] = &[
     CredentialSite {
+        object: "/event_delivery/destinations/*",
+        credentials: &["/headers/*"],
+        destinations: &["/url", "/type"],
+    },
+    CredentialSite {
         object: "/event_delivery",
-        credentials: &["/webhook_headers/*"],
-        destinations: &["/webhook_url", "/webhook_urls", "/allow_local"],
+        credentials: &["/destinations/*/headers/*"],
+        destinations: &["/allow_local"],
     },
     CredentialSite {
         object: "/auth_providers/*",

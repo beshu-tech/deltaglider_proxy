@@ -3113,7 +3113,11 @@ mod tests {
         let db = jobs_db();
         let mut config = Config::default();
         config.event_delivery.enabled = true;
-        config.event_delivery.webhook_url = Some("https://hook.example/x".into());
+        config.event_delivery.destinations =
+            vec![crate::config_sections::EventDestination::webhook(
+                "hook",
+                "https://hook.example/x",
+            )];
         crate::event_outbox::set_config_readers(&db, &config);
         db.lock()
             .await

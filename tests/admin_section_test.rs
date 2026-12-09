@@ -1121,10 +1121,12 @@ async fn section_put_storage_buckets_are_merged_not_replaced() {
 
 /// Webhook header secrets survive the GUI round-trip: GET masks header VALUES to
 /// the redaction sentinel (keeping keys), PUT with the sentinel preserves the
-/// real token, PUT with a real value overwrites, and PUT with `null` deletes the
-/// header. This is the secret-safety contract behind the Webhook delivery panel.
+/// real token, PUT with a real value overwrites, and a PUT without the header
+/// deletes it (the destination list is replaced whole, RFC 7396). This is the
+/// secret-safety contract behind the event-delivery panel.
 #[tokio::test]
 async fn section_webhook_headers_secret_roundtrip() {
+    let ops = |headers: serde_json::Value| json!({ "name": "ops", "type": "webhook", "url": "https://hooks.example.com/in", "headers": headers });
     // Reference the library constant so a Rust-side rename of the sentinel
     // breaks this test immediately (instead of silently passing on a stale literal).
     const SENTINEL: &str = deltaglider_proxy::config::REDACTED_SENTINEL;
@@ -1141,8 +1143,7 @@ async fn section_webhook_headers_secret_roundtrip() {
         .json(&json!({
             "event_delivery": {
                 "enabled": true,
-                "webhook_urls": ["https://hooks.example.com/in"],
-                "webhook_headers": { "Authorization": "Bearer real-token-123" }
+                "destinations": [ops(json!({ "Authorization": "Bearer real-token-123" }))]
             }
         }))
         .send()
@@ -1153,7 +1154,7 @@ async fn section_webhook_headers_secret_roundtrip() {
     // 2. GET must MASK the value but KEEP the key.
     let resp = admin.get(&url).send().await.unwrap();
     let body: serde_json::Value = resp.json().await.unwrap();
-    let hdrs = &body["event_delivery"]["webhook_headers"];
+    let hdrs = &body["event_delivery"]["destinations"][0]["headers"];
     assert_eq!(
         hdrs["Authorization"].as_str(),
         Some(SENTINEL),
@@ -1166,7 +1167,7 @@ async fn section_webhook_headers_secret_roundtrip() {
         .put(&url)
         .json(&json!({
             "event_delivery": {
-                "webhook_headers": { "Authorization": SENTINEL }
+                "destinations": [ops(json!({ "Authorization": SENTINEL }))]
             }
         }))
         .send()
@@ -1192,7 +1193,7 @@ async fn section_webhook_headers_secret_roundtrip() {
         .put(&url)
         .json(&json!({
             "event_delivery": {
-                "webhook_headers": { "Authorization": "Bearer rotated-456" }
+                "destinations": [ops(json!({ "Authorization": "Bearer rotated-456" }))]
             }
         }))
         .send()
@@ -1203,18 +1204,16 @@ async fn section_webhook_headers_secret_roundtrip() {
     let resp = admin.get(&url).send().await.unwrap();
     let body: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(
-        body["event_delivery"]["webhook_headers"]["Authorization"].as_str(),
+        body["event_delivery"]["destinations"][0]["headers"]["Authorization"].as_str(),
         Some(SENTINEL),
         "rotated header key must persist (value masked)"
     );
 
-    // 5. PUT `null` for the header → DELETE it (RFC 7396).
+    // 5. PUT the destination without the header → it is deleted.
     let resp = admin
         .put(&url)
         .json(&json!({
-            "event_delivery": {
-                "webhook_headers": { "Authorization": null }
-            }
+            "event_delivery": { "destinations": [ops(json!({}))] }
         }))
         .send()
         .await
@@ -1222,7 +1221,7 @@ async fn section_webhook_headers_secret_roundtrip() {
     assert_eq!(resp.status(), StatusCode::OK);
     let resp = admin.get(&url).send().await.unwrap();
     let body: serde_json::Value = resp.json().await.unwrap();
-    let hdrs = &body["event_delivery"]["webhook_headers"];
+    let hdrs = &body["event_delivery"]["destinations"][0]["headers"];
     assert!(
         hdrs.get("Authorization").is_none()
             || hdrs.is_null()
@@ -1403,7 +1402,9 @@ async fn apply_refuses_a_local_webhook_unless_allow_local() {
         .json(&json!({
             "event_delivery": {
                 "enabled": true,
-                "webhook_urls": ["http://127.0.0.1:5056/deltaglider"]
+                "destinations": [
+                    { "name": "local", "type": "webhook", "url": "http://127.0.0.1:5056/deltaglider" }
+                ]
             }
         }))
         .send()
@@ -1420,7 +1421,9 @@ async fn apply_refuses_a_local_webhook_unless_allow_local() {
             "event_delivery": {
                 "enabled": true,
                 "allow_local": true,
-                "webhook_urls": ["http://127.0.0.1:5056/deltaglider"]
+                "destinations": [
+                    { "name": "local", "type": "webhook", "url": "http://127.0.0.1:5056/deltaglider" }
+                ]
             }
         }))
         .send()

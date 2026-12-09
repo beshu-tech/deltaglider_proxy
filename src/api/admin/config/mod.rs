@@ -510,94 +510,37 @@ fn preserve_declarative_iam_secrets(
 }
 
 /// Put the saved event-delivery secrets back over the masks of a GET/export
-/// round-trip. R4 (review E11): a mask claims that a value exists; when the
-/// write cannot restore it (no saved value, or a list edited around a
-/// mask), the write is refused by name, never cleared, dropped or left for
-/// the URL policy to reject with unrelated advice.
+/// round-trip, matched by destination name and field. R4 (review E11): a
+/// mask claims that a value exists; when the write cannot restore it (no
+/// saved value: a new or renamed destination, a renamed header), the write
+/// is refused by name, never cleared, dropped or left for the URL policy to
+/// reject with unrelated advice.
 pub(super) fn preserve_event_delivery_secrets(
     new: &mut crate::config_sections::EventDeliveryConfig,
     old: &crate::config_sections::EventDeliveryConfig,
 ) -> Result<(), String> {
     let sentinel = crate::config::REDACTED_SENTINEL;
-    let unsaved = |field: &str| {
-        format!(
-            "event_delivery.{field} is still masked ({sentinel:?}), and there is no saved \
-             value for it. Enter the value."
-        )
-    };
-    for (key, value) in new.webhook_headers.iter_mut() {
-        if value == sentinel {
-            match old.webhook_headers.get(key) {
-                Some(prev) => *value = prev.clone(),
-                None => return Err(unsaved(&format!("webhook_headers.{key}"))),
-            }
-        }
-    }
-    if new.slack_bot_token.as_deref() == Some(sentinel) {
-        match &old.slack_bot_token {
-            Some(prev) => new.slack_bot_token = Some(prev.clone()),
-            None => return Err(unsaved("slack_bot_token")),
-        }
-    }
-    // Slack incoming-webhook URLs are masked to the sentinel on export (the
-    // hooks.slack.com path token is the credential).
-    if new.webhook_url.as_deref() == Some(sentinel) {
-        match &old.webhook_url {
-            Some(prev) => new.webhook_url = Some(prev.clone()),
-            None => return Err(unsaved("webhook_url")),
-        }
-    }
-    restore_masked_list(&mut new.webhook_urls, &old.webhook_urls).map_err(|m| {
-        if m.nothing_saved {
-            unsaved(&format!("webhook_urls[{}]", m.index))
-        } else {
-            format!(
-                "event_delivery.webhook_urls[{}] is still masked ({sentinel:?}), but the \
-                 list changed, so the proxy cannot tell which saved URL the mask stands \
-                 for. Enter every URL of event_delivery.webhook_urls again.",
-                m.index
-            )
-        }
-    })
-}
-
-/// A list entry that is still masked after [`restore_masked_list`].
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct StillMasked {
-    pub index: usize,
-    pub nothing_saved: bool,
-}
-
-/// Put `saved` back over the masked (sentinel) entries of `list`. A masked
-/// entry carries no identity, so the restore is by index, and only while
-/// the list kept the saved prefix: at least `saved.len()` entries, each of
-/// the first `saved.len()` masked or equal to the saved one, and no mask
-/// past them (new entries may be appended). Otherwise `Err` names the first
-/// mask. Shared by the config writes and the backup restore.
-pub(crate) fn restore_masked_list(
-    list: &mut [String],
-    saved: &[String],
-) -> Result<(), StillMasked> {
-    let sentinel = crate::config::REDACTED_SENTINEL;
-    let Some(first) = list.iter().position(|u| u == sentinel) else {
-        return Ok(());
-    };
-    let n = saved.len();
-    let aligned = list.len() >= n
-        && list
+    for d in &mut new.destinations {
+        let saved: std::collections::HashMap<String, String> = old
+            .destinations
             .iter()
-            .zip(saved)
-            .all(|(new, old)| new == sentinel || new == old)
-        && !list.iter().skip(n).any(|u| u == sentinel);
-    if !aligned {
-        return Err(StillMasked {
-            index: first,
-            nothing_saved: n == 0,
-        });
-    }
-    for (url, prev) in list.iter_mut().zip(saved) {
-        if url == sentinel {
-            *url = prev.clone();
+            .find(|o| o.name == d.name)
+            .map(|o| o.secrets().into_iter().collect())
+            .unwrap_or_default();
+        let name = d.name.clone();
+        for (field, value) in d.secrets_mut() {
+            if value != sentinel {
+                continue;
+            }
+            match saved.get(&field) {
+                Some(prev) => *value = prev.clone(),
+                None => {
+                    return Err(format!(
+                        "event_delivery.destinations[{name}].{field} is still masked \
+                         ({sentinel:?}), and there is no saved value for it. Enter the value."
+                    ))
+                }
+            }
         }
     }
     Ok(())
@@ -1088,17 +1031,34 @@ mod split_warnings_tests {
 mod preserve_tests {
     use super::*;
     use crate::config::REDACTED_SENTINEL;
-    use crate::config_sections::EventDeliveryConfig;
+    use crate::config_sections::{DestinationType, EventDeliveryConfig, EventDestination};
     use std::collections::BTreeMap;
 
-    fn ed_with(headers: &[(&str, &str)]) -> EventDeliveryConfig {
+    fn dest(name: &str, kind: DestinationType) -> EventDestination {
+        EventDestination::new(name, kind)
+    }
+
+    fn ed(destinations: Vec<EventDestination>) -> EventDeliveryConfig {
         EventDeliveryConfig {
-            webhook_headers: headers
+            destinations,
+            ..EventDeliveryConfig::default()
+        }
+    }
+
+    /// One webhook destination `ops` with these headers.
+    fn ed_with(headers: &[(&str, &str)]) -> EventDeliveryConfig {
+        ed(vec![EventDestination {
+            url: Some("https://hooks.example.test/x".into()),
+            headers: headers
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
-            ..EventDeliveryConfig::default()
-        }
+            ..dest("ops", DestinationType::Webhook)
+        }])
+    }
+
+    fn headers(c: &EventDeliveryConfig) -> &BTreeMap<String, String> {
+        &c.destinations[0].headers
     }
 
     #[test]
@@ -1203,67 +1163,13 @@ mod preserve_tests {
     }
 
     #[test]
-    fn webhook_urls_index_restore_only_when_lengths_match() {
-        // Same length → in-place restore by index (the safe round-trip case).
-        let old = EventDeliveryConfig {
-            webhook_urls: vec!["https://a/secret1".into(), "https://b/secret2".into()],
-            ..EventDeliveryConfig::default()
-        };
-        let mut new = EventDeliveryConfig {
-            webhook_urls: vec![REDACTED_SENTINEL.into(), "https://b/secret2".into()],
-            ..EventDeliveryConfig::default()
-        };
-        preserve_event_delivery_secrets(&mut new, &old).unwrap();
-        assert_eq!(new.webhook_urls[0], "https://a/secret1");
-
-        // Different length (operator deleted an entry) → NO index restore, or a
-        // masked entry could align to the wrong old URL. The sentinel is left in
-        // place (config validation then rejects it) rather than silently
-        // restoring the wrong secret.
-        let mut shortened = EventDeliveryConfig {
-            webhook_urls: vec![REDACTED_SENTINEL.into()],
-            ..EventDeliveryConfig::default()
-        };
-        let refused = preserve_event_delivery_secrets(&mut shortened, &old);
-        assert!(
-            refused.is_err_and(|e| e.contains("webhook_urls[0]")),
-            "a shortened list must be refused"
-        );
-        assert_eq!(
-            shortened.webhook_urls[0], REDACTED_SENTINEL,
-            "a length change must NOT index-restore (would swap secrets)"
-        );
-    }
-
-    /// B087: [A, B] masked; the operator deletes A and appends C, so the
-    /// body is [mask, C]. Index restore gave [A, C]: the deleted URL came
-    /// back and the kept one (B) was lost. Ambiguous: keep the mask.
-    #[test]
-    fn webhook_urls_restore_refuses_an_edited_list() {
-        let old = EventDeliveryConfig {
-            webhook_urls: vec!["https://a/secret1".into(), "https://b/secret2".into()],
-            ..EventDeliveryConfig::default()
-        };
-        let mut new = EventDeliveryConfig {
-            webhook_urls: vec![REDACTED_SENTINEL.into(), "https://c/new".into()],
-            ..EventDeliveryConfig::default()
-        };
-        let refused = preserve_event_delivery_secrets(&mut new, &old);
-        assert!(refused.is_err_and(|e| e.contains("list changed")));
-        assert_ne!(
-            new.webhook_urls[0], "https://a/secret1",
-            "a deleted webhook URL came back"
-        );
-    }
-
-    #[test]
     fn preserve_restores_untouched_sentinel_value() {
         // Operator left "Authorization" masked → restore the old token.
         let old = ed_with(&[("Authorization", "Bearer real-token")]);
         let mut new = ed_with(&[("Authorization", REDACTED_SENTINEL)]);
         preserve_event_delivery_secrets(&mut new, &old).unwrap();
         assert_eq!(
-            new.webhook_headers.get("Authorization").map(String::as_str),
+            headers(&new).get("Authorization").map(String::as_str),
             Some("Bearer real-token")
         );
     }
@@ -1275,53 +1181,25 @@ mod preserve_tests {
         let mut new = ed_with(&[("Authorization", "Bearer NEW")]);
         preserve_event_delivery_secrets(&mut new, &old).unwrap();
         assert_eq!(
-            new.webhook_headers.get("Authorization").map(String::as_str),
+            headers(&new).get("Authorization").map(String::as_str),
             Some("Bearer NEW")
         );
     }
 
     #[test]
-    fn restore_masked_list_rule() {
-        let m = || REDACTED_SENTINEL.to_string();
-        let a = || "https://a/1".to_string();
-        let b = || "https://b/2".to_string();
-        let c = || "https://c/3".to_string();
-        let saved = [a(), b()];
-        let run =
-            |mut list: Vec<String>| super::restore_masked_list(&mut list, &saved).map(|()| list);
-        assert_eq!(run(vec![m(), m()]), Ok(vec![a(), b()]), "untouched");
-        assert_eq!(
-            run(vec![m(), m(), c()]),
-            Ok(vec![a(), b(), c()]),
-            "appended"
-        );
-        assert_eq!(run(vec![a(), c()]), Ok(vec![a(), c()]), "no mask: as sent");
-        for (edited, why) in [
-            (vec![m(), c()], "B087: A deleted, C appended"),
-            (vec![c(), m()], "an entry changed in place"),
-            (vec![m()], "shorter"),
-            (vec![a(), b(), m()], "a mask past the saved entries"),
-        ] {
-            assert!(run(edited).is_err(), "{why}");
-        }
-        let mut list = vec![m()];
-        assert_eq!(
-            super::restore_masked_list(&mut list, &[]),
-            Err(super::StillMasked {
-                index: 0,
-                nothing_saved: true
-            })
-        );
-    }
-
-    #[test]
-    fn preserve_refuses_a_sentinel_for_an_unknown_key() {
+    fn preserve_refuses_a_sentinel_with_no_saved_value() {
         // A mask for a key the old config never had (a foreign export, or a
         // header another admin deleted): refused by name, never dropped.
         let old = ed_with(&[]);
         let mut new = ed_with(&[("X-New", REDACTED_SENTINEL)]);
         let refused = preserve_event_delivery_secrets(&mut new, &old);
-        assert!(refused.is_err_and(|e| e.contains("webhook_headers.X-New")));
+        assert!(refused.is_err_and(|e| e.contains("destinations[ops].headers.X-New")));
+        // A renamed destination is a new one: its masks have no saved value.
+        let old = ed_with(&[("Authorization", "Bearer real")]);
+        let mut renamed = ed_with(&[("Authorization", REDACTED_SENTINEL)]);
+        renamed.destinations[0].name = "ops-2".into();
+        let refused = preserve_event_delivery_secrets(&mut renamed, &old);
+        assert!(refused.is_err_and(|e| e.contains("destinations[ops-2].headers.Authorization")));
     }
 
     #[test]
@@ -1331,162 +1209,86 @@ mod preserve_tests {
         let old = ed_with(&[("Authorization", "Bearer real"), ("X-Env", "prod")]);
         let mut new = ed_with(&[("X-Env", REDACTED_SENTINEL)]);
         preserve_event_delivery_secrets(&mut new, &old).unwrap();
-        assert!(!new.webhook_headers.contains_key("Authorization"));
-        assert_eq!(
-            new.webhook_headers.get("X-Env").map(String::as_str),
-            Some("prod")
-        );
+        assert!(!headers(&new).contains_key("Authorization"));
+        assert_eq!(headers(&new).get("X-Env").map(String::as_str), Some("prod"));
     }
 
+    /// Slack secrets restore by destination name, so a reordered or
+    /// shortened list restores each mask to its own destination (B087: by
+    /// index, a deleted URL came back and the kept one was lost).
     #[test]
-    fn preserve_slack_bot_token() {
-        // untouched sentinel → restore old token
-        let old = EventDeliveryConfig {
-            slack_bot_token: Some("xoxb-real-token".to_string()),
-            ..Default::default()
+    fn preserve_slack_secrets_by_destination_name() {
+        let bot = |token: &str| EventDestination {
+            channel: Some("#releases".into()),
+            bot_token: Some(token.into()),
+            ..dest("releases", DestinationType::Slack)
         };
-        let mut new = EventDeliveryConfig {
-            slack_bot_token: Some(REDACTED_SENTINEL.to_string()),
-            ..Default::default()
+        let hook = |name: &str, url: &str| EventDestination {
+            url: Some(url.into()),
+            ..dest(name, DestinationType::Slack)
         };
+        let old = ed(vec![
+            hook("a", "https://hooks.slack.com/services/A"),
+            hook("b", "https://hooks.slack.com/services/B"),
+            bot("xoxb-real"),
+        ]);
+        let mut new = ed(vec![
+            bot(REDACTED_SENTINEL),
+            hook("b", REDACTED_SENTINEL),
+            hook("c", "https://hooks.slack.com/services/C"),
+        ]);
         preserve_event_delivery_secrets(&mut new, &old).unwrap();
-        assert_eq!(new.slack_bot_token.as_deref(), Some("xoxb-real-token"));
-
-        // retyped token → keep it
-        let mut new2 = EventDeliveryConfig {
-            slack_bot_token: Some("xoxb-NEW".to_string()),
-            ..Default::default()
-        };
-        preserve_event_delivery_secrets(&mut new2, &old).unwrap();
-        assert_eq!(new2.slack_bot_token.as_deref(), Some("xoxb-NEW"));
-
-        // sentinel with no old token → refused (review E11), never cleared
-        let mut new3 = EventDeliveryConfig {
-            slack_bot_token: Some(REDACTED_SENTINEL.to_string()),
-            ..Default::default()
-        };
-        let refused = preserve_event_delivery_secrets(&mut new3, &EventDeliveryConfig::default());
-        assert!(refused.is_err_and(|e| e.contains("slack_bot_token")));
+        assert_eq!(new.destinations[0].bot_token.as_deref(), Some("xoxb-real"));
+        assert_eq!(
+            new.destinations[1].url.as_deref(),
+            Some("https://hooks.slack.com/services/B")
+        );
+        // A retyped token is kept, not restored.
+        let mut retyped = ed(vec![bot("xoxb-NEW")]);
+        preserve_event_delivery_secrets(&mut retyped, &old).unwrap();
+        assert_eq!(
+            retyped.destinations[0].bot_token.as_deref(),
+            Some("xoxb-NEW")
+        );
+        // A mask with no saved token is refused, never cleared.
+        let mut unsaved = ed(vec![bot(REDACTED_SENTINEL)]);
+        let refused = preserve_event_delivery_secrets(&mut unsaved, &ed(vec![]));
+        assert!(refused.is_err_and(|e| e.contains("destinations[releases].bot_token")));
     }
 
+    /// Export masks header values (keys kept), bot tokens and Slack URLs;
+    /// a webhook URL stays visible (its credentials belong in headers).
     #[test]
-    fn redact_masks_slack_bot_token() {
+    fn redact_masks_every_destination_secret() {
         let cfg = crate::config::Config {
-            event_delivery: EventDeliveryConfig {
-                slack_bot_token: Some("xoxb-secret".to_string()),
-                ..Default::default()
-            },
+            event_delivery: ed(vec![
+                EventDestination {
+                    url: Some("https://example.com/hook".into()),
+                    headers: [("Authorization", "Bearer secret"), ("X-Env", "prod")]
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .into(),
+                    ..dest("ops", DestinationType::Webhook)
+                },
+                EventDestination {
+                    url: Some("https://hooks.slack.com/services/T/B/SECRET".into()),
+                    ..dest("chat", DestinationType::Slack)
+                },
+                EventDestination {
+                    channel: Some("#releases".into()),
+                    bot_token: Some("xoxb-secret".into()),
+                    ..dest("releases", DestinationType::Slack)
+                },
+            ]),
             ..crate::config::Config::default()
         };
-        let redacted = cfg.redact_all_secrets();
-        assert_eq!(
-            redacted.event_delivery.slack_bot_token.as_deref(),
-            Some(REDACTED_SENTINEL)
-        );
-    }
-
-    #[test]
-    fn redact_masks_header_values_keeps_keys() {
-        // The GET-side redaction (config.rs) masks values but keeps keys.
-        let cfg = crate::config::Config {
-            event_delivery: ed_with(&[("Authorization", "Bearer secret"), ("X-Env", "prod")]),
-            ..crate::config::Config::default()
-        };
-        let redacted = cfg.redact_all_secrets();
-        let h: &BTreeMap<String, String> = &redacted.event_delivery.webhook_headers;
-        assert_eq!(
-            h.get("Authorization").map(String::as_str),
-            Some(REDACTED_SENTINEL)
-        );
-        assert_eq!(h.get("X-Env").map(String::as_str), Some(REDACTED_SENTINEL));
+        let r = cfg.redact_all_secrets().event_delivery.destinations;
+        let h = &r[0].headers;
         assert_eq!(h.len(), 2, "keys must survive redaction");
-    }
-
-    // ── M2: Slack incoming-webhook URL is a secret ────────────────────────
-
-    #[test]
-    fn redact_masks_slack_incoming_webhook_url() {
-        use crate::config_sections::EventDeliveryFormat;
-        let cfg = crate::config::Config {
-            event_delivery: EventDeliveryConfig {
-                enabled: true,
-                format: EventDeliveryFormat::Slack,
-                slack_bot_token: None, // incoming-webhook mode
-                webhook_url: Some("https://hooks.slack.com/services/T/B/SECRET".to_string()),
-                webhook_urls: vec!["https://hooks.slack.com/services/T/B/SECRET2".to_string()],
-                ..Default::default()
-            },
-            ..crate::config::Config::default()
-        };
-        let r = cfg.redact_all_secrets();
-        assert_eq!(
-            r.event_delivery.webhook_url.as_deref(),
-            Some(REDACTED_SENTINEL),
-            "slack incoming-webhook URL must be masked"
-        );
-        assert_eq!(
-            r.event_delivery.webhook_urls,
-            vec![REDACTED_SENTINEL.to_string()]
-        );
-    }
-
-    #[test]
-    fn redact_keeps_raw_webhook_url_visible() {
-        use crate::config_sections::EventDeliveryFormat;
-        // Raw format: URL stays visible (creds live in headers, masked separately).
-        let cfg = crate::config::Config {
-            event_delivery: EventDeliveryConfig {
-                enabled: true,
-                format: EventDeliveryFormat::Raw,
-                webhook_url: Some("https://example.com/hook".to_string()),
-                ..Default::default()
-            },
-            ..crate::config::Config::default()
-        };
-        let r = cfg.redact_all_secrets();
-        assert_eq!(
-            r.event_delivery.webhook_url.as_deref(),
-            Some("https://example.com/hook")
-        );
-    }
-
-    #[test]
-    fn preserve_restores_untouched_slack_webhook_url() {
-        use crate::config_sections::EventDeliveryFormat;
-        let old = EventDeliveryConfig {
-            format: EventDeliveryFormat::Slack,
-            webhook_url: Some("https://hooks.slack.com/services/REAL".to_string()),
-            webhook_urls: vec!["https://hooks.slack.com/services/REAL2".to_string()],
-            ..Default::default()
-        };
-        // Operator left both masked (untouched round-trip).
-        let mut new = EventDeliveryConfig {
-            format: EventDeliveryFormat::Slack,
-            webhook_url: Some(REDACTED_SENTINEL.to_string()),
-            webhook_urls: vec![REDACTED_SENTINEL.to_string()],
-            ..Default::default()
-        };
-        preserve_event_delivery_secrets(&mut new, &old).unwrap();
-        assert_eq!(
-            new.webhook_url.as_deref(),
-            Some("https://hooks.slack.com/services/REAL")
-        );
-        assert_eq!(
-            new.webhook_urls,
-            vec!["https://hooks.slack.com/services/REAL2".to_string()]
-        );
-
-        // A retyped URL is kept, not restored.
-        let mut new2 = EventDeliveryConfig {
-            format: EventDeliveryFormat::Slack,
-            webhook_url: Some("https://hooks.slack.com/services/NEW".to_string()),
-            ..Default::default()
-        };
-        preserve_event_delivery_secrets(&mut new2, &old).unwrap();
-        assert_eq!(
-            new2.webhook_url.as_deref(),
-            Some("https://hooks.slack.com/services/NEW")
-        );
+        assert!(h.values().all(|v| v == REDACTED_SENTINEL));
+        assert_eq!(r[0].url.as_deref(), Some("https://example.com/hook"));
+        assert_eq!(r[1].url.as_deref(), Some(REDACTED_SENTINEL));
+        assert_eq!(r[2].bot_token.as_deref(), Some(REDACTED_SENTINEL));
+        assert_eq!(r[2].channel.as_deref(), Some("#releases"));
     }
 }
 
@@ -1874,7 +1676,14 @@ advanced:
         let mut run = running(&env);
         // Simulate a future path that forgets the file view: a secret env
         // value copied into a field no env variable controls.
-        run.event_delivery.slack_bot_token = env.get("DGP_SECRET_ACCESS_KEY").cloned();
+        run.event_delivery.destinations = vec![crate::config_sections::EventDestination {
+            channel: Some("#releases".into()),
+            bot_token: env.get("DGP_SECRET_ACCESS_KEY").cloned(),
+            ..crate::config_sections::EventDestination::new(
+                "releases",
+                crate::config_sections::DestinationType::Slack,
+            )
+        }];
         let err = run.to_canonical_yaml_for_persist_with(&lookup).unwrap_err();
         assert!(err.to_string().contains("DGP_SECRET_ACCESS_KEY"), "{err}");
         // A value the FILE itself holds is not a leak, even when an env

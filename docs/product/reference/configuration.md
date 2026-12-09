@@ -963,19 +963,36 @@ The proxy appends durable object mutation events to the encrypted jobs DB
 target, replication with an enabled rule, or a replication cursor that moved
 in the last hour. HTTP delivery is disabled by
 default. When you enable `advanced.event_delivery`, a background dispatcher
-starts, and it POSTs each event to every configured webhook endpoint.
+starts, and it sends each event to every destination that selects it.
 
 ```yaml
 # validate
 advanced:
   event_delivery:
     enabled: true
-    webhook_url: "https://events.example.com/deltaglider"
-    webhook_urls:
-      - "https://audit.example.com/deltaglider"
-    webhook_headers:
-      authorization: "Bearer redacted-token"
-      x-dgp-env: "prod"
+    destinations:
+      - name: audit
+        type: webhook
+        url: "https://events.example.com/deltaglider"
+        headers:
+          authorization: "Bearer redacted-token"
+          x-dgp-env: "prod"
+      - name: releases-chat
+        type: slack
+        url: "https://hooks.slack.com/services/T000/B000/XXXX"
+        username: "DeltaGlider"
+        icon_emoji: ":package:"
+        events: [ObjectCreated]
+        select:
+          bucket: releases
+          include: ["firmware/**"]
+          exclude: ["**/*.tmp"]
+      - name: backup-alerts
+        type: slack
+        channel: "C_BACKUPS"
+        bot_token: "xoxb-redacted"
+        select:
+          bucket: db-archive
     tick_interval: "10s"
     batch_size: 50
     request_timeout: "5s"
@@ -988,65 +1005,46 @@ advanced:
     prune_batch: 100
 ```
 
-`webhook_url` is the single-endpoint shortcut. `webhook_urls` adds fan-out
-endpoints, and the proxy attaches `webhook_headers` to every delivery request.
+Each entry of `destinations` is one receiver:
+
+| Key | Notes |
+|-----|-------|
+| `name` | A unique name of 1 to 64 characters from `A-Z a-z 0-9 _ . -`. The proxy uses the name to identify the destination in the delivery log, so a rename makes the destination a new receiver. |
+| `type` | `webhook` sends the raw `{schema, event}` JSON envelope. `slack` sends a Slack message (Block Kit with a text fallback). |
+| `url` | The receiver URL. A `webhook` destination needs it. A `slack` destination uses it for an Incoming Webhook URL, and the export masks it because the URL holds the credential. |
+| `headers` | Request headers for a `webhook` destination. The export masks every value. A `slack` destination refuses headers. |
+| `channel` / `bot_token` | A `slack` destination without a `url` posts with the Slack Web API (`chat.postMessage`) to this channel (`C0123` or `#name`). The token needs the `chat:write` and `chat:write.public` scopes, and the export masks it. |
+| `username` / `icon_emoji` | Optional sender name and icon of a `slack` destination. |
+| `events` | The event kinds that the destination gets, for example `[ObjectCreated, ObjectDeleted]`. An empty list means every kind. |
+| `select` | The objects that the destination gets: `bucket`, `prefix`, `include` and `exclude`. It is the same object selector that replication and lifecycle rules use. An include or exclude glob matches the whole key from the bucket root, `*` crosses `/`, and an exclude wins over an include. An empty selector selects every object. |
+
+A destination never gets an event for a folder marker or for a file that the
+proxy keeps for itself, such as a file below `.dg/` or `.deltaglider/`. When two destinations post to
+the same receiver (the same URL, or the same Slack channel), the proxy sends
+one request for the event, with the settings of the first of them.
+
+A destination that the proxy cannot use (no URL, a bad selector, a duplicate
+name) is a warning at startup. The proxy then skips that destination. An apply
+that changes the destination list refuses such a destination.
 
 `batch_size` is the number of rows that the dispatcher claims at one time, not
 the most rows that one tick delivers. Every `tick_interval`, the dispatcher
 claims one batch after the other, for as long as the last batch was full, more
 than half of its rows were delivered, and less than one `tick_interval` has
-passed. In raw format, it posts up to 8 rows at the same time. So a receiver
-gets continuous traffic while many events wait. To protect a slow receiver,
-set a lower `batch_size` and put a rate limit in front of the receiver.
+passed. When no destination is a Slack destination, it posts up to 8 rows at
+the same time. When one destination is a Slack destination, it posts one row
+at a time, because Slack limits the rate of each channel. So a receiver gets
+continuous traffic while many events wait. To protect a slow receiver, set a
+lower `batch_size` and put a rate limit in front of the receiver.
 
-The proxy marks a row delivered only after all endpoints return 2xx. A failed
-row backs off, and you can requeue it from the admin API or UI. See [Event log](event-outbox.md)
-for payload and diagnostics details.
-
-### Slack format
-
-Set `format: slack` to render each event as a Slack message (Block Kit + text
-fallback) instead of the raw `{schema,event}` envelope. There are two modes, and
-you pick one:
-
-```yaml
-# validate
-advanced:
-  event_delivery:
-    enabled: true
-    format: slack
-    # Incoming Webhook mode (simplest, single channel):
-    webhook_url: "https://hooks.slack.com/services/T000/B000/XXXX"
-    slack_username: "DeltaGlider"        # optional cosmetic override
-    slack_icon_emoji: ":package:"        # optional
-    # Bot-token mode (multi-channel + @mentions) — set these INSTEAD of webhook_url:
-    # slack_bot_token: "xoxb-..."        # needs chat:write + chat:write.public scopes
-    # slack_channel: "C0123456"          # channel id or #name (required in this mode)
-    # Scope what gets posted:
-    slack_notify_kinds: ["ObjectCreated"]   # add ObjectDeleted, etc.
-    slack_include_globs: ["firmware/**"]    # empty = all user objects
-    slack_exclude_globs: ["**/*.tmp"]       # exclude wins over include
-    # Per-bucket/prefix routing (bot-token mode only):
-    slack_routes:
-      - name: "Releases → #ci"
-        bucket: releases
-        prefix_globs: ["firmware/**"]    # empty = any key in the bucket
-        channel: "C_CI"
-```
-
-| Key | Notes |
-|-----|-------|
-| `format` | `raw` (default) or `slack`. |
-| `slack_bot_token` | `xoxb-…` Slack Web API token. It is a secret: the export masks it, and an untouched round-trip keeps it. It selects bot-token mode (`chat.postMessage`). |
-| `slack_channel` | Target channel (`C0123` or `#name`). Required in bot-token mode; ignored for Incoming Webhook URLs (each URL is bound to one channel by Slack). |
-| `slack_username` / `slack_icon_emoji` | Cosmetic sender overrides (Incoming Webhook mode). |
-| `slack_notify_kinds` | Which event kinds post. Default `["ObjectCreated"]`. |
-| `slack_include_globs` / `slack_exclude_globs` | Key-glob pre-filter (exclude wins). |
-| `slack_routes` | Routing from a bucket or prefix to a channel (bot-token mode only). When non-empty, an eligible event posts to every matching route; `slack_channel` is the fallback for events matching no route. |
+The proxy marks a row delivered only after every destination that selects it
+returns 2xx. A failed row backs off, and you can requeue it from the admin API
+or UI. When a row is retried, a Slack destination that already got the message
+does not get it again. See [Event log](event-outbox.md) for payload and
+diagnostics details.
 
 You can edit all of these settings in the admin GUI at **Integrations →
-Event delivery** (set the format to *Slack*). See [Event log](event-outbox.md#slack-format)
-for delivery semantics.
+Event delivery**.
 
 ## Encryption at rest
 
@@ -1197,10 +1195,12 @@ advanced:
   config_sync_bucket: dgp-iam-sync
   event_delivery:
     enabled: true
-    webhook_urls:
-      - "https://audit.example.com/deltaglider"
-    webhook_headers:
-      authorization: "Bearer redacted-token"
+    destinations:
+      - name: audit
+        type: webhook
+        url: "https://audit.example.com/deltaglider"
+        headers:
+          authorization: "Bearer redacted-token"
   tls:
     enabled: true
     cert_path: /etc/ssl/certs/proxy.pem

@@ -906,7 +906,7 @@ async fn test_config_apply_preserves_sigv4_secret_on_redacted_roundtrip() {
 
 /// Document-level apply must preserve webhook header secrets across a redacted
 /// export → apply round-trip — the same contract as SigV4 above, for the
-/// `event_delivery.webhook_headers` values masked by `redact_all_secrets`.
+/// event-destination header values masked by `redact_all_secrets`.
 /// Without the `preserve_event_delivery_secrets` call in `preserve_runtime_secrets`,
 /// "Export YAML → Import YAML" (or any GitOps round-trip) would persist the
 /// literal sentinel as the bearer token.
@@ -927,8 +927,10 @@ async fn test_config_apply_preserves_webhook_header_secret_on_redacted_roundtrip
         .json(&json!({
             "event_delivery": {
                 "enabled": true,
-                "webhook_urls": ["https://hooks.example.com/dg"],
-                "webhook_headers": { "Authorization": "Bearer WEBHOOK-DOC-TOKEN" }
+                "destinations": [{
+                    "name": "ops", "type": "webhook", "url": "https://hooks.example.com/dg",
+                    "headers": { "Authorization": "Bearer WEBHOOK-DOC-TOKEN" }
+                }]
             }
         }))
         .send()
@@ -1708,7 +1710,9 @@ async fn config_write_surfaces_answer_as_the_golden_file() {
         .json(&json!({ "access_key_id": "HALFKEY" }));
     record(&mut out, "section_key_only", r.send().await.unwrap()).await;
     let r = admin.put(url(adv)).json(&json!({
-        "event_delivery": { "enabled": true, "webhook_urls": ["http://127.0.0.1:5056/x"] }
+        "event_delivery": { "enabled": true, "destinations": [
+            { "name": "local", "type": "webhook", "url": "http://127.0.0.1:5056/x" }
+        ] }
     }));
     record(&mut out, "section_local_webhook", r.send().await.unwrap()).await;
     let lifecycle = json!({ "lifecycle": { "enabled": true, "tick_interval": "1h", "rules": [{
@@ -2052,7 +2056,11 @@ async fn section_put_refuses_a_reset_body_and_a_zero_count() {
     // A configured nested struct: `event_delivery: []` would reset it.
     let seed = admin
         .put(format!("{ep}/_/api/admin/config/section/advanced"))
-        .json(&json!({ "event_delivery": { "enabled": true, "webhook_urls": ["https://hooks.example.com/dg"] } }))
+        .json(
+            &json!({ "event_delivery": { "enabled": true, "destinations": [
+            { "name": "ops", "type": "webhook", "url": "https://hooks.example.com/dg" }
+        ] } }),
+        )
         .send()
         .await
         .unwrap();

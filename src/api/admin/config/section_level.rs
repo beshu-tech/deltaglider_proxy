@@ -802,16 +802,9 @@ fn fingerprint_secrets_for_diff(cfg: &crate::config::Config) -> crate::config::C
     for pr in &mut out.auth_providers {
         fp_opt(&mut pr.client_secret);
     }
-    for v in out.event_delivery.webhook_headers.values_mut() {
-        *v = fp_str(v);
-    }
-    fp_opt(&mut out.event_delivery.slack_bot_token);
-    if out.event_delivery.format == crate::config_sections::EventDeliveryFormat::Slack
-        && !out.event_delivery.uses_slack_bot_token()
-    {
-        fp_opt(&mut out.event_delivery.webhook_url);
-        for url in out.event_delivery.webhook_urls.iter_mut() {
-            *url = fp_str(url);
+    for d in &mut out.event_delivery.destinations {
+        for (_, v) in d.secrets_mut() {
+            *v = fp_str(v);
         }
     }
     out

@@ -22,6 +22,22 @@ const S3_SHORTHAND: &[(&str, &str)] = &[
     ("secret_access_key", "secret_access_key"),
 ];
 
+/// The removed `advanced.event_delivery` fields that `destinations` replaces.
+const EVENT_FIELDS: &[&str] = &[
+    "format",
+    "webhook_url",
+    "webhook_urls",
+    "webhook_headers",
+    "slack_bot_token",
+    "slack_channel",
+    "slack_username",
+    "slack_icon_emoji",
+    "slack_include_globs",
+    "slack_exclude_globs",
+    "slack_notify_kinds",
+    "slack_routes",
+];
+
 /// Where a root field of the removed flat shape lives now: `(section, field)`.
 fn home_of(key: &str) -> Option<(&'static str, &'static str)> {
     MOVED_ROOT_FIELDS
@@ -47,19 +63,266 @@ pub fn removed_shape_error(doc: &Value) -> Option<String> {
             moved.join(", ")
         ));
     }
-    let storage = map.get("storage").and_then(Value::as_mapping)?;
-    let single: Vec<String> = SINGLE_BACKEND_FIELDS
-        .iter()
-        .filter(|f| storage.contains_key(**f))
-        .map(|f| format!("`storage.{f}`"))
+    let mut errors = Vec::new();
+    if let Some(storage) = map.get("storage").and_then(Value::as_mapping) {
+        let single: Vec<String> = SINGLE_BACKEND_FIELDS
+            .iter()
+            .filter(|f| storage.contains_key(**f))
+            .map(|f| format!("`storage.{f}`"))
+            .collect();
+        if !single.is_empty() {
+            errors.push(format!(
+                "{} was removed: write the backend as the entry `name: default` of \
+                 `storage.backends`, with its encryption as the `encryption` of that entry",
+                single.join(" and ")
+            ));
+        }
+    }
+    let event: Vec<String> = map
+        .get("advanced")
+        .and_then(|a| a.get("event_delivery"))
+        .and_then(Value::as_mapping)
+        .map(|ed| {
+            EVENT_FIELDS
+                .iter()
+                .filter(|f| ed.contains_key(**f))
+                .map(|f| format!("`advanced.event_delivery.{f}`"))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !event.is_empty() {
+        errors.push(format!(
+            "{} were removed: write each webhook, Slack URL or Slack channel as an entry of \
+             `advanced.event_delivery.destinations` (`name`, `type: webhook|slack`, `url`, \
+             `headers`, `channel`, `bot_token`, `events`, `select`)",
+            event.join(", ")
+        ));
+    }
+    (!errors.is_empty()).then(|| format!("{}. {LINT}", errors.join("; ")))
+}
+
+/// The event kinds a destination can name.
+const EVENT_KINDS: &[&str] = &[
+    "ObjectCreated",
+    "ObjectDeleted",
+    "ObjectCopied",
+    "ReplicationObjectCopied",
+    "LifecycleTransitioned",
+    "LifecycleExpired",
+];
+
+/// A trimmed, non-empty string value.
+fn text(v: Option<&Value>) -> Option<Value> {
+    v.filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+        .cloned()
+}
+
+/// The string items of a list value.
+fn strings(v: Option<Value>) -> Vec<Value> {
+    match v {
+        Some(Value::Sequence(seq)) => seq
+            .into_iter()
+            .filter(|v| text(Some(v)).is_some())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `name`, or `name-2`, `name-3`, … when it is taken; invalid characters
+/// become `-`.
+fn unique_name(base: &str, taken: &mut Vec<String>) -> String {
+    let clean: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(60)
         .collect();
-    (!single.is_empty()).then(|| {
-        format!(
-            "{} was removed: write the backend as the entry `name: default` of \
-             `storage.backends`, with its encryption as the `encryption` of that entry. {LINT}",
-            single.join(" and ")
+    let mut name = clean.clone();
+    let mut n = 2;
+    while taken.contains(&name) {
+        name = format!("{clean}-{n}");
+        n += 1;
+    }
+    taken.push(name.clone());
+    name
+}
+
+/// A selector mapping, without its empty fields.
+fn selector(bucket: Option<Value>, include: Vec<Value>, exclude: Vec<Value>) -> Option<Value> {
+    let mut m = Mapping::new();
+    if let Some(b) = bucket {
+        m.insert("bucket".into(), b);
+    }
+    if !include.is_empty() {
+        m.insert("include".into(), Value::Sequence(include));
+    }
+    if !exclude.is_empty() {
+        m.insert("exclude".into(), Value::Sequence(exclude));
+    }
+    (!m.is_empty()).then_some(Value::Mapping(m))
+}
+
+/// Move the removed fields of `advanced.event_delivery` into
+/// `destinations`: one destination per webhook URL, Slack URL, Slack
+/// channel or Slack route, which posts the events the old fields posted.
+fn convert_event_delivery(ed: &mut Mapping) -> Result<(), String> {
+    if !EVENT_FIELDS.iter().any(|f| ed.contains_key(*f)) {
+        return Ok(());
+    }
+    if ed
+        .get("destinations")
+        .and_then(Value::as_sequence)
+        .is_some_and(|d| !d.is_empty())
+    {
+        return Err(
+            "`advanced.event_delivery.destinations` is set beside the removed \
+                    event-delivery fields: move them into `destinations` by hand"
+                .to_string(),
+        );
+    }
+    let mut old = Mapping::new();
+    for f in EVENT_FIELDS {
+        if let Some(v) = ed.remove(*f) {
+            old.insert((*f).into(), v);
+        }
+    }
+    let get = |k: &str| old.get(k).cloned();
+    let mut urls: Vec<Value> = Vec::new();
+    for u in text(old.get("webhook_url"))
+        .into_iter()
+        .chain(strings(get("webhook_urls")))
+    {
+        let trimmed = |v: &Value| v.as_str().map(str::trim).map(str::to_string);
+        if !urls.iter().any(|seen| trimmed(seen) == trimmed(&u)) {
+            urls.push(u);
+        }
+    }
+    let mut taken = Vec::new();
+    let mut out: Vec<Value> = Vec::new();
+    let entry = |pairs: Vec<(&str, Option<Value>)>| {
+        Value::Mapping(
+            pairs
+                .into_iter()
+                .filter_map(|(k, v)| v.map(|v| (Value::from(k), v)))
+                .collect(),
         )
-    })
+    };
+    let slack = get("format").and_then(|f| f.as_str().map(str::to_string)) == Some("slack".into());
+    if !slack {
+        let headers =
+            get("webhook_headers").filter(|h| h.as_mapping().is_some_and(|m| !m.is_empty()));
+        for url in urls {
+            out.push(entry(vec![
+                ("name", Some(unique_name("webhook", &mut taken).into())),
+                ("type", Some("webhook".into())),
+                ("url", Some(url)),
+                ("headers", headers.clone()),
+            ]));
+        }
+    } else {
+        let kinds: Vec<Value> = match get("slack_notify_kinds") {
+            None => vec!["ObjectCreated".into()],
+            Some(v) => strings(Some(v))
+                .into_iter()
+                .filter(|k| k.as_str().is_some_and(|k| EVENT_KINDS.contains(&k)))
+                .collect(),
+        };
+        // No kind: the old fields posted nothing to Slack.
+        if !kinds.is_empty() {
+            let events = Some(Value::Sequence(kinds));
+            let include = strings(get("slack_include_globs"));
+            let exclude = strings(get("slack_exclude_globs"));
+            let token = text(old.get("slack_bot_token"));
+            let routes = match get("slack_routes") {
+                Some(Value::Sequence(r)) => r,
+                _ => Vec::new(),
+            };
+            match token {
+                Some(token) if routes.is_empty() => {
+                    let channel = text(old.get("slack_channel")).ok_or(
+                        "`advanced.event_delivery.slack_bot_token` is set with no \
+                         `slack_channel` and no `slack_routes`: there is no channel to convert",
+                    )?;
+                    out.push(entry(vec![
+                        ("name", Some(unique_name("slack", &mut taken).into())),
+                        ("type", Some("slack".into())),
+                        ("channel", Some(channel)),
+                        ("bot_token", Some(token)),
+                        ("events", events),
+                        ("select", selector(None, include, exclude.clone())),
+                    ]));
+                }
+                Some(token) => {
+                    for (i, route) in routes.iter().enumerate() {
+                        let Some(channel) = text(route.get("channel")) else {
+                            continue; // a route without a channel posted nowhere
+                        };
+                        let globs = strings(route.get("prefix_globs").cloned());
+                        if !globs.is_empty() && !include.is_empty() {
+                            return Err(format!(
+                                "`advanced.event_delivery.slack_routes[{i}]` has `prefix_globs` \
+                                 and `slack_include_globs` is set too: an event posted only when \
+                                 a key matched both, and a destination has one include list. \
+                                 Write this route as a destination by hand"
+                            ));
+                        }
+                        let base = route
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .filter(|n| !n.trim().is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| format!("slack-route-{}", i + 1));
+                        let include = if globs.is_empty() {
+                            include.clone()
+                        } else {
+                            globs
+                        };
+                        out.push(entry(vec![
+                            ("name", Some(unique_name(&base, &mut taken).into())),
+                            ("type", Some("slack".into())),
+                            ("channel", Some(channel)),
+                            ("bot_token", Some(token.clone())),
+                            ("events", events.clone()),
+                            (
+                                "select",
+                                selector(text(route.get("bucket")), include, exclude.clone()),
+                            ),
+                        ]));
+                    }
+                }
+                None => {
+                    for url in urls {
+                        out.push(entry(vec![
+                            ("name", Some(unique_name("slack", &mut taken).into())),
+                            ("type", Some("slack".into())),
+                            ("url", Some(url)),
+                            ("username", text(old.get("slack_username"))),
+                            ("icon_emoji", text(old.get("slack_icon_emoji"))),
+                            ("events", events.clone()),
+                            ("select", selector(None, include.clone(), exclude.clone())),
+                        ]));
+                    }
+                }
+            }
+        }
+    }
+    // `enabled` first, then the destinations, then the rest.
+    let mut ordered = Mapping::new();
+    if let Some(enabled) = ed.remove("enabled") {
+        ordered.insert("enabled".into(), enabled);
+    }
+    ed.remove("destinations");
+    if !out.is_empty() {
+        ordered.insert("destinations".into(), Value::Sequence(out));
+    }
+    ordered.extend(std::mem::take(ed));
+    *ed = ordered;
+    Ok(())
 }
 
 /// Move `storage.backend` / `storage.backend_encryption` (and a shorthand
@@ -165,6 +428,12 @@ pub fn convert(doc: &Value) -> Result<Value, String> {
     }
     if let Some(Value::Mapping(storage)) = out.get_mut("storage") {
         convert_single_backend(storage)?;
+    }
+    if let Some(Value::Mapping(ed)) = out
+        .get_mut("advanced")
+        .and_then(|a| a.get_mut("event_delivery"))
+    {
+        convert_event_delivery(ed)?;
     }
     // The sections in their order, then what else the root holds.
     let mut ordered = Mapping::new();
@@ -332,5 +601,79 @@ mod tests {
     fn a_current_document_needs_no_conversion() {
         assert!(converted_text("advanced:\n  max_delta_ratio: 0.5\n").is_none());
         assert!(converted_text("").is_none());
+    }
+
+    #[test]
+    fn a_removed_event_field_is_a_load_error_that_names_destinations() {
+        let err = Config::from_yaml_str(
+            "advanced:\n  event_delivery:\n    enabled: true\n    webhook_url: https://hooks.example/in\n    format: raw\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("`advanced.event_delivery.format`")
+                && err.contains("`advanced.event_delivery.webhook_url`")
+                && err.contains("advanced.event_delivery.destinations")
+                && err.contains("config lint"),
+            "{err}"
+        );
+    }
+
+    /// The whole Slack conversion: routes become one destination each, the
+    /// global filters go into every selector, the single channel is dropped
+    /// (routes replaced it), an `${env:…}` token stays a reference.
+    #[test]
+    fn slack_routes_convert_to_one_destination_each() {
+        let old = "advanced:\n  event_delivery:\n    enabled: true\n    format: slack\n    slack_bot_token: ${env:SLACK_TOKEN}\n    slack_channel: \"#ignored\"\n    slack_notify_kinds: [ObjectCreated, NoSuchKind]\n    slack_exclude_globs: [\"**/*.tmp\"]\n    slack_routes:\n    - { name: Releases channel, bucket: releases, channel: \"#releases\" }\n    - { prefix_globs: [\"**/*.zip\"], channel: \"#zips\" }\n    - { channel: \"\" }\n    tick_interval: 5s\n";
+        let text = converted_text(old).unwrap().unwrap();
+        assert_eq!(
+            text,
+            "advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n\
+             \x20   - name: Releases-channel\n      type: slack\n      channel: '#releases'\n      bot_token: ${env:SLACK_TOKEN}\n      events:\n      - ObjectCreated\n      select:\n        bucket: releases\n        exclude:\n        - '**/*.tmp'\n\
+             \x20   - name: slack-route-2\n      type: slack\n      channel: '#zips'\n      bot_token: ${env:SLACK_TOKEN}\n      events:\n      - ObjectCreated\n      select:\n        include:\n        - '**/*.zip'\n        exclude:\n        - '**/*.tmp'\n\
+             \x20   tick_interval: 5s\n"
+        );
+        let env = |n: &str| (n == "SLACK_TOKEN").then(|| "xoxb-1".to_string());
+        let cfg = Config::from_template_with(&text, &env).unwrap();
+        assert_eq!(cfg.event_delivery.destinations.len(), 2);
+        assert!(cfg.event_delivery.destination_errors().is_empty());
+    }
+
+    #[test]
+    fn webhook_urls_convert_to_webhook_destinations() {
+        let flat = "event_delivery:\n  enabled: true\n  webhook_url: https://a.example/hook\n  webhook_urls: [https://b.example/hook, \" \", https://a.example/hook]\n  webhook_headers: { Authorization: \"${env:HOOK_TOKEN}\" }\n  slack_channel: \"#unused\"\n";
+        let text = converted_text(flat).unwrap().unwrap();
+        let doc: Value = serde_yaml::from_str(&text).unwrap();
+        let d = &doc["advanced"]["event_delivery"]["destinations"];
+        assert_eq!(d.as_sequence().unwrap().len(), 2, "{text}");
+        assert_eq!(d[0]["name"], "webhook");
+        assert_eq!(d[1]["name"], "webhook-2");
+        assert_eq!(d[1]["url"], "https://b.example/hook");
+        assert_eq!(d[1]["headers"]["Authorization"], "${env:HOOK_TOKEN}");
+        assert!(!text.contains("slack"), "{text}");
+    }
+
+    #[test]
+    fn an_event_conversion_that_cannot_keep_the_events_is_refused() {
+        for (doc, want) in [
+            (
+                "advanced:\n  event_delivery:\n    format: slack\n    slack_bot_token: x\n",
+                "no channel",
+            ),
+            (
+                "advanced:\n  event_delivery:\n    webhook_url: https://a\n    destinations: [{name: a, type: webhook, url: https://b}]\n",
+                "beside",
+            ),
+        ] {
+            let err = convert(&yaml(doc)).unwrap_err();
+            assert!(err.contains(want), "{doc}: {err}");
+        }
+        // Slack with no kind posted nothing: no destination.
+        let text = converted_text(
+            "advanced:\n  event_delivery:\n    format: slack\n    webhook_url: https://hooks.slack.com/x\n    slack_notify_kinds: []\n",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!text.contains("destinations"), "{text}");
     }
 }

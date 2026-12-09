@@ -181,31 +181,31 @@
               "batch_size": 50,
               "delivered_max_rows": 10000,
               "delivered_retention": "24h",
+              "destinations": [
+                {
+                  "name": "local",
+                  "type": "webhook",
+                  "url": "http://127.0.0.1:5056/x"
+                }
+              ],
               "enabled": true,
-              "format": "raw",
               "max_attempts": 8,
               "prune_batch": 100,
               "request_timeout": "5s",
               "retry_base": "5s",
               "retry_max": "5m",
-              "slack_notify_kinds": [
-                "ObjectCreated"
-              ],
               "stale_claim_after": "60s",
-              "tick_interval": "10s",
-              "webhook_urls": [
-                "http://127.0.0.1:5056/x"
-              ]
+              "tick_interval": "10s"
             },
             "before": null
           }
         }
       },
-      "error": "Failed to apply section 'advanced' (no state changed): config refused: event_delivery.webhook_urls \"http://127.0.0.1:5056/x\" is refused by the outbound-URL policy: URL scheme 'http' is not allowed (use https://). Set event_delivery.allow_local: true for a receiver on http:// or a private address (cloud-metadata addresses are never allowed)",
+      "error": "Failed to apply section 'advanced' (no state changed): config refused: event_delivery.destinations[local].url \"http://127.0.0.1:5056/x\" is refused by the outbound-URL policy: URL scheme 'http' is not allowed (use https://). Set event_delivery.allow_local: true for a receiver on http:// or a private address (cloud-metadata addresses are never allowed)",
       "ok": false,
       "requires_restart": false,
       "warnings": [
-        "event_delivery.webhook_urls \"http://127.0.0.1:5056/x\" will be refused when events are delivered: URL scheme 'http' is not allowed (use https://). Set event_delivery.allow_local: true for a receiver on http:// or a private address"
+        "event_delivery.destinations[local].url \"http://127.0.0.1:5056/x\" will be refused when events are delivered: URL scheme 'http' is not allowed (use https://). Set event_delivery.allow_local: true for a receiver on http:// or a private address"
       ]
     },
     "etag": false,

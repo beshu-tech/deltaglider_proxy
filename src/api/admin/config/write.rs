@@ -1188,22 +1188,24 @@ mod tests {
         }
     }
 
-    /// Review E11: a webhook URL list edited around a mask ([mask, C] for
-    /// [A, B]) cannot be restored. The write must refuse it at the preserve
-    /// step and say why, not fail later on the URL policy with advice to
-    /// set `allow_local`.
+    /// Review E11: a mask with no saved value (a renamed Slack destination)
+    /// cannot be restored. The write must refuse it at the preserve step and
+    /// say why, not fail later on the URL policy with advice to set
+    /// `allow_local`.
     #[test]
     fn a_still_masked_url_is_refused_at_preserve() {
+        let slack = |name: &str, url: &str| crate::config_sections::EventDestination {
+            url: Some(url.into()),
+            ..crate::config_sections::EventDestination::new(
+                name,
+                crate::config_sections::DestinationType::Slack,
+            )
+        };
         let mut old = running();
-        old.event_delivery.webhook_urls = vec![
-            "https://a.example/secret1".into(),
-            "https://b.example/secret2".into(),
-        ];
+        old.event_delivery.destinations = vec![slack("a", "https://a.example/secret1")];
         let mut incoming = old.clone();
-        incoming.event_delivery.webhook_urls = vec![
-            crate::config::REDACTED_SENTINEL.into(),
-            "https://c.example/new".into(),
-        ];
+        incoming.event_delivery.destinations =
+            vec![slack("a-renamed", crate::config::REDACTED_SENTINEL)];
         let w = write(Surface::Document { yaml: "" }, Mode::DryRun);
         let rejection = match prepare(&old, built(incoming), &w) {
             Ok(_) => panic!("an unrestorable mask went through"),
@@ -1216,7 +1218,7 @@ mod tests {
         );
         assert_eq!(rejection.status, StatusCode::BAD_REQUEST);
         assert!(
-            rejection.error.contains("webhook_urls[0]"),
+            rejection.error.contains("destinations[a-renamed].url"),
             "{}",
             rejection.error
         );

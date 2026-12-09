@@ -5,7 +5,7 @@
   #3 ObjectDeleted releases/ror/builds/app.zip: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
   #4 ObjectCreated downloads/builds/x.zip: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
   #5 ObjectCopied downloads/docs/readme.txt: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
-  #6 LifecycleExpired releases/.deltaglider/config.db: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
+  #6 LifecycleExpired releases/.deltaglider/config.db: consumed, no post
   #7 ObjectCreated releases/docs/a.txt: POST https://a.example/hook bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw | POST https://b.example/hook?t=1 bearer=- headers=[Authorization:Bearer t,X-Env:prod] raw
 [raw-with-ignored-slack-fields]
   active=true concurrency=8 save_each=false
@@ -14,17 +14,17 @@
   #3 ObjectDeleted releases/ror/builds/app.zip: POST https://a.example/hook bearer=- headers=[] raw
   #4 ObjectCreated downloads/builds/x.zip: POST https://a.example/hook bearer=- headers=[] raw
   #5 ObjectCopied downloads/docs/readme.txt: POST https://a.example/hook bearer=- headers=[] raw
-  #6 LifecycleExpired releases/.deltaglider/config.db: POST https://a.example/hook bearer=- headers=[] raw
+  #6 LifecycleExpired releases/.deltaglider/config.db: consumed, no post
   #7 ObjectCreated releases/docs/a.txt: POST https://a.example/hook bearer=- headers=[] raw
 [raw-without-url]
   active=false concurrency=8 save_each=false
-  #1 ObjectCreated releases/ror/builds/app.zip: error: event delivery enabled without webhook endpoint
-  #2 ObjectCreated releases/ror/builds/app.tmp: error: event delivery enabled without webhook endpoint
-  #3 ObjectDeleted releases/ror/builds/app.zip: error: event delivery enabled without webhook endpoint
-  #4 ObjectCreated downloads/builds/x.zip: error: event delivery enabled without webhook endpoint
-  #5 ObjectCopied downloads/docs/readme.txt: error: event delivery enabled without webhook endpoint
-  #6 LifecycleExpired releases/.deltaglider/config.db: error: event delivery enabled without webhook endpoint
-  #7 ObjectCreated releases/docs/a.txt: error: event delivery enabled without webhook endpoint
+  #1 ObjectCreated releases/ror/builds/app.zip: error: event delivery enabled without a destination
+  #2 ObjectCreated releases/ror/builds/app.tmp: error: event delivery enabled without a destination
+  #3 ObjectDeleted releases/ror/builds/app.zip: error: event delivery enabled without a destination
+  #4 ObjectCreated downloads/builds/x.zip: error: event delivery enabled without a destination
+  #5 ObjectCopied downloads/docs/readme.txt: error: event delivery enabled without a destination
+  #6 LifecycleExpired releases/.deltaglider/config.db: error: event delivery enabled without a destination
+  #7 ObjectCreated releases/docs/a.txt: error: event delivery enabled without a destination
 [raw-disabled]
   active=false concurrency=8 save_each=false
   #1 ObjectCreated releases/ror/builds/app.zip: POST https://a.example/hook bearer=- headers=[] raw
@@ -32,7 +32,7 @@
   #3 ObjectDeleted releases/ror/builds/app.zip: POST https://a.example/hook bearer=- headers=[] raw
   #4 ObjectCreated downloads/builds/x.zip: POST https://a.example/hook bearer=- headers=[] raw
   #5 ObjectCopied downloads/docs/readme.txt: POST https://a.example/hook bearer=- headers=[] raw
-  #6 LifecycleExpired releases/.deltaglider/config.db: POST https://a.example/hook bearer=- headers=[] raw
+  #6 LifecycleExpired releases/.deltaglider/config.db: consumed, no post
   #7 ObjectCreated releases/docs/a.txt: POST https://a.example/hook bearer=- headers=[] raw
 [slack-incoming]
   active=true concurrency=1 save_each=true
@@ -71,11 +71,4 @@
   #6 LifecycleExpired releases/.deltaglider/config.db: consumed, no post
   #7 ObjectCreated releases/docs/a.txt: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#rel]
 [slack-bot-route-globs-with-global-include]
-  active=true concurrency=1 save_each=true
-  #1 ObjectCreated releases/ror/builds/app.zip: POST https://slack.com/api/chat.postMessage bearer=xoxb-1 headers=[] slack[channel=#zips]
-  #2 ObjectCreated releases/ror/builds/app.tmp: consumed, no post
-  #3 ObjectDeleted releases/ror/builds/app.zip: consumed, no post
-  #4 ObjectCreated downloads/builds/x.zip: consumed, no post
-  #5 ObjectCopied downloads/docs/readme.txt: consumed, no post
-  #6 LifecycleExpired releases/.deltaglider/config.db: consumed, no post
-  #7 ObjectCreated releases/docs/a.txt: consumed, no post
+  load error: lint: `advanced.event_delivery.slack_routes[0]` has `prefix_globs` and `slack_include_globs` is set too: an event posted only when a key matched both, and a destination has one include list. Write this route as a destination by hand

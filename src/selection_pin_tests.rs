@@ -229,7 +229,7 @@ fn print_reports() {
 mod events {
     use crate::config::Config;
     use crate::event_delivery::{
-        delivery_concurrency, delivery_targets, post_request, saves_each_success,
+        delivery_concurrency, delivery_targets, post_request, saves_each_success, DeliveryTarget,
     };
     use crate::event_outbox::EventOutboxRecord;
     use serde_json::{json, Value};
@@ -294,9 +294,14 @@ mod events {
         format!("advanced:\n  event_delivery:\n{indented}")
     }
 
-    /// The loaded config of one entry of [`CONFIGS`] (adapter).
+    /// The loaded config of one entry of [`CONFIGS`] (adapter): the
+    /// document `config lint` converts the removed fields into.
     fn load(block: &str) -> Result<Config, String> {
-        Config::from_yaml_str(&document(block)).map_err(|e| e.to_string())
+        let text = match crate::config::upgrade::converted_text(&document(block)) {
+            Some(converted) => converted.map_err(|e| format!("lint: {e}"))?,
+            None => document(block),
+        };
+        Config::from_yaml_str(&text).map_err(|e| e.to_string())
     }
 
     fn record(id: i64, kind: &str, bucket: &str, key: &str) -> EventOutboxRecord {
@@ -356,7 +361,7 @@ mod events {
         }
         assert_eq!(
             rest,
-            crate::slack_format::slack_message(event, &Default::default()),
+            crate::slack_format::slack_message(event),
             "slack body"
         );
         format!("slack[{}]", extras.join(","))
@@ -377,7 +382,10 @@ mod events {
                 "  active={} concurrency={} save_each={}\n",
                 cfg.is_active(),
                 delivery_concurrency(&cfg),
-                saves_each_success(&cfg)
+                cfg.destinations
+                    .iter()
+                    .filter_map(|d| DeliveryTarget::new(d).ok())
+                    .any(|t| saves_each_success(&t))
             ));
             for event in events() {
                 let line = match delivery_targets(&cfg, &event) {
@@ -386,7 +394,7 @@ mod events {
                     Ok(targets) => targets
                         .iter()
                         .map(|t| {
-                            let req = post_request(&cfg, &event, t);
+                            let req = post_request(&event, t);
                             let headers: Vec<String> = req
                                 .headers
                                 .iter()

@@ -101,7 +101,7 @@ pub struct EventOutboxPage {
     pub total: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum EventKind {
     ObjectCreated,
     ObjectDeleted,
@@ -2421,7 +2421,11 @@ mod tests {
         assert!(outbox_keys(&*db.lock().await).is_empty());
 
         config.event_delivery.enabled = true;
-        config.event_delivery.webhook_url = Some("https://hook.example/x".into());
+        config.event_delivery.destinations =
+            vec![crate::config_sections::EventDestination::webhook(
+                "hook",
+                "https://hook.example/x",
+            )];
         set_config_readers(&db, &config);
         append_events(&db, vec![event_at(1, "on")]).await;
         flush_appends(&db).await;
@@ -2458,7 +2462,10 @@ mod tests {
         assert!(!config_has_outbox_readers(&c), "default install");
         c.event_delivery.enabled = true;
         assert!(!config_has_outbox_readers(&c), "delivery without a target");
-        c.event_delivery.webhook_url = Some("https://hook.example/x".into());
+        c.event_delivery.destinations = vec![crate::config_sections::EventDestination::webhook(
+            "hook",
+            "https://hook.example/x",
+        )];
         assert!(config_has_outbox_readers(&c));
         let mut c = Config::default();
         c.replication.enabled = true;

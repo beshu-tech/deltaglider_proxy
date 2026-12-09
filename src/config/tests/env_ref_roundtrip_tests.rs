@@ -316,17 +316,19 @@ fn a_literal_that_looks_like_a_reference_is_written_escaped() {
 /// A map key that holds `${env:` is escaped too.
 #[test]
 fn a_map_key_that_looks_like_a_reference_is_written_escaped() {
-    let mut cfg = Config::default();
-    cfg.event_delivery
-        .webhook_headers
+    let mut cfg = Config::from_yaml_str(
+        "advanced:\n  event_delivery:\n    destinations:\n    - name: ops\n      type: webhook\n      url: https://hooks.example/in\n",
+    )
+    .unwrap();
+    cfg.event_delivery.destinations[0]
+        .headers
         .insert("X-${env:HOME}".into(), "v".into());
     let persisted = cfg.to_canonical_yaml_for_persist_with(&|_| None).unwrap();
     assert!(persisted.contains("X-$${env:HOME}"), "{persisted}");
     let env = |n: &str| (n == "HOME").then(|| "/home/leak".to_string());
     let back = Config::from_template_with(&persisted, &env).unwrap();
-    assert!(back
-        .event_delivery
-        .webhook_headers
+    assert!(back.event_delivery.destinations[0]
+        .headers
         .contains_key("X-${env:HOME}"));
 }
 
@@ -385,12 +387,12 @@ fn a_key_with_reference_text_is_escaped_when_a_typed_field_holds_a_reference() {
         _ => None,
     };
     let mut cfg = Config::from_template_with(
-        "access:\n  iam_mode: ${env:IAM_MODE}\nadvanced:\n  event_delivery:\n    webhook_url: https://hooks.example/in\n",
+        "access:\n  iam_mode: ${env:IAM_MODE}\nadvanced:\n  event_delivery:\n    destinations:\n    - name: ops\n      type: webhook\n      url: https://hooks.example/in\n",
         &env,
     )
     .unwrap();
-    cfg.event_delivery
-        .webhook_headers
+    cfg.event_delivery.destinations[0]
+        .headers
         .insert("${env:SECRET}".into(), "v".into());
     let persisted = cfg.to_canonical_yaml_for_persist_with(&|_| None).unwrap();
     assert!(persisted.contains("$${env:SECRET}"), "{persisted}");
@@ -398,11 +400,11 @@ fn a_key_with_reference_text_is_escaped_when_a_typed_field_holds_a_reference() {
     assert!(!persisted.contains("hunter2"), "{persisted}");
     let back = Config::from_template_with(&persisted, &env).unwrap();
     assert!(
-        back.event_delivery
-            .webhook_headers
+        back.event_delivery.destinations[0]
+            .headers
             .contains_key("${env:SECRET}"),
         "the key is the literal text: {:?}",
-        back.event_delivery.webhook_headers
+        back.event_delivery.destinations[0].headers
     );
     // The export is escaped the same way.
     let exported = cfg.to_canonical_yaml().unwrap();

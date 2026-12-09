@@ -363,13 +363,13 @@ struct BackupSecrets {
     /// secrets without replacing users / groups).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     oauth_client_secrets: std::collections::BTreeMap<String, String>,
-    /// Event-delivery secrets (`advanced.event_delivery.*`): the Slack bot token
-    /// and webhook header values. These are masked in the backup's `config.yaml`
-    /// (redact_all_secrets), so without capturing them here a cross-instance /
-    /// DR restore — where the running instance has no token to preserve from —
-    /// would silently lose them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    event_delivery: Option<SecretsEventDelivery>,
+    /// Event-destination secrets (`EventDestination::secrets_mut`: header
+    /// values, bot tokens, Slack URLs), by destination name and field. The
+    /// backup's `config.yaml` masks them, so without them a cross-instance /
+    /// DR restore — where the running instance has nothing to preserve from —
+    /// would lose them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    event_destinations: BTreeMap<String, BTreeMap<String, String>>,
     /// Proxy AES keys per backend, keyed by backend name — D13. config.yaml
     /// has them redacted, so without these a DR restore leaves encrypted
     /// objects unreadable.
@@ -436,20 +436,6 @@ impl SecretsEncryption {
             legacy.clone_from(&self.legacy_key);
         }
     }
-}
-
-#[derive(Serialize, Deserialize, Default)]
-struct SecretsEventDelivery {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    slack_bot_token: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    webhook_headers: BTreeMap<String, String>,
-    /// Slack incoming-webhook URLs: the URL path is the credential, so the
-    /// export masks them (Slack format without a bot token).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    webhook_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    webhook_urls: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -928,7 +914,7 @@ fn harvest_config_secrets(
         access: None,
         storage_backends: Default::default(),
         oauth_client_secrets: Default::default(),
-        event_delivery: None,
+        event_destinations: Default::default(),
         iam_user_secrets: Default::default(),
         backend_encryption_named: Default::default(),
         bucket_encryption: Default::default(),
@@ -977,26 +963,17 @@ fn harvest_config_secrets(
             }
         }
     }
-    // Event-delivery secrets (Slack bot token + webhook header values) —
-    // masked in config.yaml, so captured here for cross-instance restore.
-    let ed = &cfg.event_delivery;
-    let token = literal(&ed.slack_bot_token).filter(|t| !t.trim().is_empty());
-    let headers: std::collections::BTreeMap<String, String> = ed
-        .webhook_headers
-        .iter()
-        .filter(|(_, v)| !crate::config::holds_env_ref(v))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let url = literal(&ed.webhook_url);
-    if token.is_some() || !headers.is_empty() || url.is_some() || !ed.webhook_urls.is_empty() {
-        s.event_delivery = Some(SecretsEventDelivery {
-            slack_bot_token: token,
-            webhook_headers: headers,
-            webhook_url: url,
-            // Whole, as file text: a ref entry stays its `${env:…}` text, so
-            // the restore aligns like with like (review A5).
-            webhook_urls: ed.webhook_urls.clone(),
-        });
+    // Event-destination secrets — masked in config.yaml, so captured here
+    // for a cross-instance restore. A `${env:…}` ref stays in config.yaml.
+    for d in &cfg.event_delivery.destinations {
+        let saved: BTreeMap<String, String> = d
+            .secrets()
+            .into_iter()
+            .filter(|(_, v)| !v.is_empty() && !crate::config::holds_env_ref(v))
+            .collect();
+        if !saved.is_empty() {
+            s.event_destinations.insert(d.name.clone(), saved);
+        }
     }
     Ok(s)
 }
@@ -1174,42 +1151,20 @@ fn hydrate_config_with_backup_secrets(cfg: &mut Config, secrets: &BackupSecrets)
         }
     }
 
-    // Event-delivery secrets: restore the real Slack bot token + webhook header
-    // values over the masked placeholders in config.yaml. Without this, a
-    // cross-instance / DR restore (where the running instance has no token to
-    // preserve from) would lose them.
-    if let Some(ed) = &secrets.event_delivery {
-        // Only over the export's mask: a ref or a value in config.yaml is
-        // the truth.
-        let sentinel = crate::config::REDACTED_SENTINEL;
-        if cfg.event_delivery.slack_bot_token.as_deref() == Some(sentinel) {
-            cfg.event_delivery.slack_bot_token = ed.slack_bot_token.clone();
-        }
-        for (k, v) in &ed.webhook_headers {
-            if let Some(slot) = cfg.event_delivery.webhook_headers.get_mut(k) {
-                if slot == sentinel {
+    // Event-destination secrets: fill the masks of config.yaml back, by
+    // destination name and field. A ref or a value in config.yaml is the truth.
+    let sentinel = crate::config::REDACTED_SENTINEL;
+    for d in &mut cfg.event_delivery.destinations {
+        let Some(saved) = secrets.event_destinations.get(&d.name) else {
+            continue;
+        };
+        for (field, slot) in d.secrets_mut() {
+            if slot == sentinel {
+                if let Some(v) = saved.get(&field) {
                     slot.clone_from(v);
                 }
             }
         }
-        if cfg.event_delivery.webhook_url.as_deref() == Some(sentinel) {
-            cfg.event_delivery.webhook_url = ed.webhook_url.clone();
-        }
-        // A list this cannot align keeps its mask: the document write's
-        // preserve step then tries the running config, and refuses by name.
-        // The saved entries are file text (a template stays a template); the
-        // config holds values, so the templates are expanded to compare.
-        let saved: Vec<String> = ed
-            .webhook_urls
-            .iter()
-            .map(|u| {
-                crate::config::env_template::Template::parse(u)
-                    .ok()
-                    .and_then(|t| t.expand(|n| cfg.env_refs.get(n).cloned()).ok())
-                    .unwrap_or_else(|| u.clone())
-            })
-            .collect();
-        let _ = super::config::restore_masked_list(&mut cfg.event_delivery.webhook_urls, &saved);
     }
 }
 
@@ -2203,15 +2158,15 @@ mod tests {
         }
     }
 
-    /// B039: a full backup restores Slack incoming-webhook URLs. The export
-    /// masks them (the URL path is the credential), so secrets.json must
-    /// carry them back.
+    /// B039: a full backup restores Slack incoming-webhook URLs and header
+    /// values. The export masks them (a Slack URL path is the credential), so
+    /// secrets.json must carry them back.
     #[test]
     fn full_backup_round_trips_webhook_urls() {
         const URL: &str = "https://hooks.slack.com/services/T0/B0/SECRET0001";
         const URL2: &str = "https://hooks.example.com/hook/SECRET0002";
         let yaml = format!(
-            "advanced:\n  event_delivery:\n    enabled: true\n    format: slack\n    webhook_url: \"{URL}\"\n    webhook_urls:\n      - \"{URL2}\"\n"
+            "advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: chat\n      type: slack\n      url: \"{URL}\"\n    - name: ops\n      type: webhook\n      url: https://hooks.example.com/hook\n      headers:\n        Authorization: \"{URL2}\"\n"
         );
         let cfg = crate::config::Config::from_yaml_str(&yaml).unwrap();
         let secrets = harvest_config_secrets(&cfg).unwrap();
@@ -2221,22 +2176,22 @@ mod tests {
             config_yaml_hydrated_for_restore(&exported, Some(&secrets), &cfg.env_refs).unwrap();
         assert!(
             restored.contains(URL),
-            "restore lost webhook_url:\n{restored}"
+            "restore lost the Slack url:\n{restored}"
         );
         assert!(
             restored.contains(URL2),
-            "restore lost webhook_urls:\n{restored}"
+            "restore lost the header value:\n{restored}"
         );
     }
 
     /// Review A11 + NEW-1 + A5: a value that came from `${env:…}` stays a
     /// ref. secrets.json never holds it, and a restore never writes a backup
-    /// value over the ref; a masked literal is filled back, also in a list
-    /// that mixes a ref and a masked entry.
+    /// value over the ref; a masked literal is filled back, also beside a
+    /// destination whose secret is a ref.
     fn env_sourced_fixture() -> Config {
         let yaml = "access:\n  access_key_id: AKBOOTSTRAP00001\n  secret_access_key: ${env:PROXY_SK}\n\
 storage:\n  backends:\n    - name: aws-dr\n      type: s3\n      endpoint: https://s3.example.test\n      access_key_id: AKDR\n      secret_access_key: ${env:DR_SK}\n\
-advanced:\n  event_delivery:\n    enabled: true\n    format: slack\n    webhook_urls:\n      - \"${env:HOOK1}\"\n      - \"https://hooks.slack.com/services/T/B/LITERAL0004\"\n    webhook_headers:\n      X-From-Env: \"${env:HDR}\"\n      X-Literal: \"header-literal-value-0006\"\n";
+advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: env-hook\n      type: slack\n      url: \"${env:HOOK1}\"\n    - name: literal-hook\n      type: slack\n      url: \"https://hooks.slack.com/services/T/B/LITERAL0004\"\n    - name: ops\n      type: webhook\n      url: https://hooks.example.test/ops\n      headers:\n        X-From-Env: \"${env:HDR}\"\n        X-Literal: \"header-literal-value-0006\"\n";
         let env = |name: &str| {
             Some(
                 match name {

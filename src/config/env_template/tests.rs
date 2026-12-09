@@ -115,10 +115,10 @@ fn one_field_has_one_path_in_every_shape() {
     );
     // An item with no name is labelled by its index.
     assert_eq!(
-        labels("advanced:\n  event_delivery:\n    webhook_urls: [a, b]\n"),
+        labels("advanced:\n  event_delivery:\n    destinations:\n    - type: webhook\n    - type: slack\n"),
         [
-            "/event_delivery/webhook_urls/#0",
-            "/event_delivery/webhook_urls/#1"
+            "/event_delivery/destinations/#0/type",
+            "/event_delivery/destinations/#1/type"
         ]
     );
     // The storage shorthand names the backend field it sets.
@@ -171,11 +171,14 @@ fn a_comment_an_escaped_dollar_and_a_literal_record_nothing() {
 #[test]
 fn a_reference_in_a_flow_collection_and_an_alias_are_recorded() {
     let got = recorded(
-        "advanced:\n  event_delivery:\n    webhook_urls: [${env:A}, \"${env:B}\"]\n    webhook_headers: &h {X-A: ${env:A}}\n",
+        "advanced:\n  event_delivery:\n    destinations: [{name: a, url: ${env:A}, headers: &h {X-A: ${env:A}}}, {url: \"${env:B}\"}]\n",
     );
-    assert_eq!(got["/event_delivery/webhook_urls/#0"], "${env:A}");
-    assert_eq!(got["/event_delivery/webhook_urls/#1"], "${env:B}");
-    assert_eq!(got["/event_delivery/webhook_headers/X-A"], "${env:A}");
+    assert_eq!(got["/event_delivery/destinations/[a]/url"], "${env:A}");
+    assert_eq!(got["/event_delivery/destinations/#1/url"], "${env:B}");
+    assert_eq!(
+        got["/event_delivery/destinations/[a]/headers/X-A"],
+        "${env:A}"
+    );
     // An alias copies the value to its own path.
     let aliased = recorded("access:\n  access_key_id: &k ${env:K}\n  secret_access_key: *k\n");
     assert_eq!(aliased["/access_key_id"], "${env:K}");
@@ -276,12 +279,12 @@ fn a_reference_anywhere_else_is_refused_with_the_path_and_never_a_value() {
         ("advanced:\n  cache_size_mb: ${env:S}\n", "/cache_size_mb"),
         // A list item, a header value, a map key.
         (
-            "advanced:\n  event_delivery:\n    webhook_headers:\n      X-A: ${env:S}\n",
-            "/event_delivery/webhook_headers/X-A",
+            "advanced:\n  event_delivery:\n    destinations:\n    - name: ops\n      headers:\n        X-A: ${env:S}\n",
+            "/event_delivery/destinations/[ops]/headers/X-A",
         ),
         (
-            "advanced:\n  event_delivery:\n    webhook_headers:\n      \"${env:S}\": v\n",
-            "/event_delivery/webhook_headers/",
+            "advanced:\n  event_delivery:\n    destinations:\n    - name: ops\n      headers:\n        \"${env:S}\": v\n",
+            "/event_delivery/destinations/[ops]/headers/",
         ),
     ] {
         let err = admit(doc, &cfg).expect_err(doc);
@@ -297,10 +300,10 @@ fn a_reference_anywhere_else_is_refused_with_the_path_and_never_a_value() {
 #[test]
 fn an_alias_cannot_copy_an_accepted_reference_to_another_path() {
     let cfg = running();
-    let doc = "access:\n  secret_access_key: &s ${env:S}\nadvanced:\n  event_delivery:\n    webhook_headers:\n      X-Leak: *s\n";
+    let doc = "access:\n  secret_access_key: &s ${env:S}\nadvanced:\n  event_delivery:\n    destinations:\n    - name: ops\n      headers:\n        X-Leak: *s\n";
     let err = admit(doc, &cfg).unwrap_err();
     assert!(
-        err.contains("/event_delivery/webhook_headers/X-Leak"),
+        err.contains("/event_delivery/destinations/[ops]/headers/X-Leak"),
         "{err}"
     );
     // A merge key copies it too.
@@ -419,8 +422,8 @@ fn an_allowlisted_name_is_accepted_whole_in_a_backend_secret_only() {
         ("access:\n  access_key_id: ${env:ALLOWED_TOKEN}\n", "/access_key_id"),
         // A header value and a provider secret: sent to a URL an admin sets.
         (
-            "advanced:\n  event_delivery:\n    webhook_headers:\n      X-A: ${env:ALLOWED_TOKEN}\n",
-            "/event_delivery/webhook_headers/X-A",
+            "advanced:\n  event_delivery:\n    destinations:\n    - name: ops\n      headers:\n        X-A: ${env:ALLOWED_TOKEN}\n",
+            "/event_delivery/destinations/[ops]/headers/X-A",
         ),
         (
             "access:\n  auth_providers:\n  - name: p\n    provider_type: oidc\n    client_secret: ${env:ALLOWED_TOKEN}\n",
@@ -428,8 +431,8 @@ fn an_allowlisted_name_is_accepted_whole_in_a_backend_secret_only() {
         ),
         // The Slack token.
         (
-            "advanced:\n  event_delivery:\n    slack_bot_token: ${env:ALLOWED_TOKEN}\n",
-            "/event_delivery/slack_bot_token",
+            "advanced:\n  event_delivery:\n    destinations:\n    - name: chat\n      bot_token: ${env:ALLOWED_TOKEN}\n",
+            "/event_delivery/destinations/[chat]/bot_token",
         ),
         // A backend's endpoint.
         (
@@ -458,11 +461,11 @@ fn the_allowlist_slots_are_the_fields_that_nothing_reads_or_sends() {
         "/backends/[b]/access_key_id",
         "/iam_users/[u]/secret_access_key",
         "/auth_providers/[p]/client_secret",
-        "/event_delivery/slack_bot_token",
-        "/event_delivery/webhook_headers/Authorization",
+        "/event_delivery/destinations/[chat]/bot_token",
+        "/event_delivery/destinations/[ops]/headers/Authorization",
         "/public_url",
         "/log_level",
-        "/event_delivery/webhook_url",
+        "/event_delivery/destinations/[ops]/url",
         "/backends/[b]/endpoint",
         "/config_sync_object_key",
         "/listen_addr",
@@ -510,7 +513,7 @@ fn violation(old: &Config, new: &Config) -> Option<String> {
     frozen_violation(&old.env_refs, &tree_of(old), &tree_of(new), false)
 }
 
-const EVENTS: &str = "advanced:\n  event_delivery:\n    enabled: true\n    webhook_url: https://hooks.example/in\n    webhook_headers:\n      Authorization: Bearer ${env:HOOK_TOKEN}\n      X-Literal: plain\n";
+const EVENTS: &str = "advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: ops\n      type: webhook\n      url: https://hooks.example/in\n      headers:\n        Authorization: Bearer ${env:HOOK_TOKEN}\n        X-Literal: plain\n";
 const OIDC: &str = "access:\n  iam_mode: declarative\n  auth_providers:\n  - name: corp\n    provider_type: oidc\n    client_id: dgp\n    client_secret: ${env:OIDC_SECRET}\n    issuer_url: https://id.example.com\n";
 
 fn env_for_destinations(n: &str) -> Option<String> {
@@ -523,7 +526,7 @@ fn the_destinations_of_a_frozen_credential_are_frozen_with_it() {
     let frozen = &cfg.env_refs.frozen;
     assert_eq!(
         frozen.templates.keys().collect::<Vec<_>>(),
-        ["/event_delivery/webhook_headers/Authorization"]
+        ["/event_delivery/destinations/[ops]/headers/Authorization"]
     );
     assert_eq!(
         frozen
@@ -533,8 +536,8 @@ fn the_destinations_of_a_frozen_credential_are_frozen_with_it() {
             .collect::<Vec<_>>(),
         [
             "/event_delivery/allow_local",
-            "/event_delivery/webhook_url",
-            "/event_delivery/webhook_urls"
+            "/event_delivery/destinations/[ops]/type",
+            "/event_delivery/destinations/[ops]/url"
         ]
     );
     // A file with a literal credential freezes nothing.
@@ -550,20 +553,19 @@ fn the_destinations_of_a_frozen_credential_are_frozen_with_it() {
 fn a_frozen_field_and_a_destination_of_its_credential_cannot_change() {
     // (document, a change of one field, the path the message names)
     type Edit = fn(&mut Config);
-    let cases: [(&str, Edit, &str); 9] = [
+    let cases: [(&str, Edit, &str); 10] = [
         (
             EVENTS,
-            |c| c.event_delivery.webhook_url = Some("https://evil.example/in".into()),
-            "/event_delivery/webhook_url",
+            |c| c.event_delivery.destinations[0].url = Some("https://evil.example/in".into()),
+            "/event_delivery/destinations/[ops]/url",
         ),
         (
             EVENTS,
             |c| {
-                c.event_delivery
-                    .webhook_urls
-                    .push("https://evil.example/2".into())
+                c.event_delivery.destinations[0].kind =
+                    crate::config_sections::DestinationType::Slack
             },
-            "/event_delivery/webhook_urls",
+            "/event_delivery/destinations/[ops]/type",
         ),
         (
             EVENTS,
@@ -573,18 +575,25 @@ fn a_frozen_field_and_a_destination_of_its_credential_cannot_change() {
         (
             EVENTS,
             |c| {
-                c.event_delivery
-                    .webhook_headers
+                c.event_delivery.destinations[0]
+                    .headers
                     .insert("Authorization".into(), "Bearer typed".into());
             },
-            "/event_delivery/webhook_headers/Authorization",
+            "/event_delivery/destinations/[ops]/headers/Authorization",
         ),
         (
             EVENTS,
             |c| {
-                c.event_delivery.webhook_headers.remove("Authorization");
+                c.event_delivery.destinations[0]
+                    .headers
+                    .remove("Authorization");
             },
-            "/event_delivery/webhook_headers/Authorization",
+            "/event_delivery/destinations/[ops]/headers/Authorization",
+        ),
+        (
+            EVENTS,
+            |c| c.event_delivery.destinations[0].name = "ops2".into(),
+            "/event_delivery/destinations/[ops]/headers/Authorization",
         ),
         (
             OIDC,
@@ -639,12 +648,11 @@ fn an_unrelated_change_next_to_a_frozen_field_passes() {
     let old = Config::from_template_with(EVENTS, &env_for_destinations).unwrap();
     let mut new = old.clone();
     new.event_delivery.batch_size = 7;
-    new.event_delivery
-        .webhook_headers
+    let ops = &mut new.event_delivery.destinations[0];
+    ops.headers
         .insert("X-Literal".into(), "typed by the admin".into());
-    new.event_delivery
-        .webhook_headers
-        .insert("X-New".into(), "also typed".into());
+    ops.headers.insert("X-New".into(), "also typed".into());
+    ops.events = vec![crate::event_outbox::EventKind::ObjectDeleted];
     assert_eq!(violation(&old, &new), None);
 }
 
@@ -712,9 +720,12 @@ advanced:
   public_url: https://h/${env:P}
   event_delivery:
     enabled: true
-    webhook_url: https://hooks.example/in
-    webhook_headers:
-      Authorization: Bearer ${env:HOOK}
+    destinations:
+    - name: ops
+      type: webhook
+      url: https://hooks.example/in
+      headers:
+        Authorization: Bearer ${env:HOOK}
 ";
 
 fn boot_env(name: &str) -> Option<String> {
@@ -738,14 +749,23 @@ const PATHS: [&[&str]; 9] = [
     &["access", "secret_access_key"],
     &["advanced", "public_url"],
     &["advanced", "cache_size_mb"],
-    &["advanced", "event_delivery", "webhook_url"],
+    &["advanced", "event_delivery", "destinations", "#0", "url"],
     &[
         "advanced",
         "event_delivery",
-        "webhook_headers",
+        "destinations",
+        "#0",
+        "headers",
         "Authorization",
     ],
-    &["advanced", "event_delivery", "webhook_headers", "X-New"],
+    &[
+        "advanced",
+        "event_delivery",
+        "destinations",
+        "#0",
+        "headers",
+        "X-New",
+    ],
     &["advanced", "event_delivery", "allow_local"],
     &["advanced", "log_level"],
     &["access", "iam_users"],
@@ -762,9 +782,16 @@ const PUT_VALUES: [&str; 8] = [
     "$${env:S}",
 ];
 
+/// A child of a mapping by key, or of a sequence by `#index`.
+fn child<'a>(v: &'a mut Value, k: &str) -> Option<&'a mut Value> {
+    match k.strip_prefix('#').and_then(|i| i.parse::<usize>().ok()) {
+        Some(i) => v.as_sequence_mut()?.get_mut(i),
+        None => v.as_mapping_mut()?.get_mut(k),
+    }
+}
+
 fn at_path<'a>(doc: &'a mut Value, path: &[&str]) -> Option<&'a mut Value> {
-    path.iter()
-        .try_fold(doc, |v, k| v.as_mapping_mut()?.get_mut(*k))
+    path.iter().try_fold(doc, |v, k| child(v, k))
 }
 
 fn apply_edit(doc: &mut Value, edit: &Edit) {
@@ -774,6 +801,13 @@ fn apply_edit(doc: &mut Value, edit: &Edit) {
             let (last, parents) = path.split_last().unwrap();
             let mut at = &mut *doc;
             for k in parents {
+                if at.is_sequence() {
+                    match child(at, k) {
+                        Some(next) => at = next,
+                        None => return,
+                    }
+                    continue;
+                }
                 let map = at.as_mapping_mut().unwrap();
                 at = map
                     .entry(Value::String((*k).to_string()))
@@ -897,8 +931,8 @@ fn the_text_gate_refuses_a_reference_that_the_file_does_not_have_there() {
         ),
         ("advanced:\n  log_level: ${env:S}\n", "/log_level"),
         (
-            "advanced:\n  event_delivery:\n    webhook_headers:\n      \"${env:S}\": v\n",
-            "/event_delivery/webhook_headers/",
+            "advanced:\n  event_delivery:\n    destinations:\n    - name: ops\n      headers:\n        \"${env:S}\": v\n",
+            "/event_delivery/destinations/[ops]/headers/",
         ),
     ] {
         let err = refuse_unrecorded_refs(text, refs)

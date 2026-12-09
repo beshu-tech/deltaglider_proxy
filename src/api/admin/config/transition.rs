@@ -571,6 +571,11 @@ pub(super) fn static_transition_gates(
             .event_delivery
             .newly_refused_webhook_urls(&old_cfg.event_delivery),
     );
+    fatal.extend(
+        new_cfg
+            .event_delivery
+            .destination_gate(&old_cfg.event_delivery),
+    );
     if !fatal.is_empty() {
         return Err(format!("config refused: {}", fatal.join("; ")));
     }
