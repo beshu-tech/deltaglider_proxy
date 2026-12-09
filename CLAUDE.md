@@ -366,9 +366,13 @@ single-instance planes below are addressed.
   baseline and corrupt it (closes B1). It is a short-lived S3-CAS lock object
   (`_dgp/locks/reference/<hash>.json`, create-if-absent / steal-on-TTL-expiry /
   owner-scoped release; write first and read only on a 412, release by the
-  kept ETag of our last write = 2 requests per free hold, same for `S3Lease` — only when the
+  kept ETag of our last write = 2 requests per free hold — only when the
   CAS probe proved `If-Match` on DELETE (`ProbeResult::conditional_delete`, kept in the
-  coordination witness); otherwise the release reads first and deletes only its own), NOT the 300s leader lease; a peer holding it past the
+  coordination witness); otherwise the release reads first and deletes only its own), NOT the 300s leader lease. That
+  protocol is ONE primitive, `coordination/claim.rs::Claim` (take / renew round / release, pure `plan_take` /
+  `plan_renew`); `S3Lease` and `S3ReferenceLock` are thin policies on it (lease: `boot_id` reclaim, retrying
+  renew; lock: no reclaim, wait loop, per-request deadline, one re-read after a renew 412, quiet release when
+  nothing was written). `claim_wire_tests` pins the bodies and request sequence of both. A peer holding it past the
   acquire timeout fails the PUT closed rather than risk a second baseline. The
   holder renews it every TTL/4 (heartbeat) and `ReferenceLockGuard::ensure_held`
   runs before every reference/delta commit, so a holder that lost it stops

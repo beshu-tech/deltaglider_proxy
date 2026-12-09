@@ -439,9 +439,9 @@ mod plaintext_scan_tests;
 #[cfg(test)]
 mod reference_scan_tests;
 
-/// Model test of the cross-instance reference-lock protocol: the pure
-/// planners (`plan_lock_acquire`, `plan_lock_renew`), the CAS store they
-/// drive (create-if-absent, If-Match replace/delete) and the guard's trust
+/// Model test of the cross-instance claim protocol (`coordination::claim`)
+/// in both namespaces, the reference lock and the lease: the pure planners,
+/// the CAS store they drive (create-if-absent, If-Match replace/delete) and the guard's trust
 /// rule (`hold_check`). Every remote step is split into its read and its
 /// conditional write, so peers interleave between them, as they do on S3.
 ///

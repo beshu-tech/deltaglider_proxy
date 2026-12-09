@@ -25,6 +25,9 @@ pub mod atomicity;
 pub mod capability;
 pub mod cas;
 pub mod cas_probe;
+pub mod claim;
+#[cfg(test)]
+mod claim_wire_tests;
 pub mod encryption_witness;
 pub mod health;
 pub mod if_match;
@@ -320,6 +323,8 @@ pub(crate) mod test_s3 {
         pub refuse_if_match_puts: Arc<Mutex<u32>>,
         /// Methods of the requests seen, in order (`PUT 412` for a lost race).
         pub seen: Arc<Mutex<Vec<String>>>,
+        /// Every request as sent: method, key, conditional headers and body.
+        pub wire: Arc<Mutex<Vec<String>>>,
     }
 
     impl Lossy {
@@ -372,6 +377,25 @@ pub(crate) mod test_s3 {
                     .as_ref()
                     .is_some_and(|m| Some(m) != current.as_ref());
             let method = request.method().to_string();
+            let header = |name: &str| {
+                request
+                    .headers()
+                    .get(name)
+                    .map(|v| format!(" {name}={v}"))
+                    .unwrap_or_default()
+            };
+            let body = request.body().bytes().unwrap_or_default();
+            self.wire.lock().unwrap().push(format!(
+                "{method} {key}{}{}{}{}",
+                header("if-match"),
+                header("if-none-match"),
+                header("content-type"),
+                if body.is_empty() {
+                    String::new()
+                } else {
+                    format!(" body={}", String::from_utf8_lossy(body))
+                }
+            ));
             let resp = match method.as_str() {
                 "PUT" if failed => {
                     self.seen.lock().unwrap().push("PUT 412".into());

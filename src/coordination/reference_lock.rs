@@ -6,25 +6,18 @@
 //! (each sees `has_reference == false` and both create a baseline), orphaning
 //! every delta in the prefix.
 //!
-//! ## Why a new primitive (not [`super::S3Lease`])
+//! ## Why another policy (not [`super::S3Lease`])
 //!
 //! `S3Lease` is a TTL LEADER lease: acquired once, heartbeat-renewed for
 //! minutes, stolen on death. The reference read-modify-write is the opposite
 //! shape — a SHORT critical section (has_reference → write_baseline →
 //! put_delta, typically milliseconds to a few seconds for the xdelta3 encode)
 //! that wants plain mutual exclusion, acquired and released within one store
-//! call, with a TTL only as a crash backstop. So this is a distinct primitive,
-//! though it reuses the exact CAS mechanics (`If-None-Match:*` to create,
-//! `If-Match:<etag>` to steal an expired one, delete-if-owner to release) proven
-//! in `config_db_sync` and `s3_lease`.
-//!
-//! ## Cost: write first, read only on conflict
-//!
-//! The acquire sends the create-only PUT first and reads the lock only when
-//! that PUT answers 412 (a lock object exists). The holder keeps the ETag
-//! of its last write, and the release is one `DELETE If-Match` on it. A free
-//! lock therefore costs 2 requests per hold (it cost 4: GET + PUT, GET +
-//! DELETE).
+//! call, with a TTL only as a crash backstop. Both run the one protocol of
+//! [`super::claim::Claim`] (write first, read only on a 412, release by the
+//! kept ETag, 2 requests per free hold); this module adds the lock's
+//! policy: no reclaim, a wait loop, a deadline per request, and a renew
+//! that reads once after a 412.
 //!
 //! ## Layering with the in-process lock
 //!
@@ -78,12 +71,11 @@
 //! whose lock lapsed while a peer wrote gets a precondition failure, never an
 //! overwrite. The renew-and-check above still stops most such writes early.
 
-use super::if_match::IfMatchRequest;
 use std::future::Future;
 use std::time::Duration;
 
+use super::claim::{plan_renew, Claim, ClaimBody, ClaimRead, RenewAction, RenewStep, TakeAction};
 use super::lease::LeaseError;
-use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::Client;
 use serde::{Deserialize, Serialize};
 
@@ -120,78 +112,33 @@ pub struct RefLock {
     pub ttl_secs: Option<i64>,
 }
 
+impl ClaimBody for RefLock {
+    fn owner(&self) -> &str {
+        &self.owner
+    }
+    fn epoch(&self) -> u64 {
+        self.epoch
+    }
+    fn expires_at(&self) -> i64 {
+        self.expires_at
+    }
+    fn set_expires_at(&mut self, at: i64) {
+        self.expires_at = at;
+    }
+    fn ttl_secs(&self) -> Option<i64> {
+        self.ttl_secs
+    }
+}
+
 /// What a read of the lock key found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Observed {
-    Absent,
-    /// An object whose body does not parse. It is not a lock anybody holds.
-    Corrupt {
-        etag: String,
-    },
-    Held {
-        lock: RefLock,
-        etag: String,
-    },
-}
+pub type Observed = ClaimRead<RefLock>;
 
-/// What `try_acquire` should do given the CURRENT lock object state.
-#[derive(Debug, PartialEq, Eq)]
-pub enum LockAction {
-    /// No object exists → create with `If-None-Match:*`.
-    Create,
-    /// An expired lock or an unparsable body → replace with `If-Match(etag)`,
-    /// carrying `next_epoch`. (A create-if-absent on an existing key 412s on
-    /// every pass: a corrupt body wedged the deltaspace forever.)
-    Steal { etag: String, next_epoch: u64 },
-    /// A live lock of this same owner: a write of ours whose response was
-    /// lost. We hold it; `etag` is its current ETag.
-    Adopt { etag: String },
-    /// A live lock of another owner → cannot acquire this pass.
-    Blocked,
-}
-
-/// Pure acquire decision. Stealable only when EXPIRED (`expires_at < now`,
-/// STRICT — the exact-expiry instant is never both live and stealable) or
-/// corrupt. There is no same-node self-reclaim (see the module doc); only a
-/// live lock of this same `owner` (a per-hold token) is ours.
-pub fn plan_lock_acquire(current: &Observed, now: i64, owner: &str) -> LockAction {
-    match current {
-        Observed::Held { lock, etag } if lock.owner == owner && lock.expires_at >= now => {
-            LockAction::Adopt { etag: etag.clone() }
-        }
-        Observed::Absent => LockAction::Create,
-        Observed::Corrupt { etag } => LockAction::Steal {
-            etag: etag.clone(),
-            next_epoch: 1,
-        },
-        Observed::Held { lock, etag } if lock.expires_at < now => LockAction::Steal {
-            etag: etag.clone(),
-            next_epoch: lock.epoch.saturating_add(1),
-        },
-        Observed::Held { .. } => LockAction::Blocked,
-    }
-}
-
-/// What `renew` should do given the current lock state.
-#[derive(Debug, PartialEq, Eq)]
-pub enum RenewLockAction {
-    /// Still ours and live → extend with `If-Match(etag)`.
-    Renew { etag: String, epoch: u64 },
-    /// Gone, corrupt, another owner's, or lapsed → the hold is lost.
-    Lost,
-}
-
-/// Pure renew decision (`>= now`, non-strict: tiles with the strict steal).
-pub fn plan_lock_renew(current: &Observed, now: i64, owner: &str) -> RenewLockAction {
-    match current {
-        Observed::Held { lock, etag } if lock.owner == owner && lock.expires_at >= now => {
-            RenewLockAction::Renew {
-                etag: etag.clone(),
-                epoch: lock.epoch,
-            }
-        }
-        _ => RenewLockAction::Lost,
-    }
+/// Pure acquire decision: [`super::claim::plan_take`] with NO reclaim.
+/// Stealable only when expired or corrupt. There is no same-node
+/// self-reclaim (see the module doc); only a live lock of this same
+/// `owner` (a per-hold token) is ours.
+pub fn plan_lock_acquire(current: &Observed, now: i64, owner: &str) -> TakeAction {
+    super::claim::plan_take(current, now, owner, |_| false)
 }
 
 /// What a renew that got 412 learned from the read after it.
@@ -215,10 +162,10 @@ pub fn judge_renew_conflict(
     owner: &str,
     sent_etag: &str,
 ) -> RenewConflict {
-    match plan_lock_renew(after, now, owner) {
-        RenewLockAction::Lost => RenewConflict::Lost,
-        RenewLockAction::Renew { etag, .. } if etag == sent_etag => RenewConflict::NotExtended,
-        RenewLockAction::Renew { etag, .. } => RenewConflict::Renewed { etag },
+    match plan_renew(after.valid(), now, owner) {
+        RenewAction::Lost => RenewConflict::Lost,
+        RenewAction::Renew { etag, .. } if etag == sent_etag => RenewConflict::NotExtended,
+        RenewAction::Renew { etag, .. } => RenewConflict::Renewed { etag },
     }
 }
 
@@ -285,56 +232,42 @@ pub fn lock_object_key(bucket: &str, deltaspace: &str) -> String {
     format!("_dgp/locks/reference/{}.json", hex::encode(h.finalize()))
 }
 
-/// The concrete lock over a CAS-capable coordination bucket.
+/// The concrete lock over a CAS-capable coordination bucket: a
+/// [`Claim`] with this module's policy (no reclaim, a deadline per
+/// request, a quiet release when nothing was written).
 pub struct S3ReferenceLock {
-    client: Client,
-    bucket: String,
+    claim: Claim,
     node_id: String,
     ttl_secs: i64,
     acquire_timeout: Duration,
-    /// Deadline of one lock request. The coordination client has a connect
-    /// timeout only, and every delta write on every backend takes this
-    /// lock: one request that hung held the write until the 300 s request
-    /// timeout.
-    request_timeout: Duration,
-    /// The ETag of each lock this process wrote last: the release deletes
-    /// on it without reading the lock first.
-    kept: super::cas::KeptEtags,
-    /// What the CAS probe proved about the bucket (the `If-Match` dialect
-    /// and whether DELETE enforces `If-Match`; only then may a release
-    /// delete by its kept ETag with no read). Shared with every other
-    /// coordination writer. While it is unknown, a write fails closed.
-    profile: super::if_match::ProfileCell,
 }
 
 impl S3ReferenceLock {
     pub fn new(client: Client, bucket: String, node_id: String) -> Self {
         let acquire_timeout = Duration::from_secs(DEFAULT_ACQUIRE_TIMEOUT_SECS);
         Self {
-            client,
-            bucket,
+            // The coordination client has a connect timeout only, and every
+            // delta write takes this lock: each request gets a deadline.
+            claim: Claim::new(client, bucket, "lock")
+                .with_request_timeout(lock_request_timeout(acquire_timeout))
+                .with_quiet_unproven_release(),
             node_id,
             ttl_secs: DEFAULT_LOCK_TTL_SECS,
             acquire_timeout,
-            request_timeout: lock_request_timeout(acquire_timeout),
-            kept: Default::default(),
-            profile: Default::default(),
         }
     }
 
     /// Set what the CAS probe found about `If-Match` on DELETE. The default
     /// (`false`) reads the lock before every release.
     pub fn with_conditional_delete(mut self, enforced: bool) -> Self {
-        let mut profile = self.profile.get().unwrap_or_default();
-        profile.conditional_delete = enforced;
-        self.profile = super::if_match::ProfileCell::with(profile);
+        self.claim = self.claim.with_conditional_delete(enforced);
         self
     }
 
     /// Set everything the CAS probe found: the `If-Match` dialect and the
     /// DELETE verdict ([`Self::with_conditional_delete`]).
     pub fn with_profile(mut self, profile: super::if_match::ConditionalProfile) -> Self {
-        self.profile = super::if_match::ProfileCell::with(profile);
+        self.claim = self.claim.with_profile(profile);
         self
     }
 
@@ -342,226 +275,71 @@ impl S3ReferenceLock {
     /// production wiring). The cell may still be unknown: the writes then
     /// fail closed until a probe proves the bucket.
     pub fn with_profile_cell(mut self, cell: super::if_match::ProfileCell) -> Self {
-        self.profile = cell;
+        self.claim = self.claim.with_profile_cell(cell);
         self
     }
 
     pub fn with_tunables(mut self, ttl_secs: i64, acquire_timeout_secs: u64) -> Self {
         self.ttl_secs = ttl_secs.max(1);
         self.acquire_timeout = Duration::from_secs(acquire_timeout_secs.max(1));
-        self.request_timeout = lock_request_timeout(self.acquire_timeout);
+        self.claim = self
+            .claim
+            .with_request_timeout(lock_request_timeout(self.acquire_timeout));
         self
     }
 
-    /// Run one lock request under [`Self::request_timeout`].
-    async fn bounded<T>(
-        &self,
-        fut: impl Future<Output = Result<T, LeaseError>>,
-    ) -> Result<T, LeaseError> {
-        tokio::time::timeout(self.request_timeout, fut)
-            .await
-            .unwrap_or_else(|_| {
-                Err(LeaseError::Backend(format!(
-                    "the coordination bucket '{}' did not answer a lock request within {}s",
-                    self.bucket,
-                    self.request_timeout.as_secs()
-                )))
-            })
-    }
-
-    /// Read the lock. `now` is the caller's clock: the returned lock's
-    /// `expires_at` is re-based onto it from the server-clock age (see
-    /// `server_clock::effective_expires_at`), so the planners compare like
-    /// with like.
-    async fn read_lock(&self, key: &str, now: i64) -> Result<Observed, LeaseError> {
-        self.bounded(self.read_lock_unbounded(key, now)).await
-    }
-
-    async fn read_lock_unbounded(&self, key: &str, now: i64) -> Result<Observed, LeaseError> {
-        match super::server_clock::get_with_server_age(&self.client, &self.bucket, key).await {
-            Ok((out, age)) => {
-                let etag = out.e_tag().map(str::to_string).unwrap_or_default();
-                let bytes = out
-                    .body
-                    .collect()
-                    .await
-                    .map_err(|e| LeaseError::Backend(format!("lock body read: {e}")))?
-                    .into_bytes();
-                Ok(match serde_json::from_slice::<RefLock>(&bytes) {
-                    Ok(mut lock) => {
-                        lock.expires_at = super::server_clock::effective_expires_at(
-                            lock.expires_at,
-                            lock.ttl_secs,
-                            self.ttl_secs,
-                            age,
-                            now,
-                        );
-                        Observed::Held { lock, etag }
-                    }
-                    Err(_) => Observed::Corrupt { etag },
-                })
-            }
-            Err(e) => {
-                if super::cas::is_object_absent(&super::cas::sdk_error_signal(&*e)) {
-                    Ok(Observed::Absent)
-                } else {
-                    Err(LeaseError::Backend(format!("{e:?}")))
-                }
-            }
-        }
-    }
-
-    fn body_for(&self, owner: &str, epoch: u64, expires_at: i64) -> ByteStream {
-        let lock = RefLock {
+    fn body_for(&self, owner: &str, epoch: u64, expires_at: i64) -> RefLock {
+        RefLock {
             owner: owner.to_string(),
             node_id: self.node_id.clone(),
             epoch,
             expires_at,
             ttl_secs: Some(self.ttl_secs.max(1)),
-        };
-        ByteStream::from(serde_json::to_vec(&lock).unwrap_or_default())
-    }
-
-    /// One conditional PUT of the lock of `owner`; keeps the written ETag
-    /// for the release.
-    async fn put_lock(
-        &self,
-        key: &str,
-        owner: &str,
-        body: ByteStream,
-        precondition: Option<&str>,
-    ) -> Result<bool, LeaseError> {
-        let profile = self
-            .profile
-            .proven()
-            .map_err(|e| LeaseError::Backend(e.to_string()))?;
-        let outcome = self
-            .bounded(async {
-                super::cas::conditional_put_etag(
-                    &self.client,
-                    &self.bucket,
-                    key,
-                    body,
-                    precondition,
-                    profile.if_match,
-                )
-                .await
-                .map_err(LeaseError::Backend)
-            })
-            .await;
-        self.kept.note(key, owner, &outcome);
-        outcome.map(|written| written.is_some())
+        }
     }
 }
 
 impl ReferenceLock for S3ReferenceLock {
     async fn try_acquire(&self, key: &str, owner: &str, now: i64) -> Result<bool, LeaseError> {
         let expires_at = now.saturating_add(self.ttl_secs.max(1));
-        // Write first: a free lock (the common case) costs this one
-        // create-only PUT. Its 412 says that a lock object exists; only
-        // then read it, to judge it by the server clock.
-        if self
-            .put_lock(key, owner, self.body_for(owner, 1, expires_at), None)
-            .await?
-        {
-            return Ok(true);
-        }
-        let current = self.read_lock(key, now).await?;
-        match plan_lock_acquire(&current, now, owner) {
-            LockAction::Blocked => Ok(false),
-            LockAction::Adopt { etag } => {
-                self.kept.note(key, owner, &Ok::<_, ()>(Some(etag)));
-                Ok(true)
-            }
-            LockAction::Create => {
-                self.put_lock(key, owner, self.body_for(owner, 1, expires_at), None)
-                    .await
-            }
-            LockAction::Steal { etag, next_epoch } => {
-                self.put_lock(
-                    key,
-                    owner,
-                    self.body_for(owner, next_epoch, expires_at),
-                    Some(&etag),
-                )
-                .await
-            }
-        }
+        self.claim
+            .try_take(
+                key,
+                owner,
+                now,
+                self.ttl_secs,
+                |epoch| self.body_for(owner, epoch, expires_at),
+                |_: &RefLock| false,
+            )
+            .await
     }
 
     async fn release(&self, key: &str, owner: &str) -> Result<(), LeaseError> {
-        // Our last write of the lock: delete it only while it is still that
-        // write. A 412 = a peer stole it after our hold lapsed. No read, but
-        // only on a bucket that enforces the condition on DELETE.
-        let kept = self.kept.take(key, owner);
-        // A lock is held only after a write that needed a proven profile.
-        // No profile and no kept ETag: nothing of ours was written (the
-        // acquire was refused), so there is nothing to read or delete.
-        if kept.is_none() && self.profile.get().is_none() {
-            return Ok(());
-        }
-        let profile = self.profile.get().unwrap_or_default();
-        if let Some(etag) = kept.filter(|_| profile.conditional_delete) {
-            let delete = super::cas::delete_if_match(
-                &self.client,
-                &self.bucket,
-                key,
-                &etag,
-                profile.if_match,
-            );
-            let _ = self
-                .bounded(async {
-                    delete.await;
-                    Ok(())
-                })
-                .await;
-            return Ok(());
-        }
-        // No kept ETag (our last write of it lost or failed), or a bucket
-        // that may ignore `If-Match` on DELETE: read first, delete only our
-        // own LIVE lock. An expired one is free to every peer, which may
-        // steal it between this read and the delete, and a bucket that
-        // ignores the condition would then delete the peer's lock.
-        let now = crate::event_outbox::current_unix_seconds();
-        if let Observed::Held { lock, etag } = self.read_lock(key, now).await? {
-            if super::cas::read_first_release_may_delete(&lock.owner, lock.expires_at, owner, now) {
-                let delete = self
-                    .client
-                    .delete_object()
-                    .bucket(&self.bucket)
-                    .key(key)
-                    .if_match_etag(&etag, profile.if_match)
-                    .send();
-                let _ = self.bounded(async { Ok(delete.await) }).await;
-            }
-        }
-        Ok(())
+        self.claim
+            .release::<RefLock>(key, owner, self.ttl_secs)
+            .await
     }
 
     async fn renew(&self, key: &str, owner: &str, now: i64) -> Result<(), LeaseError> {
-        let current = self.read_lock(key, now).await?;
-        let RenewLockAction::Renew { etag, epoch } = plan_lock_renew(&current, now, owner) else {
-            return Err(LeaseError::Lost);
-        };
         let expires_at = now.saturating_add(self.ttl_secs.max(1));
-        let written = self
-            .put_lock(
-                key,
-                owner,
-                self.body_for(owner, epoch, expires_at),
-                Some(&etag),
-            )
+        let step = self
+            .claim
+            .renew_once(key, owner, now, self.ttl_secs, |epoch| {
+                self.body_for(owner, epoch, expires_at)
+            })
             .await?;
-        if written {
-            return Ok(());
-        }
+        let sent_etag = match step {
+            RenewStep::Written => return Ok(()),
+            RenewStep::Lost => return Err(LeaseError::Lost),
+            RenewStep::Conflict { sent_etag } => sent_etag,
+        };
         // A 412. Either a peer stole it (lost), or the PUT landed and its
         // response was lost, so the SDK retry got 412 against our own
-        // write. Read once to tell them apart (as `S3Lease::renew` does).
-        let after = self.read_lock(key, now).await?;
-        match judge_renew_conflict(&after, now, owner, &etag) {
+        // write. Read once to tell them apart.
+        let after = self.claim.read::<RefLock>(key, now, self.ttl_secs).await?;
+        match judge_renew_conflict(&after, now, owner, &sent_etag) {
             RenewConflict::Renewed { etag } => {
-                self.kept.note(key, owner, &Ok::<_, ()>(Some(etag)));
+                self.claim.keep(key, owner, etag);
                 Ok(())
             }
             RenewConflict::Lost => Err(LeaseError::Lost),
@@ -683,9 +461,13 @@ mod tests {
         assert_eq!(old.ttl_secs, None);
     }
 
+    fn plan_lock_renew(current: &Observed, now: i64, owner: &str) -> RenewAction {
+        plan_renew(current.valid(), now, owner)
+    }
+
     fn held(l: RefLock) -> Observed {
-        Observed::Held {
-            lock: l,
+        Observed::Valid {
+            body: l,
             etag: "e1".into(),
         }
     }
@@ -694,7 +476,7 @@ mod tests {
     fn acquire_free_creates() {
         assert_eq!(
             plan_lock_acquire(&Observed::Absent, 100, "me"),
-            LockAction::Create
+            TakeAction::Create
         );
     }
 
@@ -703,7 +485,7 @@ mod tests {
         let l = obj("old", "nodeB", 5, 90); // expired at now=100
         assert_eq!(
             plan_lock_acquire(&held(l), 100, "me"),
-            LockAction::Steal {
+            TakeAction::Steal {
                 etag: "e1".into(),
                 next_epoch: 6
             }
@@ -713,7 +495,7 @@ mod tests {
     #[test]
     fn acquire_live_foreign_blocks() {
         let l = obj("held", "nodeB", 5, 160); // live at now=100
-        assert_eq!(plan_lock_acquire(&held(l), 100, "me"), LockAction::Blocked);
+        assert_eq!(plan_lock_acquire(&held(l), 100, "me"), TakeAction::Blocked);
     }
 
     /// No same-node self-reclaim: two replicas can share a HOSTNAME-derived
@@ -722,7 +504,7 @@ mod tests {
     #[test]
     fn acquire_live_lock_blocks_even_the_same_node() {
         let l = obj("old-token", "nodeA", 5, 160);
-        assert_eq!(plan_lock_acquire(&held(l), 100, "me"), LockAction::Blocked);
+        assert_eq!(plan_lock_acquire(&held(l), 100, "me"), TakeAction::Blocked);
     }
 
     /// Our own live lock (a write of this hold whose response was lost) is
@@ -733,16 +515,16 @@ mod tests {
         let l = obj("hold-1", "nodeA", 5, 160);
         assert_eq!(
             plan_lock_acquire(&held(l.clone()), 100, "hold-1"),
-            LockAction::Adopt { etag: "e1".into() }
+            TakeAction::Adopt { etag: "e1".into() }
         );
         assert_eq!(
             plan_lock_acquire(&held(l), 100, "hold-2"),
-            LockAction::Blocked
+            TakeAction::Blocked
         );
         // Our own EXPIRED lock is stolen like any other (a new epoch).
         assert_eq!(
             plan_lock_acquire(&held(obj("hold-1", "nodeA", 5, 90)), 100, "hold-1"),
-            LockAction::Steal {
+            TakeAction::Steal {
                 etag: "e1".into(),
                 next_epoch: 6
             }
@@ -758,7 +540,7 @@ mod tests {
         };
         assert_eq!(
             plan_lock_acquire(&c, 100, "me"),
-            LockAction::Steal {
+            TakeAction::Steal {
                 etag: "junk".into(),
                 next_epoch: 1
             }
@@ -770,7 +552,7 @@ mod tests {
         // expires_at == now → NOT expired (strict <), so a foreign live lock
         // still blocks — the exact instant is never both live and stealable.
         let l = obj("held", "nodeB", 5, 100);
-        assert_eq!(plan_lock_acquire(&held(l), 100, "me"), LockAction::Blocked);
+        assert_eq!(plan_lock_acquire(&held(l), 100, "me"), TakeAction::Blocked);
     }
 
     #[test]
@@ -779,28 +561,25 @@ mod tests {
         // Live (and the exact expiry instant, non-strict) → renew.
         assert_eq!(
             plan_lock_renew(&held(mine.clone()), 100, "me"),
-            RenewLockAction::Renew {
+            RenewAction::Renew {
                 etag: "e1".into(),
                 epoch: 7
             }
         );
         // Lapsed → lost (a peer may already hold it).
-        assert_eq!(
-            plan_lock_renew(&held(mine), 101, "me"),
-            RenewLockAction::Lost
-        );
+        assert_eq!(plan_lock_renew(&held(mine), 101, "me"), RenewAction::Lost);
         // Stolen by another owner, gone, or corrupt → lost.
         assert_eq!(
             plan_lock_renew(&held(obj("peer", "nodeB", 8, 500)), 100, "me"),
-            RenewLockAction::Lost
+            RenewAction::Lost
         );
         assert_eq!(
             plan_lock_renew(&Observed::Absent, 100, "me"),
-            RenewLockAction::Lost
+            RenewAction::Lost
         );
         assert_eq!(
             plan_lock_renew(&Observed::Corrupt { etag: "x".into() }, 100, "me"),
-            RenewLockAction::Lost
+            RenewAction::Lost
         );
     }
 
@@ -1166,11 +945,14 @@ mod tests {
         let lapsed = serde_json::json!({
             "owner": "holder", "node_id": "node", "epoch": 1, "expires_at": now - 1, "ttl_secs": 0
         });
-        lock.client
+        lock.claim
+            .client
             .put_object()
             .bucket("coord")
             .key("k")
-            .body(ByteStream::from(serde_json::to_vec(&lapsed).unwrap()))
+            .body(aws_sdk_s3::primitives::ByteStream::from(
+                serde_json::to_vec(&lapsed).unwrap(),
+            ))
             .send()
             .await
             .unwrap();
@@ -1199,11 +981,14 @@ mod tests {
         let lapsed = serde_json::json!({
             "owner": "holder", "node_id": "node", "epoch": 1, "expires_at": now - 1, "ttl_secs": 0
         });
-        lock.client
+        lock.claim
+            .client
             .put_object()
             .bucket("coord")
             .key("k")
-            .body(ByteStream::from(serde_json::to_vec(&lapsed).unwrap()))
+            .body(aws_sdk_s3::primitives::ByteStream::from(
+                serde_json::to_vec(&lapsed).unwrap(),
+            ))
             .send()
             .await
             .unwrap();
@@ -1442,11 +1227,14 @@ mod tests {
         let lapsed = serde_json::json!({
             "owner": "holder", "node_id": "node", "epoch": 1, "expires_at": now - 1, "ttl_secs": 0
         });
-        lock.client
+        lock.claim
+            .client
             .put_object()
             .bucket("coord")
             .key("k")
-            .body(ByteStream::from(serde_json::to_vec(&lapsed).unwrap()))
+            .body(aws_sdk_s3::primitives::ByteStream::from(
+                serde_json::to_vec(&lapsed).unwrap(),
+            ))
             .send()
             .await
             .unwrap();

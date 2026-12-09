@@ -11,7 +11,7 @@
 //! coordination backend reaches here (the boot validation refuses B2/501).
 //!
 //! The DECISION logic (what action a given lease state warrants) is factored into
-//! the pure [`plan_acquire`] / [`plan_renew`] kernels so the full edge-case truth
+//! the pure [`plan_acquire`] / [`super::claim::plan_renew`] kernels so the full edge-case truth
 //! table is unit-testable without a live backend; the async methods do the I/O.
 //!
 //! Clock skew: expiry is judged by the S3 server's clock (the lease object's
@@ -23,12 +23,16 @@
 //! only when that PUT answers 412. The holder keeps the ETag of its last
 //! write, and the release is one `DELETE If-Match` on it. A free lease costs
 //! 2 requests per hold (it cost 4).
+//!
+//! The protocol is [`super::claim::Claim`]; this type is its policy: the
+//! `boot_id` reclaim rule and a renew that retries.
 
-use super::if_match::IfMatchRequest;
-use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::Client;
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+use super::claim::{plan_renew, RenewAction};
+use super::claim::{Claim, ClaimBody, ClaimRead, RenewStep, TakeAction};
 use super::lease::{CoordinationLease, LeaseError, LeaseSubsystem};
 
 /// The lease object body. `epoch` is monotonic (bumped on every steal) — a
@@ -52,6 +56,27 @@ pub struct Lease {
     pub ttl_secs: Option<i64>,
 }
 
+impl ClaimBody for Lease {
+    fn owner(&self) -> &str {
+        &self.owner
+    }
+    fn epoch(&self) -> u64 {
+        self.epoch
+    }
+    fn expires_at(&self) -> i64 {
+        self.expires_at
+    }
+    fn set_expires_at(&mut self, at: i64) {
+        self.expires_at = at;
+    }
+    fn ttl_secs(&self) -> Option<i64> {
+        self.ttl_secs
+    }
+}
+
+/// What a read of the lease key found.
+pub type LeaseRead = ClaimRead<Lease>;
+
 /// TTL for a body without `ttl_secs`, on a read that has no TTL of its own
 /// (release, `is_held`): the default lease TTL.
 const READ_TTL_SECS: i64 = 300;
@@ -61,33 +86,23 @@ const READ_TTL_SECS: i64 = 300;
 /// holds (edge case E5). Mirrors replication's heartbeat resilience.
 const RENEW_MAX_ATTEMPTS: u32 = 3;
 
-/// What `try_acquire` should do given the CURRENT lease object state.
-#[derive(Debug, PartialEq, Eq)]
-pub enum AcquireAction {
-    /// No lease object exists → create with `If-None-Match:*`.
-    Create,
-    /// A lease exists but is expired/reclaimable → steal with `If-Match(etag)`,
-    /// carrying `next_epoch`.
-    Steal { etag: String, next_epoch: u64 },
-    /// A live lease of this same owner: a write of ours whose response
-    /// was lost (the SDK retry of the PUT answered 412 against it). We
-    /// hold it; `etag` is its current ETag.
-    Adopt { etag: String },
-    /// A live lease held by someone else → do not acquire.
-    Blocked,
+/// The lease's reclaim rule: a live lease that the PREVIOUS PROCESS of this
+/// node wrote (same `node_id`, and its `boot_id` is `previous_boot_id`, the
+/// id that this node's data directory recorded before this process started)
+/// is stealable at once — the self-reclaim path (E7) lets a rebooted node
+/// take back its own still-live lease instead of waiting a full TTL. Any
+/// other live lease blocks: one written by this process (another worker in
+/// it), by a DIFFERENT node, or by a LIVE twin that shares the node id
+/// (docker `--network host`, a shared `DGP_NODE_ID`): a twin's boot id is
+/// not this node's previous one.
+fn from_my_previous_boot(lease: &Lease, my_node_id: &str, previous_boot_id: Option<&str>) -> bool {
+    lease.node_id == my_node_id
+        && !lease.boot_id.is_empty()
+        && previous_boot_id == Some(lease.boot_id.as_str())
 }
 
-/// Pure acquire decision (mirrors `job_store::try_acquire_leader_lease`'s tiling).
-///
-/// A lease is stealable when it is EXPIRED (`expires_at < now`, STRICT) OR when
-/// the PREVIOUS PROCESS of this node wrote it (same `node_id`, and its
-/// `boot_id` is `previous_boot_id`, the id that this node's data directory
-/// recorded before this process started) — the self-reclaim path (E7) lets a
-/// rebooted node take back its own still-live lease immediately instead of
-/// waiting a full TTL. Any other live lease blocks: one written by this
-/// process (another worker in it), by a DIFFERENT node, or by a LIVE twin
-/// that shares the node id (docker `--network host`, a shared `DGP_NODE_ID`):
-/// a twin's boot id is not this node's previous one.
+/// Pure acquire decision (mirrors `job_store::try_acquire_leader_lease`'s tiling):
+/// [`super::claim::plan_take_valid`] with the `from_my_previous_boot` reclaim.
 ///
 /// A live lease whose `owner` is the caller's is ours already: a write of
 /// this owner whose response was lost. Owners carry a per-task uuid
@@ -99,52 +114,10 @@ pub fn plan_acquire(
     owner: &str,
     my_node_id: &str,
     previous_boot_id: Option<&str>,
-) -> AcquireAction {
-    match current {
-        None => AcquireAction::Create,
-        Some((lease, etag)) if lease.owner == owner && lease.expires_at >= now => {
-            AcquireAction::Adopt {
-                etag: etag.to_string(),
-            }
-        }
-        Some((lease, etag)) => {
-            let expired = lease.expires_at < now;
-            let from_my_previous_boot = lease.node_id == my_node_id
-                && !lease.boot_id.is_empty()
-                && previous_boot_id == Some(lease.boot_id.as_str());
-            if expired || from_my_previous_boot {
-                AcquireAction::Steal {
-                    etag: etag.to_string(),
-                    next_epoch: lease.epoch.saturating_add(1),
-                }
-            } else {
-                AcquireAction::Blocked
-            }
-        }
-    }
-}
-
-/// What a read of the lease key found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LeaseRead {
-    Absent,
-    /// An object whose body does not parse: not a lease anybody holds.
-    Corrupt {
-        etag: String,
-    },
-    Valid {
-        lease: Lease,
-        etag: String,
-    },
-}
-
-impl LeaseRead {
-    fn valid(&self) -> Option<(&Lease, &str)> {
-        match self {
-            LeaseRead::Valid { lease, etag } => Some((lease, etag.as_str())),
-            _ => None,
-        }
-    }
+) -> TakeAction {
+    super::claim::plan_take_valid(current, now, owner, |l| {
+        from_my_previous_boot(l, my_node_id, previous_boot_id)
+    })
 }
 
 /// [`plan_acquire`] over a raw read. A corrupt body is replaced with
@@ -156,44 +129,15 @@ pub fn plan_acquire_read(
     owner: &str,
     my_node_id: &str,
     previous_boot_id: Option<&str>,
-) -> AcquireAction {
-    match current {
-        LeaseRead::Corrupt { etag } => AcquireAction::Steal {
-            etag: etag.clone(),
-            next_epoch: 1,
-        },
-        other => plan_acquire(other.valid(), now, owner, my_node_id, previous_boot_id),
-    }
-}
-
-/// What `renew` should do given the current lease object state and the renewer.
-#[derive(Debug, PartialEq, Eq)]
-pub enum RenewAction {
-    /// This owner still holds a live lease → extend with `If-Match(etag)`.
-    Renew { etag: String, epoch: u64 },
-    /// Not ours anymore (different owner) OR lapsed (`expires_at < now`) OR gone →
-    /// stop; never resurrect a lease a peer may have stolen.
-    Lost,
-}
-
-/// Pure renew decision (mirrors `job_store::renew_leader_lease`'s `>= now` +
-/// owner-match guard). A lapsed owner must NOT renew.
-pub fn plan_renew(current: Option<(&Lease, &str)>, now: i64, owner: &str) -> RenewAction {
-    match current {
-        Some((lease, etag)) if lease.owner == owner && lease.expires_at >= now => {
-            RenewAction::Renew {
-                etag: etag.to_string(),
-                epoch: lease.epoch,
-            }
-        }
-        _ => RenewAction::Lost,
-    }
+) -> TakeAction {
+    super::claim::plan_take(current, now, owner, |l| {
+        from_my_previous_boot(l, my_node_id, previous_boot_id)
+    })
 }
 
 /// Cross-instance lease over a CAS-capable coordination bucket.
 pub struct S3Lease {
-    client: Client,
-    bucket: String,
+    claim: Claim,
     /// Durable node identity (survives restart) — for self-reclaim provenance.
     node_id: String,
     /// This process's id, written into every lease body.
@@ -201,14 +145,6 @@ pub struct S3Lease {
     /// The id of this node's previous process: self-reclaim applies only to
     /// a lease it wrote. `None` = no self-reclaim (a lease frees at its TTL).
     previous_boot_id: Option<String>,
-    /// The ETag of each lease this process wrote last: the release deletes
-    /// on it without reading the lease first.
-    kept: super::cas::KeptEtags,
-    /// What the CAS probe proved about the bucket (the `If-Match` dialect
-    /// and whether DELETE enforces `If-Match`; only then may a release
-    /// delete by its kept ETag with no read). Shared with every other
-    /// coordination writer. While it is unknown, a write fails closed.
-    profile: super::if_match::ProfileCell,
 }
 
 impl S3Lease {
@@ -234,29 +170,24 @@ impl S3Lease {
         boot: super::BootIds,
     ) -> Self {
         Self {
-            client,
-            bucket,
+            claim: Claim::new(client, bucket, "lease"),
             node_id,
             boot_id: boot.current,
             previous_boot_id: boot.previous,
-            kept: Default::default(),
-            profile: Default::default(),
         }
     }
 
     /// Set what the CAS probe found about `If-Match` on DELETE. The default
     /// (`false`) reads the lease before every release.
     pub fn with_conditional_delete(mut self, enforced: bool) -> Self {
-        let mut profile = self.profile.get().unwrap_or_default();
-        profile.conditional_delete = enforced;
-        self.profile = super::if_match::ProfileCell::with(profile);
+        self.claim = self.claim.with_conditional_delete(enforced);
         self
     }
 
     /// Set everything the CAS probe found: the `If-Match` dialect and the
     /// DELETE verdict ([`Self::with_conditional_delete`]).
     pub fn with_profile(mut self, profile: super::if_match::ConditionalProfile) -> Self {
-        self.profile = super::if_match::ProfileCell::with(profile);
+        self.claim = self.claim.with_profile(profile);
         self
     }
 
@@ -264,7 +195,7 @@ impl S3Lease {
     /// production wiring). The cell may still be unknown: the writes then
     /// fail closed until a probe proves the bucket.
     pub fn with_profile_cell(mut self, cell: super::if_match::ProfileCell) -> Self {
-        self.profile = cell;
+        self.claim = self.claim.with_profile_cell(cell);
         self
     }
 
@@ -272,88 +203,15 @@ impl S3Lease {
         format!("_dgp/leases/{}/{}.json", subsystem.slug(), rule)
     }
 
-    /// Read the lease object + its ETag. The lease's `expires_at` comes back
-    /// re-based onto the caller's clock `now` from the server-clock age
-    /// (`server_clock::effective_expires_at`).
-    async fn read_lease(
-        &self,
-        key: &str,
-        now: i64,
-        node_ttl_secs: i64,
-    ) -> Result<LeaseRead, LeaseError> {
-        match super::server_clock::get_with_server_age(&self.client, &self.bucket, key).await {
-            Ok((out, age)) => {
-                let etag = out.e_tag().map(str::to_string).unwrap_or_default();
-                let bytes = out
-                    .body
-                    .collect()
-                    .await
-                    .map_err(|e| LeaseError::Backend(format!("lease body read: {e}")))?
-                    .into_bytes();
-                Ok(match serde_json::from_slice::<Lease>(&bytes) {
-                    Ok(mut lease) => {
-                        lease.expires_at = super::server_clock::effective_expires_at(
-                            lease.expires_at,
-                            lease.ttl_secs,
-                            node_ttl_secs,
-                            age,
-                            now,
-                        );
-                        LeaseRead::Valid { lease, etag }
-                    }
-                    Err(_) => LeaseRead::Corrupt { etag },
-                })
-            }
-            Err(e) => {
-                if super::cas::is_object_absent(&super::cas::sdk_error_signal(&*e)) {
-                    Ok(LeaseRead::Absent)
-                } else {
-                    Err(LeaseError::Backend(format!("{e:?}")))
-                }
-            }
-        }
-    }
-
-    fn body_for(&self, owner: &str, epoch: u64, expires_at: i64, ttl_secs: i64) -> ByteStream {
-        let lease = Lease {
+    fn body_for(&self, owner: &str, epoch: u64, expires_at: i64, ttl_secs: i64) -> Lease {
+        Lease {
             owner: owner.to_string(),
             node_id: self.node_id.clone(),
             epoch,
             expires_at,
             boot_id: self.boot_id.clone(),
             ttl_secs: Some(ttl_secs.max(1)),
-        };
-        ByteStream::from(serde_json::to_vec(&lease).unwrap_or_default())
-    }
-
-    /// PUT the lease object with a precondition. `precondition`:
-    /// `None` → `If-None-Match:*` (create-only); `Some(etag)` → `If-Match(etag)`.
-    /// Returns `Ok(true)` on success, `Ok(false)` on a 412 (lost the race),
-    /// `Err` on any other failure. Keeps the written ETag for the release.
-    async fn put_lease(
-        &self,
-        key: &str,
-        owner: &str,
-        body: ByteStream,
-        precondition: Option<&str>,
-    ) -> Result<bool, LeaseError> {
-        let profile = self
-            .profile
-            .proven()
-            .map_err(|e| LeaseError::Backend(e.to_string()))?;
-        let outcome = super::cas::conditional_put_etag(
-            &self.client,
-            &self.bucket,
-            key,
-            body,
-            precondition,
-            profile.if_match,
-        )
-        .await;
-        self.kept.note(key, owner, &outcome);
-        outcome
-            .map(|written| written.is_some())
-            .map_err(LeaseError::Backend)
+        }
     }
 }
 
@@ -368,51 +226,18 @@ impl CoordinationLease for S3Lease {
     ) -> Result<bool, LeaseError> {
         let key = Self::object_key(subsystem, rule);
         let expires_at = now.saturating_add(ttl_secs.max(1));
-        // Write first: a free lease costs this one create-only PUT. Its 412
-        // says that a lease object exists; only then read it.
-        if self
-            .put_lease(
+        self.claim
+            .try_take(
                 &key,
                 owner,
-                self.body_for(owner, 1, expires_at, ttl_secs),
-                None,
+                now,
+                ttl_secs,
+                |epoch| self.body_for(owner, epoch, expires_at, ttl_secs),
+                |l: &Lease| {
+                    from_my_previous_boot(l, &self.node_id, self.previous_boot_id.as_deref())
+                },
             )
-            .await?
-        {
-            return Ok(true);
-        }
-        let current = self.read_lease(&key, now, ttl_secs).await?;
-        match plan_acquire_read(
-            &current,
-            now,
-            owner,
-            &self.node_id,
-            self.previous_boot_id.as_deref(),
-        ) {
-            AcquireAction::Blocked => Ok(false),
-            AcquireAction::Adopt { etag } => {
-                self.kept.note(&key, owner, &Ok::<_, ()>(Some(etag)));
-                Ok(true)
-            }
-            AcquireAction::Create => {
-                self.put_lease(
-                    &key,
-                    owner,
-                    self.body_for(owner, 1, expires_at, ttl_secs),
-                    None,
-                )
-                .await
-            }
-            AcquireAction::Steal { etag, next_epoch } => {
-                self.put_lease(
-                    &key,
-                    owner,
-                    self.body_for(owner, next_epoch, expires_at, ttl_secs),
-                    Some(&etag),
-                )
-                .await
-            }
-        }
+            .await
     }
 
     async fn renew(
@@ -441,36 +266,20 @@ impl CoordinationLease for S3Lease {
             let elapsed_secs = started.elapsed().as_secs() as i64;
             let effective_now = now.saturating_add(elapsed_secs);
             let expires_at = effective_now.saturating_add(ttl_secs.max(1));
-            let current = match self.read_lease(&key, effective_now, ttl_secs).await {
-                Ok(c) => c,
-                Err(e) => {
-                    last_err = Some(e);
-                    continue;
-                }
-            };
-            match plan_renew(current.valid(), effective_now, owner) {
-                RenewAction::Lost => return Err(LeaseError::Lost),
-                RenewAction::Renew { etag, epoch } => {
-                    match self
-                        .put_lease(
-                            &key,
-                            owner,
-                            self.body_for(owner, epoch, expires_at, ttl_secs),
-                            Some(&etag),
-                        )
-                        .await
-                    {
-                        Ok(true) => return Ok(()),
-                        // 412 here = a concurrent writer moved the etag. Re-read
-                        // and re-evaluate: either we still own it (rare same-owner
-                        // double-renew race) or we were stolen (→ Lost next pass).
-                        Ok(false) => continue,
-                        Err(e) => {
-                            last_err = Some(e);
-                            continue;
-                        }
-                    }
-                }
+            let step = self
+                .claim
+                .renew_once(&key, owner, effective_now, ttl_secs, |epoch| {
+                    self.body_for(owner, epoch, expires_at, ttl_secs)
+                })
+                .await;
+            match step {
+                Ok(RenewStep::Written) => return Ok(()),
+                Ok(RenewStep::Lost) => return Err(LeaseError::Lost),
+                // 412 here = a concurrent writer moved the etag. Re-read
+                // and re-evaluate: either we still own it (rare same-owner
+                // double-renew race) or we were stolen (→ Lost next pass).
+                Ok(RenewStep::Conflict { .. }) => continue,
+                Err(e) => last_err = Some(e),
             }
         }
         // Exhausted retries on transient errors: report the error so the caller
@@ -487,37 +296,9 @@ impl CoordinationLease for S3Lease {
         owner: &str,
     ) -> Result<(), LeaseError> {
         let key = Self::object_key(subsystem, rule);
-        // Owner-scoped release: only delete the object if WE still own it, so a
-        // release can't clobber a lease a peer legitimately stole. Our last
-        // write of it: delete it only while it is still that write (a 412 =
-        // stolen). No read, but only on a bucket that enforces the condition
-        // on DELETE.
-        let kept = self.kept.take(&key, owner);
-        // A lease is held only after a write that needed a proven profile.
-        let profile = self.profile.get().unwrap_or_default();
-        if let Some(etag) = kept.filter(|_| profile.conditional_delete) {
-            super::cas::delete_if_match(&self.client, &self.bucket, &key, &etag, profile.if_match)
-                .await;
-            return Ok(());
-        }
-        // No kept ETag (our last write of it lost or failed), or a bucket
-        // that may ignore `If-Match` on DELETE: read first, delete only our
-        // own LIVE lease (see `cas::read_first_release_may_delete`).
-        let now = crate::event_outbox::current_unix_seconds();
-        if let LeaseRead::Valid { lease, etag } = self.read_lease(&key, now, READ_TTL_SECS).await? {
-            if super::cas::read_first_release_may_delete(&lease.owner, lease.expires_at, owner, now)
-            {
-                let _ = self
-                    .client
-                    .delete_object()
-                    .bucket(&self.bucket)
-                    .key(&key)
-                    .if_match_etag(&etag, profile.if_match)
-                    .send()
-                    .await;
-            }
-        }
-        Ok(())
+        self.claim
+            .release::<Lease>(&key, owner, READ_TTL_SECS)
+            .await
     }
 
     async fn is_held(
@@ -530,7 +311,8 @@ impl CoordinationLease for S3Lease {
         // Held = the lease object exists AND hasn't lapsed. A transient read
         // error is surfaced (the caller treats an Err conservatively).
         Ok(self
-            .read_lease(&key, now, READ_TTL_SECS)
+            .claim
+            .read::<Lease>(&key, now, READ_TTL_SECS)
             .await?
             .valid()
             .is_some_and(|(lease, _etag)| lease.expires_at >= now))
@@ -647,6 +429,7 @@ mod tests {
             "boot_id": "boot-old", "ttl_secs": 0
         });
         lease
+            .claim
             .client
             .put_object()
             .bucket("coord")
@@ -733,6 +516,7 @@ mod tests {
             "boot_id": "boot-old", "ttl_secs": 0
         });
         lease
+            .claim
             .client
             .put_object()
             .bucket("coord")
@@ -765,11 +549,11 @@ mod tests {
         )
         .with_profile(Default::default());
         let key = S3Lease::object_key(LeaseSubsystem::Replication, "r");
-        let read = l.read_lease(&key, now, 300).await.unwrap();
+        let read = l.claim.read::<Lease>(&key, now, 300).await.unwrap();
         assert!(matches!(read, LeaseRead::Corrupt { .. }), "{read:?}");
         assert!(matches!(
             plan_acquire_read(&read, now, "peer", "nodeA", None),
-            AcquireAction::Steal { next_epoch: 1, .. }
+            TakeAction::Steal { next_epoch: 1, .. }
         ));
     }
 
@@ -834,7 +618,7 @@ mod tests {
     fn acquire_free_lease_creates() {
         assert_eq!(
             plan_acquire(None, 100, "me", "nodeA", None),
-            AcquireAction::Create
+            TakeAction::Create
         );
     }
 
@@ -843,7 +627,7 @@ mod tests {
         let l = lease("old", "nodeB", 5, 90); // expired at now=100
         assert_eq!(
             plan_acquire(Some((&l, "etag1")), 100, "me", "nodeA", None),
-            AcquireAction::Steal {
+            TakeAction::Steal {
                 etag: "etag1".into(),
                 next_epoch: 6
             }
@@ -855,7 +639,7 @@ mod tests {
         let l = lease("held", "nodeB", 5, 160); // live at now=100
         assert_eq!(
             plan_acquire(Some((&l, "etag1")), 100, "me", "nodeA", None),
-            AcquireAction::Blocked
+            TakeAction::Blocked
         );
     }
 
@@ -866,7 +650,7 @@ mod tests {
         let l = lease("old-task", "nodeA", 5, 160); // live, written by boot-old
         assert_eq!(
             plan_acquire(Some((&l, "etag1")), 100, "me", "nodeA", Some("boot-old")),
-            AcquireAction::Steal {
+            TakeAction::Steal {
                 etag: "etag1".into(),
                 next_epoch: 6
             }
@@ -881,7 +665,7 @@ mod tests {
         let l = lease("scheduler", "nodeA", 5, 160);
         assert_eq!(
             plan_acquire(Some((&l, "etag1")), 100, "me", "nodeA", Some("boot-before")),
-            AcquireAction::Blocked
+            TakeAction::Blocked
         );
         // An empty boot id is never ours.
         let old = Lease {
@@ -890,7 +674,7 @@ mod tests {
         };
         assert_eq!(
             plan_acquire(Some((&old, "etag1")), 100, "me", "nodeA", Some("")),
-            AcquireAction::Blocked
+            TakeAction::Blocked
         );
     }
 
@@ -915,16 +699,16 @@ mod tests {
                 "shared-host",
                 Some("boot-p2-prev")
             ),
-            AcquireAction::Blocked
+            TakeAction::Blocked
         );
         assert_eq!(
             plan_acquire(Some((&p1, "e1")), 100, "me", "shared-host", None),
-            AcquireAction::Blocked
+            TakeAction::Blocked
         );
         // It expires as usual.
         assert!(matches!(
             plan_acquire(Some((&p1, "e1")), 401, "me", "shared-host", None),
-            AcquireAction::Steal { .. }
+            TakeAction::Steal { .. }
         ));
     }
 
@@ -935,7 +719,7 @@ mod tests {
         let l = lease("held", "nodeB", 5, 100);
         assert_eq!(
             plan_acquire(Some((&l, "e")), 100, "me", "nodeA", None),
-            AcquireAction::Blocked
+            TakeAction::Blocked
         );
     }
 
@@ -946,19 +730,19 @@ mod tests {
         };
         assert_eq!(
             plan_acquire_read(&c, 100, "me", "nodeA", None),
-            AcquireAction::Steal {
+            TakeAction::Steal {
                 etag: "junk".into(),
                 next_epoch: 1
             }
         );
         // A valid read still goes through the normal truth table.
         let live = LeaseRead::Valid {
-            lease: lease("held", "nodeB", 5, 160),
+            body: lease("held", "nodeB", 5, 160),
             etag: "e".into(),
         };
         assert_eq!(
             plan_acquire_read(&live, 100, "me", "nodeA", None),
-            AcquireAction::Blocked
+            TakeAction::Blocked
         );
     }
 
@@ -1023,7 +807,7 @@ mod tests {
 
     #[test]
     fn renew_absent_lease_is_lost() {
-        assert_eq!(plan_renew(None, 100, "me"), RenewAction::Lost);
+        assert_eq!(plan_renew::<Lease>(None, 100, "me"), RenewAction::Lost);
     }
 
     #[test]
