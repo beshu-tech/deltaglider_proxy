@@ -358,6 +358,10 @@ export function kindLabel(kind: JobKind): string {
       return 'Heal metadata';
     case 'delete':
       return 'Delete';
+    case 'copy':
+      return 'Copy';
+    case 'move':
+      return 'Move';
     default:
       return kind;
   }
@@ -985,6 +989,10 @@ function kindWords(kind: JobKind, verb?: LifecycleVerb): KindWords {
       return { done: 'copied', skipped: 'already on the target', nothing: 'nothing to copy' };
     case 'delete':
       return { done: 'deleted', skipped: 'skipped', nothing: 'nothing to delete' };
+    case 'copy':
+      return { done: 'copied', skipped: 'kept an existing object', nothing: 'nothing to copy' };
+    case 'move':
+      return { done: 'copied', skipped: 'kept an existing object', nothing: 'nothing to move' };
     default:
       return { done: 'processed', skipped: 'skipped', nothing: 'nothing to do' };
   }
@@ -1343,6 +1351,11 @@ export function oneOffDefinition(row: JobRow, nowSec: number): Array<[string, st
       ]);
     if (typeof d.delete_source === 'boolean')
       out.push(['Source copy', d.delete_source ? 'deleted after the switch' : 'kept after the switch']);
+  } else if (row.kind === 'copy' || row.kind === 'move') {
+    const prefix = typeof d.dest_prefix === 'string' ? d.dest_prefix : '';
+    out.push(['Destination', `${row.scope.target ?? ''}/${prefix}`]);
+    if (typeof d.no_overwrite === 'boolean')
+      out.push(['Existing objects', d.no_overwrite ? 'kept, except the ones chosen to replace' : 'replaced']);
   } else if (row.scope.target) {
     out.push(['Target', row.scope.target]);
   }

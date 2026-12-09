@@ -11,7 +11,7 @@ import BackfillMetadataModal from '../components/BackfillMetadataModal';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
-const START = '/_/api/admin/jobs/backfill-metadata';
+const START = '/_/api/admin/jobs';
 let http: ReturnType<typeof mockFetch>;
 
 beforeEach(() => {
@@ -59,5 +59,5 @@ test('after a partial start only the failed buckets stay checked', async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: /Start now \(1 bucket\)/ })).not.toHaveClass('ant-btn-loading'));
   fireEvent.click(screen.getByRole('button', { name: /Start now \(1 bucket\)/ }));
   await waitFor(() => expect(http.callsTo('POST', START)).toHaveLength(2));
-  expect(http.callsTo('POST', START)[1].body).toMatchObject({ buckets: ['downloads'] });
+  expect(http.callsTo('POST', START)[1].body).toMatchObject({ kind: 'backfill-metadata', params: { buckets: ['downloads'] } });
 });

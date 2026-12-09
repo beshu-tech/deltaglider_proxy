@@ -20,7 +20,7 @@ import { bucketKeyEff, eff } from '../test/encryption';
 
 const SECTION = '/_/api/admin/config/section/storage';
 const VALIDATE = '/_/api/admin/config/section/storage/validate';
-const REENCRYPT = '/_/api/admin/jobs/reencrypt';
+const REENCRYPT = '/_/api/admin/jobs';
 const RUN = 'a'.repeat(32);
 
 function view(over: Partial<ConversionView> = {}): ConversionView {
@@ -173,7 +173,7 @@ test('no job on this node: Resume starts the re-encrypt job of the bucket', asyn
   expect(row).toHaveTextContent(/this proxy runs no re-encrypt job/);
   await user.click(within(row).getByRole('button', { name: 'Resume the conversion of db-archive' }));
   await waitFor(() => expect(http.callsTo('POST', REENCRYPT)).toHaveLength(1));
-  expect(http.callsTo('POST', REENCRYPT)[0].body).toEqual({ buckets: ['db-archive'], open_window: true });
+  expect(http.callsTo('POST', REENCRYPT)[0].body).toEqual({ kind: 'reencrypt', params: { buckets: ['db-archive'], open_window: true } });
 });
 
 test('a failed job offers Resume', () => {
@@ -370,7 +370,7 @@ test('review 2: Resume of a versioned bucket asks about the old versions and sen
   await user.click(box);
   await user.click(within(dialog).getByRole('button', { name: 'Resume' }));
   await waitFor(() => expect(http.callsTo('POST', REENCRYPT)).toHaveLength(1));
-  expect(http.callsTo('POST', REENCRYPT)[0].body).toEqual({ buckets: ['db-archive'], purge_plaintext_versions: true, open_window: true });
+  expect(http.callsTo('POST', REENCRYPT)[0].body).toEqual({ kind: 'reencrypt', params: { buckets: ['db-archive'], purge_plaintext_versions: true, open_window: true } });
 });
 
 test('review 2: Resume of a bucket without versions is one click', async () => {
@@ -379,7 +379,7 @@ test('review 2: Resume of a bucket without versions is one click', async () => {
   await user.click(screen.getByRole('button', { name: /^Resume/ }));
   await waitFor(() => expect(http.callsTo('POST', REENCRYPT)).toHaveLength(1));
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(http.callsTo('POST', REENCRYPT)[0].body).toEqual({ buckets: ['db-archive'], open_window: true });
+  expect(http.callsTo('POST', REENCRYPT)[0].body).toEqual({ kind: 'reencrypt', params: { buckets: ['db-archive'], open_window: true } });
 });
 
 /** ARCH F-03: a failed versioning read is not "no versions": Resume shows
@@ -394,7 +394,7 @@ test('a failed versioning read: Resume shows the error and asks about the old ve
   expect(box).not.toBeChecked();
   await user.click(within(dialog).getByRole('button', { name: 'Resume' }));
   await waitFor(() => expect(http.callsTo('POST', REENCRYPT)).toHaveLength(1));
-  expect(http.callsTo('POST', REENCRYPT)[0].body).toEqual({ buckets: ['db-archive'], open_window: true });
+  expect(http.callsTo('POST', REENCRYPT)[0].body).toEqual({ kind: 'reencrypt', params: { buckets: ['db-archive'], open_window: true } });
 });
 
 /** Finding 4: the versioning note shows once, in plain words. */

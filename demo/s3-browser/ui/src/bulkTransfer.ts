@@ -1,28 +1,23 @@
 /**
- * Bulk copy and move in batches, and the words the browser shows after one.
+ * Bulk copy and move as one server job, and the words the browser shows
+ * after one.
  *
- * React-free and fetch-free (the batch request is injected) so the node
- * unit project tests it — see src/__tests__/bulkTransfer.test.ts. The hook
- * (useS3Browser.bulkCopy / bulkMove) owns the run; BulkActionBar shows it.
+ * React-free and fetch-free (the job API is injected) so the node unit
+ * project tests it — see src/__tests__/bulkTransfer.test.ts. The hook
+ * (useBulkActions) owns the run; BulkActionBar shows it.
  */
-import { type BulkAction, UNIT, count, keepFailures, sendInBatches } from './bulkBatches';
+import { UNIT, count, keepFailures } from './bulkBatches';
+import type { BulkAction } from './bulkBatches';
 import type { ExpandedItem } from './bulkSelection';
+import type { BulkJob, JobStarted, TransferJobRequest } from './adminApi/bulkObjects';
 import { noun } from './utils';
 
 type TransferAction = Extract<BulkAction, 'copy' | 'move'>;
 
-/** The answer of `POST /api/admin/objects/copy` (`deleted` only from `/move`). */
-export interface TransferBatchResult {
-  succeeded: number;
-  failed: number;
-  /** Move: the sources removed. A batch with a failed copy removes none of its sources. */
-  deleted?: number;
-  /** Move: items whose destination is their own source. They already are
-   *  where the move sends them, so the server deletes no source for them. */
-  in_place?: number;
-  /** Items the server left out because a `no_overwrite` write found an object at the destination. */
-  skipped?: number;
-  failures: { source_key: string; dest_key: string; error: string }[];
+interface TransferFailure {
+  source_key: string;
+  dest_key: string;
+  error: string;
 }
 
 export interface BulkTransferOutcome {
@@ -36,71 +31,97 @@ export interface BulkTransferOutcome {
   deleted: number;
   /** Move: items that already were at their destination (absent = 0). */
   inPlace?: number;
-  failures: TransferBatchResult['failures'];
-  /** The user stopped the run; the items after the last finished batch were not sent. */
+  failures: TransferFailure[];
+  /** The user stopped the job; the items it did not reach were not copied. */
   cancelled: boolean;
   /** Items the server left out because an object already existed at the destination (part of `total`; absent = 0). */
   skipped?: number;
 }
 
 interface TransferProgress {
-  /** Items sent so far. */
+  /** Items the job finished so far. */
   done: number;
   /** Objects copied (copy) or moved (move) so far. */
   went: number;
 }
 
-/**
- * Send `items` to `sendBatch` in batches (see `sendInBatches`) and add up the
- * answers. For a move, the server removes a batch's sources only when every
- * copy of that batch succeeded.
- */
-export async function transferInBatches(
-  action: TransferAction,
-  items: ExpandedItem[],
-  sendBatch: (batch: ExpandedItem[]) => Promise<TransferBatchResult>,
-  { batchSize, signal, onBatch }: { batchSize?: number; signal?: AbortSignal; onBatch?: (progress: TransferProgress) => void } = {},
-): Promise<BulkTransferOutcome> {
+/** The job API that `runTransferJob` drives (`adminApi/bulkObjects`). */
+export interface TransferJobApi {
+  start: (action: TransferAction, req: TransferJobRequest) => Promise<JobStarted>;
+  get: (id: number) => Promise<BulkJob>;
+  cancel: (id: number) => Promise<unknown>;
+  /** Pause between two reads of the job. */
+  wait: (ms: number) => Promise<void>;
+}
+
+const SETTLED = new Set(['completed', 'failed', 'cancelled']);
+
+/** The outcome that a job view reports. */
+function transferOutcomeOf(action: TransferAction, total: number, { job, failures }: BulkJob): BulkTransferOutcome {
   const outcome: BulkTransferOutcome = {
     action,
-    total: items.length,
-    succeeded: 0,
-    failed: 0,
-    deleted: 0,
+    total,
+    succeeded: job.objects_done,
+    failed: job.objects_failed,
+    deleted: action === 'move' ? (job.objects_deleted ?? 0) : 0,
     failures: [],
-    cancelled: false,
+    cancelled: job.status === 'cancelled',
   };
-  const { cancelled } = await sendInBatches(items, sendBatch, {
-    batchSize,
-    signal,
-    onAnswer: (answer, done) => {
-      outcome.succeeded += answer.succeeded;
-      outcome.failed += answer.failed;
-      if (action === 'move') outcome.deleted += answer.deleted ?? 0;
-      if (action === 'move' && answer.in_place) outcome.inPlace = (outcome.inPlace ?? 0) + answer.in_place;
-      if (answer.skipped) outcome.skipped = (outcome.skipped ?? 0) + answer.skipped;
-      keepFailures(outcome.failures, answer.failures);
-      onBatch?.({ done, went: transferred(outcome) });
-    },
-  });
-  return { ...outcome, cancelled };
+  if (action === 'move' && job.objects_in_place) outcome.inPlace = job.objects_in_place;
+  if (job.objects_skipped) outcome.skipped = job.objects_skipped;
+  keepFailures(
+    outcome.failures,
+    failures.map((f) => ({ source_key: f.key, dest_key: f.detail ?? '', error: f.error })),
+  );
+  return outcome;
 }
 
 /**
- * One batch sent as several requests (the items that may replace an object,
- * and the ones that may not): the answers added up, as one answer.
+ * Copy or move `items` as ONE server job and follow it to its end. Every
+ * item goes with `no_overwrite`; an item in `replace` may replace the object
+ * at its destination. An abort asks the server to cancel the job, which
+ * stops after the page in flight. A move deletes the sources of a page only
+ * when every copy of that page landed. A job that failed with no failed
+ * item (its user lost the rights, for example) rejects.
  */
-export function mergeBatchResults(answers: TransferBatchResult[]): TransferBatchResult {
-  const merged: TransferBatchResult = { succeeded: 0, failed: 0, failures: [] };
-  for (const a of answers) {
-    merged.succeeded += a.succeeded;
-    merged.failed += a.failed;
-    merged.failures.push(...a.failures);
-    if (a.deleted !== undefined) merged.deleted = (merged.deleted ?? 0) + a.deleted;
-    if (a.in_place !== undefined) merged.in_place = (merged.in_place ?? 0) + a.in_place;
-    if (a.skipped !== undefined) merged.skipped = (merged.skipped ?? 0) + a.skipped;
+export async function runTransferJob(
+  action: TransferAction,
+  items: ExpandedItem[],
+  target: { sourceBucket: string; destBucket: string; destPrefix: string },
+  replace: Set<string>,
+  api: TransferJobApi,
+  { signal, onProgress, pollMs = 1000 }: { signal?: AbortSignal; onProgress?: (p: TransferProgress) => void; pollMs?: number } = {},
+): Promise<BulkTransferOutcome> {
+  const { job_id } = await api.start(action, {
+    source_bucket: target.sourceBucket,
+    dest_bucket: target.destBucket,
+    dest_prefix: target.destPrefix,
+    items: items.map(({ source, relative }) =>
+      replace.has(source) ? { source_key: source, relative, replace: true } : { source_key: source, relative },
+    ),
+    no_overwrite: true,
+  });
+  let cancelAsked = false;
+  for (;;) {
+    if (signal?.aborted && !cancelAsked) {
+      cancelAsked = true;
+      await api.cancel(job_id);
+    }
+    const view = await api.get(job_id);
+    const outcome = transferOutcomeOf(action, items.length, view);
+    const { job } = view;
+    const done = Math.min(items.length, job.objects_done + job.objects_failed + job.objects_skipped);
+    onProgress?.({ done, went: transferred(outcome) });
+    if (SETTLED.has(job.status)) {
+      if (job.status === 'failed' && outcome.failed === 0) {
+        throw new Error(
+          `The ${action} job stopped after ${count(transferred(outcome))} of ${count(items.length)} objects. An administrator sees why on the Jobs page.`,
+        );
+      }
+      return outcome;
+    }
+    await api.wait(pollMs);
   }
-  return merged;
 }
 
 /** Objects that got where they were sent: copies, or for a move the removed
@@ -111,7 +132,7 @@ function transferred(o: Pick<BulkTransferOutcome, 'action' | 'succeeded' | 'dele
 
 /**
  * Why the whole plan cannot run, or null. The server checks the same two
- * rules, but only inside one request; a batch cannot see the others:
+ * rules before it starts the job:
  * - two items to one destination key (the second overwrites the first);
  * - in the same bucket, a destination that is another selected object
  *   (it is overwritten before it is copied, and a move then deletes it).
@@ -164,7 +185,7 @@ function transferOutcomeMessage(o: BulkTransferOutcome): { type: 'success' | 'in
   const went = transferred(o);
   const unit = UNIT[o.action];
   const items = `${count(attempted)} ${noun(attempted, unit)}`;
-  // A move whose copy succeeded but whose source stayed: a batch with a
+  // A move whose copy succeeded but whose source stayed: a page with a
   // failed copy keeps all its sources.
   // An item already at its destination is not "kept in the source": the
   // move had nothing to do for it.
@@ -184,7 +205,7 @@ function transferOutcomeMessage(o: BulkTransferOutcome): { type: 'success' | 'in
   if (o.failed > 0) {
     const first = o.failures[0];
     const example = first ? `, for example ${first.source_key}: ${first.error.replace(/[.\s]+$/, '')}` : '';
-    const why = kept > 0 ? ' A batch with a failed copy keeps all its sources.' : '';
+    const why = kept > 0 ? ' A page of objects with a failed copy keeps all its sources.' : '';
     return {
       type: 'warning',
       text: `${count(went)} of ${items} ${past}. ${count(o.failed)} failed${example}.${keptText}${why}`,

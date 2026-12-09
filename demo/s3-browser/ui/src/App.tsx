@@ -91,7 +91,7 @@ export default function App() {
   // working — only write affordances are disabled below.
   const bucketStatusQuery = useBucketMaintenance(view === 'browser' ? activeBucket || null : null);
   const bucketStatus = bucketStatusQuery.data;
-  const runningDeletes = useMemo(() => bucketStatus?.deletes ?? [], [bucketStatus]);
+  const runningBulk = useMemo(() => bucketStatus?.bulk ?? [], [bucketStatus]);
   // The server's write gate decides: a migration that is being cancelled
   // (or cleans up after the switch) no longer blocks writes, so Upload and
   // Delete come back while its row is still active.
@@ -328,9 +328,9 @@ export default function App() {
   }, [changeS3Bucket]);
 
   const currentAccessKey = getCredentials().accessKeyId || undefined;
-  // A running delete removes objects page by page: reload the listing each
+  // A running bulk job changes objects page by page: reload the listing each
   // time it reports progress, and once more when it ends.
-  const deleteProgress = runningDeletes.map((j) => `${j.id}:${j.objects_done}`).join(',');
+  const deleteProgress = runningBulk.map((j) => `${j.id}:${j.objects_done}`).join(',');
   const { mutate: reloadListing } = s3;
   const seenDeleteProgress = useRef(deleteProgress);
   useEffect(() => {
@@ -493,7 +493,7 @@ export default function App() {
         identity={identity}
         jobs={{
           active: bucketStatus?.active ?? null,
-          deletes: runningDeletes,
+          bulk: runningBulk,
           writesBlocked: bucketBusy,
           refetch: () => void bucketStatusQuery.refetch(),
         }}

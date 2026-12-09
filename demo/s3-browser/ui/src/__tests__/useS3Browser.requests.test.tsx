@@ -34,7 +34,7 @@ import { folderRowKey } from '../rowKey';
 
 const SAVINGS = '/_/api/admin/deltaspace/savings';
 const LIST = '/_/api/admin/objects/list';
-const DELETE_JOB = '/_/api/admin/objects/delete-jobs';
+const DELETE_JOB = '/_/api/admin/jobs';
 
 const savings = json({
   bucket: 'releases',

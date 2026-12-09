@@ -35,7 +35,7 @@ function backend(name: string, type: string, encryption: object, health?: object
   };
 }
 
-const MIGRATE = '/_/api/admin/buckets/releases/migrate';
+const MIGRATE = '/_/api/admin/jobs';
 let http: ReturnType<typeof mockFetch>;
 
 /** The server's answer for `releases`: by default it inherits the
@@ -83,7 +83,10 @@ describe('MigrateBucketModal destination mode', () => {
     fireEvent.click(startButton());
     await waitFor(() => expect(http.callsTo('POST', MIGRATE)).toHaveLength(1));
     expect(http.callsTo('POST', MIGRATE)[0].headers['x-dgp-confirm-encryption-downgrade']).toBeUndefined();
-    expect(http.callsTo('POST', MIGRATE)[0].body).toEqual({ target_backend: 'local-disk', delete_source: false, target: 'empty' });
+    expect(http.callsTo('POST', MIGRATE)[0].body).toEqual({
+      kind: 'migrate',
+      params: { bucket: 'releases', target_backend: 'local-disk', delete_source: false, target: 'empty' },
+    });
   });
 
   test('exact mirror warns and sends target: mirror', async () => {
@@ -95,7 +98,7 @@ describe('MigrateBucketModal destination mode', () => {
     expect(await screen.findByText(/are deleted before the switch-over/i)).toBeTruthy();
     fireEvent.click(startButton());
     await waitFor(() => expect(http.callsTo('POST', MIGRATE)).toHaveLength(1));
-    expect(http.callsTo('POST', MIGRATE)[0].body).toMatchObject({ target: 'mirror' });
+    expect(http.callsTo('POST', MIGRATE)[0].body).toMatchObject({ params: { target: 'mirror' } });
   });
 });
 

@@ -3,26 +3,21 @@ import { message } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../queries/keys';
 import { getBucket, listDirectKeys } from '../s3client';
-import { bulkCopyObjects, startDeleteJob, bulkMoveObjects, bulkZipDownloadUrl, listAllUnderPrefix } from '../adminApi';
+import { startDeleteJob, bulkZipDownloadUrl, listAllUnderPrefix } from '../adminApi';
+import { TRANSFER_POLL_MS, transferJobs } from './transferJobs';
 import { isSessionExpired } from '../errorHandling';
 import { type ExpandedItem, MAX_BULK_OBJECTS, expandSelection } from '../bulkSelection';
 import { type RowKey, splitRowKeys } from '../rowKey';
 import { type BulkAction, type BulkProgress, BulkActionFailed } from '../bulkBatches';
 import type { DeleteJobOutcome, DeletePlanSummary } from '../bulkDelete';
-import {
-  type BulkTransferOutcome,
-  type TransferBatchResult,
-  mergeBatchResults,
-  transferInBatches,
-  transferPlanError,
-} from '../bulkTransfer';
+import { type BulkTransferOutcome, runTransferJob, transferPlanError } from '../bulkTransfer';
 import { type ConflictResolver, findConflicts, overwriteSources } from '../bulkConflicts';
 import { downloadZip as saveZip, zipPreflightError } from '../zipDownload';
 
 interface BulkOptions {
   selectedKeys: Set<RowKey>;
   clearSelection: () => void;
-  /** Reload the listing only (after each batch of a move). */
+  /** Reload the listing only (after each page of a move). */
   refresh: () => void;
   /** Reload the listing and the savings chip (once, when a run ends). */
   mutate: () => void;
@@ -203,9 +198,9 @@ export function useBulkActions({ selectedKeys, clearSelection, refresh, mutate }
    * (`foo/bar/a.txt` lands at `destPrefix + foo/bar/a.txt`); a selected object
    * lands under its basename. The listing stops once the selection passes
    * the server's cap (MAX_BULK_OBJECTS), and the whole plan is checked before
-   * the first batch: the server sees one batch at a time. For a move, the
-   * server removes a batch's sources only when every copy of that batch
-   * succeeded.
+   * the job starts. ONE server job copies or moves every item, a page of 500
+   * at a time; the run follows it to its end. For a move, the server removes
+   * a page's sources only when every copy of that page succeeded.
    *
    * Nothing is written over an existing object unasked (F17), and the
    * SERVER keeps that promise: every item that the user did not allow to
@@ -230,7 +225,6 @@ export function useBulkActions({ selectedKeys, clearSelection, refresh, mutate }
       // Snapshot the source bucket ONCE so the listing and the requests run
       // against the same bucket even if the user switches buckets mid-run.
       const sourceBucket = getBucket();
-      const request = action === 'copy' ? bulkCopyObjects : bulkMoveObjects;
       // The sources the user allowed to replace an existing object.
       let replace = new Set<string>();
       return runBulk<BulkTransferOutcome>(action, {
@@ -260,27 +254,25 @@ export function useBulkActions({ selectedKeys, clearSelection, refresh, mutate }
           replace = overwriteSources(conflicts, choice);
           return items;
         },
-        send: async (items, signal, sent) =>
-          transferInBatches(
+        send: async (items, signal, sent, progress) => {
+          let lastDone = 0;
+          const outcome = await runTransferJob(
             action,
             items,
-            async (batch) => {
-              const body = (part: typeof batch, noOverwrite: boolean) => ({
-                source_bucket: sourceBucket,
-                dest_bucket: destBucket,
-                dest_prefix: destPrefix,
-                items: part.map(({ source, relative }) => ({ source_key: source, relative })),
-                no_overwrite: noOverwrite,
-              });
-              const mayReplace = batch.filter((i) => replace.has(i.source));
-              const mayNot = batch.filter((i) => !replace.has(i.source));
-              const answers: TransferBatchResult[] = [];
-              if (mayNot.length > 0) answers.push(await request(body(mayNot, true)));
-              if (mayReplace.length > 0) answers.push(await request(body(mayReplace, false)));
-              return mergeBatchResults(answers);
+            { sourceBucket, destBucket, destPrefix },
+            replace,
+            transferJobs,
+            {
+              signal,
+              pollMs: TRANSFER_POLL_MS,
+              // A move's listing reloads only when a page ends, not on every read.
+              onProgress: (p) => (p.done === lastDone ? progress(p.done, p.went) : sent((lastDone = p.done), p.went)),
             },
-            { signal, onBatch: (p) => sent(p.done, p.went) },
-          ),
+          );
+          // The bucket status lists the job while it runs.
+          void queryClient.invalidateQueries({ queryKey: qk.maintenance.bucket(sourceBucket) });
+          return outcome;
+        },
         cancelledWhileListing: () => ({
           action,
           total: 0,
@@ -294,7 +286,7 @@ export function useBulkActions({ selectedKeys, clearSelection, refresh, mutate }
         buckets: [sourceBucket, destBucket],
       });
     },
-    [runBulk, expandSelected],
+    [runBulk, expandSelected, queryClient],
   );
   const bulkCopy = useCallback(
     (destBucket: string, destPrefix: string, onConflicts?: ConflictResolver) =>
@@ -307,14 +299,14 @@ export function useBulkActions({ selectedKeys, clearSelection, refresh, mutate }
     [bulkTransfer],
   );
 
-  /** Stop the running bulk action: the batch in flight finishes, no new one starts. */
+  /** Stop the running bulk action: a running job stops after the page in flight. */
   const cancelBulk = useCallback(() => {
     bulkRun.current?.abort();
     setBulkProgress((p) => (p ? { ...p, stopping: true } : p));
   }, []);
 
-  // Leaving the page stops the run after the batch in flight: ask first.
-  const runningAction = bulkProgress?.action;
+  // Leaving the page stops a run that has not started its job yet: ask first.
+  const runningAction = bulkProgress && bulkProgress.phase !== 'sending' ? bulkProgress.action : undefined;
   useEffect(() => {
     if (!runningAction) return;
     const warn = (e: BeforeUnloadEvent) => {

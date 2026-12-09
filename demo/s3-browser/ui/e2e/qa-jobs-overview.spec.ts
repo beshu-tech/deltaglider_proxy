@@ -81,8 +81,8 @@ test('jobs overview: palette, second tab sees a new job, 390 px layout', async (
   await expect(jobRow(tabB)).toHaveCount(0);
 
   // Start a job from tab A (the admin API of the signed-in session).
-  const started = await tabA.request.post('/_/api/admin/jobs/backfill-metadata', {
-    data: { buckets: [BUCKET], refresh_last_modified: false },
+  const started = await tabA.request.post('/_/api/admin/jobs', {
+    data: { kind: 'backfill-metadata', params: { buckets: [BUCKET], refresh_last_modified: false } },
   });
   expect(started.ok()).toBe(true);
 

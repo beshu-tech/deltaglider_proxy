@@ -5,7 +5,7 @@
  * proxy, re-stamps delta references whose metadata is broken, and converts
  * deltas that name their reference only in `dg-ref-key`, reading each
  * object once to hash it and rewriting only its metadata.
- * POST /_/api/admin/jobs/backfill-metadata.
+ * POST /_/api/admin/jobs with kind `backfill-metadata`.
  *
  * The bucket list has a search box and the backend of each bucket, and it
  * scrolls on its own so Start stays in view. After a start, only the

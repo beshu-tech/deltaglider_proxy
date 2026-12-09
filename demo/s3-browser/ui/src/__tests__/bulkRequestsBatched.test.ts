@@ -1,9 +1,9 @@
 // Cockroach scan 2026-10-10: bulk copy and move sent the whole selection as
 // ONE request (no progress, no cancel, a loop of hours inside one HTTP
-// request). Every bulk copy and move request now goes through
-// the bulk runner (browser/useBulkActions.ts), which sends batches
-// (useS3Browser.bulk*.test.tsx prove it); a delete starts a server job.
-// This guard keeps a new caller from sending a whole selection again.
+// request). Bulk copy, move and delete now start server jobs, only from the
+// bulk runner (browser/useBulkActions.ts), which follows a copy or move job
+// to its end (useS3Browser.bulk*.test.tsx prove it). This guard keeps a new
+// caller from starting a bulk job outside the runner.
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -19,10 +19,10 @@ async function sources(dir: string): Promise<string[]> {
   return out;
 }
 
-test('only the bulk runner in browser/useBulkActions.ts sends bulk copy and move requests, and starts delete jobs', async () => {
+test('only the bulk runner in browser/useBulkActions.ts starts bulk copy, move and delete jobs', async () => {
   const root = new URL('../', import.meta.url).pathname;
-  const BULK_REQUEST = /\b(bulk(Copy|Move)Objects|startDeleteJob)\b/;
-  const ALLOWED = ['src/adminApi/bulkObjects.ts', 'src/browser/useBulkActions.ts'];
+  const BULK_REQUEST = /\b(startTransferJob|startDeleteJob)\b/;
+  const ALLOWED = ['src/adminApi/bulkObjects.ts', 'src/browser/useBulkActions.ts', 'src/browser/transferJobs.ts'];
   const hits: string[] = [];
   for (const f of await sources(root)) {
     const rel = f.replace(root, 'src/');
@@ -34,8 +34,10 @@ test('only the bulk runner in browser/useBulkActions.ts sends bulk copy and move
     });
   }
   expect(hits).toEqual([]);
-  // In the hook, the requests are made only inside the batch senders.
+  // In the hook, the jobs start only inside the senders of the runner.
   const hook = await readFile(join(root, 'browser/useBulkActions.ts'), 'utf8');
   expect(hook).toMatch(/runBulk<DeleteJobOutcome>\('delete'[\s\S]{0,1500}startDeleteJob\(/);
-  expect(hook).toMatch(/const request = action === 'copy' \? bulkCopyObjects : bulkMoveObjects;[\s\S]{0,1500}transferInBatches\(/);
+  expect(await readFile(join(root, 'browser/transferJobs.ts'), 'utf8')).toMatch(/start: startTransferJob/);
+  expect(hook).toMatch(/runTransferJob\(\s*action,[\s\S]{0,200}transferJobs,/);
+  expect(hook).toMatch(/runBulk<BulkTransferOutcome>\(action[\s\S]{0,2500}runTransferJob\(/);
 });

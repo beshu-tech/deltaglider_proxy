@@ -30,7 +30,7 @@ function props(bucket: string, objects: S3Object[]): Props {
     bucket,
     caps: { canAdmin: false, canUpload: true, canCreateBucket: true, bulk: {} } as unknown as Props['caps'],
     identity: null,
-    jobs: { active: null, deletes: [], writesBlocked: false, refetch: vi.fn() },
+    jobs: { active: null, bulk: [], writesBlocked: false, refetch: vi.fn() },
     bucketCount: 2,
     isMobile: false,
     folderSizes: {} as Props['folderSizes'],

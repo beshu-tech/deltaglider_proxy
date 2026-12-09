@@ -11,7 +11,7 @@ import {
   type TransferConflicts,
 } from '../bulkConflicts';
 import type { ExpandedItem, PrefixLister } from '../bulkSelection';
-import { bulkTransferOutcomeMessage, mergeBatchResults, type BulkTransferOutcome } from '../bulkTransfer';
+import { bulkTransferOutcomeMessage, type BulkTransferOutcome } from '../bulkTransfer';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 
 const item = (source: string, relative: string): ExpandedItem => ({ source, relative });
@@ -127,12 +127,6 @@ test('overwriteSources: only "overwrite" lets the conflicting items replace; ski
   assert.deepEqual([...overwriteSources(conflicts, 'skip')], []);
 });
 
-test('mergeBatchResults adds the answers of the requests of one batch', () => {
-  const a = { succeeded: 2, failed: 1, skipped: 1, deleted: 1, failures: [{ source_key: 's', dest_key: 'd', error: 'e' }] };
-  const b = { succeeded: 1, failed: 0, failures: [] };
-  assert.deepEqual(mergeBatchResults([a, b]), { succeeded: 3, failed: 1, skipped: 1, deleted: 1, failures: a.failures });
-});
-
 test('conflictConfirm: names the existing keys and what each answer does', () => {
   const c: TransferConflicts = {
     action: 'move',
@@ -163,7 +157,7 @@ test('the checking phase has its own words and percent', () => {
 });
 
 /** Source guard (F17): a copy or move request is sent only by the run that checks the destination first. */
-test('only the bulk transfer run sends copy / move requests, and it checks the destination first', () => {
+test('only the bulk transfer run starts copy / move jobs, and it checks the destination first', () => {
   const root = join(__dirname, '..');
   const users: string[] = [];
   const walk = (dir: string) => {
@@ -171,19 +165,21 @@ test('only the bulk transfer run sends copy / move requests, and it checks the d
       const path = join(dir, name);
       if (statSync(path).isDirectory()) {
         if (name !== '__tests__' && name !== 'test') walk(path);
-      } else if (/\.tsx?$/.test(name) && /\b(bulkCopyObjects|bulkMoveObjects)\b/.test(readFileSync(path, 'utf8'))) {
+      } else if (/\.tsx?$/.test(name) && /\b(startTransferJob)\b/.test(readFileSync(path, 'utf8'))) {
         users.push(path.slice(root.length + 1));
       }
     }
   };
   walk(root);
-  // The API module defines them; the run is the one caller.
-  assert.deepEqual(users.sort(), ['adminApi/bulkObjects.ts', 'browser/useBulkActions.ts']);
+  // The API module defines it; the job API of the run is the one caller.
+  assert.deepEqual(users.sort(), ['adminApi/bulkObjects.ts', 'browser/transferJobs.ts']);
   const run = readFileSync(join(root, 'browser/useBulkActions.ts'), 'utf8');
   const transfer = run.slice(run.indexOf('const bulkTransfer = useCallback'), run.indexOf('const bulkCopy = useCallback'));
   assert.match(transfer, /findConflicts\(/, 'bulkTransfer must look for existing destination objects');
   assert.match(transfer, /prepare:/, 'bulkTransfer must settle the conflicts before it sends');
-  // The promise is the server's: every request says whether it may replace.
-  assert.match(transfer, /no_overwrite: noOverwrite/, 'bulkTransfer must send no_overwrite');
+  // The promise is the server's: the job says per item whether it may replace.
+  const job = readFileSync(join(root, 'bulkTransfer.ts'), 'utf8');
+  assert.match(job, /no_overwrite: true/, 'the copy or move job must send no_overwrite');
+  assert.match(job, /replace\.has\(source\)/, 'only an item the user allowed may replace');
   assert.doesNotMatch(transfer, /listAllUnderPrefix/, 'the destination check lists direct children, never a whole subtree');
 });

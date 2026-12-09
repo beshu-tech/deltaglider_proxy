@@ -191,6 +191,25 @@ test('oneOffDefinition: parameters, counts, bytes, duration', () => {
   assert.equal(b['Running for'], '10s');
 });
 
+test('oneOffDefinition of a move: destination, the existing-object rule, and the deleted sources', () => {
+  const mv = row({
+    id: 'maintenance:9',
+    kind: 'move',
+    trigger: 'oneoff',
+    status: 'completed',
+    scope: { bucket: 'releases', target: 'downloads' },
+    started_at: 100,
+    finished_at: 130,
+    progress: { processed: 12, skipped: 1, failed: 0, bytes: 0, deleted: 12 },
+    detail: { dest_bucket: 'downloads', dest_prefix: 'old/', objects: 13, no_overwrite: true, in_place: 0 },
+  });
+  const d = Object.fromEntries(oneOffDefinition(mv, 200));
+  assert.equal(d['Destination'], 'downloads/old/');
+  assert.equal(d['Existing objects'], 'kept, except the ones chosen to replace');
+  assert.equal(d['Objects'], '12 copied · 1 kept an existing object · 12 deleted · 0 failed');
+  assert.equal(d['Target'], undefined, 'the destination row replaces the target row');
+});
+
 // Cancel of a migration before the switch deletes the staged copies: the
 // confirmation must say so.
 test('cancelConfirmText names what Cancel throws away', () => {

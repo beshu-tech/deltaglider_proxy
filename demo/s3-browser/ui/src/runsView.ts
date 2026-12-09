@@ -40,10 +40,18 @@ function deleteTargets(run: RunEntry): { prefixes: string[]; objects: number } {
   return { prefixes, objects };
 }
 
+/** Where a copy or move job writes: `bucket/prefix`, or null. */
+function transferDestination(run: RunEntry): string | null {
+  if (run.kind !== 'copy' && run.kind !== 'move') return null;
+  const bucket = typeof run.detail?.dest_bucket === 'string' ? run.detail.dest_bucket : run.scope.target;
+  const prefix = typeof run.detail?.dest_prefix === 'string' ? run.detail.dest_prefix : '';
+  return bucket ? `${bucket}/${prefix}` : null;
+}
+
 /**
  * The title of the Job cell, which tells one run from the next: the rule and
- * its run number, the first folder that a delete removes, or the bucket of
- * another one-off.
+ * its run number, the first folder that a delete removes, where a copy or
+ * move writes, or the bucket of another one-off.
  */
 export function runTitle(run: RunEntry): string {
   if (isRuleRun(run)) return run.run_id !== undefined ? `${runName(run)} #${run.run_id}` : runName(run);
@@ -53,11 +61,17 @@ export function runTitle(run: RunEntry): string {
     if (prefixes.length > 0) return more > 0 ? `${prefixes[0]} +${more}` : prefixes[0];
     if (objects > 0) return `${objects.toLocaleString()} selected object${objects === 1 ? '' : 's'}`;
   }
+  const dest = transferDestination(run);
+  if (dest) return `${run.scope.bucket} → ${dest}`;
   return runName(run);
 }
 
-/** The second line of the Job cell: the rest of what a delete removes. */
+/** The second line of the Job cell: the rest of what a delete removes, or how many objects a copy or move takes. */
 export function runSubject(run: RunEntry): string {
+  if (transferDestination(run)) {
+    const objects = typeof run.detail?.objects === 'number' ? run.detail.objects : 0;
+    return `${objects.toLocaleString()} selected object${objects === 1 ? '' : 's'}`;
+  }
   if (run.kind !== 'delete') return '';
   const { prefixes, objects } = deleteTargets(run);
   if (prefixes.length === 0) return '';
@@ -103,6 +117,8 @@ export const RUN_KIND_OPTIONS: { value: string; label: string }[] = [
   'replication',
   'lifecycle',
   'delete',
+  'copy',
+  'move',
   'reencrypt',
   'migrate',
   'backfill-metadata',

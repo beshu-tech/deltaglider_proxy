@@ -5,31 +5,11 @@ import {
   bulkProgressPercent,
   bulkProgressText,
   timeLeftText,
-  sendInBatches,
   type BulkProgress,
 } from '../bulkBatches';
 
-// The loop and the words shared by bulk delete, copy and move. The
+// The words shared by bulk delete, copy and move. The
 // delete-specific sums are in bulkDelete.test.ts, copy/move in bulkTransfer.test.ts.
-
-test('the loop sends fixed-size batches one at a time and stops before the next batch on abort', async () => {
-  const ctl = new AbortController();
-  const sent: number[] = [];
-  const answers: [string, number][] = [];
-  const outcome = await sendInBatches(
-    Array.from({ length: 12 }, (_, i) => i),
-    async (batch) => {
-      sent.push(batch.length);
-      if (sent.length === 2) ctl.abort();
-      return `answer ${sent.length}`;
-    },
-    { batchSize: 5, signal: ctl.signal, onAnswer: (a, done) => answers.push([a, done]) },
-  );
-  assert.deepEqual(sent, [5, 5]);
-  assert.deepEqual(answers, [['answer 1', 5], ['answer 2', 10]]);
-  assert.deepEqual(outcome, { cancelled: true });
-  assert.deepEqual(await sendInBatches([], async () => 'never'), { cancelled: false });
-});
 
 test('progress text and percent, per phase and action', () => {
   const listing: BulkProgress = { action: 'delete', phase: 'listing', listed: 12, folders: 50, keysFound: 4310, stopping: false };
@@ -54,7 +34,7 @@ test('progress text and percent, per phase and action', () => {
   // The time left, from the rate so far: 3,400 in 68 s → 6,400 more in 128 s.
   assert.equal(bulkProgressText({ ...sending, startedAt: 0 }, 68_000), 'Copying 3,400 of 9,800 · 34% · about 2 min left');
   assert.equal(bulkProgressPercent(sending), 34, 'rounds down: 100 only when done');
-  assert.equal(bulkProgressText({ ...sending, stopping: true }), 'Stopping after this batch… 3,400 of 9,800 done');
+  assert.equal(bulkProgressText({ ...sending, stopping: true }), 'Stopping after this page… 3,400 of 9,800 done');
   assert.equal(bulkProgressPercent({ ...sending, done: 0, total: 0 }), 100);
 });
 

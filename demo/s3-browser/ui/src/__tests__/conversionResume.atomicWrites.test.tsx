@@ -15,7 +15,7 @@ import { renderWithQuery } from '../test/render';
 import { bucketKeyEff } from '../test/encryption';
 
 const DOC = 'https://deltaglider.com/docs/how-to/backend-capability-validation';
-const REENCRYPT = '/_/api/admin/jobs/reencrypt';
+const REENCRYPT = '/_/api/admin/jobs';
 
 function view(): ConversionView {
   return { open: true, cutoff: 1_793_000_000, deadline: 1_793_604_800, run: 'a'.repeat(32), adopted_after_cutoff: 0, job_on_this_node: null };

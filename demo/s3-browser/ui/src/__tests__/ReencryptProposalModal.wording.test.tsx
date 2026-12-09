@@ -95,7 +95,7 @@ describe('pick mode (Jobs → New job)', () => {
   });
 
   test('after a partial start only the failed buckets stay selected', async () => {
-    http.on('POST', '/_/api/admin/jobs/reencrypt', json({
+    http.on('POST', '/_/api/admin/jobs', json({
       started: [{ bucket: 'releases', job_id: 7 }],
       errors: [{ bucket: 'db-archive', error: 'busy' }],
     }));

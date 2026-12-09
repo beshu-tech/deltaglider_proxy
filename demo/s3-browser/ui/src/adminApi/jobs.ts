@@ -1,6 +1,7 @@
 // === Unified jobs API (replication / lifecycle / reencrypt / migrate) ===
 import { adminJson, adminPostOrRefusal, adminRequest, confirmHeaderMap, safeJson } from './core';
 import type { AtomicWritesRefusal, ConfirmHeaders } from './core';
+import { JOBS_START_PATH, startJobRequest } from './bulkObjects';
 import type { JobAction, JobRow, RunStatus } from '../jobsView';
 
 interface JobsOverview {
@@ -390,20 +391,20 @@ export async function startReencrypt(
   // 409: nothing started because a backend has no atomic writes (N2).
   // The body names each refused bucket in `errors`.
   return adminPostOrRefusal<ReencryptStartResponse>(
-    '/api/admin/jobs/reencrypt',
-    {
+    JOBS_START_PATH,
+    startJobRequest('reencrypt', {
       buckets,
       ...(opts?.purgePlaintextVersions ? { purge_plaintext_versions: true } : {}),
       // Resume: the job takes over the bucket's conversion window (run
       // ownership), so it extends the window and closes it on success.
       ...(opts?.openWindow ? { open_window: true } : {}),
-    },
+    }),
     (b) => Array.isArray(b.errors),
     'Start re-encryption',
   );
 }
 
-/** Answer of `POST /jobs/reencrypt`. */
+/** Answer of `POST /jobs` for a `reencrypt` job. */
 export interface ReencryptStartResponse {
   started: Array<{ bucket: string; job_id: number }>;
   /** `atomic_writes`: refused because the bucket's backend has no atomic
@@ -426,9 +427,9 @@ export async function startBackfillMetadata(
   started: Array<{ bucket: string; job_id: number }>;
   errors: Array<{ bucket: string; error: string }>;
 }> {
-  return adminJson('/api/admin/jobs/backfill-metadata', {
+  return adminJson(JOBS_START_PATH, {
     method: 'POST',
-    body: { buckets, refresh_last_modified: refreshLastModified },
+    body: startJobRequest('backfill-metadata', { buckets, refresh_last_modified: refreshLastModified }),
     context: 'Start metadata heal',
   });
 }
@@ -443,9 +444,9 @@ export async function createMigrateJob(
   confirm?: ConfirmHeaders
 ): Promise<{ job_id: number; id: string; bucket: string; from_backend: string; to_backend: string }> {
   const headers = confirmHeaderMap(confirm);
-  return adminJson(`/api/admin/buckets/${encodeURIComponent(bucket)}/migrate`, {
+  return adminJson(JOBS_START_PATH, {
     method: 'POST',
-    body: { target_backend: targetBackend, delete_source: deleteSource, target },
+    body: startJobRequest('migrate', { bucket, target_backend: targetBackend, delete_source: deleteSource, target }),
     ...(Object.keys(headers).length > 0 ? { headers } : {}),
     context: `Migrate ${bucket}`,
   });

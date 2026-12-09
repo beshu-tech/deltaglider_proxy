@@ -36,9 +36,10 @@ vi.mock('../s3client', () => ({
 import useS3Browser from '../useS3Browser';
 
 const LIST = '/_/api/admin/objects/list';
-const PATH = { copy: '/_/api/admin/objects/copy', move: '/_/api/admin/objects/move' } as const;
+const JOBS = '/_/api/admin/jobs';
+const JOB_READ = '/_/api/admin/objects/jobs/4';
 
-type Item = { source_key: string; relative: string };
+type Item = { source_key: string; relative: string; replace?: boolean };
 let http: ReturnType<typeof mockFetch>;
 /** Keys that already exist in the destination bucket. */
 let existing: string[];
@@ -66,7 +67,7 @@ interface TransferBody {
   dest_prefix: string;
   no_overwrite?: boolean;
 }
-/** The requests as sent: the items and whether the request may replace. */
+/** The items of the job as sent, grouped by whether they may replace. */
 interface Sent {
   items: Item[];
   noOverwrite: boolean;
@@ -75,13 +76,22 @@ interface Sent {
 /** A server that judges `no_overwrite` per item against `existing`, as the real one does under its lock. */
 function answerTransfers(op: 'copy' | 'move') {
   const sent: Sent[] = [];
-  http.on('POST', PATH[op], (req: RecordedRequest) => {
-    const body = req.body as TransferBody;
-    sent.push({ items: body.items, noOverwrite: body.no_overwrite === true });
-    const skipped = body.no_overwrite ? body.items.filter((i) => existing.includes(body.dest_prefix + i.relative)).length : 0;
+  let job = {};
+  http.on('POST', JOBS, (req: RecordedRequest) => {
+    const { kind, params: body } = req.body as { kind: string; params: TransferBody };
+    expect(kind).toBe(op);
+    const free = body.items.filter((i) => !i.replace).map(({ source_key, relative }) => ({ source_key, relative }));
+    const replacing = body.items.filter((i) => i.replace).map(({ source_key, relative }) => ({ source_key, relative }));
+    if (free.length > 0) sent.push({ items: free, noOverwrite: body.no_overwrite === true });
+    if (replacing.length > 0) sent.push({ items: replacing, noOverwrite: false });
+    const skipped = body.no_overwrite
+      ? body.items.filter((i) => !i.replace && existing.includes(body.dest_prefix + i.relative)).length
+      : 0;
     const copied = body.items.length - skipped;
-    return json({ succeeded: copied, failed: 0, skipped, failures: [], deleted: op === 'move' ? copied : undefined });
+    job = { id: 4, kind: op, status: 'completed', objects_done: copied, objects_failed: 0, objects_skipped: skipped, objects_deleted: copied };
+    return json({ job_id: 4, id: 'maintenance:4' }, 202);
   });
+  http.on('GET', JOB_READ, (_req: RecordedRequest) => json({ job, failures: [] }));
   return sent;
 }
 const sources = (sent: Sent[]) => sent.flatMap((r) => r.items.map((i) => i.source_key)).sort();

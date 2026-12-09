@@ -53,6 +53,14 @@ test('the Job cell title tells one run from the next', () => {
   assert.equal(runTitle(many), 'a/ +3');
   assert.equal(runSubject(many), 'also b/, c/ · 2 selected objects');
   assert.equal(runTitle(run({ detail: { prefixes: [], objects: 1 } })), '1 selected object');
+  const copy = run({
+    kind: 'copy',
+    scope: { bucket: 'releases', target: 'downloads' },
+    detail: { dest_bucket: 'downloads', dest_prefix: 'old/', objects: 1201 },
+  });
+  assert.equal(runTitle(copy), 'releases → downloads/old/');
+  assert.equal(runSubject(copy), '1,201 selected objects');
+  assert.equal(runTitle(run({ kind: 'move', scope: { bucket: 'releases', target: 'releases' }, detail: { dest_prefix: '' } })), 'releases → releases/');
 });
 
 test('origins name who started a one-off', () => {

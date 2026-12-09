@@ -356,7 +356,7 @@ test('3. bulk copy, move, ZIP, delete; refusals for move-into-source and path es
 
   // Move INTO a subfolder of a selected source: mv/a.txt would land on
   // mv/sub/a.txt, which is itself selected (inside mv/sub/). The browser
-  // checks the whole plan before the first batch and sends no request; a
+  // checks the whole plan before the job starts and sends no request; a
   // 409 from the server would mean it did not, and fails the watch.
   await openBucket(BUCKET);
   await page.getByRole('button', { name: 'mv/', exact: true }).click();
@@ -376,13 +376,16 @@ test('3. bulk copy, move, ZIP, delete; refusals for move-into-source and path es
   await expect(picker.locator('.ant-modal-footer .ant-btn-primary')).toBeDisabled();
   await picker.getByRole('button', { name: 'Cancel' }).click();
   // The server refuses the same shape on its own (a client that skips the UI).
-  const r = await page.request.post('/_/api/admin/objects/copy', {
-    data: { source_bucket: BUCKET, dest_bucket: BUCKET, dest_prefix: '../escape/', items: [{ source_key: 'mv/a.txt', relative: 'a.txt' }] },
+  const r = await page.request.post('/_/api/admin/jobs', {
+    data: {
+      kind: 'copy',
+      params: { source_bucket: BUCKET, dest_bucket: BUCKET, dest_prefix: '../escape/', items: [{ source_key: 'mv/a.txt', relative: 'a.txt' }] },
+    },
   });
   expect(r.status()).toBe(400);
   expect(await r.json()).toEqual({
     error: 'invalid_path',
-    message: `dest_prefix: invalid path "../escape/": '.' and '..' segments are not allowed`,
+    message: `params.dest_prefix: invalid path "../escape/": '.' and '..' segments are not allowed`,
   });
   expect((await listKeys(BUCKET)).some((k) => k.includes('escape'))).toBe(false);
 
@@ -710,15 +713,15 @@ test('7. backup export downloads a zip; audit log shows actors; Jobs lists the b
 test('8. cross-origin admin POST refused; HTML served sandboxed; anonymous content-type override refused', async () => {
   await ensureSignedIn();
   // Cross-origin POST with the session cookie: refused before the handler.
-  const evil = await page.request.post('/_/api/admin/objects/delete-jobs', {
+  const evil = await page.request.post('/_/api/admin/jobs', {
     headers: { Origin: 'https://evil.example' },
-    data: { bucket: BUCKET, keys: ['notes.txt'] },
+    data: { kind: 'delete', params: { bucket: BUCKET, keys: ['notes.txt'] } },
   });
   expect(evil.status()).toBe(403);
   expect(await evil.text()).toContain('cross_origin_request');
-  const evil2 = await page.request.post('/_/api/admin/objects/delete-jobs', {
+  const evil2 = await page.request.post('/_/api/admin/jobs', {
     headers: { 'Sec-Fetch-Site': 'cross-site' },
-    data: { bucket: BUCKET, keys: ['notes.txt'] },
+    data: { kind: 'delete', params: { bucket: BUCKET, keys: ['notes.txt'] } },
   });
   expect(evil2.status()).toBe(403);
   expect(await listKeys(BUCKET)).toContain('notes.txt');

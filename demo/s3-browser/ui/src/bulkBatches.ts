@@ -1,9 +1,8 @@
 /**
- * The batch loop and the progress words shared by the browser's bulk
- * actions (delete, copy, move).
+ * The progress words shared by the browser's bulk actions (delete, copy,
+ * move).
  *
- * React-free and fetch-free (the batch request is injected) so the node
- * unit project tests it — see src/__tests__/bulkBatches.test.ts. The hook
+ * React-free and fetch-free so the node unit project tests it — see src/__tests__/bulkBatches.test.ts. The hook
  * (useS3Browser) owns the run; BulkActionBar shows its progress.
  */
 import type { ListingProgress } from './bulkSelection';
@@ -12,15 +11,7 @@ import { noun } from './utils';
 
 export type BulkAction = 'delete' | 'copy' | 'move';
 
-/**
- * Items per request. The server takes up to 10,000, but Cancel waits for
- * the request in flight, which the server finishes in any case. Small
- * batches give a short wait after Cancel, and copy and move show progress
- * only per batch (a delete also streams progress per key).
- */
-export const BULK_BATCH_SIZE = 500;
-
-/** Failures kept for the report. Each answer carries up to 100; a long run would pile them up. */
+/** Failures kept for the report. A job answers up to 100. */
 export const MAX_REPORTED_FAILURES = 20;
 
 /** What the action bar shows while a bulk action runs. */
@@ -37,35 +28,9 @@ export type BulkProgress =
       stopping: boolean;
       done: number;
       total: number;
-      /** `Date.now()` when the first batch went: the time left is estimated from it. */
+      /** `Date.now()` when the job started: the time left is estimated from it. */
       startedAt?: number;
     };
-
-/**
- * Send `items` to `sendBatch` in batches of `batchSize`, one batch at a
- * time. `onAnswer` gets each answer and how many items went so far. An
- * abort stops the run BEFORE the next batch (the batch in flight finishes)
- * and resolves with `cancelled: true`. A failed batch rejects with its own
- * error; `onAnswer` already saw the batches before it.
- */
-export async function sendInBatches<T, A>(
-  items: T[],
-  sendBatch: (batch: T[]) => Promise<A>,
-  {
-    batchSize = BULK_BATCH_SIZE,
-    signal,
-    onAnswer,
-  }: { batchSize?: number; signal?: AbortSignal; onAnswer?: (answer: A, done: number) => void } = {},
-): Promise<{ cancelled: boolean }> {
-  for (let done = 0; done < items.length; ) {
-    if (signal?.aborted) return { cancelled: true };
-    const batch = items.slice(done, done + batchSize);
-    const answer = await sendBatch(batch);
-    done += batch.length;
-    onAnswer?.(answer, done);
-  }
-  return { cancelled: false };
-}
 
 /** Append `more` to `kept` up to MAX_REPORTED_FAILURES entries. */
 export function keepFailures<F>(kept: F[], more: F[]): void {
@@ -79,7 +44,7 @@ const DONE: Record<BulkAction, string> = { delete: 'deleted', copy: 'copied', mo
 /** What the reports count: objects, for every action (folders are expanded to their objects). */
 export const UNIT: Record<BulkAction, string> = { delete: 'object', copy: 'object', move: 'object' };
 
-/** No time left is shown before the run has gone this long: the first batches say little about the rate. */
+/** No time left is shown before the run has gone this long: the first pages say little about the rate. */
 const ESTIMATE_AFTER_MS = 5_000;
 
 /** "about 4 min left", from the time per item so far; '' while too early to tell. */
@@ -116,7 +81,7 @@ export function bulkProgressText(p: ShownBulkProgress, now: number = Date.now())
   }
   // A delete only starts its server job here.
   if (p.action === 'delete') return `Starting the delete of ${count(p.total)} ${noun(p.total, 'object')}…`;
-  if (p.stopping) return `Stopping after this batch… ${count(p.done)} of ${count(p.total)} done`;
+  if (p.stopping) return `Stopping after this page… ${count(p.done)} of ${count(p.total)} done`;
   const percent = p.total > 0 ? ` · ${bulkProgressPercent(p)}%` : '';
   const left = p.startedAt === undefined ? '' : timeLeftText(p.done, p.total, now - p.startedAt);
   return `${RUNNING[p.action]} ${count(p.done)} of ${count(p.total)}${percent}${left ? ` · ${left}` : '…'}`;
@@ -136,7 +101,7 @@ export function bulkProgressPercent(p: ShownBulkProgress): number | null {
 
 /**
  * A bulk action that stopped on an error. The message is the cause, then
- * how many items the finished batches handled before it; `total` 0 = the
+ * how many items the job finished before it; `total` 0 = the
  * run failed before its first request (while it listed the folders).
  */
 export class BulkActionFailed extends Error {

@@ -119,7 +119,7 @@ describe('delete', () => {
     expect(within(toolbar).queryByRole('progressbar')).toBeNull();
 
     view.rerender(<BulkActionBar selectedCount={2} {...props} progress={{ action: 'copy', phase: 'sending', done: 3400, total: 9800, stopping: true }} />);
-    expect(within(toolbar).getByRole('status')).toHaveTextContent('Stopping after this batch… 3,400 of 9,800 done');
+    expect(within(toolbar).getByRole('status')).toHaveTextContent('Stopping after this page… 3,400 of 9,800 done');
     expect(within(toolbar).getByRole('button', { name: 'Cancel copy' })).toBeDisabled();
 
     // A copy or move shows the same, with its own verb.

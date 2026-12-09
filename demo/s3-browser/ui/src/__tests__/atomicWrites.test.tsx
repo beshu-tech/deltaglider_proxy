@@ -211,7 +211,7 @@ test('a job that encrypts does not warn of a 503; a decrypt on a backend without
 });
 
 test('a re-encrypt refused for lack of atomic writes shows the reason with the doc link in the dialog', async () => {
-  http.on('POST', '/_/api/admin/jobs/reencrypt', json({
+  http.on('POST', '/_/api/admin/jobs', json({
     started: [],
     errors: [{
       bucket: 'releases',

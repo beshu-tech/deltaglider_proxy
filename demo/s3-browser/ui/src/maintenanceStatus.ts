@@ -20,6 +20,10 @@ export interface MaintenanceJobView {
   objects_done: number;
   objects_skipped: number;
   objects_failed: number;
+  /** Move: the sources removed. */
+  objects_deleted?: number;
+  /** Move: items already at their destination. */
+  objects_in_place?: number;
   bytes_done: number;
   percent: number | null;
   /**
@@ -30,7 +34,7 @@ export interface MaintenanceJobView {
   writes_blocked?: boolean;
   /**
    * Whether this session may cancel the job (only the bucket status sends it,
-   * for delete jobs). The server decides from the stored principal; the page
+   * for delete, copy and move jobs). The server decides from the stored principal; the page
    * never compares names.
    */
   may_cancel?: boolean;
@@ -143,18 +147,36 @@ export function bucketStatusPollMs(
   return hasActive ? activeMs : idleMs;
 }
 
+/** The words of a bulk job of the file browser, by kind. */
+const BULK_WORDS: Record<string, { noun: string; Noun: string; ing: string }> = {
+  delete: { noun: 'delete', Noun: 'Delete', ing: 'Deleting' },
+  copy: { noun: 'copy', Noun: 'Copy', ing: 'Copying' },
+  move: { noun: 'move', Noun: 'Move', ing: 'Moving' },
+};
+
+/** The words of `kind` (`delete`, `copy` or `move`). */
+export function bulkJobWords(kind: string): { noun: string; Noun: string; ing: string } {
+  return BULK_WORDS[kind] ?? BULK_WORDS.delete;
+}
+
+/** Items a bulk job has finished: done, failed and (copy, move) skipped. */
+export function bulkJobDone(job: MaintenanceJobView): number {
+  return job.objects_done + job.objects_failed + (job.kind === 'delete' ? 0 : job.objects_skipped);
+}
+
 /**
- * The banner line of one running delete job: what it did of how much, and
- * who started it when that is not the reader.
+ * The banner line of one running bulk job (delete, copy, move): what it
+ * did of how much, and who started it when that is not the reader.
  */
-export function deleteJobText(job: MaintenanceJobView, me: string | null): string {
-  if (job.status === 'cancelling') return 'Stopping the delete…';
-  if (job.status === 'queued' && job.started_at == null) return 'Delete waiting to start…';
-  if (job.objects_total == null) return 'Starting the delete…';
-  const done = job.objects_done + job.objects_failed;
+export function bulkJobText(job: MaintenanceJobView, me: string | null): string {
+  const w = bulkJobWords(job.kind);
+  if (job.status === 'cancelling') return `Stopping the ${w.noun}…`;
+  if (job.status === 'queued' && job.started_at == null) return `${w.Noun} waiting to start…`;
+  if (job.objects_total == null) return `Starting the ${w.noun}…`;
+  const done = bulkJobDone(job);
   const total = job.objects_total;
   const pct = total > 0 ? ` · ${Math.min(99, Math.floor((done / total) * 100))}%` : '';
   const who = job.triggered_by && job.triggered_by !== me ? ` · started by ${job.triggered_by}` : '';
   const failed = job.objects_failed > 0 ? ` · ${job.objects_failed.toLocaleString('en-US')} failed` : '';
-  return `Deleting ${done.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} objects${pct}${failed}${who}`;
+  return `${w.ing} ${done.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} objects${pct}${failed}${who}`;
 }

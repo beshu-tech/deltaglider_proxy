@@ -31,7 +31,7 @@ export function useBucketMaintenance(bucket: string | null) {
     // before an upload hits the 503.
     refetchInterval: (query) =>
       bucketStatusPollMs(
-        !!query.state.data?.active || (query.state.data?.deletes?.length ?? 0) > 0,
+        !!query.state.data?.active || (query.state.data?.bulk?.length ?? 0) > 0,
         !!query.state.error,
         ACTIVE_POLL_MS,
         IDLE_POLL_MS,

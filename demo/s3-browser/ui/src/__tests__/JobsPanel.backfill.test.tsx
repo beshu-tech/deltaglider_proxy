@@ -1,6 +1,6 @@
 /**
  * Explore finding 19: the backfill-metadata job had an API
- * (POST /jobs/backfill-metadata) and a row label, but no way to start it
+ * (POST /jobs, kind `backfill-metadata`) and a row label, but no way to start it
  * from the Jobs screen.
  */
 import { screen, waitFor, within } from '@testing-library/react';
@@ -19,7 +19,7 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: 'default' }));
   http.on(
     'POST',
-    '/_/api/admin/jobs/backfill-metadata',
+    '/_/api/admin/jobs',
     json({ started: [{ bucket: 'downloads', job_id: 7 }], errors: [] }),
   );
 });
@@ -33,9 +33,9 @@ test('New job → Heal metadata starts the job for the chosen buckets', async ()
   const dialog = await screen.findByRole('dialog', { name: /Heal metadata/ });
   await user.click(await within(dialog).findByRole('checkbox', { name: 'downloads' }));
   await user.click(within(dialog).getByRole('button', { name: /Start now/ }));
-  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs/backfill-metadata')).toHaveLength(1));
-  expect(http.callsTo('POST', '/_/api/admin/jobs/backfill-metadata')[0].body).toEqual({
-    buckets: ['downloads'],
-    refresh_last_modified: false,
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs')).toHaveLength(1));
+  expect(http.callsTo('POST', '/_/api/admin/jobs')[0].body).toEqual({
+    kind: 'backfill-metadata',
+    params: { buckets: ['downloads'], refresh_last_modified: false },
   });
 });

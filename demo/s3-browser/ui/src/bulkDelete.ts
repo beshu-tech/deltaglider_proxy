@@ -4,7 +4,7 @@
  * React-free so the node unit project tests it — see
  * src/__tests__/bulkDelete.test.ts. The browser counts the selection,
  * asks, then starts a server job (useS3Browser.bulkDelete); the bucket's
- * status shows the job (DeleteJobsBanner).
+ * status shows the job (BulkJobsBanner).
  */
 import { count } from './bulkBatches';
 import { noun } from './utils';

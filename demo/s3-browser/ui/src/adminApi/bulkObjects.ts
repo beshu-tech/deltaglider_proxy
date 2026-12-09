@@ -1,70 +1,83 @@
 // =============================================================================
-// Server-side bulk object operations (Phase B of the SDK-removal migration).
+// Server-side bulk object operations of the file browser.
 //
-// Routes: `POST|GET /_/api/admin/objects/{copy,move,delete,zip,list}`.
-// **Trust model:** `require_admin_gui_session` only (not access-key file-browser
-// sign-in). Handlers call the engine directly; there is no per-key IAM
-// inside these endpoints. The UI gates them on `deriveSessionCapabilities(...)
-// .adminGui` — never call these without a full admin session.
+// Delete, copy and move run on the server as jobs: `POST /_/api/admin/jobs`
+// with `{ kind, params }` starts one (202 `{ job_id, id }`), and
+// `GET|POST /_/api/admin/objects/jobs/{id}[/cancel]` reads or stops a job of
+// this session's principal (404 for anyone else's). A job survives closing
+// the tab; the bucket status (`getBucketMaintenance`) lists the running ones.
+// A file-browser session may start them: the server checks every key with
+// the permissions of the user who started the job, on every page.
 //
-// - bulkCopyObjects / bulkMoveObjects: previously per-key for-loops with
-//   silent partial-failure recovery. Now atomic on the server.
-// - startDeleteJob / cancelDeleteJob: a delete runs on the server as a job
-//   (it survives closing the tab and a restart); the bucket status shows it.
-// - listAllUnderPrefix: replaces in-browser folder expansion that would
-//   spin a recursive listObjectsV2.
-// - bulkZipDownloadUrl: returns a same-origin URL the browser can use
-//   directly with `<a href download>` — server streams the archive.
+// - listAllUnderPrefix: server-side folder expansion.
+// - bulkZipDownloadUrl: a same-origin URL for `<a href download>`; the
+//   server streams the archive.
 // =============================================================================
 import { BASE, adminJson } from './core';
+import type { MaintenanceJobView } from '../maintenanceStatus';
 
-interface BulkCopyItem {
+/** The kinds that `POST /api/admin/jobs` starts (a rule runs with run-now). */
+export type StartJobKind = 'delete' | 'copy' | 'move' | 'reencrypt' | 'backfill-metadata' | 'migrate';
+
+/** The answer of `POST /api/admin/jobs`. */
+export interface JobStarted {
+  job_id: number;
+  /** The id of the job in the jobs API (`maintenance:<job_id>`). */
+  id: string;
+}
+
+/** THE start request of every job kind. */
+export function startJobRequest(kind: StartJobKind, params: unknown): { kind: StartJobKind; params: unknown } {
+  return { kind, params };
+}
+
+export const JOBS_START_PATH = '/api/admin/jobs';
+
+interface TransferItemRequest {
   source_key: string;
   /** Suffix appended to dest_prefix to form the destination key. */
   relative: string;
+  /** This item may replace an object at its destination, also with `no_overwrite`. */
+  replace?: boolean;
 }
 
-interface BulkCopyRequest {
+export interface TransferJobRequest {
   source_bucket: string;
   dest_bucket: string;
   dest_prefix: string;
-  items: BulkCopyItem[];
+  items: TransferItemRequest[];
   /**
-   * Write no destination key that holds an object. The server judges each
-   * item under the destination's write lock and reports the ones it left
-   * out in `skipped` (not as failures; a move keeps their sources).
+   * Write no destination key that holds an object, except for the items
+   * with `replace`. The server judges each item under the destination's
+   * write lock; a move keeps the source of an item it left out.
    */
   no_overwrite?: boolean;
 }
 
-interface BulkCopyFailure {
-  source_key: string;
-  dest_key: string;
+/** Start a copy or move job of `req.items` (at most 10,000). */
+export async function startTransferJob(action: 'copy' | 'move', req: TransferJobRequest): Promise<JobStarted> {
+  return adminJson(JOBS_START_PATH, {
+    method: 'POST',
+    body: startJobRequest(action, req),
+    context: action === 'copy' ? 'Start copy' : 'Start move',
+  });
+}
+
+/** One failed item of a bulk job: `key` = the source, `detail` = the destination (copy, move). */
+interface BulkJobFailure {
+  key: string;
+  detail: string | null;
   error: string;
 }
 
-interface BulkCopyResponse {
-  succeeded: number;
-  failed: number;
-  /** Items left out because `no_overwrite` found an object at the destination. */
-  skipped?: number;
-  failures: BulkCopyFailure[];
+/** A bulk job of this session and its first failures (at most 100). */
+export interface BulkJob {
+  job: MaintenanceJobView;
+  failures: BulkJobFailure[];
 }
 
-interface BulkMoveResponse extends BulkCopyResponse {
-  deleted: number;
-  /** Items whose destination is their own source: no source deleted. */
-  in_place: number;
-}
-
-/** Requires administrator sign-in in Settings (`403 admin_session_required` otherwise). */
-export async function bulkCopyObjects(req: BulkCopyRequest): Promise<BulkCopyResponse> {
-  return adminJson('/api/admin/objects/copy', { method: 'POST', body: req, context: 'Bulk copy' });
-}
-
-/** Admin GUI session required. */
-export async function bulkMoveObjects(req: BulkCopyRequest): Promise<BulkMoveResponse> {
-  return adminJson('/api/admin/objects/move', { method: 'POST', body: req, context: 'Bulk move' });
+export async function getBulkJob(id: number): Promise<BulkJob> {
+  return adminJson(`/api/admin/objects/jobs/${id}`, { context: 'Job progress' });
 }
 
 interface DeleteJobRequest {
@@ -82,13 +95,13 @@ interface DeleteJobRequest {
  * session's permissions, page by page. Closing the tab does not stop it;
  * the bucket's status (`getBucketMaintenance`) shows its progress.
  */
-export async function startDeleteJob(req: DeleteJobRequest): Promise<{ job_id: number }> {
-  return adminJson('/api/admin/objects/delete-jobs', { method: 'POST', body: req, context: 'Start delete' });
+export async function startDeleteJob(req: DeleteJobRequest): Promise<JobStarted> {
+  return adminJson(JOBS_START_PATH, { method: 'POST', body: startJobRequest('delete', req), context: 'Start delete' });
 }
 
-/** Cancel a delete job: the keys deleted before it stops stay deleted. */
-export async function cancelDeleteJob(id: number): Promise<{ status: string }> {
-  return adminJson(`/api/admin/objects/delete-jobs/${id}/cancel`, { method: 'POST', context: 'Cancel delete' });
+/** Cancel a delete, copy or move job: the work done before it stops stays done. */
+export async function cancelBulkJob(id: number): Promise<{ status: string }> {
+  return adminJson(`/api/admin/objects/jobs/${id}/cancel`, { method: 'POST', context: 'Cancel job' });
 }
 
 interface ListAllResponse {

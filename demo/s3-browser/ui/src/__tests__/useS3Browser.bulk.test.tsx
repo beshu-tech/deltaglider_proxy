@@ -39,9 +39,9 @@ import useS3Browser from '../useS3Browser';
 import BulkActionBar from '../components/BulkActionBar';
 import { folderRowKey, objectRowKey } from '../rowKey';
 
-const COPY = '/_/api/admin/objects/copy';
-const MOVE = '/_/api/admin/objects/move';
-const DELETE_JOB = '/_/api/admin/objects/delete-jobs';
+const JOBS = '/_/api/admin/jobs';
+const JOB_READ = '/_/api/admin/objects/jobs/4';
+const DELETE_JOB = JOBS;
 const LIST = '/_/api/admin/objects/list';
 
 let http: ReturnType<typeof mockFetch>;
@@ -97,12 +97,13 @@ describe('selection', () => {
   });
 });
 
-describe.each([
-  ['bulkCopy', COPY],
-  ['bulkMove', MOVE],
-] as const)('%s', (op, path) => {
-  test('expands folders, sends one request, then clears the selection', async () => {
-    http.on('POST', path, json({ succeeded: 3, failed: 0, failures: [], deleted: 3 }));
+describe.each([['bulkCopy'], ['bulkMove']] as const)('%s', (op) => {
+  const path = JOBS;
+  const kind = op === 'bulkCopy' ? 'copy' : 'move';
+  test('expands folders, starts one job, then clears the selection', async () => {
+    http.on('POST', path, json({ job_id: 4, id: 'maintenance:4' }, 202));
+    const job = { id: 4, kind, status: 'completed', objects_done: 3, objects_failed: 0, objects_skipped: 0, objects_deleted: 3 };
+    http.on('GET', JOB_READ, json({ job, failures: [] }));
     const { result } = await mountBrowser();
     selectFileAndFolder(result);
     let outcome: unknown;
@@ -119,22 +120,25 @@ describe.each([
       cancelled: false,
     });
     expect(http.callsTo('POST', path)[0].body).toEqual({
-      source_bucket: 'releases',
-      dest_bucket: 'archive',
-      dest_prefix: 'old/',
-      // Nothing was confirmed as replaceable: the server must not overwrite.
-      no_overwrite: true,
-      items: [
-        { source_key: 'builds/app-1.0.zip', relative: 'app-1.0.zip' },
-        // The folder keeps its own name under the destination.
-        { source_key: 'builds/nightly/a.zip', relative: 'nightly/a.zip' },
-        { source_key: 'builds/nightly/b.zip', relative: 'nightly/b.zip' },
-      ],
+      kind,
+      params: {
+        source_bucket: 'releases',
+        dest_bucket: 'archive',
+        dest_prefix: 'old/',
+        // Nothing was confirmed as replaceable: the server must not overwrite.
+        no_overwrite: true,
+        items: [
+          { source_key: 'builds/app-1.0.zip', relative: 'app-1.0.zip' },
+          // The folder keeps its own name under the destination.
+          { source_key: 'builds/nightly/a.zip', relative: 'nightly/a.zip' },
+          { source_key: 'builds/nightly/b.zip', relative: 'nightly/b.zip' },
+        ],
+      },
     });
     expect(result.current.selectedKeys.size).toBe(0);
   });
 
-  test('a failed request keeps the selection for a retry', async () => {
+  test('a refused start keeps the selection for a retry', async () => {
     http.on('POST', path, json({ error: 'backend down' }, 500));
     const { result } = await mountBrowser();
     selectFileAndFolder(result);
@@ -146,7 +150,7 @@ describe.each([
 
   test('a truncated folder aborts before any mutation', async () => {
     http.on('GET', LIST, json({ keys: ['builds/nightly/a.zip'], truncated: true }));
-    http.on('POST', path, json({ succeeded: 1, failed: 0, failures: [] }));
+    http.on('POST', path, json({ job_id: 4, id: 'maintenance:4' }, 202));
     const { result } = await mountBrowser();
     selectFileAndFolder(result);
     await act(async () => {
@@ -164,12 +168,15 @@ describe.each([
 // several run at once (src/maintenance/delete.rs).
 describe('bulkDelete', () => {
   test('starts a delete job with the folders and the objects, then clears the selection', async () => {
-    http.on('POST', DELETE_JOB, json({ job_id: 3 }, 202));
+    http.on('POST', DELETE_JOB, json({ job_id: 3, id: 'maintenance:3' }, 202));
     const { result } = await mountBrowser();
     selectFileAndFolder(result);
     const outcome = await act(() => result.current.bulkDelete());
     expect(http.callsTo('POST', DELETE_JOB).map((c) => c.body)).toEqual([
-      { bucket: 'releases', prefixes: ['builds/nightly/'], keys: ['builds/app-1.0.zip'], expected: 3 },
+      {
+        kind: 'delete',
+        params: { bucket: 'releases', prefixes: ['builds/nightly/'], keys: ['builds/app-1.0.zip'], expected: 3 },
+      },
     ]);
     expect(outcome).toEqual({ total: 3, cancelled: false, failed: 0, jobId: 3 });
     expect(result.current.selectedKeys.size).toBe(0);
@@ -177,7 +184,7 @@ describe('bulkDelete', () => {
   });
 
   test('the confirmation gets the counted objects; declining starts nothing', async () => {
-    http.on('POST', DELETE_JOB, json({ job_id: 3 }, 202));
+    http.on('POST', DELETE_JOB, json({ job_id: 3, id: 'maintenance:3' }, 202));
     const { result } = await mountBrowser();
     selectFileAndFolder(result);
     const confirm = vi.fn(async () => false);
@@ -196,17 +203,15 @@ describe('bulkDelete', () => {
       const truncated = after === null;
       return json({ keys: page, truncated, ...(truncated ? { next_start_after: page[page.length - 1] } : {}) });
     });
-    http.on('POST', DELETE_JOB, json({ job_id: 9 }, 202));
+    http.on('POST', DELETE_JOB, json({ job_id: 9, id: 'maintenance:9' }, 202));
     const { result } = await mountBrowser();
     act(() => result.current.toggleKey(folderRowKey('builds/nightly/')));
     const confirm = vi.fn(async () => true);
     const outcome = await act(() => result.current.bulkDelete(confirm));
     expect(confirm).toHaveBeenCalledWith({ objects: 10_001, folders: 1, files: 0 });
     expect(http.callsTo('POST', DELETE_JOB)[0].body).toEqual({
-      bucket: 'releases',
-      prefixes: ['builds/nightly/'],
-      keys: [],
-      expected: 10_001,
+      kind: 'delete',
+      params: { bucket: 'releases', prefixes: ['builds/nightly/'], keys: [], expected: 10_001 },
     });
     expect(outcome).toMatchObject({ total: 10_001, jobId: 9 });
   }, 30_000);
@@ -234,7 +239,7 @@ describe('bulkDelete', () => {
   });
 
   test('wired to the action bar: count, confirm, start, and the message says it runs on the server', async () => {
-    http.on('POST', DELETE_JOB, json({ job_id: 5 }, 202));
+    http.on('POST', DELETE_JOB, json({ job_id: 5, id: 'maintenance:5' }, 202));
     function Harness() {
       const s3 = useS3Browser({ bucket: 'releases', prefix: 'builds/', q: '', object: '', navigateUrl: () => {} });
       return (

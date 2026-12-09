@@ -4,7 +4,7 @@ import type { WhoamiResponse } from '../adminApi';
 import type { BrowserCapabilities } from '../browserCapabilities';
 import BulkActionBar from '../components/BulkActionBar';
 import CompressedFilesNotice from '../components/CompressedFilesNotice';
-import DeleteJobsBanner from '../components/DeleteJobsBanner';
+import BulkJobsBanner from '../components/BulkJobsBanner';
 import ObjectTable, { type ObjectTableCursor, type ObjectTableFolderSizes } from '../components/ObjectTable';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 import type { S3Object } from '../types';
@@ -20,8 +20,8 @@ import { plainError } from '../plainError';
 interface BucketJobs {
   /** The job that holds the bucket (re-encrypt, migrate, …), or null. */
   active: MaintenanceJobView | null;
-  /** Running delete jobs. */
-  deletes: MaintenanceJobView[];
+  /** Running delete, copy and move jobs. */
+  bulk: MaintenanceJobView[];
   /** The server's write gate is closed. */
   writesBlocked: boolean;
   /** Read the bucket status again (after a cancel). */
@@ -85,8 +85,8 @@ export default function BrowserScreen({
   return (
     <>
       {jobs.active && <BucketMaintenanceBanner job={jobs.active} writesBlocked={jobs.writesBlocked} />}
-      <DeleteJobsBanner
-        jobs={jobs.deletes}
+      <BulkJobsBanner
+        jobs={jobs.bulk}
         // A job started without an IAM user (admin password, open access) says "admin".
         me={identity?.user?.name ?? (canAdmin ? 'admin' : null)}
         onChanged={jobs.refetch}

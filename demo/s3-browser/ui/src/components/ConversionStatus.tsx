@@ -24,7 +24,7 @@
  * encryption started are counted: a link to the run's failures when the
  * job ran on this proxy, plain text otherwise.
  *
- * Resume is `POST /jobs/reencrypt` for the bucket: a job request, not a
+ * Resume is `POST /jobs` with kind `reencrypt` for the bucket: a job request, not a
  * config write, so a read-only encryption (key from an env var) still
  * offers it. A backend without proven atomic writes disables it, with the
  * reason next to it (the server refuses it there); a refusal shows as an
