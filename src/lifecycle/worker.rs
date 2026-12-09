@@ -7,14 +7,13 @@ use super::planner::{
     plan_retain_newest, Candidate, Decision, PlannedLifecycleAction, QualifySpec, SkipReason,
 };
 use super::LifecycleRunTotals;
-use crate::background::{LeaseAlive, LeaseKeeper, RunLease};
 use crate::config_db::job_store::{FailureInsert, RuleKind, RunStatus};
 use crate::config_db::JobsDb;
 use crate::config_sections::{LifecycleAction, LifecycleRetainNewestAction, LifecycleRule};
-use crate::coordination::LeaseError;
 use crate::deltaglider::{DeleteHooks, DeleteItem, DeleteOutcome, DynEngine, ListObjectsPage};
 use crate::event_outbox::{EventKind, EventSource, NewEvent};
 use crate::job_loop::{list_retry_delay, ListFailure, Pager};
+use crate::jobs::{Control, RuleLease, RunCtx, Stop};
 use crate::transfer::{ObjectTransferRequest, TransferProvenance, LIFECYCLE_RULE_METADATA_KEY};
 use chrono::{Duration as ChronoDuration, Utc};
 use serde::Serialize;
@@ -109,24 +108,8 @@ fn is_zero_i64(v: &i64) -> bool {
 }
 
 impl LifecycleRunOutcome {
-    /// The counters a running run publishes.
-    pub fn counters(&self) -> super::live::LiveCounters {
-        super::live::LiveCounters {
-            objects_scanned: self.objects_scanned,
-            objects_affected: self.objects_affected,
-            objects_skipped: self.objects_skipped,
-            objects_excluded: self.objects_excluded,
-            objects_not_due: self.objects_not_due,
-            objects_deleted: self.objects_deleted,
-            objects_moved: self.objects_moved,
-            objects_copied: self.objects_copied,
-            bytes_affected: self.bytes_affected,
-            errors: self.errors,
-        }
-    }
-
     /// The totals of the run-history row.
-    fn totals(&self) -> LifecycleRunTotals {
+    pub(crate) fn totals(&self) -> LifecycleRunTotals {
         LifecycleRunTotals {
             objects_scanned: self.objects_scanned,
             objects_affected: self.objects_affected,
@@ -349,18 +332,24 @@ fn forget_previews(rule_name: &str) {
     previews.retain(|((name, ..), ..)| name != rule_name);
 }
 
+/// How often a running rule run reads its stop requests (pause, kill).
+const STOP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// How often a running run writes its counters to its row between pages.
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
 #[allow(clippy::too_many_arguments)]
 pub async fn run_rule(
-    db: Option<Arc<Mutex<JobsDb>>>,
+    db: Arc<Mutex<JobsDb>>,
     engine: &Arc<DynEngine>,
     rule: &LifecycleRule,
     max_failures_retained: u32,
     triggered_by: &str,
     next_due_delay_secs: i64,
-    lease: Option<RunLease>,
+    lease: Option<RuleLease>,
     write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
 ) -> Result<LifecycleRunOutcome, String> {
-    let run_id = begin_run(db.as_ref(), rule, triggered_by).await?;
+    let run_id = begin_run(&db, rule, triggered_by).await?;
     run_begun_rule(
         db,
         engine,
@@ -377,11 +366,10 @@ pub async fn run_rule(
 /// Open the run-history row (`running`) and return its id. Split from the run
 /// so an async caller (admin run-now) can answer with the id before the run.
 pub async fn begin_run(
-    db: Option<&Arc<Mutex<JobsDb>>>,
+    db: &Arc<Mutex<JobsDb>>,
     rule: &LifecycleRule,
     triggered_by: &str,
-) -> Result<Option<i64>, String> {
-    let Some(db) = db else { return Ok(None) };
+) -> Result<i64, String> {
     let started_at = super::current_unix_seconds();
     let db = db.lock().await;
     db.jobs()
@@ -389,182 +377,164 @@ pub async fn begin_run(
         .map_err(|err| err.to_string())?;
     db.jobs()
         .rule_run_begin(RuleKind::Lifecycle, &rule.name, started_at, triggered_by)
-        .map(Some)
         .map_err(|err| err.to_string())
 }
 
 /// Execute a run whose history row `begin_run` opened, and settle that row.
+/// The caller took `lease` and releases it after the run.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_begun_rule(
-    db: Option<Arc<Mutex<JobsDb>>>,
+    db: Arc<Mutex<JobsDb>>,
     engine: &Arc<DynEngine>,
     rule: &LifecycleRule,
     max_failures_retained: u32,
-    run_id: Option<i64>,
+    run_id: i64,
     next_due_delay_secs: i64,
-    lease: Option<RunLease>,
+    lease: Option<RuleLease>,
     write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
 ) -> Result<LifecycleRunOutcome, String> {
-    let keeper = spawn_lease_keeper(db.clone(), &rule.name, lease.clone());
-    let lease_alive = keeper
-        .as_ref()
-        .map_or_else(LeaseAlive::always, LeaseKeeper::alive);
-    let heartbeat = RunLeaseGuard {
-        keeper,
-        release: db
-            .clone()
-            .zip(lease.as_ref())
-            .map(|(db, l)| (db, rule.name.clone(), l.owner.clone())),
-    };
-
-    // Visible to GET /jobs while it runs, and stoppable by pause / kill.
-    let live = super::live::register(&rule.name, run_id);
+    // A run that starts clears the rule's deferral.
+    crate::jobs::deferral::set(RuleKind::Lifecycle, &rule.name, None);
+    let mut run = RunCtx::rule(
+        db.clone(),
+        RuleKind::Lifecycle,
+        &rule.name,
+        run_id,
+        lease,
+        false,
+    );
+    run.control.watch(STOP_POLL).await;
+    let progress = RunProgress::new(db.clone(), run_id);
     let ctx = RunContext {
         run_id,
         max_failures_retained,
-        lease,
-        lease_alive,
-        live: Some(live.run().clone()),
+        control: &run.control,
+        progress: &progress,
     };
     let outcome_result = run_or_preview(
-        db.clone(),
-        db.clone(),
+        Some(db.clone()),
+        Some(db.clone()),
         engine,
         rule,
         max_failures_retained as usize,
         true,
-        Some(ctx.clone()),
+        Some(ctx),
         write_gate.clone(),
         None,
     )
     .await;
     // Normal exit: stop renewing. The caller releases the lease it took.
-    heartbeat.finish();
+    run.finish();
     forget_previews(&rule.name);
 
     let mut outcome = match outcome_result {
         Ok(outcome) => outcome,
         Err(err) => {
-            if let (Some(db), Some(run_id)) = (db.as_ref(), run_id) {
-                {
-                    let db = db.lock().await;
-                    db.jobs()
-                        .rule_record_failure(
-                            RuleKind::Lifecycle,
-                            &rule.name,
-                            FailureInsert {
-                                run_id: Some(run_id),
-                                at: super::current_unix_seconds(),
-                                object_key: "",
-                                detail: Some(&rule.bucket),
-                                error: &err,
-                            },
-                            max_failures_retained,
-                        )
-                        .map_err(|db_err| db_err.to_string())?;
-                    let finished_at = super::current_unix_seconds();
-                    db.jobs()
-                        .rule_run_finish(
-                            run_id,
-                            RunStatus::Failed,
-                            finished_at,
-                            LifecycleRunTotals {
-                                errors: 1,
-                                ..LifecycleRunTotals::default()
-                            }
-                            .into(),
-                            finished_at.saturating_add(next_due_delay_secs.max(1)),
-                        )
-                        .map_err(|db_err| db_err.to_string())?;
-                }
-            }
+            let db = db.lock().await;
+            db.jobs()
+                .rule_record_failure(
+                    RuleKind::Lifecycle,
+                    &rule.name,
+                    FailureInsert {
+                        run_id: Some(run_id),
+                        at: super::current_unix_seconds(),
+                        object_key: "",
+                        detail: Some(&rule.bucket),
+                        error: &err,
+                    },
+                    max_failures_retained,
+                )
+                .map_err(|db_err| db_err.to_string())?;
+            let finished_at = super::current_unix_seconds();
+            db.jobs()
+                .rule_run_finish(
+                    run_id,
+                    RunStatus::Failed,
+                    finished_at,
+                    LifecycleRunTotals {
+                        errors: 1,
+                        ..LifecycleRunTotals::default()
+                    }
+                    .into(),
+                    finished_at.saturating_add(next_due_delay_secs.max(1)),
+                )
+                .map_err(|db_err| db_err.to_string())?;
             return Err(err);
         }
     };
-    outcome.run_id = run_id;
+    outcome.run_id = Some(run_id);
 
-    if let (Some(db), Some(run_id)) = (db.as_ref(), run_id) {
-        let totals = outcome.totals();
-        let finished_at = super::current_unix_seconds();
-        let db = db.lock().await;
-        let status = RunStatus::parse(&outcome.status)
-            .ok_or_else(|| format!("a lifecycle run cannot end as '{}'", outcome.status))?;
-        db.jobs()
-            .rule_run_finish(
-                run_id,
-                status,
-                finished_at,
-                totals.into(),
-                finished_at.saturating_add(next_due_delay(&outcome.status, next_due_delay_secs)),
-            )
-            .map_err(|err| err.to_string())?;
-    }
+    let totals = outcome.totals();
+    let finished_at = super::current_unix_seconds();
+    let db = db.lock().await;
+    let status = RunStatus::parse(&outcome.status)
+        .ok_or_else(|| format!("a lifecycle run cannot end as '{}'", outcome.status))?;
+    db.jobs()
+        .rule_run_finish(
+            run_id,
+            status,
+            finished_at,
+            totals.into(),
+            finished_at.saturating_add(next_due_delay(&outcome.status, next_due_delay_secs)),
+        )
+        .map_err(|err| err.to_string())?;
 
     Ok(outcome)
 }
 
-/// The run's lease heartbeat, stopped on EVERY exit. A panic in the run (a
-/// spawned run-now) or a dropped run future skips the caller's release, and
-/// a detached heartbeat renewed that lease forever: run-now, the scheduler
-/// and rule delete were refused until a restart. So the drop also releases.
-struct RunLeaseGuard {
-    keeper: Option<LeaseKeeper>,
-    /// (db, rule, owner) to release on an abnormal exit.
-    release: Option<(Arc<Mutex<JobsDb>>, String, String)>,
+/// Writes a running run's counters to its row (`GET /jobs` reads them).
+struct RunProgress {
+    db: Arc<Mutex<JobsDb>>,
+    run_id: i64,
+    last: parking_lot::Mutex<Option<std::time::Instant>>,
 }
 
-impl RunLeaseGuard {
-    /// Normal exit: the caller releases the lease itself.
-    fn finish(mut self) {
-        self.release = None;
-    }
-}
-
-impl Drop for RunLeaseGuard {
-    fn drop(&mut self) {
-        // Stop renewing first (dropping the keeper aborts it).
-        self.keeper.take();
-        let Some((db, rule, owner)) = self.release.take() else {
-            return;
-        };
-        // No runtime (shutdown): the lease lapses after its TTL.
-        if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(async move {
-                let _ =
-                    db.lock()
-                        .await
-                        .jobs()
-                        .rule_lease_release(RuleKind::Lifecycle, &rule, &owner);
-            });
+impl RunProgress {
+    fn new(db: Arc<Mutex<JobsDb>>, run_id: i64) -> Self {
+        Self {
+            db,
+            run_id,
+            last: parking_lot::Mutex::new(None),
         }
     }
+
+    /// Write `out` now (`force`) or when the last write is older than
+    /// [`PROGRESS_EVERY`]. A failed write is retried by the next one.
+    async fn publish(&self, out: &LifecycleRunOutcome, force: bool) {
+        {
+            let mut last = self.last.lock();
+            if !force && last.is_some_and(|at| at.elapsed() < PROGRESS_EVERY) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        let _ = self
+            .db
+            .lock()
+            .await
+            .jobs()
+            .rule_run_progress(self.run_id, out.totals().into());
+    }
 }
 
-#[derive(Clone)]
-struct RunContext {
-    run_id: Option<i64>,
+#[derive(Clone, Copy)]
+struct RunContext<'a> {
+    run_id: i64,
     max_failures_retained: u32,
-    lease: Option<RunLease>,
-    lease_alive: LeaseAlive,
-    /// Where the run publishes its counters, and reads a pause or kill.
-    live: Option<Arc<super::live::LiveRun>>,
+    /// THE stop path of the run: pause, kill, lost lease.
+    control: &'a Control,
+    progress: &'a RunProgress,
 }
 
-impl RunContext {
-    fn stop_requested(&self) -> Option<super::live::StopRequest> {
-        self.live.as_ref().and_then(|l| l.stop_requested())
-    }
-
-    fn publish(&self, out: &LifecycleRunOutcome) {
-        if let Some(live) = &self.live {
-            live.publish(out.counters());
-        }
+impl RunContext<'_> {
+    async fn publish(&self, out: &LifecycleRunOutcome, force: bool) {
+        self.progress.publish(out, force).await;
     }
 }
 
-/// The operator's stop request for the run of `ctx`, if any.
-fn stop_of(ctx: Option<&RunContext>) -> Option<super::live::StopRequest> {
-    ctx.and_then(RunContext::stop_requested)
+/// Why the run of `ctx` must stop now (pause, kill, lost lease), if any.
+fn stop_of(ctx: Option<&RunContext<'_>>) -> Option<Stop> {
+    ctx.and_then(|c| c.control.stop_now())
 }
 
 /// `db`: the run's state (none for a preview); `scan_db`: where the scan
@@ -578,7 +548,7 @@ async fn run_or_preview(
     rule: &LifecycleRule,
     response_cap: usize,
     execute: bool,
-    ctx: Option<RunContext>,
+    ctx: Option<RunContext<'_>>,
     write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
     progress: Option<&PreviewProgress>,
 ) -> Result<LifecycleRunOutcome, String> {
@@ -660,7 +630,7 @@ async fn run_or_preview(
     // A maintenance job stopped the run: it did not finish its scan.
     let mut deferred = false;
     let mut out = LifecycleRunOutcome {
-        run_id: ctx.as_ref().and_then(|c| c.run_id),
+        run_id: ctx.as_ref().map(|c| c.run_id),
         rule_name: rule.name.clone(),
         status: if execute {
             RunStatus::Completed.as_str()
@@ -671,16 +641,11 @@ async fn run_or_preview(
         ..LifecycleRunOutcome::default()
     };
     let scan = super::scan_cache::ScanCache::of(engine, scan_db);
-    let lease_alive = ctx
-        .as_ref()
-        .map_or_else(LeaseAlive::always, |c| c.lease_alive.clone());
     // Asked before each key of a delete batch: a lost lease, a bucket
     // that a maintenance job gates, or an operator pause / kill stops the
     // batch between keys.
     let proceed = || {
-        lease_alive.is_alive()
-            && !maintenance_write_bucket_busy(rule, write_gate.as_ref())
-            && stop_of(ctx.as_ref()).is_none()
+        !maintenance_write_bucket_busy(rule, write_gate.as_ref()) && stop_of(ctx.as_ref()).is_none()
     };
     // Set when an operator pause or kill stopped the run.
     let mut stopped_by = None;
@@ -688,12 +653,6 @@ async fn run_or_preview(
     'pages: while let Some(page_idx) = pager.begin_page() {
         if let Some(stop) = stop_of(ctx.as_ref()) {
             stopped_by = Some(stop);
-            break 'pages;
-        }
-        if execute
-            && !renew_run_lease(&db, rule, ctx.as_ref(), &mut out.failures, response_cap).await?
-        {
-            out.errors += 1;
             break 'pages;
         }
 
@@ -742,7 +701,7 @@ async fn run_or_preview(
                     break;
                 }
                 if let Some(ctx) = ctx.as_ref() {
-                    ctx.publish(&out);
+                    ctx.publish(&out, false).await;
                 }
                 let stall = crate::config::test_seams::test_seams().lifecycle_object_stall_ms;
                 if stall > 0 {
@@ -868,7 +827,7 @@ async fn run_or_preview(
             progress.publish(&out);
         }
         if let Some(ctx) = ctx.as_ref() {
-            ctx.publish(&out);
+            ctx.publish(&out, true).await;
         }
         if stopped_by.is_some() || deferred {
             // Copies already made stay; the page's deletes do not run.
@@ -903,7 +862,7 @@ async fn run_or_preview(
             )
             .await?;
             if let Some(ctx) = ctx.as_ref() {
-                ctx.publish(&out);
+                ctx.publish(&out, true).await;
             }
             if stopped {
                 // The page is not done: the cursor stays where it was, so
@@ -961,10 +920,16 @@ async fn run_or_preview(
         out.status = DEFERRED_RUN_STATUS.to_string();
     }
     if let Some(stop) = stopped_by {
-        settle_stopped(&db, rule, &cursor_scope, stop, &mut out).await;
-    }
-    if let Some(ctx) = ctx.as_ref() {
-        ctx.publish(&out);
+        settle_stopped(
+            &db,
+            rule,
+            ctx.as_ref(),
+            Some(&cursor_scope),
+            stop,
+            &mut out,
+            response_cap,
+        )
+        .await?;
     }
     Ok(out)
 }
@@ -991,34 +956,50 @@ fn next_due_delay(status: &str, delay_secs: i64) -> i64 {
 
 const DEFERRED_RETRY_SECS: i64 = 60;
 
-/// A run that an operator pause or kill stopped: status `paused` (the
-/// cursor stays, a resume continues there) or `cancelled` (the cursor is
-/// dropped, the next run starts from the top).
+/// A run that its control stopped: `paused` (the cursor stays, a resume
+/// continues there), `cancelled` (a kill: the cursor is dropped, the next
+/// run starts from the top) or `failed` (the lease was lost).
 async fn settle_stopped(
     db: &Option<Arc<Mutex<JobsDb>>>,
     rule: &LifecycleRule,
-    cursor_scope: &str,
-    stop: super::live::StopRequest,
+    ctx: Option<&RunContext<'_>>,
+    cursor_scope: Option<&str>,
+    stop: Stop,
     out: &mut LifecycleRunOutcome,
-) {
+    response_cap: usize,
+) -> Result<(), String> {
     info!(
-        "lifecycle rule '{}' stopped by the operator ({}) after {} object(s)",
-        rule.name,
-        stop.run_status(),
-        out.objects_scanned
+        "lifecycle rule '{}' stopped ({stop}) after {} object(s)",
+        rule.name, out.objects_scanned
     );
-    out.status = stop.run_status().to_string();
-    if stop == super::live::StopRequest::Kill {
-        if let Some(db) = db.as_ref() {
-            let _ = db.lock().await.jobs().rule_set_cursor(
-                RuleKind::Lifecycle,
-                &rule.name,
-                None,
-                Some(cursor_scope),
-            );
+    match stop {
+        Stop::Paused => out.status = RunStatus::Paused.as_str().to_string(),
+        Stop::Cancelled => {
+            out.status = RunStatus::Cancelled.as_str().to_string();
+            if let (Some(db), Some(scope)) = (db.as_ref(), cursor_scope) {
+                let _ = db.lock().await.jobs().rule_set_cursor(
+                    RuleKind::Lifecycle,
+                    &rule.name,
+                    None,
+                    Some(scope),
+                );
+            }
+        }
+        other => {
+            let msg = match other {
+                Stop::LeaseLost => LEASE_LOST.to_string(),
+                other => other.to_string(),
+            };
+            out.errors += 1;
+            out.status = RunStatus::Failed.as_str().to_string();
+            push_failure(&mut out.failures, response_cap, String::new(), msg.clone());
+            record_failure(db, rule, ctx, "", &msg).await?;
         }
     }
+    Ok(())
 }
+
+const LEASE_LOST: &str = "lost lifecycle lease; stopping run before more work";
 
 /// Upper bound on objects collected for a single retain-newest pass. The decision
 /// is set-relative, so we must hold the whole candidate set in memory. Backup
@@ -1042,7 +1023,7 @@ async fn run_or_preview_retain_newest(
     action: &LifecycleRetainNewestAction,
     response_cap: usize,
     execute: bool,
-    ctx: Option<RunContext>,
+    ctx: Option<RunContext<'_>>,
     write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
     progress: Option<&PreviewProgress>,
 ) -> Result<LifecycleRunOutcome, String> {
@@ -1072,7 +1053,7 @@ async fn run_or_preview_retain_newest(
     )?;
 
     let mut out = LifecycleRunOutcome {
-        run_id: ctx.as_ref().and_then(|c| c.run_id),
+        run_id: ctx.as_ref().map(|c| c.run_id),
         rule_name: rule.name.clone(),
         status: if execute {
             RunStatus::Completed.as_str()
@@ -1097,9 +1078,13 @@ async fn run_or_preview_retain_newest(
     // must therefore ABORT before rank/act — never delete over a partial set.
     let mut incomplete_collect: Option<&'static str> = None;
 
+    // The stop (pause, kill, lost lease) that ended the collect.
+    let mut collect_stop = None;
+
     'pages: while let Some(page_idx) = pager.begin_page() {
-        if execute && stop_of(ctx.as_ref()).is_some() {
-            incomplete_collect = Some("stopped by the operator");
+        if let Some(stop) = stop_of(ctx.as_ref()).filter(|_| execute) {
+            incomplete_collect = Some("stopped");
+            collect_stop = Some(stop);
             break 'pages;
         }
         // Mid-run maintenance defer: a write bucket (source or transition dest)
@@ -1111,13 +1096,6 @@ async fn run_or_preview_retain_newest(
                 rule.name
             );
             incomplete_collect = Some(MAINTENANCE_DEFER_REASON);
-            break 'pages;
-        }
-        if execute
-            && !renew_run_lease(&db, rule, ctx.as_ref(), &mut out.failures, response_cap).await?
-        {
-            out.errors += 1;
-            incomplete_collect = Some("replication lease lost");
             break 'pages;
         }
         let page = list_lifecycle_page(&scan, engine, rule, &prefix, page_size, pager.token())
@@ -1166,7 +1144,7 @@ async fn run_or_preview_retain_newest(
             progress.publish(&out);
         }
         if let Some(ctx) = ctx.as_ref() {
-            ctx.publish(&out);
+            ctx.publish(&out, true).await;
         }
 
         if !pager.advance(page.is_truncated, page.next_continuation_token) {
@@ -1197,8 +1175,8 @@ async fn run_or_preview_retain_newest(
             } else if reason == MAINTENANCE_DEFER_REASON {
                 out.status = DEFERRED_RUN_STATUS.to_string();
             }
-            if let Some(stop) = stop_of(ctx.as_ref()) {
-                out.status = stop.run_status().to_string();
+            if let Some(stop) = collect_stop {
+                settle_stopped(&db, rule, ctx.as_ref(), None, stop, &mut out, response_cap).await?;
             }
             return Ok(out);
         }
@@ -1306,13 +1284,8 @@ async fn run_or_preview_retain_newest(
             dest_check: None,
         })
         .collect();
-    let lease_alive = ctx
-        .as_ref()
-        .map_or_else(LeaseAlive::always, |c| c.lease_alive.clone());
     let proceed = || {
-        lease_alive.is_alive()
-            && !maintenance_write_bucket_busy(rule, write_gate.as_ref())
-            && stop_of(ctx.as_ref()).is_none()
+        !maintenance_write_bucket_busy(rule, write_gate.as_ref()) && stop_of(ctx.as_ref()).is_none()
     };
     delete_planned(
         db.as_ref(),
@@ -1331,10 +1304,7 @@ async fn run_or_preview_retain_newest(
         out.status = "failed".to_string();
     }
     if let Some(stop) = stop_of(ctx.as_ref()) {
-        out.status = stop.run_status().to_string();
-    }
-    if let Some(ctx) = ctx.as_ref() {
-        ctx.publish(&out);
+        settle_stopped(&db, rule, ctx.as_ref(), None, stop, &mut out, response_cap).await?;
     }
     Ok(out)
 }
@@ -1720,7 +1690,7 @@ async fn delete_planned(
     rule: &LifecycleRule,
     deletes: Vec<PlannedDelete>,
     proceed: &(dyn Fn() -> bool + Send + Sync),
-    ctx: Option<&RunContext>,
+    ctx: Option<&RunContext<'_>>,
     out: &mut LifecycleRunOutcome,
     response_cap: usize,
 ) -> Result<bool, String> {
@@ -1820,17 +1790,7 @@ async fn delete_planned(
             }
         }
     }
-    if stopped && !ctx.is_none_or(|c| c.lease_alive.is_alive()) {
-        let msg = "lost lifecycle lease; stopping run before more work";
-        out.errors += 1;
-        push_failure(
-            &mut out.failures,
-            response_cap,
-            String::new(),
-            msg.to_string(),
-        );
-        record_failure(&db.cloned(), rule, ctx, "", msg).await?;
-    } else if stopped && stop_of(ctx).is_none() {
+    if stopped && stop_of(ctx).is_none() {
         info!(
             "lifecycle rule '{}' deferring mid-run — a write bucket is under maintenance",
             rule.name
@@ -2010,35 +1970,6 @@ async fn execute_action(
     })
 }
 
-/// The run's lease keeper (`None` without a DB or a lease: nothing to renew).
-fn spawn_lease_keeper(
-    db: Option<Arc<Mutex<JobsDb>>>,
-    rule_name: &str,
-    lease: Option<RunLease>,
-) -> Option<LeaseKeeper> {
-    let db = db?;
-    let lease = lease?;
-    let rule_name = rule_name.to_string();
-    Some(LeaseKeeper::spawn(
-        format!("lifecycle rule '{rule_name}'"),
-        std::time::Duration::from_secs(lease.heartbeat_secs.max(1) as u64),
-        std::time::Duration::from_secs(lease.ttl_secs.max(1) as u64),
-        move || {
-            let (db, rule_name, lease) = (db.clone(), rule_name.clone(), lease.clone());
-            async move {
-                let db = db.lock().await;
-                LeaseError::from_renewal(db.jobs().rule_lease_renew(
-                    RuleKind::Lifecycle,
-                    &rule_name,
-                    &lease.owner,
-                    super::current_unix_seconds(),
-                    lease.ttl_secs,
-                ))
-            }
-        },
-    ))
-}
-
 /// True when any bucket this rule WRITES to (source-for-deletes + transition
 /// destination) is under a maintenance write-gate. Used to defer a lifecycle
 /// run mid-sweep so it never writes into a bucket being migrated/re-encrypted.
@@ -2085,63 +2016,10 @@ fn admit_write_windows(
     result.map_err(|refusal| refusal.into_reason())
 }
 
-async fn renew_run_lease(
-    db: &Option<Arc<Mutex<JobsDb>>>,
-    rule: &LifecycleRule,
-    ctx: Option<&RunContext>,
-    failures: &mut Vec<LifecycleFailure>,
-    response_cap: usize,
-) -> Result<bool, String> {
-    let Some(ctx) = ctx else {
-        return Ok(true);
-    };
-    let Some(lease) = ctx.lease.as_ref() else {
-        return Ok(true);
-    };
-    let Some(db) = db else {
-        return Ok(true);
-    };
-    // A lease the keeper gave up is not renewed here: a refused renewal
-    // lapsed it, and a lapsed lease never renews anyway.
-    let renewed = {
-        let guard = db.lock().await;
-        if !ctx.lease_alive.is_alive() {
-            false
-        } else {
-            match guard.jobs().rule_lease_renew(
-                RuleKind::Lifecycle,
-                &rule.name,
-                &lease.owner,
-                super::current_unix_seconds(),
-                lease.ttl_secs,
-            ) {
-                Ok(renewed) => renewed,
-                // Not a lost lease: the heartbeat retries it and marks the
-                // lease lost only when the TTL runs out.
-                Err(err) => {
-                    warn!(
-                        "Lifecycle lease renew for rule '{}' failed ({err}); going on",
-                        rule.name
-                    );
-                    true
-                }
-            }
-        }
-    };
-    if renewed {
-        return Ok(true);
-    }
-
-    let msg = "lost lifecycle lease; stopping run before more work";
-    push_failure(failures, response_cap, String::new(), msg.to_string());
-    record_failure(&Some(db.clone()), rule, Some(ctx), "", msg).await?;
-    Ok(false)
-}
-
 async fn record_failure(
     db: &Option<Arc<Mutex<JobsDb>>>,
     rule: &LifecycleRule,
-    ctx: Option<&RunContext>,
+    ctx: Option<&RunContext<'_>>,
     key: &str,
     error_message: &str,
 ) -> Result<(), String> {
@@ -2151,9 +2029,7 @@ async fn record_failure(
     let Some(ctx) = ctx else {
         return Ok(());
     };
-    let Some(run_id) = ctx.run_id else {
-        return Ok(());
-    };
+    let run_id = ctx.run_id;
     let db = db.lock().await;
     db.jobs()
         .rule_record_failure(
@@ -2580,18 +2456,9 @@ mod tests {
         );
         assert_eq!(preview.stored_bytes_affected, 14);
         let db = jobs_db();
-        let out = super::run_rule(
-            Some(db.clone()),
-            &engine,
-            &rule,
-            10,
-            "test",
-            3600,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        let out = super::run_rule(db.clone(), &engine, &rule, 10, "test", 3600, None, None)
+            .await
+            .unwrap();
         assert_eq!(
             (
                 out.objects_deleted,
@@ -2613,16 +2480,14 @@ mod tests {
         assert_eq!((split.deleted, split.excluded, split.not_due), (2, 1, 1));
     }
 
-    /// #2: a run that an operator pause (or kill) stops ends at the next
-    /// object, deletes nothing more, and says so in its status. A pause
-    /// keeps the cursor; a kill drops it.
+    /// #2: a run that a pause, a kill or a lost lease stops ends at the next
+    /// object, deletes nothing more, and says so in its status. A pause and
+    /// a lost lease keep the cursor; a kill drops it.
     #[tokio::test]
-    async fn a_pause_or_kill_stops_the_run_at_the_next_object() {
-        use crate::lifecycle::live::{self, StopRequest};
-        for (stop, status) in [
-            (StopRequest::Pause, "paused"),
-            (StopRequest::Kill, "cancelled"),
-        ] {
+    async fn a_pause_kill_or_lost_lease_stops_the_run_at_the_next_object() {
+        use crate::background::LeaseAlive;
+        use crate::jobs::Control;
+        for status in ["paused", "cancelled", "failed"] {
             let dir = tempfile::tempdir().unwrap();
             let engine = fs_engine(dir.path()).await;
             store_all(&engine, &["x/1.bin", "x/2.bin"]).await;
@@ -2633,23 +2498,50 @@ mod tests {
                 ..rule()
             };
             let db = jobs_db();
-            {
+            let run_id = {
                 let db = db.lock().await;
                 db.jobs()
                     .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
                     .unwrap();
+                let id = db
+                    .jobs()
+                    .rule_run_begin(RuleKind::Lifecycle, &rule.name, 0, "test")
+                    .unwrap();
                 db.jobs()
                     .rule_seed_cursor(RuleKind::Lifecycle, &rule.name, "tok", Some("b|"))
                     .unwrap();
-            }
-            let guard = live::register(&rule.name, None);
-            assert!(live::request_stop(&rule.name, stop));
+                match status {
+                    "paused" => assert!(db
+                        .jobs()
+                        .rule_set_paused(RuleKind::Lifecycle, &rule.name, true)
+                        .unwrap()),
+                    "cancelled" => assert!(db
+                        .jobs()
+                        .rule_run_request_kill(RuleKind::Lifecycle, &rule.name)
+                        .unwrap()),
+                    _ => {}
+                }
+                id
+            };
+            let lease = match status {
+                "failed" => LeaseAlive::already_lost(),
+                _ => LeaseAlive::always(),
+            };
+            let mut control = Control::of_rule(
+                db.clone(),
+                run_id,
+                RuleKind::Lifecycle,
+                &rule.name,
+                lease,
+                false,
+            );
+            control.watch(super::STOP_POLL).await;
+            let progress = super::RunProgress::new(db.clone(), run_id);
             let ctx = super::RunContext {
-                run_id: None,
+                run_id,
                 max_failures_retained: 10,
-                lease: None,
-                lease_alive: crate::background::LeaseAlive::always(),
-                live: Some(guard.run().clone()),
+                control: &control,
+                progress: &progress,
             };
             let out = super::run_or_preview(
                 Some(db.clone()),
@@ -2680,9 +2572,12 @@ mod tests {
                 .cursor;
             assert_eq!(
                 cursor.is_some(),
-                stop == StopRequest::Pause,
+                status != "cancelled",
                 "{status}: cursor {cursor:?}"
             );
+            if status == "failed" {
+                assert_eq!(out.failures[0].error, super::LEASE_LOST);
+            }
         }
     }
 
@@ -2743,7 +2638,7 @@ mod tests {
         let run = |gate| {
             let (db, engine, rule) = (db.clone(), engine.clone(), rule.clone());
             async move {
-                super::run_rule(Some(db), &engine, &rule, 10, "scheduler", 3600, None, gate)
+                super::run_rule(db, &engine, &rule, 10, "scheduler", 3600, None, gate)
                     .await
                     .unwrap()
             }
@@ -2784,7 +2679,7 @@ mod tests {
         let before = crate::lifecycle::current_unix_seconds();
 
         let out = super::run_rule(
-            Some(db.clone()),
+            db.clone(),
             &engine,
             &rule,
             10,
@@ -2862,7 +2757,7 @@ mod tests {
             .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
             .unwrap();
         let out = super::run_rule(
-            Some(db.clone()),
+            db.clone(),
             &engine,
             &rule,
             10,
@@ -2934,7 +2829,7 @@ mod tests {
             .unwrap();
         let gate = full_disk_gate();
         let out = super::run_rule(
-            Some(db),
+            db,
             &engine,
             &rule,
             10,
@@ -2971,7 +2866,7 @@ mod tests {
             .unwrap();
         let run = |gate: Arc<crate::maintenance::gate::WriteGate>| {
             super::run_rule(
-                Some(db.clone()),
+                db.clone(),
                 &engine,
                 &rule,
                 10,
@@ -3026,7 +2921,7 @@ mod tests {
                 .then(|| "a job armed mid-page".to_string())
         }));
         let first = super::run_rule(
-            Some(db.clone()),
+            db.clone(),
             &engine,
             &rule,
             10,
@@ -3047,7 +2942,7 @@ mod tests {
         }
 
         let second = super::run_rule(
-            Some(db.clone()),
+            db.clone(),
             &engine,
             &rule,
             10,
@@ -3233,7 +3128,7 @@ mod tests {
                 .then(|| "a job armed before the batch".to_string())
         }));
         let out = super::run_rule(
-            Some(db),
+            db,
             &engine,
             &rule,
             10,
@@ -3453,6 +3348,24 @@ mod tests {
     }
 }
 
+/// A rule lease of `owner` held through the node-local store.
+#[cfg(test)]
+fn local_lease(
+    db: &Arc<Mutex<JobsDb>>,
+    owner: &str,
+    ttl_secs: i64,
+    heartbeat_secs: i64,
+) -> RuleLease {
+    RuleLease {
+        coordination: crate::coordination::DynCoordinationLease::new_arc(
+            crate::coordination::LocalLease::new(db.clone()),
+        ),
+        owner: owner.into(),
+        ttl_secs,
+        heartbeat_secs,
+    }
+}
+
 #[cfg(test)]
 mod review3_tests {
     use super::*;
@@ -3507,19 +3420,15 @@ mod review3_tests {
                 .rule_lease_acquire(RuleKind::Lifecycle, "r", "X", now, 2)
                 .unwrap());
         }
-        let run_id = begin_run(Some(&db), &rule, "run-now").await.unwrap();
+        let run_id = begin_run(&db, &rule, "run-now").await.unwrap();
         let fut = run_begun_rule(
-            Some(db.clone()),
+            db.clone(),
             &engine,
             &rule,
             10,
             run_id,
             60,
-            Some(RunLease {
-                owner: "X".into(),
-                ttl_secs: 2,
-                heartbeat_secs: 1,
-            }),
+            Some(local_lease(&db, "X", 2, 1)),
             None,
         );
         let _ = tokio::time::timeout(std::time::Duration::ZERO, fut).await;
@@ -3559,17 +3468,14 @@ mod heartbeat_db_error_tests {
                 .execute_batch("ALTER TABLE job_rules RENAME TO job_rules_off")
                 .unwrap();
         }
-        let keeper = spawn_lease_keeper(
-            Some(db.clone()),
+        let run = RunCtx::rule(
+            db.clone(),
+            RuleKind::Lifecycle,
             "r",
-            Some(RunLease {
-                owner: "X".into(),
-                ttl_secs: 30,
-                heartbeat_secs: 1,
-            }),
-        )
-        .unwrap();
-        let alive = keeper.alive();
+            1,
+            Some(local_lease(&db, "X", 30, 1)),
+            false,
+        );
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         db.lock()
             .await
@@ -3577,10 +3483,8 @@ mod heartbeat_db_error_tests {
             .execute_batch("ALTER TABLE job_rules_off RENAME TO job_rules")
             .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
-        drop(keeper);
-        assert!(
-            alive.is_alive(),
-            "one failed renew marked a live lease lost"
-        );
+        let alive = run.control.lease_alive();
+        run.finish();
+        assert!(alive, "one failed renew marked a live lease lost");
     }
 }

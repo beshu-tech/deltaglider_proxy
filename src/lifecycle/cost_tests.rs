@@ -64,7 +64,10 @@ async fn run(
     engine: &Arc<DynEngine>,
     rule: &LifecycleRule,
 ) -> crate::lifecycle::LifecycleRunOutcome {
-    crate::lifecycle::run_rule(None, engine, rule, 10, "test", 60, None, None)
+    let db = Arc::new(tokio::sync::Mutex::new(
+        crate::config_db::JobsDb::in_memory("t").unwrap(),
+    ));
+    crate::lifecycle::run_rule(db, engine, rule, 10, "test", 60, None, None)
         .await
         .unwrap()
 }
@@ -271,7 +274,7 @@ async fn a_cold_preview_after_a_restart_sends_no_head() {
         .unwrap();
     let again = engine_at(&endpoint).await;
     fake.clear();
-    crate::lifecycle::run_rule(Some(db.clone()), &again, &r, 10, "test", 60, None, None)
+    crate::lifecycle::run_rule(db.clone(), &again, &r, 10, "test", 60, None, None)
         .await
         .unwrap();
     let heads: Vec<String> = fake
@@ -328,7 +331,7 @@ async fn a_transient_list_error_keeps_the_cursor() {
             .unwrap();
     }
     fake.fail("LIST", "start-after=run", 503, "SlowDown", 1);
-    let out = crate::lifecycle::run_rule(Some(db.clone()), &engine, &r, 10, "test", 60, None, None)
+    let out = crate::lifecycle::run_rule(db.clone(), &engine, &r, 10, "test", 60, None, None)
         .await
         .unwrap();
     assert_eq!(out.errors, 0, "{out:?}");

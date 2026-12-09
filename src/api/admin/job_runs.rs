@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use super::extract::AdminQuery;
 use super::jobs::{
-    lifecycle_live_progress, lifecycle_record_progress, lifecycle_scope, maintenance_job_view,
-    replication_row_progress, replication_scope, JobView,
+    lifecycle_record_progress, lifecycle_scope, maintenance_job_view, replication_row_progress,
+    replication_scope, JobView,
 };
 use super::path_guard::AdminBucket;
 use super::{AdminError, AdminState};
@@ -284,20 +284,11 @@ fn run_view(
         }
         RuleKind::Lifecycle => {
             let rule = lc_rules.iter().find(|x| x.name == rule_name)?;
-            // The run in progress in this process: its live counters (the
-            // run row gets its totals only at the end).
-            let live = crate::lifecycle::live::running(&rule_name)
-                .filter(|l| l.run_id == Some(r.id) && r.finished_at.is_none())
-                .map(|l| l.counters());
-            let progress = match &live {
-                Some(c) => lifecycle_live_progress(c),
-                None => lifecycle_record_progress(&r),
-            };
             (
                 lifecycle_scope(rule),
                 "scheduled",
-                progress,
-                live.map_or(r.counters.failed, |c| c.errors),
+                lifecycle_record_progress(&r),
+                r.counters.failed,
                 serde_json::json!({ "action": rule.action.kind() }),
             )
         }

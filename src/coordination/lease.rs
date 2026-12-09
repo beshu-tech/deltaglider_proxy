@@ -3,6 +3,7 @@
 //! The [`CoordinationLease`] seam + its node-local SQLite implementation.
 
 use crate::config_db::job_store::RuleKind;
+use crate::jobs::Kind;
 use std::future::Future;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -36,26 +37,15 @@ impl LeaseError {
     }
 }
 
-/// Which job subsystem a lease belongs to. Selects the backing table (for the
-/// local impl) and namespaces the lease key (for the S3 impl). Only
-/// replication runs through this seam: lifecycle and maintenance keep their
-/// node-local SQLite leases (a variant without a caller read as HA coverage
-/// that did not exist).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LeaseSubsystem {
-    Replication,
+/// The lease namespace of `kind`, or the error that it takes none.
+pub(crate) fn namespace_of(kind: Kind) -> Result<&'static str, LeaseError> {
+    kind.lease_namespace()
+        .ok_or_else(|| LeaseError::Backend(format!("a {kind} job takes no lease")))
 }
 
-impl LeaseSubsystem {
-    /// Stable slug used in the S3 lease object key (`_dgp/leases/<slug>/<rule>`).
-    pub fn slug(&self) -> &'static str {
-        match self {
-            LeaseSubsystem::Replication => "replication",
-        }
-    }
-}
-
-/// A per-rule leader lease with TTL + heartbeat renewal + steal-on-expiry.
+/// A job's leader lease with TTL + heartbeat renewal + steal-on-expiry,
+/// named by the job kind and a name ([`Kind::lease_namespace`]: a rule,
+/// or the bucket of a one-off that holds it).
 ///
 /// Semantics every impl MUST reproduce (the `config_db/job_store.rs` tiling):
 ///  - `try_acquire` succeeds when the lease is free/expired (`expires_at < now`,
@@ -70,10 +60,10 @@ impl LeaseSubsystem {
 /// rival. `ttl_secs.max(1)` and saturating expiry math are part of the contract.
 #[dynosaur::dynosaur(pub DynCoordinationLease = dyn(box) CoordinationLease)]
 pub trait CoordinationLease: Send + Sync {
-    /// Take the lease for `(subsystem, rule)` if free or expired. `true` = held.
+    /// Take the lease for `(kind, name)` if free or expired. `true` = held.
     fn try_acquire(
         &self,
-        subsystem: LeaseSubsystem,
+        kind: Kind,
         rule: &str,
         owner: &str,
         now: i64,
@@ -84,7 +74,7 @@ pub trait CoordinationLease: Send + Sync {
     /// → the caller must stop before starting more work.
     fn renew(
         &self,
-        subsystem: LeaseSubsystem,
+        kind: Kind,
         rule: &str,
         owner: &str,
         now: i64,
@@ -94,28 +84,30 @@ pub trait CoordinationLease: Send + Sync {
     /// Release a lease this owner holds (no-op for a different owner).
     fn release(
         &self,
-        subsystem: LeaseSubsystem,
+        kind: Kind,
         rule: &str,
         owner: &str,
     ) -> impl Future<Output = Result<(), LeaseError>> + Send;
 
-    /// Read-only: is a (non-expired) lease currently held for `(subsystem,
+    /// Read-only: is a (non-expired) lease currently held for `(kind,
     /// rule)`? Used by admin handlers (run-now / verify / delete) to gate against
     /// an in-flight run REGARDLESS of which lease backend holds it — the
     /// node-local SQLite check alone is blind to a scheduler holding the S3 lease,
     /// which let run-now double-run and verify/delete race a live run (H14/H29/H48).
     fn is_held(
         &self,
-        subsystem: LeaseSubsystem,
+        kind: Kind,
         rule: &str,
         now: i64,
     ) -> impl Future<Output = Result<bool, LeaseError>> + Send;
 }
 
-/// Node-local lease backed by the SQLite CAS in `config_db/job_store.rs` (via the
-/// per-subsystem `state_store` delegations). This is the single-instance default:
-/// correct within one node's process restarts, invisible to peers. Selecting this
-/// impl is what "HA inactive" means — no coordination bucket, no S3 traffic.
+/// Node-local lease in the jobs DB. This is the single-instance default:
+/// correct within one node's process restarts, invisible to peers. Selecting
+/// this impl is what "HA inactive" means: no coordination bucket, no S3
+/// traffic. A rule kind's lease is its `job_rules` row. A one-off's bucket
+/// is already held node-locally by its claim (one active holder per bucket,
+/// `idx_job_runs_bucket_holder`), so its bucket lease here is always granted.
 pub struct LocalLease {
     db: Arc<Mutex<JobsDb>>,
 }
@@ -126,75 +118,76 @@ impl LocalLease {
     }
 }
 
+/// Where a local lease lives.
+enum LocalRow {
+    Rule(RuleKind),
+    /// A one-off's bucket: the claim's row is the node-local holder.
+    Bucket,
+}
+
+fn local_row(kind: Kind) -> Result<LocalRow, LeaseError> {
+    namespace_of(kind)?;
+    Ok(match kind.rule_kind() {
+        Some(rule) => LocalRow::Rule(rule),
+        None => LocalRow::Bucket,
+    })
+}
+
 impl CoordinationLease for LocalLease {
     async fn try_acquire(
         &self,
-        subsystem: LeaseSubsystem,
+        kind: Kind,
         rule: &str,
         owner: &str,
         now: i64,
         ttl_secs: i64,
     ) -> Result<bool, LeaseError> {
+        let LocalRow::Rule(rk) = local_row(kind)? else {
+            return Ok(true);
+        };
         let db = self.db.lock().await;
-        match subsystem {
-            // The lease lives in the rule's state row: create it first, or
-            // the UPDATE matches nothing and a free rule reads as busy.
-            LeaseSubsystem::Replication => db
-                .jobs()
-                .rule_ensure(RuleKind::Replication, rule, now)
-                .and_then(|_| {
-                    db.jobs()
-                        .rule_lease_acquire(RuleKind::Replication, rule, owner, now, ttl_secs)
-                }),
-        }
-        .map_err(LeaseError::backend)
+        // The lease lives in the rule's row: create it first, or the UPDATE
+        // matches nothing and a free rule reads as busy.
+        db.jobs()
+            .rule_ensure(rk, rule, now)
+            .and_then(|_| db.jobs().rule_lease_acquire(rk, rule, owner, now, ttl_secs))
+            .map_err(LeaseError::backend)
     }
 
     async fn renew(
         &self,
-        subsystem: LeaseSubsystem,
+        kind: Kind,
         rule: &str,
         owner: &str,
         now: i64,
         ttl_secs: i64,
     ) -> Result<(), LeaseError> {
+        let LocalRow::Rule(rk) = local_row(kind)? else {
+            return Ok(());
+        };
         let db = self.db.lock().await;
-        LeaseError::from_renewal(match subsystem {
-            LeaseSubsystem::Replication => {
-                db.jobs()
-                    .rule_lease_renew(RuleKind::Replication, rule, owner, now, ttl_secs)
-            }
-        })
+        LeaseError::from_renewal(db.jobs().rule_lease_renew(rk, rule, owner, now, ttl_secs))
     }
 
-    async fn release(
-        &self,
-        subsystem: LeaseSubsystem,
-        rule: &str,
-        owner: &str,
-    ) -> Result<(), LeaseError> {
+    async fn release(&self, kind: Kind, rule: &str, owner: &str) -> Result<(), LeaseError> {
+        let LocalRow::Rule(rk) = local_row(kind)? else {
+            return Ok(());
+        };
         let db = self.db.lock().await;
-        let _held = match subsystem {
-            LeaseSubsystem::Replication => {
-                db.jobs()
-                    .rule_lease_release(RuleKind::Replication, rule, owner)
-            }
-        }
-        .map_err(LeaseError::backend)?;
+        db.jobs()
+            .rule_lease_release(rk, rule, owner)
+            .map_err(LeaseError::backend)?;
         Ok(())
     }
 
-    async fn is_held(
-        &self,
-        subsystem: LeaseSubsystem,
-        rule: &str,
-        now: i64,
-    ) -> Result<bool, LeaseError> {
+    async fn is_held(&self, kind: Kind, rule: &str, now: i64) -> Result<bool, LeaseError> {
         let db = self.db.lock().await;
-        match subsystem {
-            LeaseSubsystem::Replication => {
-                db.jobs().rule_lease_held(RuleKind::Replication, rule, now)
-            }
+        match local_row(kind)? {
+            LocalRow::Rule(rk) => db.jobs().rule_lease_held(rk, rule, now),
+            LocalRow::Bucket => db
+                .jobs()
+                .oneoff_holder_of_bucket(rule)
+                .map(|h| h.is_some_and(|j| j.lease_expires_at.is_some_and(|at| at >= now))),
         }
         .map_err(LeaseError::backend)
     }
@@ -210,17 +203,15 @@ impl CoordinationLease for LocalLease {
 /// event consumer) adopts its own lease on the next tick instead.
 pub async fn try_acquire_one_shot(
     lease: &(impl CoordinationLease + ?Sized),
-    subsystem: LeaseSubsystem,
+    kind: Kind,
     rule: &str,
     owner: &str,
     now: i64,
     ttl_secs: i64,
 ) -> Result<bool, LeaseError> {
-    let acquired = lease
-        .try_acquire(subsystem, rule, owner, now, ttl_secs)
-        .await;
+    let acquired = lease.try_acquire(kind, rule, owner, now, ttl_secs).await;
     if acquired.is_err() {
-        let _ = lease.release(subsystem, rule, owner).await;
+        let _ = lease.release(kind, rule, owner).await;
     }
     acquired
 }
@@ -246,7 +237,7 @@ mod tests {
     #[tokio::test]
     async fn local_lease_acquire_renew_steal_tiling() {
         let lease = LocalLease::new(mem_db());
-        let r = LeaseSubsystem::Replication;
+        let r = Kind::Replication;
         ensure_rule(&lease, "rule1").await;
 
         // Acquire a free lease (owner A), TTL 60 → expires at now+60=160.
@@ -274,7 +265,7 @@ mod tests {
     async fn local_lease_is_held_reflects_liveness() {
         // is_held backs the admin run-now/verify/delete cross-backend gate.
         let lease = LocalLease::new(mem_db());
-        let r = LeaseSubsystem::Replication;
+        let r = Kind::Replication;
         ensure_rule(&lease, "rule1").await;
 
         // Nothing held yet.
@@ -288,7 +279,7 @@ mod tests {
     #[tokio::test]
     async fn local_lease_release_is_owner_scoped() {
         let lease = LocalLease::new(mem_db());
-        let r = LeaseSubsystem::Replication;
+        let r = Kind::Replication;
         ensure_rule(&lease, "rule1").await;
 
         assert!(lease.try_acquire(r, "rule1", "A", 100, 60).await.unwrap());
@@ -314,10 +305,29 @@ mod tests {
         );
     }
 
-    #[test]
-    fn subsystem_slug_is_stable() {
-        // The slug is part of the S3 lease object key: never rename it.
-        assert_eq!(LeaseSubsystem::Replication.slug(), "replication");
+    /// Lifecycle rules lease their `job_rules` row like replication; a
+    /// one-off's bucket is held by its claim; a delete job takes no lease.
+    #[tokio::test]
+    async fn local_lease_covers_every_kind() {
+        let db = mem_db();
+        let lease = LocalLease::new(db.clone());
+        let l = Kind::Lifecycle;
+        assert!(lease.try_acquire(l, "exp", "A", 100, 60).await.unwrap());
+        assert!(!lease.try_acquire(l, "exp", "B", 120, 60).await.unwrap());
+        assert!(lease.is_held(l, "exp", 120).await.unwrap());
+        assert!(
+            !lease.is_held(Kind::Replication, "exp", 120).await.unwrap(),
+            "the kinds do not share a row"
+        );
+        assert!(lease
+            .try_acquire(Kind::Reencrypt, "b", "A", 100, 60)
+            .await
+            .unwrap());
+        assert!(!lease.is_held(Kind::Migrate, "b", 100).await.unwrap());
+        assert!(lease
+            .try_acquire(Kind::Delete, "b", "A", 100, 60)
+            .await
+            .is_err());
     }
 
     /// A lease whose acquire lands while its response is lost: the write
@@ -330,7 +340,7 @@ mod tests {
     impl CoordinationLease for LostResponseLease {
         async fn try_acquire(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             owner: &str,
             _: i64,
@@ -343,24 +353,17 @@ mod tests {
             *holder = Some(owner.to_string());
             Err(LeaseError::Backend("response lost".into()))
         }
-        async fn renew(
-            &self,
-            _: LeaseSubsystem,
-            _: &str,
-            _: &str,
-            _: i64,
-            _: i64,
-        ) -> Result<(), LeaseError> {
+        async fn renew(&self, _: Kind, _: &str, _: &str, _: i64, _: i64) -> Result<(), LeaseError> {
             Ok(())
         }
-        async fn release(&self, _: LeaseSubsystem, _: &str, owner: &str) -> Result<(), LeaseError> {
+        async fn release(&self, _: Kind, _: &str, owner: &str) -> Result<(), LeaseError> {
             let mut holder = self.holder.lock().unwrap();
             if holder.as_deref() == Some(owner) {
                 *holder = None;
             }
             Ok(())
         }
-        async fn is_held(&self, _: LeaseSubsystem, _: &str, _: i64) -> Result<bool, LeaseError> {
+        async fn is_held(&self, _: Kind, _: &str, _: i64) -> Result<bool, LeaseError> {
             Ok(self.holder.lock().unwrap().is_some())
         }
     }
@@ -370,7 +373,7 @@ mod tests {
     #[tokio::test]
     async fn a_one_shot_acquire_that_errs_releases_its_lease() {
         let lease = LostResponseLease::default();
-        let r = LeaseSubsystem::Replication;
+        let r = Kind::Replication;
         let got = try_acquire_one_shot(&lease, r, "rule1", "run-now:1", 100, 300).await;
         assert!(got.is_err());
         assert!(
@@ -388,12 +391,14 @@ mod tests {
 
     /// Source guard: an acquire whose owner is new for each call
     /// (`format!("...:{}", uuid)`) goes through `try_acquire_one_shot`.
-    /// The scheduler and the event consumer keep one owner for their life
-    /// (`scheduler:<uuid>`, the instance id), so their next tick adopts a
-    /// lease that landed with a lost response.
+    /// The schedulers, the event consumer and the maintenance lanes keep one
+    /// owner for their life (`scheduler:<uuid>`, the instance id), so their
+    /// next tick adopts a lease that landed with a lost response.
     #[test]
     fn one_shot_lease_owners_use_the_releasing_acquire() {
         const OWNER_KEPT: &[&str] = &[
+            "src/lifecycle/scheduler.rs",
+            "src/maintenance/worker.rs",
             "src/replication/event_consumer.rs",
             "src/replication/scheduler.rs",
         ];
@@ -409,7 +414,7 @@ mod tests {
             for (n, line) in text.lines().enumerate() {
                 if line.contains(".try_acquire(") {
                     let window: String = text.lines().skip(n).take(3).collect();
-                    if window.contains("LeaseSubsystem::") {
+                    if window.contains("Kind::") {
                         offenders.push(format!("{rel}:{}: {}", n + 1, line.trim()));
                     }
                 }

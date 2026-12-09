@@ -28,7 +28,6 @@ pub mod scheduler;
 pub mod walk;
 pub mod worker;
 
-pub use crate::background::RunLease;
 pub use backend_gate::RunHealthGate;
 pub use parity::{parity_audit, parity_recheck_unresolved, ParityOutcome};
 pub use parity_store::{current_unix_seconds, ObjectFailure, ParityResultRow};

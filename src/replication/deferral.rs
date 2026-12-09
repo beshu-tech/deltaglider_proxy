@@ -12,29 +12,16 @@
 //! due. The scheduler runs that catch-up walk as soon as the destination
 //! accepts writes again (compatibility review C4).
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use crate::config_db::job_store::RuleKind;
 
-static DEFERRED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
-
-/// Record (or clear, with `None`) why `rule` does not write now. Returns
-/// `true` when the state changed, so the caller logs once per change.
+/// Record (or clear) why `rule` does not write now (`crate::jobs::deferral`).
 pub fn set_deferred(rule: &str, reason: Option<String>) -> bool {
-    let mut map = DEFERRED.lock().unwrap_or_else(|e| e.into_inner());
-    let map = map.get_or_insert_with(HashMap::new);
-    match reason {
-        Some(reason) => map.insert(rule.to_string(), reason.clone()).as_ref() != Some(&reason),
-        None => map.remove(rule).is_some(),
-    }
+    crate::jobs::deferral::set(RuleKind::Replication, rule, reason)
 }
 
 /// Why `rule` does not write now, while it does not.
 pub fn deferred(rule: &str) -> Option<String> {
-    DEFERRED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|m| m.get(rule).cloned())
+    crate::jobs::deferral::get(RuleKind::Replication, rule)
 }
 
 /// Pure: the reason shown for a rule whose destination refuses writes.
@@ -57,21 +44,5 @@ pub fn destination_blocked(rule: &str, why: &str) {
 pub fn writes_again(rule: &str) {
     if set_deferred(rule, None) {
         tracing::info!("replication: rule '{rule}' writes again");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_deferral_changes_once_per_reason() {
-        assert!(set_deferred("defer-unit", Some("a".into())));
-        assert!(!set_deferred("defer-unit", Some("a".into())), "same reason");
-        assert!(set_deferred("defer-unit", Some("b".into())));
-        assert_eq!(deferred("defer-unit").as_deref(), Some("b"));
-        assert!(set_deferred("defer-unit", None));
-        assert!(!set_deferred("defer-unit", None));
-        assert_eq!(deferred("defer-unit"), None);
     }
 }

@@ -33,16 +33,16 @@ use crate::storage::StorageBackend;
 use std::sync::Arc;
 
 use tokio::sync::Mutex;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::api::handlers::AppState;
-use crate::background::LeaseKeeper;
 use crate::config::SharedConfig;
 use crate::config_apply::ConfigMutator;
 use crate::config_db::JobsDb;
 use crate::config_sections::LeaseTiming;
-use crate::coordination::LeaseError;
+use crate::coordination::{CoordinationLease, DynCoordinationLease};
 use crate::deltaglider::Rewritten;
+use crate::jobs::{stop_if_shutting_down, Control, JobKind, Kind, OneoffLease, RunCtx, Stop};
 use crate::storage::ObjectVariant;
 
 use super::paged::{
@@ -97,12 +97,13 @@ mod conversion_reads {
 pub use conversion_reads::ConversionReadProof;
 
 /// Who holds a job's lease, and its timing (`advanced.jobs`, read at
-/// claim). The claim, the keeper and the per-page heartbeat all renew
-/// with the same TTL.
+/// claim). The claim and the run's keeper renew with the same TTL.
 #[derive(Clone, Copy)]
 pub(crate) struct Holder<'a> {
     pub id: &'a str,
     pub lease: LeaseTiming,
+    /// THE stop path of the run (cancel, lost lease); `run_job` sets it.
+    pub control: Option<&'a Control>,
     /// The job's backend-health check (`None`: never gated).
     pub backend: Option<&'a super::gate::BackendCheck>,
     /// What a delete job needs (`None` in tests that run no delete).
@@ -113,11 +114,32 @@ pub(crate) struct Holder<'a> {
 }
 
 impl Holder<'_> {
+    /// `Err` with the reason to stop now: a cancel or a lost lease.
+    pub(crate) async fn check(&self) -> Result<(), Stop> {
+        match self.control {
+            Some(c) => c.check().await,
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the operator asked to cancel (a lost lease is not a cancel).
+    pub(crate) async fn cancel_requested(&self) -> bool {
+        match self.control {
+            Some(c) => c.cancel_requested().await,
+            None => false,
+        }
+    }
+
+    /// The last stop that the control's watcher read (no DB read).
+    pub(crate) fn stop_now(&self) -> Option<Stop> {
+        self.control.and_then(Control::stop_now)
+    }
+
     /// `Err(Deferred)` while a backend of the job is gated: the job waits
     /// instead of sending its requests to a backend that cannot answer.
-    pub(crate) fn check_backend(&self) -> Result<(), PhaseStop> {
+    pub(crate) fn check_backend(&self) -> Result<(), Stop> {
         match self.backend.and_then(super::gate::BackendCheck::gated) {
-            Some(why) => Err(PhaseStop::Deferred(why)),
+            Some(why) => Err(Stop::Deferred(why)),
             None => Ok(()),
         }
     }
@@ -129,6 +151,7 @@ impl<'a> Holder<'a> {
         Self {
             id,
             lease: LeaseTiming::MAINTENANCE,
+            control: None,
             backend: None,
             deletes: None,
             defer_secs: None,
@@ -151,16 +174,23 @@ impl<'a> Holder<'a> {
 pub fn spawn_worker(
     mutator: ConfigMutator,
     db: Arc<Mutex<JobsDb>>,
+    coordination: Arc<DynCoordinationLease<'static>>,
     deletes: super::delete::DeleteDeps,
 ) -> tokio::task::JoinHandle<()> {
     crate::background::spawn_supervised("maintenance-worker", move || {
-        let (mutator, db, deletes) = (mutator.clone(), db.clone(), deletes.clone());
+        let (mutator, db, coordination, deletes) = (
+            mutator.clone(),
+            db.clone(),
+            coordination.clone(),
+            deletes.clone(),
+        );
         async move {
             // One task: aborting the worker stops both lanes.
             tokio::join!(
                 run_lane(
                     mutator.clone(),
                     db.clone(),
+                    coordination.clone(),
                     deletes.clone(),
                     Lane::Serial,
                     1
@@ -168,6 +198,7 @@ pub fn spawn_worker(
                 run_lane(
                     mutator,
                     db,
+                    coordination,
                     deletes,
                     Lane::Delete,
                     super::delete::DELETE_PARALLEL,
@@ -180,6 +211,7 @@ pub fn spawn_worker(
 async fn run_lane(
     mutator: ConfigMutator,
     db: Arc<Mutex<JobsDb>>,
+    coordination: Arc<DynCoordinationLease<'static>>,
     deletes: super::delete::DeleteDeps,
     lane: Lane,
     parallel: usize,
@@ -254,23 +286,32 @@ async fn run_lane(
                 };
                 match claimed {
                     Ok(Some(job)) => {
-                        let (mutator, config, db, state, deletes, id) = (
+                        let (mutator, config, db, state, deletes, id, coordination) = (
                             mutator.clone(),
                             config.clone(),
                             db.clone(),
                             state.clone(),
                             deletes.clone(),
                             instance_id.clone(),
+                            coordination.clone(),
                         );
                         tokio::spawn(crate::deltaglider::spool::as_background(async move {
                             let holder = Holder {
                                 id: &id,
                                 lease,
+                                control: None,
                                 backend: None,
                                 deletes: Some(&deletes),
                                 defer_secs: None,
                             };
-                            run_job(&mutator, &config, &db, &state, holder, job).await;
+                            let deps = JobDeps {
+                                mutator: &mutator,
+                                config: &config,
+                                db: &db,
+                                state: &state,
+                                coordination: Some(&coordination),
+                            };
+                            run_job(deps, holder, job).await;
                             drop(slot);
                         }));
                     }
@@ -300,7 +341,7 @@ pub(crate) async fn resume_after_disk_wait(
     job_id: i64,
     bucket: &str,
     ceiling: std::time::Duration,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     gate.close_disk_deferred(job_id);
     drain_inflight_writes_within(gate, bucket, ceiling).await?;
     // The mark ends only now. A drain that gave up leaves it (closed): the
@@ -349,11 +390,11 @@ fn job_backend_refusal(state: &AppState, job: &JobRun) -> Option<String> {
 /// the job's backend is critical, or an object that needs a spool file met
 /// the spool gate (the stop carries the gate's own message). Any other
 /// deferral (a backend that does not answer) is not.
-fn deferral_waits_for_disk(state: &AppState, job: &JobRun, stop: &Result<(), PhaseStop>) -> bool {
+fn deferral_waits_for_disk(state: &AppState, job: &JobRun, stop: &Result<(), Stop>) -> bool {
     if job_backend_refusal(state, job).is_some() {
         return true;
     }
-    if !matches!(stop, Err(PhaseStop::Deferred(_))) {
+    if !matches!(stop, Err(Stop::Deferred(_))) {
         return false;
     }
     // The spool refuses a new write now (level or use): the job's deferral
@@ -393,16 +434,138 @@ pub(crate) fn idle_wait_secs(lease_ttl_secs: i64, next_due: Option<i64>, now: i6
     wait as u64
 }
 
+/// How often a one-off's control reads its cancel for the sync checks of a
+/// batch ([`Holder::stop_now`]).
+const STOP_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// What `run_job` needs besides the job.
+#[derive(Clone, Copy)]
+pub(crate) struct JobDeps<'a> {
+    pub mutator: &'a ConfigMutator,
+    pub config: &'a SharedConfig,
+    pub db: &'a Arc<Mutex<JobsDb>>,
+    pub state: &'a Arc<AppState>,
+    /// The job plane's lease (`None`: no bucket lease, as in a test).
+    pub coordination: Option<&'a Arc<DynCoordinationLease<'static>>>,
+}
+
+type BucketLease = Option<(Arc<DynCoordinationLease<'static>>, Kind, String)>;
+
+/// The bucket's shared lease of a kind that holds its bucket. A peer that
+/// holds it defers this run; a store error is a transient failure.
+async fn take_bucket_lease(
+    kind: Option<Kind>,
+    coordination: Option<&Arc<DynCoordinationLease<'static>>>,
+    holder: Holder<'_>,
+    bucket: &str,
+) -> Result<BucketLease, Stop> {
+    let (Some(kind), Some(c)) = (kind.filter(|k| k.lease_namespace().is_some()), coordination)
+    else {
+        return Ok(None);
+    };
+    let now = current_unix_seconds();
+    match c
+        .try_acquire(kind, bucket, holder.id, now, holder.lease.ttl_secs)
+        .await
+    {
+        Ok(true) => Ok(Some((c.clone(), kind, bucket.to_string()))),
+        Ok(false) => Err(Stop::Deferred(format!(
+            "another instance runs a job on bucket '{bucket}'"
+        ))),
+        Err(e) => Err(Stop::FailedTransient(format!(
+            "the lease of bucket '{bucket}' could not be taken: {e}"
+        ))),
+    }
+}
+
+/// One claimed one-off and what its phases need.
+struct OneoffJob<'a> {
+    mutator: &'a ConfigMutator,
+    config: &'a SharedConfig,
+    db: &'a Arc<Mutex<JobsDb>>,
+    state: &'a Arc<AppState>,
+    holder: Holder<'a>,
+    job: &'a JobRun,
+}
+
+struct ReencryptJob<'a>(OneoffJob<'a>);
+struct MigrateJob<'a>(OneoffJob<'a>);
+struct BackfillJob<'a>(OneoffJob<'a>);
+struct DeleteJob<'a>(OneoffJob<'a>);
+
+impl JobKind for ReencryptJob<'_> {
+    const KIND: Kind = Kind::Reencrypt;
+    type Outcome = ();
+
+    async fn run(&self, _: &RunCtx) -> Result<(), Stop> {
+        let j = &self.0;
+        // The conversion job reads every unsealed object of its bucket
+        // (`storage/encrypting/conversion.rs`): only here.
+        crate::storage::encrypting::conversion::as_conversion_job(
+            conversion_reads::PROOF,
+            execute_phases(j.config, j.db, j.state, j.holder, j.job),
+        )
+        .await
+    }
+}
+
+impl JobKind for MigrateJob<'_> {
+    const KIND: Kind = Kind::Migrate;
+    type Outcome = ();
+
+    async fn run(&self, _: &RunCtx) -> Result<(), Stop> {
+        let j = &self.0;
+        // A migrate reads its source as the job too: a read-only bucket
+        // with plaintext history moves out (compatibility review C1); the
+        // copy reports each unsealed object it encrypts on the target.
+        crate::storage::encrypting::conversion::as_conversion_job(
+            conversion_reads::PROOF,
+            // Boxed: the migrate future is large, and the scope must not
+            // carry it on the worker's stack (a debug build overflowed it).
+            Box::pin(super::migrate::execute_migrate_phases(
+                j.mutator, j.db, j.state, j.holder, j.job,
+            )),
+        )
+        .await
+    }
+}
+
+impl JobKind for BackfillJob<'_> {
+    const KIND: Kind = Kind::Backfill;
+    type Outcome = ();
+
+    async fn run(&self, _: &RunCtx) -> Result<(), Stop> {
+        let j = &self.0;
+        super::backfill::execute_backfill_phases(j.db, j.state, j.holder, j.job).await
+    }
+}
+
+impl JobKind for DeleteJob<'_> {
+    const KIND: Kind = Kind::Delete;
+    type Outcome = ();
+
+    async fn run(&self, _: &RunCtx) -> Result<(), Stop> {
+        let j = &self.0;
+        super::delete::execute_delete_phases(j.config, j.db, j.state, j.holder, j.job).await
+    }
+}
+
+/// Runs one kind's phases under its run context.
+async fn run_kind<K: JobKind<Outcome = ()>>(kind: K, run: &RunCtx, id: i64) -> Result<(), Stop> {
+    debug!("maintenance job {id}: {} phases start", K::KIND);
+    kind.run(run).await
+}
+
 /// Execute one claimed job to a terminal state. Never panics the loop:
 /// every failure path settles the row and releases the gate.
-pub(crate) async fn run_job(
-    mutator: &ConfigMutator,
-    config: &SharedConfig,
-    db: &Arc<Mutex<JobsDb>>,
-    state: &Arc<AppState>,
-    holder: Holder<'_>,
-    job: JobRun,
-) {
+pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) {
+    let JobDeps {
+        mutator,
+        config,
+        db,
+        state,
+        coordination,
+    } = deps;
     let bucket = job.bucket.clone();
     // The write gate needs nothing here: the claim above synced it from the
     // rows (armed since creation; a migrate resumed in `cleanup` is not).
@@ -424,15 +587,23 @@ pub(crate) async fn run_job(
         "",
     );
 
-    let keeper = spawn_lease_keeper(
+    let kind = Kind::parse(&job.kind);
+    let bucket_lease = take_bucket_lease(kind, coordination, holder, &bucket).await;
+    let mut run = RunCtx::oneoff(
         db.clone(),
         job.id,
-        holder.id.to_string(),
-        holder.lease.ttl_secs,
-        std::time::Duration::from_secs(holder.lease.heartbeat_secs.max(1) as u64),
+        OneoffLease {
+            owner: holder.id.to_string(),
+            timing: holder.lease,
+            bucket: bucket_lease.clone().ok().flatten(),
+        },
     );
+    run.control.watch(STOP_POLL).await;
     let check = backend_check(config, state, &job);
+    // The holder outside the run: the settle below runs after `run` ends.
+    let outer = holder;
     let holder = Holder {
+        control: Some(&run.control),
         backend: Some(&check),
         ..holder
     };
@@ -454,7 +625,7 @@ pub(crate) async fn run_job(
     // An operator's cancel or kill does not wait for the disk: the unwind of
     // a migrate deletes its staged copies, which frees space. The mark still
     // ends in order (close, drain, clear) before the phases run.
-    let cancel_asked = check_cancel(db, job.id).await.is_err();
+    let cancel_asked = holder.cancel_requested().await;
     let disk_still_full = if resumed_from_disk_wait && !cancel_asked {
         job_backend_refusal(state, &job)
     } else {
@@ -467,45 +638,28 @@ pub(crate) async fn run_job(
     } else {
         Ok(())
     };
-    let outcome = match job.kind.as_str() {
-        _ if reserved.is_some() => Err(reserved.unwrap_or_default().into()),
-        _ if gated.is_err() => gated,
-        _ if disk_still_full.is_some() => {
-            Err(PhaseStop::Deferred(disk_still_full.unwrap_or_default()))
-        }
-        _ if drained.is_err() => drained,
-        // The conversion job reads every unsealed object of its bucket
-        // (`storage/encrypting/conversion.rs`): only here.
-        "reencrypt" => {
-            crate::storage::encrypting::conversion::as_conversion_job(
-                conversion_reads::PROOF,
-                execute_phases(config, db, state, holder, &job),
-            )
-            .await
-        }
-        // A migrate reads its source as the job too: a read-only bucket
-        // with plaintext history moves out (compatibility review C1); the
-        // copy reports each unsealed object it encrypts on the target.
-        "migrate" => {
-            crate::storage::encrypting::conversion::as_conversion_job(
-                conversion_reads::PROOF,
-                // Boxed: the migrate future is large, and the scope must not
-                // carry it on the worker's stack (a debug build overflowed it).
-                Box::pin(super::migrate::execute_migrate_phases(
-                    mutator, db, state, holder, &job,
-                )),
-            )
-            .await
-        }
-        super::backfill::KIND => {
-            super::backfill::execute_backfill_phases(db, state, holder, &job).await
-        }
-        super::delete::KIND => {
-            super::delete::execute_delete_phases(config, db, state, holder, &job).await
-        }
-        other => Err(format!("unknown maintenance job kind '{other}'").into()),
+    let one = OneoffJob {
+        mutator,
+        config,
+        db,
+        state,
+        holder,
+        job: &job,
     };
-    drop(keeper);
+    let outcome = match kind {
+        _ if reserved.is_some() => Err(reserved.unwrap_or_default().into()),
+        _ if bucket_lease.is_err() => bucket_lease.map(|_| ()),
+        _ if gated.is_err() => gated,
+        _ if disk_still_full.is_some() => Err(Stop::Deferred(disk_still_full.unwrap_or_default())),
+        _ if drained.is_err() => drained,
+        Some(Kind::Reencrypt) => run_kind(ReencryptJob(one), &run, job.id).await,
+        Some(Kind::Migrate) => run_kind(MigrateJob(one), &run, job.id).await,
+        Some(Kind::Backfill) => run_kind(BackfillJob(one), &run, job.id).await,
+        Some(Kind::Delete) => run_kind(DeleteJob(one), &run, job.id).await,
+        _ => Err(format!("unknown maintenance job kind '{}'", job.kind).into()),
+    };
+    // Stop renewing; release the bucket lease.
+    run.end().await;
 
     let row = current_row(db, &job).await;
     let action = after_run(
@@ -519,7 +673,7 @@ pub(crate) async fn run_job(
         // while: the job sends nothing to the backend meanwhile. The row
         // stays active, so its write gate stays armed.
         let (wait, why) = match &outcome {
-            Err(PhaseStop::FailedTransient(e)) => {
+            Err(Stop::FailedTransient(e)) => {
                 let n = note_transient_stop(&row);
                 (
                     TRANSIENT_RETRY_SECS << (n - 1).min(6),
@@ -530,11 +684,11 @@ pub(crate) async fn run_job(
                 )
             }
             other => (
-                holder.defer_secs.unwrap_or_else(defer_secs),
+                outer.defer_secs.unwrap_or_else(defer_secs),
                 other
                     .as_ref()
                     .err()
-                    .map(PhaseStop::to_string)
+                    .map(Stop::to_string)
                     .unwrap_or_default(),
             ),
         };
@@ -561,7 +715,7 @@ pub(crate) async fn run_job(
                     state.write_gate.mark_disk_deferred(job.id, until);
                 }
             }
-            let deferred = db.jobs().oneoff_defer(job.id, holder.id, until, &why);
+            let deferred = db.jobs().oneoff_defer(job.id, outer.id, until, &why);
             state.write_gate.sync_from(&db);
             deferred
         };
@@ -580,7 +734,7 @@ pub(crate) async fn run_job(
         // armed until the next run settles it.
         let released = {
             let db = db.lock().await;
-            let released = db.jobs().oneoff_release_for_resume(job.id, holder.id);
+            let released = db.jobs().oneoff_release_for_resume(job.id, outer.id);
             state.write_gate.sync_from(&db);
             released
         };
@@ -592,7 +746,7 @@ pub(crate) async fn run_job(
             outcome
                 .as_ref()
                 .err()
-                .map(PhaseStop::to_string)
+                .map(Stop::to_string)
                 .unwrap_or_default(),
             released
         );
@@ -624,7 +778,7 @@ pub(crate) async fn run_job(
             })
             .unwrap_or((RunStatus::Completed, None))
         }
-        Err(PhaseStop::Cancelled) => (RunStatus::Cancelled, None),
+        Err(Stop::Cancelled) => (RunStatus::Cancelled, None),
         Err(e) => (RunStatus::Failed, Some(e.to_string())),
     };
     // A phase can pre-settle its row (migrate cleanup, with a note);
@@ -801,7 +955,7 @@ async fn execute_phases(
     state: &Arc<AppState>,
     holder: Holder<'_>,
     job: &JobRun,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     let bucket = &job.bucket;
 
     // ── The write gate of this run: none when every rewrite is
@@ -824,9 +978,9 @@ async fn execute_phases(
             {
                 return Err(match r.verdict {
                     crate::coordination::CapabilityVerdict::Unknown { .. } => {
-                        PhaseStop::FailedTransient(r.message())
+                        Stop::FailedTransient(r.message())
                     }
-                    _ => PhaseStop::Failed(r.message()),
+                    _ => Stop::Failed(r.message()),
                 });
             }
         }
@@ -847,7 +1001,7 @@ async fn execute_phases(
         }
         state.write_gate.sync_from(&db);
         params.conditional_writes =
-            settle_gate_switch(conditional, saved).map_err(PhaseStop::FailedTransient)?;
+            settle_gate_switch(conditional, saved).map_err(Stop::FailedTransient)?;
     }
     let unconditional = if params.conditional_writes {
         crate::deltaglider::Unconditional::Refused
@@ -870,7 +1024,7 @@ async fn execute_phases(
     // deadline (a job without a run never writes a marker). ──
     let marker = super::conversion::begin(&state.engine.load(), bucket, params.run)
         .await
-        .map_err(PhaseStop::FailedTransient)?;
+        .map_err(Stop::FailedTransient)?;
     let adoptions = super::conversion::Adoptions::default();
 
     let mut visitor = Reencrypt {
@@ -892,7 +1046,7 @@ async fn execute_phases(
 
     // ── Phase: references (deltaspace reference.bin blobs) ──
     if phase == "references" {
-        check_cancel(db, job.id).await?;
+        holder.check().await?;
         let (desired, writes_plaintext) = {
             let cfg = config.read().await;
             let desired = resolve_desired(&cfg, bucket)
@@ -913,7 +1067,7 @@ async fn execute_phases(
         for prefix in deltaspaces {
             // A graceful stop waits for the end of the current object only.
             stop_if_shutting_down()?;
-            check_cancel(db, job.id).await?;
+            holder.check().await?;
             let key = format!("{prefix}/.dg/reference.bin");
             let adopted = |meta: &crate::types::FileMetadata| {
                 super::conversion::adopted(&marker, writes_plaintext, &key, meta)
@@ -940,7 +1094,7 @@ async fn execute_phases(
                     c.failed += 1;
                 }
             }
-            heartbeat(db, job.id, holder).await?;
+            holder.check().await?;
         }
         // Final counters (the per-reference failure increments above).
         persist(db, job, "references", &c, None).await;
@@ -1035,7 +1189,7 @@ async fn purge_plaintext_versions(
     holder: Holder<'_>,
     job: &JobRun,
     c: &Counters,
-) -> Result<u64, PhaseStop> {
+) -> Result<u64, Stop> {
     use super::conversion::{PurgeCursor, PURGE_PHASE};
     let engine = state.engine.load().clone();
     let storage = engine.storage();
@@ -1044,19 +1198,19 @@ async fn purge_plaintext_versions(
     let versioned = storage
         .bucket_versioning(&job.bucket)
         .await
-        .map_err(|e| PhaseStop::FailedTransient(format!("the purge could not start: {e}")))?;
+        .map_err(|e| Stop::FailedTransient(format!("the purge could not start: {e}")))?;
     if !versioned {
         return Ok(0);
     }
     let mut cursor = PurgeCursor::parse(resumable_in(job, PURGE_PHASE).as_deref());
     loop {
         stop_if_shutting_down()?;
-        check_cancel(db, job.id).await?;
+        holder.check().await?;
         let page = storage
             .purge_plaintext_versions(&job.bucket, cursor.at.as_deref())
             .await
             .map_err(|e| {
-                PhaseStop::FailedTransient(format!(
+                Stop::FailedTransient(format!(
                     "the purge of noncurrent plaintext versions failed: {e}"
                 ))
             })?;
@@ -1077,7 +1231,7 @@ async fn purge_plaintext_versions(
         };
         cursor.at = Some(next);
         persist(db, job, PURGE_PHASE, c, Some(&cursor.token())).await;
-        heartbeat(db, job.id, holder).await?;
+        holder.check().await?;
     }
     Ok(cursor.deleted)
 }
@@ -1103,7 +1257,7 @@ impl ObjectVisitor for Reencrypt<'_> {
     const CONCURRENCY: usize = REENCRYPT_CONCURRENCY;
     const WRITES_BYTES: bool = true;
 
-    async fn begin_page(&mut self) -> Result<(), PhaseStop> {
+    async fn begin_page(&mut self) -> Result<(), Stop> {
         // Re-resolve the desired state every page: a config apply mid-run
         // swaps the engine; the job must follow (or abort if the mode
         // became unsupported).
@@ -1256,7 +1410,7 @@ pub(crate) trait ObjectVisitor {
     /// metadata in place and writes no object bytes: `false`.
     const WRITES_BYTES: bool = false;
     /// Runs before each listing page.
-    async fn begin_page(&mut self) -> Result<(), PhaseStop> {
+    async fn begin_page(&mut self) -> Result<(), Stop> {
         Ok(())
     }
     /// One user object, and the one stored form of it that the page's
@@ -1347,7 +1501,7 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
     job: &JobRun,
     what: &str,
     visitor: &mut V,
-) -> Result<Walked, PhaseStop> {
+) -> Result<Walked, Stop> {
     let mut phase = job.phase.clone();
     let mut c = Counters::of(job);
 
@@ -1395,7 +1549,7 @@ pub(crate) async fn run_count_then_walk<V: ObjectVisitor>(
         count,
     };
     paged_phase(
-        JobCtx { db, holder, job },
+        JobCtx { holder, job },
         PhaseSpec {
             phase: "objects",
             resume,
@@ -1481,7 +1635,7 @@ impl<V: ObjectVisitor> PageStep for ObjectsStep<'_, V> {
         matches!(done, Visit::Deferred(_))
     }
 
-    async fn begin_page(&mut self) -> Result<(), PhaseStop> {
+    async fn begin_page(&mut self) -> Result<(), Stop> {
         self.visitor.begin_page().await?;
         self.engine = Some(self.state.engine.load().clone());
         Ok(())
@@ -1515,14 +1669,14 @@ impl<V: ObjectVisitor> PageStep for ObjectsStep<'_, V> {
     // re-encountered objects tally as `skipped` again — display drift only,
     // never a second rewrite.
 
-    async fn save(&mut self, token: Option<&str>) -> Result<(), PhaseStop> {
+    async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
         self.save_at(token).await;
         Ok(())
     }
 
     /// Mid-page: the counters so far, with the cursor of the page in
     /// progress (a resume redoes the page; done objects then skip).
-    async fn mid_page(&mut self, page_token: Option<&str>) -> Result<(), PhaseStop> {
+    async fn mid_page(&mut self, page_token: Option<&str>) -> Result<(), Stop> {
         self.save_at(page_token).await;
         Ok(())
     }
@@ -1532,7 +1686,7 @@ impl<V: ObjectVisitor> PageStep for ObjectsStep<'_, V> {
         self.visitor.visit(engine, key, self.forms.of(key)).await
     }
 
-    async fn settle(&mut self, key: &str, visit: Visit) -> Result<(), PhaseStop> {
+    async fn settle(&mut self, key: &str, visit: Visit) -> Result<(), Stop> {
         match visit {
             Visit::Done { bytes } => {
                 self.c.done += 1;
@@ -1554,7 +1708,7 @@ impl<V: ObjectVisitor> PageStep for ObjectsStep<'_, V> {
             }
             // The job waits for the spool disk: the objects before this one
             // are settled, the page is not saved, the job does this one again.
-            Visit::Deferred(why) => return Err(PhaseStop::Deferred(why)),
+            Visit::Deferred(why) => return Err(Stop::Deferred(why)),
         }
         Ok(())
     }
@@ -1610,7 +1764,7 @@ enum ReferenceRewrite {
 
 /// Count one object (or reference) `key` that the job did not rewrite
 /// because a client wrote it after the job read it.
-async fn record_changed(db: &Arc<Mutex<JobsDb>>, job: &JobRun, key: &str) -> Result<(), PhaseStop> {
+async fn record_changed(db: &Arc<Mutex<JobsDb>>, job: &JobRun, key: &str) -> Result<(), Stop> {
     stop_if_shutting_down()?;
     if let Err(e) = db.lock().await.jobs().oneoff_count_changed(job.id) {
         warn!("maintenance: changed count failed for job #{}: {e}", job.id);
@@ -1633,17 +1787,17 @@ async fn record_changed(db: &Arc<Mutex<JobsDb>>, job: &JobRun, key: &str) -> Res
 /// writes alone fails the job. The writes that run on without a request
 /// have no request deadline (a replication copy is bounded by its object
 /// timeout, 30 min by default): a drain that times out while one is in
-/// flight DEFERS the job (`PhaseStop::Deferred`: the row goes back to
+/// flight DEFERS the job (`Stop::Deferred`: the row goes back to
 /// `queued`, the gate stays armed, the drain runs again later) and warns
 /// once, naming the job, the bucket and the writes in flight.
 pub(crate) async fn drain_inflight_writes(
     state: &Arc<AppState>,
     job_id: i64,
     bucket: &str,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     let ceiling = std::time::Duration::from_secs(state.engine.load().tuning().request_timeout_secs);
     let drained = drain_inflight_writes_within(&state.write_gate, bucket, ceiling).await;
-    if let Err(PhaseStop::Deferred(why)) = &drained {
+    if let Err(Stop::Deferred(why)) = &drained {
         warn!("maintenance: job #{job_id} deferred: {why}; it retries once they end");
     }
     drained
@@ -1654,7 +1808,7 @@ pub(crate) async fn drain_inflight_writes_within(
     gate: &crate::maintenance::gate::WriteGate,
     bucket: &str,
     ceiling: std::time::Duration,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     let deadline = std::time::Instant::now() + ceiling;
     while gate.inflight_writes(bucket) > 0 {
         if std::time::Instant::now() > deadline {
@@ -1671,7 +1825,7 @@ pub(crate) async fn drain_inflight_writes_within(
                 let background = gate.inflight_background_writes(bucket);
                 match drain_timeout_stop(bucket, ceiling, total, background) {
                     None => return Ok(()),
-                    Some(PhaseStop::Deferred(why)) => stop = Some(PhaseStop::Deferred(why)),
+                    Some(Stop::Deferred(why)) => stop = Some(Stop::Deferred(why)),
                     Some(other) => stop = stop.or(Some(other)),
                 }
                 if sample < 2 {
@@ -1696,90 +1850,20 @@ pub(crate) fn drain_timeout_stop(
     ceiling: std::time::Duration,
     total_inflight: i64,
     background_inflight: i64,
-) -> Option<PhaseStop> {
+) -> Option<Stop> {
     if total_inflight <= 0 {
         None
     } else if background_inflight > 0 {
-        Some(PhaseStop::Deferred(format!(
+        Some(Stop::Deferred(format!(
             "{background_inflight} background write(s) to '{bucket}' (replication, lifecycle, \
              a long CompleteMultipartUpload) still in flight after {}s",
             ceiling.as_secs()
         )))
     } else {
-        Some(PhaseStop::Failed(format!(
+        Some(Stop::Failed(format!(
             "in-flight writes to '{bucket}' did not drain within {}s",
             ceiling.as_secs()
         )))
-    }
-}
-
-/// Cancellation check between pages. Maps "operator asked to cancel"
-/// into the Err channel so phases unwind; the caller distinguishes it.
-pub(crate) async fn check_cancel(db: &Arc<Mutex<JobsDb>>, job_id: i64) -> Result<(), PhaseStop> {
-    let db = db.lock().await;
-    match db.jobs().run_cancel_requested(job_id) {
-        Ok(true) => Err(PhaseStop::Cancelled),
-        _ => Ok(()),
-    }
-}
-
-/// Why a phase stopped before its end. Only `Failed` carries text: a
-/// phase cannot wrap a stop in an error message (`format!` needs text),
-/// so a cancel, a lost lease or a shutdown always reaches [`after_run`]
-/// as itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PhaseStop {
-    /// The operator asked to cancel.
-    Cancelled,
-    /// This worker's lease was not renewed. The job row is left UNTOUCHED
-    /// (no settle, no unwind) — it belongs to whoever holds the lease now,
-    /// or to the requeue scan once it lapses.
-    LeaseLost,
-    /// The process shuts down. Like `LeaseLost`, the row is not settled;
-    /// the worker hands it back for the next boot to resume.
-    ShuttingDown,
-    /// A backend of the job is gated (unreachable, or its credentials are
-    /// refused). The row goes back to `queued` with its cursor, and the job
-    /// waits before a worker claims it again.
-    Deferred(String),
-    /// A job-fatal error.
-    Failed(String),
-    /// A job-fatal error that a backend that did not answer caused (a
-    /// timeout, a 5xx, a throttle) after the in-place retries. The job
-    /// settles `failed`, but a migrate keeps the copies it made.
-    FailedTransient(String),
-}
-
-impl std::fmt::Display for PhaseStop {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PhaseStop::Cancelled => f.write_str("cancelled"),
-            PhaseStop::LeaseLost => f.write_str("lease lost"),
-            PhaseStop::ShuttingDown => f.write_str("shutting down"),
-            PhaseStop::Deferred(why) => write!(f, "deferred: {why}"),
-            PhaseStop::Failed(e) | PhaseStop::FailedTransient(e) => f.write_str(e),
-        }
-    }
-}
-
-impl From<String> for PhaseStop {
-    fn from(e: String) -> Self {
-        PhaseStop::Failed(e)
-    }
-}
-
-impl From<&str> for PhaseStop {
-    fn from(e: &str) -> Self {
-        PhaseStop::Failed(e.to_string())
-    }
-}
-
-/// Stop point for phase loops: `Err(ShuttingDown)` once shutdown starts.
-pub(crate) fn stop_if_shutting_down() -> Result<(), PhaseStop> {
-    if crate::shutdown::is_shutting_down() {
-        Err(PhaseStop::ShuttingDown)
-    } else {
-        Ok(())
     }
 }
 
@@ -1802,21 +1886,22 @@ pub(crate) enum AfterRun {
 /// (a refused `spawn_blocking`), and settling on it leaves a half-done
 /// bucket marked finished. An operator cancel stays a cancel.
 pub(crate) fn after_run(
-    outcome: &Result<(), PhaseStop>,
+    outcome: &Result<(), Stop>,
     shutting_down: bool,
     retry_transient: bool,
 ) -> AfterRun {
     match outcome {
         Ok(()) => AfterRun::Settle,
-        Err(PhaseStop::LeaseLost) => AfterRun::LeaveToLeaseHolder,
-        Err(PhaseStop::ShuttingDown) => AfterRun::ReleaseForResume,
-        Err(PhaseStop::Cancelled) => AfterRun::Settle,
-        Err(PhaseStop::Deferred(_)) => AfterRun::Defer,
-        Err(PhaseStop::Failed(_) | PhaseStop::FailedTransient(_)) if shutting_down => {
+        Err(Stop::LeaseLost) => AfterRun::LeaveToLeaseHolder,
+        Err(Stop::ShuttingDown) => AfterRun::ReleaseForResume,
+        Err(Stop::Cancelled) => AfterRun::Settle,
+        // A one-off has no pause; a pause would hand the row back like a defer.
+        Err(Stop::Deferred(_) | Stop::Paused) => AfterRun::Defer,
+        Err(Stop::Failed(_) | Stop::FailedTransient(_)) if shutting_down => {
             AfterRun::ReleaseForResume
         }
-        Err(PhaseStop::FailedTransient(_)) if retry_transient => AfterRun::Defer,
-        Err(PhaseStop::Failed(_) | PhaseStop::FailedTransient(_)) => AfterRun::Settle,
+        Err(Stop::FailedTransient(_)) if retry_transient => AfterRun::Defer,
+        Err(Stop::Failed(_) | Stop::FailedTransient(_)) => AfterRun::Settle,
     }
 }
 
@@ -1885,7 +1970,7 @@ pub(crate) async fn persist_flushed(
     phase: &str,
     c: &Counters,
     token: Option<&str>,
-) -> Result<Durable, PhaseStop> {
+) -> Result<Durable, Stop> {
     let db = db.lock().await;
     let saved = db
         .jobs()
@@ -1936,11 +2021,11 @@ fn save_failure_is_post_flip(phase: &str) -> bool {
 /// bound: the job must finish, and a failed job there would be judged
 /// against a flipped config. The bucket stays write-gated while it waits
 /// (the log says so, and escalates, see [`post_flip_stop_is_error`]).
-pub(crate) fn save_failure_stop(phase: &str, detail: String) -> PhaseStop {
+pub(crate) fn save_failure_stop(phase: &str, detail: String) -> Stop {
     if save_failure_is_post_flip(phase) {
-        PhaseStop::Deferred(detail)
+        Stop::Deferred(detail)
     } else {
-        PhaseStop::FailedTransient(detail)
+        Stop::FailedTransient(detail)
     }
 }
 
@@ -1955,72 +2040,6 @@ fn post_flip_save_stops() -> &'static parking_lot::Mutex<std::collections::HashM
     static STOPS: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<i64, u32>>> =
         std::sync::OnceLock::new();
     STOPS.get_or_init(Default::default)
-}
-
-/// The job's lease keeper. The per-page `heartbeat` is not enough on its
-/// own: one page of copy work can outlast the TTL, and a lapsed lease lets
-/// the requeue scan hand the job back and the write gate open mid-job.
-/// When the keeper gives the lease up, the next per-page `heartbeat`
-/// reports `LeaseLost` (a lapsed lease never renews).
-pub(crate) fn spawn_lease_keeper(
-    db: Arc<Mutex<JobsDb>>,
-    job_id: i64,
-    instance_id: String,
-    ttl_secs: i64,
-    interval: std::time::Duration,
-) -> LeaseKeeper {
-    LeaseKeeper::spawn(
-        format!("maintenance job #{job_id}"),
-        interval,
-        std::time::Duration::from_secs(ttl_secs.max(1) as u64),
-        move || {
-            let db = db.clone();
-            let instance_id = instance_id.clone();
-            async move {
-                let db = db.lock().await;
-                LeaseError::from_renewal(db.jobs().oneoff_heartbeat(
-                    job_id,
-                    &instance_id,
-                    current_unix_seconds(),
-                    ttl_secs,
-                ))
-            }
-        },
-    )
-}
-
-/// Renew the job lease; `Err(LeaseLost)` means the renewal was refused
-/// (lapsed, or taken by another instance) and the phase MUST stop — this
-/// is the one subsystem that flips config and deletes source data, so a
-/// lapsed worker must never keep going. A DB error is NOT a refusal (same
-/// verdict as the keeper): stopping on it cleared the write gate while the
-/// row stayed active. A lapsed lease never renews, so once the DB answers
-/// again a lapse still reads as `LeaseLost`.
-pub(crate) async fn heartbeat(
-    db: &Arc<Mutex<JobsDb>>,
-    job_id: i64,
-    holder: Holder<'_>,
-) -> Result<(), PhaseStop> {
-    let renewed = {
-        let db = db.lock().await;
-        db.jobs().oneoff_heartbeat(
-            job_id,
-            holder.id,
-            current_unix_seconds(),
-            holder.lease.ttl_secs,
-        )
-    };
-    match LeaseError::from_renewal(renewed) {
-        Ok(()) => Ok(()),
-        Err(LeaseError::Lost) => Err(PhaseStop::LeaseLost),
-        Err(LeaseError::Backend(e)) => {
-            warn!(
-                "maintenance: job #{job_id} per-page lease renewal failed ({e}); \
-                 the keeper retries it"
-            );
-            Ok(())
-        }
-    }
 }
 
 /// Pure: the status to log and audit after the settle. The row's own
@@ -2041,7 +2060,7 @@ pub(crate) async fn record_failure(
     job_id: i64,
     key: &str,
     error: &str,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     stop_if_shutting_down()?;
     let db = db.lock().await;
     if let Err(e) = db
@@ -2065,7 +2084,7 @@ pub(crate) async fn record_adoption(
     job: &JobRun,
     key: &str,
     did: &str,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     stop_if_shutting_down()?;
     let note = format!(
         "{}: {did}, but clients could not read it (no conversion window of this job's run, \
@@ -2112,11 +2131,11 @@ mod tests {
         ] {
             let stop = save_failure_stop(phase, "disk full".into());
             assert_eq!(
-                matches!(stop, PhaseStop::Deferred(_)),
+                matches!(stop, Stop::Deferred(_)),
                 post_flip,
                 "{phase}: {stop:?}"
             );
-            assert_eq!(matches!(stop, PhaseStop::FailedTransient(_)), !post_flip);
+            assert_eq!(matches!(stop, Stop::FailedTransient(_)), !post_flip);
         }
     }
 
@@ -2163,11 +2182,11 @@ mod tests {
         );
         assert!(matches!(
             drain_timeout_stop("b", c, 2, 1),
-            Some(PhaseStop::Deferred(_))
+            Some(Stop::Deferred(_))
         ));
         assert!(matches!(
             drain_timeout_stop("b", c, 1, 0),
-            Some(PhaseStop::Failed(_))
+            Some(Stop::Failed(_))
         ));
     }
 
@@ -2265,13 +2284,13 @@ mod tests {
         let stop = drain_inflight_writes_within(&gate, "b", ceiling)
             .await
             .unwrap_err();
-        assert!(matches!(stop, PhaseStop::Deferred(_)), "{stop:?}");
+        assert!(matches!(stop, Stop::Deferred(_)), "{stop:?}");
         drop(background);
         assert_eq!(gate.inflight_background_writes("b"), 0);
         let stop = drain_inflight_writes_within(&gate, "b", ceiling)
             .await
             .unwrap_err();
-        assert!(matches!(stop, PhaseStop::Failed(_)), "{stop:?}");
+        assert!(matches!(stop, Stop::Failed(_)), "{stop:?}");
         drop(client);
         drain_inflight_writes_within(&gate, "b", ceiling)
             .await
@@ -2320,10 +2339,26 @@ mod tests {
         (Arc::new(Mutex::new(db)), id)
     }
 
+    /// The run of `id` held by `owner`: its keeper renews every second.
+    fn oneoff_run(db: &Arc<Mutex<JobsDb>>, id: i64, owner: &str, ttl: i64) -> RunCtx {
+        RunCtx::oneoff(
+            db.clone(),
+            id,
+            OneoffLease {
+                owner: owner.to_string(),
+                timing: LeaseTiming {
+                    ttl_secs: ttl,
+                    heartbeat_secs: 1,
+                },
+                bucket: None,
+            },
+        )
+    }
+
     /// D11: one listing page (1000 objects of copy work) can take longer than
-    /// the lease TTL. The per-page heartbeat alone lets the lease lapse, the
-    /// requeue scan hands the job back to the queue and the write gate opens
-    /// mid-job. A lease keeper renews on a timer for the whole job.
+    /// the lease TTL. Without a keeper the lease lapses, the requeue scan
+    /// hands the job back to the queue and the write gate opens mid-job. The
+    /// run's keeper renews on a timer for the whole job.
     #[tokio::test]
     async fn lease_keeper_holds_the_lease_through_a_long_page() {
         let ttl = 2;
@@ -2336,13 +2371,7 @@ mod tests {
         );
 
         let (db, id) = claimed_job(ttl);
-        let _keeper = spawn_lease_keeper(
-            db.clone(),
-            id,
-            "inst".to_string(),
-            ttl,
-            std::time::Duration::from_millis(300),
-        );
+        let _run = oneoff_run(&db, id, "inst", ttl);
         tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
         assert_eq!(
             db.lock().await.jobs().oneoff_requeue_abandoned().unwrap(),
@@ -2356,23 +2385,19 @@ mod tests {
     /// lease lapse mid-job.
     #[tokio::test]
     async fn lease_keeper_survives_a_transient_db_error() {
-        let ttl = 2;
+        // Renewals every second: a TTL of 4 s leaves room for the retry.
+        let ttl = 4;
         let (db, id) = claimed_job(ttl);
-        let _keeper = spawn_lease_keeper(
-            db.clone(),
-            id,
-            "inst".to_string(),
-            ttl,
-            std::time::Duration::from_millis(300),
-        );
+        let run = oneoff_run(&db, id, "inst", ttl);
         let sql = |q: &'static str| {
             let db = db.clone();
             async move { db.lock().await.conn.execute_batch(q).unwrap() }
         };
         sql("ALTER TABLE job_runs RENAME TO job_runs_away").await;
-        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
         sql("ALTER TABLE job_runs_away RENAME TO job_runs").await;
-        tokio::time::sleep(std::time::Duration::from_millis(2800)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(2300)).await;
+        assert!(run.control.lease_alive(), "a DB error read as a lost lease");
         assert_eq!(
             db.lock().await.jobs().oneoff_requeue_abandoned().unwrap(),
             0,
@@ -2380,28 +2405,17 @@ mod tests {
         );
     }
 
-    /// jobs-2: the per-page heartbeat read a DB ERROR as a lost lease, while
-    /// the keeper retries the same error. The job then stopped with its gate
-    /// cleared and its row still `running`.
+    /// A renewal that another holder refuses is a lost lease: the run's
+    /// next check stops it, and the row is left to that holder.
     #[tokio::test]
-    async fn heartbeat_does_not_read_a_db_error_as_a_lost_lease() {
+    async fn a_refused_renewal_stops_the_run() {
         let (db, id) = claimed_job(60);
-        db.lock()
-            .await
-            .conn
-            .execute_batch("ALTER TABLE job_runs RENAME TO job_runs_away")
-            .unwrap();
-        assert_eq!(heartbeat(&db, id, Holder::test("inst")).await, Ok(()));
-        // A refused renewal (another holder) still stops the phase.
-        db.lock()
-            .await
-            .conn
-            .execute_batch("ALTER TABLE job_runs_away RENAME TO job_runs")
-            .unwrap();
-        assert_eq!(
-            heartbeat(&db, id, Holder::test("other")).await,
-            Err(PhaseStop::LeaseLost)
-        );
+        let run = oneoff_run(&db, id, "other", 60);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while run.control.lease_alive() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(run.control.check().await, Err(Stop::LeaseLost));
     }
 
     /// jobs-6: migrate cleanup pre-settles its row; the audit must report
@@ -2486,7 +2500,18 @@ mod tests {
             app: state.clone(),
             persist_path: data.path().join("cfg.yaml").display().to_string(),
         };
-        run_job(&mutator, &shared, &db, &state, Holder::test("inst"), job).await;
+        run_job(
+            JobDeps {
+                mutator: &mutator,
+                config: &shared,
+                db: &db,
+                state: &state,
+                coordination: None,
+            },
+            Holder::test("inst"),
+            job,
+        )
+        .await;
         let row = db.lock().await.jobs().run(id).unwrap().unwrap();
         assert_eq!(row.status, "failed", "{row:?}");
         assert!(
@@ -2573,8 +2598,8 @@ mod tests {
     #[test]
     fn after_run_never_settles_on_a_shutdown() {
         use AfterRun::*;
-        let failed = || Err(PhaseStop::Failed("object list failed: x".into()));
-        let transient = || Err(PhaseStop::FailedTransient("list timed out".into()));
+        let failed = || Err(Stop::Failed("object list failed: x".into()));
+        let transient = || Err(Stop::FailedTransient("list timed out".into()));
         // A transient failure goes back to the queue while it has retries
         // left; then it settles. A shutdown releases it either way.
         for (shutting_down, retry, want) in [
@@ -2590,17 +2615,17 @@ mod tests {
                 "a definitive failure never retries"
             );
         }
-        let cases: [(Result<(), PhaseStop>, bool, AfterRun); 10] = [
+        let cases: [(Result<(), Stop>, bool, AfterRun); 10] = [
             (Ok(()), false, Settle),
             (Ok(()), true, Settle),
             (failed(), false, Settle),
             (failed(), true, ReleaseForResume),
-            (Err(PhaseStop::ShuttingDown), false, ReleaseForResume),
-            (Err(PhaseStop::ShuttingDown), true, ReleaseForResume),
-            (Err(PhaseStop::LeaseLost), false, LeaveToLeaseHolder),
-            (Err(PhaseStop::LeaseLost), true, LeaveToLeaseHolder),
-            (Err(PhaseStop::Cancelled), false, Settle),
-            (Err(PhaseStop::Cancelled), true, Settle),
+            (Err(Stop::ShuttingDown), false, ReleaseForResume),
+            (Err(Stop::ShuttingDown), true, ReleaseForResume),
+            (Err(Stop::LeaseLost), false, LeaveToLeaseHolder),
+            (Err(Stop::LeaseLost), true, LeaveToLeaseHolder),
+            (Err(Stop::Cancelled), false, Settle),
+            (Err(Stop::Cancelled), true, Settle),
         ];
         for (outcome, shutting_down, want) in cases {
             assert_eq!(
@@ -2614,9 +2639,9 @@ mod tests {
     /// The row's `last_error` is the failure text, unchanged.
     #[test]
     fn a_failed_stop_keeps_its_message() {
-        let e: PhaseStop = format!("copy of 'k' failed: {}", "boom").into();
+        let e: Stop = format!("copy of 'k' failed: {}", "boom").into();
         assert_eq!(e.to_string(), "copy of 'k' failed: boom");
-        assert_eq!(PhaseStop::from("x"), PhaseStop::Failed("x".into()));
+        assert_eq!(Stop::from("x"), Stop::Failed("x".into()));
     }
 
     #[test]

@@ -23,15 +23,13 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use super::worker::{
-    check_cancel, heartbeat, persist, record_failure, stop_if_shutting_down, Counters, Holder,
-    PhaseStop,
-};
+use super::worker::{persist, record_failure, Counters, Holder};
 use crate::api::admin::objects::{run_bulk_delete, BulkActor};
 use crate::api::admin::AdminObjectPath;
 use crate::api::handlers::AppState;
 use crate::config_db::job_store::JobRun;
 use crate::config_db::JobsDb;
+use crate::jobs::{stop_if_shutting_down, Stop};
 
 /// Job-kind string as stored in `job_runs.kind`.
 pub const KIND: &str = "delete";
@@ -224,7 +222,7 @@ async fn next_page(
     params: &DeleteParams,
     actor: &BulkActor,
     cursor: &Cursor,
-) -> Result<Option<(Vec<String>, Cursor)>, PhaseStop> {
+) -> Result<Option<(Vec<String>, Cursor)>, Stop> {
     if cursor.stage == 0 {
         let rest = params.keys.get(cursor.skip..).unwrap_or_default();
         let page: Vec<String> = rest.iter().take(PAGE_KEYS).cloned().collect();
@@ -258,13 +256,13 @@ async fn next_page(
     )
     .await
     .map_err(|e| match e {
-        crate::iam::listing::ListingError::ScanBudgetSpent => PhaseStop::Failed(format!(
+        crate::iam::listing::ListingError::ScanBudgetSpent => Stop::Failed(format!(
             "the folder {prefix} holds more objects that {} cannot see than one listing \
              may read (advanced.filtered_list_max_engine_pages)",
             actor.label()
         )),
         crate::iam::listing::ListingError::Engine(e) => {
-            PhaseStop::FailedTransient(format!("listing {bucket}/{prefix} failed: {e}"))
+            Stop::FailedTransient(format!("listing {bucket}/{prefix} failed: {e}"))
         }
     })?;
     let next = match keys.last() {
@@ -296,7 +294,7 @@ pub(crate) async fn execute_delete_phases(
     state: &Arc<AppState>,
     holder: Holder<'_>,
     job: &JobRun,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     let deps = holder
         .deletes
         .ok_or("delete jobs need the worker's delete lane")?;
@@ -307,18 +305,18 @@ pub(crate) async fn execute_delete_phases(
     // The total shows from the start, not after the first page.
     persist_page(db, job, &params, &mut c, &cursor).await;
     loop {
-        check_cancel(db, job.id).await?;
+        holder.check().await?;
         stop_if_shutting_down()?;
         holder.check_backend()?;
         // A re-encryption or a migration rewrites the bucket: wait for it.
         if let Some(why) = state.write_gate.write_blocked(bucket) {
-            return Err(PhaseStop::Deferred(why));
+            return Err(Stop::Deferred(why));
         }
         let iam = deps.iam.load();
         let view = state
             .coordination
             .credential_view(&iam)
-            .map_err(|_| PhaseStop::Deferred("the credential store is not ready".into()))?;
+            .map_err(|_| Stop::Deferred("the credential store is not ready".into()))?;
         let actor = BulkActor::for_principal(view, &params.principal)?
             .with_admission(&deps.admission.load_full());
         let budget = config.read().await.filtered_list_max_engine_pages;
@@ -341,7 +339,7 @@ pub(crate) async fn execute_delete_phases(
             if let Some(why) = state.write_gate.write_blocked(bucket) {
                 c.done += answer.deleted as i64;
                 persist_page(db, job, &params, &mut c, &cursor).await;
-                return Err(PhaseStop::Deferred(why));
+                return Err(Stop::Deferred(why));
             }
             c.done += answer.deleted as i64;
             c.failed += answer.failed as i64;
@@ -351,7 +349,7 @@ pub(crate) async fn execute_delete_phases(
         }
         cursor = next;
         persist_page(db, job, &params, &mut c, &cursor).await;
-        heartbeat(db, job.id, holder).await?;
+        holder.check().await?;
         super::paged::object_stall().await;
     }
 }

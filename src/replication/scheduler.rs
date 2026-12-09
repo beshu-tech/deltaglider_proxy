@@ -12,9 +12,11 @@ use crate::config::SharedConfig;
 use crate::config_db::job_store::RuleKind;
 use crate::config_db::JobsDb;
 use crate::config_sections::ReplicationConfig;
+use crate::coordination::CoordinationLease;
 use crate::coordination::DynCoordinationLease;
-use crate::coordination::{CoordinationLease, LeaseSubsystem};
-use crate::replication::{current_unix_seconds, run_rule_gated, RunLease};
+use crate::jobs::Kind;
+use crate::jobs::RuleLease;
+use crate::replication::{current_unix_seconds, run_rule_gated};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -112,7 +114,7 @@ async fn run_due_rules(
         // Phase 2 (lease acquire — cross-instance arbiter). Exactly one node wins.
         let should_run = match lease
             .try_acquire(
-                LeaseSubsystem::Replication,
+                Kind::Replication,
                 &rule.name,
                 instance_id,
                 now,
@@ -149,7 +151,7 @@ async fn run_due_rules(
             .any(|r| r.name == rule.name)
         {
             let _ = lease
-                .release(LeaseSubsystem::Replication, &rule.name, instance_id)
+                .release(Kind::Replication, &rule.name, instance_id)
                 .await;
             continue;
         }
@@ -163,7 +165,7 @@ async fn run_due_rules(
             // Release the just-acquired lease — leaking it blocks run-now AND
             // (via the lease-anchored liveness check) rule deletion for a TTL.
             let _ = lease
-                .release(LeaseSubsystem::Replication, &rule.name, instance_id)
+                .release(Kind::Replication, &rule.name, instance_id)
                 .await;
             continue;
         }
@@ -188,7 +190,7 @@ async fn run_due_rules(
                 );
             }
             let _ = lease
-                .release(LeaseSubsystem::Replication, &rule.name, instance_id)
+                .release(Kind::Replication, &rule.name, instance_id)
                 .await;
             continue;
         }
@@ -203,7 +205,8 @@ async fn run_due_rules(
             object_timeout(replication),
             replication.object_skip_after_failures,
             "scheduler",
-            Some(RunLease {
+            Some(RuleLease {
+                coordination: lease.clone(),
                 owner: instance_id.to_string(),
                 ttl_secs: lease_ttl_secs(replication),
                 heartbeat_secs: heartbeat_secs(replication),
@@ -214,7 +217,6 @@ async fn run_due_rules(
                 dir_concurrency: replication.dir_concurrency,
             },
             Some(state.write_gate.clone()),
-            lease.clone(),
             Some(health),
         )
         .await
@@ -225,7 +227,7 @@ async fn run_due_rules(
             );
         }
         let _ = lease
-            .release(LeaseSubsystem::Replication, &rule.name, instance_id)
+            .release(Kind::Replication, &rule.name, instance_id)
             .await;
     }
 }
@@ -347,7 +349,7 @@ mod health_gate_tests {
     impl CoordinationLease for FreeLease {
         async fn try_acquire(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: &str,
             _: i64,
@@ -357,7 +359,7 @@ mod health_gate_tests {
         }
         async fn renew(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: &str,
             _: i64,
@@ -367,7 +369,7 @@ mod health_gate_tests {
         }
         async fn release(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: &str,
         ) -> Result<(), crate::coordination::LeaseError> {
@@ -375,7 +377,7 @@ mod health_gate_tests {
         }
         async fn is_held(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: i64,
         ) -> Result<bool, crate::coordination::LeaseError> {

@@ -231,3 +231,104 @@ fn the_v1_run_tables_are_named_only_by_the_v1_to_v2_step() {
         "a v1 run table named outside the v1→v2 step: {offenders:#?}"
     );
 }
+
+/// Pure: `line: name` for every call in `src` to one of `names`.
+fn calls_to(src: &crate::source_scan::ast::Source, names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .flat_map(|n| {
+            src.prod
+                .calls_named(n)
+                .map(move |c| format!("{}: {n}", c.line))
+        })
+        .collect()
+}
+
+/// Pure: the lines of `src` that call `LeaseKeeper::spawn`.
+fn keeper_spawns(src: &crate::source_scan::ast::Source) -> Vec<String> {
+    src.prod
+        .calls_named("spawn")
+        .filter(|c| !c.method && c.segs.iter().any(|s| s == "LeaseKeeper"))
+        .map(|c| format!("{}: LeaseKeeper::spawn", c.line))
+        .collect()
+}
+
+#[test]
+fn the_job_guards_see_their_calls() {
+    use crate::source_scan::ast::parse;
+    let src = parse(
+        "src/x.rs",
+        "fn f() { db.jobs().run_cancel_requested(1); LeaseKeeper::spawn(a); tokio::spawn(b); }",
+    );
+    assert_eq!(calls_to(&src, &["run_cancel_requested"]).len(), 1);
+    assert_eq!(keeper_spawns(&src).len(), 1, "tokio::spawn is not a keeper");
+}
+
+/// ONE stop path: a run reads its cancel through its `Control`
+/// (`jobs/control.rs`), never from its row.
+#[test]
+fn the_cancel_of_a_run_is_read_only_by_its_control() {
+    let offenders = crate::source_scan::ast::outside(
+        &[
+            "src/jobs/control.rs",
+            "src/config_db/job_store/",
+            // The settle reads it again under the lock that writes the final status (H1).
+            "src/replication/worker.rs",
+        ],
+        |src| calls_to(src, &["run_cancel_requested"]),
+    );
+    assert!(
+        offenders.is_empty(),
+        "read a run's cancel through its Control:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// Every job lease renews in the keeper of its run (`RunCtx`): a second
+/// renewer kept a lease of a dead run alive. The Verify audit keeps its own.
+#[test]
+fn job_leases_are_renewed_only_by_the_run_ctx() {
+    let mut offenders = crate::source_scan::ast::outside(
+        &[
+            "src/jobs/run_ctx.rs",
+            "src/background.rs",
+            // The parity audit (Verify): not a run of the job spine yet.
+            "src/api/admin/replication.rs",
+        ],
+        keeper_spawns,
+    );
+    offenders.extend(crate::source_scan::ast::outside(
+        &[
+            "src/jobs/run_ctx.rs",
+            "src/coordination/lease.rs",
+            "src/config_db/job_store/",
+        ],
+        |src| calls_to(src, &["oneoff_heartbeat", "rule_lease_renew"]),
+    ));
+    assert!(
+        offenders.is_empty(),
+        "renew a job lease only in RunCtx:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// Every rule lease goes through `CoordinationLease` (an S3 lease when a
+/// coordination bucket is set): a SQLite lease is node-local, so a peer
+/// runs the same rule at the same time.
+#[test]
+fn rule_leases_are_taken_through_the_coordination_lease() {
+    let offenders = crate::source_scan::ast::outside(
+        &[
+            "src/coordination/lease.rs",
+            "src/config_db/job_store/",
+            // The consumer lease of one node (CONSUMER_LEASE_KEY); rules take theirs per drain.
+            "src/replication/event_consumer.rs",
+        ],
+        |src| calls_to(src, &["rule_lease_acquire", "rule_lease_release"]),
+    );
+    assert!(
+        offenders.is_empty(),
+        "take a rule lease through CoordinationLease:\n{}",
+        offenders.join("\n")
+    );
+}

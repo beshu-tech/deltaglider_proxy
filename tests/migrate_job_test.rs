@@ -926,6 +926,9 @@ async fn test_migrate_cancel_mid_copy_removes_its_staged_copies() {
     let server = TestServer::builder()
         .bucket(bucket)
         .extra_yaml_storage_section(&two_backend_yaml(dir_a.path(), dir_b.path()))
+        // 400 objects, 4 at a time: the copy takes ~2.5 s, so the cancel
+        // lands mid-copy on a loaded host too.
+        .env("DGP_TEST_MAINTENANCE_OBJECT_STALL_MS", "25")
         .build()
         .await;
     let http = server.http();

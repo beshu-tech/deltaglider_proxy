@@ -36,6 +36,7 @@ pub mod glob_filter;
 pub mod iam;
 pub mod init;
 pub mod job_loop;
+pub mod jobs;
 pub mod lifecycle;
 pub mod linear_glob;
 pub mod logs;

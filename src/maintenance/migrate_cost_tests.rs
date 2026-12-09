@@ -17,6 +17,7 @@ struct Env {
     job: JobRun,
     mutator: ConfigMutator,
     params: MigrateParams,
+    control: crate::jobs::Control,
     _dir: tempfile::TempDir,
 }
 
@@ -114,10 +115,16 @@ async fn env_with(phase: &str, objects: usize, in_target: bool) -> Env {
         persist_path: dir.path().join("c.yaml").display().to_string(),
     };
     fake.clear();
+    let db = Arc::new(Mutex::new(db));
     Env {
+        control: crate::jobs::Control::of_run(
+            db.clone(),
+            job.id,
+            crate::background::LeaseAlive::always(),
+        ),
         state,
         fake,
-        db: Arc::new(Mutex::new(db)),
+        db,
         job,
         mutator,
         params,
@@ -126,12 +133,19 @@ async fn env_with(phase: &str, objects: usize, in_target: bool) -> Env {
 }
 
 impl Env {
+    fn holder(&self) -> Holder<'_> {
+        Holder {
+            control: Some(&self.control),
+            ..Holder::test("inst")
+        }
+    }
+
     fn run(&self) -> MigrateRun<'_> {
         MigrateRun {
             mutator: &self.mutator,
             db: &self.db,
             state: &self.state,
-            holder: Holder::test("inst"),
+            holder: self.holder(),
             job: &self.job,
             params: &self.params,
             provenance: provenance_value(&self.params, self.job.id),
@@ -146,12 +160,12 @@ impl Env {
             .count()
     }
 
-    async fn phases(&self) -> Result<(), PhaseStop> {
+    async fn phases(&self) -> Result<(), Stop> {
         execute_migrate_phases(
             &self.mutator,
             &self.db,
             &self.state,
-            Holder::test("inst"),
+            self.holder(),
             &self.job,
         )
         .await
@@ -192,7 +206,7 @@ async fn a_transient_failure_keeps_the_staged_copies() {
     e.fake
         .fail("HEAD", "t/run/k-037", 503, "SlowDown", u32::MAX);
     let err = e.phases().await.unwrap_err();
-    assert!(matches!(err, PhaseStop::FailedTransient(_)), "{err:?}");
+    assert!(matches!(err, Stop::FailedTransient(_)), "{err:?}");
     assert!(
         e.fake
             .requests()
@@ -428,7 +442,7 @@ async fn no_flip_runs_after_a_failed_durable_save() {
     e.db.lock().await.conn.execute_batch("BEGIN").unwrap();
     let result = e.phases().await;
     assert!(
-        matches!(result, Err(PhaseStop::FailedTransient(_))),
+        matches!(result, Err(Stop::FailedTransient(_))),
         "{result:?}"
     );
     let cfg = e.mutator.read().await;
@@ -471,7 +485,7 @@ async fn a_resumed_flip_writes_nothing_when_the_config_is_flipped() {
         mutator: &broken,
         db: &e.db,
         state: &e.state,
-        holder: Holder::test("inst"),
+        holder: e.holder(),
         job: &e.job,
         params: &e.params,
         provenance: provenance_value(&e.params, e.job.id),
@@ -534,7 +548,7 @@ async fn a_failure_over_a_flipped_config_unwinds_nothing() {
         .unwrap();
     let result = e.phases().await;
     assert!(
-        matches!(result, Err(PhaseStop::Failed(_))),
+        matches!(result, Err(Stop::Failed(_))),
         "the verify must fail: {result:?}"
     );
     assert_nothing_unwound(&e, "failure at verify").await;
@@ -549,7 +563,7 @@ async fn a_cancel_over_a_flipped_config_unwinds_nothing() {
         .oneoff_request_cancel(e.job.id)
         .unwrap();
     let result = e.phases().await;
-    assert_eq!(result, Err(PhaseStop::Cancelled), "{result:?}");
+    assert_eq!(result, Err(Stop::Cancelled), "{result:?}");
     assert_nothing_unwound(&e, "cancel at verify").await;
 }
 
@@ -559,7 +573,7 @@ async fn a_save_failure_at_the_flip_over_a_flipped_config_unwinds_nothing() {
     e.db.lock().await.conn.execute_batch("BEGIN").unwrap();
     let result = e.phases().await;
     assert!(
-        matches!(result, Err(PhaseStop::Deferred(_))),
+        matches!(result, Err(Stop::Deferred(_))),
         "a failed save after the flip waits: {result:?}"
     );
     assert_nothing_unwound(&e, "save failure at flip").await;
@@ -603,7 +617,7 @@ async fn a_migrate_copy_waits_for_the_disk_of_its_target_backend() {
         panic!("the copy waits");
     };
     assert!(
-        matches!(&stop, PhaseStop::Deferred(m) if m == crate::disk_watch::UPLOADS_PAUSED_MESSAGE),
+        matches!(&stop, Stop::Deferred(m) if m == crate::disk_watch::UPLOADS_PAUSED_MESSAGE),
         "{stop:?}"
     );
     assert_eq!((c.done, c.failed), (0, 0), "{c:?}");
@@ -664,10 +678,13 @@ async fn a_cancelled_migrate_unwinds_while_the_target_disk_is_still_full() {
     );
     let config = e.mutator.config.clone();
     super::super::worker::run_job(
-        &e.mutator,
-        &config,
-        &e.db,
-        &e.state,
+        super::super::worker::JobDeps {
+            mutator: &e.mutator,
+            config: &config,
+            db: &e.db,
+            state: &e.state,
+            coordination: None,
+        },
         Holder::test("inst"),
         e.job.clone(),
     )

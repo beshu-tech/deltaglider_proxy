@@ -70,10 +70,11 @@ use super::paged::{
     CANCEL_CHECK_EVERY, PAGE_CONCURRENCY,
 };
 use super::worker::{
-    after_run, check_cancel, current_row, drain_inflight_writes, heartbeat, persist_flushed,
-    record_failure, resumable_in, AfterRun, Counters, Durable, Holder, PhaseStop,
+    after_run, current_row, drain_inflight_writes, persist_flushed, record_failure, resumable_in,
+    AfterRun, Counters, Durable, Holder,
 };
 use crate::config_db::job_store::{JobRun, RunStatus};
+use crate::jobs::Stop;
 
 pub const TRANSIENT_PREFIX: &str = "__dgmigrate_";
 
@@ -353,11 +354,11 @@ pub(crate) struct Flushed(());
 /// failed flush saves nothing and fails the phase (the source stays
 /// authoritative). A failed save stops the phase too (see
 /// [`persist_flushed`]); only a successful one gives the [`Durable`] proof.
-async fn save_after_flush<F, S, Fut>(flush: F, save: S) -> Result<Durable, PhaseStop>
+async fn save_after_flush<F, S, Fut>(flush: F, save: S) -> Result<Durable, Stop>
 where
     F: std::future::Future<Output = Result<Flushed, crate::deltaglider::EngineError>>,
     S: FnOnce(Flushed) -> Fut,
-    Fut: std::future::Future<Output = Result<Durable, PhaseStop>>,
+    Fut: std::future::Future<Output = Result<Durable, Stop>>,
 {
     let flushed = flush
         .await
@@ -427,11 +428,11 @@ struct HeadFailed {
 
 impl HeadFailed {
     /// The phase stop: a transient failure keeps the staged copies.
-    fn stop(self) -> PhaseStop {
+    fn stop(self) -> Stop {
         if self.transient {
-            PhaseStop::FailedTransient(self.message)
+            Stop::FailedTransient(self.message)
         } else {
-            PhaseStop::Failed(self.message)
+            Stop::Failed(self.message)
         }
     }
 }
@@ -588,41 +589,6 @@ async fn delete_keys(
             },
         )
         .await
-}
-
-/// A cancel request seen while a batch runs: a task polls the job row
-/// once a second and sets the flag that the batch's `proceed` hook reads
-/// (the hook cannot wait for the DB). Stops polling when dropped.
-struct CancelWatch {
-    requested: Arc<std::sync::atomic::AtomicBool>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl CancelWatch {
-    fn spawn(db: &Arc<Mutex<JobsDb>>, job_id: i64) -> Self {
-        let requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (flag, db) = (requested.clone(), db.clone());
-        let task = tokio::spawn(async move {
-            loop {
-                if check_cancel(&db, job_id).await.is_err() {
-                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                    return;
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            }
-        });
-        Self { requested, task }
-    }
-
-    fn requested(&self) -> bool {
-        self.requested.load(std::sync::atomic::Ordering::Relaxed)
-    }
-}
-
-impl Drop for CancelWatch {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
 }
 
 /// Pure: how a post-flip cleanup settles, or `None` for a clean sweep (the
@@ -955,7 +921,7 @@ pub(crate) async fn execute_migrate_phases(
     state: &Arc<AppState>,
     holder: Holder<'_>,
     job: &JobRun,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     let params = parse_params(job.params.as_deref().ok_or("migrate job has no params")?)?;
     let result = run_phases(mutator, db, state, holder, job, &params).await;
 
@@ -970,7 +936,7 @@ pub(crate) async fn execute_migrate_phases(
     // worker queues the job again (route and gate stay); after the last it
     // settles `failed` and only the route goes. Only a cancel or a
     // definitive failure deletes the copies.
-    let transient = matches!(result, Err(PhaseStop::FailedTransient(_)));
+    let transient = matches!(result, Err(Stop::FailedTransient(_)));
     let retry = transient && super::worker::transient_retry_left(&current_row(db, job).await);
     let settles =
         after_run(&result, crate::shutdown::is_shutting_down(), retry) == AfterRun::Settle;
@@ -1006,8 +972,8 @@ pub(crate) async fn execute_migrate_phases(
             .await;
         }
         if unwinds && transient && phase != "stage" {
-            if let Err(PhaseStop::FailedTransient(e)) = result {
-                return Err(PhaseStop::FailedTransient(format!(
+            if let Err(Stop::FailedTransient(e)) = result {
+                return Err(Stop::FailedTransient(format!(
                     "{e} — the copies made so far stay on backend '{}'. Start the move \
                      again with \"Make the destination an exact mirror\" (API: \"target\": \
                      \"mirror\") to reuse them (it copies only what differs), or empty the \
@@ -1027,7 +993,7 @@ async fn run_phases(
     holder: Holder<'_>,
     job: &JobRun,
     params: &MigrateParams,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     let m = MigrateRun {
         mutator,
         db,
@@ -1082,7 +1048,6 @@ struct MigrateRun<'a> {
 impl MigrateRun<'_> {
     fn ctx(&self) -> JobCtx<'_> {
         JobCtx {
-            db: self.db,
             holder: self.holder,
             job: self.job,
         }
@@ -1094,7 +1059,7 @@ impl MigrateRun<'_> {
         phase: &str,
         c: &Counters,
         token: Option<&str>,
-    ) -> Result<Durable, PhaseStop> {
+    ) -> Result<Durable, Stop> {
         save_after_flush(flush_copies(self.state), |flushed| {
             persist_flushed(flushed, self.db, self.job, phase, c, token)
         })
@@ -1136,9 +1101,9 @@ impl MigrateRun<'_> {
     }
 
     /// ── Phase: stage ──
-    async fn stage(&self, c: &Counters) -> Result<Durable, PhaseStop> {
+    async fn stage(&self, c: &Counters) -> Result<Durable, Stop> {
         let (bucket, params) = (&self.job.bucket, self.params);
-        check_cancel(self.db, self.job.id).await?;
+        self.holder.check().await?;
         self.ensure_staging_route(&format!(
             "Migration staging route '{}' → '{}'",
             params.transient_key, params.target_backend
@@ -1156,9 +1121,7 @@ impl MigrateRun<'_> {
                 .await
                 .is_err()
             {
-                return Err(PhaseStop::from(format!(
-                    "create bucket on target failed: {e}"
-                )));
+                return Err(Stop::from(format!("create bucket on target failed: {e}")));
             }
         }
         // Stage runs before any copy, so every object seen here predates
@@ -1173,7 +1136,7 @@ impl MigrateRun<'_> {
     }
 
     /// ── Phase: copy (resumable; ANY copy failure aborts pre-flip) ──
-    async fn copy(&self, c: &mut Counters) -> Result<Durable, PhaseStop> {
+    async fn copy(&self, c: &mut Counters) -> Result<Durable, Stop> {
         // The deletes that the gate admitted while this job waited for disk
         // space (`WriteGate::mark_disk_deferred`) must be over before the
         // copy goes on: one that deletes a source key after the verify read it
@@ -1223,7 +1186,7 @@ impl MigrateRun<'_> {
         // A refused key never reaches the verify and the flip: its object
         // would be lost there. Every other object is copied or skipped.
         if step.c.failed > 0 {
-            return Err(PhaseStop::Failed(refused_copies_message(
+            return Err(Stop::Failed(refused_copies_message(
                 step.c.failed,
                 &step.refused,
             )));
@@ -1233,7 +1196,7 @@ impl MigrateRun<'_> {
     }
 
     /// ── Phase: verify ──
-    async fn verify(&self, c: &Counters) -> Result<Durable, PhaseStop> {
+    async fn verify(&self, c: &Counters) -> Result<Durable, Stop> {
         let mut step = VerifyStep {
             m: self,
             c,
@@ -1269,7 +1232,7 @@ impl MigrateRun<'_> {
     /// Each delete is audited. Any source HEAD error other than not-found
     /// stops the job: an object is deleted only when the source provably
     /// lacks it.
-    async fn prune_destination_extras(&self) -> Result<(), PhaseStop> {
+    async fn prune_destination_extras(&self) -> Result<(), Stop> {
         let mut step = PruneStep {
             m: self,
             engine: None,
@@ -1301,7 +1264,7 @@ impl MigrateRun<'_> {
     /// `_saved`: the row is durable at `flip`. The flip changes the config,
     /// and a row that a power loss reverts to an earlier phase would let the
     /// resumed job unwind over the flipped config.
-    async fn flip(&self, c: &Counters, _saved: Durable) -> Result<Durable, PhaseStop> {
+    async fn flip(&self, c: &Counters, _saved: Durable) -> Result<Durable, Stop> {
         let (bucket, params) = (&self.job.bucket, self.params);
         let bucket_key = bucket.clone();
         let target = params.target_backend.clone();
@@ -1353,7 +1316,7 @@ impl MigrateRun<'_> {
     /// Not a [`paged_phase`]: it has no cursor (deletes shift the key
     /// tokens, so a sweep that deleted restarts from the top), and a cancel
     /// here is a note on a finished migration, not a stop.
-    async fn cleanup(&self, _saved: &Durable) -> Result<(), PhaseStop> {
+    async fn cleanup(&self, _saved: &Durable) -> Result<(), Stop> {
         let (mutator, db, state, holder, job, params) = (
             self.mutator,
             self.db,
@@ -1387,7 +1350,7 @@ impl MigrateRun<'_> {
             if stopped.is_some() {
                 break 'cleanup;
             }
-            if check_cancel(db, job.id).await.is_err() {
+            if holder.cancel_requested().await {
                 // Flip already happened; stop deleting and settle with a
                 // note below (NOT the generic cancel path — the MIGRATION
                 // itself succeeded).
@@ -1446,15 +1409,14 @@ impl MigrateRun<'_> {
                 .map(|(k, _)| k.as_str())
                 .filter(|k| !k.ends_with('/'))
                 .collect();
-            let watch = CancelWatch::spawn(db, job.id);
+            // The control's watcher answers between keys (a cancel, a lost lease).
             let outcomes = delete_keys(
                 &engine,
                 &cleanup_key,
                 keys.iter().map(|k| DeleteItem::new(*k)).collect(),
-                &|| !watch.requested() && !crate::shutdown::is_shutting_down(),
+                &|| holder.stop_now().is_none() && !crate::shutdown::is_shutting_down(),
             )
             .await;
-            drop(watch);
             let mut deleted_this_sweep = 0u32;
             for (key, outcome) in keys.iter().zip(outcomes) {
                 match outcome {
@@ -1468,9 +1430,9 @@ impl MigrateRun<'_> {
                 }
             }
             if crate::shutdown::is_shutting_down() {
-                return Err(PhaseStop::ShuttingDown);
+                return Err(Stop::ShuttingDown);
             }
-            if check_cancel(db, job.id).await.is_err() {
+            if holder.cancel_requested().await {
                 cancelled_mid_cleanup = true;
                 break 'cleanup;
             }
@@ -1491,7 +1453,7 @@ impl MigrateRun<'_> {
             } else {
                 cleanup_token = None;
             }
-            heartbeat(db, job.id, holder).await?;
+            holder.check().await?;
         }
         remove_routes(
             mutator,
@@ -1619,7 +1581,7 @@ impl PageStep for CopyStep<'_, '_> {
         super::probes::backend_store_refusal(self.m.state, &self.m.params.transient_key)
     }
 
-    async fn begin_page(&mut self) -> Result<(), PhaseStop> {
+    async fn begin_page(&mut self) -> Result<(), Stop> {
         self.m
             .ensure_staging_route("Migration staging route re-asserted after config change")
             .await?;
@@ -1644,14 +1606,14 @@ impl PageStep for CopyStep<'_, '_> {
         self.recopy = self.recopy.on_restart_fresh();
     }
 
-    async fn save(&mut self, token: Option<&str>) -> Result<(), PhaseStop> {
+    async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
         self.take_count();
         self.m.checkpoint("copy", self.c, token).await.map(drop)
     }
 
     /// Resume token = this page's: the verdict skip makes the redo of its
     /// first part idempotent.
-    async fn mid_page(&mut self, page_token: Option<&str>) -> Result<(), PhaseStop> {
+    async fn mid_page(&mut self, page_token: Option<&str>) -> Result<(), Stop> {
         self.take_count();
         self.m
             .checkpoint("copy", self.c, page_token)
@@ -1747,7 +1709,7 @@ impl PageStep for CopyStep<'_, '_> {
 
     // A refused key does not stop the walk: see `CopyDone::Refused`.
 
-    async fn settle(&mut self, key: &str, done: CopyDone) -> Result<(), PhaseStop> {
+    async fn settle(&mut self, key: &str, done: CopyDone) -> Result<(), Stop> {
         let m = self.m;
         match done {
             CopyDone::Skipped => self.c.skipped += 1,
@@ -1767,7 +1729,7 @@ impl PageStep for CopyStep<'_, '_> {
             }
             // The job waits for the spool disk; nothing is recorded, and the
             // page is not saved (the copies of it are idempotent).
-            CopyDone::Deferred(why) => return Err(PhaseStop::Deferred(why)),
+            CopyDone::Deferred(why) => return Err(Stop::Deferred(why)),
             CopyDone::Refused { message } => {
                 record_failure(m.db, m.job.id, key, &message).await?;
                 self.c.failed += 1;
@@ -1785,16 +1747,16 @@ impl PageStep for CopyStep<'_, '_> {
                 let message =
                     format!("copy of '{key}' failed — source remains authoritative: {message}");
                 return Err(if transient {
-                    PhaseStop::FailedTransient(message)
+                    Stop::FailedTransient(message)
                 } else {
-                    PhaseStop::Failed(message)
+                    Stop::Failed(message)
                 });
             }
         }
         Ok(())
     }
 
-    async fn end_page(&mut self) -> Result<(), PhaseStop> {
+    async fn end_page(&mut self) -> Result<(), Stop> {
         self.recopy = self.recopy.after_page();
         Ok(())
     }
@@ -1814,9 +1776,9 @@ struct VerifyStep<'a, 'r> {
 }
 
 impl PageStep for VerifyStep<'_, '_> {
-    type Done = Result<(), PhaseStop>;
+    type Done = Result<(), Stop>;
 
-    async fn begin_page(&mut self) -> Result<(), PhaseStop> {
+    async fn begin_page(&mut self) -> Result<(), Stop> {
         self.engine = Some(self.m.state.engine.load().clone());
         self.desired = self.m.desired_at_rest().await;
         Ok(())
@@ -1830,11 +1792,11 @@ impl PageStep for VerifyStep<'_, '_> {
         Ok(page)
     }
 
-    async fn save(&mut self, token: Option<&str>) -> Result<(), PhaseStop> {
+    async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
         self.m.checkpoint("verify", self.c, token).await.map(drop)
     }
 
-    async fn object(&self, key: &str) -> Result<(), PhaseStop> {
+    async fn object(&self, key: &str) -> Result<(), Stop> {
         let engine = self.engine.as_ref().expect("begin_page runs first");
         match copy_verdict_for(
             engine,
@@ -1845,15 +1807,15 @@ impl PageStep for VerifyStep<'_, '_> {
         )
         .await
         {
-            Ok((ContentVerdict::Missing, _)) => Err(PhaseStop::from(format!(
+            Ok((ContentVerdict::Missing, _)) => Err(Stop::from(format!(
                 "verification failed: '{key}' missing on target"
             ))),
-            Ok((ContentVerdict::Differs, _)) => Err(PhaseStop::from(format!(
+            Ok((ContentVerdict::Differs, _)) => Err(Stop::from(format!(
                 "verification failed: '{key}' on target differs from the source"
             ))),
             // The bytes match, but the target stores them in another
             // at-rest form than the bucket's encryption asks for.
-            Ok((_, false)) => Err(PhaseStop::from(format!(
+            Ok((_, false)) => Err(Stop::from(format!(
                 "verification failed: '{key}' on target is not stored in the bucket's \
                  at-rest form ({:?}); run the migrate again so the copy rewrites it",
                 self.desired
@@ -1865,11 +1827,11 @@ impl PageStep for VerifyStep<'_, '_> {
         }
     }
 
-    fn stops(done: &Result<(), PhaseStop>) -> bool {
+    fn stops(done: &Result<(), Stop>) -> bool {
         done.is_err()
     }
 
-    async fn settle(&mut self, _key: &str, done: Result<(), PhaseStop>) -> Result<(), PhaseStop> {
+    async fn settle(&mut self, _key: &str, done: Result<(), Stop>) -> Result<(), Stop> {
         done?;
         self.verified += 1;
         super::live::set_verified(self.m.job, self.verified);
@@ -1888,13 +1850,13 @@ struct PruneStep<'a, 'r> {
 
 impl PageStep for PruneStep<'_, '_> {
     /// `Ok(true)`: the source lacks the key.
-    type Done = Result<bool, PhaseStop>;
+    type Done = Result<bool, Stop>;
 
-    async fn begin_page(&mut self) -> Result<(), PhaseStop> {
+    async fn begin_page(&mut self) -> Result<(), Stop> {
         // Every page: an alias of the target storage, added after the job
         // started, would lose its objects to the prune (NEW-10).
         if let Some(reason) = self.m.alias_refusal().await {
-            return Err(PhaseStop::Failed(format!(
+            return Err(Stop::Failed(format!(
                 "mirror refused: {reason} — nothing more deleted on the destination"
             )));
         }
@@ -1919,11 +1881,11 @@ impl PageStep for PruneStep<'_, '_> {
     }
 
     /// No cursor: a resumed job re-runs the prune from the top.
-    async fn save(&mut self, _token: Option<&str>) -> Result<(), PhaseStop> {
+    async fn save(&mut self, _token: Option<&str>) -> Result<(), Stop> {
         Ok(())
     }
 
-    async fn object(&self, key: &str) -> Result<bool, PhaseStop> {
+    async fn object(&self, key: &str) -> Result<bool, Stop> {
         let engine = self.engine.as_ref().expect("begin_page runs first");
         match head_retrying(engine, &self.m.job.bucket, key).await {
             Ok(found) => Ok(found.is_none()),
@@ -1938,11 +1900,11 @@ impl PageStep for PruneStep<'_, '_> {
         }
     }
 
-    fn stops(done: &Result<bool, PhaseStop>) -> bool {
+    fn stops(done: &Result<bool, Stop>) -> bool {
         done.is_err()
     }
 
-    async fn settle(&mut self, key: &str, done: Result<bool, PhaseStop>) -> Result<(), PhaseStop> {
+    async fn settle(&mut self, key: &str, done: Result<bool, Stop>) -> Result<(), Stop> {
         if done? {
             self.absent.push(key.to_string());
         }
@@ -1951,7 +1913,7 @@ impl PageStep for PruneStep<'_, '_> {
 
     /// The page's extras in one batch (one reclaim check per folder), each
     /// deleted one audited.
-    async fn end_page(&mut self) -> Result<(), PhaseStop> {
+    async fn end_page(&mut self) -> Result<(), Stop> {
         let m = self.m;
         let engine = self.engine.as_ref().expect("begin_page runs first");
         let keys = std::mem::take(&mut self.absent);
@@ -1974,14 +1936,14 @@ impl PageStep for PruneStep<'_, '_> {
                     );
                 }
                 DeleteOutcome::NotFound | DeleteOutcome::Changed => {}
-                DeleteOutcome::Skipped => return Err(PhaseStop::ShuttingDown),
+                DeleteOutcome::Skipped => return Err(Stop::ShuttingDown),
                 DeleteOutcome::Failed(e) => {
                     let message =
                         format!("mirror: delete of destination extra '{key}' failed: {e}");
                     return Err(if ListFailure::of(&e) == ListFailure::Transient {
-                        PhaseStop::FailedTransient(message)
+                        Stop::FailedTransient(message)
                     } else {
-                        PhaseStop::Failed(message)
+                        Stop::Failed(message)
                     });
                 }
             }
@@ -2157,7 +2119,7 @@ mod tests {
         })
         .await;
         assert!(
-            matches!(outcome, Err(PhaseStop::Deferred(_))),
+            matches!(outcome, Err(Stop::Deferred(_))),
             "a failed save after the flip waits: {outcome:?}"
         );
         let before_flip = save_after_flush(async { Ok(Flushed(())) }, |flushed| {
@@ -2165,7 +2127,7 @@ mod tests {
         })
         .await;
         assert!(
-            matches!(before_flip, Err(PhaseStop::FailedTransient(_))),
+            matches!(before_flip, Err(Stop::FailedTransient(_))),
             "a failed save before the flip is a bounded transient failure: {before_flip:?}"
         );
         let guard = db.lock().await;

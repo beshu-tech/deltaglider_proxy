@@ -415,8 +415,10 @@ the actions that the kind supports. An unknown action returns `404`. Lifecycle
 preview is read-only on purpose; scheduler and run-now executions persist
 history/failure rows in the jobs DB (`deltaglider_jobs.db`) and take a per-rule lease, so two
 workers never run the same rule at the same time. With a coordination bucket,
-the replication lease is shared by every instance. The lifecycle and
-maintenance leases are node-local: the config sync does not carry them.
+the replication and lifecycle rule leases and the bucket lease of a
+re-encrypt, migrate or backfill job are shared by every instance. Delete jobs,
+run rows, pause and kill stay node-local: the config sync does not carry the
+jobs DB.
 
 **Write gate.** While a re-encrypt, migrate or metadata-backfill job is active, S3 writes to
 that bucket return `503 SlowDown` (SDKs back off and retry). Reads pass

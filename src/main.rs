@@ -1012,10 +1012,11 @@ async fn async_main(
         );
     let mut maintenance_worker = None;
     if !config_db_mismatch {
-        if let Some(db) = jobs_db.as_ref() {
+        if let Some(deltaglider_proxy::api::admin::JobPlane { db, lease }) = job_plane.as_ref() {
             maintenance_worker = Some(deltaglider_proxy::maintenance::worker::spawn_worker(
                 config_mutator.clone(),
                 db.clone(),
+                lease.clone(),
                 deltaglider_proxy::maintenance::delete::DeleteDeps {
                     iam: iam_state.clone(),
                     savings: savings_cache.clone(),
@@ -1023,18 +1024,15 @@ async fn async_main(
                 },
             ));
         }
-        // Job-plane leader lease: S3-CAS (cross-node failover) when a validated
-        // coordination bucket is configured, else node-local. Built ONCE, before
-        // the schedulers spawn. This cut wires REPLICATION only (the high-freq
-        // 30s-tick timer where cross-node double-run is costliest); lifecycle
-        // (hourly, pure-plan-idempotent) + maintenance (operator one-offs) stay
-        // node-local for now — documented follow-ups.
-        deltaglider_proxy::lifecycle::scheduler::spawn_scheduler(
-            shared_config.clone(),
-            jobs_db.clone(),
-            state.clone(),
-        );
+        // Job-plane lease: S3-CAS (cross-node failover) when a validated
+        // coordination bucket is configured, else node-local; every kind takes it.
         if let Some(deltaglider_proxy::api::admin::JobPlane { db, lease }) = job_plane.as_ref() {
+            deltaglider_proxy::lifecycle::scheduler::spawn_scheduler(
+                shared_config.clone(),
+                db.clone(),
+                state.clone(),
+                lease.clone(),
+            );
             // Reconcile scheduler — the slow (≈24h) full list-and-diff safety net.
             deltaglider_proxy::replication::scheduler::spawn_scheduler(
                 shared_config.clone(),

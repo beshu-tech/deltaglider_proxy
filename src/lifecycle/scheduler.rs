@@ -8,6 +8,8 @@ use crate::config::SharedConfig;
 use crate::config_db::job_store::RuleKind;
 use crate::config_db::JobsDb;
 use crate::config_sections::{JobsConfig, LeaseTiming, LifecycleConfig};
+use crate::coordination::{CoordinationLease, DynCoordinationLease};
+use crate::jobs::{Kind, RuleLease};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -36,16 +38,18 @@ fn check_interval(tick: Duration) -> Duration {
 
 pub fn spawn_scheduler(
     config: SharedConfig,
-    db: Option<Arc<Mutex<JobsDb>>>,
+    db: Arc<Mutex<JobsDb>>,
     state: Arc<AppState>,
+    lease: Arc<DynCoordinationLease<'static>>,
 ) -> tokio::task::JoinHandle<()> {
     let instance_id = format!("lifecycle-scheduler:{}", uuid::Uuid::new_v4());
     crate::background::spawn_supervised("lifecycle-scheduler", move || {
-        let (config, db, state, instance_id) = (
+        let (config, db, state, instance_id, coordination) = (
             config.clone(),
             db.clone(),
             state.clone(),
             instance_id.clone(),
+            lease.clone(),
         );
         async move {
             info!("Lifecycle scheduler started: instance_id={}", instance_id);
@@ -61,8 +65,12 @@ pub fn spawn_scheduler(
                     (cfg.lifecycle.clone(), lease_timing(&cfg.jobs))
                 };
                 if lifecycle.enabled {
-                    run_due_rules(&lifecycle, &config, lease, db.clone(), &state, &instance_id)
-                        .await;
+                    let plane = Plane {
+                        db: &db,
+                        lease: &coordination,
+                        owner: &instance_id,
+                    };
+                    run_due_rules(&lifecycle, &config, lease, plane, &state).await;
                 } else {
                     debug!("Lifecycle scheduler skipped: global lifecycle disabled");
                 }
@@ -79,13 +87,26 @@ async fn rule_is_live(live: &SharedConfig, rule: &crate::config_sections::Lifecy
     cfg.lifecycle.enabled && super::planner::claimed_rule_is_current(rule, &cfg.lifecycle.rules)
 }
 
+/// Where the scheduler keeps its state and takes its rule leases.
+#[derive(Clone, Copy)]
+struct Plane<'a> {
+    db: &'a Arc<Mutex<JobsDb>>,
+    lease: &'a Arc<DynCoordinationLease<'static>>,
+    owner: &'a str,
+}
+
+impl Plane<'_> {
+    async fn release(&self, rule: &str) {
+        let _ = self.lease.release(Kind::Lifecycle, rule, self.owner).await;
+    }
+}
+
 async fn run_due_rules(
     lifecycle: &LifecycleConfig,
     live: &SharedConfig,
     lease: LeaseTiming,
-    db: Option<Arc<Mutex<JobsDb>>>,
+    plane: Plane<'_>,
     state: &Arc<AppState>,
-    instance_id: &str,
 ) {
     // Duplicate names share one `job_rules` row (found by name): the second
     // rule is silently starved and both corrupt the cursor — skip the WHOLE set.
@@ -126,9 +147,8 @@ async fn run_due_rules(
             continue;
         }
         let now = super::current_unix_seconds();
-        let mut process_guard = None;
-        let should_run = if let Some(db) = db.as_ref() {
-            let db_guard = db.lock().await;
+        let due = {
+            let db_guard = plane.db.lock().await;
             // A rule seen for the first time runs one tick from now, not at
             // once: the operator has a tick to preview it (#6).
             let first_due = super::first_due_at(now, scheduler_tick(lifecycle).as_secs() as i64);
@@ -146,30 +166,11 @@ async fn run_due_rules(
                 match db_guard.jobs().rule_state(RuleKind::Lifecycle, &rule.name) {
                     Ok(Some(st)) if st.paused => {
                         debug!("Lifecycle scheduler skipped paused rule '{}'", rule.name);
-                        super::live::set_deferred(&rule.name, None);
+                        crate::jobs::deferral::set(RuleKind::Lifecycle, &rule.name, None);
                         false
                     }
-                    Ok(Some(st)) if st.next_due_at > now => false,
-                    Ok(Some(_)) | Ok(None) => match db_guard.jobs().rule_lease_acquire(
-                        RuleKind::Lifecycle,
-                        &rule.name,
-                        instance_id,
-                        now,
-                        lease.ttl_secs,
-                    ) {
-                        Ok(true) => true,
-                        Ok(false) => {
-                            debug!("Lifecycle scheduler skipped busy rule '{}'", rule.name);
-                            false
-                        }
-                        Err(err) => {
-                            warn!(
-                                "Lifecycle scheduler could not acquire lease for rule '{}': {}",
-                                rule.name, err
-                            );
-                            false
-                        }
-                    },
+                    Ok(Some(st)) => st.next_due_at <= now,
+                    Ok(None) => true,
                     Err(err) => {
                         warn!(
                             "Lifecycle scheduler could not load state for rule '{}': {}",
@@ -179,20 +180,34 @@ async fn run_due_rules(
                     }
                 }
             }
-        } else {
-            match super::try_acquire_rule(&rule.name) {
-                Some(guard) => {
-                    process_guard = Some(guard);
-                    true
-                }
-                None => {
-                    debug!("Lifecycle scheduler skipped busy rule '{}'", rule.name);
-                    false
-                }
-            }
         };
-        if !should_run {
+        if !due {
             continue;
+        }
+        // The cross-instance arbiter: one node runs the rule.
+        match plane
+            .lease
+            .try_acquire(
+                Kind::Lifecycle,
+                &rule.name,
+                plane.owner,
+                now,
+                lease.ttl_secs,
+            )
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                debug!("Lifecycle scheduler skipped busy rule '{}'", rule.name);
+                continue;
+            }
+            Err(err) => {
+                warn!(
+                    "Lifecycle scheduler could not acquire lease for rule '{}': {}",
+                    rule.name, err
+                );
+                continue;
+            }
         }
         // Again under the lease: only the lease makes a delete refuse, so a
         // change between the first check and the lease is visible now.
@@ -201,12 +216,7 @@ async fn run_due_rules(
                 "Lifecycle scheduler skipping rule '{}': it changed after the tick started",
                 rule.name
             );
-            if let Some(db) = db.as_ref() {
-                let db = db.lock().await;
-                let _ = db
-                    .jobs()
-                    .rule_lease_release(RuleKind::Lifecycle, &rule.name, instance_id);
-            }
+            plane.release(&rule.name).await;
             continue;
         }
 
@@ -217,17 +227,16 @@ async fn run_due_rules(
             .find_map(|(b, kind)| state.write_gate.blocked(b, kind))
         {
             // Shown on the rule's Jobs row; logged once, not every check.
-            if super::live::set_deferred(&rule.name, Some(maintenance_deferral(&why))) {
+            if crate::jobs::deferral::set(
+                RuleKind::Lifecycle,
+                &rule.name,
+                Some(maintenance_deferral(&why)),
+            ) {
                 warn!("Lifecycle scheduler deferring rule '{}': {why}", rule.name);
             }
             // Release the just-acquired lease — leaking it blocks run-now
             // for a full TTL after the maintenance window.
-            if let Some(db) = db.as_ref() {
-                let db = db.lock().await;
-                let _ = db
-                    .jobs()
-                    .rule_lease_release(RuleKind::Lifecycle, &rule.name, instance_id);
-            }
+            plane.release(&rule.name).await;
             continue;
         }
         // A backend of the rule is gated (unreachable, or its credentials
@@ -244,32 +253,29 @@ async fn run_due_rules(
             Vec::new(),
         );
         if let Some(why) = check.gated() {
-            if super::live::set_deferred(
+            if crate::jobs::deferral::set(
+                RuleKind::Lifecycle,
                 &rule.name,
                 Some(format!("{why}; the rule runs when the backend recovers")),
             ) {
                 warn!("Lifecycle scheduler deferring rule '{}': {why}", rule.name);
             }
-            if let Some(db) = db.as_ref() {
-                let db = db.lock().await;
-                let _ = db
-                    .jobs()
-                    .rule_lease_release(RuleKind::Lifecycle, &rule.name, instance_id);
-            }
+            plane.release(&rule.name).await;
             continue;
         }
 
         info!("Lifecycle scheduler running rule '{}'", rule.name);
         let engine = state.engine.load().clone();
         match super::run_rule(
-            db.clone(),
+            plane.db.clone(),
             &engine,
             rule,
             lifecycle.max_failures_retained,
             "scheduler",
             scheduler_tick(lifecycle).as_secs() as i64,
-            Some(super::RunLease {
-                owner: instance_id.to_string(),
+            Some(RuleLease {
+                coordination: plane.lease.clone(),
+                owner: plane.owner.to_string(),
                 ttl_secs: lease.ttl_secs,
                 heartbeat_secs: lease.heartbeat_secs,
             }),
@@ -291,13 +297,7 @@ async fn run_due_rules(
             }
             Err(err) => warn!("Lifecycle rule '{}' failed: {}", rule.name, err),
         }
-        if let Some(db) = db.as_ref() {
-            let db = db.lock().await;
-            let _ = db
-                .jobs()
-                .rule_lease_release(RuleKind::Lifecycle, &rule.name, instance_id);
-        }
-        drop(process_guard);
+        plane.release(&rule.name).await;
     }
 }
 
@@ -445,6 +445,10 @@ mod tests {
             .is_ok()
     }
 
+    fn local_lease(env: &Env) -> Arc<DynCoordinationLease<'static>> {
+        DynCoordinationLease::new_arc(crate::coordination::LocalLease::new(env.db.clone()))
+    }
+
     async fn run(env: &Env, cfg: &LifecycleConfig) {
         run_with_live(env, cfg, cfg).await;
     }
@@ -456,15 +460,13 @@ mod tests {
             ..Default::default()
         }
         .into_shared();
-        run_due_rules(
-            snapshot,
-            &live,
-            LeaseTiming::LIFECYCLE,
-            Some(env.db.clone()),
-            &env.state,
-            "sched-test",
-        )
-        .await;
+        let lease = local_lease(env);
+        let plane = Plane {
+            db: &env.db,
+            lease: &lease,
+            owner: "sched-test",
+        };
+        run_due_rules(snapshot, &live, LeaseTiming::LIFECYCLE, plane, &env.state).await;
     }
 
     /// B008: a tick runs its rules one after another from a snapshot, and
@@ -576,7 +578,7 @@ mod tests {
         due(&env, "sched-gated-rule").await;
         run(&env, &cfg).await;
         assert_eq!(
-            crate::lifecycle::live::deferred("sched-gated-rule").as_deref(),
+            crate::jobs::deferral::get(RuleKind::Lifecycle, "sched-gated-rule").as_deref(),
             Some(
                 maintenance_deferral(&env.state.write_gate.write_blocked("sched-gated").unwrap())
                     .as_str()
@@ -616,7 +618,7 @@ mod tests {
             "runs once the gate clears"
         );
         assert_eq!(
-            crate::lifecycle::live::deferred("sched-gated-rule"),
+            crate::jobs::deferral::get(RuleKind::Lifecycle, "sched-gated-rule"),
             None,
             "a run clears the deferral"
         );
@@ -712,42 +714,6 @@ mod tests {
         assert!(!exists(&env, "sched-ok").await, "the valid rule runs");
     }
 
-    /// Without a jobs DB the in-process guard picks one runner: a rule
-    /// already running here is skipped.
-    #[tokio::test]
-    async fn without_a_db_the_process_guard_serialises_a_rule() {
-        let env = env().await;
-        seed(&env, "sched-nodb").await;
-        let cfg = lifecycle(&[("sched-nodb-rule", "sched-nodb")]);
-        let live = crate::config::Config {
-            lifecycle: cfg.clone(),
-            ..Default::default()
-        }
-        .into_shared();
-        let held = crate::lifecycle::try_acquire_rule("sched-nodb-rule").unwrap();
-        run_due_rules(
-            &cfg,
-            &live,
-            LeaseTiming::LIFECYCLE,
-            None,
-            &env.state,
-            "sched-test",
-        )
-        .await;
-        assert!(exists(&env, "sched-nodb").await, "busy here: skipped");
-        drop(held);
-        run_due_rules(
-            &cfg,
-            &live,
-            LeaseTiming::LIFECYCLE,
-            None,
-            &env.state,
-            "sched-test",
-        )
-        .await;
-        assert!(!exists(&env, "sched-nodb").await, "free: runs");
-    }
-
     /// #6: a rule the scheduler sees for the first time does not run on
     /// that check: its first run is one tick later.
     #[tokio::test]
@@ -797,7 +763,7 @@ mod tests {
             ..Default::default()
         };
         let shared: crate::config::SharedConfig = Arc::new(tokio::sync::RwLock::new(config));
-        let task = spawn_scheduler(shared, Some(env.db.clone()), env.state.clone());
+        let task = spawn_scheduler(shared, env.db.clone(), env.state.clone(), local_lease(&env));
         tokio::time::sleep(CHECK_INTERVAL + Duration::from_secs(1)).await;
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         while exists(&env, "sched-boot").await {
@@ -827,7 +793,12 @@ mod tests {
         // Due now: the clock of `next_due_at` is the wall clock, which the
         // virtual time of this test does not move.
         due(&env, "sched-loop-rule").await;
-        let task = spawn_scheduler(shared.clone(), Some(env.db.clone()), env.state.clone());
+        let task = spawn_scheduler(
+            shared.clone(),
+            env.db.clone(),
+            env.state.clone(),
+            local_lease(&env),
+        );
         tokio::time::sleep(Duration::from_secs(3601)).await;
         assert!(exists(&env, "sched-loop").await, "disabled: no run");
         shared.write().await.lifecycle.enabled = true;

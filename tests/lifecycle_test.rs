@@ -552,14 +552,10 @@ async fn test_lifecycle_pause_and_kill_stop_a_running_run_with_live_progress() {
         .await
         .unwrap();
     let run_id = resp["run_id"].as_i64().expect("run id");
-    let row = wait_for_row(&admin, &endpoint, "slow-expire", |r| {
+    wait_for_row(&admin, &endpoint, "slow-expire", |r| {
         r["status"] == "running" && r["progress"]["deleted"].as_i64().unwrap_or(0) >= 4
     })
     .await;
-    assert!(
-        row["detail"]["live"]["objects_scanned"].as_i64().unwrap() >= 4,
-        "{row}"
-    );
     let runs: Value = admin
         .get(format!(
             "{endpoint}/_/api/admin/jobs/lifecycle:slow-expire/runs"
@@ -574,6 +570,10 @@ async fn test_lifecycle_pause_and_kill_stop_a_running_run_with_live_progress() {
     assert!(
         runs["runs"][0]["objects_deleted"].as_i64().unwrap_or(0) >= 4,
         "the running entry is live: {runs}"
+    );
+    assert!(
+        runs["runs"][0]["objects_scanned"].as_i64().unwrap_or(0) >= 4,
+        "the run row carries the scan count: {runs}"
     );
     assert_eq!(
         job_post(&admin, &endpoint, "slow-expire", "pause").await,

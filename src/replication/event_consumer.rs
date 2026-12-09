@@ -41,10 +41,11 @@ use crate::api::handlers::AppState;
 use crate::config::SharedConfig;
 use crate::config_db::JobsDb;
 use crate::config_sections::ReplicationRule;
-use crate::coordination::{CoordinationLease, LeaseSubsystem};
+use crate::coordination::CoordinationLease;
 use crate::event_outbox::{
     current_unix_seconds, EventKind, EventOutboxRecord, EventSource, NewEvent,
 };
+use crate::jobs::Kind;
 use crate::transfer::{
     CopyClass, ObjectTransferRequest, TransferProvenance, REPLICATION_RULE_METADATA_KEY,
 };
@@ -585,13 +586,7 @@ async fn claim_rule(
     // long drain must not get a lease that is already expired.
     let now = current_unix_seconds();
     match lease
-        .try_acquire(
-            LeaseSubsystem::Replication,
-            rule_name,
-            instance_id,
-            now,
-            lease_ttl,
-        )
+        .try_acquire(Kind::Replication, rule_name, instance_id, now, lease_ttl)
         .await
     {
         Ok(true) => {}
@@ -607,7 +602,7 @@ async fn claim_rule(
         RuleClaim::Held { .. } => RuleClaim::Held { since: now },
         other => {
             let _ = lease
-                .release(LeaseSubsystem::Replication, rule_name, instance_id)
+                .release(Kind::Replication, rule_name, instance_id)
                 .await;
             other
         }
@@ -679,9 +674,7 @@ async fn drain_once(
     .await;
     for (rule, claim) in &claims {
         if matches!(claim, RuleClaim::Held { .. }) {
-            let _ = lease
-                .release(LeaseSubsystem::Replication, rule, instance_id)
-                .await;
+            let _ = lease.release(Kind::Replication, rule, instance_id).await;
         }
     }
 }
@@ -1042,7 +1035,7 @@ async fn claim_key(
                 RuleClaim::Held { .. } => RuleClaim::Held { since },
                 other => {
                     let _ = lease
-                        .release(LeaseSubsystem::Replication, rule_name, instance_id)
+                        .release(Kind::Replication, rule_name, instance_id)
                         .await;
                     claims.insert(rule_name.to_string(), other);
                     other
@@ -1063,13 +1056,7 @@ async fn claim_key(
             let t = current_unix_seconds();
             if t - since >= lease_ttl / 2 {
                 match lease
-                    .renew(
-                        LeaseSubsystem::Replication,
-                        rule_name,
-                        instance_id,
-                        t,
-                        lease_ttl,
-                    )
+                    .renew(Kind::Replication, rule_name, instance_id, t, lease_ttl)
                     .await
                 {
                     Ok(()) => {
@@ -1081,7 +1068,7 @@ async fn claim_key(
                         // the rule for a whole TTL.
                         if matches!(e, crate::coordination::LeaseError::Backend(_)) {
                             let _ = lease
-                                .release(LeaseSubsystem::Replication, rule_name, instance_id)
+                                .release(Kind::Replication, rule_name, instance_id)
                                 .await;
                         }
                         claims.insert(rule_name.to_string(), RuleClaim::Busy);
@@ -2265,7 +2252,7 @@ mod claim_rule_tests {
     impl CoordinationLease for HeldElsewhere {
         async fn try_acquire(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             rule: &str,
             _: &str,
             _: i64,
@@ -2275,7 +2262,7 @@ mod claim_rule_tests {
         }
         async fn renew(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: &str,
             _: i64,
@@ -2285,7 +2272,7 @@ mod claim_rule_tests {
         }
         async fn release(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             rule: &str,
             _: &str,
         ) -> Result<(), crate::coordination::LeaseError> {
@@ -2294,7 +2281,7 @@ mod claim_rule_tests {
         }
         async fn is_held(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             rule: &str,
             _: i64,
         ) -> Result<bool, crate::coordination::LeaseError> {
@@ -2351,7 +2338,7 @@ mod claim_rule_tests {
         assert!(matches!(claim, RuleClaim::Held { .. }), "{claim:?}");
         // Held: a rival cannot take it.
         assert!(!lease
-            .try_acquire(LeaseSubsystem::Replication, "live", "rival", 110, 60)
+            .try_acquire(Kind::Replication, "live", "rival", 110, 60)
             .await
             .unwrap());
 
@@ -2361,7 +2348,7 @@ mod claim_rule_tests {
             // Released: a rival can take it at once.
             assert!(
                 lease
-                    .try_acquire(LeaseSubsystem::Replication, name, "rival", 101, 60)
+                    .try_acquire(Kind::Replication, name, "rival", 101, 60)
                     .await
                     .unwrap(),
                 "{name}: lease left held"
@@ -2435,7 +2422,7 @@ mod per_rule_cursor_tests {
     impl CoordinationLease for BusyFor {
         async fn try_acquire(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             rule: &str,
             _: &str,
             _: i64,
@@ -2445,7 +2432,7 @@ mod per_rule_cursor_tests {
         }
         async fn renew(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: &str,
             _: i64,
@@ -2455,7 +2442,7 @@ mod per_rule_cursor_tests {
         }
         async fn release(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: &str,
         ) -> Result<(), crate::coordination::LeaseError> {
@@ -2463,7 +2450,7 @@ mod per_rule_cursor_tests {
         }
         async fn is_held(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             rule: &str,
             _: i64,
         ) -> Result<bool, crate::coordination::LeaseError> {
@@ -2970,7 +2957,7 @@ mod request_count_tests {
     impl CoordinationLease for FreeLease {
         async fn try_acquire(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: &str,
             _: i64,
@@ -2980,7 +2967,7 @@ mod request_count_tests {
         }
         async fn renew(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: &str,
             _: i64,
@@ -2990,7 +2977,7 @@ mod request_count_tests {
         }
         async fn release(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: &str,
         ) -> Result<(), crate::coordination::LeaseError> {
@@ -2998,7 +2985,7 @@ mod request_count_tests {
         }
         async fn is_held(
             &self,
-            _: LeaseSubsystem,
+            _: Kind,
             _: &str,
             _: i64,
         ) -> Result<bool, crate::coordination::LeaseError> {
@@ -3448,7 +3435,6 @@ storage:
             None,
             crate::replication::worker::RunConcurrency::default(),
             Some(space),
-            crate::coordination::DynCoordinationLease::from_arc(Arc::new(FreeLease)),
         )
         .await
         .unwrap();

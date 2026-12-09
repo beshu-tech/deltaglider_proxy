@@ -84,10 +84,13 @@ impl Env {
 
     async fn run(&self, job: JobRun) {
         run_job(
-            &self.mutator,
-            &self.config,
-            &self.db,
-            &self.state,
+            JobDeps {
+                mutator: &self.mutator,
+                config: &self.config,
+                db: &self.db,
+                state: &self.state,
+                coordination: None,
+            },
             Holder::test("inst"),
             job,
         )
@@ -252,7 +255,18 @@ async fn run_kind(engine: crate::deltaglider::DynEngine, fake: &FakeS3, kind: &s
         .unwrap();
     let id = job.id;
     fake.clear();
-    run_job(&mutator, &config, &db, &state, Holder::test("inst"), job).await;
+    run_job(
+        JobDeps {
+            mutator: &mutator,
+            config: &config,
+            db: &db,
+            state: &state,
+            coordination: None,
+        },
+        Holder::test("inst"),
+        job,
+    )
+    .await;
     let row = db.lock().await.jobs().run(id).unwrap().unwrap();
     row
 }
@@ -641,7 +655,18 @@ async fn a_resumed_walk_lists_the_references() {
     let job = db.jobs().run(id).unwrap().unwrap();
     let db = Arc::new(Mutex::new(db));
     fake.clear();
-    run_job(&mutator, &config, &db, &state, Holder::test("inst"), job).await;
+    run_job(
+        JobDeps {
+            mutator: &mutator,
+            config: &config,
+            db: &db,
+            state: &state,
+            coordination: None,
+        },
+        Holder::test("inst"),
+        job,
+    )
+    .await;
     let row = db.lock().await.jobs().run(id).unwrap().unwrap();
     assert_eq!(row.status, "completed", "{row:?}");
     assert_eq!(row.counters.total, Some(5), "{row:?}");
@@ -722,6 +747,9 @@ async fn the_worker_drains_at_start_and_wakes_when_a_row_comes_due() {
     let worker = spawn_worker(
         e.mutator.clone(),
         e.db.clone(),
+        crate::coordination::DynCoordinationLease::new_arc(crate::coordination::LocalLease::new(
+            e.db.clone(),
+        )),
         crate::maintenance::delete::DeleteDeps {
             iam: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
                 crate::iam::IamState::deny_all(),
@@ -860,10 +888,13 @@ impl Env {
     /// [`Env::run`] with a wait of `defer_secs` after a deferral.
     async fn run_waiting(&self, job: JobRun, defer_secs: i64) {
         run_job(
-            &self.mutator,
-            &self.config,
-            &self.db,
-            &self.state,
+            JobDeps {
+                mutator: &self.mutator,
+                config: &self.config,
+                db: &self.db,
+                state: &self.state,
+                coordination: None,
+            },
             Holder {
                 defer_secs: Some(defer_secs),
                 ..Holder::test("inst")
@@ -1056,7 +1087,7 @@ async fn a_job_that_runs_again_closes_the_gate_before_it_drains_the_deletes() {
         .await
         .unwrap_err();
     assert!(
-        matches!(stop, PhaseStop::Failed(_) | PhaseStop::Deferred(_)),
+        matches!(stop, Stop::Failed(_) | Stop::Deferred(_)),
         "{stop:?}"
     );
     assert!(
@@ -1132,7 +1163,7 @@ async fn an_object_that_needs_spool_at_a_full_spool_disk_defers_the_job() {
     .await
     .err()
     .expect("the job waits");
-    assert_eq!(stop, PhaseStop::Deferred("the spool disk is full".into()));
+    assert_eq!(stop, Stop::Deferred("the spool disk is full".into()));
     let row = e.db.lock().await.jobs().run(id).unwrap().unwrap();
     assert_eq!(row.counters.failed, 0, "no failure is recorded: {row:?}");
 }
@@ -1378,7 +1409,7 @@ async fn a_deferral_stops_the_objects_after_it() {
     .await
     .err()
     .expect("the job waits");
-    assert!(matches!(stop, PhaseStop::Deferred(_)), "{stop:?}");
+    assert!(matches!(stop, Stop::Deferred(_)), "{stop:?}");
     assert_eq!(
         *visitor.0.lock().unwrap(),
         ["k-000.txt", "k-001.txt"],

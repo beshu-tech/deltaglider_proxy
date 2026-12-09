@@ -12,10 +12,11 @@
 
 use super::cas_probe::{probe_cas, ProbeResult};
 use super::if_match::{ConditionalProfile, IfMatchDialect};
-use super::lease::{CoordinationLease, LeaseSubsystem};
+use super::lease::CoordinationLease;
 use super::reference_lock::{ReferenceLock, S3ReferenceLock};
 use super::s3_lease::S3Lease;
 use crate::config::BackendConfig;
+use crate::jobs::Kind;
 use crate::storage::{FakeS3, ObjectVariant, StorageBackend};
 use std::sync::Arc;
 
@@ -270,7 +271,7 @@ async fn a_lease_round_trip() {
     let (_, client, _) = rgw().await;
     let profile = probe_cas(&client, "b", "_probe").await.unwrap().profile();
     let lease = S3Lease::new(client.clone(), "b".into(), "node".into()).with_profile(profile);
-    let sub = LeaseSubsystem::Replication;
+    let sub = Kind::Replication;
     let now = crate::event_outbox::current_unix_seconds();
     assert!(lease.try_acquire(sub, "r", "o1", now, 300).await.unwrap());
     assert!(!lease.try_acquire(sub, "r", "o2", now, 300).await.unwrap());

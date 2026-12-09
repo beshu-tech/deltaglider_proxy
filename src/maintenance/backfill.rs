@@ -160,7 +160,7 @@ pub(crate) async fn execute_backfill_phases(
     state: &std::sync::Arc<crate::api::handlers::AppState>,
     holder: super::worker::Holder<'_>,
     job: &crate::config_db::job_store::JobRun,
-) -> Result<(), super::worker::PhaseStop> {
+) -> Result<(), crate::jobs::Stop> {
     use super::worker::{drain_inflight_writes, run_count_then_walk};
 
     let params = job
@@ -175,11 +175,11 @@ pub(crate) async fn execute_backfill_phases(
     match super::conversion::marker_exists(&state.engine.load(), &job.bucket).await {
         Ok(false) => {}
         Ok(true) => {
-            return Err(super::worker::PhaseStop::Failed(
+            return Err(crate::jobs::Stop::Failed(
                 super::conversion::backfill_refusal(&job.bucket),
             ))
         }
-        Err(e) => return Err(super::worker::PhaseStop::FailedTransient(e)),
+        Err(e) => return Err(crate::jobs::Stop::FailedTransient(e)),
     }
 
     // ── Drain in-flight writes admitted before the gate armed. ──
@@ -203,9 +203,10 @@ async fn heal_references(
     holder: super::worker::Holder<'_>,
     job: &crate::config_db::job_store::JobRun,
     walked: super::worker::Walked,
-) -> Result<(), super::worker::PhaseStop> {
-    use super::worker::{check_cancel, heartbeat, persist, record_failure, stop_if_shutting_down};
+) -> Result<(), crate::jobs::Stop> {
+    use super::worker::{persist, record_failure};
     use crate::deltaglider::ReferenceHeal;
+    use crate::jobs::stop_if_shutting_down;
 
     let bucket = job.bucket.as_str();
     let mut c = walked.c;
@@ -228,7 +229,7 @@ async fn heal_references(
     }
     for prefix in deltaspaces {
         stop_if_shutting_down()?;
-        check_cancel(db, job.id).await?;
+        holder.check().await?;
         let key = if prefix.is_empty() {
             ".dg/reference.bin".to_string()
         } else {
@@ -255,7 +256,7 @@ async fn heal_references(
                 c.failed += 1;
             }
         }
-        heartbeat(db, job.id, holder).await?;
+        holder.check().await?;
     }
     persist(db, job, "references", &c, None).await;
     Ok(())

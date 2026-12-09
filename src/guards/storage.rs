@@ -439,9 +439,8 @@ fn only_the_conversion_job_reads_as_the_job() {
 
 /// Breaches of the conversion job's read rule in `src`: the proof made
 /// (`ConversionReadProof { .. }`) outside `maintenance/worker.rs`, its
-/// scope entered (`as_conversion_job(..)`) anywhere but the job
-/// dispatcher `run_job` of that file (the re-encrypt and the migrate
-/// arm), the test proof (`for_tests()`) in production code. The old scan
+/// scope entered (`as_conversion_job(..)`) anywhere but a `JobKind::run`
+/// of that file (the re-encrypt and the migrate kind), the test proof (`for_tests()`) in production code. The old scan
 /// counted the text `as_conversion_job(` per file.
 fn conversion_scope_breaches(src: &crate::source_scan::ast::Source) -> Vec<String> {
     let f = &src.prod;
@@ -456,7 +455,7 @@ fn conversion_scope_breaches(src: &crate::source_scan::ast::Source) -> Vec<Strin
         }
     }
     for c in f.calls_named("as_conversion_job") {
-        let home = src.rel == "src/maintenance/worker.rs" && src.fn_name(c.func) == "run_job";
+        let home = src.rel == "src/maintenance/worker.rs" && src.fn_name(c.func) == "run";
         if !home {
             bad.push(format!("{}:{}: enters the job's scope", src.rel, c.line));
         }
@@ -479,12 +478,11 @@ fn conversion_scope_breaches(src: &crate::source_scan::ast::Source) -> Vec<Strin
 fn the_conversion_guard_sees_a_second_entry() {
     use crate::source_scan::ast::parse;
     let n = |rel: &str, t: &str| conversion_scope_breaches(&parse(rel, t)).len();
-    let enter = "fn run_job() { conversion::as_conversion_job(P, fut).await; }";
+    let enter = "fn run() { conversion::as_conversion_job(P, fut).await; }";
     assert_eq!(n("src/maintenance/worker.rs", enter), 0);
     // The same file, another fn: the per-file count passed it while the
     // total stayed 2.
-    let other =
-        "fn run_job() { as_conversion_job(P, a); }\nfn sweep() { as_conversion_job(P, b); }";
+    let other = "fn run() { as_conversion_job(P, a); }\nfn sweep() { as_conversion_job(P, b); }";
     assert_eq!(n("src/maintenance/worker.rs", other), 1);
     assert_eq!(n("src/x.rs", enter), 1);
     assert_eq!(

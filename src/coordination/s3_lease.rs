@@ -33,7 +33,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use super::claim::{plan_renew, RenewAction};
 use super::claim::{Claim, ClaimBody, ClaimRead, RenewStep, TakeAction};
-use super::lease::{CoordinationLease, LeaseError, LeaseSubsystem};
+use super::lease::{CoordinationLease, LeaseError};
+use crate::jobs::Kind;
 
 /// The lease object body. `epoch` is monotonic (bumped on every steal) — a
 /// diagnostic + future fence token; it is NOT used to fence customer-bucket
@@ -199,8 +200,12 @@ impl S3Lease {
         self
     }
 
-    fn object_key(subsystem: LeaseSubsystem, rule: &str) -> String {
-        format!("_dgp/leases/{}/{}.json", subsystem.slug(), rule)
+    fn object_key(kind: Kind, name: &str) -> Result<String, LeaseError> {
+        Ok(format!(
+            "_dgp/leases/{}/{}.json",
+            super::lease::namespace_of(kind)?,
+            name
+        ))
     }
 
     fn body_for(&self, owner: &str, epoch: u64, expires_at: i64, ttl_secs: i64) -> Lease {
@@ -218,13 +223,13 @@ impl S3Lease {
 impl CoordinationLease for S3Lease {
     async fn try_acquire(
         &self,
-        subsystem: LeaseSubsystem,
+        kind: Kind,
         rule: &str,
         owner: &str,
         now: i64,
         ttl_secs: i64,
     ) -> Result<bool, LeaseError> {
-        let key = Self::object_key(subsystem, rule);
+        let key = Self::object_key(kind, rule)?;
         let expires_at = now.saturating_add(ttl_secs.max(1));
         self.claim
             .try_take(
@@ -242,13 +247,13 @@ impl CoordinationLease for S3Lease {
 
     async fn renew(
         &self,
-        subsystem: LeaseSubsystem,
+        kind: Kind,
         rule: &str,
         owner: &str,
         now: i64,
         ttl_secs: i64,
     ) -> Result<(), LeaseError> {
-        let key = Self::object_key(subsystem, rule);
+        let key = Self::object_key(kind, rule)?;
         // Bounded retry loop (E5): a transient blip on read or PUT shouldn't drop
         // a lease we still hold. Only a real 412 (stolen) or a lapsed/foreign
         // lease is terminal `Lost`.
@@ -289,25 +294,15 @@ impl CoordinationLease for S3Lease {
             .unwrap_or_else(|| LeaseError::Backend("lease renew exhausted retries".to_string())))
     }
 
-    async fn release(
-        &self,
-        subsystem: LeaseSubsystem,
-        rule: &str,
-        owner: &str,
-    ) -> Result<(), LeaseError> {
-        let key = Self::object_key(subsystem, rule);
+    async fn release(&self, kind: Kind, rule: &str, owner: &str) -> Result<(), LeaseError> {
+        let key = Self::object_key(kind, rule)?;
         self.claim
             .release::<Lease>(&key, owner, READ_TTL_SECS)
             .await
     }
 
-    async fn is_held(
-        &self,
-        subsystem: LeaseSubsystem,
-        rule: &str,
-        now: i64,
-    ) -> Result<bool, LeaseError> {
-        let key = Self::object_key(subsystem, rule);
+    async fn is_held(&self, kind: Kind, rule: &str, now: i64) -> Result<bool, LeaseError> {
+        let key = Self::object_key(kind, rule)?;
         // Held = the lease object exists AND hasn't lapsed. A transient read
         // error is surfaced (the caller treats an Err conservatively).
         Ok(self
@@ -341,7 +336,7 @@ mod tests {
         let (lease, fake) = fake_lease().await;
         let cell = crate::coordination::if_match::ProfileCell::unknown();
         let lease = lease.with_profile_cell(cell.clone());
-        let sub = LeaseSubsystem::Replication;
+        let sub = Kind::Replication;
         let now = crate::event_outbox::current_unix_seconds();
         let refused = lease.try_acquire(sub, "r", "o1", now, 300).await;
         assert!(
@@ -396,7 +391,7 @@ mod tests {
     #[tokio::test]
     async fn a_free_lease_costs_one_put_and_one_delete() {
         let (lease, fake) = fake_lease_proven().await;
-        let sub = LeaseSubsystem::Replication;
+        let sub = Kind::Replication;
         let now = crate::event_outbox::current_unix_seconds();
         assert!(lease.try_acquire(sub, "r", "o1", now, 300).await.unwrap());
         lease.release(sub, "r", "o1").await.unwrap();
@@ -421,7 +416,7 @@ mod tests {
     async fn a_stale_release_keeps_the_peer_lease_when_delete_ignores_if_match() {
         let (lease, fake) = fake_lease().await;
         fake.set_delete_if_match_ignored(true);
-        let sub = LeaseSubsystem::Replication;
+        let sub = Kind::Replication;
         let now = crate::event_outbox::current_unix_seconds();
         assert!(lease.try_acquire(sub, "r", "old", now, 300).await.unwrap());
         let lapsed = serde_json::json!({
@@ -433,7 +428,7 @@ mod tests {
             .client
             .put_object()
             .bucket("coord")
-            .key(S3Lease::object_key(sub, "r"))
+            .key(S3Lease::object_key(sub, "r").unwrap())
             .body(aws_sdk_s3::primitives::ByteStream::from(
                 serde_json::to_vec(&lapsed).unwrap(),
             ))
@@ -463,8 +458,8 @@ mod tests {
     #[tokio::test]
     async fn a_create_whose_response_was_lost_is_held() {
         let (lease, lossy) = lossy_lease();
-        let sub = LeaseSubsystem::Replication;
-        let key = S3Lease::object_key(sub, "r");
+        let sub = Kind::Replication;
+        let key = S3Lease::object_key(sub, "r").unwrap();
         *lossy.lose_puts.lock().unwrap() = 1;
         let now = crate::event_outbox::current_unix_seconds();
         assert!(
@@ -491,7 +486,7 @@ mod tests {
     #[tokio::test]
     async fn a_renew_whose_response_was_lost_is_confirmed() {
         let (lease, lossy) = lossy_lease();
-        let sub = LeaseSubsystem::Replication;
+        let sub = Kind::Replication;
         let now = crate::event_outbox::current_unix_seconds();
         assert!(lease.try_acquire(sub, "r", "o", now, 300).await.unwrap());
         *lossy.lose_puts.lock().unwrap() = 1;
@@ -509,7 +504,7 @@ mod tests {
     async fn a_read_first_release_leaves_an_expired_lease() {
         let (lease, fake) = fake_lease().await;
         fake.set_delete_if_match_ignored(true);
-        let sub = LeaseSubsystem::Replication;
+        let sub = Kind::Replication;
         let now = crate::event_outbox::current_unix_seconds();
         let lapsed = serde_json::json!({
             "owner": "old", "node_id": "node", "epoch": 1, "expires_at": now - 1,
@@ -520,7 +515,7 @@ mod tests {
             .client
             .put_object()
             .bucket("coord")
-            .key(S3Lease::object_key(sub, "r"))
+            .key(S3Lease::object_key(sub, "r").unwrap())
             .body(aws_sdk_s3::primitives::ByteStream::from(
                 serde_json::to_vec(&lapsed).unwrap(),
             ))
@@ -548,7 +543,7 @@ mod tests {
             "nodeA".into(),
         )
         .with_profile(Default::default());
-        let key = S3Lease::object_key(LeaseSubsystem::Replication, "r");
+        let key = S3Lease::object_key(Kind::Replication, "r").unwrap();
         let read = l.claim.read::<Lease>(&key, now, 300).await.unwrap();
         assert!(matches!(read, LeaseRead::Corrupt { .. }), "{read:?}");
         assert!(matches!(
@@ -584,7 +579,7 @@ mod tests {
         )
         .with_profile(Default::default());
         let got = l
-            .try_acquire(LeaseSubsystem::Replication, "r", "peer", now, 300)
+            .try_acquire(Kind::Replication, "r", "peer", now, 300)
             .await
             .unwrap();
         assert!(!got, "a live lease was stolen");
@@ -608,7 +603,7 @@ mod tests {
         )
         .with_profile(Default::default());
         assert!(l
-            .try_acquire(LeaseSubsystem::Replication, "r", "peer", now, 300)
+            .try_acquire(Kind::Replication, "r", "peer", now, 300)
             .await
             .unwrap());
         assert_eq!(canned.puts(), 1);
@@ -817,11 +812,17 @@ mod tests {
         assert_eq!(serde_json::from_slice::<Lease>(&bytes).unwrap(), l);
     }
 
+    /// The object names are wire format: a rolling upgrade reads them.
     #[test]
-    fn object_key_namespaced_by_subsystem() {
+    fn object_key_namespaced_by_kind() {
+        let key = |k, n| S3Lease::object_key(k, n).unwrap();
         assert_eq!(
-            S3Lease::object_key(LeaseSubsystem::Replication, "r1"),
+            key(Kind::Replication, "r1"),
             "_dgp/leases/replication/r1.json"
         );
+        assert_eq!(key(Kind::Lifecycle, "r1"), "_dgp/leases/lifecycle/r1.json");
+        assert_eq!(key(Kind::Migrate, "b"), "_dgp/leases/bucket/b.json");
+        assert_eq!(key(Kind::Reencrypt, "b"), key(Kind::Backfill, "b"));
+        assert!(S3Lease::object_key(Kind::Delete, "b").is_err());
     }
 }

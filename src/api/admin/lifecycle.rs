@@ -4,6 +4,8 @@
 
 use super::{AdminError, AdminState};
 use crate::config_db::job_store::RuleKind;
+use crate::coordination::CoordinationLease;
+use crate::jobs::{Kind, RuleLease};
 use crate::lifecycle;
 use axum::http::{HeaderMap, StatusCode};
 use std::sync::Arc;
@@ -110,12 +112,10 @@ async fn set_paused(
         name,
         lifecycle::first_due_at(now, tick),
     );
+    // The flag stops the scheduler and, at its next object, the run in progress.
     db.jobs()
         .rule_set_paused(RuleKind::Lifecycle, name, paused)?;
-    if paused {
-        // The flag stops the scheduler; this stops the run in progress.
-        lifecycle::live::request_stop(name, lifecycle::live::StopRequest::Pause);
-    } else {
+    if !paused {
         db.jobs()
             .rule_due_now_if_stopped_by_pause(RuleKind::Lifecycle, name, now)?;
     }
@@ -125,8 +125,8 @@ async fn set_paused(
 
 /// Kill the run of a lifecycle rule in progress: it stops at the next
 /// object and drops its cursor, so the next run starts from the top. The
-/// rule keeps its schedule. Reaches only the run of THIS instance (the
-/// lifecycle lease is node-local), like a replication kill.
+/// rule keeps its schedule. Reaches only a run of THIS instance (the run
+/// rows are node-local), like a replication kill.
 pub async fn kill(
     state: Arc<AdminState>,
     name: String,
@@ -139,7 +139,15 @@ pub async fn kill(
     if !in_config {
         return Err(AdminError::not_found("rule not found"));
     }
-    if !lifecycle::live::request_stop(&name, lifecycle::live::StopRequest::Kill) {
+    let killed = state
+        .jobs_db
+        .as_ref()
+        .ok_or_else(AdminError::no_jobs_db)?
+        .lock()
+        .await
+        .jobs()
+        .rule_run_request_kill(RuleKind::Lifecycle, &name)?;
+    if !killed {
         return Err(AdminError::conflict("no running run to kill"));
     }
     crate::audit::audit_log("lifecycle_kill", "admin", &name, headers, "", "");
@@ -222,17 +230,12 @@ pub async fn run_now(
         )));
     }
 
-    let Some(guard) = lifecycle::try_acquire_rule(&rule.name) else {
-        return Err(AdminError::conflict(
-            "rule is already running; wait for the current run to finish",
-        ));
-    };
-
-    let db_arc = state
-        .jobs_db
-        .as_ref()
-        .ok_or_else(AdminError::no_jobs_db)?
-        .clone();
+    // The SAME per-rule lease as the scheduler (the job plane's), so a
+    // run-now never overlaps a scheduled run on any instance.
+    let super::JobPlane {
+        db: db_arc,
+        lease: coordination,
+    } = state.job_plane()?.clone();
     let lease_owner = format!("run-now:{}", uuid::Uuid::new_v4());
     let now = lifecycle::current_unix_seconds();
     {
@@ -253,19 +256,27 @@ pub async fn run_now(
                 rule.name
             )));
         }
-        let acquired = db.jobs().rule_lease_acquire(
-            RuleKind::Lifecycle,
-            &rule.name,
-            &lease_owner,
-            now,
-            lease.ttl_secs,
-        )?;
-        if !acquired {
-            return Err(AdminError::conflict(
-                "rule is already running; wait for the current run to finish",
-            ));
-        }
     }
+    let acquired = crate::coordination::lease::try_acquire_one_shot(
+        &*coordination,
+        Kind::Lifecycle,
+        &rule.name,
+        &lease_owner,
+        now,
+        lease.ttl_secs,
+    )
+    .await
+    .map_err(|e| AdminError::internal(e.to_string()))?;
+    if !acquired {
+        return Err(AdminError::conflict(
+            "rule is already running; wait for the current run to finish",
+        ));
+    }
+    let release = || async {
+        let _ = coordination
+            .release(Kind::Lifecycle, &rule.name, &lease_owner)
+            .await;
+    };
     // The rule was read before the lease, and only the lease makes a rule
     // delete refuse: a delete in between removed the rule (and purged its
     // state) already. Read it again now that it cannot go.
@@ -274,11 +285,7 @@ pub async fn run_now(
         lifecycle::planner::claimed_rule_is_current(&rule, &cfg.lifecycle.rules)
     };
     if !current {
-        let _ = db_arc.lock().await.jobs().rule_lease_release(
-            RuleKind::Lifecycle,
-            &rule.name,
-            &lease_owner,
-        );
+        release().await;
         return Err(AdminError::conflict(format!(
             "rule '{}' changed or was deleted while run-now started; retry",
             rule.name
@@ -288,14 +295,10 @@ pub async fn run_now(
     info!("Lifecycle run-now via admin API: rule='{}'", name);
     // Open the run-history row now, so the 202 carries the run id the UI and
     // clients poll (GET /jobs/lifecycle:<rule>/runs).
-    let run_id = match lifecycle::begin_run(Some(&db_arc), &rule, "run-now").await {
+    let run_id = match lifecycle::begin_run(&db_arc, &rule, "run-now").await {
         Ok(id) => id,
         Err(err) => {
-            let _ = db_arc.lock().await.jobs().rule_lease_release(
-                RuleKind::Lifecycle,
-                &rule.name,
-                &lease_owner,
-            );
+            release().await;
             return Err(AdminError::internal(err));
         }
     };
@@ -310,20 +313,20 @@ pub async fn run_now(
 
     // Run in the BACKGROUND, like replication run-now: a rule can sweep a large
     // bucket, and the admin request must not hang on it. The task owns the
-    // lease and the process-local single-flight guard until the run settles.
+    // lease until the run settles.
     let engine = state.s3_state.engine.load().clone();
     let gate = state.s3_state.write_gate.clone();
     let rule_owned = rule.clone();
     tokio::spawn(crate::deltaglider::spool::as_background(async move {
-        let _guard = guard;
         let result = lifecycle::run_begun_rule(
-            Some(db_arc.clone()),
+            db_arc,
             &engine,
             &rule_owned,
             lifecycle_cfg.max_failures_retained,
             run_id,
             lifecycle::scheduler::scheduler_tick(&lifecycle_cfg).as_secs() as i64,
-            Some(lifecycle::RunLease {
+            Some(RuleLease {
+                coordination: coordination.clone(),
                 owner: lease_owner.clone(),
                 ttl_secs: lease.ttl_secs,
                 heartbeat_secs: lease.heartbeat_secs,
@@ -331,11 +334,9 @@ pub async fn run_now(
             Some(gate),
         )
         .await;
-        let _ = db_arc.lock().await.jobs().rule_lease_release(
-            RuleKind::Lifecycle,
-            &rule_owned.name,
-            &lease_owner,
-        );
+        let _ = coordination
+            .release(Kind::Lifecycle, &rule_owned.name, &lease_owner)
+            .await;
         if let Err(e) = result {
             warn!(
                 "Lifecycle run-now background task failed: rule='{}': {}",
@@ -347,7 +348,7 @@ pub async fn run_now(
     Ok((
         StatusCode::ACCEPTED,
         lifecycle::LifecycleRunOutcome {
-            run_id,
+            run_id: Some(run_id),
             rule_name: rule.name.clone(),
             status: "running".to_string(),
             ..Default::default()

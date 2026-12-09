@@ -12,14 +12,13 @@
 use std::sync::Arc;
 
 use futures::StreamExt;
-use tokio::sync::Mutex;
 use tracing::warn;
 
-use crate::config_db::JobsDb;
 use crate::job_loop::{list_retry_delay, ListFailure, Pager, LIST_ATTEMPTS};
 
-use super::worker::{check_cancel, heartbeat, stop_if_shutting_down, Holder, PhaseStop};
+use super::worker::Holder;
 use crate::config_db::job_store::JobRun;
+use crate::jobs::{stop_if_shutting_down, Stop};
 
 /// Objects of one page that a phase works on at the same time. One object
 /// costs several round trips (HEADs, a GET, a PUT), so one at a time made
@@ -30,7 +29,6 @@ pub(crate) const PAGE_CONCURRENCY: usize = 4;
 /// The job a phase runs for.
 #[derive(Clone, Copy)]
 pub(crate) struct JobCtx<'a> {
-    pub db: &'a Arc<Mutex<JobsDb>>,
     pub holder: Holder<'a>,
     pub job: &'a JobRun,
 }
@@ -222,7 +220,7 @@ pub(crate) trait PageStep {
     /// What the work on one object ended in.
     type Done;
     /// Before each page's listing: re-read what a config apply can change.
-    async fn begin_page(&mut self) -> Result<(), PhaseStop> {
+    async fn begin_page(&mut self) -> Result<(), Stop> {
         Ok(())
     }
     /// List one page.
@@ -230,10 +228,10 @@ pub(crate) trait PageStep {
     /// The resume token was refused: the phase restarts at page 0.
     fn on_restart(&mut self) {}
     /// Save the progress with `token` as the resume cursor.
-    async fn save(&mut self, token: Option<&str>) -> Result<(), PhaseStop>;
+    async fn save(&mut self, token: Option<&str>) -> Result<(), Stop>;
     /// Every [`PhaseSpec::cancel_every`] objects, before the cancel check.
     /// `page_token` is the cursor of the page in progress.
-    async fn mid_page(&mut self, _page_token: Option<&str>) -> Result<(), PhaseStop> {
+    async fn mid_page(&mut self, _page_token: Option<&str>) -> Result<(), Stop> {
         Ok(())
     }
     /// The work on one user object (keys that end in `/` are skipped). Up
@@ -247,9 +245,9 @@ pub(crate) trait PageStep {
     }
     /// Record one object's outcome (counters, failure rows), in key order.
     /// An `Err` stops the phase.
-    async fn settle(&mut self, key: &str, done: Self::Done) -> Result<(), PhaseStop>;
+    async fn settle(&mut self, key: &str, done: Self::Done) -> Result<(), Stop>;
     /// After the last object of a page, before its save.
-    async fn end_page(&mut self) -> Result<(), PhaseStop> {
+    async fn end_page(&mut self) -> Result<(), Stop> {
         Ok(())
     }
     /// Why no further object may start now (a phase that STORES bytes while
@@ -292,10 +290,10 @@ pub(crate) async fn paged_phase<S: PageStep>(
     ctx: JobCtx<'_>,
     spec: PhaseSpec<'_>,
     step: &mut S,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     let mut pager = Pager::resuming(spec.resume);
     'pages: while pager.begin_page().is_some() {
-        check_cancel(ctx.db, ctx.job.id).await?;
+        ctx.holder.check().await?;
         ctx.holder.check_backend()?;
         step.begin_page().await?;
         let mut attempt = 0u32;
@@ -325,8 +323,8 @@ pub(crate) async fn paged_phase<S: PageStep>(
                 continue 'pages;
             }
             return Err(match e.failure {
-                ListFailure::Transient => PhaseStop::FailedTransient(e.message),
-                _ => PhaseStop::Failed(e.message),
+                ListFailure::Transient => Stop::FailedTransient(e.message),
+                _ => Stop::Failed(e.message),
             });
         };
         let keys: Vec<&str> = page
@@ -339,7 +337,7 @@ pub(crate) async fn paged_phase<S: PageStep>(
         for (i, part) in keys.chunks(chunk).enumerate() {
             if i > 0 {
                 step.mid_page(pager.token()).await?;
-                check_cancel(ctx.db, ctx.job.id).await?;
+                ctx.holder.check().await?;
             }
             run_objects(step, part, spec.concurrency).await?;
         }
@@ -350,7 +348,7 @@ pub(crate) async fn paged_phase<S: PageStep>(
         step.end_page().await?;
         let more = pager.advance(page.is_truncated, page.next_token);
         step.save(pager.token()).await?;
-        heartbeat(ctx.db, ctx.job.id, ctx.holder).await?;
+        ctx.holder.check().await?;
         if !more {
             break;
         }
@@ -380,7 +378,7 @@ async fn run_objects<S: PageStep>(
     step: &mut S,
     keys: &[&str],
     concurrency: usize,
-) -> Result<(), PhaseStop> {
+) -> Result<(), Stop> {
     let mut outcomes: Vec<S::Done> = Vec::with_capacity(keys.len());
     let mut refused: Option<String> = None;
     {
@@ -421,9 +419,9 @@ async fn run_objects<S: PageStep>(
     if started < keys.len() {
         stop_if_shutting_down()?;
         if let Some(why) = refused {
-            return Err(PhaseStop::Deferred(why));
+            return Err(Stop::Deferred(why));
         }
-        return Err(PhaseStop::Failed(format!(
+        return Err(Stop::Failed(format!(
             "the phase stopped before '{}'",
             keys[started]
         )));
@@ -435,7 +433,9 @@ async fn run_objects<S: PageStep>(
 mod tests {
     use super::*;
     use crate::config_db::job_store::current_unix_seconds;
+    use crate::config_db::JobsDb;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Mutex;
 
     /// A phase over canned pages that records what the loop asked of it.
     #[derive(Default)]
@@ -456,6 +456,8 @@ mod tests {
         disk_critical: std::sync::atomic::AtomicBool,
         in_flight: AtomicUsize,
         peak: AtomicUsize,
+        /// The lease that the first save loses (a refused renewal).
+        lose_on_save: Option<tokio::sync::watch::Sender<bool>>,
     }
 
     impl Fake {
@@ -510,11 +512,14 @@ mod tests {
         fn on_restart(&mut self) {
             self.push("restart".into());
         }
-        async fn save(&mut self, token: Option<&str>) -> Result<(), PhaseStop> {
+        async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
             self.push(format!("save {token:?}"));
+            if let Some(lease) = &self.lose_on_save {
+                let _ = lease.send(false);
+            }
             Ok(())
         }
-        async fn mid_page(&mut self, token: Option<&str>) -> Result<(), PhaseStop> {
+        async fn mid_page(&mut self, token: Option<&str>) -> Result<(), Stop> {
             self.push(format!("mid {token:?}"));
             Ok(())
         }
@@ -540,12 +545,12 @@ mod tests {
         fn stops(done: &bool) -> bool {
             !*done
         }
-        async fn settle(&mut self, key: &str, done: bool) -> Result<(), PhaseStop> {
+        async fn settle(&mut self, key: &str, done: bool) -> Result<(), Stop> {
             self.push(format!("obj {key}"));
             if done {
                 Ok(())
             } else {
-                Err(PhaseStop::Failed(format!("{key} failed")))
+                Err(Stop::Failed(format!("{key} failed")))
             }
         }
     }
@@ -592,13 +597,20 @@ mod tests {
     struct Db {
         db: Arc<Mutex<JobsDb>>,
         job: JobRun,
+        control: crate::jobs::Control,
     }
 
     fn db() -> Db {
+        db_with(crate::background::LeaseAlive::always())
+    }
+
+    fn db_with(lease: crate::background::LeaseAlive) -> Db {
         let db = JobsDb::in_memory("t").unwrap();
         let job = claimed(&db);
+        let db = Arc::new(Mutex::new(db));
         Db {
-            db: Arc::new(Mutex::new(db)),
+            control: crate::jobs::Control::of_run(db.clone(), job.id, lease),
+            db,
             job,
         }
     }
@@ -606,8 +618,10 @@ mod tests {
     impl Db {
         fn ctx(&self) -> JobCtx<'_> {
             JobCtx {
-                db: &self.db,
-                holder: Holder::test("inst"),
+                holder: Holder {
+                    control: Some(&self.control),
+                    ..Holder::test("inst")
+                },
                 job: &self.job,
             }
         }
@@ -629,7 +643,7 @@ mod tests {
         let err = paged_phase(d.ctx(), one_at_a_time, &mut f)
             .await
             .unwrap_err();
-        assert_eq!(err, PhaseStop::Deferred("the disk is critical".into()));
+        assert_eq!(err, Stop::Deferred("the disk is critical".into()));
         let log = settled(&f);
         assert!(log.contains(&"obj a".to_string()), "{log:?}");
         assert!(
@@ -648,7 +662,7 @@ mod tests {
         let err = paged_phase(d.ctx(), spec(None, None), &mut f)
             .await
             .unwrap_err();
-        assert!(matches!(err, PhaseStop::Deferred(_)), "{err:?}");
+        assert!(matches!(err, Stop::Deferred(_)), "{err:?}");
         assert!(!f.log().contains(&"ran c".to_string()));
         // No refusal: the phase runs to its end.
         let mut f = two_pages();
@@ -698,7 +712,7 @@ mod tests {
         let err = paged_phase(d.ctx(), spec(None, None), &mut f)
             .await
             .unwrap_err();
-        assert_eq!(err, PhaseStop::Failed("Token".into()));
+        assert_eq!(err, Stop::Failed("Token".into()));
     }
 
     /// jobs-14: a timeout on the first page of a resumed phase is not the
@@ -736,7 +750,7 @@ mod tests {
         let err = paged_phase(d.ctx(), spec(Some("b"), None), &mut f)
             .await
             .unwrap_err();
-        assert_eq!(err, PhaseStop::Failed("Fatal".into()));
+        assert_eq!(err, Stop::Failed("Fatal".into()));
         assert!(!f.log().contains(&"restart".to_string()), "{:?}", f.log());
     }
 
@@ -751,7 +765,7 @@ mod tests {
         let err = paged_phase(d.ctx(), spec(None, None), &mut f)
             .await
             .unwrap_err();
-        assert_eq!(err, PhaseStop::FailedTransient("Transient".into()));
+        assert_eq!(err, Stop::FailedTransient("Transient".into()));
         assert_eq!(f.log().len(), LIST_ATTEMPTS as usize, "{:?}", f.log());
     }
 
@@ -792,7 +806,7 @@ mod tests {
         let mut s = spec(None, None);
         s.concurrency = 1;
         let err = paged_phase(d.ctx(), s, &mut f).await.unwrap_err();
-        assert_eq!(err, PhaseStop::Failed("k1 failed".into()));
+        assert_eq!(err, Stop::Failed("k1 failed".into()));
         assert_eq!(settled(&f), ["list None", "obj k0", "obj k1"]);
         assert_eq!(
             f.log().iter().filter(|l| l.starts_with("ran ")).count(),
@@ -830,22 +844,20 @@ mod tests {
         let mut f = two_pages();
         assert_eq!(
             paged_phase(d.ctx(), spec(None, None), &mut f).await,
-            Err(PhaseStop::Cancelled)
+            Err(Stop::Cancelled)
         );
         assert!(f.log().is_empty(), "nothing listed after a cancel");
     }
 
     #[tokio::test]
     async fn a_refused_renewal_stops_the_phase_after_the_save() {
-        let d = db();
-        let ctx = JobCtx {
-            holder: Holder::test("someone-else"),
-            ..d.ctx()
-        };
+        let (lease, alive) = crate::background::LeaseAlive::manual();
+        let d = db_with(alive);
         let mut f = two_pages();
+        f.lose_on_save = Some(lease);
         assert_eq!(
-            paged_phase(ctx, spec(None, None), &mut f).await,
-            Err(PhaseStop::LeaseLost)
+            paged_phase(d.ctx(), spec(None, None), &mut f).await,
+            Err(Stop::LeaseLost)
         );
         assert_eq!(f.log().last().unwrap(), "save Some(\"b\")");
     }
@@ -859,7 +871,7 @@ mod tests {
         f.pages.insert(Some("t".into()), page(&["a"], Some("t")));
         assert_eq!(
             paged_phase(d.ctx(), spec(None, None), &mut f).await,
-            Err(PhaseStop::Failed("budget".into()))
+            Err(Stop::Failed("budget".into()))
         );
     }
 }

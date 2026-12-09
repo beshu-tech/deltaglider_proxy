@@ -4,10 +4,8 @@
 //!
 //! - `parse_duration_or` — env-var duration parsing with sensible
 //!   defaults (used by replication, lifecycle, event_delivery).
-//! - `RunLease` — per-run leader-lease knobs, shared by the replication +
-//!   lifecycle workers.
-//! - `LeaseKeeper` — THE timer-driven lease renewal of every job kind
-//!   (maintenance, lifecycle, replication, parity), with one error policy
+//! - `LeaseKeeper` — THE timer-driven lease renewal (job runs through
+//!   `jobs::RunCtx`, and the Verify lease), with one error policy
 //!   (`config_db::job_store::keeper_step`).
 //! - [`spawn_supervised`] — THE spawn of a long-lived background loop: a
 //!   panic is logged, counted, and the loop restarts after a backoff.
@@ -18,14 +16,6 @@ use tracing::warn;
 
 use crate::config_db::job_store::{keeper_step, KeeperStep};
 use crate::coordination::LeaseError;
-
-/// Leader-lease knobs threaded through a leased background run.
-#[derive(Debug, Clone)]
-pub struct RunLease {
-    pub owner: String,
-    pub ttl_secs: i64,
-    pub heartbeat_secs: i64,
-}
 
 pub(crate) fn parse_duration_or(
     value: &str,
@@ -75,6 +65,21 @@ impl LeaseAlive {
     pub(crate) fn always() -> Self {
         let (tx, rx) = tokio::sync::watch::channel(true);
         // The value never changes once the sender is gone.
+        drop(tx);
+        Self(rx)
+    }
+
+    /// A verdict that the test moves with the sender (`false` = lost).
+    #[cfg(test)]
+    pub(crate) fn manual() -> (tokio::sync::watch::Sender<bool>, Self) {
+        let (tx, rx) = tokio::sync::watch::channel(true);
+        (tx, Self(rx))
+    }
+
+    /// A verdict that is lost already (tests).
+    #[cfg(test)]
+    pub(crate) fn already_lost() -> Self {
+        let (tx, rx) = tokio::sync::watch::channel(false);
         drop(tx);
         Self(rx)
     }

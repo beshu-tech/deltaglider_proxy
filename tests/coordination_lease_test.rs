@@ -13,15 +13,14 @@
 use crate::common;
 
 use common::{minio_available, minio_client, MINIO_BUCKET};
-use deltaglider_proxy::coordination::{
-    BootIds, CoordinationLease, LeaseError, LeaseSubsystem, S3Lease,
-};
+use deltaglider_proxy::coordination::{BootIds, CoordinationLease, LeaseError, S3Lease};
+use deltaglider_proxy::jobs::Kind;
 
 fn unique_rule() -> String {
     format!("itest-{}", uuid::Uuid::new_v4())
 }
 
-const SUB: LeaseSubsystem = LeaseSubsystem::Replication;
+const SUB: Kind = Kind::Replication;
 
 /// Lease TTL for the expiry steps. Expiry is judged by the SERVER clock (the
 /// lease object's Last-Modified against the GET's Date, 1 s resolution), so
@@ -89,7 +88,11 @@ async fn s3_lease_stale_release_keeps_the_peers_lease() {
 }
 
 async fn delete_lease(rule: &str) {
-    let key = format!("_dgp/leases/{}/{}.json", SUB.slug(), rule);
+    let key = format!(
+        "_dgp/leases/{}/{}.json",
+        SUB.lease_namespace().unwrap(),
+        rule
+    );
     let _ = minio_client()
         .await
         .delete_object()
@@ -286,7 +289,11 @@ async fn s3_lease_replaces_a_corrupt_body() {
     // An unparsable lease body used to read as "absent": create-if-absent
     // then 412'd on the existing key on every tick, so the rule never ran.
     let rule = unique_rule();
-    let key = format!("_dgp/leases/{}/{}.json", SUB.slug(), rule);
+    let key = format!(
+        "_dgp/leases/{}/{}.json",
+        SUB.lease_namespace().unwrap(),
+        rule
+    );
     minio_client()
         .await
         .put_object()

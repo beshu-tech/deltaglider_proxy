@@ -6,11 +6,12 @@
 //! change here is a protocol change, never a refactor.
 
 use super::if_match::{ConditionalProfile, ProfileCell};
-use super::lease::{CoordinationLease, LeaseSubsystem};
+use super::lease::CoordinationLease;
 use super::reference_lock::{ReferenceLock, S3ReferenceLock};
 use super::s3_lease::S3Lease;
 use super::test_s3::{lossy_client, Lossy};
 use super::BootIds;
+use crate::jobs::Kind;
 
 // Ahead of the wall clock: a read-first release judges by the real now.
 const NOW: i64 = 4_000_000_000;
@@ -59,7 +60,7 @@ fn wire(lossy: &Lossy) -> Vec<String> {
 async fn lease_free_hold_renew_and_release() {
     let lossy = Lossy::default();
     let l = lease(&lossy, true);
-    let sub = LeaseSubsystem::Replication;
+    let sub = Kind::Replication;
     assert!(l.try_acquire(sub, "r", "o1", NOW, 300).await.unwrap());
     l.renew(sub, "r", "o1", NOW + 10, 300).await.unwrap();
     l.release(sub, "r", "o1").await.unwrap();
@@ -78,7 +79,7 @@ async fn lease_free_hold_renew_and_release() {
 async fn lease_contention_steal_reclaim_and_corrupt() {
     let lossy = Lossy::default();
     let l = lease(&lossy, true);
-    let sub = LeaseSubsystem::Replication;
+    let sub = Kind::Replication;
     // A live lease of a peer blocks.
     seed(
         &lossy,
@@ -135,7 +136,7 @@ async fn lease_contention_steal_reclaim_and_corrupt() {
 async fn lease_renew_conflicts_and_read_first_releases() {
     let lossy = Lossy::default();
     let l = lease(&lossy, false);
-    let sub = LeaseSubsystem::Replication;
+    let sub = Kind::Replication;
     assert!(l.try_acquire(sub, "r", "o1", NOW, 300).await.unwrap());
     // A renew whose If-Match the backend refused once: re-read, PUT again.
     *lossy.refuse_if_match_puts.lock().unwrap() = 1;
@@ -287,7 +288,7 @@ async fn lock_renew_conflicts_and_read_first_releases() {
 async fn a_lost_create_response_is_adopted_by_both() {
     let lossy = Lossy::default();
     let l = lease(&lossy, true);
-    let sub = LeaseSubsystem::Replication;
+    let sub = Kind::Replication;
     *lossy.lose_puts.lock().unwrap() = 1;
     assert!(l.try_acquire(sub, "r", "o1", NOW, 300).await.unwrap());
     l.release(sub, "r", "o1").await.unwrap();

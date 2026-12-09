@@ -186,13 +186,13 @@ HTTP request (axum Router; cross-cutting layers: TraceLayer, body limit, timeout
                             one early release is `release_for_unwind` (pre-flip migrate cancel/failure opens the source); the middleware only counts in-flight
                             writes; `check_verified_request` 503-SlowDowns writes to busy buckets (and runs the backend-health
                             gate) AFTER signature verification — s3s access hook + form-POST handler. ONE admission of client and admin writes: `AppState::admit(Writer, &[(bucket, WriteKind)])` → `Admitted` (one constructor, guard `admitted_has_one_constructor`; quota = `Admitted::reserve_bytes`) runs the pure `verdict(bucket, GateFacts, Writer, Access)` (truth table + proptest in `maintenance/verdict_tests.rs`) in a fixed order: maintenance, reserved bucket, backend health, witness, atomic-write block, replication_target_only, disk (the spool is asked at each reservation); background `admit_buckets` uses the same `verdict`. A refusal names one `RefusalReason` slug in the `x-deltaglider-reason` header and the admin `reason` field (characterization table: `api/write_admission_tests.rs`); reads pass; in-flight write drain; admin bulk copy/move/delete loops participate via
-                            write_started/finished + per-item is_busy), worker.rs (two lanes over one queue: a serial lane for every kind but `delete`, and a delete lane running `delete::DELETE_PARALLEL` delete jobs at once — every wake goes through `maintenance::wake_workers`; kind dispatch; phases return `PhaseStop`
-                            {Cancelled, LeaseLost, ShuttingDown, Failed}; the ONE `background::LeaseKeeper` (verdict = `job_store::keeper_step`:
-                            refusal = lost, store error retried within the TTL) renews maintenance, lifecycle and replication leases;
+                            write_started/finished + per-item is_busy), worker.rs (two lanes over one queue: a serial lane for every kind but `delete`, and a delete lane running `delete::DELETE_PARALLEL` delete jobs at once — every wake goes through `maintenance::wake_workers`; kind dispatch through `jobs::JobKind`; a bucket job takes the
+                            coordination bucket lease (peer holds it → Deferred); phases return `jobs::Stop`; `RunCtx` holds the ONE `background::LeaseKeeper`
+                            of every job lease (verdict = `job_store::keeper_step`: refusal = lost, store error retried within the TTL; no per-page renew);
                             LeaseLost → phase stops, row NOT settled; graceful shutdown
                             (SIGTERM → `shutdown::begin()`) = ShuttingDown: record_failure refuses, `after_run` never
                             settles/unwinds any Err while shutting down, row released to `queued` for an instant resume), paged.rs (`paged_phase`: THE paged loop — pager, poison restart,
-                            persist, heartbeat, cancel, shutdown — used by reencrypt, backfill, migrate copy/verify/prune; migrate can
+                            persist, the `Control` check, shutdown — used by reencrypt, backfill, migrate copy/verify/prune; migrate can
                             persist only with a `Flushed` proof from `flush_copies`, and its flip and cleanup need the `Durable` proof that only a successful FULL save makes; a failed save stops the phase with `Deferred`), migrate.rs (kind=migrate: stage→copy→verify→
                             flip→cleanup, transient __dgmigrate_* routes — gated from creation, filtered out of all bucket listings, cleared at
                             flip; pre-flip cancel unwind; cleanup re-checks routed_to_target PER SWEEP; cancel-in-cleanup settles completed with
@@ -205,6 +205,12 @@ HTTP request (axum Router; cross-cutting layers: TraceLayer, body limit, timeout
                             (TransitionCtx::Background names the skipped steps). Every admin config writer — section, document,
                             bootstrap removal, backup secrets, backends, bucket-on-backend, rule delete — goes through ONE pipeline in
                             api/admin/config/write.rs (run / run_internal / run_internal_held); a source guard refuses hand persists
+  → jobs/                   `Kind` (capabilities `caps()`, lease namespace: replication/lifecycle per rule, bucket for reencrypt/migrate/
+                            backfill, none for delete) and `Action` (the admin route table `api/admin/jobs.rs::route` is tested against `caps()`);
+                            `Control` = THE stop decision (pure `verdict`: cancel > lease lost > pause unless a run-now waived it), read from the DB
+                            by `check()` and by an optional watcher for the sync `stop_now()`; `RunCtx` = control + lease keeper + release (`rule` /
+                            `oneoff`); `JobKind` = a one-off kind's run; `deferral` = the in-memory "why a due rule did not run". Guards in
+                            `guards/jobs.rs`: a cancel is read only by `Control`, a job lease is renewed only by `RunCtx`
   → job_loop.rs             THE canonical pagination state machine (Pager): token threading, resume detection, poison-token
                             guard (one-shot restart_fresh), MAX_JOB_PAGES cap, truncated_by_page_budget() — phase machines (migrate/reencrypt)
                             MUST fail on budget truncation instead of falling through to the next phase; cursor loops may ignore it
@@ -330,11 +336,12 @@ single-instance planes below are addressed.
 **Instance-LOCAL (NOT shared — break or degrade under non-sticky round-robin):**
 - **Background-job leadership** — the SQLite leases (`config_db/job_store/`) are
   NODE-LOCAL (they live in the unsynced jobs DB `deltaglider_jobs.db`, P4.4). **Exception —
-  REPLICATION now has an OPTIONAL cross-instance lease** (`src/coordination/`):
+  REPLICATION, LIFECYCLE and BUCKET one-offs have an OPTIONAL cross-instance lease** (`src/coordination/`):
   when a CAS-capable coordination bucket is configured (`config_sync_bucket`), the
-  replication scheduler, event consumer and admin run-now share ONE per-rule
+  scheduler, event consumer and admin run-now of a rule share ONE per-rule
   lease: a single leader is elected via an S3-CAS lease OBJECT
-  (`_dgp/leases/replication/<rule>.json`) → a dead leader's lease lapses (≤TTL,
+  (`_dgp/leases/{replication,lifecycle}/<rule>.json`; a reencrypt/migrate/backfill job takes
+  `_dgp/leases/bucket/<bucket>.json`) → a dead leader's lease lapses (≤TTL,
   default 300s) and a peer steals it = automatic failover, no double-run. The seam
   is `CoordinationLease` (trait) with `LocalLease` (SQLite, single-instance default)
   and `S3Lease` (shared) impls, selected once at startup; `durable_node_id` lets a
@@ -342,8 +349,7 @@ single-instance planes below are addressed.
   the lease body carries a per-process `boot_id`, and `<dir>/boot-id` records it for
   the next boot (`process_boot_ids`), so workers in one live process AND live twins
   sharing a node id block each other). Rule delete takes the same lease through its purge.
-  **Still node-local:** LIFECYCLE (hourly, pure-plan-idempotent), MAINTENANCE
-  (operator one-offs) and PARITY — those still double-run under round-robin. **Cross-node kill/pause,
+  **Still node-local:** DELETE jobs and PARITY — those still double-run under round-robin. **Cross-node kill/pause,
   resume-from-cursor on takeover, and post-failover run-history are NOT delivered**
   (cursor / `cancelling`+`paused` rows / run_history stay node-local) — a cross-node
   takeover RESTARTS the run (safe: idempotent copy / generation-pin / delete only after

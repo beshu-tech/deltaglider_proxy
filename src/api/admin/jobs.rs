@@ -33,6 +33,7 @@ use std::sync::Arc;
 
 use super::{AdminError, AdminState};
 use crate::config_db::job_store::{current_unix_seconds, JobRun, RuleKind, RunStatus};
+use crate::jobs::{Action, Kind};
 use crate::maintenance::migrate;
 
 // ─────────────────────────── pure decision logic ───────────────────────────
@@ -73,72 +74,62 @@ pub fn rule_row_status(newest_run: Option<RunStatus>, held_by_gate: bool) -> &'s
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JobAction {
-    Pause,
-    Resume,
-    RunNow,
-    Preview,
-    Cancel,
-    Verify,
-    Delete,
-    Kill,
-}
-
-impl JobAction {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "pause" => Some(Self::Pause),
-            "resume" => Some(Self::Resume),
-            "run-now" => Some(Self::RunNow),
-            "preview" => Some(Self::Preview),
-            "cancel" => Some(Self::Cancel),
-            "verify" => Some(Self::Verify),
-            "delete" => Some(Self::Delete),
-            "kill" => Some(Self::Kill),
-            _ => None,
-        }
-    }
-
-    /// The wire name (inverse of [`parse`]) — used in user-facing errors,
-    /// never Debug formatting.
-    ///
-    /// [`parse`]: Self::parse
-    pub fn wire_name(self) -> &'static str {
-        match self {
-            Self::Pause => "pause",
-            Self::Resume => "resume",
-            Self::RunNow => "run-now",
-            Self::Preview => "preview",
-            Self::Cancel => "cancel",
-            Self::Verify => "verify",
-            Self::Delete => "delete",
-            Self::Kill => "kill",
-        }
-    }
-}
-
-/// The uniform capability matrix — what each subsystem's jobs support.
-pub fn supported_actions(sub: JobSubsystem) -> &'static [JobAction] {
+/// The kinds of a subsystem's jobs (a one-off row names its own kind).
+fn kinds_of(sub: JobSubsystem) -> &'static [Kind] {
     match sub {
-        JobSubsystem::Replication => &[
-            JobAction::Pause,
-            JobAction::Resume,
-            JobAction::RunNow,
-            JobAction::Verify,
-            JobAction::Delete,
-            JobAction::Kill,
-        ],
-        JobSubsystem::Lifecycle => &[
-            JobAction::Pause,
-            JobAction::Resume,
-            JobAction::RunNow,
-            JobAction::Preview,
-            JobAction::Delete,
-            JobAction::Kill,
-        ],
-        JobSubsystem::Maintenance => &[JobAction::Cancel, JobAction::Delete],
+        JobSubsystem::Replication => &[Kind::Replication],
+        JobSubsystem::Lifecycle => &[Kind::Lifecycle],
+        JobSubsystem::Maintenance => {
+            &[Kind::Reencrypt, Kind::Migrate, Kind::Backfill, Kind::Delete]
+        }
     }
+}
+
+/// What each subsystem's jobs support: their kind's capabilities (every
+/// one-off kind has the same).
+pub fn supported_actions(sub: JobSubsystem) -> &'static [Action] {
+    kinds_of(sub)[0].caps()
+}
+
+/// The handler of an action on a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Route {
+    ReplicationPause,
+    ReplicationResume,
+    ReplicationRunNow,
+    ReplicationVerify,
+    ReplicationKill,
+    LifecyclePause,
+    LifecycleResume,
+    LifecycleRunNow,
+    LifecyclePreview,
+    LifecycleKill,
+    RuleDelete,
+    OneoffCancel,
+    OneoffDelete,
+}
+
+/// PURE: the handler of `action` on a job of `sub`; `None` exactly when the
+/// subsystem's kinds do not offer it (test `every_capability_has_a_route`).
+fn route(sub: JobSubsystem, action: Action) -> Option<Route> {
+    use Action as A;
+    use JobSubsystem as S;
+    Some(match (sub, action) {
+        (S::Replication, A::Pause) => Route::ReplicationPause,
+        (S::Replication, A::Resume) => Route::ReplicationResume,
+        (S::Replication, A::RunNow) => Route::ReplicationRunNow,
+        (S::Replication, A::Verify) => Route::ReplicationVerify,
+        (S::Replication, A::Kill) => Route::ReplicationKill,
+        (S::Lifecycle, A::Pause) => Route::LifecyclePause,
+        (S::Lifecycle, A::Resume) => Route::LifecycleResume,
+        (S::Lifecycle, A::RunNow) => Route::LifecycleRunNow,
+        (S::Lifecycle, A::Preview) => Route::LifecyclePreview,
+        (S::Lifecycle, A::Kill) => Route::LifecycleKill,
+        (S::Replication | S::Lifecycle, A::Delete) => Route::RuleDelete,
+        (S::Maintenance, A::Cancel) => Route::OneoffCancel,
+        (S::Maintenance, A::Delete) => Route::OneoffDelete,
+        _ => return None,
+    })
 }
 
 // ─────────────────────────── response shapes ───────────────────────────
@@ -400,9 +391,8 @@ pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
     }
 }
 
-/// The Jobs row of a lifecycle rule. While a run of the rule runs in this
-/// process, `progress` carries its live counters (the run-history row
-/// gets its totals only at the end).
+/// The Jobs row of a lifecycle rule. `progress` is its newest run's
+/// counters (a running run writes them as it goes).
 fn lifecycle_job_view(
     db: &crate::config_db::JobsDb,
     rule: &crate::config_sections::LifecycleRule,
@@ -413,18 +403,16 @@ fn lifecycle_job_view(
         .rule_state(RuleKind::Lifecycle, &rule.name)
         .ok()
         .flatten();
-    let deferred = crate::lifecycle::live::deferred(&rule.name);
+    let deferred = crate::jobs::deferral::get(RuleKind::Lifecycle, &rule.name);
     let status = rule_row_status(st.as_ref().and_then(|s| s.last_status), deferred.is_some());
-    let live = crate::lifecycle::live::running(&rule.name);
     let latest = db
         .jobs()
         .rule_recent_runs(RuleKind::Lifecycle, &rule.name, 1)
         .ok()
         .and_then(|mut runs| runs.pop());
-    let progress = match (&live, &latest) {
-        (Some(run), _) => lifecycle_live_progress(&run.counters()),
-        (None, Some(r)) => lifecycle_record_progress(r),
-        (None, None) => JobProgress {
+    let progress = match &latest {
+        Some(r) => lifecycle_record_progress(r),
+        None => JobProgress {
             deleted: Some(0),
             ..JobProgress::default()
         },
@@ -441,10 +429,7 @@ fn lifecycle_job_view(
         ),
         _ => (None, None),
     };
-    let started_at = live
-        .as_ref()
-        .map(|run| run.started_at)
-        .or_else(|| latest.as_ref().and_then(|r| r.started_at));
+    let started_at = latest.as_ref().and_then(|r| r.started_at);
     JobView {
         id: format!("lifecycle:{}", rule.name),
         kind: "lifecycle".into(),
@@ -465,11 +450,7 @@ fn lifecycle_job_view(
         next_due_at: st.as_ref().map(|s| s.next_due_at),
         created_at: None,
         started_at,
-        finished_at: if live.is_some() {
-            None
-        } else {
-            latest.as_ref().and_then(|r| r.finished_at)
-        },
+        finished_at: latest.as_ref().and_then(|r| r.finished_at),
         last_error,
         failed_total,
         detail: serde_json::json!({
@@ -493,51 +474,29 @@ fn lifecycle_job_view(
             // Why the scheduler did not run the due rule (a maintenance
             // job, or an unhealthy backend); absent when nothing holds it.
             "deferred": deferred,
-            "live": live.as_ref().map(|run| run.counters()),
         }),
     }
 }
 
 /// One lifecycle run entry: the shared shape, plus `objects_deleted`,
 /// `objects_moved`, `objects_copied`, `objects_excluded` and
-/// `objects_not_due`. The running run of this process shows its live
-/// counters.
-fn lifecycle_run_entry(
-    r: JobRun,
-    live: Option<&crate::lifecycle::live::LiveRun>,
-) -> serde_json::Value {
-    let live = live
-        .filter(|run| run.run_id == Some(r.id) && r.finished_at.is_none())
-        .map(|run| run.counters());
-    let c = match live {
-        Some(c) => c,
-        None => crate::lifecycle::live::LiveCounters {
-            objects_scanned: r.counters.scanned,
-            objects_affected: r.counters.processed,
-            objects_skipped: r.counters.skipped,
-            bytes_affected: r.counters.bytes,
-            errors: r.counters.failed,
-            objects_deleted: r.counters.deleted,
-            objects_moved: r.counters.moved,
-            objects_copied: r.counters.copied,
-            objects_excluded: r.counters.excluded,
-            objects_not_due: r.counters.not_due,
-        },
-    };
+/// `objects_not_due`.
+fn lifecycle_run_entry(r: JobRun) -> serde_json::Value {
+    let c = r.counters;
     // A run that has not stored its counters yet: unknown, not 0.
-    let known = live.is_some() || r.counters_written;
+    let known = r.counters_written;
     let entry = JobRunEntry {
         id: r.id,
         triggered_by: r.origin,
         started_at: r.started_at.unwrap_or(r.created_at),
         finished_at: r.finished_at,
         status: r.status,
-        objects_scanned: c.objects_scanned,
-        objects_processed: c.objects_affected,
-        objects_skipped: c.objects_skipped,
-        objects_deleted: known.then_some(c.objects_deleted),
-        bytes: c.bytes_affected,
-        errors: c.errors,
+        objects_scanned: c.scanned,
+        objects_processed: c.processed,
+        objects_skipped: c.skipped,
+        objects_deleted: known.then_some(c.deleted),
+        bytes: c.bytes,
+        errors: c.failed,
         delta_passthrough: 0,
         bytes_egress_saved: 0,
         reconstructed: 0,
@@ -545,26 +504,12 @@ fn lifecycle_run_entry(
     };
     let mut v = serde_json::to_value(entry).unwrap_or_default();
     if let (true, Some(obj)) = (known, v.as_object_mut()) {
-        obj.insert("objects_moved".into(), c.objects_moved.into());
-        obj.insert("objects_copied".into(), c.objects_copied.into());
-        obj.insert("objects_excluded".into(), c.objects_excluded.into());
-        obj.insert("objects_not_due".into(), c.objects_not_due.into());
+        obj.insert("objects_moved".into(), c.moved.into());
+        obj.insert("objects_copied".into(), c.copied.into());
+        obj.insert("objects_excluded".into(), c.excluded.into());
+        obj.insert("objects_not_due".into(), c.not_due.into());
     }
     v
-}
-
-/// The progress of a lifecycle run in progress in this process.
-pub(super) fn lifecycle_live_progress(c: &crate::lifecycle::live::LiveCounters) -> JobProgress {
-    JobProgress {
-        processed: c.objects_affected,
-        total: None,
-        bytes: c.bytes_affected,
-        failed: c.errors,
-        skipped: c.objects_skipped,
-        deleted: Some(c.objects_deleted),
-        excluded: Some(c.objects_excluded),
-        not_due: Some(c.objects_not_due),
-    }
 }
 
 /// The progress of a lifecycle run from its row. A run that has not stored
@@ -935,11 +880,7 @@ pub async fn job_runs(
             let runs = db
                 .jobs()
                 .rule_recent_runs(RuleKind::Lifecycle, key, limit)?;
-            let live = crate::lifecycle::live::running(key);
-            let runs: Vec<serde_json::Value> = runs
-                .into_iter()
-                .map(|r| lifecycle_run_entry(r, live.as_deref()))
-                .collect();
+            let runs: Vec<serde_json::Value> = runs.into_iter().map(lifecycle_run_entry).collect();
             return Ok(Json(serde_json::json!({ "runs": runs })));
         }
         JobSubsystem::Maintenance => {
@@ -1061,9 +1002,9 @@ pub async fn job_action(
     headers: HeaderMap,
 ) -> Result<Response, AdminError> {
     let (sub, key) = parse_job_id(&id).ok_or(not_found())?;
-    let action = JobAction::parse(&action)
+    let action = Action::parse(&action)
         .ok_or(AdminError::not_found(format!("unknown action '{action}'")))?;
-    if !supported_actions(sub).contains(&action) {
+    let Some(route) = route(sub, action) else {
         let available = supported_actions(sub)
             .iter()
             .map(|a| a.wire_name())
@@ -1072,23 +1013,23 @@ pub async fn job_action(
         return Err(AdminError::invalid(format!(
             "this action isn't available for this job kind (available: {available})"
         )));
-    }
+    };
     let name = key.to_string();
-    match (sub, action) {
-        (JobSubsystem::Replication, JobAction::Pause) => {
+    match route {
+        Route::ReplicationPause => {
             super::replication::pause(state, name, &headers).await?;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
-        (JobSubsystem::Replication, JobAction::Resume) => {
+        Route::ReplicationResume => {
             super::replication::resume(state, name, &headers).await?;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
-        (JobSubsystem::Replication, JobAction::RunNow) => {
+        Route::ReplicationRunNow => {
             // Background run — returns 202 + the (running) status immediately.
             let (code, resp) = super::replication::run_now(state, name, &headers).await?;
             Ok((code, Json(serde_json::to_value(resp).map_err(internal)?)).into_response())
         }
-        (JobSubsystem::Replication, JobAction::Verify) => {
+        Route::ReplicationVerify => {
             // Kicks off a BACKGROUND audit; returns 202 + the (running) status.
             let (code, resp) = super::replication::verify(
                 state,
@@ -1099,20 +1040,20 @@ pub async fn job_action(
             .await?;
             Ok((code, Json(serde_json::to_value(resp).map_err(internal)?)).into_response())
         }
-        (JobSubsystem::Lifecycle, JobAction::Pause) => {
+        Route::LifecyclePause => {
             super::lifecycle::pause(state, name, &headers).await?;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
-        (JobSubsystem::Lifecycle, JobAction::Resume) => {
+        Route::LifecycleResume => {
             super::lifecycle::resume(state, name, &headers).await?;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
-        (JobSubsystem::Lifecycle, JobAction::RunNow) => {
+        Route::LifecycleRunNow => {
             // Background run — returns 202 + the run id immediately.
             let (code, resp) = super::lifecycle::run_now(state, name, &headers).await?;
             Ok((code, Json(serde_json::to_value(resp).map_err(internal)?)).into_response())
         }
-        (JobSubsystem::Lifecycle, JobAction::Preview) => {
+        Route::LifecyclePreview => {
             let resp = super::lifecycle::preview(state, name, q.fresh).await?;
             Ok((
                 StatusCode::OK,
@@ -1120,22 +1061,22 @@ pub async fn job_action(
             )
                 .into_response())
         }
-        (JobSubsystem::Maintenance, JobAction::Cancel) => {
+        Route::OneoffCancel => {
             let job_id: i64 = name.parse().map_err(|_| not_found())?;
             let Json(resp) =
                 super::maintenance::cancel_job(State(state), Path(job_id), headers).await?;
             Ok((StatusCode::OK, Json(resp)).into_response())
         }
-        (JobSubsystem::Maintenance, JobAction::Delete) => {
+        Route::OneoffDelete => {
             let job_id: i64 = name.parse().map_err(|_| not_found())?;
             super::maintenance::delete_finished_job(&state, job_id, &headers).await?;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
-        (JobSubsystem::Replication | JobSubsystem::Lifecycle, JobAction::Delete) => {
+        Route::RuleDelete => {
             delete_rule(&state, sub, &name, &headers).await?;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
-        (JobSubsystem::Lifecycle, JobAction::Kill) => {
+        Route::LifecycleKill => {
             let code = super::lifecycle::kill(state, name, &headers).await?;
             Ok((
                 code,
@@ -1143,7 +1084,7 @@ pub async fn job_action(
             )
                 .into_response())
         }
-        (JobSubsystem::Replication, JobAction::Kill) => {
+        Route::ReplicationKill => {
             let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
             let flipped = {
                 let db = db.lock().await;
@@ -1164,7 +1105,6 @@ pub async fn job_action(
             )
                 .into_response())
         }
-        _ => unreachable!("supported_actions gate covers the matrix"),
     }
 }
 
@@ -1178,13 +1118,18 @@ async fn delete_rule(
     name: &str,
     headers: &HeaderMap,
 ) -> Result<(), AdminError> {
-    // Replication (H29): TAKE the rule's lease — the same coordination lease
-    // the scheduler, run-now and the event consumer take (S3 when a
-    // coordination bucket is configured, else SQLite) — and hold it through the
-    // purge. A check-only `is_held` raced them: a run could take the lease
-    // between the check and the purge. Taken BEFORE the config/db locks,
-    // because the S3 lease does I/O we must not run under those locks.
-    let delete_lease = if sub == JobSubsystem::Replication {
+    // H29: TAKE the rule's lease — the same coordination lease the
+    // scheduler, run-now and the event consumer take (S3 when a coordination
+    // bucket is configured, else SQLite) — and hold it through the purge. A
+    // check-only `is_held` raced them: a run could take the lease between the
+    // check and the purge. Taken BEFORE the config/db locks, because the S3
+    // lease does I/O we must not run under those locks.
+    let kind = match sub {
+        JobSubsystem::Replication => Some(crate::jobs::Kind::Replication),
+        JobSubsystem::Lifecycle => Some(crate::jobs::Kind::Lifecycle),
+        JobSubsystem::Maintenance => None,
+    };
+    let delete_lease = if let Some(kind) = kind {
         match state.job_plane.as_ref() {
             Some(super::JobPlane { lease, .. }) => {
                 let owner = format!("delete:{}", uuid::Uuid::new_v4());
@@ -1197,12 +1142,7 @@ async fn delete_rule(
                     .lease_timing(crate::config_sections::LeaseTiming::RULE_DELETE)
                     .ttl_secs;
                 let held = crate::coordination::lease::try_acquire_one_shot(
-                    &**lease,
-                    crate::coordination::LeaseSubsystem::Replication,
-                    name,
-                    &owner,
-                    now,
-                    ttl_secs,
+                    &**lease, kind, name, &owner, now, ttl_secs,
                 )
                 .await
                 .map_err(|e| {
@@ -1216,7 +1156,7 @@ async fn delete_rule(
                         "rule '{name}' has a run or verify in progress — stop it before deleting"
                     )));
                 }
-                Some((lease.clone(), owner))
+                Some((lease.clone(), kind, owner))
             }
             None => None,
         }
@@ -1224,14 +1164,8 @@ async fn delete_rule(
         None
     };
     let result = delete_rule_locked(state, sub, name, headers, delete_lease.is_some()).await;
-    if let Some((lease, owner)) = delete_lease {
-        let _ = lease
-            .release(
-                crate::coordination::LeaseSubsystem::Replication,
-                name,
-                &owner,
-            )
-            .await;
+    if let Some((lease, kind, owner)) = delete_lease {
+        let _ = lease.release(kind, name, &owner).await;
     }
     result
 }
@@ -1243,9 +1177,8 @@ async fn delete_rule(
 /// ONE critical section (config.write OUTER → db.lock INNER, the codebase
 /// order): liveness check, config retain + persist (the config write
 /// pipeline, which also audits) and the DB row purge, all under the same
-/// guards. For replication the caller's rule lease is the liveness anchor
-/// (it exists before any run row); the run-row check covers a run whose
-/// lease lapsed.
+/// guards. The caller's rule lease is the liveness anchor (it exists
+/// before any run row); the run-row check covers a run whose lease lapsed.
 async fn delete_rule_locked(
     state: &Arc<AdminState>,
     sub: JobSubsystem,
@@ -1277,10 +1210,8 @@ async fn delete_rule_locked(
         },
         hold,
         |cfg, (db, remaining)| {
-            // H2: refuse to delete a rule with a LIVE run. For replication: a
-            // running/cancelling row OR an unexpired run/verify lease. For
-            // lifecycle: an unexpired lifecycle lease (#10 — the guard was
-            // replication-only, so a lifecycle rule could be purged mid-run).
+            // H2: refuse to delete a rule with a LIVE run: a running/cancelling
+            // row OR an unexpired run lease (replication: or verify lease).
             if let Some(db) = db.as_ref() {
                 let now = current_unix_seconds();
                 let blocked = match sub {
@@ -1300,10 +1231,20 @@ async fn delete_rule_locked(
                             run_lease_live || db.parity_lease_is_held(name, now).unwrap_or(false);
                         delete_blocked_by_live_run(run_status, lease_live)
                     }
-                    JobSubsystem::Lifecycle => db
-                        .jobs()
-                        .rule_lease_held(RuleKind::Lifecycle, name, now)
-                        .unwrap_or(false),
+                    JobSubsystem::Lifecycle => {
+                        let run_status = db
+                            .jobs()
+                            .rule_latest_run(RuleKind::Lifecycle, name)
+                            .ok()
+                            .flatten()
+                            .map(|r| r.status);
+                        let lease_live = !holds_rule_lease
+                            && db
+                                .jobs()
+                                .rule_lease_held(RuleKind::Lifecycle, name, now)
+                                .unwrap_or(false);
+                        delete_blocked_by_live_run(run_status, lease_live)
+                    }
                     JobSubsystem::Maintenance => false,
                 };
                 if blocked {
@@ -1528,9 +1469,31 @@ mod tests {
         );
     }
 
+    /// Every capability of every kind reaches a handler, and no handler
+    /// serves an action that its kind does not offer.
+    #[test]
+    fn every_capability_has_a_route() {
+        for sub in [
+            JobSubsystem::Replication,
+            JobSubsystem::Lifecycle,
+            JobSubsystem::Maintenance,
+        ] {
+            for kind in kinds_of(sub) {
+                for action in Action::ALL {
+                    assert_eq!(
+                        route(sub, action).is_some(),
+                        kind.caps().contains(&action),
+                        "{kind} {}",
+                        action.wire_name()
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn action_matrix() {
-        use JobAction::*;
+        use Action::*;
         assert_eq!(
             supported_actions(JobSubsystem::Replication),
             &[Pause, Resume, RunNow, Verify, Delete, Kill]
@@ -1543,10 +1506,10 @@ mod tests {
             supported_actions(JobSubsystem::Maintenance),
             &[Cancel, Delete]
         );
-        assert_eq!(JobAction::parse("run-now"), Some(RunNow));
-        assert_eq!(JobAction::parse("verify"), Some(Verify));
-        assert_eq!(JobAction::parse("delete"), Some(Delete));
-        assert_eq!(JobAction::parse("nope"), None);
+        assert_eq!(Action::parse("run-now"), Some(RunNow));
+        assert_eq!(Action::parse("verify"), Some(Verify));
+        assert_eq!(Action::parse("delete"), Some(Delete));
+        assert_eq!(Action::parse("nope"), None);
         // Verify is replication-only.
         assert!(!supported_actions(JobSubsystem::Lifecycle).contains(&Verify));
     }

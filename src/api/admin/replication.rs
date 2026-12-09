@@ -108,7 +108,7 @@ pub async fn run_now(
             .rule_ensure(RuleKind::Replication, &rule.name, now);
         let acquired = crate::coordination::lease::try_acquire_one_shot(
             &*lease,
-            crate::coordination::LeaseSubsystem::Replication,
+            crate::jobs::Kind::Replication,
             &rule.name,
             &lease_owner,
             now,
@@ -140,11 +140,7 @@ pub async fn run_now(
         .any(|r| r.name == rule.name)
     {
         let _ = lease
-            .release(
-                crate::coordination::LeaseSubsystem::Replication,
-                &rule.name,
-                &lease_owner,
-            )
+            .release(crate::jobs::Kind::Replication, &rule.name, &lease_owner)
             .await;
         return Err(AdminError::not_found("rule was deleted"));
     }
@@ -190,20 +186,20 @@ pub async fn run_now(
             object_timeout,
             object_skip_after_failures,
             "run-now",
-            Some(replication::RunLease {
+            Some(crate::jobs::RuleLease {
+                coordination: lease.clone(),
                 owner: lease_owner.clone(),
                 ttl_secs: lease_ttl_secs,
                 heartbeat_secs,
             }),
             concurrency,
             Some(write_gate),
-            lease.clone(),
             Some(health),
         )
         .await;
         let _ = lease
             .release(
-                crate::coordination::LeaseSubsystem::Replication,
+                crate::jobs::Kind::Replication,
                 &rule_owned.name,
                 &lease_owner,
             )
@@ -439,11 +435,7 @@ pub async fn verify(
     // lease too so verify doesn't run a parity audit against a mid-sync dest.
     if plane
         .lease
-        .is_held(
-            crate::coordination::LeaseSubsystem::Replication,
-            &rule.name,
-            now,
-        )
+        .is_held(crate::jobs::Kind::Replication, &rule.name, now)
         .await
         .unwrap_or(false)
     {

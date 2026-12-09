@@ -29,14 +29,13 @@
 use super::planner::{compile_rule_globs, normalize_prefix};
 use super::walk;
 use super::{current_unix_seconds, RunTotals};
-use crate::background::{LeaseAlive, LeaseKeeper, RunLease};
 use crate::config_db::job_store::{FailureInsert, RuleKind, RunStatus};
 use crate::config_db::JobsDb;
 use crate::config_sections::ReplicationRule;
-use crate::coordination::CoordinationLease;
 use crate::deltaglider::DynEngine;
 use crate::event_outbox::{EventKind, EventSource, NewEvent};
 use crate::job_loop::MAX_JOB_PAGES;
+use crate::jobs::{RuleLease, RunCtx, Stop};
 use crate::metrics::{bump_peak, Metrics};
 use crate::transfer::{
     CopyStrategy, ObjectTransferRequest, TransferProvenance, REPLICATION_RULE_METADATA_KEY,
@@ -376,10 +375,9 @@ pub async fn run_rule(
     object_timeout: Option<std::time::Duration>,
     object_skip_after_failures: u32,
     triggered_by: &str,
-    lease: Option<RunLease>,
+    lease: Option<RuleLease>,
     concurrency: RunConcurrency,
     write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
-    coordination_lease: Arc<crate::coordination::DynCoordinationLease<'static>>,
 ) -> Result<(i64, RunOutcome), crate::config_db::ConfigDbError> {
     run_rule_gated(
         db,
@@ -392,7 +390,6 @@ pub async fn run_rule(
         lease,
         concurrency,
         write_gate,
-        coordination_lease,
         None,
     )
     .await
@@ -410,10 +407,9 @@ pub async fn run_rule_gated(
     object_timeout: Option<std::time::Duration>,
     object_skip_after_failures: u32,
     triggered_by: &str,
-    lease: Option<RunLease>,
+    lease: Option<RuleLease>,
     concurrency: RunConcurrency,
     write_gate: Option<Arc<crate::maintenance::gate::WriteGate>>,
-    coordination_lease: Arc<crate::coordination::DynCoordinationLease<'static>>,
     health: Option<super::backend_gate::RunHealthGate>,
 ) -> Result<(i64, RunOutcome), crate::config_db::ConfigDbError> {
     let transfers = concurrency.transfers.clamp(1, 64) as usize;
@@ -457,32 +453,20 @@ pub async fn run_rule_gated(
     let cap = rule.batch_size.clamp(1, 10_000);
     let source_prefix = normalize_prefix(&rule.source.prefix);
     let dest_prefix = normalize_prefix(&rule.destination.prefix);
-    let keeper = spawn_lease_keeper(&rule.name, lease.clone(), coordination_lease.clone());
-    let lease_alive = keeper
-        .as_ref()
-        .map_or_else(LeaseAlive::always, LeaseKeeper::alive);
-    let lease_guard = RunLeaseGuard {
-        keeper,
-        release: lease.as_ref().map(|l| {
-            (
-                coordination_lease.clone(),
-                rule.name.clone(),
-                l.owner.clone(),
-            )
-        }),
-    };
     // A run-now is a deliberate ONE-OFF: it runs even a rule that is paused
-    // when it starts. A pause clicked DURING any run stops it (see
-    // `RunControl::pause_waived`).
+    // when it starts. A pause clicked DURING any run stops it.
     let ctrl = RunControl {
+        run: RunCtx::rule(
+            db.clone(),
+            RuleKind::Replication,
+            &rule.name,
+            run_id,
+            lease,
+            triggered_by == "run-now" && paused_at_start,
+        ),
         db: db.clone(),
         rule_name: rule.name.clone(),
         run_id,
-        lease: lease.clone(),
-        lease_alive: lease_alive.clone(),
-        pause_waived: std::sync::atomic::AtomicBool::new(
-            triggered_by == "run-now" && paused_at_start,
-        ),
         max_failures_retained,
         dest_bucket: rule.destination.bucket.clone(),
         replicate_deletes: rule.replicate_deletes,
@@ -709,7 +693,7 @@ pub async fn run_rule_gated(
         Ok(decision.status)
     }
     .await;
-    lease_guard.finish();
+    ctrl.run.finish();
     let status = settle_result?;
 
     info!(
@@ -903,81 +887,6 @@ fn page_is_throttle_aborted(copied: i64, throttled: i64, attempted: i64) -> bool
     copied == 0 && throttled > 0 && (throttled >= 3 || throttled >= attempted)
 }
 
-/// The run's lease keeper (`None` without a lease: nothing to renew).
-fn spawn_lease_keeper(
-    rule_name: &str,
-    lease: Option<RunLease>,
-    coordination_lease: Arc<crate::coordination::DynCoordinationLease<'static>>,
-) -> Option<LeaseKeeper> {
-    let lease = lease?;
-    let rule_name = rule_name.to_string();
-    Some(LeaseKeeper::spawn(
-        format!("replication rule '{rule_name}'"),
-        std::time::Duration::from_secs(lease.heartbeat_secs.max(1) as u64),
-        std::time::Duration::from_secs(lease.ttl_secs.max(1) as u64),
-        move || {
-            let (cl, rule_name, lease) =
-                (coordination_lease.clone(), rule_name.clone(), lease.clone());
-            // The same lease the run was acquired through (S3 or SQLite).
-            async move {
-                cl.renew(
-                    crate::coordination::LeaseSubsystem::Replication,
-                    &rule_name,
-                    &lease.owner,
-                    current_unix_seconds(),
-                    lease.ttl_secs,
-                )
-                .await
-            }
-        },
-    ))
-}
-
-/// The run's lease heartbeat, stopped on EVERY exit. A panic in the run (a
-/// spawned run-now) or a dropped run future skipped the caller's release, and
-/// the detached heartbeat renewed that lease forever: run-now, the scheduler
-/// and rule delete were refused until a restart. So the drop also releases
-/// (same shape as lifecycle's guard).
-struct RunLeaseGuard {
-    keeper: Option<LeaseKeeper>,
-    /// (lease, rule, owner) to release on an abnormal exit.
-    release: Option<(
-        Arc<crate::coordination::DynCoordinationLease<'static>>,
-        String,
-        String,
-    )>,
-}
-
-impl RunLeaseGuard {
-    /// Normal exit: the caller releases the lease itself.
-    fn finish(mut self) {
-        self.release = None;
-    }
-}
-
-impl Drop for RunLeaseGuard {
-    fn drop(&mut self) {
-        // Stop renewing first (dropping the keeper aborts it).
-        self.keeper.take();
-        let Some((lease, rule, owner)) = self.release.take() else {
-            return;
-        };
-        // No runtime (shutdown): the lease lapses after its TTL.
-        if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(async move {
-                let _ = lease
-                    .release(
-                        crate::coordination::LeaseSubsystem::Replication,
-                        &rule,
-                        &owner,
-                    )
-                    .await;
-            });
-        }
-    }
-}
-
-/// Inputs to the PURE terminal-settle decision (see `settle_run`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SettleInput {
     killed: bool,
@@ -1046,61 +955,30 @@ enum ControlVerdict {
     LeaseLost,
 }
 
-/// PURE precedence fold for the page-boundary control check. `pause_waived`
-/// (a run-now started on a paused rule, the pause not lifted since)
-/// suppresses ONLY the pause — kill and lease always apply.
-fn control_verdict(
-    cancel_requested: bool,
-    paused: bool,
-    pause_waived: bool,
-    lease_ok: bool,
-) -> ControlVerdict {
-    if cancel_requested {
-        ControlVerdict::Killed
-    } else if !lease_ok {
-        ControlVerdict::LeaseLost
-    } else if paused && !pause_waived {
-        ControlVerdict::Paused
-    } else {
-        ControlVerdict::Continue
-    }
-}
-
-/// PURE: `control_verdict` plus the mid-run maintenance overlay. A dest bucket
-/// that went write-gated mid-run defers like a pause (cursor kept) — but ONLY
-/// when nothing higher-precedence fired: a kill or a lost lease MUST still win
-/// (we're stopping regardless; the reason matters for status/settle).
-/// `pause_waived` does NOT suppress the maintenance defer (a one-off must not
-/// write into a bucket being rewritten either).
-fn control_verdict_with_maintenance(
-    cancel_requested: bool,
-    paused: bool,
-    pause_waived: bool,
-    lease_ok: bool,
-    maint_busy: bool,
-) -> ControlVerdict {
-    let base = control_verdict(cancel_requested, paused, pause_waived, lease_ok);
-    if base == ControlVerdict::Continue && maint_busy {
-        ControlVerdict::Deferred
-    } else {
-        base
+/// PURE: the run's stop decision ([`crate::jobs::control::verdict`], read
+/// by [`crate::jobs::Control`]) plus the mid-run gate overlay. A dest bucket
+/// that went write-gated mid-run defers like a pause (cursor kept), but ONLY
+/// when nothing else fired: a kill or a lost lease MUST still win. A waived
+/// pause does NOT waive the defer (a one-off must not write into a bucket
+/// being rewritten either).
+fn control_verdict_with_maintenance(stop: Option<&Stop>, maint_busy: bool) -> ControlVerdict {
+    match stop {
+        Some(Stop::Cancelled) => ControlVerdict::Killed,
+        Some(Stop::LeaseLost) => ControlVerdict::LeaseLost,
+        Some(Stop::Paused) => ControlVerdict::Paused,
+        Some(_) | None if maint_busy => ControlVerdict::Deferred,
+        Some(_) | None => ControlVerdict::Continue,
     }
 }
 
 /// Uniform run-control: kill / pause / lease evaluated identically at every
 /// page boundary of every pass (forward copy, delete pass, oracle descent).
 struct RunControl {
+    /// The run: its stop requests and its lease.
+    run: RunCtx,
     db: Arc<Mutex<JobsDb>>,
     rule_name: String,
     run_id: i64,
-    lease: Option<RunLease>,
-    lease_alive: LeaseAlive,
-    /// True while a run-now started on a paused rule and the pause was not
-    /// lifted since: that pause does not stop it. Once a check sees the rule
-    /// NOT paused, this clears for good, so a pause clicked during the run
-    /// stops it at the next control boundary (cursor kept), as it stops a
-    /// scheduled run.
-    pause_waived: std::sync::atomic::AtomicBool,
     max_failures_retained: u32,
     /// Destination bucket + the write-gate: if a maintenance job starts
     /// rewriting the dest MID-RUN, defer (stop, cursor preserved) instead of
@@ -1121,32 +999,8 @@ struct RunControl {
 }
 
 impl RunControl {
-    /// One db.lock: cancel flag + paused flag + (when `renew`) lease renewal.
-    /// A lost lease is recorded as a run failure only on the `renew` variant
-    /// so back-to-back checks don't double-log.
-    async fn check(&self, renew: bool) -> Result<ControlVerdict, crate::config_db::ConfigDbError> {
-        let lease_ok = self.lease.is_none() || self.lease_alive.is_alive();
-        // Read cancel/paused under the DB lock, then DROP it before any lease
-        // renew — the trait renew may do S3 I/O and must never run while holding
-        // the global config-DB mutex.
-        let (cancel_requested, paused) = {
-            let g = self.db.lock().await;
-            let cancel = g.jobs().run_cancel_requested(self.run_id).unwrap_or(false);
-            let paused = matches!(
-                g.jobs().rule_state(RuleKind::Replication, &self.rule_name),
-                Ok(Some(st)) if st.paused
-            );
-            (cancel, paused)
-        };
-        // The lease is renewed ONLY by the heartbeat task (its verdict lands
-        // in `lease_alive`): a renew here cost one S3 GET + conditional PUT
-        // per listing page and per 32 events.
-        // Mid-run maintenance deferral: a dest bucket that became write-gated
-        // (migrate / re-encrypt) must stop the run — cursor kept, due again a
-        // minute later (the scheduler re-checks the gate before it runs the
-        // rule). Not suppressed by a waived pause:
-        // a one-off must NOT write into a bucket being rewritten either.
-        let maint_busy = match self
+    fn maintenance_busy(&self) -> bool {
+        match self
             .write_gate
             .as_ref()
             .and_then(|g| g.run_blocked(&self.dest_bucket, self.replicate_deletes))
@@ -1156,28 +1010,35 @@ impl RunControl {
                 true
             }
             None => false,
-        };
-        let health_gated = match &self.health {
-            Some((gate, engine, rule)) => match gate.gated(engine, rule).await {
-                Some(cause) => {
-                    info!("replication rule '{}' defers: {cause}", self.rule_name);
-                    true
-                }
-                None => false,
-            },
-            None => false,
-        };
-        if !paused {
-            self.pause_waived
-                .store(false, std::sync::atomic::Ordering::Relaxed);
         }
-        let verdict = control_verdict_with_maintenance(
-            cancel_requested,
-            paused,
-            self.pause_waived.load(std::sync::atomic::Ordering::Relaxed),
-            lease_ok,
-            maint_busy || health_gated,
-        );
+    }
+
+    async fn health_gated(&self) -> bool {
+        let Some((gate, engine, rule)) = &self.health else {
+            return false;
+        };
+        match gate.gated(engine, rule).await {
+            Some(cause) => {
+                info!("replication rule '{}' defers: {cause}", self.rule_name);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The stop requests ([`crate::jobs::Control::check`]), then the gates.
+    /// A lost lease is recorded as a run failure only on the `renew` variant
+    /// so back-to-back checks don't double-log.
+    async fn check(&self, renew: bool) -> Result<ControlVerdict, crate::config_db::ConfigDbError> {
+        // The lease is renewed ONLY by the run's keeper (its verdict reaches
+        // the control): a renew here cost one S3 GET + conditional PUT per
+        // listing page and per 32 events.
+        let stop = self.run.control.check().await.err();
+        // Mid-run deferral: a dest bucket that became write-gated (migrate /
+        // re-encrypt) or a gated backend stops the run, cursor kept, due again
+        // a minute later (the scheduler re-checks the gate before it runs it).
+        let gated = stop.is_none() && (self.maintenance_busy() || self.health_gated().await);
+        let verdict = control_verdict_with_maintenance(stop.as_ref(), gated);
         if verdict == ControlVerdict::LeaseLost && renew {
             log_failure(
                 &self.db,
@@ -1353,70 +1214,22 @@ mod tests {
     }
 
     #[test]
-    fn control_verdict_truth_table() {
-        use ControlVerdict::*;
-        // (cancel, paused, pause_waived, lease_ok) -> verdict
-        let cases = [
-            ((false, false, false, true), Continue),
-            ((false, false, true, true), Continue),
-            // A pause stops a run, unless it is the pause a run-now started
-            // under (waived until the rule is seen unpaused).
-            ((false, true, false, true), Paused),
-            ((false, true, true, true), Continue),
-            // Kill outranks everything, a waived pause included.
-            ((true, false, false, true), Killed),
-            ((true, true, true, true), Killed),
-            ((true, false, false, false), Killed),
-            // Lease loss outranks pause, applies to one-offs too.
-            ((false, true, false, false), LeaseLost),
-            ((false, false, true, false), LeaseLost),
-            ((false, true, true, false), LeaseLost),
-        ];
-        for ((cancel, paused, waived, lease_ok), want) in cases {
-            assert_eq!(
-                control_verdict(cancel, paused, waived, lease_ok),
-                want,
-                "cancel={cancel} paused={paused} waived={waived} lease_ok={lease_ok}"
-            );
-        }
-    }
-
-    #[test]
     fn maintenance_overlay_defers_only_from_continue() {
         use ControlVerdict::*;
-        // maint_busy turns a Continue into Deferred (mid-run defer, not an
-        // operator pause) — even for a one-off (must not write into a bucket
-        // being rewritten).
+        let v = control_verdict_with_maintenance;
+        // A gate turns a Continue into Deferred (mid-run defer, not an
+        // operator pause), also for a run-now whose pause is waived.
+        assert_eq!(v(None, true), Deferred);
+        assert_eq!(v(None, false), Continue);
+        // Stop requests are never masked by the overlay.
         assert_eq!(
-            control_verdict_with_maintenance(false, false, false, true, true),
-            Deferred
-        );
-        assert_eq!(
-            control_verdict_with_maintenance(false, false, true, true, true),
-            Deferred,
-            "one-off is NOT exempt from the maintenance defer"
-        );
-        // Without maint_busy, base verdict is unchanged.
-        assert_eq!(
-            control_verdict_with_maintenance(false, false, false, true, false),
-            Continue
-        );
-        // Higher-precedence verdicts are NOT masked by the maintenance overlay.
-        assert_eq!(
-            control_verdict_with_maintenance(true, false, false, true, true),
+            v(Some(&Stop::Cancelled), true),
             Killed,
-            "kill must win over a maintenance defer"
+            "kill beats a defer"
         );
-        assert_eq!(
-            control_verdict_with_maintenance(false, false, false, false, true),
-            LeaseLost,
-            "lease loss must win over a maintenance defer"
-        );
-        // Already-Paused stays Paused (idempotent overlay).
-        assert_eq!(
-            control_verdict_with_maintenance(false, true, false, true, true),
-            Paused
-        );
+        assert_eq!(v(Some(&Stop::LeaseLost), true), LeaseLost);
+        assert_eq!(v(Some(&Stop::Paused), true), Paused);
+        assert_eq!(v(Some(&Stop::Paused), false), Paused);
     }
 
     #[test]
@@ -1530,7 +1343,7 @@ mod tests {
     impl crate::coordination::CoordinationLease for CountingLease {
         async fn try_acquire(
             &self,
-            _s: crate::coordination::LeaseSubsystem,
+            _s: crate::jobs::Kind,
             _r: &str,
             _o: &str,
             _n: i64,
@@ -1540,7 +1353,7 @@ mod tests {
         }
         async fn renew(
             &self,
-            _s: crate::coordination::LeaseSubsystem,
+            _s: crate::jobs::Kind,
             _r: &str,
             _o: &str,
             _n: i64,
@@ -1551,7 +1364,7 @@ mod tests {
         }
         async fn release(
             &self,
-            _s: crate::coordination::LeaseSubsystem,
+            _s: crate::jobs::Kind,
             _r: &str,
             _o: &str,
         ) -> Result<(), crate::coordination::LeaseError> {
@@ -1560,7 +1373,7 @@ mod tests {
         }
         async fn is_held(
             &self,
-            _s: crate::coordination::LeaseSubsystem,
+            _s: crate::jobs::Kind,
             _r: &str,
             _n: i64,
         ) -> Result<bool, crate::coordination::LeaseError> {
@@ -1610,14 +1423,14 @@ mod tests {
             None,
             0,
             "scheduler",
-            Some(RunLease {
+            Some(RuleLease {
+                coordination: DynCoordinationLease::from_arc(lease.clone()),
                 owner: "w".into(),
                 ttl_secs: 300,
                 heartbeat_secs: 60,
             }),
             RunConcurrency::default(),
             None,
-            DynCoordinationLease::from_arc(lease.clone()),
         )
         .await
         .unwrap();
@@ -1672,10 +1485,6 @@ mod tests {
         rule.replicate_deletes = true;
         let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
         for _ in 0..2 {
-            let lease = Arc::new(CountingLease(
-                std::sync::atomic::AtomicUsize::new(0),
-                std::sync::atomic::AtomicUsize::new(0),
-            ));
             let (_, outcome) = run_rule(
                 db.clone(),
                 &engine,
@@ -1687,7 +1496,6 @@ mod tests {
                 None,
                 RunConcurrency::default(),
                 None,
-                DynCoordinationLease::from_arc(lease),
             )
             .await
             .unwrap();
@@ -1741,10 +1549,6 @@ mod tests {
         let mut rule = mk_rule();
         rule.replicate_deletes = true;
         let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
-        let lease = Arc::new(CountingLease(
-            std::sync::atomic::AtomicUsize::new(0),
-            std::sync::atomic::AtomicUsize::new(0),
-        ));
         let (_, outcome) = run_rule(
             db.clone(),
             &engine,
@@ -1756,7 +1560,6 @@ mod tests {
             None,
             RunConcurrency::default(),
             None,
-            DynCoordinationLease::from_arc(lease),
         )
         .await
         .unwrap();
@@ -1818,14 +1621,14 @@ mod tests {
                     None,
                     0,
                     "run-now",
-                    Some(RunLease {
+                    Some(RuleLease {
+                        coordination: DynCoordinationLease::from_arc(lease),
                         owner: "w".into(),
                         ttl_secs: 300,
                         heartbeat_secs: 60,
                     }),
                     RunConcurrency::default(),
                     None,
-                    DynCoordinationLease::from_arc(lease),
                 )
                 .await
             }
@@ -1840,39 +1643,31 @@ mod tests {
         // single poll of `run_rule` gets past the guard depends on which
         // storage I/O answers Pending first, which made a run-level version
         // of this test flaky.
-        let keeper = spawn_lease_keeper(
-            "r",
-            Some(RunLease {
-                owner: "w".into(),
-                ttl_secs: 300,
-                heartbeat_secs: 60,
-            }),
-            DynCoordinationLease::from_arc(lease.clone()),
-        );
-        let guard = RunLeaseGuard {
-            keeper,
-            release: Some((
-                DynCoordinationLease::from_arc(lease.clone()),
-                "r".into(),
-                "w".into(),
-            )),
+        let rule_lease = RuleLease {
+            coordination: DynCoordinationLease::from_arc(lease.clone()),
+            owner: "w".into(),
+            ttl_secs: 300,
+            heartbeat_secs: 60,
         };
-        drop(guard);
+        let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
+        let ctx = |l: &RuleLease| {
+            RunCtx::rule(
+                db.clone(),
+                RuleKind::Replication,
+                "r",
+                1,
+                Some(l.clone()),
+                false,
+            )
+        };
+        drop(ctx(&rule_lease));
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
         while released() == 0 && tokio::time::Instant::now() < deadline {
             tokio::task::yield_now().await;
         }
-        assert_eq!(released(), 1, "the dropped guard must release its lease");
-        // finish() is the normal exit: the caller releases, the guard does not.
-        RunLeaseGuard {
-            keeper: None,
-            release: Some((
-                DynCoordinationLease::from_arc(lease.clone()),
-                "r".into(),
-                "w".into(),
-            )),
-        }
-        .finish();
+        assert_eq!(released(), 1, "the dropped run must release its lease");
+        // finish() is the normal exit: the caller releases, the run does not.
+        ctx(&rule_lease).finish();
         tokio::task::yield_now().await;
         assert_eq!(released(), 1, "finish() must not release");
     }
@@ -1886,7 +1681,7 @@ mod tests {
         impl crate::coordination::CoordinationLease for Flaky {
             async fn try_acquire(
                 &self,
-                _: crate::coordination::LeaseSubsystem,
+                _: crate::jobs::Kind,
                 _: &str,
                 _: &str,
                 _: i64,
@@ -1896,7 +1691,7 @@ mod tests {
             }
             async fn renew(
                 &self,
-                _: crate::coordination::LeaseSubsystem,
+                _: crate::jobs::Kind,
                 _: &str,
                 _: &str,
                 _: i64,
@@ -1910,7 +1705,7 @@ mod tests {
             }
             async fn release(
                 &self,
-                _: crate::coordination::LeaseSubsystem,
+                _: crate::jobs::Kind,
                 _: &str,
                 _: &str,
             ) -> Result<(), crate::coordination::LeaseError> {
@@ -1918,7 +1713,7 @@ mod tests {
             }
             async fn is_held(
                 &self,
-                _: crate::coordination::LeaseSubsystem,
+                _: crate::jobs::Kind,
                 _: &str,
                 _: i64,
             ) -> Result<bool, crate::coordination::LeaseError> {
@@ -1926,19 +1721,22 @@ mod tests {
             }
         }
         let lease = Arc::new(Flaky(std::sync::atomic::AtomicUsize::new(0)));
-        let keeper = spawn_lease_keeper(
+        let ctx = RunCtx::rule(
+            Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap())),
+            RuleKind::Replication,
             "r",
-            Some(RunLease {
+            1,
+            Some(RuleLease {
+                coordination: DynCoordinationLease::from_arc(lease.clone()),
                 owner: "w".into(),
                 ttl_secs: 300,
                 heartbeat_secs: 60,
             }),
-            DynCoordinationLease::from_arc(lease.clone()),
-        )
-        .unwrap();
+            false,
+        );
         tokio::time::sleep(std::time::Duration::from_secs(150)).await;
         assert!(lease.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);
-        assert!(keeper.alive().is_alive(), "one failed renew lost the lease");
+        assert!(ctx.control.lease_alive(), "one failed renew lost the lease");
     }
 
     #[test]
@@ -2036,49 +1834,7 @@ mod tests {
 mod request_count_tests {
     use super::*;
     use crate::config_sections::{ConflictPolicy, ReplicationEndpoint};
-    use crate::coordination::DynCoordinationLease;
     use crate::storage::{DynStorageBackend, FakeS3};
-
-    struct FreeLease;
-
-    impl crate::coordination::CoordinationLease for FreeLease {
-        async fn try_acquire(
-            &self,
-            _: crate::coordination::LeaseSubsystem,
-            _: &str,
-            _: &str,
-            _: i64,
-            _: i64,
-        ) -> Result<bool, crate::coordination::LeaseError> {
-            Ok(true)
-        }
-        async fn renew(
-            &self,
-            _: crate::coordination::LeaseSubsystem,
-            _: &str,
-            _: &str,
-            _: i64,
-            _: i64,
-        ) -> Result<(), crate::coordination::LeaseError> {
-            Ok(())
-        }
-        async fn release(
-            &self,
-            _: crate::coordination::LeaseSubsystem,
-            _: &str,
-            _: &str,
-        ) -> Result<(), crate::coordination::LeaseError> {
-            Ok(())
-        }
-        async fn is_held(
-            &self,
-            _: crate::coordination::LeaseSubsystem,
-            _: &str,
-            _: i64,
-        ) -> Result<bool, crate::coordination::LeaseError> {
-            Ok(false)
-        }
-    }
 
     async fn s3_engine() -> (Arc<DynEngine>, Arc<FakeS3>) {
         let (s3, fake) = crate::storage::fake_s3_backend().await;
@@ -2132,7 +1888,6 @@ mod request_count_tests {
             None,
             RunConcurrency::default(),
             None,
-            DynCoordinationLease::from_arc(Arc::new(FreeLease)),
         )
         .await
         .unwrap()
@@ -2162,7 +1917,6 @@ mod request_count_tests {
             None,
             RunConcurrency::default(),
             Some(gate.clone()),
-            DynCoordinationLease::from_arc(Arc::new(FreeLease)),
         );
         let watch = async {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -2245,7 +1999,6 @@ mod request_count_tests {
             None,
             RunConcurrency::default(),
             Some(gate.clone()),
-            DynCoordinationLease::from_arc(Arc::new(FreeLease)),
         )
         .await
         .unwrap();
@@ -2352,7 +2105,6 @@ mod request_count_tests {
             None,
             RunConcurrency::default(),
             Some(mgate),
-            DynCoordinationLease::from_arc(Arc::new(FreeLease)),
         )
         .await
         .unwrap();
@@ -2388,7 +2140,6 @@ mod request_count_tests {
             None,
             RunConcurrency::default(),
             Some(gate.clone()),
-            DynCoordinationLease::from_arc(Arc::new(FreeLease)),
         )
         .await
         .unwrap()

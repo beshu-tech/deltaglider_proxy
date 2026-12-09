@@ -862,10 +862,7 @@ pub(super) async fn drive_walk(
             biased;
             _ = kill_tick.tick() => {
                 // Inline DB check — the ONLY pending db.lock of this task.
-                let killed_now = {
-                    let g = s.db.lock().await;
-                    g.jobs().run_cancel_requested(s.run_id).unwrap_or(false)
-                };
+                let killed_now = s.ctrl.run.control.cancel_requested().await;
                 if killed_now {
                     flags.killed = true;
                     machine.drain(walk::DrainReason::Killed);
