@@ -292,33 +292,54 @@ type Rewritten = Arc<Mutex<QueueState>>;
 /// A deleted stored key: `(bucket, stored key, server time of the delete)`.
 type Deleted = (String, String, Option<i64>);
 
-/// A facts write: the facts object `facts_key` in `bucket`.
-type Write = (String, String);
+/// A facts write: `(bucket, facts object key, stored key it describes)`.
+type Write = (String, String, String);
 
-/// Facts writes per bucket that are queued or in flight. DeleteBucket waits
-/// until its bucket has none ([`FactsCleanupQueue::settle`]): a write that
-/// lands after the facts purge makes S3 answer BucketNotEmpty, and on a
-/// single-disk MinIO it brings the deleted bucket back.
+/// Facts writes that are queued or in flight, per bucket and per stored key.
+/// DeleteBucket waits until its bucket has none ([`FactsCleanupQueue::settle`]):
+/// a write that lands after the facts purge makes S3 answer BucketNotEmpty,
+/// and on a single-disk MinIO it brings the deleted bucket back. A delete
+/// cleanup waits for the writes of its own keys ([`Outstanding::wait_for_keys`]):
+/// it cannot remove an entry that has not landed yet.
 #[derive(Default)]
 struct Outstanding {
     per_bucket: Mutex<HashMap<String, usize>>,
+    per_key: Mutex<HashMap<(String, String), usize>>,
     changed: tokio::sync::Notify,
 }
 
+/// One write less in `counts` for `key`.
+fn count_down<K: std::hash::Hash + Eq>(counts: &mut HashMap<K, usize>, key: &K) {
+    if let Some(c) = counts.get_mut(key) {
+        *c = c.saturating_sub(1);
+        if *c == 0 {
+            counts.remove(key);
+        }
+    }
+}
+
 impl Outstanding {
-    fn add(&self, bucket: &str) {
+    fn add(&self, bucket: &str, stored_key: &str) {
         if let Ok(mut m) = self.per_bucket.lock() {
             *m.entry(bucket.to_string()).or_default() += 1;
         }
+        if let Ok(mut m) = self.per_key.lock() {
+            *m.entry((bucket.to_string(), stored_key.to_string()))
+                .or_default() += 1;
+        }
     }
 
-    fn done(&self, bucket: &str, n: usize) {
+    /// These writes ended (landed, failed or were never queued).
+    fn done<'a>(&self, writes: impl IntoIterator<Item = (&'a str, &'a str)>) {
+        let writes: Vec<(&str, &str)> = writes.into_iter().collect();
         if let Ok(mut m) = self.per_bucket.lock() {
-            if let Some(c) = m.get_mut(bucket) {
-                *c = c.saturating_sub(n);
-                if *c == 0 {
-                    m.remove(bucket);
-                }
+            for (bucket, _) in &writes {
+                count_down(&mut m, &bucket.to_string());
+            }
+        }
+        if let Ok(mut m) = self.per_key.lock() {
+            for (bucket, key) in &writes {
+                count_down(&mut m, &(bucket.to_string(), key.to_string()));
             }
         }
         self.changed.notify_waiters();
@@ -329,6 +350,31 @@ impl Outstanding {
             .lock()
             .map(|m| m.contains_key(bucket))
             .unwrap_or(false)
+    }
+
+    fn any_pending_of(&self, keys: &[(String, String)]) -> bool {
+        self.per_key
+            .lock()
+            .map(|m| keys.iter().any(|k| m.contains_key(k)))
+            .unwrap_or(false)
+    }
+
+    /// Wait until no facts write of `keys` (`(bucket, stored key)`) is queued
+    /// or in flight, at most [`SETTLE_TIMEOUT`]. A write that is queued
+    /// before its object's delete lands before the cleanup lists the entry;
+    /// else the cleanup lists too early and the entry stays until the GC.
+    async fn wait_for_keys(&self, keys: &[(String, String)]) {
+        let deadline = tokio::time::Instant::now() + SETTLE_TIMEOUT;
+        loop {
+            let changed = self.changed.notified();
+            if !self.any_pending_of(keys) {
+                return;
+            }
+            if tokio::time::timeout_at(deadline, changed).await.is_err() {
+                warn!("delete cleanup: facts writes still pending after {SETTLE_TIMEOUT:?}");
+                return;
+            }
+        }
     }
 }
 
@@ -380,7 +426,12 @@ impl FactsCleanupQueue {
         let rewritten: Rewritten = Default::default();
         let outstanding: Arc<Outstanding> = Default::default();
         tokio::spawn(write_drain(client.clone(), native, rx, outstanding.clone()));
-        tokio::spawn(cleanup_drain(client.clone(), deleted_rx, rewritten.clone()));
+        tokio::spawn(cleanup_drain(
+            client.clone(),
+            deleted_rx,
+            rewritten.clone(),
+            outstanding.clone(),
+        ));
         let gc = crate::config::env_bool(GC_ENV, true).then(|| tokio::spawn(gc_loop(client)));
         Self {
             writer: FactsWriter {
@@ -502,9 +553,10 @@ fn offer<T>(
 
 impl FactsWriter {
     /// See [`FactsCleanupQueue::write`]. The write does not wait for a
-    /// cleanup: when the cleanup lists the key before the new entry lands,
-    /// it does not see that entry and leaves it; when after, the rewrite
-    /// mark keeps the newest entry.
+    /// cleanup. A cleanup waits for the writes of its keys instead
+    /// ([`Outstanding::wait_for_keys`]), so it lists the entry of a write that
+    /// was queued before the delete; the rewrite mark keeps the newest entry
+    /// of a write that was queued after it.
     ///
     /// `false` when the write was not queued (the queue is full or closed):
     /// the caller keeps the facts key for a later offer
@@ -518,14 +570,14 @@ impl FactsWriter {
                 st.rewritten.insert(pair);
             }
         }
-        self.outstanding.add(bucket);
+        self.outstanding.add(bucket, stored_key);
         if !offer(
             &self.tx,
-            (bucket.to_string(), facts_key),
+            (bucket.to_string(), facts_key, stored_key.to_string()),
             "write",
             &self.dropped,
         ) {
-            self.outstanding.done(bucket, 1);
+            self.outstanding.done([(bucket, stored_key)]);
             debug!("facts write not queued; {bucket}/{stored_key} lists its stored size");
             return false;
         }
@@ -561,15 +613,15 @@ async fn write_drain(
     outstanding: Arc<Outstanding>,
 ) {
     while let Some(batch) = next_batch(&mut rx).await {
-        let mut queued: HashMap<String, usize> = HashMap::new();
-        for (bucket, _) in &batch {
-            *queued.entry(bucket.clone()).or_default() += 1;
-        }
+        let queued: Vec<(String, String)> = batch
+            .iter()
+            .map(|(bucket, _, stored)| (bucket.clone(), stored.clone()))
+            .collect();
         // Concurrently, one write per key: one task serves every client, so
         // a sequential loop capped the facts rate at one S3 round-trip each.
         let writes: HashSet<Write> = last_token_per_key(batch).into_iter().collect();
         futures::stream::iter(writes)
-            .for_each_concurrent(FACTS_WRITE_CONCURRENCY, |(bucket, facts_key)| {
+            .for_each_concurrent(FACTS_WRITE_CONCURRENCY, |(bucket, facts_key, _)| {
                 let (client, native) = (&client, &native);
                 async move {
                     // The bucket's own SSE mode (issue #116).
@@ -582,9 +634,7 @@ async fn write_drain(
                 }
             })
             .await;
-        for (bucket, n) in queued {
-            outstanding.done(&bucket, n);
-        }
+        outstanding.done(queued.iter().map(|(b, k)| (b.as_str(), k.as_str())));
     }
 }
 
@@ -593,7 +643,7 @@ async fn write_drain(
 /// Facts writes pass unchanged.
 fn last_token_per_key(batch: Vec<Write>) -> Vec<Write> {
     let mut last: HashMap<(String, String), usize> = HashMap::new();
-    for (i, (bucket, key)) in batch.iter().enumerate() {
+    for (i, (bucket, key, _)) in batch.iter().enumerate() {
         if let Some(t) = listing_facts::parse_token_key(key) {
             last.insert((bucket.clone(), t.stored_key), i);
         }
@@ -601,7 +651,7 @@ fn last_token_per_key(batch: Vec<Write>) -> Vec<Write> {
     batch
         .into_iter()
         .enumerate()
-        .filter(|(i, (bucket, key))| {
+        .filter(|(i, (bucket, key, _))| {
             listing_facts::parse_token_key(key)
                 .is_none_or(|t| last.get(&(bucket.clone(), t.stored_key)) == Some(i))
         })
@@ -643,8 +693,20 @@ async fn drop_other_tokens(client: &Client, bucket: &str, stored_key: &str, keep
 }
 
 /// Remove the facts of the queued deleted stored keys.
-async fn cleanup_drain(client: Client, mut rx: mpsc::Receiver<Deleted>, rewritten: Rewritten) {
+async fn cleanup_drain(
+    client: Client,
+    mut rx: mpsc::Receiver<Deleted>,
+    rewritten: Rewritten,
+    outstanding: Arc<Outstanding>,
+) {
     while let Some(batch) = next_batch(&mut rx).await {
+        // Before the rewrite marks are read: a write that lands during the
+        // wait is a rewrite of the key, and its mark must count.
+        let keys: Vec<(String, String)> = batch
+            .iter()
+            .map(|(b, k, _)| (b.clone(), k.clone()))
+            .collect();
+        outstanding.wait_for_keys(&keys).await;
         // A rewrite marked after this point is not seen by the flush: if
         // its new entry lands before the flush lists, it can be deleted,
         // which only makes a LIST report the stored size until a HEAD
@@ -1075,7 +1137,7 @@ mod tests {
     #[test]
     fn a_batch_writes_the_last_token_of_each_key() {
         let t = |k: &str, tok: &str| listing_facts::token_key(k, "e1", 1, tok).unwrap();
-        let w = |b: &str, k: String| (b.to_string(), k);
+        let w = |b: &str, k: String| (b.to_string(), k, String::new());
         let batch = vec![
             w("b", t("d/a.delta", "t1")),
             w("b", ".dg/facts/x!!1.e.1.2.e".into()),
@@ -1134,6 +1196,48 @@ mod tests {
         let mut want = vec![facts, new, other];
         want.sort();
         assert_eq!(keys, want);
+    }
+
+    /// A delete queued after a facts write must remove that write's entry,
+    /// however slow the write is: the cleanup used to LIST before the entry
+    /// landed and left it behind until the 6-hourly GC.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_delete_removes_the_facts_whose_write_was_queued_before_it() {
+        let (endpoint, fake) = crate::storage::fake_s3::start().await;
+        let client = fake_client(&endpoint);
+        client.create_bucket().bucket("b").send().await.unwrap();
+        // Longer than the cleanup's debounce plus its LIST.
+        fake.set_put_delay_ms(800);
+        let queue = FactsCleanupQueue::start(client.clone(), NativeEncryptionConfig::None.into());
+        let facts = listing_facts::facts_key(
+            "p/photo.jpg",
+            "e0",
+            1,
+            &super::super::list_size_cache::LogicalFacts {
+                size: 9,
+                etag: "m".into(),
+            },
+        )
+        .unwrap();
+        assert!(queue.write("b", "p/photo.jpg", facts));
+        queue.enqueue("b", "p/photo.jpg", None);
+        queue.settle("b").await;
+        let left = || async {
+            client
+                .list_objects_v2()
+                .bucket("b")
+                .prefix(listing_facts::FACTS_ROOT)
+                .send()
+                .await
+                .unwrap()
+                .contents()
+                .len()
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while left().await > 0 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(left().await, 0, "the entry of a deleted object stays");
     }
 
     #[test]
