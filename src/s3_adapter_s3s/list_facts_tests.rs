@@ -40,7 +40,14 @@ async fn fill(engine: &DynEngine) {
     crate::deltaglider::store_deltas(engine, "rel", 3).await;
     let user = std::collections::HashMap::from([("foo".to_string(), "bar".to_string())]);
     engine
-        .store("b", "rel/notes.txt", b"some notes", None, user)
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/notes.txt",
+            b"some notes",
+            None,
+            user,
+        )
         .await
         .unwrap();
     let no_delta = std::collections::HashMap::from([(
@@ -48,11 +55,25 @@ async fn fill(engine: &DynEngine) {
         "true".to_string(),
     )]);
     engine
-        .store("b", "rel/plain.zip", b"not a delta", None, no_delta)
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/plain.zip",
+            b"not a delta",
+            None,
+            no_delta,
+        )
         .await
         .unwrap();
     engine
-        .store("b", "rel/docs/", b"", None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/docs/",
+            b"",
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
 }

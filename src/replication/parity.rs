@@ -3406,6 +3406,7 @@ mod request_count_tests {
         crate::transfer::copy_object_with_retries(
             engine,
             crate::transfer::ObjectTransferRequest {
+                permit: crate::maintenance::gate::Admitted::for_test(),
                 source_bucket: "src",
                 source_key: key,
                 destination_bucket: "dst",
@@ -3434,7 +3435,14 @@ mod request_count_tests {
         let (engine, _fake) = s3_engine().await;
         for key in ["archive/old.bin", "orphan.bin"] {
             engine
-                .store("dst", key, b"x", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "dst",
+                    key,
+                    b"x",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
@@ -3454,6 +3462,7 @@ mod request_count_tests {
         for i in 0..12 {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "src",
                     &format!("k{i:02}.txt"),
                     b"x",
@@ -3527,7 +3536,14 @@ mod request_count_tests {
         for i in 0..10 {
             let key = format!("k{i}.bin");
             engine
-                .store("src", &key, b"payload", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "src",
+                    &key,
+                    b"payload",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
             replicate(&engine, &key).await;
@@ -3535,6 +3551,7 @@ mod request_count_tests {
         for i in 0..3 {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "dst",
                     &format!("orphan{i}.bin"),
                     b"o",
@@ -3616,7 +3633,14 @@ mod request_count_tests {
         let (engine, fake) = s3_engine().await;
         for key in ["a.bin", "b.bin", "c.bin"] {
             engine
-                .store("src", key, b"v1", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "src",
+                    key,
+                    b"v1",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
             replicate(&engine, key).await;
@@ -3629,6 +3653,7 @@ mod request_count_tests {
         for bucket in ["src", "dst"] {
             engine
                 .delete_batch(
+                    crate::maintenance::gate::Admitted::for_test(),
                     bucket,
                     vec![crate::deltaglider::DeleteItem::new("c.bin")],
                     crate::deltaglider::DeleteHooks::new(
@@ -3639,7 +3664,14 @@ mod request_count_tests {
         }
         // b changes: its stored ETag moves, so the verify must HEAD it.
         engine
-            .store("src", "b.bin", b"v2-longer", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "b.bin",
+                b"v2-longer",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         replicate(&engine, "b.bin").await;
@@ -3663,7 +3695,14 @@ mod request_count_tests {
         let (engine, fake) = s3_engine().await;
         for key in ["a.bin", "b.bin", "c.bin"] {
             engine
-                .store("src", key, b"payload", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "src",
+                    key,
+                    b"payload",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
             replicate(&engine, key).await;

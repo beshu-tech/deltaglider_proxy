@@ -53,11 +53,25 @@ async fn keys(engine: &DynEngine, prefix: &str, delimiter: Option<&str>) -> Vec<
 async fn a_folder_marker_is_an_object_of_its_own() {
     for (_dir, engine) in engines().await {
         engine
-            .store("b", "photos/", b"", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "photos/",
+                b"",
+                None,
+                Default::default(),
+            )
             .await
             .expect("PUT photos/ stores a zero-byte marker");
         engine
-            .store("b", "photos/a.txt", b"hello", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "photos/a.txt",
+                b"hello",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
 
@@ -78,6 +92,7 @@ async fn a_folder_marker_is_an_object_of_its_own() {
         // DELETE photos/ removes the marker and nothing under it.
         engine
             .delete(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 "photos/",
                 crate::maintenance::gate::Counted::for_test(),
@@ -92,6 +107,7 @@ async fn a_folder_marker_is_an_object_of_its_own() {
         assert!(matches!(
             engine
                 .delete(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "b",
                     "photos/",
                     crate::maintenance::gate::Counted::for_test()
@@ -106,22 +122,41 @@ async fn a_folder_marker_is_an_object_of_its_own() {
 async fn an_empty_folder_keeps_its_marker_and_the_bucket_is_not_empty() {
     for (_dir, engine) in engines().await {
         engine
-            .store("b", "empty/sub/", b"", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "empty/sub/",
+                b"",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         assert_eq!(keys(&engine, "", None).await, vec!["empty/sub/"]);
         assert_eq!(keys(&engine, "empty/", Some("/")).await, vec!["empty/sub/"]);
         assert!(engine
-            .delete_bucket("b", &crate::maintenance::gate::Counted::for_test())
+            .delete_bucket(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                &crate::maintenance::gate::Counted::for_test()
+            )
             .await
             .is_err());
         // Deleting a child object must not prune the marker's directory.
         engine
-            .store("b", "empty/sub/x.txt", b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "empty/sub/x.txt",
+                b"x",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         engine
             .delete(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 "empty/sub/x.txt",
                 crate::maintenance::gate::Counted::for_test(),
@@ -131,6 +166,7 @@ async fn an_empty_folder_keeps_its_marker_and_the_bucket_is_not_empty() {
         assert_eq!(keys(&engine, "", None).await, vec!["empty/sub/"]);
         engine
             .delete(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 "empty/sub/",
                 crate::maintenance::gate::Counted::for_test(),
@@ -139,7 +175,11 @@ async fn an_empty_folder_keeps_its_marker_and_the_bucket_is_not_empty() {
             .unwrap();
         assert!(keys(&engine, "", None).await.is_empty());
         engine
-            .delete_bucket("b", &crate::maintenance::gate::Counted::for_test())
+            .delete_bucket(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                &crate::maintenance::gate::Counted::for_test(),
+            )
             .await
             .unwrap();
     }
@@ -152,7 +192,14 @@ async fn a_marker_key_with_a_body_is_refused() {
     for (_dir, engine) in engines().await {
         assert!(matches!(
             engine
-                .store("b", "photos/", b"data", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    "photos/",
+                    b"data",
+                    None,
+                    Default::default()
+                )
                 .await,
             Err(EngineError::KeyRefused(_))
         ));
@@ -162,7 +209,12 @@ async fn a_marker_key_with_a_body_is_refused() {
             engine
                 .store_passthrough_relayed_parts_with_multipart_etag(
                     &engine
-                        .lock_object_write("b", "photos/", crate::types::WriteOrigin::Client)
+                        .lock_object_write(
+                            crate::maintenance::gate::Admitted::for_test(),
+                            "b",
+                            "photos/",
+                            crate::types::WriteOrigin::Client
+                        )
                         .await,
                     "b",
                     "photos/",
@@ -187,7 +239,14 @@ async fn review3_a_marker_put_passes_the_ingest_gate() {
     for (_dir, engine) in engines().await {
         for key in [".dg/facts/x/"] {
             let err = engine
-                .store("b", key, b"", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    b"",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .err();
             assert!(
@@ -206,7 +265,14 @@ async fn an_empty_delimiter_is_no_delimiter() {
     for (_dir, engine) in engines().await {
         for key in ["a/b.txt", "c.txt"] {
             engine
-                .store("b", key, b"x", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    b"x",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
@@ -238,7 +304,12 @@ async fn every_multipart_store_path_notes_its_commit() {
             std::fs::write(relay.path(), b"multipart body").unwrap();
             let parts = [crate::deltaglider::RelayPart::of_file(relay.path())];
             let lock = engine
-                .lock_object_write("b", key, crate::types::WriteOrigin::Client)
+                .lock_object_write(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    crate::types::WriteOrigin::Client,
+                )
                 .await;
             let flag = lock.commit_flag();
             let mpe = "\"0123456789abcdef0123456789abcdef-1\"".to_string();
@@ -294,7 +365,12 @@ async fn a_store_in_a_spawned_task_sets_the_commit_flag() {
         std::fs::write(relay.path(), b"multipart body").unwrap();
         let path = relay.path().to_path_buf();
         let lock = engine
-            .lock_object_write("b", "img/s.jpg", crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "img/s.jpg",
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         let flag = lock.commit_flag();
         assert!(!flag.load(std::sync::atomic::Ordering::SeqCst));

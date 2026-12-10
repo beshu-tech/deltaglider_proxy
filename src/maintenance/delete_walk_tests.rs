@@ -38,7 +38,14 @@ async fn env(objects: &[&str]) -> Env {
     engine.create_bucket("b").await.unwrap();
     for key in objects {
         engine
-            .store("b", key, b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                b"x",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
     }

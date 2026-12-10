@@ -566,8 +566,10 @@ async fn delete_keys(
     items: Vec<DeleteItem>,
     proceed: &(dyn Fn() -> bool + Send + Sync),
 ) -> Vec<DeleteOutcome> {
+    let hold = super::gate::Admitted::job_hold(&[(bucket, super::gate::WriteKind::FreesSpace)]);
     engine
         .delete_batch(
+            &hold,
             bucket,
             items,
             DeleteHooks {
@@ -1702,7 +1704,12 @@ impl WalkStep for CopyStep<'_, '_> {
         let no_gate = crate::maintenance::gate::Counted::NoGate(
             crate::maintenance::gate::NoGateReason::maintenance_job(),
         );
+        let hold = crate::maintenance::gate::Admitted::job_hold(&[(
+            &params.transient_key,
+            crate::maintenance::gate::WriteKind::Store,
+        )]);
         let req = ObjectTransferRequest {
+            permit: &hold,
             source_bucket: bucket,
             source_key: key,
             destination_bucket: &params.transient_key,

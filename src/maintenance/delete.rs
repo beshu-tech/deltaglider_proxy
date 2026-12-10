@@ -209,6 +209,7 @@ pub(crate) async fn execute_delete_phases(
         params: &params,
         gate: &gate,
         actor: None,
+        permit: None,
         budget: 0,
         at: Cursor::parse(job.cursor.as_deref()),
         c: Counters::of(job),
@@ -237,13 +238,20 @@ struct DeleteGate<'a> {
     bucket: &'a str,
 }
 
+impl DeleteGate<'_> {
+    /// The page's check, and the admission of its deletes when it passes.
+    fn admit(&self) -> Result<crate::maintenance::gate::Admitted, Stop> {
+        self.holder.check_backend()?;
+        self.state
+            .write_gate
+            .admit_page(&[(self.bucket, crate::maintenance::gate::WriteKind::FreesSpace)])
+            .map_err(|r| Stop::Deferred(r.into_reason()))
+    }
+}
+
 impl Gate for DeleteGate<'_> {
     fn check(&self) -> Result<(), Stop> {
-        self.holder.check_backend()?;
-        match self.state.write_gate.write_blocked(self.bucket) {
-            Some(why) => Err(Stop::Deferred(why)),
-            None => Ok(()),
-        }
+        self.admit().map(drop)
     }
 }
 
@@ -259,6 +267,8 @@ struct DeleteStep<'a> {
     gate: &'a DeleteGate<'a>,
     /// The job's principal, built again before each page.
     actor: Option<BulkActor>,
+    /// The page's admission ([`DeleteGate::admit`]), made again before each page.
+    permit: Option<crate::maintenance::gate::Admitted>,
     budget: usize,
     /// The cursor of the page in progress.
     at: Cursor,
@@ -282,6 +292,7 @@ impl WalkStep for DeleteStep<'_> {
                 .with_admission(&self.deps.admission.load_full()),
         );
         self.budget = self.config.read().await.filtered_list_max_engine_pages;
+        self.permit = Some(self.gate.admit()?);
         Ok(())
     }
 
@@ -343,7 +354,8 @@ impl WalkStep for DeleteStep<'_> {
     async fn object(&self, paths: &Self::Item) -> Self::Done {
         let actor = self.actor.as_ref().expect("begin_page built the actor");
         let bucket = &self.job.bucket;
-        run_bulk_delete(self.state, bucket, paths, actor, &|_| {}).await
+        let permit = self.permit.as_ref().expect("begin_page admitted the page");
+        run_bulk_delete(self.state, permit, bucket, paths, actor, &|_| {}).await
     }
 
     async fn settle(&mut self, _paths: &Self::Item, answer: Self::Done) -> Result<(), Stop> {

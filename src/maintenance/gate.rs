@@ -325,6 +325,19 @@ impl WriteGate {
         admit_buckets(Some(self), &[(bucket, kind)])
     }
 
+    /// The page admission of a job whose batches count themselves and ask
+    /// the gate again before each item (a delete job): every background
+    /// gate of `targets`, no count.
+    pub fn admit_page(&self, targets: &[(&str, WriteKind)]) -> Result<Admitted, WriteRefusal> {
+        if let Some(refusal) = targets.iter().find_map(|(b, k)| self.refusal_of(b, *k)) {
+            return Err(refusal);
+        }
+        Ok(Admitted::new(
+            targets,
+            targets.iter().map(|_| None).collect(),
+        ))
+    }
+
     /// The kind of the job that gates this bucket, if one does.
     pub fn busy_kind(&self, bucket: &str) -> Option<String> {
         self.busy.load().get(&bucket.to_ascii_lowercase()).cloned()
@@ -551,9 +564,33 @@ impl WriteGate {
 #[derive(Debug)]
 #[must_use = "dropping the admission ends the in-flight-write window"]
 pub struct Admitted {
-    buckets: Vec<String>,
+    /// Each admitted bucket with the kind of write it passed.
+    targets: Vec<(String, WriteKind)>,
     /// `None` per bucket without a gate (no maintenance job can exist).
     guards: Vec<Option<WriteGuard>>,
+    /// A background admission ([`admit_buckets`]): every commit of its
+    /// writes holds a count of it ([`Self::commit_counted`]).
+    background: bool,
+}
+
+/// The bucket of [`Admitted::for_test`]: no bucket name can be it.
+#[cfg(test)]
+const ANY_BUCKET_FOR_TEST: &str = "\0any";
+
+impl Clone for Admitted {
+    /// The same admission, with another count of each counted bucket: a
+    /// commit task that owns the clone keeps the count to its end.
+    fn clone(&self) -> Self {
+        Self {
+            targets: self.targets.clone(),
+            guards: self
+                .guards
+                .iter()
+                .map(|g| g.as_ref().map(WriteGuard::another))
+                .collect(),
+            background: self.background,
+        }
+    }
 }
 
 /// A second count of an admission's writes, for a commit that runs in its
@@ -652,13 +689,59 @@ impl Admitted {
         }
     }
 
+    /// The count that a commit of a background admission's write holds to
+    /// its end; `None` for a request's or a job hold's (the writer passes its own).
+    pub fn commit_counted(&self) -> Option<Counted> {
+        self.background
+            .then(|| Counted::By(Arc::new(self.commit_count())))
+    }
+
     /// Does this admission cover writes into `bucket`?
     /// Names compare trimmed and case-insensitive, as the rule's write
     /// buckets are built (`lifecycle::planner::rule_write_buckets` trims).
     pub fn covers(&self, bucket: &str) -> bool {
-        self.buckets
-            .iter()
-            .any(|b| b.trim().eq_ignore_ascii_case(bucket.trim()))
+        self.kind_for(bucket).is_some()
+    }
+
+    /// The kind of write admitted into `bucket`: a store covers a delete too
+    /// (its verdict asks every gate a delete asks).
+    pub fn kind_for(&self, bucket: &str) -> Option<WriteKind> {
+        #[cfg(test)]
+        if self.targets.iter().any(|(b, _)| b == ANY_BUCKET_FOR_TEST) {
+            return Some(WriteKind::Store);
+        }
+        let mut found = None;
+        for (b, kind) in &self.targets {
+            if b.trim().eq_ignore_ascii_case(bucket.trim()) {
+                found = Some(match (found, kind) {
+                    (Some(WriteKind::Store), _) | (_, WriteKind::Store) => WriteKind::Store,
+                    _ => WriteKind::FreesSpace,
+                });
+            }
+        }
+        found
+    }
+
+    /// Does this admission cover a write of `kind` into `bucket`?
+    pub fn covers_write(&self, bucket: &str, kind: WriteKind) -> bool {
+        matches!(
+            (self.kind_for(bucket), kind),
+            (Some(WriteKind::Store), _) | (Some(WriteKind::FreesSpace), WriteKind::FreesSpace)
+        )
+    }
+
+    /// THE check of an engine write: a write outside its admission is a bug,
+    /// loud in tests and logged in production (refusing it there would lose
+    /// data that the caller believes written).
+    pub fn check(&self, bucket: &str, kind: WriteKind) {
+        let ok = self.covers_write(bucket, kind);
+        debug_assert!(
+            ok,
+            "a {kind:?} write into '{bucket}' outside its admission {self:?}"
+        );
+        if !ok {
+            tracing::error!("{kind:?} write into '{bucket}' outside its admission {self:?}");
+        }
     }
 }
 
@@ -711,16 +794,27 @@ pub fn admit_buckets(
             return Err(refusal); // `guards` drop: no longer counted.
         }
     }
-    Ok(Admitted::new(buckets.iter().map(|(b, _)| *b), guards))
+    let mut admitted = Admitted::new(buckets, guards);
+    admitted.background = true;
+    Ok(admitted)
 }
 
 impl Admitted {
     /// THE constructor (source guard `admitted_has_one_constructor`).
-    fn new<'a>(buckets: impl Iterator<Item = &'a str>, guards: Vec<Option<WriteGuard>>) -> Self {
+    fn new(targets: &[(&str, WriteKind)], guards: Vec<Option<WriteGuard>>) -> Self {
         Admitted {
-            buckets: buckets.map(str::to_string).collect(),
+            targets: targets.iter().map(|(b, k)| (b.to_string(), *k)).collect(),
             guards,
+            background: false,
         }
+    }
+
+    /// The writes of a maintenance job (re-encrypt, migrate, backfill) into
+    /// the bucket that its own row holds: the gate refuses every admission
+    /// there, so the job's walk asks what refuses it (`WalkStep::refused`).
+    /// Source guard `job_holds_are_named_only_by_the_holding_jobs`.
+    pub(crate) fn job_hold(targets: &[(&str, WriteKind)]) -> Self {
+        Self::new(targets, targets.iter().map(|_| None).collect())
     }
 
     /// The quota gate of a write of `incoming` bytes of `key` into
@@ -739,14 +833,12 @@ impl Admitted {
             .await
     }
 
-    /// An admission of writes under test, counted by nothing (leaked, so a
-    /// detached test future may hold it).
+    /// THE admission of test code: every bucket, every kind, counted by
+    /// nothing (leaked, so a detached test future may hold it).
     #[cfg(test)]
-    pub(crate) fn for_test(buckets: &[&str]) -> &'static Self {
-        Box::leak(Box::new(Self {
-            buckets: buckets.iter().map(|b| b.to_string()).collect(),
-            guards: vec![],
-        }))
+    pub(crate) fn for_test() -> &'static Self {
+        static ANY: std::sync::OnceLock<Admitted> = std::sync::OnceLock::new();
+        ANY.get_or_init(|| Self::new(&[(ANY_BUCKET_FOR_TEST, WriteKind::Store)], vec![None]))
     }
 }
 
@@ -937,7 +1029,7 @@ impl crate::api::handlers::AppState {
             }
         }
         Ok(Admitted::new(
-            targets.iter().map(|(b, _)| *b),
+            targets,
             targets.iter().map(|_| None).collect(),
         ))
     }
@@ -1659,26 +1751,6 @@ mod tests {
         }
     }
 
-    /// Source guard: replication and lifecycle ask `write_blocked` (the
-    /// maintenance job AND the encryption witness), never `is_busy` alone.
-    #[test]
-    fn background_writers_ask_write_blocked() {
-        let mut offenders = Vec::new();
-        for src in crate::source_scan::ast::src() {
-            if !(src.rel.starts_with("src/replication") || src.rel.starts_with("src/lifecycle")) {
-                continue;
-            }
-            // A method call or the UFCS form `WriteGate::is_busy(&g, b)`.
-            if src.prod.calls_named("is_busy").next().is_some() {
-                offenders.push(src.rel.clone());
-            }
-        }
-        assert!(
-            offenders.is_empty(),
-            "use WriteGate::write_blocked: {offenders:?}"
-        );
-    }
-
     /// Does the fn `name` of the source file `rel` take a `DestWrite`
     /// parameter? (Its signature text: the exemption holds only while the
     /// type is there.)
@@ -1711,7 +1783,7 @@ mod tests {
         "the batch runs in a detached task that holds the request's count",
     )];
 
-    /// Code exempt from [`background_writers_are_admitted`], with why.
+    /// Code exempt from [`request_writers_are_counted`], with why.
     const ADMISSION_EXEMPT: [(&str, &str); 4] = [
         ("src/deltaglider/", "the engine: its callers are admitted"),
         ("src/storage/", "the backends: below the engine"),
@@ -1733,7 +1805,7 @@ mod tests {
 
     /// The writers the gate must count, found in `src`: every call of a
     /// `transfer::copy_object_*` fn and every `delete_batch` (method, UFCS
-    /// path, or a `use … as alias` of either), but the proof-taking ones of
+    /// path, or a `use … as alias` of either), but the bounded copies of
     /// `transfer::admitted`.
     fn writer_calls(src: &crate::source_scan::ast::Source) -> Vec<&crate::source_scan::ast::Call> {
         let aliases: Vec<&str> = src
@@ -1782,27 +1854,7 @@ mod tests {
         rel.starts_with("src/replication/") || rel.starts_with("src/lifecycle/")
     }
 
-    /// The writes of `transfer::admitted`, each of which takes an [`Admitted`] proof.
-    const ADMITTED_WRITES: [&str; 4] = [
-        "copy_known",
-        "copy_from",
-        "copy_with_retries",
-        "delete_batch",
-    ];
-
-    fn admitted_writes(src: &crate::source_scan::ast::Source) -> usize {
-        src.prod
-            .calls
-            .iter()
-            .filter(|c| {
-                !c.method
-                    && c.segs.iter().any(|s| s == "admitted")
-                    && ADMITTED_WRITES.iter().any(|n| c.named(n))
-            })
-            .count()
-    }
-
-    /// Offenders of the rule (see [`background_writers_are_admitted`]).
+    /// Offenders of the rule (see [`request_writers_are_counted`]).
     fn unadmitted(sources: &[crate::source_scan::ast::Source]) -> Vec<String> {
         let mut offenders = Vec::new();
         for src in sources {
@@ -1819,29 +1871,12 @@ mod tests {
                     src.rel
                 ));
             }
-            let writers = writer_calls(src);
-            let lines: Vec<usize> = writers.iter().map(|c| c.line).collect();
+            // A background writer's permit carries its count (`commit_counted`,
+            // `background_permits_are_counted`).
             if background(&src.rel) {
-                // A background writer writes only through `admitted::*`: the
-                // proof is borrowed at the write, so the admission is alive
-                // there (a dropped guard does not compile).
-                if !lines.is_empty() {
-                    offenders.push(format!(
-                        "{}:{lines:?} writes without an Admitted proof (use transfer::admitted)",
-                        src.rel
-                    ));
-                }
-                if let Some(c) = src.prod.calls_named("begin_write").next() {
-                    offenders.push(format!(
-                        "{}:{} counts with begin_write and skips the re-check (use admit_all)",
-                        src.rel, c.line
-                    ));
-                }
                 continue;
             }
-            if lines.is_empty() {
-                continue;
-            }
+            let writers = writer_calls(src);
             // A request-scoped writer (S3 adapter, admin bulk loops, which
             // check the gate per item after counting) counts in the module
             // or one inside it.
@@ -1935,16 +1970,14 @@ mod tests {
         );
     }
 
-    /// Source guard (F9): every non-engine module that writes through
+    /// Source guard (F9): every request-scoped module that writes through
     /// `transfer::copy_object_*` or `delete_batch` is counted by the gate,
-    /// so a maintenance job's `drain_inflight_writes` waits for it. The
-    /// event consumer's copies and both mirror-delete paths were not, and
-    /// the drain saw 0 while they wrote. A background writer (replication,
-    /// lifecycle) writes only through `transfer::admitted`, whose every write
-    /// borrows the `Admitted` proof that `admit_all` (count, then check)
-    /// makes; it never counts with a bare `begin_write`.
+    /// so a maintenance job's `drain_inflight_writes` waits for it. A
+    /// background writer (replication, lifecycle) is exempt: its permit
+    /// carries the count (`background_permits_are_counted`). No admission
+    /// of a bucket passes a literal `None` gate (an uncounted permit).
     #[test]
-    fn background_writers_are_admitted() {
+    fn request_writers_are_counted() {
         let sources = crate::source_scan::ast::src();
         let offenders = unadmitted(sources);
         assert!(
@@ -1952,73 +1985,50 @@ mod tests {
             "writers the maintenance gate does not count: {offenders:?}"
         );
         // The scan sees the writers it is about (not vacuous).
-        let with = |f: &dyn Fn(&crate::source_scan::ast::Source) -> bool| -> Vec<&str> {
-            sources
-                .iter()
-                .filter(|s| f(s))
-                .map(|s| s.rel.as_str())
-                .collect()
-        };
-        let admitted_writers = with(&|s| admitted_writes(s) > 0);
-        for expected in [
-            "src/replication/event_consumer.rs",
-            "src/replication/mirror_delete.rs",
-            "src/replication/worker.rs",
-            "src/lifecycle/worker.rs",
-        ] {
-            assert!(
-                admitted_writers.contains(&expected),
-                "the scan missed {expected}: {admitted_writers:?}"
-            );
-        }
-        let request_writers = with(&|s| !writer_calls(s).is_empty());
+        let request_writers: Vec<&str> = sources
+            .iter()
+            .filter(|s| !writer_calls(s).is_empty())
+            .map(|s| s.rel.as_str())
+            .collect();
         for expected in ["src/api/admin/objects.rs", "src/s3_adapter_s3s/object.rs"] {
             assert!(
                 request_writers.contains(&expected),
                 "the scan missed {expected}: {request_writers:?}"
             );
         }
-        // A background writer that writes directly or counts bare is caught,
-        // wherever its admission is; a request writer without a count too.
+        // A request writer without a count is caught, an aliased import and
+        // the UFCS form too; a background writer is not (its permit counts).
         let fixture = [
             crate::source_scan::ast::parse(
                 "src/replication/x.rs",
-                "async fn f(e: E, g: G) { let _w = g.admit_background_write(b); \
-                 crate::transfer::copy_object_from(e, r, None).await; }",
-            ),
-            crate::source_scan::ast::parse(
-                "src/lifecycle/y.rs",
-                "async fn f(e: E, g: G) { let _w = g.begin_write(b); \
-                 admitted::delete_batch(&p, e, b, v, h).await; }",
-            ),
-            crate::source_scan::ast::parse(
-                "src/replication/ok.rs",
-                "async fn f(e: E, g: G) { let p = admit_all(g, &[b])?; \
-                 admitted::copy_known(&p, e, r, None, None).await; }",
+                "async fn f(e: E, p: P) { crate::transfer::copy_object_from(e, r, None).await; }",
             ),
             crate::source_scan::ast::parse(
                 "src/api/admin/z.rs",
-                "async fn f(e: E) { e.delete_batch(b, v, h).await; }",
+                "async fn f(e: E) { e.delete_batch(p, b, v, h).await; }",
             ),
-            // An aliased import and the UFCS form are writers too.
             crate::source_scan::ast::parse(
-                "src/replication/alias.rs",
+                "src/api/admin/ok.rs",
+                "async fn f(e: E, g: G) { let _w = g.begin_write(b); \
+                 e.delete_batch(p, b, v, h).await; }",
+            ),
+            crate::source_scan::ast::parse(
+                "src/api/admin/alias.rs",
                 "use crate::transfer::copy_object_known as cp; \
-                 async fn f(e: E, g: G) { let _p = admit_all(g, &[b])?; cp(e, r, None, None).await; }",
+                 async fn f(e: E) { cp(e, r, None, None).await; }",
             ),
             crate::source_scan::ast::parse(
-                "src/lifecycle/ufcs.rs",
-                "async fn f(e: E, g: G) { let _p = admit_all(g, &[b])?; \
-                 DynEngine::delete_batch(&e, b, v, h).await; }",
+                "src/api/admin/ufcs.rs",
+                "async fn f(e: E) { DynEngine::delete_batch(&e, p, b, v, h).await; }",
             ),
             // The count in ANOTHER function of the module does not cover
             // the write.
             crate::source_scan::ast::parse(
                 "src/api/admin/w.rs",
                 "async fn count(g: G) { let _w = g.begin_write(b); } \
-                 async fn f(e: E) { e.delete_batch(b, v, h).await; }",
+                 async fn f(e: E) { e.delete_batch(p, b, v, h).await; }",
             ),
-            // A literal `None` gate for a bucket is an uncounted proof; an
+            // A literal `None` gate for a bucket is an uncounted permit; an
             // admission of no bucket is not.
             crate::source_scan::ast::parse(
                 "src/replication/none.rs",
@@ -2034,20 +2044,113 @@ mod tests {
         assert_eq!(
             files,
             [
-                "src/replication/x.rs",
-                "src/lifecycle/y.rs",
                 "src/api/admin/z.rs",
-                "src/replication/alias.rs",
-                "src/lifecycle/ufcs.rs",
+                "src/api/admin/alias.rs",
+                "src/api/admin/ufcs.rs",
                 "src/api/admin/w.rs",
                 "src/replication/none.rs",
             ],
             "{caught:?}"
         );
         assert!(
-            caught[6].contains("[1, 2]"),
+            caught[4].contains("[1, 2]"),
             "the two uncounted ones: {caught:?}"
         );
+    }
+
+    /// Calls in `src` that make an uncounted permit: a request admission
+    /// (`.admit(..)`), a delete-job page (`admit_page`) or a job hold.
+    fn uncounted_permits(src: &crate::source_scan::ast::Source) -> Vec<String> {
+        src.prod
+            .calls
+            .iter()
+            .filter(|c| {
+                (c.method && c.name == "admit") || c.named("admit_page") || c.named("job_hold")
+            })
+            .map(|c| format!("{} {}", c.line, c.name))
+            .collect()
+    }
+
+    /// Source guard: replication and lifecycle write only with a permit of
+    /// `admit_buckets` (`admit_all`, `admit_stores`, `admit_background*`),
+    /// whose count the engine and `transfer` hold to the end of every commit
+    /// (`Admitted::commit_counted`). Replaces the call-site rule that they
+    /// write only through `transfer::admitted` and never count bare.
+    #[test]
+    fn background_permits_are_counted() {
+        let offenders: Vec<String> = crate::source_scan::ast::src()
+            .iter()
+            .filter(|s| background(&s.rel))
+            .flat_map(|s| {
+                uncounted_permits(s)
+                    .into_iter()
+                    .map(move |h| format!("{}:{h}", s.rel))
+            })
+            .collect();
+        assert!(
+            offenders.is_empty(),
+            "a background writer makes an uncounted permit: {offenders:?}"
+        );
+        let fixture = crate::source_scan::ast::parse(
+            "src/lifecycle/x.rs",
+            "fn f(s: S) { let p = s.admit(Writer::Admin, &t)?; let q = admit_all(g, &[b])?;\n\
+             let h = Admitted::job_hold(&t); }",
+        );
+        assert_eq!(
+            uncounted_permits(&fixture),
+            ["1 admit", "2 Admitted::job_hold"]
+        );
+    }
+
+    /// Source guard: the named internal permits stay with the jobs they are
+    /// for. A job hold (`Admitted::job_hold`) only in the maintenance jobs
+    /// whose row holds the bucket's gate (re-encrypt, migrate, backfill); a
+    /// page permit (`WriteGate::admit_page`) only in the delete job.
+    #[test]
+    fn job_holds_are_named_only_by_the_holding_jobs() {
+        let named = |name: &'static str| {
+            move |s: &crate::source_scan::ast::Source| -> Vec<String> {
+                s.prod
+                    .calls_named(name)
+                    .map(|c| c.line.to_string())
+                    .collect()
+            }
+        };
+        let holds = crate::source_scan::ast::outside(
+            &[
+                "src/maintenance/gate.rs",
+                "src/maintenance/worker.rs",
+                "src/maintenance/migrate.rs",
+                "src/maintenance/backfill.rs",
+            ],
+            named("job_hold"),
+        );
+        assert!(holds.is_empty(), "job_hold outside its jobs: {holds:?}");
+        let pages = crate::source_scan::ast::outside(
+            &["src/maintenance/gate.rs", "src/maintenance/delete.rs"],
+            named("admit_page"),
+        );
+        assert!(
+            pages.is_empty(),
+            "admit_page outside the delete job: {pages:?}"
+        );
+        // The scan sees the holds it is about (not vacuous).
+        let in_jobs: Vec<&str> = crate::source_scan::ast::src()
+            .iter()
+            .filter(|s| !named("job_hold")(s).is_empty() || !named("admit_page")(s).is_empty())
+            .map(|s| s.rel.as_str())
+            .collect();
+        for expected in [
+            "src/maintenance/worker.rs",
+            "src/maintenance/migrate.rs",
+            "src/maintenance/backfill.rs",
+            "src/maintenance/delete.rs",
+        ] {
+            assert!(
+                in_jobs.contains(&expected),
+                "the scan missed {expected}: {in_jobs:?}"
+            );
+        }
     }
 
     /// The admission counts BEFORE it asks: a refusal leaves no count, an

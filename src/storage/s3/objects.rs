@@ -955,7 +955,14 @@ mod one_retry_layer_tests {
         fake.fail("PUT", "b/", 503, "SlowDown", u32::MAX);
         fake.clear();
         let stored = engine
-            .store("b", "photo.jpg", b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "photo.jpg",
+                b"x",
+                None,
+                Default::default(),
+            )
             .await;
         assert!(stored.is_err());
         let sent = puts(&fake, "/b/");

@@ -1289,6 +1289,7 @@ mod legacy_usage_tests {
         for i in 0..5 {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "b",
                     &format!("o/pic-{i}.jpg"),
                     b"x",

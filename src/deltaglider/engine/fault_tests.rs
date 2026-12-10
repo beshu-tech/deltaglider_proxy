@@ -64,7 +64,14 @@ async fn reclaim_keeps_the_reference_of_an_unreadable_delta() {
     let base = noise(1, 200_000);
     for (key, seed) in [("rel/a.zip", 1u8), ("rel/b.zip", 2), ("rel/c.zip", 3)] {
         engine
-            .store("b", key, &near(&base, seed), None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                &near(&base, seed),
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
     }
@@ -74,6 +81,7 @@ async fn reclaim_keeps_the_reference_of_an_unreadable_delta() {
     xattr::set(&a, crate::storage::xattr_meta::XATTR_NAME, b"not json {{{").unwrap();
     engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "rel/b.zip",
             crate::maintenance::gate::Counted::for_test(),
@@ -82,6 +90,7 @@ async fn reclaim_keeps_the_reference_of_an_unreadable_delta() {
         .unwrap();
     engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "rel/c.zip",
             crate::maintenance::gate::Counted::for_test(),
@@ -106,11 +115,25 @@ async fn an_io_error_on_metadata_is_not_an_absent_object() {
     let (_dir, engine, faults) = faulty_engine().await;
     let base = noise(2, 200_000);
     engine
-        .store("b", "v/app-1.zip", &base, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "v/app-1.zip",
+            &base,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     engine
-        .store("b", "v/app-2.zip", &near(&base, 5), None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "v/app-2.zip",
+            &near(&base, 5),
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     engine.metadata_cache.invalidate("b", "v/app-2.zip");
@@ -122,6 +145,7 @@ async fn an_io_error_on_metadata_is_not_an_absent_object() {
     );
     let del = engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "v/app-2.zip",
             crate::maintenance::gate::Counted::for_test(),
@@ -149,7 +173,14 @@ async fn delta_object(
     let (dir, engine, faults) = faulty_engine_with(make).await;
     let v2 = noise(3, 200_000);
     engine
-        .store("b", "p/k.zip", &v2, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "p/k.zip",
+            &v2,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     let head = engine.head("b", "p/k.zip").await.unwrap();
@@ -216,6 +247,7 @@ async fn a_conditional_delete_keeps_a_sibling_written_after_its_check() {
     };
     let out = engine
         .delete_if(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "p/k.zip",
             still_ours,
@@ -246,6 +278,7 @@ async fn a_conditional_delete_stops_when_its_sibling_changes() {
     );
     let out = engine
         .delete_if(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "p/k.zip",
             |_: &FileMetadata| true,
@@ -273,6 +306,7 @@ async fn a_failed_sibling_cleanup_fails_the_delete() {
     faults.arm(FaultPoint::DeletePassthrough, "b/p/k.zip", Fault::Throttled);
     let del = engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "p/k.zip",
             crate::maintenance::gate::Counted::for_test(),
@@ -310,6 +344,7 @@ async fn a_failed_delete_of_the_newest_variant_keeps_the_object() {
     faults.arm(FaultPoint::DeleteDelta, "b/p/k.zip", Fault::Io);
     let del = engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "p/k.zip",
             crate::maintenance::gate::Counted::for_test(),
@@ -322,6 +357,7 @@ async fn a_failed_delete_of_the_newest_variant_keeps_the_object() {
     assert!(engine.retrieve("b", "p/k.zip").await.unwrap().0 == v2);
     engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "p/k.zip",
             crate::maintenance::gate::Counted::for_test(),
@@ -345,7 +381,14 @@ async fn a_reference_stat_error_is_not_absent() {
     let base = noise(5, 200_000);
     for (key, seed) in [("rel/a.zip", 1u8), ("rel/b.zip", 2)] {
         engine
-            .store("b", key, &near(&base, seed), None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                &near(&base, seed),
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
     }
@@ -363,7 +406,14 @@ async fn a_reference_stat_error_is_not_absent() {
     let saved = xattr::get(&path, name).unwrap().unwrap();
     xattr::set(&path, name, b"{unreadable").unwrap();
     let put = engine
-        .store("b", "rel/c.zip", &noise(6, 200_000), None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/c.zip",
+            &noise(6, 200_000),
+            None,
+            HashMap::new(),
+        )
         .await;
     xattr::set(&path, name, &saved).unwrap();
     assert!(put.is_err(), "the PUT went on past a failed reference read");
@@ -397,13 +447,21 @@ async fn an_unreadable_deltaspace_dir_keeps_its_reference() {
     let base = noise(7, 200_000);
     for (key, seed) in [("rel/a.zip", 1u8), ("rel/b.zip", 2)] {
         engine
-            .store("b", key, &near(&base, seed), None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                &near(&base, seed),
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
     }
     let fault = fail_io(&dir.path().join("b/deltaspaces/rel"), libc::EIO);
     engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "rel/a.zip",
             crate::maintenance::gate::Counted::for_test(),
@@ -426,6 +484,7 @@ async fn a_sibling_disk_error_does_not_pass_for_deleted() {
     let fault = fail_io(&dir.path().join("b/deltaspaces/p/k.zip"), libc::EIO);
     let del = engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "p/k.zip",
             crate::maintenance::gate::Counted::for_test(),
@@ -449,6 +508,7 @@ async fn passthrough_writes_into_one_folder_run_at_once() {
     // The folder exists and has a reference.bin (a delta baseline).
     engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "d/base.zip",
             &noise(1, 64 * 1024),
@@ -462,6 +522,7 @@ async fn passthrough_writes_into_one_folder_run_at_once() {
         let e = engine.clone();
         tokio::spawn(async move {
             e.store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &format!("d/p{i}.jpg"),
                 &noise(i, 1024),
@@ -480,9 +541,16 @@ async fn passthrough_writes_into_one_folder_run_at_once() {
     let same = (0..4).map(|i| {
         let e = engine.clone();
         tokio::spawn(async move {
-            e.store("b", "d/same.jpg", &noise(i, 1024), None, HashMap::new())
-                .await
-                .unwrap();
+            e.store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "d/same.jpg",
+                &noise(i, 1024),
+                None,
+                HashMap::new(),
+            )
+            .await
+            .unwrap();
         })
     });
     futures::future::join_all(same).await;
@@ -503,7 +571,14 @@ async fn delete_bucket_reclaims_an_orphan_reference() {
     let base = noise(7, 200_000);
     for (key, seed) in [("rel/a.zip", 1u8), ("rel/b.zip", 2)] {
         engine
-            .store("b", key, &near(&base, seed), None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                &near(&base, seed),
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
     }
@@ -514,7 +589,11 @@ async fn delete_bucket_reclaims_an_orphan_reference() {
         "fixture: the folder keeps its reference.bin alone"
     );
     engine
-        .delete_bucket("b", &crate::maintenance::gate::Counted::for_test())
+        .delete_bucket(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            &crate::maintenance::gate::Counted::for_test(),
+        )
         .await
         .unwrap();
     assert!(
@@ -533,7 +612,14 @@ async fn delete_bucket_keeps_the_reference_of_a_put_in_flight() {
     let engine = Arc::new(engine);
     let base = noise(8, 200_000);
     engine
-        .store("b", "rel/a.zip", &near(&base, 1), None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/a.zip",
+            &near(&base, 1),
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     engine.delete_in_sweep("b", "rel/a.zip").await.unwrap();
@@ -547,8 +633,12 @@ async fn delete_bucket_keeps_the_reference_of_a_put_in_flight() {
             let (e, tx) = (e.clone(), tx.clone());
             Box::pin(async move {
                 let task = tokio::spawn(async move {
-                    e.delete_bucket("b", &crate::maintenance::gate::Counted::for_test())
-                        .await
+                    e.delete_bucket(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        &crate::maintenance::gate::Counted::for_test(),
+                    )
+                    .await
                 });
                 // Room for a DeleteBucket that does not wait for the lock
                 // to finish before the PUT writes its delta.
@@ -559,7 +649,14 @@ async fn delete_bucket_keeps_the_reference_of_a_put_in_flight() {
     );
     let v2 = near(&base, 2);
     let put = engine
-        .store("b", "rel/b.zip", &v2, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/b.zip",
+            &v2,
+            None,
+            HashMap::new(),
+        )
         .await;
     assert_eq!(faults.fired(FaultPoint::PutDelta, "b/rel/b.zip"), 1);
     let deleted = rx.await.unwrap().await.unwrap();

@@ -8,7 +8,7 @@
 //! `src/guards/engine.rs` refuses it).
 
 use super::*;
-use crate::maintenance::gate::Counted;
+use crate::maintenance::gate::{Admitted, Counted, WriteKind};
 use crate::storage::ObjectVariant;
 use futures::FutureExt;
 
@@ -211,11 +211,15 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
     #[instrument(skip(self))]
     pub async fn delete(
         &self,
+        admitted: &Admitted,
         bucket: &str,
         key: &str,
         counted: Counted,
     ) -> Result<FileMetadata, EngineError> {
-        match self.delete_one(bucket, DeleteItem::new(key), counted).await {
+        match self
+            .delete_one(admitted, bucket, DeleteItem::new(key), counted)
+            .await
+        {
             DeleteOutcome::Deleted(meta) => Ok(*meta),
             DeleteOutcome::Failed(e) => Err(e),
             // NotFound (Changed and Skipped need a condition or a hook).
@@ -235,6 +239,7 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
     #[instrument(skip(self, still_ours, counted))]
     pub async fn delete_if(
         &self,
+        admitted: &Admitted,
         bucket: &str,
         key: &str,
         still_ours: impl Fn(&FileMetadata) -> bool + Send + Sync + 'static,
@@ -242,7 +247,12 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
     ) -> Result<ConditionalDelete, EngineError> {
         Ok(
             match self
-                .delete_one(bucket, DeleteItem::only_if(key, still_ours), counted)
+                .delete_one(
+                    admitted,
+                    bucket,
+                    DeleteItem::only_if(key, still_ours),
+                    counted,
+                )
                 .await
             {
                 DeleteOutcome::Deleted(meta) => ConditionalDelete::Deleted(meta),
@@ -254,9 +264,15 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
     }
 
     /// One key through [`Self::delete_batch`].
-    async fn delete_one(&self, bucket: &str, item: DeleteItem, counted: Counted) -> DeleteOutcome {
+    async fn delete_one(
+        &self,
+        admitted: &Admitted,
+        bucket: &str,
+        item: DeleteItem,
+        counted: Counted,
+    ) -> DeleteOutcome {
         let mut outcomes = self
-            .delete_batch(bucket, vec![item], DeleteHooks::new(counted))
+            .delete_batch(admitted, bucket, vec![item], DeleteHooks::new(counted))
             .await;
         // One outcome per item.
         outcomes.pop().unwrap_or(DeleteOutcome::Skipped)
@@ -290,11 +306,18 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
     /// in a spawned task and awaits that.
     pub async fn delete_batch(
         &self,
+        admitted: &Admitted,
         bucket: &str,
         items: Vec<DeleteItem>,
         hooks: DeleteHooks<'_>,
     ) -> Vec<DeleteOutcome> {
         use futures::StreamExt;
+        admitted.check(bucket, WriteKind::FreesSpace);
+        let kind = admitted.kind_for(bucket);
+        let hooks = match admitted.commit_counted() {
+            Some(counted) => DeleteHooks { counted, ..hooks },
+            None => hooks,
+        };
         let mut outcomes: Vec<Option<DeleteOutcome>> =
             std::iter::repeat_with(|| None).take(items.len()).collect();
         let mut folders: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
@@ -311,7 +334,7 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
         let items = &items;
         let done: Vec<Vec<(usize, DeleteOutcome)>> = futures::stream::iter(folders)
             .map(|(deltaspace_id, indexes)| {
-                self.delete_folder_items(bucket, deltaspace_id, indexes, items, &hooks)
+                self.delete_folder_items(kind, bucket, deltaspace_id, indexes, items, &hooks)
             })
             .buffer_unordered(BULK_DELETE_CONCURRENCY)
             .collect()
@@ -330,6 +353,7 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
     /// another; then the folder's reclaim when a key went (or was gone).
     async fn delete_folder_items(
         &self,
+        kind: Option<WriteKind>,
         bucket: &str,
         deltaspace_id: String,
         indexes: Vec<usize>,
@@ -344,7 +368,7 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
         for i in indexes {
             let item = &items[i];
             let outcome = if hooks.proceeds() {
-                self.delete_item(bucket, item, hooks).await
+                self.delete_item(kind, bucket, item, hooks).await
             } else {
                 DeleteOutcome::Skipped
             };
@@ -382,6 +406,7 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
     /// still land, nor skips the bookkeeping of one that did.
     async fn delete_item(
         &self,
+        kind: Option<WriteKind>,
         bucket: &str,
         item: &DeleteItem,
         hooks: &DeleteHooks<'_>,
@@ -392,7 +417,7 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
         crate::transfer::detached_commit(hooks.counted.clone(), None, move |ticket| {
             async move {
                 let result = engine
-                    .delete_inner(&ticket, &bucket, &key, still_ours.as_deref())
+                    .delete_inner(kind, &ticket, &bucket, &key, still_ours.as_deref())
                     .await;
                 let outcome = match result {
                     Ok(ConditionalDelete::Deleted(meta)) => DeleteOutcome::Deleted(meta),
@@ -421,7 +446,8 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
         key: &str,
     ) -> Result<FileMetadata, EngineError> {
         match crate::transfer::inline_commit(|ticket| async move {
-            self.delete_inner(&ticket, bucket, key, None).await
+            self.delete_inner(Some(WriteKind::FreesSpace), &ticket, bucket, key, None)
+                .await
         })
         .await?
         {
@@ -578,6 +604,7 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
     /// such object. The counter forgets the object before this returns.
     async fn delete_inner(
         &self,
+        kind: Option<WriteKind>,
         ticket: &crate::transfer::CommitTicket,
         bucket: &str,
         key: &str,
@@ -593,7 +620,7 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
         // prevent races with concurrent store/delete operations that may
         // create or clean up the reference.
         let _object_lock = self
-            .lock_object_write(bucket, key, crate::types::WriteOrigin::Client)
+            .lock_admitted(kind, bucket, key, crate::types::WriteOrigin::Client)
             .await;
         let _guard = self.acquire_prefix_lock(bucket, &deltaspace_id).await;
 

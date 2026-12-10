@@ -104,7 +104,14 @@ async fn a_rescan_reads_an_overwritten_object_again() {
     let keep = rule("keep-all", "30d");
     run(&engine, &keep).await;
     engine
-        .store("b", &keys[1], b"a new generation", None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            &keys[1],
+            b"a new generation",
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     engine.metadata_cache().invalidate_all();
@@ -269,7 +276,14 @@ async fn a_cold_preview_after_a_restart_sends_no_head() {
     // An overwrite (a new stored object) is read again; only it.
     let keys = store_deltas(&after, "run", 1).await;
     after
-        .store("b", &keys[0], b"a new generation", None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            &keys[0],
+            b"a new generation",
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     let again = engine_at(&endpoint).await;

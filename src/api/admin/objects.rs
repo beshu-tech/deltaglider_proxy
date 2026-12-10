@@ -769,6 +769,7 @@ fn counts_as_deleted(outcome: &crate::deltaglider::DeleteOutcome) -> bool {
 /// [`DynEngine::delete_batch`]: crate::deltaglider::DynEngine::delete_batch
 pub(crate) async fn run_bulk_delete(
     s3: &Arc<AppState>,
+    permit: &crate::maintenance::gate::Admitted,
     bucket: &str,
     keys: &[AdminObjectPath],
     actor: &BulkActor,
@@ -818,6 +819,7 @@ pub(crate) async fn run_bulk_delete(
     };
     let done = engine
         .delete_batch(
+            permit,
             bucket,
             batch
                 .iter()
@@ -1969,6 +1971,7 @@ mod tests {
 
             let res = run_bulk_delete(
                 &state,
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
                 &BulkActor::Unrestricted,
@@ -2021,6 +2024,7 @@ mod tests {
 
             let res = run_bulk_delete(
                 &state,
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
                 &BulkActor::Unrestricted,
@@ -2051,6 +2055,7 @@ mod tests {
 
             let res = run_bulk_delete(
                 &state,
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
                 &BulkActor::Unrestricted,
@@ -2111,6 +2116,7 @@ mod tests {
 
             let res = run_bulk_delete(
                 &state,
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
                 &BulkActor::Unrestricted,

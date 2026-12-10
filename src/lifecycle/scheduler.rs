@@ -420,7 +420,14 @@ mod tests {
         let engine = env.state.engine.load();
         engine.create_bucket(bucket).await.unwrap();
         engine
-            .store(bucket, "old/a.txt", b"expired", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                bucket,
+                "old/a.txt",
+                b"expired",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;

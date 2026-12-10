@@ -99,11 +99,27 @@ async fn put_as(
     let ct = Some("application/zip".to_string());
     match path {
         Path::Buffered => match multipart_etag {
-            None => h.engine.store(bucket, key, data, ct, user_meta()).await,
+            None => {
+                h.engine
+                    .store(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        bucket,
+                        key,
+                        data,
+                        ct,
+                        user_meta(),
+                    )
+                    .await
+            }
             Some(e) => {
                 let lock = h
                     .engine
-                    .lock_object_write(bucket, key, crate::types::WriteOrigin::Client)
+                    .lock_object_write(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        bucket,
+                        key,
+                        crate::types::WriteOrigin::Client,
+                    )
                     .await;
                 h.engine
                     .store_with_multipart_etag(
@@ -124,7 +140,12 @@ async fn put_as(
             h.engine
                 .store_spooled_delta(
                     &h.engine
-                        .lock_object_write(bucket, key, crate::types::WriteOrigin::Client)
+                        .lock_object_write(
+                            crate::maintenance::gate::Admitted::for_test(),
+                            bucket,
+                            key,
+                            crate::types::WriteOrigin::Client,
+                        )
                         .await,
                     bucket,
                     key,
@@ -654,7 +675,12 @@ async fn relayed_parts_of_a_delta_candidate_are_stored_as_a_delta() {
     let mpe = "\"0123456789abcdef0123456789abcdef-3\"".to_string();
     let lock = h
         .engine
-        .lock_object_write("b", "rel/b.zip", crate::types::WriteOrigin::Client)
+        .lock_object_write(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/b.zip",
+            crate::types::WriteOrigin::Client,
+        )
         .await;
     let stored = h
         .engine
@@ -697,7 +723,12 @@ async fn relayed_parts_stored_whole_say_why() {
     ] {
         let lock = h
             .engine
-            .lock_object_write("b", key, crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         let size = body.len() as u64;
         let ct = Some("application/zip".to_string());
@@ -768,7 +799,12 @@ async fn a_join_the_spool_cannot_hold_is_stored_whole() {
     let parts = relay(&dir, &body, 1 << 20);
     let mpe = "\"0123456789abcdef0123456789abcdef-3\"".to_string();
     let lock = engine
-        .lock_object_write("b", "rel/b.zip", crate::types::WriteOrigin::Client)
+        .lock_object_write(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/b.zip",
+            crate::types::WriteOrigin::Client,
+        )
         .await;
     let noted = lock.commit_flag();
     let stored = async {
@@ -820,7 +856,12 @@ async fn a_tampered_relay_part_fails_the_store_and_nothing_is_stored() {
         let mpe = "\"0123456789abcdef0123456789abcdef-3\"".to_string();
         let lock = h
             .engine
-            .lock_object_write("b", key, crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         let size = body.len() as u64;
         let err = if delta {

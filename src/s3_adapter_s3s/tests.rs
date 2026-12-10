@@ -1224,7 +1224,14 @@ async fn copy_source_above_the_spool_threshold_streams_to_a_spool() {
         for key in ["a/blob.dat", "a/app.zip"] {
             for (body, spooled) in [(&large, true), (&small, false)] {
                 engine
-                    .store("src", key, body, None, Default::default())
+                    .store(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "src",
+                        key,
+                        body,
+                        None,
+                        Default::default(),
+                    )
                     .await
                     .unwrap();
                 let size = engine.head("src", key).await.unwrap().file_size;
@@ -1248,7 +1255,14 @@ async fn copy_source_above_the_spool_threshold_streams_to_a_spool() {
         // retryable SlowDown, larger or smaller.
         for head_size in [100 * 1024, 300 * 1024] {
             engine
-                .store("src", "a/blob.dat", &large, None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "src",
+                    "a/blob.dat",
+                    &large,
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
             let changed = read_copy_source(&engine, "src", "a/blob.dat", "dst", head_size).await;

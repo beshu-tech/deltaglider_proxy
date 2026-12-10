@@ -100,6 +100,7 @@ pub(crate) async fn store_client_write(
     let (bucket, key) = (write.bucket.to_string(), write.key.to_string());
     let (body, content_type, user_metadata) = (write.body, write.content_type, write.user_metadata);
     let precondition = write.precondition.clone();
+    let permit = write.permit.clone();
     let unit_state = state.clone();
     // The store and its event are one unit: a dropped request cannot land
     // the object and lose the event.
@@ -107,6 +108,7 @@ pub(crate) async fn store_client_write(
         async move {
             let result = engine
                 .store_conditional(
+                    &permit,
                     &ticket,
                     &bucket,
                     &key,
@@ -172,19 +174,26 @@ pub(crate) async fn store_client_delta_copy(
     );
     let (content_type, user_metadata) = (copy.content_type, copy.user_metadata);
     let inner = copy.commit.clone();
+    let permit = copy.permit.clone();
     // Lock, copy and event are one unit (see `store_client_write`).
     crate::transfer::detached_commit(copy.commit, None, move |_ticket| {
         async move {
             let (sb, sk, db, dk, head, precondition) = owned;
             let guard = std::sync::Arc::new(
                 engine
-                    .lock_and_check(&db, &dk, &precondition, crate::types::WriteOrigin::Client)
+                    .lock_and_check(
+                        &permit,
+                        &db,
+                        &dk,
+                        &precondition,
+                        crate::types::WriteOrigin::Client,
+                    )
                     .await
                     .map_err(S3Error::from)?,
             );
             let result = crate::transfer::client_delta_copy(
                 &engine,
-                &guard,
+                (&permit, &guard),
                 (&sb, &sk),
                 (&db, &dk),
                 &head,
@@ -241,6 +250,7 @@ pub(crate) async fn store_client_server_copy(
     let result = {
         let guard = engine
             .lock_and_check(
+                copy.permit,
                 copy.bucket,
                 copy.key,
                 copy.precondition,
@@ -319,7 +329,13 @@ pub(crate) async fn store_client_multipart_admit(
     Ok(state
         .engine
         .load()
-        .lock_and_check(bucket, key, precondition, crate::types::WriteOrigin::Client)
+        .lock_and_check(
+            permit,
+            bucket,
+            key,
+            precondition,
+            crate::types::WriteOrigin::Client,
+        )
         .await?)
 }
 
@@ -776,7 +792,7 @@ mod write_path_tests {
         store_client_write(
             state,
             ClientWrite {
-                permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
+                permit: crate::maintenance::gate::Admitted::for_test(),
                 bucket: "b",
                 key,
                 body: crate::deltaglider::ingest::IngestedBody::hashed_from_bytes(
@@ -982,7 +998,7 @@ mod dropped_write_tests {
         let write = store_client_write(
             &state,
             ClientWrite {
-                permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
+                permit: crate::maintenance::gate::Admitted::for_test(),
                 bucket: "b",
                 key: "pics/a.jpg",
                 body,
@@ -1009,7 +1025,7 @@ mod dropped_write_tests {
         store_client_write(
             &state,
             ClientWrite {
-                permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
+                permit: crate::maintenance::gate::Admitted::for_test(),
                 bucket: "b",
                 key: "pics/a.jpg",
                 body,
@@ -1036,7 +1052,7 @@ mod dropped_write_tests {
         let copy = store_client_delta_copy(
             &state,
             ClientStoredCopy {
-                permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
+                permit: crate::maintenance::gate::Admitted::for_test(),
                 source: ("b", &keys[0]),
                 bucket: "b",
                 key: "run/copy.zip",
@@ -1064,7 +1080,14 @@ mod dropped_write_tests {
         let (state, fake) = state().await;
         let engine = state.engine.load_full();
         engine
-            .store("b", "pics/a.jpg", &[9u8; 2000], None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "pics/a.jpg",
+                &[9u8; 2000],
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let head = engine.head("b", "pics/a.jpg").await.unwrap();
@@ -1074,7 +1097,7 @@ mod dropped_write_tests {
         let copy = store_client_server_copy(
             &state,
             ClientStoredCopy {
-                permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
+                permit: crate::maintenance::gate::Admitted::for_test(),
                 source: ("b", "pics/a.jpg"),
                 bucket: "b",
                 key: "pics/b.jpg",

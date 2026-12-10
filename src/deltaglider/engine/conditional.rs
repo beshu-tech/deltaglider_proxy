@@ -119,6 +119,8 @@ pub struct ObjectWriteGuard {
     lock: Arc<ObjectWriteLock>,
     /// The object this guard locks, as the engine parses its key.
     object: ObjectKey,
+    /// The kind of write that the lock's admission let into the bucket.
+    admitted: Option<crate::maintenance::gate::WriteKind>,
     /// Who writes under this guard: it picks the write gate of the key.
     origin: crate::types::WriteOrigin,
     /// The object as the precondition check read it under this lock
@@ -163,6 +165,15 @@ impl ObjectWriteGuard {
     /// THE write gate of the key under this guard: the rule of its origin
     /// (`validate_ingest`; a data write also refuses a folder-marker key).
     pub(super) fn gate(&self, data: bool) -> Result<GatedKey<'_>, EngineError> {
+        let stores = self.admitted == Some(crate::maintenance::gate::WriteKind::Store);
+        debug_assert!(
+            stores,
+            "a store into {:?} under a delete's admission",
+            self.object
+        );
+        if !stores {
+            tracing::error!("store into {:?} outside its admission", self.object);
+        }
         let checked = if data {
             self.object.validate_data_ingest(self.origin)
         } else {
@@ -288,6 +299,21 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// the guard of a key and asks for it again waits forever.
     pub async fn lock_object_write(
         &self,
+        admitted: &crate::maintenance::gate::Admitted,
+        bucket: &str,
+        key: &str,
+        origin: crate::types::WriteOrigin,
+    ) -> ObjectWriteGuard {
+        admitted.check(bucket, crate::maintenance::gate::WriteKind::FreesSpace);
+        self.lock_admitted(admitted.kind_for(bucket), bucket, key, origin)
+            .await
+    }
+
+    /// [`Self::lock_object_write`] for an engine entry point that checked its
+    /// admission already: `admitted` is the kind it let into `bucket`.
+    pub(super) async fn lock_admitted(
+        &self,
+        admitted: Option<crate::maintenance::gate::WriteKind>,
         bucket: &str,
         key: &str,
         origin: crate::types::WriteOrigin,
@@ -318,6 +344,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             _guard: guard,
             _window: self.open_write_window(bucket),
             lock: mutex,
+            admitted,
             object,
             origin,
             checked: None,
@@ -396,12 +423,13 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// caller stores while it holds the returned guard.
     pub async fn lock_and_check(
         &self,
+        admitted: &crate::maintenance::gate::Admitted,
         bucket: &str,
         key: &str,
         precondition: &Precondition,
         origin: crate::types::WriteOrigin,
     ) -> Result<ObjectWriteGuard, ConditionalError> {
-        let mut guard = self.lock_object_write(bucket, key, origin).await;
+        let mut guard = self.lock_object_write(admitted, bucket, key, origin).await;
         if !precondition.is_empty() {
             // Fail closed (review C4): only NotFound means "absent". Any
             // other HEAD error used to read as absent, so `If-None-Match: *`
@@ -425,6 +453,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     #[allow(clippy::too_many_arguments)]
     pub async fn store_conditional(
         &self,
+        admitted: &crate::maintenance::gate::Admitted,
         ticket: &crate::transfer::CommitTicket,
         bucket: &str,
         key: &str,
@@ -434,7 +463,13 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         precondition: &Precondition,
     ) -> Result<StoreResult, ConditionalError> {
         let guard = self
-            .lock_and_check(bucket, key, precondition, crate::types::WriteOrigin::Client)
+            .lock_and_check(
+                admitted,
+                bucket,
+                key,
+                precondition,
+                crate::types::WriteOrigin::Client,
+            )
             .await?;
         Ok(self
             .store_ingested(
@@ -566,7 +601,12 @@ mod tests {
     async fn a_guard_covers_its_own_key_only() {
         let (engine, _fake, _usage) = counted_s3_engine().await;
         let guard = engine
-            .lock_object_write("b", "//d/a.txt", crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "//d/a.txt",
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         assert!(guard.covers("b", "d", "a.txt").is_ok());
         assert!(guard.covers("b", "d", "b.txt").is_err());
@@ -661,6 +701,7 @@ mod tests {
         fake.clear();
         let stored = engine
             .store_conditional(
+                crate::maintenance::gate::Admitted::for_test(),
                 &crate::transfer::CommitTicket::for_test(),
                 "b",
                 "img/a.jpg",
@@ -685,6 +726,7 @@ mod tests {
         fake.clear();
         engine
             .store_conditional(
+                crate::maintenance::gate::Admitted::for_test(),
                 &crate::transfer::CommitTicket::for_test(),
                 "b",
                 "img/a.jpg",
@@ -909,21 +951,44 @@ mod tests {
         let (engine, _fake, _usage) = counted_s3_engine().await;
         let engine = Arc::new(engine);
         engine
-            .store("b", "d/other.jpg", b"x", None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "d/other.jpg",
+                b"x",
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
         let held = engine
-            .lock_object_write("b", "d/k.jpg", crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "d/k.jpg",
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         // Writers of the held key wait: a store, a delete, a copy into it.
         let waiting = {
             let e = engine.clone();
-            tokio::spawn(async move { e.store("b", "d/k.jpg", b"one", None, HashMap::new()).await })
+            tokio::spawn(async move {
+                e.store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    "d/k.jpg",
+                    b"one",
+                    None,
+                    HashMap::new(),
+                )
+                .await
+            })
         };
         let deleting = {
             let e = engine.clone();
             tokio::spawn(async move {
                 e.delete(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "b",
                     "d/k.jpg",
                     crate::maintenance::gate::Counted::for_test(),
@@ -937,11 +1002,19 @@ mod tests {
         let deadline = Duration::from_secs(10);
         tokio::time::timeout(deadline, async {
             engine
-                .store("b", "d/a.jpg", b"a", None, HashMap::new())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    "d/a.jpg",
+                    b"a",
+                    None,
+                    HashMap::new(),
+                )
                 .await
                 .unwrap();
             engine
                 .delete(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "b",
                     "d/other.jpg",
                     crate::maintenance::gate::Counted::for_test(),
@@ -949,7 +1022,12 @@ mod tests {
                 .await
                 .unwrap();
             let lock = engine
-                .lock_object_write("b", "d/c.zip", crate::types::WriteOrigin::Client)
+                .lock_object_write(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    "d/c.zip",
+                    crate::types::WriteOrigin::Client,
+                )
                 .await;
             engine
                 .store_known_prior(

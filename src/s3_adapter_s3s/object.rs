@@ -405,7 +405,7 @@ pub(super) async fn delete_object(
 ) -> s3s::S3Result<s3s::S3Response<s3s::dto::DeleteObjectOutput>> {
     let counted = crate::maintenance::gate::request_counted(&req.extensions);
     let input = req.input;
-    let _permit =
+    let permit =
         crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &input.bucket)
             .await?;
     // `DELETE photos/` deletes the folder marker `photos/` only, as on S3
@@ -417,7 +417,7 @@ pub(super) async fn delete_object(
     let (bucket, key, inner) = (input.bucket.clone(), input.key.clone(), counted.clone());
     let result = crate::transfer::detached_commit(counted, None, move |_ticket| {
         async move {
-            let result = engine.delete(&bucket, &key, inner).await;
+            let result = engine.delete(&permit, &bucket, &key, inner).await;
             // Only a REAL delete (Ok) emits an event: a NotFound deleted
             // nothing, so there is nothing for replication to mirror.
             if result.is_ok() {
@@ -461,7 +461,7 @@ pub(super) async fn delete_objects(
     use crate::deltaglider::{DeleteHooks, DeleteItem, DeleteOutcome};
     let headers = req.headers.clone();
     let input = req.input;
-    let _permit =
+    let permit =
         crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &input.bucket)
             .await?;
     validate_delete_objects_count(input.delete.objects.len())?;
@@ -553,6 +553,7 @@ pub(super) async fn delete_objects(
             };
             engine
                 .delete_batch(
+                    &permit,
                     &bucket,
                     keys.into_iter().map(DeleteItem::new).collect(),
                     DeleteHooks {
@@ -1064,7 +1065,14 @@ mod delete_objects_tests {
             for i in 0..25 {
                 let key = format!("f{folder}/img-{i:02}.jpg");
                 engine
-                    .store("b", &key, b"x", None, Default::default())
+                    .store(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        &key,
+                        b"x",
+                        None,
+                        Default::default(),
+                    )
                     .await
                     .unwrap();
                 keys.push(key);

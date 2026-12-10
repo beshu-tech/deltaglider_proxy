@@ -36,6 +36,7 @@ async fn a_batch_checks_each_folder_once() {
 
     let outcomes = engine
         .delete_batch(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             items(&keys),
             crate::deltaglider::DeleteHooks::new(crate::maintenance::gate::Counted::for_test()),
@@ -65,6 +66,7 @@ async fn outcomes_come_back_in_input_order() {
 
     let outcomes = engine
         .delete_batch(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             batch,
             crate::deltaglider::DeleteHooks::new(crate::maintenance::gate::Counted::for_test()),
@@ -108,6 +110,7 @@ async fn a_batch_works_on_several_folders_at_once() {
 
     let outcomes = engine
         .delete_batch(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             items(&keys),
             crate::deltaglider::DeleteHooks::new(crate::maintenance::gate::Counted::for_test()),
@@ -133,6 +136,7 @@ async fn a_retry_reclaims_the_folder_of_keys_already_gone() {
 
     let outcomes = engine
         .delete_batch(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             items(&keys),
             crate::deltaglider::DeleteHooks::new(crate::maintenance::gate::Counted::for_test()),
@@ -169,6 +173,7 @@ async fn each_key_is_reported_as_it_ends() {
 
     engine
         .delete_batch(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             items(&keys),
             DeleteHooks {
@@ -209,6 +214,7 @@ async fn the_post_commit_step_of_a_key_survives_a_cut_caller() {
     let cut = fake
         .cut_at(
             engine.delete_batch(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 items(&keys),
                 DeleteHooks {
@@ -241,6 +247,7 @@ async fn a_batch_told_to_stop_skips_the_rest_and_the_reclaim() {
 
     let outcomes = engine
         .delete_batch(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             items(&keys),
             DeleteHooks {

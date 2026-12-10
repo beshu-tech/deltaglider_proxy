@@ -214,18 +214,18 @@ pub(super) async fn complete_multipart_upload(
     let after = keepalive_after();
     match begin {
         crate::multipart::BeginComplete::AlreadyDone { etag } => {
-            judge_joiner(&svc.state, &input, &etag).await?;
+            judge_joiner(&svc.state, &permit, &input, &etag).await?;
             complete_response(&etag, None)
         }
         crate::multipart::BeginComplete::Join(rx) => {
             // A retry that joins a long store waits as long as the owner
             // does, so it answers with the keepalive too.
-            let (state, joined) = (svc.state.clone(), input.clone());
+            let (state, joined, permit) = (svc.state.clone(), input.clone(), permit.clone());
             let work = async move {
                 let etag = await_completion_outcome(rx)
                     .await
                     .map_err(|failure| failure.to_s3s())?;
-                judge_joiner(&state, &joined, &etag).await?;
+                judge_joiner(&state, &permit, &joined, &etag).await?;
                 Ok((etag, None))
             };
             answer_in_time(
@@ -241,9 +241,14 @@ pub(super) async fn complete_multipart_upload(
             // committed left its object at the key: confirm it, store nothing.
             let mut publisher = Some(publisher);
             if svc.state.multipart.store_was_tried(&input.upload_id) {
-                if let Some(etag) =
-                    adopt_landed_completion(&svc.state, &input, &requested_parts, &mut publisher)
-                        .await
+                if let Some(etag) = adopt_landed_completion(
+                    &svc.state,
+                    &permit,
+                    &input,
+                    &requested_parts,
+                    &mut publisher,
+                )
+                .await
                 {
                     return complete_response(&etag, None);
                 }
@@ -435,6 +440,7 @@ where
 /// delivery is at most once). Takes `publisher`; returns the ETag.
 async fn adopt_landed_completion(
     state: &Arc<AppState>,
+    permit: &crate::maintenance::gate::Admitted,
     input: &s3s::dto::CompleteMultipartUploadInput,
     requested_parts: &[(u32, String)],
     publisher: &mut Option<crate::multipart::CompletionPublisher>,
@@ -447,7 +453,12 @@ async fn adopt_landed_completion(
     )?;
     let engine = state.engine.load_full();
     let _lock = engine
-        .lock_object_write(&input.bucket, &input.key, crate::types::WriteOrigin::Client)
+        .lock_object_write(
+            permit,
+            &input.bucket,
+            &input.key,
+            crate::types::WriteOrigin::Client,
+        )
         .await;
     let meta = engine.head(&input.bucket, &input.key).await.ok()?;
     let own = meta.etag().trim_matches('"') == expected.trim_matches('"')
@@ -484,6 +495,7 @@ async fn adopt_landed_completion(
 /// judged against that (`retry_verdict`).
 async fn judge_joiner(
     state: &AppState,
+    permit: &crate::maintenance::gate::Admitted,
     input: &s3s::dto::CompleteMultipartUploadInput,
     upload_etag: &str,
 ) -> s3s::S3Result<()> {
@@ -508,6 +520,7 @@ async fn judge_joiner(
     };
     let _checked = engine
         .lock_and_check(
+            permit,
             &input.bucket,
             &input.key,
             &precondition,
@@ -865,6 +878,7 @@ mod multipart_cost_tests {
         let (engine, _fake) = crate::deltaglider::s3_engine().await;
         engine
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 "a/photo.jpg",
                 b"already here",
@@ -905,7 +919,12 @@ mod multipart_cost_tests {
         let lock = state
             .engine
             .load()
-            .lock_object_write("b", "a/photo.jpg", crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "a/photo.jpg",
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         let owner = tokio::spawn({
             let (svc, input) = (svc.clone(), input(true));
@@ -1046,7 +1065,12 @@ mod multipart_cost_tests {
         let lock = state
             .engine
             .load()
-            .lock_object_write("b", "a/photo.jpg", crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "a/photo.jpg",
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         let owner = tokio::spawn({
             let (svc, input) = (svc.clone(), complete_input(&id, &etag, false));
@@ -1130,7 +1154,12 @@ mod multipart_cost_tests {
         let lock = state
             .engine
             .load()
-            .lock_object_write("b", "a/photo.jpg", crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "a/photo.jpg",
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         let owner = tokio::spawn({
             let (svc, input) = (svc.clone(), complete_input(&id, &etag, false));
@@ -1203,6 +1232,7 @@ mod multipart_cost_tests {
             .engine
             .load()
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 "a/photo.jpg",
                 b"another client",
@@ -1359,7 +1389,12 @@ mod multipart_cost_tests {
                     done.output.e_tag.clone().unwrap();
                 let engine = state.engine.load_full();
                 let lock = engine
-                    .lock_object_write("b", "a/photo.jpg", crate::types::WriteOrigin::Client)
+                    .lock_object_write(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        "a/photo.jpg",
+                        crate::types::WriteOrigin::Client,
+                    )
                     .await;
                 engine
                     .store_with_multipart_etag(

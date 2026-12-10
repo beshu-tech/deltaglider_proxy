@@ -130,7 +130,7 @@ impl Fixture {
         let precondition = crate::deltaglider::Precondition::none();
         copy::copy_through_store(
             &self.svc,
-            crate::maintenance::gate::Admitted::for_test(&[dest.0]),
+            crate::maintenance::gate::Admitted::for_test(),
             &engine,
             source,
             &input,
@@ -296,7 +296,12 @@ async fn a_client_copy_follows_the_client_metadata_rules() {
     let stored = engine
         .store_with_multipart_etag(
             &engine
-                .lock_object_write("b", "run/mp.zip", crate::types::WriteOrigin::Client)
+                .lock_object_write(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    "run/mp.zip",
+                    crate::types::WriteOrigin::Client,
+                )
                 .await,
             "b",
             "run/mp.zip",
@@ -474,14 +479,21 @@ async fn a_source_that_changes_under_a_fast_copy_answers_slowdown() {
     let (mut data, _) = engine.retrieve("b", &f.keys[2]).await.unwrap();
     data[7000] ^= 0x55;
     engine
-        .store("b", &f.keys[1], &data, None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            &f.keys[1],
+            &data,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     let precondition = crate::deltaglider::Precondition::none();
     let err = crate::api::handlers::object_helpers::store_client_delta_copy(
         &f.state,
         crate::api::handlers::object_helpers::ClientStoredCopy {
-            permit: crate::maintenance::gate::Admitted::for_test(&["b"]),
+            permit: crate::maintenance::gate::Admitted::for_test(),
             source: ("b", &f.keys[1]),
             bucket: "b",
             key: "run/copy.zip",
@@ -565,6 +577,7 @@ async fn store_passthrough(engine: &DynEngine, key: &str, n: usize, seed: u8) ->
         .collect();
     let stored = engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             key,
             &body,
@@ -749,7 +762,7 @@ async fn a_source_that_changes_under_a_server_side_copy_answers_slowdown() {
         let err = crate::api::handlers::object_helpers::store_client_server_copy(
             &f.state,
             crate::api::handlers::object_helpers::ClientStoredCopy {
-                permit: crate::maintenance::gate::Admitted::for_test(&["c1"]),
+                permit: crate::maintenance::gate::Admitted::for_test(),
                 source: ("b", "pics/a.jpg"),
                 bucket: "c1",
                 key: "pics/a.jpg",

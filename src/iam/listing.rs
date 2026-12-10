@@ -1172,12 +1172,20 @@ mod tests {
             );
         engine.create_bucket("b").await.unwrap();
         engine
-            .store("b", "d/a/v.png", b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "d/a/v.png",
+                b"x",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         for i in 0..=TEST_BUDGET {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "b",
                     &format!("d/h{i:05}/x.png"),
                     b"x",
@@ -1188,7 +1196,14 @@ mod tests {
                 .unwrap();
         }
         engine
-            .store("b", "d/z/v.png", b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "d/z/v.png",
+                b"x",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let allow = Permission {
@@ -1306,7 +1321,14 @@ mod tests {
         engine.create_bucket("b").await.unwrap();
         for k in keys {
             engine
-                .store("b", k, b"x", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    k,
+                    b"x",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
@@ -1561,6 +1583,7 @@ mod tests {
         for i in 0..41 {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "b",
                     &format!("incoming/{i:03}.png"),
                     b"x",
@@ -1571,7 +1594,14 @@ mod tests {
                 .unwrap();
         }
         engine
-            .store("b", "releases/a.png", b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "releases/a.png",
+                b"x",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let perms = vec![

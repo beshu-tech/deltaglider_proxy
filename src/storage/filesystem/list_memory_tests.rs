@@ -312,7 +312,7 @@ mod listing_model {
                     let legacy = parts[..parts.len() - 1].contains(&".dg");
                     let key = parts.join("/");
                     if engine
-                        .store("b", &key, b"x", None, Default::default())
+                        .store(crate::maintenance::gate::Admitted::for_test(), "b", &key, b"x", None, Default::default())
                         .await
                         .is_ok()
                     {
@@ -395,14 +395,14 @@ mod listing_model {
                 }
                 // The bucket deletes once the walk sees nothing.
                 for key in &walked {
-                    engine.delete("b", key, crate::maintenance::gate::Counted::for_test()).await.unwrap();
+                    engine.delete(crate::maintenance::gate::Admitted::for_test(), "b", key, crate::maintenance::gate::Counted::for_test()).await.unwrap();
                 }
                 let after = engine
                     .list_objects("b", "", Some("/"), 1000, None, false)
                     .await
                     .unwrap();
                 prop_assert!(after.objects.is_empty() && after.common_prefixes.is_empty());
-                engine.delete_bucket("b", &crate::maintenance::gate::Counted::for_test()).await.unwrap();
+                engine.delete_bucket(crate::maintenance::gate::Admitted::for_test(), "b", &crate::maintenance::gate::Counted::for_test()).await.unwrap();
                 Ok(())
             })?;
             scan::set_chunk_for_test(None);
@@ -447,6 +447,7 @@ async fn a_key_below_dg_is_hidden_refused_and_removed_with_the_bucket() {
     assert!(engine.retrieve_stream("b", "x/.dg/foo.jpg").await.is_err());
     assert!(engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "x/.dg/foo.jpg",
             crate::maintenance::gate::Counted::for_test()
@@ -457,7 +458,11 @@ async fn a_key_below_dg_is_hidden_refused_and_removed_with_the_bucket() {
     // A client key keeps the bucket.
     assert!(matches!(
         engine
-            .delete_bucket("b", &crate::maintenance::gate::Counted::for_test())
+            .delete_bucket(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                &crate::maintenance::gate::Counted::for_test()
+            )
             .await,
         Err(crate::deltaglider::EngineError::Storage(
             crate::storage::StorageError::BucketNotEmpty(_)
@@ -469,6 +474,7 @@ async fn a_key_below_dg_is_hidden_refused_and_removed_with_the_bucket() {
     );
     engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "b",
             "x/kept.txt",
             crate::maintenance::gate::Counted::for_test(),
@@ -476,7 +482,11 @@ async fn a_key_below_dg_is_hidden_refused_and_removed_with_the_bucket() {
         .await
         .unwrap();
     engine
-        .delete_bucket("b", &crate::maintenance::gate::Counted::for_test())
+        .delete_bucket(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            &crate::maintenance::gate::Counted::for_test(),
+        )
         .await
         .unwrap();
     assert!(!tmp.path().join("b").exists());

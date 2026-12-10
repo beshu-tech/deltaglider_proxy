@@ -6,6 +6,22 @@ use super::usage::CounterPrior;
 use super::*;
 
 impl<S: StorageBackend> DeltaGliderEngine<S> {
+    /// Stamp `metadata` onto the passthrough object under `lock` in place
+    /// (the metadata backfill): no bytes move, fenced on `basis`.
+    pub async fn stamp_passthrough_metadata(
+        &self,
+        lock: &super::conditional::ObjectWriteGuard,
+        (bucket, prefix, filename): (&str, &str, &str),
+        metadata: &FileMetadata,
+        basis: &crate::storage::RewriteBasis,
+    ) -> Result<(), StorageError> {
+        lock.covers(bucket, prefix, filename)
+            .map_err(engine_to_storage)?;
+        self.storage
+            .put_passthrough_metadata(bucket, prefix, filename, metadata, basis)
+            .await
+    }
+
     // === Raw deltaspace blob accessors (replication delta-passthrough) ===
     //
     // These read/write the LITERAL stored blob + metadata through the

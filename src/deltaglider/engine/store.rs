@@ -491,6 +491,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     #[instrument(skip(self, data, user_metadata))]
     pub async fn store(
         &self,
+        admitted: &crate::maintenance::gate::Admitted,
         bucket: &str,
         key: &str,
         data: &[u8],
@@ -503,7 +504,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         // The one store that takes the object write lock itself: a caller
         // that holds it calls a method that asks for the guard.
         let lock = self
-            .lock_object_write(bucket, key, crate::types::WriteOrigin::Client)
+            .lock_object_write(admitted, bucket, key, crate::types::WriteOrigin::Client)
             .await;
         self.store_inner(
             &lock,
@@ -1785,9 +1786,11 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// SHA-256 stays as it is (its deltas may not decode against it).
     pub async fn heal_reference_metadata(
         &self,
+        admitted: &crate::maintenance::gate::Admitted,
         bucket: &str,
         deltaspace_id: &str,
     ) -> Result<ReferenceHeal, EngineError> {
+        admitted.check(bucket, crate::maintenance::gate::WriteKind::FreesSpace);
         let _lock = self.acquire_prefix_lock(bucket, deltaspace_id).await;
         let xnode = self.acquire_reference_lock(bucket, deltaspace_id).await?;
         let read = match xnode.observed_reference() {
@@ -2461,7 +2464,14 @@ mod counter_tests {
 
     async fn buffered(h: &Harness, key: &str, data: &[u8]) {
         h.engine
-            .store(BUCKET, key, data, None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                BUCKET,
+                key,
+                data,
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
     }
@@ -2476,7 +2486,12 @@ mod counter_tests {
         h.engine
             .store_spooled_delta(
                 &h.engine
-                    .lock_object_write(BUCKET, key, crate::types::WriteOrigin::Client)
+                    .lock_object_write(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        BUCKET,
+                        key,
+                        crate::types::WriteOrigin::Client,
+                    )
                     .await,
                 BUCKET,
                 key,
@@ -2501,7 +2516,12 @@ mod counter_tests {
         h.engine
             .store_passthrough_relayed_parts_with_multipart_etag(
                 &h.engine
-                    .lock_object_write(BUCKET, key, crate::types::WriteOrigin::Client)
+                    .lock_object_write(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        BUCKET,
+                        key,
+                        crate::types::WriteOrigin::Client,
+                    )
                     .await,
                 BUCKET,
                 key,
@@ -2577,12 +2597,26 @@ mod no_delta_hint_tests {
         let h = harness().await;
         // Control: without the hint, v2 is a delta against v1.
         h.engine
-            .store(BUCKET, "ctl/v1.zip", &v1, None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                BUCKET,
+                "ctl/v1.zip",
+                &v1,
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
         let ctl = h
             .engine
-            .store(BUCKET, "ctl/v2.zip", &v2, None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                BUCKET,
+                "ctl/v2.zip",
+                &v2,
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
         assert!(ctl.metadata.is_delta(), "control must delta-encode");
@@ -2590,7 +2624,14 @@ mod no_delta_hint_tests {
         for (key, data) in [("rel/v1.zip", &v1), ("rel/v2.zip", &v2)] {
             let r = h
                 .engine
-                .store(BUCKET, key, data, None, with_hint())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    BUCKET,
+                    key,
+                    data,
+                    None,
+                    with_hint(),
+                )
                 .await
                 .unwrap();
             assert!(
@@ -2608,7 +2649,12 @@ mod no_delta_hint_tests {
             .engine
             .store_spooled_delta(
                 &h.engine
-                    .lock_object_write(BUCKET, "rel/v3.zip", crate::types::WriteOrigin::Client)
+                    .lock_object_write(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        BUCKET,
+                        "rel/v3.zip",
+                        crate::types::WriteOrigin::Client,
+                    )
                     .await,
                 BUCKET,
                 "rel/v3.zip",
@@ -2676,7 +2722,14 @@ mod stale_reference_cache_tests {
         // v1 seeds the reference and the cache.
         let v1 = noise(1, 200_000);
         engine
-            .store("b", "rel/a.zip", &v1, None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "rel/a.zip",
+                &v1,
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
 
@@ -2706,7 +2759,14 @@ mod stale_reference_cache_tests {
         let mut v2 = v1.clone();
         v2[1000..1100].fill(0xAB);
         engine
-            .store("b", "rel/b.zip", &v2, None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "rel/b.zip",
+                &v2,
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
         // Another node (or this one after a restart) has no cached copy and
@@ -2750,7 +2810,12 @@ mod spool_budget_tests {
                 .unwrap();
             tokio::fs::write(body.path(), data).await.unwrap();
             let lock = engine
-                .lock_object_write("b", key, crate::types::WriteOrigin::Client)
+                .lock_object_write(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    crate::types::WriteOrigin::Client,
+                )
                 .await;
             let put = engine.store_spooled_delta(
                 &lock,
@@ -2811,7 +2876,12 @@ mod delta_ceiling_tests {
                 .unwrap();
             tokio::fs::write(body.path(), data).await.unwrap();
             let lock = engine
-                .lock_object_write("b", key, crate::types::WriteOrigin::Client)
+                .lock_object_write(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    crate::types::WriteOrigin::Client,
+                )
                 .await;
             engine
                 .store_spooled_delta(
@@ -2887,6 +2957,7 @@ mod delta_ceiling_tests {
             .unwrap();
             engine
                 .store_conditional(
+                    crate::maintenance::gate::Admitted::for_test(),
                     &crate::transfer::CommitTicket::for_test(),
                     "b",
                     key,
@@ -2946,7 +3017,14 @@ mod metadata_cache_ttl_tests {
             DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None);
         for key in ["rel/a.zip", "img/a.jpg"] {
             engine
-                .store("b", key, b"payload bytes", None, HashMap::new())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    b"payload bytes",
+                    None,
+                    HashMap::new(),
+                )
                 .await
                 .unwrap();
             let after_put = engine.metadata_cache().insert_count();
@@ -3083,10 +3161,20 @@ mod review2_tests {
         tokio::fs::write(body_b.path(), &v).await.unwrap();
         let (lock_a, lock_b) = (
             engine
-                .lock_object_write("b", "x/a.zip", crate::types::WriteOrigin::Client)
+                .lock_object_write(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    "x/a.zip",
+                    crate::types::WriteOrigin::Client,
+                )
                 .await,
             engine
-                .lock_object_write("b", "y/b.zip", crate::types::WriteOrigin::Client)
+                .lock_object_write(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    "y/b.zip",
+                    crate::types::WriteOrigin::Client,
+                )
                 .await,
         );
         let a = engine.store_spooled_delta(
@@ -3164,7 +3252,12 @@ mod review2_tests {
             let (engine, size) = (&engine, v.len() as u64);
             let put = move |key: &'static str, body| async move {
                 let lock = engine
-                    .lock_object_write("b", key, crate::types::WriteOrigin::Client)
+                    .lock_object_write(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        key,
+                        crate::types::WriteOrigin::Client,
+                    )
                     .await;
                 engine
                     .store_spooled_delta(
@@ -3200,7 +3293,12 @@ mod review2_tests {
         engine
             .store_spooled_delta(
                 &engine
-                    .lock_object_write("b", "x/a.png", crate::types::WriteOrigin::Client)
+                    .lock_object_write(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        "x/a.png",
+                        crate::types::WriteOrigin::Client,
+                    )
                     .await,
                 "b",
                 "x/a.png",
@@ -3252,6 +3350,7 @@ mod review2_tests {
         assert_eq!(engine.spool.free_mib(), 0, "the rest of the spool is taken");
         engine
             .store_conditional(
+                crate::maintenance::gate::Admitted::for_test(),
                 &crate::transfer::CommitTicket::for_test(),
                 "b",
                 "x/a.png",
@@ -3286,7 +3385,12 @@ mod review2_tests {
                 .unwrap();
             tokio::fs::write(spool.path(), body).await.unwrap();
             let lock = engine
-                .lock_object_write("b", key, crate::types::WriteOrigin::Client)
+                .lock_object_write(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    crate::types::WriteOrigin::Client,
+                )
                 .await;
             engine
                 .store_spooled_delta(
@@ -3330,21 +3434,42 @@ mod review2_tests {
         let mut v2 = v1.clone();
         v2[1000] ^= 0xff;
         engine
-            .store("b", "rel/a.zip", &v1, None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "rel/a.zip",
+                &v1,
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
 
         let full = engine.spool_acquire_ungated(4 * 1024 * 1024).await.unwrap();
         let r = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            engine.store("b", "rel/b.zip", &v2, None, HashMap::new()),
+            engine.store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "rel/b.zip",
+                &v2,
+                None,
+                HashMap::new(),
+            ),
         )
         .await
         .expect("a buffered PUT must not wait for spool budget under the lock");
         assert!(matches!(r, Err(EngineError::Overloaded(_))), "got {r:?}");
         drop(full);
         engine
-            .store("b", "rel/b.zip", &v2, None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "rel/b.zip",
+                &v2,
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
 
@@ -3377,7 +3502,12 @@ mod review2_tests {
         let (engine_ref, part_ref, size) = (&engine, &part, v.len() as u64);
         let store = move || async move {
             let lock = engine_ref
-                .lock_object_write("b", "x/a.png", crate::types::WriteOrigin::Client)
+                .lock_object_write(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    "x/a.png",
+                    crate::types::WriteOrigin::Client,
+                )
                 .await;
             engine_ref
                 .store_passthrough_relayed_parts_with_multipart_etag(
@@ -3492,7 +3622,14 @@ mod other_form_tests {
         // Passthrough, the first delta (with its baseline), a sibling delta.
         for (key, data) in [("img/a.jpg", &v1), ("rel/a.zip", &v1), ("rel/b.zip", &v2)] {
             engine
-                .store("b", key, data, None, HashMap::new())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    data,
+                    None,
+                    HashMap::new(),
+                )
                 .await
                 .unwrap();
         }
@@ -3502,7 +3639,12 @@ mod other_form_tests {
         engine
             .store_spooled_delta(
                 &engine
-                    .lock_object_write("b", "img/s.jpg", crate::types::WriteOrigin::Client)
+                    .lock_object_write(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        "img/s.jpg",
+                        crate::types::WriteOrigin::Client,
+                    )
                     .await,
                 "b",
                 "img/s.jpg",
@@ -3520,7 +3662,12 @@ mod other_form_tests {
         engine
             .store_passthrough_relayed_parts_with_multipart_etag(
                 &engine
-                    .lock_object_write("b", "img/c.jpg", crate::types::WriteOrigin::Client)
+                    .lock_object_write(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        "img/c.jpg",
+                        crate::types::WriteOrigin::Client,
+                    )
                     .await,
                 "b",
                 "img/c.jpg",
@@ -3539,7 +3686,14 @@ mod other_form_tests {
         // An overwrite of the delta as a passthrough object drops the delta.
         let no_delta = HashMap::from([("dg-no-delta".to_string(), "true".to_string())]);
         engine
-            .store("b", "rel/b.zip", &v2, None, no_delta)
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "rel/b.zip",
+                &v2,
+                None,
+                no_delta,
+            )
             .await
             .unwrap();
         let d = deletes(&fake);

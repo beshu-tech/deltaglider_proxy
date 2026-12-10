@@ -32,6 +32,7 @@ async fn env(objects: usize) -> Env {
     for i in 0..objects {
         engine
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &format!("k-{i:03}.txt"),
                 b"x",
@@ -322,7 +323,14 @@ async fn a_key_listed_in_both_forms_is_headed_in_both() {
 async fn a_listed_form_that_is_gone_is_read_in_both_forms() {
     let (engine, fake) = counted_engine().await;
     engine
-        .store("b", "k.txt", b"x", None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "k.txt",
+            b"x",
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     let page = engine.list_job_page("b", 1000, None).await.unwrap();
@@ -350,7 +358,14 @@ async fn store_marked(engine: &crate::deltaglider::DynEngine, n: usize) {
             crate::storage::encrypting::PRESENTED_MARKER_VALUE.to_string(),
         )]);
         engine
-            .store("b", &format!("k-{i:03}.txt"), b"x", None, meta)
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                &format!("k-{i:03}.txt"),
+                b"x",
+                None,
+                meta,
+            )
             .await
             .unwrap();
     }
@@ -788,6 +803,7 @@ async fn env_own_spool(objects: usize) -> Env {
     for i in 0..objects {
         engine
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &format!("k-{i:03}.txt"),
                 b"x",
@@ -1276,7 +1292,14 @@ async fn a_large_reencrypt_visit_at_a_full_spool_disk_defers_and_leaves_the_obje
     let engine = e.state.engine.load_full();
     let large = vec![9u8; (engine.spool_threshold() + 1024 * 1024) as usize];
     engine
-        .store("b", "large.jpg", &large, None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "large.jpg",
+            &large,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     engine.spool_dir().gate().set(Level::High);
@@ -1334,7 +1357,14 @@ async fn a_large_reencrypt_visit_at_a_spool_refusing_by_use_defers() {
     let engine = e.state.engine.load_full();
     let large = vec![9u8; (engine.spool_threshold() + 1024 * 1024) as usize];
     engine
-        .store("b", "large.jpg", &large, None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "large.jpg",
+            &large,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     let mut th = crate::disk_watch::Thresholds::new(

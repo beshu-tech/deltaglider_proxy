@@ -20,11 +20,13 @@ async fn pinned_range_read_errors_when_source_changes_generation() {
         .expect("fs backend");
     let engine = DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None);
     engine.create_bucket("b").await.ok();
+    // No gate: the engine alone, as a node with no maintenance plane admits.
+    let admitted = deltaglider_proxy::maintenance::gate::admit_stores(None, &["b"]).unwrap();
 
     // `.dat` is not delta-eligible → stored passthrough → range-able.
     let gen_a = vec![0xAAu8; 4096];
     engine
-        .store("b", "obj.dat", &gen_a, None, Default::default())
+        .store(&admitted, "b", "obj.dat", &gen_a, None, Default::default())
         .await
         .expect("store gen A");
     let head_a = engine.head("b", "obj.dat").await.expect("head A");
@@ -39,7 +41,7 @@ async fn pinned_range_read_errors_when_source_changes_generation() {
     // Overwrite with a DIFFERENT same-size generation.
     let gen_b = vec![0xBBu8; 4096];
     engine
-        .store("b", "obj.dat", &gen_b, None, Default::default())
+        .store(&admitted, "b", "obj.dat", &gen_b, None, Default::default())
         .await
         .expect("store gen B");
 

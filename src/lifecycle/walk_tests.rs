@@ -47,7 +47,14 @@ const KEYS: [&str; 5] = ["x/1.bin", "x/2.bin", "x/3.bin", "x/4.bin", "x/5.bin"];
 async fn store(engine: &DynEngine, keys: &[&str]) {
     for key in keys {
         engine
-            .store("b", key, b"payload", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                b"payload",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;

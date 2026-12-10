@@ -3072,7 +3072,14 @@ mod paged_listing_tests {
         ] {
             let body: &[u8] = if key.ends_with('/') { b"" } else { b"body" };
             engine
-                .store("b", key, body, None, no_delta.clone())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    body,
+                    None,
+                    no_delta.clone(),
+                )
                 .await
                 .unwrap();
         }

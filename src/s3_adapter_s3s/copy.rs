@@ -726,7 +726,14 @@ mod large_copy_tests {
         }
         let body: Vec<u8> = (0..300 * 1024u32).map(|i| (i * 7 % 253) as u8).collect();
         writer
-            .store("src", "a/photo.jpg", &body, None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "a/photo.jpg",
+                &body,
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let small = crate::config::Config {

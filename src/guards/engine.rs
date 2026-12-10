@@ -359,3 +359,205 @@ fn whole_object_reads_are_marked_small() {
             .join("\n")
     );
 }
+
+/// One fn of the engine: can code outside the engine call it, the type
+/// names in its parameters, and the names it calls.
+struct EngineFn {
+    at: String,
+    name: String,
+    exported: bool,
+    types: Vec<String>,
+    calls: Vec<String>,
+}
+
+fn is_test_item(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path().segments.last().is_some_and(|s| s.ident == "test")
+            || (a.path().is_ident("cfg") && a.parse_args::<syn::Ident>().is_ok_and(|i| i == "test"))
+    })
+}
+
+#[derive(Default)]
+struct Names(Vec<String>);
+
+impl<'a> syn::visit::Visit<'a> for Names {
+    fn visit_expr_method_call(&mut self, m: &'a syn::ExprMethodCall) {
+        // Only `self.x(..)`: `lost.store(true, ..)` is not the engine's `store`.
+        if matches!(&*m.receiver, syn::Expr::Path(p) if p.path.is_ident("self")) {
+            self.0.push(m.method.to_string());
+        }
+        syn::visit::visit_expr_method_call(self, m);
+    }
+    fn visit_expr_call(&mut self, c: &'a syn::ExprCall) {
+        if let syn::Expr::Path(p) = &*c.func {
+            let segs = &p.path.segments;
+            if segs.len() == 1 || (segs.len() == 2 && segs[0].ident == "Self") {
+                self.0.push(segs.last().unwrap().ident.to_string());
+            }
+        }
+        syn::visit::visit_expr_call(self, c);
+    }
+}
+
+#[derive(Default)]
+struct TypeNames(Vec<String>);
+
+impl<'a> syn::visit::Visit<'a> for TypeNames {
+    fn visit_path_segment(&mut self, s: &'a syn::PathSegment) {
+        self.0.push(s.ident.to_string());
+        syn::visit::visit_path_segment(self, s);
+    }
+}
+
+struct FnCollector<'r> {
+    rel: &'r str,
+    out: Vec<EngineFn>,
+}
+
+impl FnCollector<'_> {
+    fn record(&mut self, vis: &syn::Visibility, sig: &syn::Signature, body: &syn::Block) {
+        use syn::visit::Visit;
+        let exported = match vis {
+            syn::Visibility::Public(_) => true,
+            syn::Visibility::Restricted(r) => r.path.is_ident("crate"),
+            syn::Visibility::Inherited => false,
+        };
+        let mut types = TypeNames::default();
+        for input in &sig.inputs {
+            if let syn::FnArg::Typed(t) = input {
+                types.visit_type(&t.ty);
+            }
+        }
+        let mut calls = Names::default();
+        calls.visit_block(body);
+        self.out.push(EngineFn {
+            at: format!("{}:{}", self.rel, sig.ident.span().start().line),
+            name: sig.ident.to_string(),
+            exported,
+            types: types.0,
+            calls: calls.0,
+        });
+    }
+}
+
+impl<'a> syn::visit::Visit<'a> for FnCollector<'_> {
+    fn visit_item_mod(&mut self, m: &'a syn::ItemMod) {
+        if !is_test_item(&m.attrs) {
+            syn::visit::visit_item_mod(self, m);
+        }
+    }
+    fn visit_item_fn(&mut self, f: &'a syn::ItemFn) {
+        if !is_test_item(&f.attrs) {
+            self.record(&f.vis, &f.sig, &f.block);
+        }
+    }
+    fn visit_item_impl(&mut self, i: &'a syn::ItemImpl) {
+        if !is_test_item(&i.attrs) {
+            syn::visit::visit_item_impl(self, i);
+        }
+    }
+    fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) {
+        if !is_test_item(&f.attrs) {
+            self.record(&f.vis, &f.sig, &f.block);
+        }
+    }
+}
+
+fn engine_fns(rel: &str, text: &str) -> Vec<EngineFn> {
+    use syn::visit::Visit;
+    let file = syn::parse_file(text).unwrap_or_else(|e| panic!("{rel}: {e}"));
+    let mut c = FnCollector {
+        rel,
+        out: Vec::new(),
+    };
+    c.visit_file(&file);
+    c.out
+}
+
+/// The parameter types that carry an admission: the permit itself, or the
+/// object write lock / gated key that only an admitted lock makes.
+const WRITE_PROOFS: [&str; 3] = ["Admitted", "ObjectWriteGuard", "GatedKey"];
+
+/// Engine fns that code outside the engine can call, that reach the
+/// object write lock (`lock_admitted`, directly or through other engine
+/// fns), and that take no write proof; plus `lock_admitted` itself when
+/// exported.
+fn unproven_engine_writes(fns: &[EngineFn]) -> Vec<String> {
+    let mut writers: std::collections::BTreeSet<&str> = ["lock_admitted"].into();
+    loop {
+        let before = writers.len();
+        for f in fns {
+            if f.calls.iter().any(|c| writers.contains(c.as_str())) {
+                writers.insert(&f.name);
+            }
+        }
+        if writers.len() == before {
+            break;
+        }
+    }
+    fns.iter()
+        .filter(|f| f.exported && writers.contains(f.name.as_str()))
+        .filter(|f| {
+            f.name == "lock_admitted" || !f.types.iter().any(|t| WRITE_PROOFS.contains(&t.as_str()))
+        })
+        .map(|f| format!("{} {}", f.at, f.name))
+        .collect()
+}
+
+/// Compile-time admission (P5b): every engine fn that code outside the
+/// engine calls to write or delete an object takes an `Admitted` (or the
+/// `ObjectWriteGuard`/`GatedKey` an admitted lock makes), so a write
+/// that was not admitted does not compile; `lock_admitted` stays inside
+/// the engine. `Admitted` itself has one constructor
+/// (`guards::auth::admitted_has_one_constructor`).
+#[test]
+fn every_engine_write_takes_an_admission() {
+    let mut fns = Vec::new();
+    for (rel, text) in crate::source_scan::prod_sources("src/deltaglider/engine") {
+        fns.extend(engine_fns(&rel, &text));
+    }
+    let offenders = unproven_engine_writes(&fns);
+    assert!(
+        offenders.is_empty(),
+        "engine writes callable without an admission: {offenders:?}"
+    );
+    // The scan sees the entry points it is about (not vacuous).
+    let proven: Vec<&str> = fns
+        .iter()
+        .filter(|f| f.exported && f.types.iter().any(|t| t == "Admitted"))
+        .map(|f| f.name.as_str())
+        .collect();
+    for name in [
+        "store",
+        "store_conditional",
+        "lock_object_write",
+        "delete",
+        "delete_batch",
+        "delete_bucket",
+        "rewrite_object_if_unchanged",
+        "rewrite_reference_if_unchanged",
+    ] {
+        assert!(proven.contains(&name), "the scan missed {name}: {proven:?}");
+    }
+}
+
+#[test]
+fn the_engine_write_guard_sees_an_unadmitted_write() {
+    let text = "impl E {\n\
+        pub(super) async fn lock_admitted(&self) {}\n\
+        async fn inner(&self) { self.lock_admitted().await }\n\
+        pub async fn bare(&self, b: &str) { self.inner().await }\n\
+        pub async fn ok(&self, a: &Admitted, b: &str) { self.inner().await }\n\
+        pub(crate) fn guarded(&self, g: &ObjectWriteGuard) { self.inner() }\n\
+        pub(super) async fn local(&self) { self.inner().await }\n\
+        #[cfg(test)] pub async fn for_tests(&self) { self.inner().await }\n\
+        }\n\
+        pub fn reads(e: &E) { e.len() }\n";
+    let caught = unproven_engine_writes(&engine_fns("x.rs", text));
+    assert_eq!(caught, ["x.rs:4 bare"]);
+    let exported = "impl E { pub async fn lock_admitted(&self, a: &Admitted) {} }";
+    assert_eq!(
+        unproven_engine_writes(&engine_fns("y.rs", exported)),
+        ["y.rs:1 lock_admitted"]
+    );
+}

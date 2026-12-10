@@ -1358,6 +1358,7 @@ mod tests {
             sizes.push(body.len() as u64);
             writer
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "b",
                     &format!("old/p{i}.txt"),
                     body.as_bytes(),

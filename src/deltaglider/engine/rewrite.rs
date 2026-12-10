@@ -127,6 +127,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// a version other than `read`'s is `Changed` without a write.
     pub async fn rewrite_object_if_unchanged(
         &self,
+        admitted: &crate::maintenance::gate::Admitted,
         bucket: &str,
         key: &str,
         form: ObjectVariant,
@@ -143,7 +144,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         let name = obj_key.filename.clone();
         test_stall(RewriteStall::BeforeLock, key).await;
         let lock = self
-            .lock_object_write(bucket, key, crate::types::WriteOrigin::Job)
+            .lock_object_write(admitted, bucket, key, crate::types::WriteOrigin::Job)
             .await;
         let out = match form {
             ObjectVariant::Passthrough => {
@@ -375,11 +376,13 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
     /// with, for the caller's report.
     pub async fn rewrite_reference_if_unchanged(
         &self,
+        admitted: &crate::maintenance::gate::Admitted,
         bucket: &str,
         prefix: &str,
         needs: impl FnOnce(&FileMetadata) -> bool,
         unconditional: Unconditional,
     ) -> Result<Option<(Rewritten, FileMetadata)>, EngineError> {
+        admitted.check(bucket, crate::maintenance::gate::WriteKind::Store);
         let held = self
             .held_reference_lock(bucket, prefix, "reference")
             .map_err(EngineError::Storage)?;

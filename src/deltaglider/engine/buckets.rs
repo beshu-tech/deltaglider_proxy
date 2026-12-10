@@ -32,9 +32,11 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
     /// on its own.
     pub async fn delete_bucket(
         &self,
+        admitted: &crate::maintenance::gate::Admitted,
         bucket: &str,
         counted: &crate::maintenance::gate::Counted,
     ) -> Result<(), EngineError> {
+        admitted.check(bucket, crate::maintenance::gate::WriteKind::FreesSpace);
         for prefix in self.storage.list_reference_prefixes(bucket, "").await? {
             match self
                 .reclaim_empty_deltaspace(bucket, &prefix, ReferenceHint::Present, counted)

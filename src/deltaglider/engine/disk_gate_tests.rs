@@ -112,7 +112,14 @@ async fn reads_and_deletes_go_on_at_critical() {
     let (_dir, engine) = engine().await;
     set_level(&engine, Level::Ok);
     engine
-        .store("b", "k.txt", b"hello", None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "k.txt",
+            b"hello",
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     set_level(&engine, Level::Critical);
@@ -121,7 +128,12 @@ async fn reads_and_deletes_go_on_at_critical() {
     // The read path takes its spool without the write gate.
     engine.spool_acquire_ungated(MIB).await.unwrap();
     engine
-        .delete("b", "k.txt", crate::maintenance::gate::Counted::for_test())
+        .delete(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "k.txt",
+            crate::maintenance::gate::Counted::for_test(),
+        )
         .await
         .unwrap();
 }
@@ -379,16 +391,13 @@ fn spool_response_streams_are_made_in_one_charging_function() {
 /// `move_gates`; the kinds: `the_admin_entry_checks_name_the_kind_of_their_write`).
 #[test]
 fn every_storing_verb_asks_the_store_gate_and_no_delete_does() {
+    // A verb that stores through the engine (PutObject, CopyObject, Complete,
+    // form POST, a copy-job page) needs a Store permit there (`ObjectWriteGuard::gate`);
+    // these verbs write relay files before any engine store.
     for (file, f) in [
-        ("src/s3_adapter_s3s/object.rs", "put_object"),
-        ("src/s3_adapter_s3s/copy.rs", "copy_object"),
         ("src/s3_adapter_s3s/copy.rs", "upload_part_copy"),
         ("src/s3_adapter_s3s/multipart.rs", "create_multipart_upload"),
         ("src/s3_adapter_s3s/multipart.rs", "upload_part"),
-        (
-            "src/s3_adapter_s3s/multipart.rs",
-            "complete_multipart_upload",
-        ),
     ] {
         let body = crate::source_scan::prod_fn_text(file, f);
         assert!(
@@ -417,13 +426,6 @@ fn every_storing_verb_asks_the_store_gate_and_no_delete_does() {
             "a copy or move job stores into its destination and must ask {admission}"
         );
     }
-    let page = crate::source_scan::prod_fn_text("src/maintenance/bulk_copy.rs", "begin_page");
-    assert!(
-        page.contains("(p.dest_bucket.as_str(), WriteKind::Store)"),
-        "each page of a copy or move job asks the store gate of its destination"
-    );
-    let form = crate::source_scan::read("src/api/handlers/form_post.rs");
-    assert!(form.contains("check_client_store_allowed(state, bucket)"));
 }
 
 /// A rewrite of a passthrough object ABOVE the spool threshold takes a spool
@@ -438,11 +440,25 @@ async fn a_large_rewrite_is_refused_at_a_full_spool_disk_and_a_small_one_is_not(
     );
     let large = vec![1u8; (engine.spool_threshold() + MIB) as usize];
     engine
-        .store("b", "large.jpg", &large, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "large.jpg",
+            &large,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     engine
-        .store("b", "small.jpg", &[2u8; 1024], None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "small.jpg",
+            &[2u8; 1024],
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     let rewrite = |key: &'static str| {
@@ -451,6 +467,7 @@ async fn a_large_rewrite_is_refused_at_a_full_spool_disk_and_a_small_one_is_not(
             let read = engine.head("b", key).await.unwrap();
             engine
                 .rewrite_object_if_unchanged(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "b",
                     key,
                     crate::storage::ObjectVariant::Passthrough,
@@ -486,7 +503,12 @@ async fn relayed_delta_parts_refused_by_the_disk_gate_store_whole() {
         set_level(&engine, level);
         let key = format!("empty-{}.zip", level.name());
         let lock = engine
-            .lock_object_write("b", &key, crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                &key,
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         let stored = engine
             .store_relayed_parts_delta_with_multipart_etag(
@@ -509,7 +531,12 @@ async fn relayed_delta_parts_refused_by_the_disk_gate_store_whole() {
         let parts = [RelayPart::of_file(&part)];
         let key = format!("full-{}.zip", level.name());
         let lock = engine
-            .lock_object_write("b", &key, crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                &key,
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         engine
             .store_relayed_parts_delta_with_multipart_etag(

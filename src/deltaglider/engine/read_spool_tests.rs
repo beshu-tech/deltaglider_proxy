@@ -202,6 +202,7 @@ async fn a_large_reference_object_copies_through_the_spool() {
         let body = noise(3, 64 * 1024);
         legacy_reference(&engine, "a.zip", &body, &body).await;
         let request = crate::transfer::ObjectTransferRequest {
+            permit: crate::maintenance::gate::Admitted::for_test(),
             source_bucket: "b",
             source_key: "rel/a.zip",
             destination_bucket: "dst",
@@ -237,7 +238,14 @@ async fn a_large_delta_get_reads_its_delta_into_a_spool_file() {
         v[3000..3100].fill(7);
         for (key, body) in [("rel/a.zip", &base), ("rel/b.zip", &v)] {
             engine
-                .store("b", key, body, None, HashMap::new())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    body,
+                    None,
+                    HashMap::new(),
+                )
                 .await
                 .unwrap();
         }
@@ -254,7 +262,14 @@ async fn a_large_delta_get_reads_its_delta_into_a_spool_file() {
         small_v[10] ^= 1;
         for (key, body) in [("s/a.zip", &small), ("s/b.zip", &small_v)] {
             engine
-                .store("b", key, body, None, HashMap::new())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    body,
+                    None,
+                    HashMap::new(),
+                )
                 .await
                 .unwrap();
         }
@@ -279,7 +294,14 @@ async fn a_corrupt_large_delta_fails_and_frees_its_spool() {
         v[3000..3100].fill(7);
         for (key, body) in [("rel/a.zip", &base), ("rel/b.zip", &v)] {
             engine
-                .store("b", key, body, None, HashMap::new())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    body,
+                    None,
+                    HashMap::new(),
+                )
                 .await
                 .unwrap();
         }
@@ -303,14 +325,28 @@ async fn a_small_put_against_a_large_reference_encodes_from_files() {
     let (_dir, engine, faults) = engine(64 * 1024).await;
     let base = noise(8, 200 * 1024);
     engine
-        .store("b", "rel/a.zip", &base, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/a.zip",
+            &base,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     let mut small = base[..32 * 1024].to_vec();
     small[100] ^= 1;
     let before = faults.delta_file_writes();
     let r = engine
-        .store("b", "rel/s.zip", &small, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/s.zip",
+            &small,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     assert_eq!(r.metadata.storage_info.label(), "delta");
@@ -333,7 +369,14 @@ async fn a_small_put_against_a_large_reference_without_spool_is_stored_whole() {
     let (_dir, engine, _) = engine(64 * 1024).await;
     let base = noise(9, 200 * 1024);
     engine
-        .store("b", "rel/a.zip", &base, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/a.zip",
+            &base,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     let full = engine.spool.try_acquire(SPOOL_MIB * MIB).unwrap();
@@ -341,7 +384,14 @@ async fn a_small_put_against_a_large_reference_without_spool_is_stored_whole() {
     small[100] ^= 1;
     let r = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        engine.store("b", "rel/s.zip", &small, None, HashMap::new()),
+        engine.store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/s.zip",
+            &small,
+            None,
+            HashMap::new(),
+        ),
     )
     .await
     .expect("the PUT must not wait for spool under the lock")
@@ -366,14 +416,28 @@ async fn a_small_put_against_a_large_reference_at_a_full_spool_disk_is_stored_wh
     let (_dir, engine, _) = engine(64 * 1024).await;
     let base = noise(11, 200 * 1024);
     engine
-        .store("b", "rel/a.zip", &base, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/a.zip",
+            &base,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     engine.spool.gate().set(Level::High);
     let mut small = base[..2048].to_vec();
     small[100] ^= 1;
     let r = engine
-        .store("b", "rel/s.zip", &small, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/s.zip",
+            &small,
+            None,
+            HashMap::new(),
+        )
         .await
         .expect("a full spool disk does not refuse a write that needs no spool");
     assert_eq!(r.metadata.storage_info.label(), "passthrough");
@@ -387,7 +451,14 @@ async fn a_small_put_against_a_large_reference_at_a_full_spool_disk_is_stored_wh
     let mut again = base[..2048].to_vec();
     again[200] ^= 1;
     let r = engine
-        .store("b", "rel/t.zip", &again, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/t.zip",
+            &again,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     assert_eq!(r.metadata.storage_info.label(), "delta");
@@ -440,6 +511,7 @@ async fn a_reference_fill_never_waits_for_budget_inside_the_slot() {
 
 fn copy_request<'a>(source_key: &'a str) -> crate::transfer::ObjectTransferRequest<'a> {
     crate::transfer::ObjectTransferRequest {
+        permit: crate::maintenance::gate::Admitted::for_test(),
         source_bucket: "b",
         source_key,
         destination_bucket: "dst",
@@ -658,7 +730,14 @@ async fn delta_folders(engine: &DynEngine, n: usize) {
         v[3000..3100].fill(7);
         for (name, body) in [("a.zip", &base), ("b.zip", &v)] {
             engine
-                .store("b", &format!("f{i}/{name}"), body, None, HashMap::new())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    &format!("f{i}/{name}"),
+                    body,
+                    None,
+                    HashMap::new(),
+                )
                 .await
                 .unwrap();
         }

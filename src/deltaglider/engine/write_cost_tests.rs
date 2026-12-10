@@ -53,7 +53,14 @@ async fn a_folder_marker_put_reads_one_form() {
     let (engine, fake) = counted_s3_engine().await;
     fake.clear();
     engine
-        .store("b", "dir/", b"", None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "dir/",
+            b"",
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     let reqs = object_requests(&fake);
@@ -62,7 +69,14 @@ async fn a_folder_marker_put_reads_one_form() {
     // The overwrite of a marker reads it as present (counted once).
     fake.clear();
     let again = engine
-        .store("b", "dir/", b"", None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "dir/",
+            b"",
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     assert!(again.replaced.is_some(), "the overwrite saw the marker");
@@ -103,12 +117,26 @@ async fn a_same_form_overwrite_deletes_nothing() {
     v3[9000..9100].fill(2);
 
     engine
-        .store("b", "img/a.jpg", &base, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "img/a.jpg",
+            &base,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     fake.clear();
     engine
-        .store("b", "img/a.jpg", &v2, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "img/a.jpg",
+            &v2,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     let reqs = object_requests(&fake);
@@ -116,16 +144,37 @@ async fn a_same_form_overwrite_deletes_nothing() {
     assert_eq!(reqs.len(), 3, "passthrough overwrite: {reqs:#?}");
 
     engine
-        .store("b", "rel/a.zip", &base, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/a.zip",
+            &base,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     engine
-        .store("b", "rel/b.zip", &v2, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/b.zip",
+            &v2,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     fake.clear();
     let r = engine
-        .store("b", "rel/b.zip", &v3, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/b.zip",
+            &v3,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     assert_eq!(r.metadata.storage_info.label(), "delta");
@@ -141,12 +190,26 @@ async fn an_other_form_overwrite_or_an_unknown_prior_still_deletes() {
     let (engine, fake) = counted_s3_engine().await;
     let base = noise(3, 64 * 1024);
     engine
-        .store("b", "rel/k.zip", &base, None, no_delta())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/k.zip",
+            &base,
+            None,
+            no_delta(),
+        )
         .await
         .unwrap();
     fake.clear();
     let r = engine
-        .store("b", "rel/k.zip", &base, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/k.zip",
+            &base,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     assert_eq!(r.metadata.storage_info.label(), "delta");
@@ -160,13 +223,27 @@ async fn an_other_form_overwrite_or_an_unknown_prior_still_deletes() {
 
     // A prior read that fails: the write deletes as before.
     engine
-        .store("b", "img/u.jpg", b"one", None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "img/u.jpg",
+            b"one",
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     fake.fail("HEAD", "u.jpg", 503, "SlowDown", u32::MAX);
     fake.clear();
     engine
-        .store("b", "img/u.jpg", b"two", None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "img/u.jpg",
+            b"two",
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     fake.clear_faults();
@@ -186,7 +263,12 @@ async fn a_raw_delta_write_drops_the_other_form_through_the_helper() {
     for (prior, deletes) in [(CounterPrior::Absent, 0), (CounterPrior::Unknown, 1)] {
         fake.clear();
         let lock = engine
-            .lock_object_write("b", "run/copy.zip", crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "run/copy.zip",
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         let res: Result<(), EngineError> = engine
             .with_dest_prefix_lock("b", "run", || async {
@@ -242,7 +324,14 @@ async fn a_form_a_peer_adds_after_the_read_is_dropped_by_the_next_write() {
     let key = "rel/app.zip";
     let ours = noise(11, 64 * 1024);
     engine
-        .store("b", key, &ours, None, no_delta())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            key,
+            &ours,
+            None,
+            no_delta(),
+        )
         .await
         .unwrap();
 
@@ -252,7 +341,14 @@ async fn a_form_a_peer_adds_after_the_read_is_dropped_by_the_next_write() {
     // The peer writes the delta form now (and drops our passthrough).
     let theirs = noise(12, 64 * 1024);
     let stored = peer
-        .store("b", key, &theirs, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            key,
+            &theirs,
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     assert_eq!(stored.metadata.storage_info.label(), "delta");
@@ -261,7 +357,12 @@ async fn a_form_a_peer_adds_after_the_read_is_dropped_by_the_next_write() {
     engine
         .store_inner(
             &engine
-                .lock_object_write("b", key, crate::types::WriteOrigin::Client)
+                .lock_object_write(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    crate::types::WriteOrigin::Client,
+                )
                 .await,
             "b",
             key,
@@ -286,7 +387,14 @@ async fn a_form_a_peer_adds_after_the_read_is_dropped_by_the_next_write() {
     // The next write reads both forms and drops the stale delta.
     fake.clear();
     engine
-        .store("b", key, &ours, None, no_delta())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            key,
+            &ours,
+            None,
+            no_delta(),
+        )
         .await
         .unwrap();
     assert!(
@@ -403,6 +511,7 @@ async fn the_baseline_in_the_reference_cache_is_the_client_buffer() {
     let body = Bytes::from(noise(21, 64 * 1024));
     let r = engine
         .store_conditional(
+            crate::maintenance::gate::Admitted::for_test(),
             &crate::transfer::CommitTicket::for_test(),
             "b",
             "rel/a.zip",
@@ -453,6 +562,7 @@ async fn a_large_client_put_is_hashed_by_its_ingest_not_from_the_spool() {
     for (key, body) in [("rel/a.zip", &base), ("rel/b.zip", &v2)] {
         let r = engine
             .store_conditional(
+                crate::maintenance::gate::Admitted::for_test(),
                 &crate::transfer::CommitTicket::for_test(),
                 "b",
                 key,
@@ -501,6 +611,7 @@ async fn a_proven_sha256_is_stored_not_recomputed() {
     ] {
         let r = engine
             .store_conditional(
+                crate::maintenance::gate::Admitted::for_test(),
                 &crate::transfer::CommitTicket::for_test(),
                 "b",
                 key,
@@ -542,6 +653,7 @@ fn reference_gets(fake: &FakeS3) -> usize {
 async fn put_large(engine: &DynEngine, key: &str, body: &[u8]) -> StoreResult {
     engine
         .store_conditional(
+            crate::maintenance::gate::Admitted::for_test(),
             &crate::transfer::CommitTicket::for_test(),
             "b",
             key,
@@ -635,6 +747,7 @@ async fn a_large_put_refuses_a_corrupt_reference() {
     let engine = spooling_engine_at(&endpoint);
     let err = engine
         .store_conditional(
+            crate::maintenance::gate::Admitted::for_test(),
             &crate::transfer::CommitTicket::for_test(),
             "b",
             "rel/v1.zip",
@@ -694,13 +807,27 @@ async fn a_kept_streaming_delta_commits_from_its_spool_file() {
         // The buffered PUT (below the threshold) writes its delta from memory.
         let small = noise(62, 900);
         engine
-            .store("b", "small/a.zip", &small, None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "small/a.zip",
+                &small,
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
         let mut v = small.clone();
         v[10] ^= 1;
         let r = engine
-            .store("b", "small/b.zip", &v, None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "small/b.zip",
+                &v,
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
         assert_eq!(r.metadata.storage_info.label(), "delta");

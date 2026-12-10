@@ -77,7 +77,14 @@ async fn env_with(phase: &str, objects: usize, in_target: bool) -> Env {
         let key = format!("run/k-{i:03}.txt");
         let body = format!("object {i}");
         engine
-            .store("b", &key, body.as_bytes(), None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                &key,
+                body.as_bytes(),
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         if !in_target {
@@ -85,7 +92,14 @@ async fn env_with(phase: &str, objects: usize, in_target: bool) -> Env {
         }
         let meta = std::collections::HashMap::from([("dg-migration".to_string(), ours.clone())]);
         engine
-            .store("t", &key, body.as_bytes(), None, meta)
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "t",
+                &key,
+                body.as_bytes(),
+                None,
+                meta,
+            )
             .await
             .unwrap();
     }
@@ -241,6 +255,7 @@ async fn a_definitive_failure_unwinds_in_one_batch() {
     // The target copy of k-010 differs from the source: verify fails for good.
     engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "t",
             "run/k-010.txt",
             b"another version",
@@ -251,6 +266,7 @@ async fn a_definitive_failure_unwinds_in_one_batch() {
         .unwrap();
     engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "t",
             "run/foreign.txt",
             b"not ours",
@@ -538,6 +554,7 @@ async fn a_failure_over_a_flipped_config_unwinds_nothing() {
         .engine
         .load()
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "t",
             "run/k-001.txt",
             crate::maintenance::gate::Counted::for_test(),

@@ -784,7 +784,14 @@ mod backend_share_tests {
             .unwrap();
         engine.create_bucket("downloads").await.unwrap();
         engine
-            .store("downloads", "notes.txt", b"hello", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "downloads",
+                "notes.txt",
+                b"hello",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let state = AppState::for_tests(engine);

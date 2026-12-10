@@ -154,7 +154,7 @@ pub(super) async fn delete_bucket(
     let bucket = req.input.bucket.clone();
     // A client must not delete a replication mirror (an object-empty or
     // freshly-marked destination would otherwise be destructible).
-    let _permit =
+    let permit =
         crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &bucket)
             .await?;
     let engine = svc.state.engine.load();
@@ -199,6 +199,7 @@ pub(super) async fn delete_bucket(
 
     engine
         .delete_bucket(
+            &permit,
             &bucket,
             &crate::maintenance::gate::request_counted(&req.extensions),
         )
@@ -339,11 +340,23 @@ mod delete_bucket_usage_tests {
             .with_census(Some(usage.clone()));
         engine.create_bucket("b").await.unwrap();
         engine
-            .store("b", "k.txt", b"hello", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "k.txt",
+                b"hello",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         engine
-            .delete("b", "k.txt", crate::maintenance::gate::Counted::for_test())
+            .delete(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "k.txt",
+                crate::maintenance::gate::Counted::for_test(),
+            )
             .await
             .unwrap();
         // Residual drift (e.g. an orphan baseline): the row stays non-zero.

@@ -86,6 +86,7 @@ async fn lost_lock_refuses_the_reference_write() {
     let (_tmp, engine) = engine_with(lock.clone()).await;
     let err = engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "releases",
             "v1/app.zip",
             &vec![7u8; 4096],
@@ -137,6 +138,7 @@ async fn delete_reclaim_and_sweep_reclaim_take_the_lock() {
     let (_tmp, engine) = engine_with(lock.clone()).await;
     engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "releases",
             "v1/app.zip",
             &vec![7u8; 4096],
@@ -148,6 +150,7 @@ async fn delete_reclaim_and_sweep_reclaim_take_the_lock() {
     let after_store = lock.acquires.load(Ordering::SeqCst);
     engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "releases",
             "v1/app.zip",
             crate::maintenance::gate::Counted::for_test(),
@@ -166,6 +169,7 @@ async fn delete_reclaim_and_sweep_reclaim_take_the_lock() {
 
     engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "releases",
             "v2/app.zip",
             &vec![8u8; 4096],
@@ -212,7 +216,12 @@ async fn a_reference_write_records_its_body_length() {
             None,
         );
         let key = engine
-            .lock_object_write("releases", "v1/app.zip", crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "releases",
+                "v1/app.zip",
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         engine
             .with_dest_prefix_lock("releases", "v1", || async {
@@ -254,7 +263,12 @@ async fn fast_path_seed_holds_the_lock() {
         None,
     );
     let key = engine
-        .lock_object_write("releases", "v1/app.zip", crate::types::WriteOrigin::Client)
+        .lock_object_write(
+            crate::maintenance::gate::Admitted::for_test(),
+            "releases",
+            "v1/app.zip",
+            crate::types::WriteOrigin::Client,
+        )
         .await;
     let gate = engine.gate_write(&key).unwrap();
     let res: Result<(), EngineError> = engine
@@ -533,6 +547,7 @@ async fn review2_lost_lock_during_reclaim_does_not_fail_the_delete() {
     let (_tmp, engine) = engine_with(lock.clone()).await;
     engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "releases",
             "v9/app.zip",
             &vec![7u8; 4096],
@@ -544,6 +559,7 @@ async fn review2_lost_lock_during_reclaim_does_not_fail_the_delete() {
     lock.renew_ok.store(false, Ordering::SeqCst);
     let res = engine
         .delete(
+            crate::maintenance::gate::Admitted::for_test(),
             "releases",
             "v9/app.zip",
             crate::maintenance::gate::Counted::for_test(),
@@ -948,6 +964,7 @@ async fn a_peer_baseline_written_under_us_is_never_overwritten() {
     engine.storage.peer_race.store(true, Ordering::SeqCst);
     let err = engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "releases",
             "v1/app.zip",
             &vec![7u8; 4096],
@@ -985,7 +1002,14 @@ async fn a_first_baseline_the_backend_refuses_is_stored_whole() {
         .store(true, Ordering::SeqCst);
     let body = vec![7u8; 4096];
     let stored = engine
-        .store("releases", "v1/app.zip", &body, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "releases",
+            "v1/app.zip",
+            &body,
+            None,
+            HashMap::new(),
+        )
         .await
         .expect("the PUT does not fail");
     let _ = stored;
@@ -1020,7 +1044,14 @@ async fn review3_a_delta_against_a_replaced_baseline_is_not_acknowledged() {
     let mut b = a.clone();
     b[100] = 9;
     engine
-        .store("releases", "v1/a.zip", &a, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "releases",
+            "v1/a.zip",
+            &a,
+            None,
+            HashMap::new(),
+        )
         .await
         .expect("baseline PUT");
     engine
@@ -1028,7 +1059,14 @@ async fn review3_a_delta_against_a_replaced_baseline_is_not_acknowledged() {
         .peer_race_on_delta
         .store(true, Ordering::SeqCst);
     let stored = engine
-        .store("releases", "v1/b.zip", &b, None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "releases",
+            "v1/b.zip",
+            &b,
+            None,
+            HashMap::new(),
+        )
         .await;
     assert!(
         matches!(
@@ -1066,6 +1104,7 @@ async fn fenced_writes_pass_without_a_race() {
     let (_tmp, engine) = fencing_engine(lock).await;
     engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "releases",
             "v1/a.zip",
             &vec![7u8; 4096],
@@ -1076,6 +1115,7 @@ async fn fenced_writes_pass_without_a_race() {
         .expect("first PUT");
     engine
         .store(
+            crate::maintenance::gate::Admitted::for_test(),
             "releases",
             "v1/b.zip",
             &vec![8u8; 4096],
@@ -1190,7 +1230,14 @@ async fn a_peer_on_the_key_blocks_the_write() {
     lock.held.lock().insert(key(), "peer".into());
     let (_tmp, engine) = routed_engine(lock.clone()).await;
     let err = engine
-        .store("releases", "v1/app.zip", &[7u8; 4096], None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "releases",
+            "v1/app.zip",
+            &[7u8; 4096],
+            None,
+            HashMap::new(),
+        )
         .await
         .expect_err("a peer holding the key must block the write");
     assert!(

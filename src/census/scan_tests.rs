@@ -14,6 +14,7 @@ async fn state_at(n: usize) -> (Arc<AppState>, Arc<Census>, Arc<FakeS3>, String)
     for i in 0..n {
         engine
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &format!("d/k-{i}.txt"),
                 b"0123456789",
@@ -175,7 +176,12 @@ async fn a_scan_between_a_writes_commit_and_its_record_is_not_stamped() {
     let writer = st
         .engine
         .load()
-        .lock_object_write("b", "d/first.txt", crate::types::WriteOrigin::Client)
+        .lock_object_write(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "d/first.txt",
+            crate::types::WriteOrigin::Client,
+        )
         .await;
     put_raw(&endpoint, "d/first.txt", &[7u8; 12_000]).await;
 
@@ -214,7 +220,12 @@ async fn a_scan_that_ends_inside_a_write_is_repeated_until_it_stamps() {
     let (st, census, fake, endpoint) = state_at(0).await;
     let engine = st.engine.load_full();
     let writer = engine
-        .lock_object_write("b", "d/first.txt", crate::types::WriteOrigin::Client)
+        .lock_object_write(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "d/first.txt",
+            crate::types::WriteOrigin::Client,
+        )
         .await;
     put_raw(&endpoint, "d/first.txt", &[7u8; 12_000]).await;
     let scan = {
@@ -243,7 +254,12 @@ async fn the_repeats_of_a_scan_are_bounded() {
     let (st, census, fake, _endpoint) = state_at(1).await;
     let engine = st.engine.load_full();
     let _held = engine
-        .lock_object_write("b", "d/never-ends.txt", crate::types::WriteOrigin::Client)
+        .lock_object_write(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "d/never-ends.txt",
+            crate::types::WriteOrigin::Client,
+        )
         .await;
     let before = scope_lists(&fake).len();
     quota_scan(&st).await;
@@ -262,7 +278,12 @@ async fn the_first_snapshot_is_kept_after_one_pass() {
     let (st, census, fake, _endpoint) = state_at(1).await;
     let engine = st.engine.load_full();
     let _held = engine
-        .lock_object_write("b", "d/never-ends.txt", crate::types::WriteOrigin::Client)
+        .lock_object_write(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "d/never-ends.txt",
+            crate::types::WriteOrigin::Client,
+        )
         .await;
     let task = {
         let st = st.clone();
@@ -294,6 +315,7 @@ async fn a_serial_writer_gets_a_stamped_exact_counter() {
     for i in 0..3 {
         engine
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &format!("run/build-{i}.zip"),
                 &vec![i as u8; 12_000],
@@ -337,7 +359,12 @@ async fn a_write_that_is_uploading_does_not_block_the_stamp() {
     let lock = st
         .engine
         .load()
-        .lock_object_write("b", "d/late.txt", crate::types::WriteOrigin::Client)
+        .lock_object_write(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "d/late.txt",
+            crate::types::WriteOrigin::Client,
+        )
         .await;
     put_raw(&endpoint, "d/late.txt", b"0123456789").await;
     let meta = st.engine.load().head("b", "d/late.txt").await.unwrap();
@@ -382,7 +409,14 @@ async fn a_write_during_an_operator_scan_is_kept_unstamped() {
     fake.wait_for(|r| r.contains("list-type=2")).await;
     st.engine
         .load()
-        .store("b", "d/late.txt", b"0123456789", None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "d/late.txt",
+            b"0123456789",
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     assert_eq!(scan.await.unwrap().counter, CounterUpdate::WrittenUnstamped);

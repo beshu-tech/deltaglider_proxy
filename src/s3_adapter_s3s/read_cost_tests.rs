@@ -90,7 +90,14 @@ async fn fixture(kind: Kind) -> Fixture {
     writer.create_bucket("b").await.unwrap();
     let photo = rnd(200 * 1024, 7);
     writer
-        .store("b", "pics/a.jpg", &photo, None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "pics/a.jpg",
+            &photo,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     let base = rnd(64 * 1024, 0x9E37_79B9_7F4A_7C15);
@@ -100,6 +107,7 @@ async fn fixture(kind: Kind) -> Fixture {
         data[1000 + i * 16..1016 + i * 16].fill(i as u8 + 1);
         let stored = writer
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &format!("dir/v{i}.zip"),
                 &data,
@@ -333,7 +341,14 @@ async fn a_wrong_guess_costs_the_head_first_read() {
     let writer = engine_on(&fx.backend, None);
     let other = rnd(64 * 1024, 99);
     let stored = writer
-        .store("b", "dir/other.zip", &other, None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "dir/other.zip",
+            &other,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     assert_eq!(stored.metadata.storage_info.label(), "passthrough");
@@ -530,7 +545,14 @@ async fn encrypted_filesystem_reads_in_one_open() {
         writer.create_bucket("b").await.unwrap();
         let photo = rnd(300 * 1024, 3);
         writer
-            .store("b", "pics/a.jpg", &photo, None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "pics/a.jpg",
+                &photo,
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let base = rnd(64 * 1024, 11);
@@ -538,7 +560,14 @@ async fn encrypted_filesystem_reads_in_one_open() {
         v1[7] ^= 1;
         for (k, d) in [("dir/v0.zip", &base), ("dir/v1.zip", &v1)] {
             writer
-                .store("b", k, d, None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    k,
+                    d,
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
@@ -659,7 +688,14 @@ async fn the_filesystem_reference_source_hardlinks() {
     engine.create_bucket("b").await.unwrap();
     let base = rnd(64 * 1024, 21);
     engine
-        .store("b", "dir/v0.zip", &base, None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "dir/v0.zip",
+            &base,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     let source = backend.open_reference_source("b", "dir").await.unwrap();
@@ -688,7 +724,14 @@ async fn the_filesystem_reference_source_writes_the_file_it_opened() {
     engine.create_bucket("b").await.unwrap();
     let base = rnd(64 * 1024, 21);
     engine
-        .store("b", "dir/v0.zip", &base, None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "dir/v0.zip",
+            &base,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     let opened = backend.get_reference("b", "dir").await.unwrap();
@@ -999,11 +1042,25 @@ async fn a_wrong_guess_serves_the_etag_of_its_bytes() {
     let a = rnd(64 * 1024, 99);
     let b = rnd(64 * 1024, 1234);
     writer
-        .store("b", "dir/other.zip", &a, None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "dir/other.zip",
+            &a,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     let stored = writer
-        .store("b", "dir/bsrc.zip", &b, None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "dir/bsrc.zip",
+            &b,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     assert_eq!(stored.metadata.storage_info.label(), "passthrough");
@@ -1027,7 +1084,14 @@ async fn photo_overwritten_after_its_head(fx: &Fixture) -> Vec<u8> {
     let b = rnd(fx.photo.len(), 4321);
     fx.fake.copy_stored("b/pics/a.jpg", "b/stash/a");
     writer
-        .store("b", "pics/a.jpg", &b, None, Default::default())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "pics/a.jpg",
+            &b,
+            None,
+            Default::default(),
+        )
         .await
         .unwrap();
     fx.fake.copy_stored("b/pics/a.jpg", "b/stash/b");

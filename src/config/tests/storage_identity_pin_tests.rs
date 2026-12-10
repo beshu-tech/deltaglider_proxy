@@ -93,7 +93,14 @@ async fn lock_key_key_id_and_marker_identity_are_pinned() {
 
         // (b)
         engine
-            .store("releases", "photo.jpg", b"pin", None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "releases",
+                "photo.jpg",
+                b"pin",
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
         let meta = engine

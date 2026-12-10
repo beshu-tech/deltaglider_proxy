@@ -399,7 +399,14 @@ mod health_gate_tests {
             engine.create_bucket(b).await.unwrap();
         }
         engine
-            .store("src", "k.bin", b"data", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "k.bin",
+                b"data",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let state = AppState::for_tests(engine);
@@ -457,11 +464,25 @@ storage:
             engine.create_bucket(b).await.unwrap();
         }
         engine
-            .store("src", "a/new.txt", b"data", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "a/new.txt",
+                b"data",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         engine
-            .store("dst", "b/stale.txt", b"old", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "b/stale.txt",
+                b"old",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let state = AppState::for_tests(engine);

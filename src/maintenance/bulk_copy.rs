@@ -549,7 +549,7 @@ pub(crate) async fn run_page(
         };
     }
     let deleted = match moving.then(|| sources_to_delete(&outcomes)).flatten() {
-        Some(doomed) => delete_moved_sources(s3, params, items, &outcomes, &doomed).await,
+        Some(doomed) => delete_moved_sources(s3, permit, params, items, &outcomes, &doomed).await,
         None => 0,
     };
     PageDone {
@@ -606,9 +606,11 @@ async fn copy_one(
     let (sb, sk) = (src_bucket.to_string(), src_key.to_string());
     let (db, dk) = (dst_bucket.to_string(), dst_key.to_string());
     let inner = commit.clone();
+    let permit = permit.clone();
     let landed = crate::transfer::detached_commit(commit.clone(), None, move |_ticket| {
         async move {
             let transfer = crate::transfer::ObjectTransferRequest {
+                permit: &permit,
                 source_bucket: &sb,
                 source_key: &sk,
                 destination_bucket: &db,
@@ -690,6 +692,7 @@ enum CopyFault {
 /// `delete_batch`: each source folder is checked once for a reference.bin.
 async fn delete_moved_sources(
     s3: &Arc<AppState>,
+    permit: &Admitted,
     params: &TransferParams,
     items: &[TransferItem],
     outcomes: &[ItemOutcome],
@@ -721,6 +724,7 @@ async fn delete_moved_sources(
     let proceed = || !gate.is_busy_for(source_bucket, WriteKind::FreesSpace);
     let done = engine
         .delete_batch(
+            permit,
             source_bucket,
             batch,
             DeleteHooks {
@@ -902,7 +906,7 @@ mod tests {
         async fn page(state: &Arc<AppState>, p: &TransferParams, moving: bool) -> PageDone {
             run_page(
                 state,
-                Admitted::for_test(&[&p.dest_bucket]),
+                Admitted::for_test(),
                 p,
                 0..p.items.len(),
                 &BulkActor::Unrestricted,
@@ -919,7 +923,14 @@ mod tests {
                 for i in 0..3 {
                     let key = format!("src/f{folder}/img-{i}.jpg");
                     engine
-                        .store("b", &key, b"x", None, Default::default())
+                        .store(
+                            crate::maintenance::gate::Admitted::for_test(),
+                            "b",
+                            &key,
+                            b"x",
+                            None,
+                            Default::default(),
+                        )
                         .await
                         .unwrap();
                     items.push(item(&key, &key["src/".len()..]));
@@ -1031,7 +1042,15 @@ mod tests {
             state.write_gate.hold_for_disk("b");
 
             let doomed: Vec<usize> = (0..keys.len()).collect();
-            let deleted = delete_moved_sources(&state, &p, &p.items, &outcomes, &doomed).await;
+            let deleted = delete_moved_sources(
+                &state,
+                Admitted::for_test(),
+                &p,
+                &p.items,
+                &outcomes,
+                &doomed,
+            )
+            .await;
 
             assert_eq!(deleted, keys.len(), "a delete passes the wait");
         }
@@ -1047,7 +1066,15 @@ mod tests {
             state.write_gate.set_busy("b");
 
             let doomed: Vec<usize> = (0..keys.len()).collect();
-            let deleted = delete_moved_sources(&state, &p, &p.items, &outcomes, &doomed).await;
+            let deleted = delete_moved_sources(
+                &state,
+                Admitted::for_test(),
+                &p,
+                &p.items,
+                &outcomes,
+                &doomed,
+            )
+            .await;
 
             assert_eq!(deleted, 0, "a held bucket deletes no source");
             let engine = state.engine.load();
@@ -1066,7 +1093,15 @@ mod tests {
             fake.clear();
 
             let doomed: Vec<usize> = (0..keys.len()).collect();
-            let deleted = delete_moved_sources(&state, &p, &p.items, &outcomes, &doomed).await;
+            let deleted = delete_moved_sources(
+                &state,
+                Admitted::for_test(),
+                &p,
+                &p.items,
+                &outcomes,
+                &doomed,
+            )
+            .await;
 
             assert_eq!(deleted, keys.len());
             let lists = folder_lists(&fake);
@@ -1090,12 +1125,27 @@ mod tests {
             let keys = store_deltas(&engine, "e2e/run-1", 2).await;
             let (p, outcomes) = copied_in_place(&engine, &keys).await;
             engine
-                .store("b", &keys[0], b"rewritten", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    &keys[0],
+                    b"rewritten",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
             let state = AppState::for_tests(engine);
 
-            let deleted = delete_moved_sources(&state, &p, &p.items, &outcomes, &[0, 1]).await;
+            let deleted = delete_moved_sources(
+                &state,
+                Admitted::for_test(),
+                &p,
+                &p.items,
+                &outcomes,
+                &[0, 1],
+            )
+            .await;
 
             assert_eq!(deleted, 1);
             let engine = state.engine.load();
@@ -1167,13 +1217,18 @@ mod tests {
             state
                 .engine
                 .load()
-                .delete("b", &keys[1], crate::maintenance::gate::Counted::for_test())
+                .delete(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    &keys[1],
+                    crate::maintenance::gate::Counted::for_test(),
+                )
                 .await
                 .unwrap();
 
             let again = run_page(
                 &state,
-                Admitted::for_test(&["b"]),
+                Admitted::for_test(),
                 &p,
                 0..2,
                 &BulkActor::Unrestricted,
@@ -1229,7 +1284,14 @@ mod tests {
         let mut totals = SavingsTotals::default();
         for (key, size) in [("src/k.jpg", 10), ("copy/k.jpg", 10), ("big.jpg", 80)] {
             let stored = engine
-                .store("b", key, &vec![7u8; size], None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    &vec![7u8; size],
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
             totals.accumulate(&stored.metadata);
@@ -1246,7 +1308,7 @@ mod tests {
 
         let done = run_page(
             &state,
-            Admitted::for_test(&["b"]),
+            Admitted::for_test(),
             &p,
             0..1,
             &BulkActor::Unrestricted,
@@ -1303,7 +1365,7 @@ mod tests {
             Duration::from_millis(800),
             run_page(
                 &state,
-                Admitted::for_test(&["dst"]),
+                Admitted::for_test(),
                 &p,
                 0..1,
                 &BulkActor::Unrestricted,

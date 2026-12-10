@@ -14,7 +14,6 @@
 
 use crate::deltaglider::{DeleteItem, DeleteOutcome, DynEngine, EngineError};
 use crate::maintenance::gate::{admit_all, WriteGate, WriteRefusal};
-use crate::transfer::admitted;
 use crate::transfer::CopyClass;
 use futures::StreamExt;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -247,16 +246,16 @@ pub(crate) async fn delete_mirrored(
         .collect();
     let deleted = match &proof {
         Some(proof) => {
-            admitted::delete_batch(
-                proof,
-                engine,
-                dst_bucket,
-                batch,
-                crate::deltaglider::DeleteHooks::new(
-                    crate::maintenance::gate::BY_ADMISSION.clone(),
-                ),
-            )
-            .await
+            engine
+                .delete_batch(
+                    proof,
+                    dst_bucket,
+                    batch,
+                    crate::deltaglider::DeleteHooks::new(
+                        crate::maintenance::gate::BY_ADMISSION.clone(),
+                    ),
+                )
+                .await
         }
         None => Vec::new(),
     };

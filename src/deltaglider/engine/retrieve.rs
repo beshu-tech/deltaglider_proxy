@@ -2114,7 +2114,12 @@ mod reference_download_tests {
             // The last object of the folder goes, and its reference with it.
             for key in &keys {
                 restarted
-                    .delete("b", key, crate::maintenance::gate::Counted::for_test())
+                    .delete(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        key,
+                        crate::maintenance::gate::Counted::for_test(),
+                    )
                     .await
                     .unwrap();
             }
@@ -2280,7 +2285,14 @@ mod range_spool_tests {
                 DeltaGliderEngine::new_with_backend(backend.clone(), &Config::default(), None);
             for (k, body) in [("v/a.zip", &v1), ("v/b.zip", &v2)] {
                 writer
-                    .store("b", k, body, None, HashMap::new())
+                    .store(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        k,
+                        body,
+                        None,
+                        HashMap::new(),
+                    )
                     .await
                     .unwrap();
             }
@@ -2342,7 +2354,14 @@ mod range_spool_tests {
                 DeltaGliderEngine::new_with_backend(backend.clone(), &Config::default(), None);
             for (k, body) in [("v/a.zip", &v1), ("v/b.zip", &v2)] {
                 writer
-                    .store("b", k, body, None, HashMap::new())
+                    .store(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        k,
+                        body,
+                        None,
+                        HashMap::new(),
+                    )
                     .await
                     .unwrap();
             }

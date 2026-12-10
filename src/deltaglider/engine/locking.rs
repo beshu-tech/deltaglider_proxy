@@ -813,7 +813,14 @@ mod unavailable_tests {
                     )))));
             let err = tokio::time::timeout(
                 Duration::from_secs(5),
-                engine.store("releases", "v1/app.zip", &[7u8; 4096], None, HashMap::new()),
+                engine.store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "releases",
+                    "v1/app.zip",
+                    &[7u8; 4096],
+                    None,
+                    HashMap::new(),
+                ),
             )
             .await
             .expect("the write waited past the acquire timeout")

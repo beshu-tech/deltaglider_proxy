@@ -255,8 +255,8 @@ mod tests {
     }
 
     /// Source guard of the wiring: the boot installs the probes through
-    /// [`install`] (not by hand), and the copy of a replication run asks the
-    /// STORE admission. That a delete never asks the disk is proved by
+    /// [`install`] (not by hand). A replication copy needs a Store permit at
+    /// the engine (`ObjectWriteGuard::gate`). That a delete never asks the disk is proved by
     /// behavior, not by text: the delete job (`admin_config_test`), the mirror
     /// delete of a walk and of an event drain, the lifecycle expiry and the
     /// probes above each run a delete at level critical.
@@ -266,13 +266,6 @@ mod tests {
         assert!(main.contains("maintenance::probes::install("));
         assert!(!main.contains("set_write_refusal_probe("));
         assert!(!main.contains("set_disk_refusal_probe("));
-        assert!(
-            crate::source_scan::prod_text(&crate::source_scan::read(
-                "src/replication/worker/driver.rs"
-            ))
-            .contains("admit_stores("),
-            "a replication copy stores bytes and asks the store admission"
-        );
     }
 
     /// The lifecycle windows: the copies of a transition store, the delete

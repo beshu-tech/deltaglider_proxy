@@ -235,7 +235,8 @@ async fn heal_references(
         } else {
             format!("{prefix}/.dg/reference.bin")
         };
-        match engine.heal_reference_metadata(bucket, &prefix).await {
+        let hold = super::gate::Admitted::job_hold(&[(bucket, super::gate::WriteKind::FreesSpace)]);
+        match engine.heal_reference_metadata(&hold, bucket, &prefix).await {
             Ok(ReferenceHeal::Healed(meta)) => {
                 tracing::info!("heal: re-stamped the metadata of {bucket}/{key}");
                 c.done += 1;
@@ -375,8 +376,10 @@ impl super::worker::ObjectVisitor for Backfill<'_> {
         // The object's write lock, as every write of an object takes it:
         // the read, the hash and the metadata rewrite are one step for
         // this key on this process.
+        let hold =
+            super::gate::Admitted::job_hold(&[(self.bucket, super::gate::WriteKind::FreesSpace)]);
         let _lock = engine
-            .lock_object_write(self.bucket, key, crate::types::WriteOrigin::Job)
+            .lock_object_write(&hold, self.bucket, key, crate::types::WriteOrigin::Job)
             .await;
         // A delta listed as one is never a passthrough: convert it, no other read.
         if listed == Some(crate::storage::ObjectVariant::Delta) {
@@ -410,8 +413,7 @@ impl super::worker::ObjectVisitor for Backfill<'_> {
         // The read above is the rewrite's: no second HEAD, and the
         // self-copy is fenced on that read's ETag.
         if let Err(e) = engine
-            .storage()
-            .put_passthrough_metadata(self.bucket, prefix, filename, &new_meta, &basis)
+            .stamp_passthrough_metadata(&_lock, (self.bucket, prefix, filename), &new_meta, &basis)
             .await
         {
             return Visit::Failed(format!("metadata write failed: {e}"));

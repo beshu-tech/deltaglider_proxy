@@ -48,7 +48,14 @@ async fn a_run_on_the_old_engine_writes_with_the_applied_bucket_policy() {
     // A long run took its engine snapshot before the apply.
     let running = app.engine.load_full();
     running
-        .store("db-archive", "before.jpg", b"before", None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "db-archive",
+            "before.jpg",
+            b"before",
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     assert_eq!(stamp(&running, "db-archive", "before.jpg").await, None);
@@ -61,7 +68,14 @@ async fn a_run_on_the_old_engine_writes_with_the_applied_bucket_policy() {
 
     // The rest of the run writes in the new mode.
     running
-        .store("db-archive", "after.jpg", b"after", None, HashMap::new())
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "db-archive",
+            "after.jpg",
+            b"after",
+            None,
+            HashMap::new(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -133,7 +147,14 @@ async fn an_apply_that_changes_the_encryption_drops_the_kept_references() {
         data[1000..1016].fill(i);
         let key = format!("v/build-{i}.zip");
         engine
-            .store("releases", &key, &data, None, HashMap::new())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "releases",
+                &key,
+                &data,
+                None,
+                HashMap::new(),
+            )
             .await
             .unwrap();
     }

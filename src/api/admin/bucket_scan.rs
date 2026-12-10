@@ -615,7 +615,14 @@ mod tests {
         let engine = state.engine.load_full();
         crate::deltaglider::store_deltas(&engine, "r", 3).await;
         engine
-            .store("b", "r/notes.txt", b"plain", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "r/notes.txt",
+                b"plain",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         usage.apply_delta("b", 99, 1, 1);
@@ -730,7 +737,14 @@ mod tests {
         let engine = state.engine.load_full();
         crate::deltaglider::store_deltas(&engine, "r/v1", 2).await;
         engine
-            .store("b", "top.txt", b"plain", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "top.txt",
+                b"plain",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         usage.apply_delta("b", 40, 400, 40);

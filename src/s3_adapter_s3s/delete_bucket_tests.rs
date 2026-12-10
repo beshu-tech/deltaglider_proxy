@@ -69,7 +69,14 @@ async fn first_visible_key_is_the_flat_first_key() {
             // A folder marker (`docs/`) has an empty body.
             let body: &[u8] = if k.ends_with('/') { b"" } else { b"x" };
             engine
-                .store("b", k, body, None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    k,
+                    body,
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
@@ -122,7 +129,14 @@ async fn what_counts_as_empty_on_the_filesystem() {
             }
             if *f == "docs/" {
                 engine
-                    .store("b", f, b"", None, Default::default())
+                    .store(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        f,
+                        b"",
+                        None,
+                        Default::default(),
+                    )
                     .await
                     .unwrap();
                 continue;

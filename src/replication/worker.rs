@@ -793,6 +793,7 @@ async fn copy_one_object(
         keep_created_at: true,
         commit_count: &crate::maintenance::gate::BY_ADMISSION,
         origin: crate::types::WriteOrigin::Job,
+        permit: admitted,
     };
     // Bound the copy: a stalled object fails fast instead of hanging until
     // lease lapse. `Elapsed` routes into the Err arm below.
@@ -801,7 +802,7 @@ async fn copy_one_object(
         // object-timeout Elapsed arm is deterministically exercisable.
         maybe_pass_stall().await;
         // The walk bounds the copy itself (below, with its stall seam).
-        crate::transfer::admitted::copy_from(admitted, None, engine, transfer, src_meta).await
+        crate::transfer::admitted::copy_from(None, engine, transfer, src_meta).await
     };
     let copy_result = match object_timeout {
         Some(timeout) => match tokio::time::timeout(timeout, copy_fut).await {
@@ -1400,6 +1401,7 @@ mod tests {
         for d in 0..dirs {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "a",
                     &format!("d{d:03}/o.txt"),
                     b"x",
@@ -1464,6 +1466,7 @@ mod tests {
         engine.create_bucket("releases").await.unwrap();
         engine
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "releases",
                 "builds/nightly/a.zip",
                 b"x",
@@ -1541,7 +1544,14 @@ mod tests {
         engine.create_bucket("b").await.unwrap();
         for k in ["x.txt", "d/y.txt"] {
             engine
-                .store("b", k, b"copy", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    k,
+                    b"copy",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
@@ -1601,7 +1611,14 @@ mod tests {
         engine.create_bucket("a").await.unwrap();
         engine.create_bucket("b").await.unwrap();
         engine
-            .store("a", "d/o.txt", b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "a",
+                "d/o.txt",
+                b"x",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let lease = Arc::new(CountingLease(
@@ -1950,7 +1967,14 @@ mod request_count_tests {
             ("dst", "orphan.bin"),
         ] {
             engine
-                .store(bucket, key, b"x", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    bucket,
+                    key,
+                    b"x",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
@@ -1972,7 +1996,14 @@ mod request_count_tests {
     async fn a_walk_copy_is_admitted_and_a_refused_one_defers() {
         let (engine, fake) = s3_engine().await;
         engine
-            .store("src", "k.bin", b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "k.bin",
+                b"x",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
@@ -1982,7 +2013,14 @@ mod request_count_tests {
         assert_eq!(outcome.totals.objects_copied, 1);
 
         engine
-            .store("src", "j.bin", b"y", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "j.bin",
+                b"y",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         gate.set_busy("dst");
@@ -2056,6 +2094,7 @@ mod request_count_tests {
         for i in 0..20 {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "src",
                     &format!("k{i:02}.txt"),
                     b"x",
@@ -2085,7 +2124,14 @@ mod request_count_tests {
     async fn a_witness_refusal_defers_the_run_before_any_write() {
         let (engine, _dir) = witnessed_engine().await;
         engine
-            .store("src", "k.txt", b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "k.txt",
+                b"x",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         refuse_dst(&engine);
@@ -2155,7 +2201,14 @@ mod request_count_tests {
         let metrics = Arc::new(crate::metrics::Metrics::new());
         let (engine, _dir) = witnessed_engine_with(Some(metrics.clone())).await;
         engine
-            .store("src", "a/new.txt", b"new", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "a/new.txt",
+                b"new",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         // Many stale keys in `b/` and a small page: the walk of `b/` takes
@@ -2164,6 +2217,7 @@ mod request_count_tests {
         for i in 0..7 {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "dst",
                     &format!("b/stale{i}.txt"),
                     b"old",
@@ -2227,7 +2281,14 @@ mod request_count_tests {
     async fn at_a_full_destination_disk_a_rule_without_deletes_defers_the_run() {
         let (engine, _dir) = witnessed_engine().await;
         engine
-            .store("src", "a/new.txt", b"new", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "a/new.txt",
+                b"new",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
@@ -2260,12 +2321,20 @@ mod request_count_tests {
     async fn a_reconcile_deletes_a_folder_with_one_source_listing() {
         let (engine, fake) = s3_engine().await;
         engine
-            .store("src", "other.bin", b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "other.bin",
+                b"x",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         for i in 0..50 {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "dst",
                     &format!("f/k{i:02}.bin"),
                     b"x",
@@ -2300,7 +2369,14 @@ mod request_count_tests {
     async fn a_server_side_copy_counts_the_object_size() {
         let (engine, _fake) = s3_engine().await;
         engine
-            .store("src", "a.bin", &[7u8; 1000], None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "a.bin",
+                &[7u8; 1000],
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
@@ -2319,6 +2395,7 @@ mod request_count_tests {
         for i in 0..100 {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "src",
                     &format!("d/k{i:03}.bin"),
                     b"x",
@@ -2351,6 +2428,7 @@ mod request_count_tests {
             for i in 0..100 {
                 engine
                     .store(
+                        crate::maintenance::gate::Admitted::for_test(),
                         bucket,
                         &format!("d/k{i:03}.bin"),
                         b"x",

@@ -1477,7 +1477,10 @@ impl ObjectVisitor for Reencrypt<'_> {
             if !needs_rewrite(&read.user_metadata, desired) {
                 continue;
             }
+            let hold =
+                super::gate::Admitted::job_hold(&[(self.bucket, super::gate::WriteKind::Store)]);
             let rewrite = engine.rewrite_object_if_unchanged(
+                &hold,
                 self.bucket,
                 key,
                 *form,
@@ -1891,9 +1894,11 @@ async fn rewrite_reference_if_needed(
     adopted: impl Fn(&crate::types::FileMetadata) -> bool,
     unconditional: crate::deltaglider::Unconditional,
 ) -> Result<ReferenceRewrite, String> {
+    let hold = super::gate::Admitted::job_hold(&[(bucket, super::gate::WriteKind::Store)]);
     let res = engine
         .with_dest_prefix_lock(bucket, prefix, || {
             engine.rewrite_reference_if_unchanged(
+                &hold,
                 bucket,
                 prefix,
                 |meta| needs_rewrite(&meta.user_metadata, desired),
@@ -2626,7 +2631,14 @@ mod tests {
         );
         engine.create_bucket("dgp-sync").await.unwrap();
         engine
-            .store("dgp-sync", "lease.json", b"{}", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dgp-sync",
+                "lease.json",
+                b"{}",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let state = Arc::new(AppState {

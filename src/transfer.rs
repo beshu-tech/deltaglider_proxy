@@ -122,6 +122,9 @@ pub(crate) struct ObjectTransferRequest<'a> {
     /// background job that copies a key that already exists. It picks the
     /// write gate of the destination key. Required in every literal.
     pub origin: crate::types::WriteOrigin,
+    /// The admission of the write into `destination_bucket`: the copy's
+    /// object write lock asks for it.
+    pub permit: &'a crate::maintenance::gate::Admitted,
 }
 
 /// How one object was physically moved source→dest. Surfaced to the
@@ -273,23 +276,9 @@ impl CommitTicket {
 }
 
 pub(crate) mod admitted {
-    use crate::deltaglider::{DeleteHooks, DeleteItem, DeleteOutcome, DynEngine};
-    use crate::maintenance::gate::{Admitted, Counted};
+    use crate::deltaglider::DynEngine;
     use crate::transfer::{CopyError, ObjectTransferOutcome, ObjectTransferRequest};
     use std::sync::Arc;
-
-    /// A write outside its admission is a bug: loud in tests, logged in
-    /// production (the write still runs: refusing it would lose data the
-    /// caller believes copied).
-    fn check(proof: &Admitted, bucket: &str) {
-        debug_assert!(
-            proof.covers(bucket),
-            "a write into '{bucket}' outside its admission"
-        );
-        if !proof.covers(bucket) {
-            tracing::error!("background write into '{bucket}' outside its admission {proof:?}");
-        }
-    }
 
     /// Bound one copy by `timeout` (`None`: unbounded). An admitted copy
     /// keeps its bucket counted, so a maintenance job that arms meanwhile
@@ -313,19 +302,12 @@ pub(crate) mod admitted {
     }
 
     pub(crate) async fn copy_known(
-        proof: &Admitted,
         timeout: Option<std::time::Duration>,
         engine: &Arc<DynEngine>,
         request: ObjectTransferRequest<'_>,
         source: Option<&crate::types::FileMetadata>,
         destination_prior: Option<&crate::deltaglider::CounterPrior>,
     ) -> Result<ObjectTransferOutcome, CopyError> {
-        check(proof, request.destination_bucket);
-        let count = Counted::By(Arc::new(proof.commit_count()));
-        let request = ObjectTransferRequest {
-            commit_count: &count,
-            ..request
-        };
         bounded(
             timeout,
             crate::transfer::copy_object_known(engine, request, source, destination_prior),
@@ -334,18 +316,11 @@ pub(crate) mod admitted {
     }
 
     pub(crate) async fn copy_from(
-        proof: &Admitted,
         timeout: Option<std::time::Duration>,
         engine: &Arc<DynEngine>,
         request: ObjectTransferRequest<'_>,
         source: Option<&crate::types::FileMetadata>,
     ) -> Result<ObjectTransferOutcome, CopyError> {
-        check(proof, request.destination_bucket);
-        let count = Counted::By(Arc::new(proof.commit_count()));
-        let request = ObjectTransferRequest {
-            commit_count: &count,
-            ..request
-        };
         bounded(
             timeout,
             crate::transfer::copy_object_from(engine, request, source),
@@ -354,37 +329,15 @@ pub(crate) mod admitted {
     }
 
     pub(crate) async fn copy_with_retries(
-        proof: &Admitted,
         timeout: Option<std::time::Duration>,
         engine: &Arc<DynEngine>,
         request: ObjectTransferRequest<'_>,
     ) -> Result<ObjectTransferOutcome, CopyError> {
-        check(proof, request.destination_bucket);
-        let count = Counted::By(Arc::new(proof.commit_count()));
-        let request = ObjectTransferRequest {
-            commit_count: &count,
-            ..request
-        };
         bounded(
             timeout,
             crate::transfer::copy_object_with_retries(engine, request),
         )
         .await
-    }
-
-    pub(crate) async fn delete_batch(
-        proof: &Admitted,
-        engine: &DynEngine,
-        bucket: &str,
-        items: Vec<DeleteItem>,
-        hooks: DeleteHooks<'_>,
-    ) -> Vec<DeleteOutcome> {
-        check(proof, bucket);
-        let hooks = DeleteHooks {
-            counted: Counted::By(Arc::new(proof.commit_count())),
-            ..hooks
-        };
-        engine.delete_batch(bucket, items, hooks).await
     }
 }
 
@@ -462,6 +415,15 @@ async fn copy_object_loop(
     destination_prior: Option<&crate::deltaglider::CounterPrior>,
     overwrite: Overwrite,
 ) -> Result<ObjectTransferOutcome, CopyError> {
+    // A background admission's copy commits under a count of its permit.
+    let own_count = request.permit.commit_counted();
+    let request = match &own_count {
+        Some(count) => ObjectTransferRequest {
+            commit_count: count,
+            ..request
+        },
+        None => request,
+    };
     let mut source = source.cloned();
     let mut prior = destination_prior;
     let mut attempt = 1;
@@ -529,6 +491,7 @@ async fn copy_attempt(
         Overwrite::Allowed => {
             engine
                 .lock_object_write(
+                    request.permit,
                     request.destination_bucket,
                     request.destination_key,
                     request.origin,
@@ -537,6 +500,7 @@ async fn copy_attempt(
         }
         Overwrite::Refused => engine
             .lock_and_check(
+                request.permit,
                 request.destination_bucket,
                 request.destination_key,
                 &crate::deltaglider::Precondition {
@@ -1807,7 +1771,7 @@ pub(crate) struct ShippedDelta {
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn client_delta_copy(
     engine: &Arc<DynEngine>,
-    lock: &CopyLock,
+    (permit, lock): (&crate::maintenance::gate::Admitted, &CopyLock),
     source: (&str, &str),
     destination: (&str, &str),
     source_head: &crate::types::FileMetadata,
@@ -1828,6 +1792,7 @@ pub(crate) async fn client_delta_copy(
         keep_created_at: false,
         commit_count,
         origin: crate::types::WriteOrigin::Client,
+        permit,
     };
     let fields = DestinationFields {
         content_type,
@@ -2506,6 +2471,7 @@ mod tests {
         }
         let keys = crate::deltaglider::store_deltas(&engine, "run", 2).await;
         let request = ObjectTransferRequest {
+            permit: crate::maintenance::gate::Admitted::for_test(),
             source_bucket: "b",
             source_key: &keys[1],
             destination_bucket: "plain",
@@ -2539,15 +2505,30 @@ mod tests {
         let old = vec![1u8; 64 * 1024];
         let new = vec![2u8; 96 * 1024];
         engine
-            .store("src", "big.bin", &old, None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "big.bin",
+                &old,
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let stale = engine.head("src", "big.bin").await.unwrap();
         engine
-            .store("src", "big.bin", &new, None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "big.bin",
+                &new,
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let request = ObjectTransferRequest {
+            permit: crate::maintenance::gate::Admitted::for_test(),
             source_bucket: "src",
             source_key: "big.bin",
             destination_bucket: "dst",
@@ -2563,6 +2544,7 @@ mod tests {
         let lock = Arc::new(
             engine
                 .lock_object_write(
+                    request.permit,
                     request.destination_bucket,
                     request.destination_key,
                     request.origin,
@@ -2670,6 +2652,7 @@ mod tests {
         for (key, seed) in [("p/a.zip", 1u8), ("p/b.zip", 2u8)] {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "src",
                     key,
                     &versioned_bytes(seed, n),
@@ -2691,6 +2674,7 @@ mod tests {
         // Overwrite AFTER the HEAD (the race window).
         engine
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "src",
                 "p/b.zip",
                 &versioned_bytes(3, n),
@@ -2701,6 +2685,7 @@ mod tests {
             .unwrap();
 
         let request = ObjectTransferRequest {
+            permit: crate::maintenance::gate::Admitted::for_test(),
             source_bucket: "src",
             source_key: "p/b.zip",
             destination_bucket: "dst",
@@ -2716,6 +2701,7 @@ mod tests {
         let lock = Arc::new(
             engine
                 .lock_object_write(
+                    request.permit,
                     request.destination_bucket,
                     request.destination_key,
                     request.origin,
@@ -2806,6 +2792,7 @@ mod tests {
         ] {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     bucket,
                     key,
                     &versioned_bytes(seed, n),
@@ -2832,6 +2819,7 @@ mod tests {
             crate::storage::Fault::Throttled,
         );
         let request = ObjectTransferRequest {
+            permit: crate::maintenance::gate::Admitted::for_test(),
             source_bucket: "src",
             source_key: "p/b2.zip",
             destination_bucket: "dst",
@@ -2849,6 +2837,7 @@ mod tests {
             &Arc::new(
                 engine
                     .lock_object_write(
+                        request.permit,
                         request.destination_bucket,
                         request.destination_key,
                         request.origin,
@@ -2904,6 +2893,7 @@ mod tests {
         for (key, seed) in [("p/a.zip", 1u8), ("p/a2.zip", 2)] {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "dst",
                     key,
                     &versioned_bytes(seed, n),
@@ -2936,6 +2926,7 @@ mod tests {
         let task = tokio::spawn(async move {
             let count = crate::maintenance::gate::Counted::By(Arc::new(admitted.commit_count()));
             let request = ObjectTransferRequest {
+                permit: crate::maintenance::gate::Admitted::for_test(),
                 source_bucket: "src",
                 source_key: "p/a2.zip",
                 destination_bucket: "dst",
@@ -2950,6 +2941,7 @@ mod tests {
             };
             let lock = Arc::new(
                 eng.lock_object_write(
+                    request.permit,
                     request.destination_bucket,
                     request.destination_key,
                     request.origin,
@@ -3008,6 +3000,7 @@ mod tests {
         for (key, seed) in [("p/a.zip", 1u8), ("p/b.zip", 2)] {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "src",
                     key,
                     &versioned_bytes(seed, n),
@@ -3034,6 +3027,7 @@ mod tests {
         let copy = async move {
             let count = crate::maintenance::gate::Counted::By(Arc::new(admitted.commit_count()));
             let request = ObjectTransferRequest {
+                permit: crate::maintenance::gate::Admitted::for_test(),
                 source_bucket: "src",
                 source_key: "p/b.zip",
                 destination_bucket: "dst",
@@ -3048,6 +3042,7 @@ mod tests {
             };
             let lock = Arc::new(
                 eng.lock_object_write(
+                    request.permit,
                     request.destination_bucket,
                     request.destination_key,
                     request.origin,
@@ -4164,6 +4159,7 @@ mod multipart_abort_tests {
 
     fn copy_request() -> ObjectTransferRequest<'static> {
         ObjectTransferRequest {
+            permit: crate::maintenance::gate::Admitted::for_test(),
             source_bucket: "srcb",
             source_key: "src.bin",
             destination_bucket: "dstb",
@@ -4188,7 +4184,12 @@ mod multipart_abort_tests {
         let req = copy_request();
         let lock = Arc::new(
             engine
-                .lock_object_write(req.destination_bucket, req.destination_key, req.origin)
+                .lock_object_write(
+                    req.permit,
+                    req.destination_bucket,
+                    req.destination_key,
+                    req.origin,
+                )
                 .await,
         );
         let res = stream_copy_passthrough(&engine, &lock, req, &meta).await;
@@ -4210,7 +4211,12 @@ mod multipart_abort_tests {
         let req = copy_request();
         let lock = Arc::new(
             engine
-                .lock_object_write(req.destination_bucket, req.destination_key, req.origin)
+                .lock_object_write(
+                    req.permit,
+                    req.destination_bucket,
+                    req.destination_key,
+                    req.origin,
+                )
                 .await,
         );
         let res = stream_copy_passthrough(&engine, &lock, req, &meta).await;
@@ -4233,8 +4239,13 @@ mod multipart_abort_tests {
         let task = tokio::spawn(async move {
             let req = copy_request();
             let lock = Arc::new(
-                eng.lock_object_write(req.destination_bucket, req.destination_key, req.origin)
-                    .await,
+                eng.lock_object_write(
+                    req.permit,
+                    req.destination_bucket,
+                    req.destination_key,
+                    req.origin,
+                )
+                .await,
             );
             let _ = stream_copy_passthrough(&eng, &lock, req, &meta).await;
         });
@@ -4280,8 +4291,13 @@ mod multipart_abort_tests {
         let task = tokio::spawn(async move {
             let req = copy_request();
             let lock = Arc::new(
-                eng.lock_object_write(req.destination_bucket, req.destination_key, req.origin)
-                    .await,
+                eng.lock_object_write(
+                    req.permit,
+                    req.destination_bucket,
+                    req.destination_key,
+                    req.origin,
+                )
+                .await,
             );
             let _ = stream_copy_passthrough(&eng, &lock, req, &meta).await;
         });
@@ -4327,7 +4343,12 @@ mod multipart_abort_tests {
             };
             let lock = Arc::new(
                 engine
-                    .lock_object_write(req.destination_bucket, req.destination_key, req.origin)
+                    .lock_object_write(
+                        req.permit,
+                        req.destination_bucket,
+                        req.destination_key,
+                        req.origin,
+                    )
                     .await,
             );
             let copy = stream_copy_passthrough(&engine, &lock, req, &meta);
@@ -4399,7 +4420,12 @@ mod multipart_abort_tests {
             };
             let lock = Arc::new(
                 engine
-                    .lock_object_write(req.destination_bucket, req.destination_key, req.origin)
+                    .lock_object_write(
+                        req.permit,
+                        req.destination_bucket,
+                        req.destination_key,
+                        req.origin,
+                    )
                     .await,
             );
             stream_copy_passthrough(&engine, &lock, req, &meta).await
@@ -4480,6 +4506,7 @@ mod request_count_tests {
 
     fn request(key: &str) -> ObjectTransferRequest<'_> {
         ObjectTransferRequest {
+            permit: crate::maintenance::gate::Admitted::for_test(),
             source_bucket: "src",
             source_key: key,
             destination_bucket: "dst",
@@ -4535,7 +4562,14 @@ mod request_count_tests {
         let (engine, fake) = s3_engine(None).await;
         for key in ["k.dat", "j.dat"] {
             engine
-                .store("src", key, b"payload", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "src",
+                    key,
+                    b"payload",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
@@ -4579,7 +4613,14 @@ mod request_count_tests {
         let n = 256 * 1024;
         for (key, seed) in [("p/a.zip", 1u8), ("p/b.zip", 2u8)] {
             engine
-                .store("src", key, &versioned(seed, n), None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "src",
+                    key,
+                    &versioned(seed, n),
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
@@ -4643,6 +4684,7 @@ mod request_count_tests {
         for (key, seed) in [("p/a.zip", 1u8), ("p/b.zip", 2u8), ("p/c.zip", 3u8)] {
             engine
                 .store(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "src",
                     key,
                     &versioned(seed, 64 * 1024),
@@ -4741,6 +4783,7 @@ mod request_count_tests {
         assert!(dest.is_none());
         engine
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "dst",
                 "p/b.zip",
                 &versioned(7, 64 * 1024),
@@ -4779,6 +4822,7 @@ mod request_count_tests {
         let body = versioned(9, 128 * 1024);
         engine
             .store(
+                crate::maintenance::gate::Admitted::for_test(),
                 "src",
                 "pics/a.jpg",
                 &body,
@@ -4828,7 +4872,14 @@ mod request_count_tests {
                 .unwrap();
         let engine = engine_on(s3, None, &["src", "dst"]).await;
         engine
-            .store("src", "k.bin", b"payload", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "k.bin",
+                b"payload",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         fake.fail("PUT", "dst/", 503, "SlowDown", u32::MAX);
@@ -4871,7 +4922,14 @@ mod counted_delete_tests {
         ));
         engine.create_bucket("dst").await.unwrap();
         engine
-            .store("dst", "p/k.jpg", &[7u8; 64], None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "p/k.jpg",
+                &[7u8; 64],
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
@@ -4889,9 +4947,8 @@ mod counted_delete_tests {
         );
         faults
             .drive_until_fired(
-                admitted::delete_batch(
+                engine.delete_batch(
                     &admitted,
-                    &engine,
                     "dst",
                     vec![DeleteItem::new("p/k.jpg")],
                     crate::deltaglider::DeleteHooks::new(
@@ -4981,7 +5038,14 @@ mod counted_delete_tests {
         let dir = tempfile::tempdir().unwrap();
         let (engine, faults) = faulty_engine(dir.path()).await;
         engine
-            .store("dst", "p/k.jpg", &[7u8; 64], None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "p/k.jpg",
+                &[7u8; 64],
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         // Warm the metadata cache: a delete that skips its invalidation
@@ -4997,7 +5061,16 @@ mod counted_delete_tests {
         );
         let deleting = {
             let engine = engine.clone();
-            tokio::spawn(async move { engine.delete("dst", "p/k.jpg", counted).await })
+            tokio::spawn(async move {
+                engine
+                    .delete(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "dst",
+                        "p/k.jpg",
+                        counted,
+                    )
+                    .await
+            })
         };
         until("the DELETE to reach the backend", || {
             faults.fired(crate::storage::FaultPoint::DeletePassthrough, "dst/p/k.jpg") > 0
@@ -5013,7 +5086,14 @@ mod counted_delete_tests {
             let engine = engine.clone();
             tokio::spawn(async move {
                 engine
-                    .store("dst", "p/k.jpg", &[9u8; 64], None, Default::default())
+                    .store(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "dst",
+                        "p/k.jpg",
+                        &[9u8; 64],
+                        None,
+                        Default::default(),
+                    )
                     .await
             })
         };
@@ -5040,7 +5120,14 @@ mod counted_delete_tests {
         let dir = tempfile::tempdir().unwrap();
         let (engine, faults) = faulty_engine(dir.path()).await;
         engine
-            .store("dst", "p/k.jpg", &[7u8; 64], None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "p/k.jpg",
+                &[7u8; 64],
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         engine.head("dst", "p/k.jpg").await.unwrap();
@@ -5054,7 +5141,16 @@ mod counted_delete_tests {
         );
         let deleting = {
             let engine = engine.clone();
-            tokio::spawn(async move { engine.delete("dst", "p/k.jpg", counted).await })
+            tokio::spawn(async move {
+                engine
+                    .delete(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "dst",
+                        "p/k.jpg",
+                        counted,
+                    )
+                    .await
+            })
         };
         until("the DELETE to reach the backend", || {
             faults.fired(crate::storage::FaultPoint::DeletePassthrough, "dst/p/k.jpg") > 0
@@ -5082,11 +5178,25 @@ mod counted_delete_tests {
         let mut other = base.clone();
         other[100] ^= 0xff;
         engine
-            .store("dst", "p/v1.zip", &base, None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "p/v1.zip",
+                &base,
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         engine
-            .store("dst", "p/v2.zip", &other, None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "p/v2.zip",
+                &other,
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         assert!(engine.storage().has_reference("dst", "p").await.unwrap());
@@ -5100,9 +5210,8 @@ mod counted_delete_tests {
         );
         faults
             .drive_until_fired(
-                admitted::delete_batch(
+                engine.delete_batch(
                     &admitted,
-                    &engine,
                     "dst",
                     vec![DeleteItem::new("p/v1.zip"), DeleteItem::new("p/v2.zip")],
                     crate::deltaglider::DeleteHooks::new(

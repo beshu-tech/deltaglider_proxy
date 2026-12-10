@@ -881,10 +881,21 @@ fn the_admission_scan_sees_a_missing_check() {
 }
 
 /// The write permit (`maintenance::gate::Admitted`) has ONE constructor
-/// outside tests: `Admitted::new`, which only the admissions call
-/// (`admit_buckets`, `AppState::admit`).
+/// outside tests: the private `Admitted::new`, which only the admissions
+/// call (`admit_buckets`, `AppState::admit`, the delete job's
+/// `WriteGate::admit_page`) and the one named internal permit
+/// (`Admitted::job_hold`, placed by `job_holds_are_named_only_by_the_holding_jobs`).
 #[test]
 fn admitted_has_one_constructor() {
+    let gate = crate::source_scan::ast::src()
+        .iter()
+        .find(|s| s.rel == "src/maintenance/gate.rs")
+        .expect("gate.rs");
+    assert_eq!(
+        permit_makers(gate),
+        ["admit", "admit_buckets", "admit_page", "job_hold"],
+        "Admitted::new has a new caller"
+    );
     let mut sites = Vec::new();
     for src in crate::source_scan::ast::src() {
         sites.extend(
@@ -898,6 +909,34 @@ fn admitted_has_one_constructor() {
         sites[0].starts_with("src/maintenance/gate.rs:"),
         "{sites:?}"
     );
+}
+
+/// The production fns of `src` that call `Admitted::new` (or `Self::new`
+/// inside `impl Admitted`: the only `Self::new` of gate.rs).
+fn permit_makers(src: &crate::source_scan::ast::Source) -> Vec<String> {
+    let mut makers: Vec<String> = src
+        .prod
+        .calls
+        .iter()
+        .filter(|c| !c.method && c.segs.len() == 2 && c.segs[1] == "new")
+        .filter(|c| c.segs[0] == "Admitted" || c.segs[0] == "Self")
+        .map(|c| src.fn_name(c.func).to_string())
+        .collect();
+    makers.sort();
+    makers.dedup();
+    makers
+}
+
+#[test]
+fn the_permit_maker_scan_sees_a_new_caller() {
+    let src = crate::source_scan::ast::parse(
+        "src/maintenance/gate.rs",
+        "impl Admitted { fn new() -> Self { todo!() } fn job_hold() -> Self { Self::new() } }\n\
+         fn sneak() -> Admitted { Admitted::new() }\n\
+         fn other() -> Vec<u8> { Vec::new() }\n\
+         #[cfg(test)] fn for_test() -> Admitted { Admitted::new() }",
+    );
+    assert_eq!(permit_makers(&src), ["job_hold", "sneak"]);
 }
 
 /// Lines of every `Admitted { .. }` literal in `f`.

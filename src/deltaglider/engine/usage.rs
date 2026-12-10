@@ -301,7 +301,12 @@ mod tests {
         let (engine, _fake, usage) = counted_s3_engine(None).await;
         assert_eq!(usage.writes_in_window("b"), 0);
         let object = engine
-            .lock_object_write("b", "run/a.zip", crate::types::WriteOrigin::Client)
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "run/a.zip",
+                crate::types::WriteOrigin::Client,
+            )
             .await;
         assert_eq!(usage.writes_in_window("b"), 1, "the object write lock");
         let prefix = engine.acquire_prefix_lock("b", "run").await;
@@ -315,11 +320,19 @@ mod tests {
         );
         // A write that stores and records leaves no window behind.
         engine
-            .store("b", "run/a.zip", &[1u8; 5000], None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "run/a.zip",
+                &[1u8; 5000],
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         engine
             .delete(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 "run/a.zip",
                 crate::maintenance::gate::Counted::for_test(),
@@ -343,7 +356,14 @@ mod tests {
             let engine = engine.clone();
             async move {
                 engine
-                    .store("b", key, &body, None, Default::default())
+                    .store(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        key,
+                        &body,
+                        None,
+                        Default::default(),
+                    )
                     .await
                     .unwrap()
             }
@@ -354,6 +374,7 @@ mod tests {
         put("run/build-1.zip", noise(3, 12_100)).await; // a delta
         engine
             .delete(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 "run/build-0.zip",
                 crate::maintenance::gate::Counted::for_test(),
@@ -362,6 +383,7 @@ mod tests {
             .unwrap();
         engine
             .delete(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 "run/build-1.zip",
                 crate::maintenance::gate::Counted::for_test(),
@@ -372,6 +394,7 @@ mod tests {
         put("run/build-3.zip", noise(4, 12_050)).await;
         engine
             .delete_batch(
+                crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 ["run/build-2.zip", "run/build-3.zip", "img/a.jpg"]
                     .into_iter()
@@ -426,7 +449,14 @@ mod tests {
     async fn a_failed_prior_head_skips_the_counter_and_marks_a_recount() {
         let (engine, fake, usage) = counted_s3_engine(None).await;
         engine
-            .store("b", "img/k.jpg", &[1u8; 100], None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "img/k.jpg",
+                &[1u8; 100],
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let mut totals = SavingsTotals::default();
@@ -437,7 +467,14 @@ mod tests {
 
         fake.fail("HEAD", "k.jpg", 503, "SlowDown", u32::MAX);
         engine
-            .store("b", "img/k.jpg", &[2u8; 300], None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "img/k.jpg",
+                &[2u8; 300],
+                None,
+                Default::default(),
+            )
             .await
             .expect("a failed prior read must not fail the write");
         fake.clear_faults();
@@ -484,13 +521,31 @@ mod tests {
                 (HashMap::new(), no_delta())
             };
             engine
-                .store("b", key, first, None, first_meta)
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    first,
+                    None,
+                    first_meta,
+                )
                 .await
                 .unwrap();
             fake.set_delete_delay_ms(30_000);
             let task = {
                 let (engine, data) = (engine.clone(), data.clone());
-                tokio::spawn(async move { engine.store("b", key, &data, None, second_meta).await })
+                tokio::spawn(async move {
+                    engine
+                        .store(
+                            crate::maintenance::gate::Admitted::for_test(),
+                            "b",
+                            key,
+                            &data,
+                            None,
+                            second_meta,
+                        )
+                        .await
+                })
             };
             assert!(
                 fake.wait_for(|r| r.starts_with("DELETE ")).await,
@@ -533,7 +588,14 @@ mod tests {
         fake.fail("PUT", ".delta", 503, "SlowDown", u32::MAX);
         let data = noise(9, 64 * 1024);
         assert!(engine
-            .store("b", "rel/app.zip", &data, None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "rel/app.zip",
+                &data,
+                None,
+                Default::default()
+            )
             .await
             .is_err());
         fake.clear_faults();
@@ -553,7 +615,14 @@ mod tests {
         );
         // The next PUT commits: its metrics count once.
         engine
-            .store("b", "rel/app.zip", &data, None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "rel/app.zip",
+                &data,
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         assert_eq!(

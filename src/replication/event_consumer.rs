@@ -1712,10 +1712,10 @@ async fn apply_copy(
                 keep_created_at: true,
                 commit_count: &crate::maintenance::gate::BY_ADMISSION,
                 origin: crate::types::WriteOrigin::Job,
+                permit: admitted,
             };
             // The copy starts from the HEAD above: no second source HEAD.
             let outcome = crate::transfer::admitted::copy_known(
-                admitted,
                 object_timeout,
                 engine,
                 transfer,
@@ -2441,7 +2441,14 @@ mod per_rule_cursor_tests {
 
     async fn put_bytes(db: &Arc<Mutex<JobsDb>>, engine: &DynEngine, key: &str, body: &[u8]) -> i64 {
         engine
-            .store("src", key, body, None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                key,
+                body,
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         db.lock()
@@ -2563,7 +2570,12 @@ mod per_rule_cursor_tests {
         let mut last = 0;
         for k in ["d1", "d2"] {
             engine
-                .delete("src", k, crate::maintenance::gate::Counted::for_test())
+                .delete(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "src",
+                    k,
+                    crate::maintenance::gate::Counted::for_test(),
+                )
                 .await
                 .unwrap();
             last = db
@@ -3020,7 +3032,14 @@ storage:
 
         async fn put(&self, key: &str) -> i64 {
             self.engine
-                .store("src", key, b"data", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "src",
+                    key,
+                    b"data",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
             self.event(EventKind::ObjectCreated, key).await
@@ -3135,6 +3154,7 @@ storage:
         f.drain(None).await;
         f.engine
             .delete_batch(
+                crate::maintenance::gate::Admitted::for_test(),
                 "src",
                 vec![crate::deltaglider::DeleteItem::new("k.bin")],
                 crate::deltaglider::DeleteHooks::new(crate::maintenance::gate::Counted::for_test()),
@@ -3203,6 +3223,7 @@ storage:
         assert!(f.engine.head("dst", "k.bin").await.is_ok(), "mirrored");
         f.engine
             .delete_batch(
+                crate::maintenance::gate::Admitted::for_test(),
                 "src",
                 vec![crate::deltaglider::DeleteItem::new("k.bin")],
                 crate::deltaglider::DeleteHooks::new(crate::maintenance::gate::Counted::for_test()),
@@ -3316,6 +3337,7 @@ storage:
         }
         f.engine
             .delete_batch(
+                crate::maintenance::gate::Admitted::for_test(),
                 "src",
                 vec![crate::deltaglider::DeleteItem::new("gone.bin")],
                 crate::deltaglider::DeleteHooks::new(crate::maintenance::gate::Counted::for_test()),
@@ -3484,6 +3506,7 @@ storage:
             .collect();
         f.engine
             .delete_batch(
+                crate::maintenance::gate::Admitted::for_test(),
                 "src",
                 items,
                 crate::deltaglider::DeleteHooks::new(crate::maintenance::gate::Counted::for_test()),
@@ -3494,7 +3517,14 @@ storage:
         }
         // k00 comes back at the source after its delete event.
         f.engine
-            .store("src", "f/k00.bin", b"again", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "f/k00.bin",
+                b"again",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         f.fake.clear();
@@ -3532,6 +3562,7 @@ storage:
         for k in ["keep/a.bin", "f/b.bin"] {
             f.engine
                 .delete_batch(
+                    crate::maintenance::gate::Admitted::for_test(),
                     "src",
                     vec![crate::deltaglider::DeleteItem::new(k.to_string())],
                     crate::deltaglider::DeleteHooks::new(

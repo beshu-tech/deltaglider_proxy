@@ -1859,7 +1859,6 @@ async fn plan_action(
             // Bounded like a replication copy: the admission keeps the
             // destination counted until the copy ends.
             let copied = crate::transfer::admitted::copy_with_retries(
-                windows,
                 Some(crate::transfer::DEFAULT_OBJECT_TIMEOUT),
                 engine,
                 ObjectTransferRequest {
@@ -1877,6 +1876,7 @@ async fn plan_action(
                     keep_created_at: true,
                     commit_count: &crate::maintenance::gate::BY_ADMISSION,
                     origin: crate::types::WriteOrigin::Job,
+                    permit: windows,
                 },
             )
             .await
@@ -1964,20 +1964,20 @@ async fn delete_planned(
             )
         })
         .collect();
-    let outcomes = crate::transfer::admitted::delete_batch(
-        windows,
-        engine,
-        &rule.bucket,
-        items,
-        DeleteHooks {
-            proceed: Some(proceed),
-            on_outcome: None,
-            post_commit: Some(post_commit),
-            // `admitted::delete_batch` supplies the admission's count.
-            counted: crate::maintenance::gate::BY_ADMISSION.clone(),
-        },
-    )
-    .await;
+    let outcomes = engine
+        .delete_batch(
+            windows,
+            &rule.bucket,
+            items,
+            DeleteHooks {
+                proceed: Some(proceed),
+                on_outcome: None,
+                post_commit: Some(post_commit),
+                // The engine takes the admission's count from `windows`.
+                counted: crate::maintenance::gate::BY_ADMISSION.clone(),
+            },
+        )
+        .await;
     events.flush().await;
     let mut stopped = false;
     for (d, outcome) in deletes.iter().zip(outcomes) {
@@ -2134,18 +2134,9 @@ async fn execute_action(
     action: &PlannedLifecycleAction,
 ) -> Result<ActionOutcome, Box<dyn std::error::Error + Send + Sync>> {
     let mut out = LifecycleRunOutcome::default();
-    // No gate here (one action, tests): admitted uncounted, for the rule's
-    // buckets and the action's destination.
-    let mut buckets = super::planner::rule_write_buckets(rule);
-    if let PlannedLifecycleAction::Transition {
-        destination_bucket, ..
-    } = action
-    {
-        buckets.push(destination_bucket.as_str());
-    }
-    let windows =
-        crate::maintenance::gate::admit_all(None, &buckets).map_err(|e| e.into_reason())?;
-    let delete = match plan_action(db, engine, &windows, rule, key, meta, action).await? {
+    // One action of a test: THE test admission.
+    let windows = crate::maintenance::gate::Admitted::for_test();
+    let delete = match plan_action(db, engine, windows, rule, key, meta, action).await? {
         Planned::Skipped => return Ok(ActionOutcome::Skipped),
         Planned::Delete(d) => Some(d),
         Planned::Copied { bytes, delete } => {
@@ -2158,7 +2149,7 @@ async fn execute_action(
         delete_planned(
             db,
             engine,
-            &windows,
+            windows,
             rule,
             vec![d],
             &|| true,
@@ -2342,14 +2333,28 @@ mod tests {
     /// it: the snapshot is now stale.
     async fn stale_snapshot(engine: &DynEngine, key: &str) -> crate::types::FileMetadata {
         engine
-            .store("b", key, b"old generation", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                b"old generation",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let snapshot = engine.head("b", key).await.unwrap();
         // created_at must differ between the two generations.
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         engine
-            .store("b", key, b"new generation!", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                key,
+                b"new generation!",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         snapshot
@@ -2548,7 +2553,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = fs_engine(dir.path()).await;
         engine
-            .store("b", "c.bin", b"payload", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "c.bin",
+                b"payload",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let meta = engine.head("b", "c.bin").await.unwrap();
@@ -2581,7 +2593,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = fs_engine(dir.path()).await;
         engine
-            .store("b", "m.bin", b"0123456789", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "m.bin",
+                b"0123456789",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let meta = engine.head("b", "m.bin").await.unwrap();
@@ -2622,7 +2641,14 @@ mod tests {
     async fn store_all(engine: &DynEngine, keys: &[&str]) {
         for key in keys {
             engine
-                .store("b", key, b"payload", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    key,
+                    b"payload",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
@@ -3258,11 +3284,25 @@ mod tests {
         // 1: the destination holds it; 2: it was overwritten after the
         // plan; 3: it is gone.
         engine
-            .store("dst", "cold/x/1.bin", b"payload", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "cold/x/1.bin",
+                b"payload",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         engine
-            .store("dst", "cold/x/2.bin", b"changed!", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "cold/x/2.bin",
+                b"changed!",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let planned = |key: &str| {
@@ -3374,7 +3414,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = fs_engine(dir.path()).await;
         engine
-            .store("b", "u.bin", b"x", None, Default::default())
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "u.bin",
+                b"x",
+                None,
+                Default::default(),
+            )
             .await
             .unwrap();
         let snapshot = engine.head("b", "u.bin").await.unwrap();
@@ -3422,7 +3469,14 @@ mod tests {
         for i in 0..20 {
             let key = format!("k{i:02}.bin");
             engine
-                .store("b", &key, b"x", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    &key,
+                    b"x",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
             let meta = engine.head("b", &key).await.unwrap();
@@ -3606,7 +3660,14 @@ mod review3_tests {
         engine.create_bucket("b").await.unwrap();
         for i in 0..50 {
             engine
-                .store("b", &format!("k{i}.bin"), b"x", None, Default::default())
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    &format!("k{i}.bin"),
+                    b"x",
+                    None,
+                    Default::default(),
+                )
                 .await
                 .unwrap();
         }
