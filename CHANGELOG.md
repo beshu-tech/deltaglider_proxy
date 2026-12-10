@@ -2,8 +2,91 @@
 
 ## Unreleased
 
+### Upgrade notes
+
+Read these before you start the new binary. The details of each break are in the sections below.
+
+1. **Stop every instance that shares a `config_sync_bucket`, upgrade all of them, then start them.** The config DB moves to schema v30, which releases 2.2 and 2.3 refuse, so the sync between this release and 2.2.x or 2.3.x peers ends.
+2. **Let every one-off job finish, or cancel it, on the old release.** The jobs database moves to schema v2 at the first start, and the start is refused while a re-encrypt, migrate, metadata-backfill or delete job is queued, running or cancelling in the old file. The conversion keeps each rule (pause flag, next due time, lifetime counters) and drops the run history, the failure lists and the resume cursors, so the next run of each rule walks from the start.
+3. **Expect `deltaglider_usage.db` to disappear.** The first start copies its usage counters into the jobs database and deletes the file.
+4. **Copy `deltaglider_config.db` and `deltaglider_jobs.db` while the proxy is stopped.** An older release refuses both files after the upgrade, so a rollback starts from those copies.
+5. **Run `deltaglider_proxy config lint <file>` with the new binary.** A config in the flat shape, with `storage.backend`, or with the old event delivery fields no longer loads; the command prints the converted document.
+6. **Change the scripts that call removed admin requests or the `deltaglider_proxy s3` commands** (lists below). See [How to upgrade](docs/product/how-to/upgrade.md#scripts-that-start-jobs-or-read-usage-next-release).
+
+### Breaking changes
+
+Each item names the replacement. The sections below have the details.
+
+**Config file**
+
+- The flat config shape (fields at the root) → the sectioned document (`admission`, `access`, `storage`, `advanced`); `config lint` converts it.
+- `storage.backend` and `storage.backend_encryption` → an entry `name: default` of `storage.backends` with its own `encryption`; `config lint` converts it.
+- The shorthand (`storage.filesystem:` / `storage.s3:`) beside `storage.backends`, or with an encryption block → one form only; encryption goes on a `storage.backends` entry.
+- The sync bucket on an S3 `storage.backend` → a `backend:` route under `storage.buckets.<sync bucket>`, else `default_backend`.
+- `advanced.event_delivery.webhook_url`, `webhook_urls`, `webhook_headers`, `format` and every `slack_*` field → entries of `advanced.event_delivery.destinations`; `config lint` converts them.
+- Admission predicate `config_flag` → none (it never matched); delete it.
+- Admission predicate `source_ip` → `source_ip_list` with one entry.
+- Lifecycle action `type: archive` → `type: transition`.
+- The default `exclude_globs: [".deltaglider/**"]` of replication and lifecycle rules → an empty default; a rule never selects a key below `.deltaglider/`.
+
+**Admin API**
+
+- `PUT /_/api/admin/config` → `PUT /_/api/admin/config/section/<name>` (merge patch) or `POST /_/api/admin/config/apply`.
+- The single-backend fields of `GET /_/api/admin/config` (`backend_type`, `backend_path`, `backend_endpoint`, `backend_region`, `backend_force_path_style`, `backend_has_credentials`, `tainted_fields`, `backends[].is_synthesized`) → the `backends` list.
+- `POST /_/api/admin/objects/delete`, `/objects/copy`, `/objects/move`, `/objects/delete-jobs`, `/objects/delete-jobs/:id/cancel` → `POST /_/api/admin/jobs` with the kind `delete`, `copy` or `move`; `GET` and `POST …/cancel` on `/_/api/admin/objects/jobs/:id`.
+- `POST /_/api/admin/jobs/reencrypt`, `/jobs/backfill-metadata`, `/buckets/:bucket/migrate` → `POST /_/api/admin/jobs` with the kind `reencrypt`, `backfill-metadata` or `migrate` and the old body as `params`.
+- `POST /_/api/admin/jobs/replication:<rule>/verify`, `…/verify/cancel` and the rule action `verify` → `POST /_/api/admin/jobs` with the kind `verify`; stop it with `POST /_/api/admin/jobs/maintenance:<n>/cancel`.
+- `POST /_/api/admin/diagnostics/scan/start`, `/scan/stop`, `GET /scan/stream`, `DELETE /diagnostics/scan`, `POST /diagnostics/delta-efficiency/scan`, `POST /usage/scan`, `POST /usage/refresh` → `POST /_/api/admin/jobs` with the kind `scan` (`"what": "delta_efficiency"` for compression health).
+- `GET /_/api/admin/usage/buckets`, `/usage/bucket/:bucket`, `/usage?prefix=`, `/deltaspace/savings`, `/diagnostics/scan/status` → `GET /_/api/admin/usage` and `GET /_/api/admin/usage/<bucket>?prefix=<folder>`.
+- `GET /_/api/admin/diagnostics/delta-efficiency` no longer starts a scan; the statuses `scan_started` and `scan_already_running` → `idle` and a `scan` job.
+- `GET /_/api/admin/iam/version`, `/ext-auth/version`, `/jobs/parity-version`, `/jobs/replication-event-version` → `GET /_/api/admin/versions`; `/usage-scan-version` and `/jobs/replication-run-version` → the run of the scan job.
+- The run status words `succeeded`, `completed_with_errors` and `stopped` → `completed` (with a failure count) and `deferred`; the field `status_raw` is gone; audit actions that ended in `_completed_with_errors` end in `_completed`.
+- The `cursor` of `GET /_/api/admin/jobs/runs` from an older release → start again from the first page.
+- The lifecycle row field `detail.live` → `progress` and the run row.
+- The bucket status field `deletes` of `GET /_/api/admin/jobs/bucket/:bucket` → `bulk` (only the jobs that the session may stop).
+- A copy or move answer with counts, `skipped_items` and per-item reasons → `202` with a job id; counts in `objects_skipped` of the job.
+- The audit actions `bulk_copy` and `bulk_move` → `bulk_copy_job_started` and `bulk_move_job_started`.
+- A verify start while a verify of the rule runs answered `202` → `409`; verify status `done` → `completed`.
+- `secrets.json` of a backup with `storage` and `backend_encryption` → `storage_backends.default` and `backend_encryption_named.default`; event secrets → `event_destinations`.
+
+**Command line**
+
+- `deltaglider_proxy s3 cp`, `sync`, `rm`, `ls`, `stats`, `verify`, `migrate`, `purge`, `get-bucket-acl`, `put-bucket-acl` → any S3 client against the proxy, and the migrate job; `s3 …` now exits with code `2`, and the exit codes `8`, `9` and `10` are gone.
+- `--set-admin-password` → `--set-bootstrap-password`.
+
+**Environment variables**
+
+- `DGP_REFERENCE_SCAN_LIMIT` → none (a scan job counts every baseline); the proxy ignores it.
+- `DGP_USAGE_CACHE_TTL_SECS` now means: the snapshot age after which a quota check starts a `scan` job (it was the lifetime of a cached prefix-usage scan result).
+- `DGP_DATA_DIR`, `DGP_S3_ENDPOINT` and `DGP_S3_REGION` → they replace the definition of the backend named `default`, and are ignored with a warning when no backend has that name.
+- A junk value of an env-only setting warns once for each config load (it warned at each read); `DGP_LOG_RING_LEVEL` applies from the first config load.
+
+**Databases and upgrade**
+
+- Config DB schema v29 → v30: the empty job tables are dropped; releases 2.2 and 2.3 refuse a v30 file and a v30 synced copy, so the sync with them ends.
+- Jobs DB schema v1 → v2: run history, failure lists and cursors are dropped; the start is refused while an old one-off job is active.
+- `deltaglider_usage.db` → the table `census` of `deltaglider_jobs.db` (converted once, then deleted).
+- The scan result files in `.deltaglider_scans/` and the jobs-DB table `replication_parity` → the tables `census_prefix`, `scan_results` and `verify_results` of the jobs DB; old results are gone, so scan and verify again, and remove `.deltaglider_scans/` by hand.
+- Without the jobs database (no key opens the config DB): no usage counters, no quota enforcement, no lifecycle runs, and `503` for verify and scan starts.
+- The relay directory `deltaglider-mpu-relay` of releases before 2.3 → no longer swept; remove it by hand.
+
+**Behaviour**
+
+- A webhook destination skips folder markers and the proxy's own files; the delivery endpoint id is a hash of the destination name, so a row that waits for a retry at the upgrade can post once more.
+- A config with Slack and webhook destinations posts one row at a time; two destinations with one receiver get one post.
+- A lifecycle rule acts on a client object named `.deltaglider` at the bucket root; the filter preview counts folder markers as `internal`.
+- A form `POST` checks a maintenance job and the backend health before the `replication_target_only` marker and the disk, so some refusals change status code.
+- A bulk copy or move into (or a move out of) a bucket with a closed backend gets `503` with `reason: "backend-unavailable"` before it starts.
+- Lifecycle rules and bucket jobs take the shared lease, so they run on one instance at a time; a lifecycle rule delete is refused while a run of the rule is active.
+- A copy or move runs on the server and goes on without the browser tab; a user without admin rights gets `404` for another user's job.
+- A lifecycle run whose cursor the storage refuses starts again at the top of its prefix in the same run; a delete job retries a short-lived listing error in place.
+- Outbound HTTPS (webhook, Slack, OIDC) trusts the system certificate store.
+- A request with an `x-id` query parameter for another operation gets `InvalidRequest`; a SigV4 request signed for a service other than `s3` or `sts` gets `NotImplemented`.
+- The **Storage used** card and the bucket scan card are gone; the Analytics view has one **Storage and savings** list.
+
 ### Removed (breaking)
 
+- **The config DB moves to schema v30, and the sync with releases 2.2 and 2.3 ends.** Schema v29 kept empty copies of the job tables (`event_outbox`, `event_deliveries`, `listener_cursors`, `replication_*`, `lifecycle_*`, `maintenance_*`) so that a 2.2.x peer still found them in a synced copy. Since 2.2.4 no release reads or writes them. The proxy now deletes those 14 tables in one transaction when it opens a v29 file: the live database, a copy that it downloads from the sync bucket (on its temporary file, before the merge), and the merge base `.sync-base`. A table that still holds rows is deleted too, and the start logs the row count. A v29 copy in the sync bucket is therefore merged as before, but the copy that this release uploads is v30, and a 2.2.x or 2.3.x instance refuses it as a copy from a newer release: it keeps its own database and does not see the IAM changes of the other instances. A config DB below v29 is still refused (`SchemaTooOld`, open it with 2.2.3 first), and so is a copy below v29. **Upgrade note:** stop every instance that shares the sync bucket, upgrade all of them, and start them. Copy `deltaglider_config.db` before the upgrade, because an older release refuses the v30 file. See [How to upgrade](docs/product/how-to/upgrade.md#upgrade-every-instance-at-the-same-time-config-db-schema-v30-next-release).
 - **The flat config shape no longer loads.** Earlier releases also loaded a config file with its fields at the root of the document, such as `listen_addr:`, `backend:` or `buckets:`. Only the sectioned document (`admission`, `access`, `storage`, `advanced`) loads now. A file with a field at the root fails to load, and the error names each field and the section that it belongs in (for example, `listen_addr` goes to `advanced.listen_addr`, and `admission_blocks` goes to `admission.blocks`). The admin API refuses such a document in an apply in the same way. **Upgrade note:** run `deltaglider_proxy config lint <file>` with the new binary. On a flat file, the command prints the converted document on standard output, with every `${env:NAME}` reference kept but without the comments.
 - **`storage.backend` and `storage.backend_encryption` are removed; every backend is an entry of `storage.backends`.** A file with either field fails to load, and the error says to write the backend as the entry `name: default` of `storage.backends`, with its encryption as the `encryption` of that entry. `deltaglider_proxy config lint <file>` prints the converted document. The name `default` keeps the storage identity of the old single backend, so reference locks, key ids, conversion markers and the capability cache stay the same. The shorthand (`storage.filesystem:` or `storage.s3:` with its companion fields) still loads, as one backend named `default`, but it can no longer carry an encryption block. **Upgrade note:** see [One list of backends](docs/product/how-to/upgrade.md#one-list-of-backends-next-release).
 - **The shorthand beside `storage.backends` is an error.** Earlier releases ignored the shorthand when the list had an entry. The file now fails to load with an error that says to pick one form.
@@ -134,6 +217,7 @@
 
 ### Fixed
 
+- **The conditions how-to refused a listing with the wrong rule.** [How to restrict access with conditions](docs/product/how-to/restrict-access-with-conditions.md) wrote a `StringNotLike` Deny of listings on the resource `db-archive/*`. The proxy checks a listing against the bucket itself, so that rule never matched, and a listing of `home/` passed (filtered to the user's keys) instead of being refused. The example now names the bucket `db-archive`.
 - **A section update refuses a log filter that does not parse.** Only the full-document apply checked `log_level`, so a section update could write a bad filter to the config file, and the next start ignored it. A section update now answers `400` for it, also when `RUST_LOG` or `DGP_LOG_LEVEL` sets the running filter.
 - **The file browser lists a folder once when it opens.** When the user's identity arrived after the first listing, the browser listed the whole folder again (up to 10 pages) only to add the folders that the user can write to but that hold no objects. It now adds them without a second listing.
 - **`/_/ready` sees an outage when it probes the backends itself.** Without recent verdicts of the health loop, the readiness check lists the buckets of the backends. That listing went through the router, which uses the last bucket list of a backend that does not answer, so the check answered ready while every backend was down. The check now asks every backend directly, and it answers not ready when no backend answers.
