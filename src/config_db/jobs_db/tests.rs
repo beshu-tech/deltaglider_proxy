@@ -21,26 +21,9 @@ const SYNCED_TABLES: &[&str] = &[
     "sync_state",
 ];
 
-/// The job tables that the config DB keeps as EMPTY shells for older peers
-/// (schema v29): the shared tables and the run tables of jobs DB v1, except
-/// `lifecycle_run_counts` (the jobs DB v1 had it alone).
-fn config_db_job_shells() -> Vec<&'static str> {
-    SHARED_TABLES
-        .iter()
-        .chain(v1_to_v2::V1_RUN_TABLES)
-        .copied()
-        .filter(|t| *t != "lifecycle_run_counts")
-        .collect()
-}
-
 /// Every table of the jobs DB.
 fn jobs_db_tables() -> Vec<&'static str> {
-    SHARED_TABLES
-        .iter()
-        .chain(JOBS_ONLY_TABLES)
-        .copied()
-        .chain(["jobs_meta"])
-        .collect()
+    JOBS_TABLES.iter().copied().chain(["jobs_meta"]).collect()
 }
 
 fn tables(conn: &Connection) -> Vec<String> {
@@ -69,37 +52,6 @@ fn shape(conn: &Connection, table: &str) -> Vec<(String, String, i64, Option<Str
     .unwrap()
 }
 
-fn indexes(conn: &Connection, table: &str) -> Vec<String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 \
-             AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name",
-        )
-        .unwrap();
-    stmt.query_map([table], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap()
-}
-
-fn fks(conn: &Connection, table: &str) -> Vec<(String, String, String, String)> {
-    let mut stmt = conn
-        .prepare(&format!("PRAGMA foreign_key_list({table})"))
-        .unwrap();
-    let mut v: Vec<_> = stmt
-        .query_map([], |r| Ok((r.get(2)?, r.get(3)?, r.get(4)?, r.get(6)?)))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    v.sort();
-    v
-}
-
-fn count(conn: &Connection, table: &str) -> i64 {
-    conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-        .unwrap()
-}
-
 /// The rows of `table`.
 fn rows(conn: &Connection, table: &str) -> Vec<Vec<Value>> {
     let list = shape(conn, table)
@@ -118,8 +70,8 @@ fn rows(conn: &Connection, table: &str) -> Vec<Vec<Value>> {
         .unwrap()
 }
 
-/// What a release before the split leaves in its config DB: at least one
-/// row in every node-local table, written straight to the config DB the way
+/// What a release before the split leaves in its (v29) config DB: at least one
+/// row in every job table, written straight to the config DB the way
 /// the old `impl ConfigDb` stores wrote them. The outbox is pruned, so its
 /// AUTOINCREMENT sequence (50) is above its last row (49) and the listener
 /// cursor (50) points past every row.
@@ -179,56 +131,36 @@ fn node() -> Node {
     }
 }
 
-/// A config DB as an older release leaves it: IAM and job rows in one file.
+/// A v29 config DB as an older release leaves it: IAM and job rows in one file.
 fn old_release_config_db(path: &Path) -> ConfigDb {
-    let db = ConfigDb::open_or_create(path, KEY).unwrap();
+    let db = ConfigDb::create_v29_for_test(path, KEY);
     db.create_user("alice", "AKALICE00001", "secret0000001", true, &[])
         .unwrap();
     seed_old_release_job_rows(&db);
     db
 }
 
-/// Every table of the config DB is classified, and the jobs DB has the
-/// same shape for each table that both have. A new table in the config DB
-/// fails this until it is put on one side.
+/// Every table is classified: the config DB holds the synced IAM tables
+/// only, the jobs DB the job tables only. A new table fails this until it is
+/// put on one side.
 #[test]
-fn jobs_tables_match_the_config_db() {
+fn every_table_is_on_one_side() {
     let config = ConfigDb::in_memory(KEY).unwrap();
     let jobs = JobsDb::in_memory(KEY).unwrap();
-    let mut classified: Vec<String> = SYNCED_TABLES
-        .iter()
-        .copied()
-        .chain(config_db_job_shells())
-        .map(|s| s.to_string())
-        .collect();
-    classified.sort();
-    assert_eq!(
-        tables(&config.conn),
-        classified,
-        "unclassified config DB table"
-    );
+    let mut synced: Vec<String> = SYNCED_TABLES.iter().map(|s| s.to_string()).collect();
+    synced.sort();
+    assert_eq!(tables(&config.conn), synced, "unclassified config DB table");
     let mut expected: Vec<String> = jobs_db_tables().iter().map(|s| s.to_string()).collect();
     expected.sort();
     assert_eq!(tables(&jobs.conn), expected);
-    for t in SHARED_TABLES {
-        assert_eq!(shape(&config.conn, t), shape(&jobs.conn, t), "{t}: columns");
-        assert_eq!(
-            fks(&config.conn, t),
-            fks(&jobs.conn, t),
-            "{t}: foreign keys"
-        );
-        let have = indexes(&jobs.conn, t);
-        for i in indexes(&config.conn, t) {
-            assert!(have.contains(&i), "{t}: index {i} missing from the jobs DB");
-        }
-    }
 }
 
-/// Mixed version, old -> new: a peer on a release before the split uploads
-/// a copy WITH job rows. The new node merges its IAM; the job rows of the
-/// copy reach neither the live config DB nor the jobs DB.
+/// Mixed version: a 2.2.x/2.3.x peer uploads a v29 copy WITH job rows. The
+/// download moves the copy to v30 (the job tables go), the merge takes its
+/// IAM, and no job row reaches the live config DB or the jobs DB. The copy
+/// as it came (v29) is never merged.
 #[test]
-fn a_new_node_merges_an_old_peer_copy_and_ignores_its_job_rows() {
+fn a_v30_node_merges_a_v29_peer_copy_and_drops_its_job_rows() {
     let n = node();
     let config = ConfigDb::open_or_create(&n.config_path, KEY).unwrap();
     config
@@ -241,6 +173,14 @@ fn a_new_node_merges_an_old_peer_copy_and_ignores_its_job_rows() {
 
     let peer_path = n.config_path.with_file_name("peer.db");
     drop(old_release_config_db(&peer_path));
+    let err = config.merge_iam_from(&peer_path, None, KEY, 0).unwrap_err();
+    assert!(err.to_string().contains("v29"), "{err}");
+    // What the download does before the merge.
+    let peer = ConfigDb::open_or_create(&peer_path, KEY).unwrap();
+    let mut peer_tables = tables(&peer.conn);
+    peer_tables.sort();
+    assert_eq!(peer_tables, tables(&config.conn), "the job tables are gone");
+    drop(peer);
 
     config.merge_iam_from(&peer_path, None, KEY, 0).unwrap();
     let mut names: Vec<String> = config
@@ -251,58 +191,11 @@ fn a_new_node_merges_an_old_peer_copy_and_ignores_its_job_rows() {
         .collect();
     names.sort();
     assert_eq!(names, ["alice", "local"]);
-    for t in config_db_job_shells() {
-        assert_eq!(count(&config.conn, t), 0, "{t}: peer job rows imported");
-    }
+    let mut synced: Vec<String> = SYNCED_TABLES.iter().map(|s| s.to_string()).collect();
+    synced.sort();
+    assert_eq!(tables(&config.conn), synced);
     assert_eq!(job_rows(&jobs.conn, &jobs_db_tables()), jobs_before);
     assert_eq!(jobs.listener_cursor_load("replication").unwrap(), 4242);
-}
-
-/// Mixed version, new -> old: the merge code is the same in both releases
-/// (this change does not touch `iam_merge`). A node that still keeps its
-/// job rows in the config DB merges a new copy (empty job tables, and a
-/// copy without those tables at all) and keeps its own job rows.
-#[test]
-fn an_old_node_merges_a_new_copy_and_keeps_its_job_rows() {
-    let n = node();
-    // The new copy: a moved config DB.
-    let new_copy = {
-        let config = old_release_config_db(&n.config_path);
-        config
-            .create_user("bob", "AKBOB0000001", "secret0000001", true, &[])
-            .unwrap();
-        n.config_path.clone()
-    };
-    let dropped_copy = n.config_path.with_file_name("dropped.db");
-    std::fs::copy(&new_copy, &dropped_copy).unwrap();
-    {
-        let db = ConfigDb::open_or_create(&dropped_copy, KEY).unwrap();
-        for t in config_db_job_shells().iter().rev() {
-            db.conn.execute_batch(&format!("DROP TABLE {t};")).unwrap();
-        }
-    }
-    for remote in [&new_copy, &dropped_copy] {
-        let old_path = n.config_path.with_file_name("old-node.db");
-        let _ = std::fs::remove_file(&old_path);
-        let old = ConfigDb::open_or_create(&old_path, KEY).unwrap();
-        seed_old_release_job_rows(&old);
-        let before = job_rows(&old.conn, &config_db_job_shells());
-        old.merge_iam_from(remote, None, KEY, 0).unwrap();
-        let mut names: Vec<String> = old
-            .load_users()
-            .unwrap()
-            .into_iter()
-            .map(|u| u.name)
-            .collect();
-        names.sort();
-        assert_eq!(names, ["alice", "bob"], "{}", remote.display());
-        assert_eq!(
-            job_rows(&old.conn, &config_db_job_shells()),
-            before,
-            "{}",
-            remote.display()
-        );
-    }
 }
 
 /// A rotation (`DGP_CONFIG_DB_KEY_PREVIOUS`) moves the jobs DB to the new
@@ -397,16 +290,18 @@ fn a_newer_jobs_db_is_refused() {
 
 /// Pure: the node-local tables that `text` reads or writes in SQL.
 fn node_local_sql(text: &str) -> Vec<&'static str> {
-    SHARED_TABLES
+    JOBS_TABLES
         .iter()
-        .chain(JOBS_ONLY_TABLES)
         .chain(v1_to_v2::V1_RUN_TABLES)
+        .chain(crate::config_db::V29_JOB_TABLES)
         .copied()
         .filter(|t| {
             ["FROM", "INTO", "UPDATE", "JOIN"].iter().any(|kw| {
                 text.contains(&format!("{kw} {t}")) || text.contains(&format!("{kw} main.{t}"))
             })
         })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect()
 }
 
@@ -421,9 +316,6 @@ fn node_local_sql_never_runs_on_the_config_db() {
     let tests = crate::source_scan::out_of_line_test_modules(&files);
     for path in files.iter().filter(|f| !tests.contains(f)) {
         let rel = crate::source_scan::rel(path);
-        if rel == "src/config_db/jobs_db.rs" {
-            continue; // the move itself: reads the config DB's copies once
-        }
         let text = std::fs::read_to_string(path).unwrap();
         let prod = crate::source_scan::prod_text(&text);
         let tables = node_local_sql(&prod);

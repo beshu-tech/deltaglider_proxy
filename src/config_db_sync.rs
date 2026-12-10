@@ -120,7 +120,8 @@ pub enum PullFailure {
     NoAnswer,
     /// The copy in the store comes from a newer release (after a downgrade).
     RemoteSchemaNewer,
-    /// The copy in the store is below schema v29 (a release before 2.2).
+    /// The copy in the store is below schema v29 (a release before 2.2). A
+    /// v29 copy (2.2.x, 2.3.x) moves to v30 on the downloaded temp file and merges.
     RemoteSchemaOlder,
     /// The copy is older than the last one this node merged.
     RefusedAsRollback,
@@ -774,13 +775,12 @@ impl ConfigDbSync {
                 );
                 return Ok(None);
             }
-            Some(v) if v < crate::config_db::SCHEMA_VERSION => {
+            Some(v) if v < crate::config_db::OLDEST_SCHEMA_VERSION => {
                 let _ = tokio::fs::remove_file(&tmp_path).await;
                 warn!(
-                    "Config DB in the sync bucket has schema v{v}, older than this binary's \
-                     v{} (a release before 2.2): NOT merging it. The local DB replaces it at \
-                     the next upload",
-                    crate::config_db::SCHEMA_VERSION
+                    "Config DB in the sync bucket has schema v{v}, older than v{} (a release \
+                     before 2.2): NOT merging it. The local DB replaces it at the next upload",
+                    crate::config_db::OLDEST_SCHEMA_VERSION
                 );
                 crate::audit::audit_log(
                     "config_sync_replace_old_copy",
@@ -793,9 +793,9 @@ impl ConfigDbSync {
                 self.record_pull_failure(
                     PullFailure::RemoteSchemaOlder,
                     format!(
-                        "the synced copy has schema v{v}, older than this binary's v{}: it is \
-                         replaced by the local DB at the next upload",
-                        crate::config_db::SCHEMA_VERSION
+                        "the synced copy has schema v{v}, older than v{}: it is replaced by the \
+                         local DB at the next upload",
+                        crate::config_db::OLDEST_SCHEMA_VERSION
                     ),
                 );
                 // Take its ETag as the base of the next upload (If-Match), so the
@@ -3243,7 +3243,7 @@ mod tests {
         ));
     }
 
-    /// A synced copy of another schema: its bucket object, a node with a v29
+    /// A synced copy of another schema: its bucket object, a node with a v30
     /// DB and a sync base.
     async fn node_and_bucket_copy(
         schema: i32,
@@ -3327,7 +3327,7 @@ mod tests {
     }
 
     /// A bucket copy below v29 is not merged and changes nothing locally; the
-    /// next upload replaces it with the local v29 DB (If-Match its ETag).
+    /// next upload replaces it with the local v30 DB (If-Match its ETag).
     #[tokio::test]
     async fn the_local_db_replaces_a_bucket_copy_below_v29() {
         let (_fake, sync, dir, old_bytes) = node_and_bucket_copy(28).await;
@@ -3361,8 +3361,9 @@ mod tests {
     /// The twin: a bucket copy from a NEWER release is refused, nothing
     /// changes, and it is never overwritten.
     #[tokio::test]
-    async fn a_bucket_copy_above_v29_is_refused_and_never_overwritten() {
-        let (_fake, sync, dir, new_bytes) = node_and_bucket_copy(30).await;
+    async fn a_bucket_copy_from_a_newer_release_is_refused_and_never_overwritten() {
+        let (_fake, sync, dir, new_bytes) =
+            node_and_bucket_copy(crate::config_db::SCHEMA_VERSION + 1).await;
         let db_path = dir.path().join("deltaglider_config.db");
         let local_before = std::fs::read(&db_path).unwrap();
         let files_before = only_the_node_files(dir.path());
@@ -3375,6 +3376,76 @@ mod tests {
         assert_eq!(only_the_node_files(dir.path()), files_before);
         assert!(!sync.needs_upload.load(Ordering::SeqCst));
         assert_eq!(bucket_bytes(&sync).await, new_bytes);
+    }
+
+    /// A v29 bucket copy (2.2.x, 2.3.x) and a v29 merge base against a v30
+    /// node: the download moves the temp copy to v30, the merge reads the base
+    /// (a delete on the peer side propagates), and the IAM rows of both sides
+    /// survive. The leftover job row of the copy reaches nothing.
+    #[tokio::test]
+    async fn a_v29_bucket_copy_and_base_merge_into_a_v30_node() {
+        let (_fake, sync, dir, _) = node_and_bucket_copy(crate::config_db::SCHEMA_VERSION).await;
+        let key = "k".repeat(40);
+        let db_path = dir.path().join("deltaglider_config.db");
+        let db = ConfigDb::open_or_create(&db_path, &key).unwrap();
+        db.create_user("gone", "AKGONE000001", "s2", true, &[])
+            .unwrap();
+        let v29 = |name: &str, users: &[&str], generation: i64| -> Vec<u8> {
+            let path = dir.path().join(name);
+            let old = ConfigDb::create_v29_for_test(&path, &key);
+            for (i, u) in users.iter().enumerate() {
+                old.create_user(u, &format!("AK{}{i:08}", u.to_uppercase()), "s", true, &[])
+                    .unwrap();
+            }
+            old.conn
+                .execute("UPDATE sync_state SET sync_generation = ?1", [generation])
+                .unwrap();
+            old.conn
+                .execute(
+                    "INSERT INTO maintenance_jobs (bucket, created_at, updated_at) \
+                     VALUES ('releases', 1, 1)",
+                    [],
+                )
+                .unwrap();
+            drop(old);
+            std::fs::read(&path).unwrap()
+        };
+        let base = v29("base.db", &["local", "gone"], 1);
+        std::fs::write(sync_base_path(&db_path), &base).unwrap();
+        let copy = v29("copy.db", &["local", "peer"], 2);
+        sync.s3_client
+            .put_object()
+            .bucket("b")
+            .key("k.db")
+            .body(ByteStream::from(copy))
+            .send()
+            .await
+            .unwrap();
+        let dl = sync
+            .download_if_newer()
+            .await
+            .unwrap()
+            .expect("a v29 copy is merged, not refused");
+        let keys = crate::config_db::ConfigDbKeys::primary_only(&key);
+        assert_eq!(peer_schema_version(&dl.temp_path, &keys).unwrap(), Some(30));
+        let report = db
+            .merge_iam_from(&dl.temp_path, Some(&sync_base_path(&db_path)), &key, 0)
+            .unwrap();
+        assert!(report.base_used, "the v29 base was read");
+        let mut names: Vec<String> = db
+            .load_users()
+            .unwrap()
+            .into_iter()
+            .map(|u| u.name)
+            .collect();
+        names.sort();
+        assert_eq!(names, ["local", "peer"]);
+        assert_eq!(
+            peer_schema_version(&sync_base_path(&db_path), &keys).unwrap(),
+            Some(30),
+            "reading the base moved it to v30"
+        );
+        assert!(!sync.needs_upload.load(Ordering::SeqCst));
     }
 
     /// The floor lives in the node-local jobs DB: after the base file and the local

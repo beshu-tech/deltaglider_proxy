@@ -12,9 +12,8 @@
 //! Same SQLCipher key as the config DB ([`ConfigDbKeys`]), opened through the
 //! same keyed open (`config_db::open_keyed`), so a key rotation moves both.
 //!
-//! The config DB keeps the schema v1 job tables, empty: a 2.2.x peer that
-//! downloads the synced copy still finds them. See
-//! `docs/plan/node-local-db-split.md`.
+//! The config DB holds no job table (schema v30 dropped the empty ones that
+//! v29 kept for 2.2.x peers). See `docs/plan/node-local-db-split.md`.
 
 use super::{open_encrypted, open_keyed, ConfigDbError, ConfigDbKeys, OpenedWith};
 use rusqlite::Connection;
@@ -26,22 +25,15 @@ use tracing::{info, warn};
 /// tables of each subsystem (see `v1_to_v2`).
 pub(crate) const JOBS_SCHEMA_VERSION: i32 = 2;
 
-/// Tables in both databases with one shape: the config DB keeps them empty
-/// (a 2.2.x peer that downloads the synced copy still finds them). Tests
-/// read it.
+/// Every table of the jobs DB but `jobs_meta`. Tests read it: the table
+/// check and the node-local SQL source guard.
 #[cfg(test)]
-pub(crate) const SHARED_TABLES: &[&str] = &[
+pub(crate) const JOBS_TABLES: &[&str] = &[
     "replication_object_failures",
     "replication_parity_objects",
     "event_outbox",
     "event_deliveries",
     "listener_cursors",
-];
-
-/// Tables only the jobs DB has. Tests read it: the table-shape check and
-/// the node-local SQL source guard.
-#[cfg(test)]
-pub(crate) const JOBS_ONLY_TABLES: &[&str] = &[
     "job_rules",
     "job_runs",
     "job_failures",
@@ -344,7 +336,7 @@ impl JobsDb {
             // One transaction: a power loss leaves the file at its old version.
             let tx = conn.unchecked_transaction()?;
             if version < 1 {
-                tx.execute_batch(SCHEMA_V2_SHARED)?;
+                tx.execute_batch(SCHEMA_V2_BASE)?;
                 tx.execute_batch(SCHEMA_JOB_SPINE)?;
             } else {
                 v1_to_v2::step(&tx)?;
@@ -485,10 +477,9 @@ CREATE INDEX idx_job_failures_rule ON job_failures(kind, rule, id) WHERE rule IS
 CREATE INDEX idx_job_failures_run ON job_failures(run_id, id);
 ";
 
-/// A new jobs DB: `jobs_meta`, the tables it shares with the config DB (same
-/// shape as there; `jobs_tables_match_the_config_db` checks it), and the job
-/// spine.
-const SCHEMA_V2_SHARED: &str = "
+/// A new jobs DB: `jobs_meta`, the parity, outbox and cursor tables (shaped
+/// as in jobs DB v1), and then the job spine.
+const SCHEMA_V2_BASE: &str = "
 CREATE TABLE jobs_meta (
     id      INTEGER PRIMARY KEY CHECK (id = 1),
     adopted INTEGER NOT NULL DEFAULT 0

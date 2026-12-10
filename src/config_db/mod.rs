@@ -48,11 +48,34 @@ pub(crate) struct ChangeToken {
 }
 
 /// Schema version — bump when adding migrations.
-pub(crate) const SCHEMA_VERSION: i32 = 29;
+pub(crate) const SCHEMA_VERSION: i32 = 30;
 
-/// The whole v29 schema. `tests/fixtures/config_db_schema_v29.sql` is its
+/// The oldest schema that opens: v29 (every 2.2.x and 2.3.x release) moves
+/// to v30 in [`step_v29_to_v30`]; an older one is `SchemaTooOld`.
+pub(crate) const OLDEST_SCHEMA_VERSION: i32 = 29;
+
+/// The node-local job tables that schema v29 kept empty for 2.2.x peers.
+/// Since 2.2.4 no release reads or writes them; v30 drops them.
+pub(crate) const V29_JOB_TABLES: &[&str] = &[
+    "event_deliveries",
+    "event_outbox",
+    "lifecycle_failures",
+    "lifecycle_run_history",
+    "lifecycle_state",
+    "listener_cursors",
+    "maintenance_failures",
+    "maintenance_jobs",
+    "replication_failures",
+    "replication_object_failures",
+    "replication_parity",
+    "replication_parity_objects",
+    "replication_run_history",
+    "replication_state",
+];
+
+/// The whole v30 schema. `tests/fixtures/config_db_schema_v30.sql` is its
 /// golden dump: a fresh DB must equal it (whitespace aside).
-const SCHEMA_V29: &str = r#"
+const SCHEMA_V30: &str = r#"
 CREATE TABLE auth_providers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
@@ -68,32 +91,6 @@ CREATE TABLE auth_providers (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     sync_mtime INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE event_deliveries (
-    outbox_id INTEGER NOT NULL REFERENCES event_outbox(id) ON DELETE CASCADE,
-    endpoint_id TEXT NOT NULL,
-    status TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    last_error TEXT,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (outbox_id,endpoint_id)
-);
-CREATE TABLE event_outbox (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL,
-    bucket TEXT NOT NULL,
-    object_key TEXT NOT NULL,
-    source TEXT NOT NULL,
-    occurred_at INTEGER NOT NULL,
-    payload_json TEXT NOT NULL DEFAULT '{}',
-    status TEXT NOT NULL DEFAULT 'pending',
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at INTEGER,
-    claimed_by TEXT,
-    claimed_at INTEGER,
-    delivered_at INTEGER,
-    last_error TEXT,
-    created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 CREATE TABLE external_identities (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -141,78 +138,6 @@ CREATE TABLE groups (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     sync_mtime INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE lifecycle_failures (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    rule_name TEXT NOT NULL,
-    run_id INTEGER,
-    occurred_at INTEGER NOT NULL,
-    bucket TEXT NOT NULL,
-    object_key TEXT NOT NULL,
-    error_message TEXT NOT NULL,
-    FOREIGN KEY (rule_name) REFERENCES lifecycle_state(rule_name) ON DELETE CASCADE,
-    FOREIGN KEY (run_id) REFERENCES lifecycle_run_history(id) ON DELETE SET NULL
-);
-CREATE TABLE lifecycle_run_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    rule_name TEXT NOT NULL,
-    triggered_by TEXT NOT NULL DEFAULT 'unknown',
-    started_at INTEGER NOT NULL,
-    finished_at INTEGER,
-    objects_scanned INTEGER NOT NULL DEFAULT 0,
-    objects_affected INTEGER NOT NULL DEFAULT 0,
-    objects_skipped INTEGER NOT NULL DEFAULT 0,
-    bytes_affected INTEGER NOT NULL DEFAULT 0,
-    errors INTEGER NOT NULL DEFAULT 0,
-    status TEXT NOT NULL,
-    FOREIGN KEY (rule_name) REFERENCES lifecycle_state(rule_name) ON DELETE CASCADE
-);
-CREATE TABLE lifecycle_state (
-    rule_name TEXT PRIMARY KEY,
-    last_run_at INTEGER,
-    next_due_at INTEGER NOT NULL,
-    last_status TEXT NOT NULL,
-    objects_affected_lifetime INTEGER NOT NULL DEFAULT 0,
-    bytes_affected_lifetime INTEGER NOT NULL DEFAULT 0,
-    leader_instance_id TEXT,
-    leader_expires_at INTEGER,
-    continuation_token TEXT,
-    paused INTEGER NOT NULL DEFAULT 0,
-    cursor_scope TEXT
-);
-CREATE TABLE listener_cursors (
-    listener_name TEXT PRIMARY KEY,
-    last_event_id INTEGER NOT NULL DEFAULT 0,
-    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-);
-CREATE TABLE maintenance_failures (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_id INTEGER NOT NULL,
-    object_key TEXT NOT NULL,
-    error TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE maintenance_jobs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL DEFAULT 'reencrypt',
-    bucket TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'queued',
-    phase TEXT NOT NULL DEFAULT 'counting',
-    objects_total INTEGER,
-    objects_done INTEGER NOT NULL DEFAULT 0,
-    objects_skipped INTEGER NOT NULL DEFAULT 0,
-    objects_failed INTEGER NOT NULL DEFAULT 0,
-    bytes_done INTEGER NOT NULL DEFAULT 0,
-    continuation_token TEXT,
-    last_error TEXT,
-    triggered_by TEXT,
-    leader_instance_id TEXT,
-    leader_expires_at INTEGER,
-    created_at INTEGER NOT NULL,
-    started_at INTEGER,
-    finished_at INTEGER,
-    updated_at INTEGER NOT NULL,
-    params TEXT
-);
 CREATE TABLE permissions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -220,79 +145,6 @@ CREATE TABLE permissions (
     resources TEXT NOT NULL,
     effect TEXT NOT NULL DEFAULT 'Allow',
     conditions_json TEXT
-);
-CREATE TABLE replication_failures (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    rule_name TEXT NOT NULL,
-    run_id INTEGER,
-    occurred_at INTEGER NOT NULL,
-    source_key TEXT NOT NULL,
-    dest_key TEXT NOT NULL,
-    error_message TEXT NOT NULL,
-    FOREIGN KEY (rule_name) REFERENCES replication_state(rule_name) ON DELETE CASCADE
-);
-CREATE TABLE replication_object_failures (
-    rule_name TEXT NOT NULL,
-    source_key TEXT NOT NULL,
-    consecutive_failures INTEGER NOT NULL DEFAULT 0,
-    last_error TEXT,
-    last_failed_at INTEGER,
-    PRIMARY KEY (rule_name,source_key)
-);
-CREATE TABLE replication_parity (
-    rule_name TEXT PRIMARY KEY,
-    status TEXT NOT NULL DEFAULT 'idle',
-    scanned_at INTEGER,
-    progress_scanned INTEGER NOT NULL DEFAULT 0,
-    in_sync INTEGER NOT NULL DEFAULT 0,
-    outcome_json TEXT,
-    last_error TEXT,
-    leader_instance_id TEXT,
-    leader_expires_at INTEGER,
-    updated_at INTEGER,
-    progress_total INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE replication_parity_objects (
-    rule_name TEXT NOT NULL,
-    side TEXT NOT NULL,
-    dest_key TEXT NOT NULL,
-    sha256 TEXT,
-    size INTEGER NOT NULL,
-    etag TEXT,
-    stored_etag TEXT,
-    updated_at INTEGER NOT NULL,
-    created_at INTEGER,
-    PRIMARY KEY (rule_name,side,dest_key)
-);
-CREATE TABLE replication_run_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    rule_name TEXT NOT NULL,
-    triggered_by TEXT NOT NULL DEFAULT 'unknown',
-    started_at INTEGER NOT NULL,
-    finished_at INTEGER,
-    objects_scanned INTEGER NOT NULL DEFAULT 0,
-    objects_copied INTEGER NOT NULL DEFAULT 0,
-    objects_skipped INTEGER NOT NULL DEFAULT 0,
-    objects_deleted INTEGER NOT NULL DEFAULT 0,
-    bytes_copied INTEGER NOT NULL DEFAULT 0,
-    errors INTEGER NOT NULL DEFAULT 0,
-    status TEXT NOT NULL,
-    delta_passthrough INTEGER NOT NULL DEFAULT 0,
-    bytes_egress_saved INTEGER NOT NULL DEFAULT 0,
-    reconstructed INTEGER NOT NULL DEFAULT 0,
-    FOREIGN KEY (rule_name) REFERENCES replication_state(rule_name) ON DELETE CASCADE
-);
-CREATE TABLE replication_state (
-    rule_name TEXT PRIMARY KEY,
-    last_run_at INTEGER,
-    next_due_at INTEGER NOT NULL,
-    last_status TEXT NOT NULL,
-    objects_copied_lifetime INTEGER NOT NULL DEFAULT 0,
-    bytes_copied_lifetime INTEGER NOT NULL DEFAULT 0,
-    paused INTEGER NOT NULL DEFAULT 0,
-    continuation_token TEXT,
-    leader_instance_id TEXT,
-    leader_expires_at INTEGER
 );
 CREATE TABLE session_revocations (
     identity TEXT PRIMARY KEY,
@@ -312,21 +164,11 @@ CREATE TABLE users (
     auth_source TEXT NOT NULL DEFAULT 'local',
     sync_mtime INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX idx_event_outbox_object ON event_outbox(bucket,object_key,occurred_at DESC);
-CREATE INDEX idx_event_outbox_recent ON event_outbox(occurred_at DESC,id DESC);
-CREATE INDEX idx_event_outbox_status_due ON event_outbox(status,next_attempt_at,occurred_at,id);
 CREATE INDEX idx_ext_identity_lookup ON external_identities(provider_id,external_sub);
 CREATE INDEX idx_ext_identity_user ON external_identities(user_id);
-CREATE INDEX idx_failures_rule ON replication_failures(rule_name,occurred_at DESC);
 CREATE INDEX idx_group_mapping_provider ON group_mapping_rules(provider_id);
-CREATE INDEX idx_lifecycle_failures_rule ON lifecycle_failures(rule_name,occurred_at DESC);
-CREATE INDEX idx_lifecycle_failures_run ON lifecycle_failures(rule_name,run_id,occurred_at DESC);
-CREATE INDEX idx_lifecycle_run_history_rule ON lifecycle_run_history(rule_name,started_at DESC);
-CREATE UNIQUE INDEX idx_maint_active_bucket ON maintenance_jobs(bucket) WHERE status IN ('queued','running','cancelling');
-CREATE INDEX idx_maint_failures_job ON maintenance_failures(job_id,created_at DESC);
 CREATE UNIQUE INDEX idx_mapping_rule_uid ON group_mapping_rules(rule_uid);
 CREATE INDEX idx_permissions_user ON permissions(user_id);
-CREATE INDEX idx_run_history_rule ON replication_run_history(rule_name,started_at DESC);
 CREATE INDEX idx_users_access_key ON users(access_key_id);
 CREATE UNIQUE INDEX idx_users_name ON users(name);
 CREATE TRIGGER trg_auth_providers_mtime_ins AFTER INSERT ON auth_providers WHEN NEW.sync_mtime = 0 BEGIN UPDATE auth_providers SET sync_mtime = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER) WHERE id = NEW.id; END;
@@ -617,6 +459,33 @@ impl ConfigDb {
         open_keyed(local_path, keys, Self::open_or_create, before_swap)
     }
 
+    /// A schema v29 DB at `path`, as 2.2.x and 2.3.x created it (the golden
+    /// dump of their schema), NOT migrated: its writes run the same SQL.
+    #[cfg(test)]
+    pub(crate) fn create_v29_for_test(path: &Path, passphrase: &str) -> Self {
+        let (conn, objects) = open_encrypted(path, passphrase, "test").unwrap();
+        assert_eq!(objects, 0, "a new file");
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")
+            .unwrap();
+        conn.execute_batch(include_str!(
+            "../../tests/fixtures/config_db_schema_v29.sql"
+        ))
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sync_state (id, sync_generation) VALUES (1, 0)",
+            [],
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", OLDEST_SCHEMA_VERSION)
+            .unwrap();
+        Self {
+            conn,
+            local_path: path.to_path_buf(),
+            s3_etag: None,
+            connection_id: next_connection_id(),
+        }
+    }
+
     /// Create an in-memory DB for testing.
     pub fn in_memory(passphrase: &str) -> Result<Self, ConfigDbError> {
         let conn = crate::sqlite_open::open_in_memory()?;
@@ -632,12 +501,13 @@ impl ConfigDb {
         })
     }
 
-    /// Create the schema of an empty DB in ONE transaction (a crash leaves it
-    /// empty). A DB below `SCHEMA_VERSION` is refused: open it with 2.2.3
-    /// first. A DB from a newer binary is refused, never stamped down.
+    /// Create the schema of an empty DB, or move a v29 DB to v30, in ONE
+    /// transaction (a crash leaves the file as it was). A DB below v29 is
+    /// refused: open it with 2.2.3 first. A DB from a newer binary is
+    /// refused, never stamped down.
     fn migrate(conn: &Connection) -> Result<(), ConfigDbError> {
         let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        match migration_plan(version) {
+        let tx = match migration_plan(version) {
             MigrationPlan::UpToDate => return Ok(()),
             MigrationPlan::TooOld => return Err(ConfigDbError::SchemaTooOld { found: version }),
             MigrationPlan::TooNew => {
@@ -646,13 +516,24 @@ impl ConfigDb {
                     supported: SCHEMA_VERSION,
                 })
             }
-            MigrationPlan::Create => {}
-        }
-        let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(SCHEMA_V29)?;
+            MigrationPlan::Create => {
+                let tx = conn.unchecked_transaction()?;
+                tx.execute_batch(SCHEMA_V30)?;
+                tx
+            }
+            MigrationPlan::FromV29 => {
+                let tx = conn.unchecked_transaction()?;
+                step_v29_to_v30(&tx)?;
+                tx
+            }
+        };
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
-        debug!("Config DB schema created at version {}", SCHEMA_VERSION);
+        if version != 0 {
+            // The dropped tables leave free pages; give them back.
+            reclaim_free_pages(conn);
+        }
+        debug!("Config DB schema at version {SCHEMA_VERSION} (was {version})");
         Ok(())
     }
 
@@ -1068,18 +949,42 @@ enum MigrationPlan {
     UpToDate,
     /// An empty DB (`user_version` 0).
     Create,
+    /// A v29 DB: drop its job tables ([`step_v29_to_v30`]).
+    FromV29,
     TooOld,
     TooNew,
 }
 
 /// Pure: what `migrate` does for a DB at `version`.
 fn migration_plan(version: i32) -> MigrationPlan {
-    match version.cmp(&SCHEMA_VERSION) {
-        std::cmp::Ordering::Equal => MigrationPlan::UpToDate,
-        std::cmp::Ordering::Less if version == 0 => MigrationPlan::Create,
-        std::cmp::Ordering::Less => MigrationPlan::TooOld,
-        std::cmp::Ordering::Greater => MigrationPlan::TooNew,
+    match version {
+        0 => MigrationPlan::Create,
+        SCHEMA_VERSION => MigrationPlan::UpToDate,
+        OLDEST_SCHEMA_VERSION => MigrationPlan::FromV29,
+        v if v > SCHEMA_VERSION => MigrationPlan::TooNew,
+        _ => MigrationPlan::TooOld,
     }
+}
+
+/// v29 -> v30: drop the job tables. A table that still holds rows is dropped
+/// too: since 2.2.4 nothing reads them (their state lives in the jobs DB),
+/// so the rows had no reader before the drop. The count is logged.
+fn step_v29_to_v30(tx: &Connection) -> Result<(), ConfigDbError> {
+    let mut orphaned = 0i64;
+    for table in V29_JOB_TABLES {
+        orphaned += tx.query_row(&format!("SELECT count(*) FROM main.{table}"), [], |r| {
+            r.get::<_, i64>(0)
+        })?;
+        // Every foreign key between them cascades or sets NULL: any order drops.
+        tx.execute_batch(&format!("DROP TABLE main.{table};"))?;
+    }
+    if orphaned > 0 {
+        warn!(
+            "Config DB schema v30: dropped {orphaned} job row(s) that no release since 2.2.4 reads \
+             (job state lives in the jobs DB)"
+        );
+    }
+    Ok(())
 }
 
 /// Map a failed key-check read. Only "file is not a database" means the key is
@@ -1528,11 +1433,11 @@ mod tests {
         s
     }
 
-    /// A fresh DB has exactly the schema of the golden v29 dump.
+    /// A fresh DB has exactly the schema of the golden v30 dump.
     #[test]
-    fn fresh_db_equals_the_golden_v29_schema() {
+    fn fresh_db_equals_the_golden_v30_schema() {
         let db = ConfigDb::in_memory("pw").unwrap();
-        let golden = include_str!("../../tests/fixtures/config_db_schema_v29.sql");
+        let golden = include_str!("../../tests/fixtures/config_db_schema_v30.sql");
         assert_eq!(schema_dump(&db.conn), golden);
     }
 
@@ -1540,9 +1445,78 @@ mod tests {
     fn migration_plan_truth_table() {
         assert_eq!(migration_plan(0), MigrationPlan::Create);
         assert_eq!(migration_plan(1), MigrationPlan::TooOld);
-        assert_eq!(migration_plan(SCHEMA_VERSION - 1), MigrationPlan::TooOld);
+        assert_eq!(migration_plan(28), MigrationPlan::TooOld);
+        assert_eq!(migration_plan(29), MigrationPlan::FromV29);
         assert_eq!(migration_plan(SCHEMA_VERSION), MigrationPlan::UpToDate);
         assert_eq!(migration_plan(SCHEMA_VERSION + 1), MigrationPlan::TooNew);
+        assert_eq!(SCHEMA_VERSION, 30);
+    }
+
+    /// The v29 fixture is the schema that 2.2.x and 2.3.x create; v30 lacks
+    /// exactly its job tables.
+    #[test]
+    fn v30_is_v29_without_the_job_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = ConfigDb::create_v29_for_test(&dir.path().join("c.db"), "pw");
+        let new = ConfigDb::in_memory("pw").unwrap();
+        let tables = |c: &Connection| -> Vec<String> {
+            let mut st = c
+                .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+                .unwrap();
+            let v = st.query_map([], |r| r.get(0)).unwrap();
+            v.map(Result::unwrap).collect()
+        };
+        let mut expected: Vec<String> = tables(&old.conn)
+            .into_iter()
+            .filter(|t| !V29_JOB_TABLES.contains(&t.as_str()))
+            .collect();
+        expected.sort();
+        assert_eq!(tables(&new.conn), expected);
+        assert_eq!(
+            tables(&old.conn).len(),
+            expected.len() + V29_JOB_TABLES.len()
+        );
+    }
+
+    /// A real v29 file (IAM rows written by the write path, a leftover job
+    /// row) opens at v30: the IAM rows stay, the job tables are gone, and the
+    /// schema equals a fresh v30 DB.
+    #[test]
+    fn a_v29_file_upgrades_to_v30() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("deltaglider_config.db");
+        {
+            let old = ConfigDb::create_v29_for_test(&path, "pw");
+            let g = old.create_group("Engineering", "", &[]).unwrap();
+            let u = old
+                .create_user("dana", "AKDANA000001", "secret-dana", true, &[])
+                .unwrap();
+            old.add_user_to_group(g.id, u.id).unwrap();
+            old.revoke_identity_sessions("AKDANA000001", 7).unwrap();
+            old.conn
+                .execute(
+                    "INSERT INTO event_outbox (kind, bucket, object_key, source, occurred_at) \
+                     VALUES ('put', 'releases', 'a', 's3', 1)",
+                    [],
+                )
+                .unwrap();
+        }
+        let db = ConfigDb::open_or_create(&path, "pw").unwrap();
+        let v: i32 = db
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 30);
+        let fresh = ConfigDb::in_memory("pw").unwrap();
+        assert_eq!(schema_dump(&db.conn), schema_dump(&fresh.conn));
+        let users = db.load_users().unwrap();
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].name, "dana");
+        assert_eq!(users[0].group_ids.len(), 1);
+        assert_eq!(db.session_revoked_since("AKDANA000001").unwrap(), Some(7));
+        drop(db);
+        // A second open is a no-op.
+        drop(ConfigDb::open_or_create(&path, "pw").unwrap());
     }
 
     /// D14: a DB written by a NEWER binary must not open (and must not be
@@ -1586,7 +1560,7 @@ mod tests {
     /// A DB below v29 is refused with `SchemaTooOld`, and its version stays.
     #[test]
     fn open_refuses_an_older_schema_and_keeps_its_version() {
-        for old in [1, 21, SCHEMA_VERSION - 1] {
+        for old in [1, 21, OLDEST_SCHEMA_VERSION - 1] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("old.db");
             drop(db_stamped_at(&path, old));
