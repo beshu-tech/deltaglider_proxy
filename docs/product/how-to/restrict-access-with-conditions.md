@@ -44,7 +44,7 @@ In the admin UI:
 
 This rule refuses the request with `AccessDenied`. It does not hide dot-prefixed keys from a listing with a wider prefix, because the `s3:prefix` condition compares the requested prefix, not the keys. To hide keys from a listing, write a Deny on **List** whose resource pattern matches those keys. The proxy then leaves each matching key out of the result.
 
-To keep users out of each other's part of a shared bucket, you often need no condition at all. Give `dana` an Allow on `db-archive/home/dana/*` and nothing wider in `db-archive`: a listing with a wider prefix then succeeds, but the proxy returns only the keys under `home/dana/`, because it checks every returned key against her rules. To refuse such a listing outright instead, add a Deny on `list` with the `StringNotLike` operator (`home/dana/*`). The admin UI cannot write `StringNotLike`, so use the admin API or YAML for that rule. The permission editor then shows the condition read-only under **Other conditions**. The pattern `home/${iam:username}/*` makes one rule work for every user, because the proxy expands `${iam:username}` for each user when it builds the permission index. Template rules are in the [IAM permissions reference](../reference/iam-permissions.md#permission-templates).
+To keep users out of each other's part of a shared bucket, you often need no condition at all. Give `dana` an Allow on `db-archive/home/dana/*` and nothing wider in `db-archive`: a listing with a wider prefix then succeeds, but the proxy returns only the keys under `home/dana/`, because it checks every returned key against her rules. To refuse such a listing outright instead, add a Deny on `list` for the bucket `db-archive` with the `StringNotLike` operator (`home/dana/*`). The resource of this Deny is the bucket itself, not `db-archive/*`, because the proxy checks a listing against the bucket: a Deny whose resource is a key pattern such as `db-archive/*` never matches a listing. The admin UI cannot write `StringNotLike`, so use the admin API or YAML for that rule. The permission editor then shows the condition read-only under **Other conditions**. The pattern `home/${iam:username}/*` makes one rule work for every user, because the proxy expands `${iam:username}` for each user when it builds the permission index. Template rules are in the [IAM permissions reference](../reference/iam-permissions.md#permission-templates).
 
 ## 3. Combine conditions
 
@@ -106,13 +106,13 @@ access:
           resources: ["db-archive/home/dana/*"]
         - effect: Deny
           actions: ["list"]
-          resources: ["db-archive/*"]
+          resources: ["db-archive"]
           conditions:
             StringNotLike:
               s3:prefix: "home/dana/*"
 ```
 
-A listing with `prefix=home/dana/reports/` passes, because the condition of the Deny does not match. A listing with `prefix=home/` or with no prefix is refused. Apply the file with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`, as in [How to manage IAM as code](manage-iam-as-code.md). In `gui` mode, send the same `permissions` list to `PUT /_/api/admin/users/:id` (see the [admin API reference](../reference/admin-api.md)).
+A listing with `prefix=home/dana/reports/` passes, because the condition of the Deny does not match. A listing with `prefix=home/` or with no prefix is refused with `AccessDenied`: the proxy gives a listing without a prefix the prefix `""`, and that text does not match `home/dana/*` either. Apply the file with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`, as in [How to manage IAM as code](manage-iam-as-code.md). In `gui` mode, send the same `permissions` list to `PUT /_/api/admin/users/:id` (see the [admin API reference](../reference/admin-api.md)).
 
 ## Three patterns worth copying
 

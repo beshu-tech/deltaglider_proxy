@@ -1389,6 +1389,55 @@ mod tests {
         );
     }
 
+    /// docs/product/how-to/restrict-access-with-conditions.md: a LIST is a
+    /// request on the bucket, so a `StringNotLike s3:prefix home/dana/*` Deny
+    /// of `db-archive` refuses a listing of `home/` or of the root (the
+    /// middleware sets `s3:prefix` to `""` then); a Deny of `db-archive/*`
+    /// never matches a listing.
+    #[test]
+    fn a_string_not_like_deny_on_the_bucket_refuses_listings_outside_the_home_folder() {
+        let denied = |resource: &str, prefix: &str| {
+            let allow = Permission {
+                id: 1,
+                effect: "Allow".into(),
+                actions: vec![
+                    "read".into(),
+                    "write".into(),
+                    "list".into(),
+                    "delete".into(),
+                ],
+                resources: vec!["db-archive/home/dana/*".into()],
+                conditions: None,
+            };
+            let deny = Permission {
+                id: 2,
+                effect: "Deny".into(),
+                actions: vec!["list".into()],
+                resources: vec![resource.into()],
+                conditions: Some(
+                    serde_json::json!({"StringNotLike": {"s3:prefix": "home/dana/*"}}),
+                ),
+            };
+            let policies: Vec<IAMPolicy> =
+                [allow, deny].iter().map(permission_to_iam_policy).collect();
+            let ctx = Context::new().with_string("s3:prefix", prefix);
+            let compiled = super::super::compiled::CompiledPolicy::new(&policies);
+            let by_compiled =
+                is_explicitly_denied_compiled(&compiled, S3Action::List, "db-archive", "", &ctx);
+            let by_iam_rs =
+                is_explicitly_denied_iam(&policies, S3Action::List, "db-archive", "", &ctx);
+            assert_eq!(by_compiled, by_iam_rs, "{resource} {prefix}");
+            by_iam_rs
+        };
+        assert!(denied("db-archive", "home/"), "prefix=home/");
+        assert!(denied("db-archive", ""), "no prefix");
+        assert!(!denied("db-archive", "home/dana/reports/"));
+        assert!(
+            !denied("db-archive/*", "home/"),
+            "an object glob never matches a LIST"
+        );
+    }
+
     #[test]
     fn test_evaluate_iam_allows_multiple_list_prefix_conditions_including_root() {
         let allow = Permission {
