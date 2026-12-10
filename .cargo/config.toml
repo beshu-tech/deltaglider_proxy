@@ -1,0 +1,4 @@
+# Default cap on libtest parallelism (shared dev hosts). Not forced:
+# RUST_TEST_THREADS or `-- --test-threads=N` overrides it.
+[env]
+RUST_TEST_THREADS = "4"
