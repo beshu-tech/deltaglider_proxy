@@ -126,7 +126,7 @@ export default function ScanStatusBanner({
         /*
           The labels of the analytics page: "Scan all buckets" / "Scan N
           more buckets" while some bucket has no scan (a full re-scan then
-          redoes buckets whose numbers are known), and "Re-scan all" only
+          redoes buckets whose numbers are known), and "Rescan all" only
           once a scan exists.
         */
         <div style={{ display: 'flex', gap: 8 }}>
@@ -150,7 +150,7 @@ export default function ScanStatusBanner({
               disabled={allBucketsCount === 0 || !scansLoaded}
               title="Scan every bucket again"
             >
-              Re-scan all
+              Rescan all
             </Button>
           )}
         </div>

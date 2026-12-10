@@ -237,7 +237,7 @@ function FleetRow({
                 <>
                   {' '}·{' '}
                   <span title={new Date(b.completedAt).toLocaleString()}>
-                    {relativeTime(b.completedAt)}
+                    scanned {relativeTime(b.completedAt)}
                   </span>
                 </>
               )}
@@ -395,9 +395,10 @@ function FleetRow({
           style={{ gridArea: 'action' }}
           title={
             b.completedAt
-              ? `Re-scan ${b.bucket} (currently ${relativeTime(b.completedAt)})`
+              ? `Rescan ${b.bucket} (scanned ${relativeTime(b.completedAt)})`
               : `Scan ${b.bucket}`
           }
+          aria-label={b.completedAt ? `Rescan ${b.bucket}` : `Scan ${b.bucket}`}
           disabled={!scansLoaded}
         />
       )}

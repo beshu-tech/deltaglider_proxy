@@ -108,6 +108,7 @@
   - **The quota check starts a scan job.** A bucket whose counter no scan reconciled starts a `scan` job with the origin `quota` when no scan of the bucket is younger than `DGP_USAGE_CACHE_TTL_SECS`, at most one per bucket per minute. The job shows on the Jobs page. A Rescan that starts while such a job runs follows that job, so it writes the counter only when no write changed the bucket during the listing.
   - **`/_/stats` reads the counters on every request.** The 10-second cache of the all-buckets answer is gone.
   - **The savings figure of a bulk copy, move or delete is not cleared.** The figures of a folder are those of its newest scan, so a change shows after the next scan.
+  - **One "Storage and savings" list on the dashboard.** The **Storage used** card of the Monitoring view is gone. The Analytics view lists each bucket once, with its sizes, the age of its newest scan and one **Rescan** button; **Rescan all** scans every bucket. The bucket-size text of the file browser has the same **Rescan** button (⟳).
 - **The operator is built for the Kubernetes 1.33 API.** `k8s-openapi` 0.29 has no 1.32 API set. The operator uses only stable APIs, so it still runs on older clusters.
 
 ### Removed

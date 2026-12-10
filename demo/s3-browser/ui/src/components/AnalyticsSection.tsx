@@ -3,13 +3,13 @@
  *
  * Shares the DashboardGrid / Panel primitives with MetricsPage so
  * both tabs read as one tool. Four rows:
- *   - Scan-status banner: cache age + Re-scan-all / Stop controls.
+ *   - Scan-status banner: cache age + Rescan-all / Stop controls.
  *   - KPI strip: Total Storage · Space Saved · Savings % · Est. Monthly Savings.
  *   - Storage by bucket horizontal bar + Top-5 table.
  *   - Session savings time-series + Compression opportunities.
  *
  * Data path:
- *   - `useAllUsage()` (shared with BucketScanCard, polled every 30 s)
+ *   - `useAllUsage()` (polled every 30 s)
  *     reads `GET /usage`: the census counter, the newest scan and the
  *     active scan of every bucket (in the jobs database, so it
  *     survives restarts).
@@ -17,7 +17,7 @@
  *     truly cold.
  *   - In parallel, `listBuckets()` learns the FULL bucket roster so
  *     we know which buckets have NO cache yet ("unscanned").
- *   - The user can click **Re-scan all** to walk every bucket
+ *   - The user can click **Rescan all** to walk every bucket
  *     sequentially: each bucket's scan is a job whose status is polled;
  *     when it ends we invalidate that query so the panels reflect the
  *     newly kept totals. The next bucket in the queue starts.
@@ -86,7 +86,7 @@ export default function AnalyticsSection({ config }: Props) {
    *   - `liveProgress` is the polled count of whatever bucket is being
    *     scanned RIGHT NOW. Renders the per-row pulse and overrides
    *     that one bucket's totals until its scan completes.
-   *   - `queue` is the list of buckets remaining in a "Re-scan all"
+   *   - `queue` is the list of buckets remaining in a "Rescan all"
    *     fan-out. The head of the queue is what `liveProgress` is
    *     tracking; on `done` we shift it and start the next.
    */
@@ -153,7 +153,7 @@ export default function AnalyticsSection({ config }: Props) {
    * the wasteful pattern this persistent cache exists to avoid (the
    * "beshu" bucket here is 1.4 TB on Hetzner — 30+ min round trip).
    * If everything is already scanned, we fall through to the
-   * explicit "Re-scan all" path below.
+   * explicit "Rescan all" path below.
    */
   const { replace: replaceQueue, append: appendQueue, stopOne: handleStopOne, stop: handleStop } =
     scan;
@@ -409,11 +409,11 @@ export default function AnalyticsSection({ config }: Props) {
       {/* ── Row 2: THE bucket list ───────────────────────────────
           One full-width list replaces the old fleet view + Top-5
           table (which showed the same rows twice). Scan plumbing
-          (coverage subline, sort, Re-scan all) lives
+          (coverage subline, sort, Rescan all) lives
           in this panel's header.
       */}
       <Panel
-        title="Buckets"
+        title="Storage and savings"
         subtitle={
           dataReady && bucketRows.length > 0
             ? `${coverageSubtitle} · sorted by ${SORT_LABELS[topBucketsSort]}`
@@ -439,7 +439,7 @@ export default function AnalyticsSection({ config }: Props) {
               />
               {/* One scan action per state: while a bucket has no scan the
                   hero owns the call to action ("Scan all buckets" / "Scan N
-                  more buckets"); "Re-scan all" appears once a scan exists. */}
+                  more buckets"); "Rescan all" appears once a scan exists. */}
               {cachedRows.length > 0 && (
                 <Button
                   size="small"
@@ -448,7 +448,7 @@ export default function AnalyticsSection({ config }: Props) {
                   disabled={!scansLoaded || isScanning}
                   title="Scan every bucket again"
                 >
-                  Re-scan all
+                  Rescan all
                 </Button>
               )}
             </>

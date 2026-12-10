@@ -73,7 +73,7 @@ export function scanQueueReducer(state: ScanQueueState, event: ScanQueueEvent): 
 
 /**
  * THE call to action that scans the buckets with no scan yet: "Scan all
- * buckets" when none has one, else "Scan N more buckets". "Re-scan all" is a
+ * buckets" when none has one, else "Scan N more buckets". "Rescan all" is a
  * separate action, offered only once a scan exists.
  */
 export function scanCallToAction(unscanned: number, total: number): string {

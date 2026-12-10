@@ -57,20 +57,36 @@ test('a scan still running on the server is followed again', async () => {
   await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/usage/db-archive').length).toBeGreaterThan(0));
 });
 
-// UX harvest C12: "Scan 3 buckets", "Scan missing (3)" and "Re-scan all"
+// UX harvest C12: "Scan 3 buckets", "Scan missing (3)" and "Rescan all"
 // were three buttons for one walk.
 test('with no scan, the page offers one scan action', async () => {
   http.on('GET', STATUS, json({ buckets: [] }));
   renderWithQuery(<AnalyticsSection config={null} />);
   await screen.findByText(/0 of 3 scanned/);
-  expect(screen.queryByRole('button', { name: /Re-scan all/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Rescan all/ })).toBeNull();
   expect(screen.queryByRole('button', { name: /Scan missing/ })).toBeNull();
 });
 
-test('once a scan exists, the bucket list offers Re-scan all', async () => {
+test('once a scan exists, the bucket list offers Rescan all', async () => {
   http.on('GET', STATUS, json({ buckets: [scanned('releases')] }));
   renderWithQuery(<AnalyticsSection config={null} />);
   await screen.findByText(/1 of 3 scanned/);
-  expect(screen.getByRole('button', { name: /Re-scan all/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Rescan all/ })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Scan missing/ })).toBeNull();
+});
+
+// P7: the bucket card is the one "Storage and savings" view: one age, one Rescan.
+test('a scanned bucket card shows one age and one Rescan that scans only that bucket', async () => {
+  http.on('GET', STATUS, json({ buckets: [scanned('releases')] }));
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 3, id: 'maintenance:3' }, 202));
+  http.on('GET', '/_/api/admin/usage/releases', json(prefixUsage('releases', '', { last_run: { job_id: 3, status: 'running' } })));
+  renderWithQuery(<AnalyticsSection config={null} />);
+  expect(await screen.findByText('Storage and savings')).toBeInTheDocument();
+  await screen.findByRole('button', { name: /^Rescan releases$/ });
+  expect(screen.getAllByText(/^scanned .+ ago$/)).toHaveLength(1);
+  expect(screen.getAllByRole('button', { name: /^Rescan releases$/ })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: /^Rescan db-archive$/ })).toBeNull();
+  screen.getByRole('button', { name: /^Rescan releases$/ }).click();
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs')).toHaveLength(1));
+  expect(http.callsTo('POST', '/_/api/admin/jobs')[0].body).toEqual({ kind: 'scan', params: { bucket: 'releases' } });
 });

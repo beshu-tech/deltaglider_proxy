@@ -25,7 +25,6 @@ import { ErrorState, LoadingState } from './StatePlaceholders';
 import { CONTENT_WIDE, SPACE, contentColumn } from './shared-styles';
 import { cacheMissSeverity, serverErrorSeverity } from '../statusTone';
 import AnalyticsSection from './AnalyticsSection';
-import BucketScanCard from './BucketScanCard';
 import { useAdminConfig } from '../queries/config';
 import {
   AreaChart, Area, BarChart, Bar, Cell,
@@ -84,11 +83,6 @@ export default function MetricsPage({ search, proxyVersion }: Props) {
   const { navigate } = useNavigation();
   const [cadence, setCadence] = useState<RefreshCadence>('5s');
   const [history, setHistory] = useState<Snapshot[]>([]);
-  // Action chrome for the BucketScanCard. The card itself decides
-  // what button to render (Scan / Re-scan / Stop) based on its own
-  // state; it projects it back here via `onRenderActions` so the
-  // surrounding Panel header carries it.
-  const [scanCardActions, setScanCardActions] = useState<React.ReactNode>(null);
   const [activeView, setActiveView] = useState<'monitoring' | 'analytics'>(() => {
     // Deep-linked via ?view=analytics. The URL is the source of truth; the
     // toggle below replace-navigates instead of touching localStorage.
@@ -107,12 +101,6 @@ export default function MetricsPage({ search, proxyVersion }: Props) {
   // The telemetry charts mount when the section opens: a chart measured
   // inside a closed <details> had no size and drew no bars (D42).
   const [telemetryOpen, setTelemetryOpen] = useState(false);
-
-  // `/_/stats` is no longer fetched here — the new BucketScanCard
-  // backs onto the persistent bucket-scan engine, which has its own
-  // honest totals (no 1,000-object cap). The old endpoint is still
-  // mounted for backwards compatibility with external dashboards but
-  // is intentionally unused inside the app.
 
   // Poll the (heavy) full /_/metrics text ONLY when it's actually on screen:
   // the Monitoring view is active and cadence isn't off (react-query also
@@ -252,30 +240,15 @@ export default function MetricsPage({ search, proxyVersion }: Props) {
       ) : (
         <DashboardGrid>
           {/* ── Row 1: KPI strip ───────────────────────────────────── */}
-          {/*
-            Headline objects + savings card. Backs onto the persistent
-            bucket-scan engine (one job per bucket, on-disk cache,
-            survives restarts). The Panel's `actions` slot hosts the
-            Scan / Stop / Re-scan button — the card pushes its current
-            chrome up via the `onRenderActions` callback so the panel
-            header stays the visual seam.
-          */}
-          <Panel
-            title="Storage used"
-            subtitle="From the on-disk scan cache"
-            colSpan={4}
-            actions={scanCardActions}
-          >
-            <BucketScanCard onRenderActions={setScanCardActions} />
-          </Panel>
-          <Panel title="Total requests" colSpan={4}>
+          {/* Storage and savings live on the Analytics view (one card per bucket). */}
+          <Panel title="Total requests" colSpan={6}>
             <StatValue
               value={fmtNum(totalHttp)}
               hint={`Avg latency ${fmtDuration(latencyStats.avg)}${errorSeverity === 'bad' ? ` · ${fmtPct(errorRate)} server errors` : ''}`}
               tone={errorSeverity === 'bad' ? 'bad' : 'neutral'}
             />
           </Panel>
-          <Panel title="Peak memory" colSpan={4}>
+          <Panel title="Peak memory" colSpan={6}>
             <StatValue
               value={formatBytes(peakRss)}
               hint="The most memory the proxy used since it started"

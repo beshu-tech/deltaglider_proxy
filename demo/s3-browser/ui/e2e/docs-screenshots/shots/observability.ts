@@ -64,10 +64,10 @@ export const OBSERVABILITY_SHOTS: Shot[] = [
       // the page says so (the text before the click can already read 4 of 4
       // from the cache of an earlier capture). While a bucket has no scan,
       // the hero offers "Scan all buckets" or "Scan N more buckets"; the
-      // bucket list offers "Re-scan all" once a scan exists.
+      // bucket list offers "Rescan all" once a scan exists.
       const scanMissing = page.getByRole('button', { name: /Scan all buckets|Scan \d+ more buckets?/ });
       if (await scanMissing.isVisible()) await scanMissing.click();
-      else await page.getByRole('button', { name: /Re-scan all/ }).click();
+      else await page.getByRole('button', { name: /Rescan all/ }).click();
       // Done twice, 2 s apart: a replicated object can mark a bucket stale
       // again right after its scan.
       const scanned = async () => {
