@@ -3402,8 +3402,8 @@ mod tests {
                 .unwrap();
             old.conn
                 .execute(
-                    "INSERT INTO maintenance_jobs (bucket, created_at, updated_at) \
-                     VALUES ('releases', 1, 1)",
+                    "INSERT INTO event_outbox (kind, bucket, object_key, source, occurred_at) \
+                     VALUES ('put', 'releases', 'a', 's3', 1)",
                     [],
                 )
                 .unwrap();

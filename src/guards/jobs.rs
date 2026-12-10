@@ -196,9 +196,9 @@ fn the_v1_run_tables_are_named_only_by_the_v1_to_v2_step() {
     use crate::config_db::jobs_db::v1_to_v2::V1_RUN_TABLES;
     let allowed = |rel: &str| {
         rel.starts_with("src/config_db/jobs_db/v1_to_v2")
-            // The config DB keeps their empty v29 shells for 2.2.x sync peers.
+            // The v29 -> v30 step of the config DB drops their v29 copies.
             || rel == "src/config_db/mod.rs"
-            // Seeds those shells as an old release wrote them.
+            // Seeds those v29 tables as an old release wrote them.
             || rel == "src/config_db/jobs_db/tests.rs"
     };
     let mut offenders = Vec::new();
