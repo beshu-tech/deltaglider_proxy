@@ -8,11 +8,11 @@
  *   - Storage by bucket horizontal bar + Top-5 table.
  *   - Session savings time-series + Compression opportunities.
  *
- * Data path (post v0.10):
- *   - `useBucketScans()` (shared with BucketScanCard, polled every 30 s)
- *     reads `getAllBucketScans()`. That returns every
- *     bucket the server has a kept scan result for (in the jobs
- *     database) — survives restarts.
+ * Data path:
+ *   - `useAllUsage()` (shared with BucketScanCard, polled every 30 s)
+ *     reads `GET /usage`: the census counter, the newest scan and the
+ *     active scan of every bucket (in the jobs database, so it
+ *     survives restarts).
  *     KPIs render IMMEDIATELY off this cache; no spinner unless
  *     truly cold.
  *   - In parallel, `listBuckets()` learns the FULL bucket roster so
@@ -33,10 +33,9 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Button } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
-import { useAllBucketUsage, useBucketScans, useInvalidateBucketScans, useScannableBuckets } from '../queries/bucketScans';
-import type { AdminConfig, BucketUsage } from '../adminApi';
-import type { BucketScanResult, BucketScanProgress } from '../adminApi';
-import { useBucketScanQueue } from '../hooks/useBucketScanQueue';
+import { useAllUsage, useInvalidateUsage, useScannableBuckets } from '../queries/bucketScans';
+import { indexUsage, type AdminConfig, type BucketUsage } from '../adminApi';
+import { useBucketScanQueue, type QueueProgress } from '../hooks/useBucketScanQueue';
 import { formatBytes, relativeTime } from '../utils';
 import { monthlyCost, parseCostRate, summarizeScopeSavings } from '../savings';
 import { bucketPolicyFor } from '../bucketPolicyLookup';
@@ -66,7 +65,7 @@ export interface BucketRow {
   /** True while this bucket's scan runs. */
   scanning: boolean;
   /** Per-bucket live progress, only set while `scanning`. */
-  progress?: BucketScanProgress;
+  progress?: QueueProgress;
 }
 
 interface Props {
@@ -75,7 +74,6 @@ interface Props {
 
 // COST_PRESETS now lives in HeroSavingsPanel.tsx (sole consumer).
 
-const NO_SCANS: Record<string, BucketScanResult> = {};
 const NO_BUCKETS: string[] = [];
 
 export default function AnalyticsSection({ config }: Props) {
@@ -94,24 +92,19 @@ export default function AnalyticsSection({ config }: Props) {
    */
   // Persisted totals: the shared query, polled every 30 s for cross-tab
   // settling; a failed read keeps what is on screen.
-  const scansQuery = useBucketScans();
-  const scans = scansQuery.data?.buckets ?? NO_SCANS;
-  const scansLoaded = scansQuery.status !== 'pending';
+  const usageQuery = useAllUsage();
+  const usage = useMemo(() => indexUsage(usageQuery.data), [usageQuery.data]);
+  const scans = usage.scans;
+  const scansLoaded = usageQuery.status !== 'pending';
   const bucketsQuery = useScannableBuckets();
   const allBuckets = bucketsQuery.data ?? NO_BUCKETS;
   // Until both are in, the panels show a skeleton: the empty hero and
   // "No buckets yet" flashed before the data (UX harvest C52).
   const dataReady = scansLoaded && bucketsQuery.status !== 'pending';
-  // O(1) running counters, keyed by bucket. Seeds the fleet rows instantly on
-  // load so the dashboard shows real sizes without waiting for a scan; a live
-  // scan still overrides while it runs, and a completed cached scan takes
-  // precedence (it's the same ground truth the counter is reconciled against).
-  // One request for every bucket, once the list is in (best-effort; 403 → none).
-  const usageQuery = useAllBucketUsage(bucketsQuery.isSuccess);
-  const counters: Record<string, BucketUsage> = useMemo(() => {
-    const listed = new Set(allBuckets);
-    return Object.fromEntries((usageQuery.data ?? []).filter((u) => listed.has(u.bucket)).map((u) => [u.bucket, u]));
-  }, [usageQuery.data, allBuckets]);
+  // The running counters seed the fleet rows at once, so the dashboard shows
+  // real sizes without waiting for a scan; a live scan overrides while it
+  // runs, and a completed scan takes precedence.
+  const counters: Record<string, BucketUsage> = usage.counters;
   /**
    * Top-buckets sort key. Persisted to localStorage so the operator's
    * preference survives reloads — repeatedly re-picking "savings" each
@@ -137,7 +130,7 @@ export default function AnalyticsSection({ config }: Props) {
 
   // The fan-out queue and the live progress of its head (shared with the
   // dashboard card). A finished scan refreshes the persisted map.
-  const scan = useBucketScanQueue(useInvalidateBucketScans());
+  const scan = useBucketScanQueue(useInvalidateUsage());
   const { live: liveProgress, queue, seed: seedQueue } = scan;
 
   // RE-ATTACH on mount: scans run server-side and keep going even if the
@@ -148,11 +141,11 @@ export default function AnalyticsSection({ config }: Props) {
   // core fix for "scan lost on navigation".
   const reattached = useRef(false);
   useEffect(() => {
-    if (reattached.current || !scansQuery.isFetchedAfterMount) return;
+    if (reattached.current || !usageQuery.isFetchedAfterMount) return;
     reattached.current = true;
-    const inFlight = Object.keys(scansQuery.data?.running ?? {});
+    const inFlight = Object.keys(usage.running);
     if (inFlight.length > 0) seedQueue(inFlight);
-  }, [scansQuery.isFetchedAfterMount, scansQuery.data, seedQueue]);
+  }, [usageQuery.isFetchedAfterMount, usage.running, seedQueue]);
 
   /**
    * Default action: scan only the buckets that aren't yet cached.
@@ -210,10 +203,10 @@ export default function AnalyticsSection({ config }: Props) {
       const useLive = isScanning && liveProgress;
       const totalOriginal = useLive
         ? liveProgress!.original_bytes
-        : (cached?.total_original_bytes ?? counter?.logical_bytes ?? 0);
+        : (cached?.logical_bytes ?? counter?.logical_bytes ?? 0);
       const totalStored = useLive
         ? liveProgress!.stored_bytes
-        : (cached?.total_stored_bytes ?? counter?.stored_bytes ?? 0);
+        : (cached?.stored_bytes ?? counter?.stored_bytes ?? 0);
       // Route through the canonical scope-savings helper so per-bucket
       // rows share cap + clamp with every other surface. Pre-routing
       // this had its own uncapped formula → a deltaspace with 99.95%
@@ -224,7 +217,7 @@ export default function AnalyticsSection({ config }: Props) {
       const savingsPercent = scope.pctOneDecimal;
       const objectCount = useLive
         ? liveProgress!.objects
-        : (cached?.total_objects ?? counter?.object_count ?? 0);
+        : (cached?.object_count ?? counter?.object_count ?? 0);
       return {
         bucket: name,
         totalOriginal,
@@ -232,7 +225,7 @@ export default function AnalyticsSection({ config }: Props) {
         savings,
         savingsPercent,
         objectCount,
-        completedAt: cached?.completed_at ?? null,
+        completedAt: cached?.scanned_at ?? null,
         scanning: !!isScanning,
         progress: isScanning ? liveProgress! : undefined,
       };
@@ -307,7 +300,7 @@ export default function AnalyticsSection({ config }: Props) {
     null,
   );
   const totalReference = Object.values(scans).reduce(
-    (s, r) => s + (r.total_reference_bytes ?? 0),
+    (s, r) => s + r.reference_bytes,
     0,
   );
   const referenceShare =

@@ -383,7 +383,7 @@ fn fold_page(
         if in_range(key) {
             dirs.entry(parent_dir(key))
                 .or_default()
-                .add(&super::savings::reference_metadata(key, *size));
+                .add(&crate::census::scan::reference_metadata(key, *size));
         }
     }
 }
@@ -724,11 +724,7 @@ pub async fn get_delta_efficiency(
     let min_deltas = clamp_min_deltas(q.min_deltas);
     let plane = state.job_plane()?;
     let db = plane.db.lock().await;
-    let key = ScanParams {
-        bucket: bucket.to_string(),
-        what: ScanWhat::DeltaEfficiency,
-    }
-    .lease_key();
+    let key = ScanParams::of(&bucket, ScanWhat::DeltaEfficiency).lease_key();
     let run = db.jobs().oneoff_latest_by(Kind::Scan, &key, false)?;
     let kept = super::bucket_scan::kept_result(&db, &bucket, ScanWhat::DeltaEfficiency);
     let (code, body) = efficiency_answer(&bucket, min_deltas, run.as_ref(), kept, Utc::now());
@@ -1559,7 +1555,7 @@ mod tests {
         assert!(r.compression_ratio.is_none());
     }
 
-    use crate::usage_scanner::test_support::{fake_s3_engine, put_raw_many, scope_lists};
+    use crate::census::test_support::{fake_s3_engine, put_raw_many, scope_lists};
 
     /// `dir/reference.bin` plus `deltas` deltas in each of `dirs` folders.
     fn delta_folders(dirs: usize, deltas: usize) -> Vec<String> {

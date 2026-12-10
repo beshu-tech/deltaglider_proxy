@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../queries/keys';
 import { listObjects, getBucket, setBucket, hasCredentials } from '../s3client';
-import type { BucketUsage } from '../adminApi';
+import type { PrefixUsage } from '../adminApi';
 import { virtualWritableChildren } from '../permissions';
 import type { S3Object } from '../types';
 import { mergeFirstPage } from '../listingRefresh';
@@ -251,8 +251,8 @@ export function useObjectListing({
     setObjects(rest);
     reconcile(rest, folders);
     const listBucket = bucket || getBucket();
-    queryClient.setQueryData<BucketUsage | null>(qk.bucketUsage(listBucket), (usage) =>
-      usage
+    queryClient.setQueryData<PrefixUsage | null>(qk.bucketUsage(listBucket), (usage) =>
+      usage?.object_count != null && usage.logical_bytes != null && usage.stored_bytes != null
         ? {
             ...usage,
             object_count: Math.max(0, usage.object_count - 1),

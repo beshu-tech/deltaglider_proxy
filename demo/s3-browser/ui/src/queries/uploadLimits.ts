@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { getBucketUsage } from '../adminApi';
+import { getUsage } from '../adminApi';
 import { bucketPolicyFor } from '../bucketPolicyLookup';
 import type { UploadLimits } from '../uploadPrecheck';
 import { useAdminConfig } from './config';
@@ -19,7 +19,7 @@ export function useUploadLimits(bucket: string, enabled: boolean): UploadLimits 
   const quota = enabled ? bucketPolicyFor(config, bucket)?.quota_bytes ?? null : null;
   const { data: usage } = useQuery({
     queryKey: qk.bucketUsage(bucket),
-    queryFn: () => getBucketUsage(bucket),
+    queryFn: () => getUsage(bucket),
     enabled: enabled && quota != null && !!bucket,
     staleTime: 15_000,
   });
@@ -27,6 +27,7 @@ export function useUploadLimits(bucket: string, enabled: boolean): UploadLimits 
     maxObjectSize: status?.largest_file ?? null,
     quotaBytes: quota,
     // No counter row reads as zeros + never_scanned: unknown, not empty.
-    usedBytes: usage && !('disabled' in usage) && !(usage.never_scanned && usage.object_count === 0) ? usage.stored_bytes : null,
+    usedBytes:
+      usage?.stored_bytes != null && !(usage.never_scanned && usage.object_count === 0) ? usage.stored_bytes : null,
   };
 }

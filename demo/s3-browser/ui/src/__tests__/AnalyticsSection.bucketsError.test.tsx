@@ -18,8 +18,7 @@ import AnalyticsSection from '../components/AnalyticsSection';
 
 beforeEach(() => {
   const http = mockFetch();
-  http.on('GET', '/_/api/admin/diagnostics/scan/status', json({ buckets: {}, running: {} }));
-  http.on('GET', '/_/api/admin/usage/buckets', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
 });
 afterEach(() => vi.unstubAllGlobals());
 

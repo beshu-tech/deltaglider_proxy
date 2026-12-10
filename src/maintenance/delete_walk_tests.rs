@@ -50,7 +50,6 @@ async fn env(objects: &[&str]) -> Env {
             iam: Arc::new(arc_swap::ArcSwap::from_pointee(
                 crate::iam::IamState::Disabled,
             )),
-            savings: Default::default(),
             admission: crate::admission::build_shared_chain_from_parts(&Default::default(), &[]),
         },
         _dir: dir,

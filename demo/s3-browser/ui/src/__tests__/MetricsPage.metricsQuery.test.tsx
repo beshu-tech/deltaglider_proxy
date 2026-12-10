@@ -23,7 +23,7 @@ const scrapes = () => http.callsTo('GET', '/_/metrics');
 beforeEach(() => {
   http = mockFetch();
   http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
-  http.on('GET', '/_/api/admin/diagnostics/scan/status', json({ buckets: {}, running: {} }));
+  http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
 });
 afterEach(() => {
   vi.useRealTimers();

@@ -140,7 +140,7 @@ async fn what_counts_as_empty_on_the_filesystem() {
 /// LIST per level and a flat one (5 requests for `a/b/c/x.zip.delta`).
 #[tokio::test]
 async fn what_counts_as_empty_on_s3_and_its_cost() {
-    use crate::usage_scanner::test_support::{fake_s3_engine, put_raw_many};
+    use crate::census::test_support::{fake_s3_engine, put_raw_many};
     let cases: &[(&[&str], Option<&str>)] = &[
         (&[], None),
         (&["a/reference.bin"], None),

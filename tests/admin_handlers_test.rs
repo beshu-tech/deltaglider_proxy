@@ -1661,7 +1661,7 @@ async fn group_edit_keeps_a_member_change_that_another_writer_made() {
 }
 
 #[tokio::test]
-async fn usage_scan_counter_refresh_and_legacy_migrate() {
+async fn usage_scans_and_reads_and_legacy_migrate() {
     let server = TestServer::filesystem().await;
     let ep = server.endpoint();
     let admin = admin_http_client(&ep).await;
@@ -1679,69 +1679,60 @@ async fn usage_scan_counter_refresh_and_legacy_migrate() {
         .await;
     }
 
-    let usage = |prefix: &str| {
-        admin
-            .get(format!("{ep}/_/api/admin/usage?bucket={b}&prefix={prefix}"))
-            .send()
-    };
-    let (code, v) = json_of(usage("use/").await.unwrap()).await;
-    assert_eq!(code, StatusCode::OK);
-    assert_eq!(v["cached"], false, "no scan yet: {v}");
-
-    let before = common::get_usage_scan_version(&admin, &ep).await;
-    let (code, v) = json_of(
-        admin
-            .post(format!("{ep}/_/api/admin/usage/scan"))
-            .json(&json!({ "bucket": b, "prefix": "use/" }))
-            .send()
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(code, StatusCode::ACCEPTED);
+    let v = common::usage_of(&admin, &ep, &b, "use/").await;
     assert!(
-        matches!(
-            v["status"].as_str(),
-            Some("scan_started" | "scan_already_running")
-        ),
-        "{v}"
+        v["scan"].is_null() && v["last_run"].is_null(),
+        "no scan yet: {v}"
     );
-    common::wait_for_usage_scan_refresh(&admin, &ep, before).await;
-    let (_, v) = json_of(usage("use/").await.unwrap()).await;
-    assert_eq!(v["total_objects"], 3, "{v}");
-    assert_eq!(v["total_size"], 4350, "{v}");
 
-    let (code, v) = json_of(
-        admin
-            .post(format!("{ep}/_/api/admin/usage/refresh?bucket={b}"))
-            .send()
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(code, StatusCode::OK, "{v}");
+    let v = common::scan_and_wait(&admin, &ep, &b, "use/").await;
+    assert_eq!(v["scan"]["object_count"], 3, "{v}");
+    assert_eq!(v["scan"]["logical_bytes"], 4350, "{v}");
+
+    let v = common::scan_and_wait(&admin, &ep, &b, "").await;
     assert_eq!(v["object_count"], 3, "{v}");
     assert_eq!(v["logical_bytes"], 4350, "{v}");
     assert_eq!(v["never_scanned"], false, "{v}");
-    let (_, v) = json_of(
+    assert_eq!(v["scan"]["object_count"], 3, "{v}");
+    let (_, all) = json_of(
         admin
-            .get(format!("{ep}/_/api/admin/usage/bucket/{b}"))
+            .get(format!("{ep}/_/api/admin/usage"))
             .send()
             .await
             .unwrap(),
     )
     .await;
-    assert_eq!(v["object_count"], 3, "{v}");
-    let (_, v) = json_of(
-        admin
-            .get(format!("{ep}/_/api/admin/usage/bucket/never-used"))
-            .send()
-            .await
-            .unwrap(),
-    )
-    .await;
+    let row = all["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["bucket"] == b.as_str())
+        .unwrap_or_else(|| panic!("{all}"))
+        .clone();
+    assert_eq!(row["object_count"], 3, "{row}");
+    assert_eq!(row["scan"]["job_id"], v["scan"]["job_id"], "{row}");
+    let v = common::usage_of(&admin, &ep, "never-used", "").await;
     assert_eq!(v["never_scanned"], true, "{v}");
     assert_eq!(v["object_count"], 0, "{v}");
+
+    // The old routes are gone.
+    for (method, path) in [
+        ("POST", "usage/scan"),
+        ("POST", "usage/refresh"),
+        ("GET", "deltaspace/savings"),
+        ("GET", "diagnostics/scan/status"),
+    ] {
+        let url = format!("{ep}/_/api/admin/{path}?bucket={b}");
+        let r = match method {
+            "POST" => admin.post(url),
+            _ => admin.get(url),
+        };
+        let code = r.send().await.unwrap().status();
+        assert!(
+            code == StatusCode::NOT_FOUND || code == StatusCode::METHOD_NOT_ALLOWED,
+            "{method} {path}: {code}"
+        );
+    }
 
     // The old-reference migration route is gone.
     let code = admin

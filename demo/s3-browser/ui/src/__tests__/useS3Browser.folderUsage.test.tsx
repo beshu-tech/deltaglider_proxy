@@ -1,5 +1,5 @@
 /**
- * Folder-size autopopulate (GET /usage?prefix)
+ * Folder-size autopopulate (GET /usage/{bucket}?prefix)
  * as App wires it: useS3Browser().folders -> ObjectTable -> useComputeSize.
  * A usage hit re-renders the parent. When the folder list was a fresh array per
  * render, the effect sent GET /usage again on each render: a request loop.
@@ -8,6 +8,7 @@ import { act } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
+import { prefixUsage, usageScan } from '../test/usage';
 
 vi.mock('../s3client', () => ({
   hasCredentials: () => true,
@@ -52,18 +53,14 @@ function Harness({ freshArray = false }: { freshArray?: boolean }) {
   );
 }
 
-const USAGE = '/_/api/admin/usage';
-const CACHED_SCAN = {
-  prefix: '',
-  bucket: 'releases',
-  total_size: 10,
-  total_objects: 2,
-  children: { 'builds/': { size: 5, objects: 1 }, 'nightly/': { size: 5, objects: 1 } },
-  computed_at: '2026-10-12T00:00:00Z',
-  age_seconds: 1,
-  stale_seconds: 0,
-  truncated: false,
-};
+const USAGE = '/_/api/admin/usage/releases';
+const CACHED_SCAN = prefixUsage('releases', '', {
+  scan: usageScan({ object_count: 2, logical_bytes: 10 }),
+  children: [
+    usageScan({ prefix: 'builds/', object_count: 1, logical_bytes: 5 }),
+    usageScan({ prefix: 'nightly/', object_count: 1, logical_bytes: 5 }),
+  ],
+});
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
@@ -78,7 +75,7 @@ async function settle(ms: number) {
 }
 
 test('no cached scan for the folder: one GET per folder visit', async () => {
-  http.on('GET', USAGE, json({ cached: false }));
+  http.on('GET', USAGE, json(prefixUsage('releases')));
   renderWithQuery(<Harness />);
   await settle(1000);
   expect(http.callsTo('GET', USAGE)).toHaveLength(1);

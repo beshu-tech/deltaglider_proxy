@@ -33,16 +33,16 @@
 //! It's a pure accumulator over what the caller hands it. Callers are
 //! responsible for feeding it the right set, including references —
 //! `engine.list_objects` hides references so they must be scanned in
-//! addition (see `engine::list_deltaspace_references`).
+//! addition (see `census::scan::reference_metadata`).
 
 use crate::types::{FileMetadata, StorageInfo};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Aggregated bytes/counts across a scope (prefix, bucket, or proxy-wide).
 ///
 /// Build with [`SavingsTotals::default`] then call
 /// [`SavingsTotals::accumulate`] for every [`FileMetadata`] in scope.
-#[derive(Debug, Default, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SavingsTotals {
     /// Sum of logical (user-visible) bytes across all objects in scope.
     pub original_bytes: u64,

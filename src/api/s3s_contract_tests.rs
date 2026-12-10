@@ -357,7 +357,6 @@ async fn harness_full(
             &config.tuning,
         )),
         metrics: metrics.clone(),
-        usage_scanner: Arc::new(crate::usage_scanner::UsageScanner::new()),
         census: None,
         reference_lock: None,
         config_db: None,

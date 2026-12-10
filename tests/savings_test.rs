@@ -11,17 +11,11 @@
 //! the bug.
 //!
 //! The fix landed `src/deltaglider/savings.rs` as the single source of
-//! truth. This test enforces the invariant via the public seams:
-//!
-//!   1. `GET /_/api/admin/deltaspace/savings` (the new endpoint that
-//!      powers the SPA chip) must include reference bytes in
-//!      `stored_bytes`.
-//!   2. The aggregated savings percentage MUST stay strictly below
-//!      99% on any realistic deltaspace, because a reference always
-//!      exists on disk and consumes real bytes.
-//!   3. Numbers must agree with what `engine.list_deltaspace_references`
-//!      reports — i.e. the centralised path round-trips against the
-//!      raw storage layer.
+//! truth. This test enforces the invariant via the public seams: a `scan`
+//! job's snapshot (`GET /_/api/admin/usage/{bucket}?prefix=`) includes the
+//! reference bytes in `stored_bytes`, and its savings stay strictly below
+//! 99% on any realistic deltaspace, because a reference always exists on
+//! disk and consumes real bytes.
 //!
 //! The shape is "ROR-like": N near-identical ZIP-style blobs in the
 //! same prefix. Same family as the smoke uploads that surfaced the
@@ -56,13 +50,16 @@ struct SavingsTotals {
 }
 
 #[derive(serde::Deserialize, Debug)]
-struct SavingsResponse {
+struct Snapshot {
     totals: SavingsTotals,
     savings_percentage: Option<f64>,
-    /// ISO-8601 UTC of when the scan completed. Used by the
-    /// coalescing test to assert that N concurrent cache-miss
-    /// requests share ONE compute (one `Utc::now()`).
-    computed_at: String,
+}
+
+/// Scan `prefix` and return its snapshot.
+async fn scan_snapshot(server: &TestServer, prefix: &str) -> Snapshot {
+    let admin = admin_http_client(&server.endpoint()).await;
+    let v = common::scan_and_wait(&admin, &server.endpoint(), server.bucket(), prefix).await;
+    serde_json::from_value(v["scan"].clone()).unwrap_or_else(|e| panic!("{e}: {v}"))
 }
 
 async fn upload_sibling_family(server: &TestServer, prefix: &str) -> Vec<u8> {
@@ -97,28 +94,18 @@ async fn upload_sibling_family(server: &TestServer, prefix: &str) -> Vec<u8> {
     base
 }
 
-/// Hit `GET /_/api/admin/deltaspace/savings?bucket=...&prefix=...` and
-/// pin all the invariants. The most important one: stored_bytes ≥
+/// Scan a folder and pin the invariants of its snapshot. The most important one: stored_bytes ≥
 /// reference_bytes, and savings can NEVER be ≥ 99% on a deltaspace
 /// where a real reference exists.
 #[tokio::test]
-async fn savings_endpoint_includes_reference_bytes_and_caps_below_99pct() {
+async fn a_snapshot_includes_reference_bytes_and_caps_below_99pct() {
     let server = TestServer::builder()
         .bucket("delta-savings-regression")
         .bootstrap_password(TEST_BOOTSTRAP_PASSWORD)
         .build()
         .await;
     upload_sibling_family(&server, "releases/v1/").await;
-
-    let admin = admin_http_client(&server.endpoint()).await;
-    let url = format!(
-        "{}/_/api/admin/deltaspace/savings?bucket={}&prefix=releases/v1/",
-        server.endpoint(),
-        server.bucket()
-    );
-    let resp = admin.get(&url).send().await.expect("savings request");
-    assert!(resp.status().is_success(), "got {}", resp.status());
-    let body: SavingsResponse = resp.json().await.expect("savings json");
+    let body = scan_snapshot(&server, "releases/v1/").await;
 
     // Sanity: we actually exercised the delta path.
     assert!(
@@ -179,22 +166,15 @@ async fn savings_endpoint_includes_reference_bytes_and_caps_below_99pct() {
 /// report null savings (not "0%"), so the UI hides the chip rather
 /// than showing a misleading 0.
 #[tokio::test]
-async fn savings_endpoint_returns_null_pct_when_nothing_to_measure() {
+async fn an_empty_folder_reports_null_savings() {
     let server = TestServer::builder()
         .bucket("delta-savings-empty")
         .bootstrap_password(TEST_BOOTSTRAP_PASSWORD)
         .build()
         .await;
 
-    let admin = admin_http_client(&server.endpoint()).await;
-    let url = format!(
-        "{}/_/api/admin/deltaspace/savings?bucket={}&prefix=nothing-here/",
-        server.endpoint(),
-        server.bucket()
-    );
-    let resp = admin.get(&url).send().await.expect("savings request");
-    assert!(resp.status().is_success(), "got {}", resp.status());
-    let body: SavingsResponse = resp.json().await.expect("savings json");
+    let body = scan_snapshot(&server, "nothing-here/").await;
+
     assert_eq!(body.totals.delta_count, 0);
     assert_eq!(body.totals.reference_count, 0);
     assert_eq!(
@@ -203,10 +183,8 @@ async fn savings_endpoint_returns_null_pct_when_nothing_to_measure() {
     );
 }
 
-/// The dashboard's bucket-wide scan must agree with the endpoint: after a
-/// `scan` job (`POST /jobs {kind: "scan"}`), the kept result has
-/// `total_reference_bytes > 0` and the savings_percentage is < 99% — same
-/// regression, same fix.
+/// The whole-bucket snapshot of a `scan` job has `reference_bytes > 0`
+/// and a savings percentage below 99% — same regression, same fix.
 #[tokio::test]
 async fn dashboard_bucket_scan_reports_reference_bytes() {
     let server = TestServer::builder()
@@ -217,25 +195,15 @@ async fn dashboard_bucket_scan_reports_reference_bytes() {
     upload_sibling_family(&server, "releases/v2/").await;
 
     let admin = admin_http_client(&server.endpoint()).await;
-    let ep = server.endpoint();
-    let job_id = common::start_job_ok(
-        &admin,
-        &ep,
-        "scan",
-        serde_json::json!({ "bucket": server.bucket() }),
-    )
-    .await;
-    let result = wait_for_scan(&admin, &ep, server.bucket()).await;
-    assert_eq!(result["state"], "done", "{result}");
-    assert_eq!(result["job_id"].as_i64(), Some(job_id), "{result}");
-    assert_eq!(result["last_run"]["status"], "completed", "{result}");
-
-    let total_ref = extract_u64(&result, "total_reference_bytes")
-        .expect("total_reference_bytes missing — scan result is undercounting!");
-    let total_stored = extract_u64(&result, "total_stored_bytes")
-        .expect("total_stored_bytes missing from scan result");
-    let savings_pct = extract_f64(&result, "savings_percentage")
-        .expect("savings_percentage missing from scan result");
+    let result = common::scan_and_wait(&admin, &server.endpoint(), server.bucket(), "").await;
+    let result = &result["scan"];
+    let total_ref = result["reference_bytes"]
+        .as_u64()
+        .expect("reference_bytes missing — the snapshot is undercounting!");
+    let total_stored = result["stored_bytes"].as_u64().expect("stored_bytes");
+    let savings_pct = result["savings_percentage"]
+        .as_f64()
+        .expect("savings_percentage");
 
     assert!(
         total_ref > 0,
@@ -256,204 +224,12 @@ async fn dashboard_bucket_scan_reports_reference_bytes() {
     );
 }
 
-/// Coalescing contract: N concurrent GETs for the same `(bucket, prefix)`
-/// against a COLD cache must share ONE compute_savings invocation.
-///
-/// We can't observe the compute count without a tracing hook, but we
-/// can observe the `computed_at` timestamp: moka's `try_get_with`
-/// guarantees a single compute, so all N responses MUST report the
-/// same instant (the one moment the single in-flight future
-/// completed). Without coalescing, N concurrent misses would each
-/// run compute_savings independently and produce N distinct
-/// timestamps that differ by milliseconds.
-///
-/// The test must HEAT the cache before firing the concurrent round,
-/// since moka's coalescing is for concurrent FUTURE calls; a single
-/// completed call populates the cache and subsequent calls become
-/// regular cache hits (also producing identical timestamps, which
-/// is correct). To exercise the coalescing path specifically we
-/// invalidate the cache first via process-recycle? No: we use a
-/// fresh `(bucket, prefix)` that has never been computed, fire the
-/// concurrent requests, and verify they all returned the same
-/// `computed_at`. Whether that uniformity came from coalescing (one
-/// compute, N awaiters) or from cache-hit (one compute then N
-/// hits) is moot — both are the right answer; the wrong answer is
-/// N distinct timestamps, which is exactly what the OLD `RwLock +
-/// HashMap` would have produced.
-#[tokio::test]
-async fn savings_endpoint_coalesces_concurrent_cold_misses() {
-    use std::collections::HashSet;
-    let server = TestServer::builder()
-        .bucket("delta-savings-coalesce")
-        .bootstrap_password(TEST_BOOTSTRAP_PASSWORD)
-        .build()
-        .await;
-    upload_sibling_family(&server, "releases/coalesce/").await;
-
-    let admin = admin_http_client(&server.endpoint()).await;
-    let url = format!(
-        "{}/_/api/admin/deltaspace/savings?bucket={}&prefix=releases/coalesce/",
-        server.endpoint(),
-        server.bucket()
-    );
-
-    // Fire 20 concurrent GETs against a cold cache. moka must share
-    // one in-flight compute across all of them.
-    let mut handles = Vec::new();
-    for _ in 0..20 {
-        let admin = admin.clone();
-        let url = url.clone();
-        handles.push(tokio::spawn(async move {
-            let resp = admin.get(&url).send().await.expect("savings request");
-            assert!(resp.status().is_success(), "got {}", resp.status());
-            resp.json::<SavingsResponse>()
-                .await
-                .expect("savings json")
-                .computed_at
-        }));
-    }
-    let mut timestamps: HashSet<String> = HashSet::new();
-    for h in handles {
-        let ts = h.await.expect("task join");
-        timestamps.insert(ts);
-    }
-    // Coalescing means all 20 callers see ONE timestamp. Pre-fix the
-    // RwLock+HashMap cache allowed 20 distinct computes (read-then-
-    // put under separate locks); each compute produced its own
-    // `Utc::now()`. The bound here is "no more than 2" — moka's
-    // coalescing window is tight but not literally infinite under
-    // load, and we accept one straggler if scheduling jitter
-    // produces a near-simultaneous miss after the first put.
-    assert!(
-        timestamps.len() <= 2,
-        "expected ≤2 distinct `computed_at` values under coalescing, got {}: {:?}",
-        timestamps.len(),
-        timestamps,
-    );
-}
-
-/// Reference-walk cap propagates `truncated: true` to the wire when
-/// the bucket has more deltaspaces than the lightweight chip path
-/// is willing to walk.
-///
-/// Strategy: override `DGP_REFERENCE_SCAN_LIMIT` to a tiny value
-/// (1) so the chip endpoint must truncate even on a 2-deltaspace
-/// bucket. We upload two SIBLING families under distinct prefixes
-/// so the engine has multiple references to walk.
-///
-/// Then we hit the endpoint with `prefix=` (whole bucket scope) so
-/// both deltaspaces are in scope; with limit=1 the second walks
-/// trip the cap and we get truncated=true. Pre-walk-cap (or pre-
-/// propagation), the chip silently scanned both and the operator
-/// had no way to know the chip was making 50 HEADs/second at the
-/// limit.
-#[tokio::test]
-async fn savings_endpoint_reports_truncated_when_over_reference_cap() {
-    let server = TestServer::builder()
-        .bucket("delta-savings-truncated")
-        .bootstrap_password(TEST_BOOTSTRAP_PASSWORD)
-        .env("DGP_REFERENCE_SCAN_LIMIT", "1")
-        .build()
-        .await;
-    // Two distinct sibling families → two distinct deltaspaces, each
-    // with its own reference.bin.
-    upload_sibling_family(&server, "releases/trunc/v1/").await;
-    upload_sibling_family(&server, "releases/trunc/v2/").await;
-
-    let admin = admin_http_client(&server.endpoint()).await;
-    let url = format!(
-        "{}/_/api/admin/deltaspace/savings?bucket={}&prefix=releases/trunc/",
-        server.endpoint(),
-        server.bucket()
-    );
-    let resp = admin.get(&url).send().await.expect("savings request");
-    assert!(resp.status().is_success(), "got {}", resp.status());
-    let body: serde_json::Value = resp.json().await.expect("savings json");
-    let truncated = body
-        .get("truncated")
-        .and_then(|v| v.as_bool())
-        .expect("response missing `truncated`");
-    assert!(
-        truncated,
-        "DGP_REFERENCE_SCAN_LIMIT=1 + 2 deltaspaces must trip `truncated`. body={body}",
-    );
-    // And the reference count reflects the cap (only ONE
-    // reference contributed bytes, even though 2 exist on disk).
-    let ref_count = body
-        .pointer("/totals/reference_count")
-        .and_then(|v| v.as_u64())
-        .expect("totals.reference_count");
-    assert_eq!(
-        ref_count, 1,
-        "with cap=1 only one reference must be folded in; got body {body}",
-    );
-}
-
-/// Inverse contract: no truncation when the scope fits under the cap.
-/// Same shape as the above but with the default (uncapped-for-tests)
-/// limit; `truncated` must be `false`.
-#[tokio::test]
-async fn savings_endpoint_reports_truncated_false_when_under_cap() {
-    let server = TestServer::builder()
-        .bucket("delta-savings-untruncated")
-        .bootstrap_password(TEST_BOOTSTRAP_PASSWORD)
-        .build()
-        .await;
-    upload_sibling_family(&server, "releases/untruncated/").await;
-
-    let admin = admin_http_client(&server.endpoint()).await;
-    let url = format!(
-        "{}/_/api/admin/deltaspace/savings?bucket={}&prefix=releases/untruncated/",
-        server.endpoint(),
-        server.bucket()
-    );
-    let resp = admin.get(&url).send().await.expect("savings request");
-    assert!(resp.status().is_success(), "got {}", resp.status());
-    let body: serde_json::Value = resp.json().await.expect("savings json");
-    let truncated = body
-        .get("truncated")
-        .and_then(|v| v.as_bool())
-        .expect("response missing `truncated`");
-    assert!(
-        !truncated,
-        "single-deltaspace family must NOT be truncated; got body {body}",
-    );
-}
-
-fn extract_u64(v: &serde_json::Value, key: &str) -> Option<u64> {
-    if let Some(found) = v.get(key).and_then(|x| x.as_u64()) {
-        return Some(found);
-    }
-    if let Some(obj) = v.as_object() {
-        for (_, child) in obj {
-            if let Some(found) = extract_u64(child, key) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
-fn extract_f64(v: &serde_json::Value, key: &str) -> Option<f64> {
-    if let Some(found) = v.get(key).and_then(|x| x.as_f64()) {
-        return Some(found);
-    }
-    if let Some(obj) = v.as_object() {
-        for (_, child) in obj {
-            if let Some(found) = extract_f64(child, key) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
-/// The status of `bucket`'s scan once no scan of it is active.
-async fn wait_for_scan(admin: &reqwest::Client, ep: &str, bucket: &str) -> serde_json::Value {
+/// The census of `bucket` (the whole bucket) once no scan of it is active.
+async fn wait_idle(admin: &reqwest::Client, ep: &str, bucket: &str) -> serde_json::Value {
     let mut last = serde_json::Value::Null;
     for _ in 0..200 {
-        last = scan_status(admin, ep, bucket).await;
-        if last["state"] != "running" {
+        last = common::usage_of(admin, ep, bucket, "").await;
+        if last["running"].is_null() {
             return last;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -461,23 +237,10 @@ async fn wait_for_scan(admin: &reqwest::Client, ep: &str, bucket: &str) -> serde
     panic!("the scan did not end in 20 s: {last}");
 }
 
-async fn scan_status(admin: &reqwest::Client, ep: &str, bucket: &str) -> serde_json::Value {
-    admin
-        .get(format!(
-            "{ep}/_/api/admin/diagnostics/scan/status?bucket={bucket}"
-        ))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap()
-}
-
 /// P6d: a bucket scan is a job run. A second start joins the active scan;
 /// the run shows in the runs list with its bucket; a cancel ends it and
-/// the previous result stays; the usage Refresh joins the same run; a
-/// browser session of a non-admin starts none.
+/// the previous snapshot stays; two concurrent starts share one run; a
+/// browser session of a non-admin starts none and reads none.
 #[tokio::test]
 async fn test_scan_is_a_job_run() {
     let server = TestServer::builder()
@@ -493,10 +256,10 @@ async fn test_scan_is_a_job_run() {
     let scan = || serde_json::json!({ "bucket": "releases" });
 
     let first = common::start_job_ok(&admin, &ep, "scan", scan()).await;
-    let done = wait_for_scan(&admin, &ep, "releases").await;
-    assert_eq!(done["state"], "done", "{done}");
+    let done = wait_idle(&admin, &ep, "releases").await;
+    assert_eq!(done["scan"]["job_id"].as_i64(), Some(first), "{done}");
     assert_eq!(
-        done["total_objects"].as_u64(),
+        done["scan"]["object_count"].as_u64(),
         Some(NUM_SIBLINGS as u64),
         "{done}"
     );
@@ -506,27 +269,25 @@ async fn test_scan_is_a_job_run() {
     assert!(id > first);
     let joined = common::start_job_ok(&admin, &ep, "scan", scan()).await;
     assert_eq!(joined, id, "a start while a scan is active joins it");
-    let running = scan_status(&admin, &ep, "releases").await;
-    assert_eq!(running["state"], "running", "{running}");
-    assert_eq!(running["job_id"].as_i64(), Some(id), "{running}");
+    let running = common::usage_of(&admin, &ep, "releases", "").await;
+    assert_eq!(running["running"]["job_id"].as_i64(), Some(id), "{running}");
+    assert_eq!(running["scan"]["job_id"].as_i64(), Some(first), "{running}");
     let all: serde_json::Value = admin
-        .get(format!("{ep}/_/api/admin/diagnostics/scan/status"))
+        .get(format!("{ep}/_/api/admin/usage"))
         .send()
         .await
         .unwrap()
         .json()
         .await
         .unwrap();
-    assert_eq!(
-        all["running"]["releases"]["job_id"].as_i64(),
-        Some(id),
-        "{all}"
-    );
-    assert_eq!(
-        all["buckets"]["releases"]["job_id"].as_i64(),
-        Some(first),
-        "{all}"
-    );
+    let row = all["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["bucket"] == "releases")
+        .unwrap_or_else(|| panic!("{all}"));
+    assert_eq!(row["running"]["job_id"].as_i64(), Some(id), "{all}");
+    assert_eq!(row["scan"]["job_id"].as_i64(), Some(first), "{all}");
 
     let runs: serde_json::Value = admin
         .get(format!("{ep}/_/api/admin/jobs/runs?kind=scan"))
@@ -566,27 +327,25 @@ async fn test_scan_is_a_job_run() {
         .await
         .unwrap();
     assert_eq!(cancel.status().as_u16(), 200);
-    let after = wait_for_scan(&admin, &ep, "releases").await;
+    let after = wait_idle(&admin, &ep, "releases").await;
     assert_eq!(after["last_run"]["status"], "cancelled", "{after}");
-    assert_eq!(after["state"], "done", "{after}");
-    assert_eq!(after["job_id"].as_i64(), Some(first), "{after}");
+    assert_eq!(after["scan"]["job_id"].as_i64(), Some(first), "{after}");
 
-    // The usage Refresh starts a scan and joins it: two at once share one run.
-    let refresh = || {
-        admin
-            .post(format!("{ep}/_/api/admin/usage/refresh?bucket=releases"))
-            .send()
-    };
-    let (a, b) = tokio::join!(refresh(), refresh());
-    let (a, b) = (a.unwrap(), b.unwrap());
-    assert_eq!((a.status().as_u16(), b.status().as_u16()), (200, 200));
-    let (a, b): (serde_json::Value, serde_json::Value) =
-        (a.json().await.unwrap(), b.json().await.unwrap());
-    assert_eq!(a["object_count"].as_u64(), Some(NUM_SIBLINGS as u64), "{a}");
-    assert_eq!(a, b);
-    let refreshed = scan_status(&admin, &ep, "releases").await;
-    let refresh_run = refreshed["job_id"].as_i64().unwrap();
-    assert!(refresh_run > id, "{refreshed}");
+    // Two starts at once share one run.
+    let (a, b) = tokio::join!(
+        common::start_job_ok(&admin, &ep, "scan", scan()),
+        common::start_job_ok(&admin, &ep, "scan", scan())
+    );
+    assert_eq!(a, b, "two starts at once share one run");
+    assert!(a > id);
+    let refreshed = wait_idle(&admin, &ep, "releases").await;
+    assert_eq!(refreshed["scan"]["job_id"].as_i64(), Some(a), "{refreshed}");
+    assert_eq!(
+        refreshed["object_count"].as_u64(),
+        Some(NUM_SIBLINGS as u64),
+        "{refreshed}"
+    );
+    assert_eq!(refreshed["never_scanned"], false, "{refreshed}");
     let runs: serde_json::Value = admin
         .get(format!("{ep}/_/api/admin/jobs/runs?kind=scan"))
         .send()
@@ -637,7 +396,7 @@ async fn test_scan_is_a_job_run() {
         .unwrap()
         .contains("admin_session_required"));
     let hidden = lift
-        .get(format!("{ep}/_/api/admin/diagnostics/scan/status"))
+        .get(format!("{ep}/_/api/admin/usage"))
         .send()
         .await
         .unwrap();

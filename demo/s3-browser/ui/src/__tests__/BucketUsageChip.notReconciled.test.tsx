@@ -15,7 +15,7 @@ test('the not-reconciled title says that a scan during writes does not reconcile
   const http = mockFetch();
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases' }] }));
   http.on('GET', '/_/api/admin/config', json({ bucket_policies: {} }));
-  http.on('GET', '/_/api/admin/usage/bucket/releases', json({
+  http.on('GET', '/_/api/admin/usage/releases', json({
     bucket: 'releases', object_count: 7, logical_bytes: 700, stored_bytes: 70,
     savings_percentage: 90, last_scan_at: null, never_scanned: false,
   }));
@@ -28,7 +28,7 @@ test('a bucket with a quota shows the share of it that is stored (B54)', async (
   const http = mockFetch();
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'terraform-state' }] }));
   http.on('GET', '/_/api/admin/config', json({ bucket_policies: { 'terraform-state': { quota_bytes: 1024 * 1024 * 1024 } } }));
-  http.on('GET', '/_/api/admin/usage/bucket/terraform-state', json({
+  http.on('GET', '/_/api/admin/usage/terraform-state', json({
     bucket: 'terraform-state', object_count: 1, logical_bytes: 32, stored_bytes: 950 * 1024 * 1024,
     savings_percentage: 0, last_scan_at: 1_760_000_000, never_scanned: false,
   }));

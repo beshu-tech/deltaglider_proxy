@@ -1,11 +1,10 @@
-import type { PrefixSavingsResponse } from './adminApi';
+import type { UsageScan } from './adminApi';
 
 /**
- * Shape consumed by the DeltaSavingsChip. The fields are a flattened
- * view of the server's `PrefixSavingsResponse` (which itself wraps
- * `SavingsTotals` — the single source of truth in
- * `src/deltaglider/savings.rs`). All client-side aggregation is gone:
- * the math is reference-aware and lives once, server-side.
+ * Shape consumed by the DeltaSavingsChip: a flattened view of the folder's
+ * newest scan in the census (its `SavingsTotals`, the one source of truth in
+ * `src/deltaglider/savings.rs`). The math is reference-aware and lives once,
+ * server-side.
  *
  * Lives in its own file (not next to the component) so React Fast
  * Refresh stays happy with the component file exporting only React
@@ -29,17 +28,17 @@ export interface DeltaSummary {
   referenceBytes: number;
   /** Savings ratio 0..=99.99 from the server; null when nothing to measure. */
   savingsPct: number | null;
-  /** Server walked too many objects and bailed — totals are a lower bound. */
-  truncated: boolean;
+  /** ISO time of the scan that measured the folder. */
+  scannedAt: string;
   /** Some original sizes are not known: the original bytes and the savings are approximate. */
   estimated: boolean;
   /** Network/fetch in progress so the chip can show a muted state. */
   loading: boolean;
 }
 
-/** Adapter from the wire response to the chip's local shape. */
-export function summaryFromResponse(resp: PrefixSavingsResponse): DeltaSummary {
-  const t = resp.totals;
+/** Adapter from a census scan to the chip's local shape. */
+export function summaryFromScan(scan: UsageScan): DeltaSummary {
+  const t = scan.totals;
   return {
     deltaCount: t.delta_count,
     referenceCount: t.reference_count,
@@ -47,9 +46,9 @@ export function summaryFromResponse(resp: PrefixSavingsResponse): DeltaSummary {
     originalBytes: t.original_bytes,
     storedBytes: t.stored_bytes,
     referenceBytes: t.reference_bytes,
-    savingsPct: resp.savings_percentage,
-    truncated: resp.truncated,
-    estimated: Boolean(resp.estimated),
+    savingsPct: scan.savings_percentage,
+    scannedAt: scan.scanned_at,
+    estimated: Boolean(scan.estimated),
     loading: false,
   };
 }

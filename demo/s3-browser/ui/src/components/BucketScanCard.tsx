@@ -26,7 +26,7 @@
  *     N ago" line + "Re-scan" button.
  */
 
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useMemo } from 'react';
 import { Button, Progress } from 'antd';
 import {
   PlayCircleOutlined,
@@ -40,8 +40,8 @@ import { useColors } from '../ThemeContext';
 import { formatBytes, relativeTime } from '../utils';
 import { summarizeScopeSavings } from '../savings';
 import { fmtNum } from './dashboard/chartDefaults';
-import type { BucketScanResult } from '../adminApi';
-import { useBucketScans, useInvalidateBucketScans, useScannableBuckets } from '../queries/bucketScans';
+import { indexUsage, type UsageScan } from '../adminApi';
+import { useAllUsage, useInvalidateUsage, useScannableBuckets } from '../queries/bucketScans';
 import { useBucketScanQueue } from '../hooks/useBucketScanQueue';
 import { EmptyState, SkeletonState } from './StatePlaceholders';
 
@@ -68,7 +68,7 @@ interface Props {
 }
 
 /** Aggregate a map of per-bucket results into one synthetic total. */
-function aggregate(results: Record<string, BucketScanResult>): {
+function aggregate(results: Record<string, UsageScan>): {
   buckets: number;
   objects: number;
   originalBytes: number;
@@ -88,11 +88,11 @@ function aggregate(results: Record<string, BucketScanResult>): {
   for (const r of Object.values(results)) {
     count += 1;
     estimated ||= Boolean(r.estimated);
-    objects += r.total_objects;
-    originalBytes += r.total_original_bytes;
-    storedBytes += r.total_stored_bytes;
-    if (!oldest || r.completed_at < oldest) oldest = r.completed_at;
-    if (!newest || r.completed_at > newest) newest = r.completed_at;
+    objects += r.object_count;
+    originalBytes += r.logical_bytes;
+    storedBytes += r.stored_bytes;
+    if (!oldest || r.scanned_at < oldest) oldest = r.scanned_at;
+    if (!newest || r.scanned_at > newest) newest = r.scanned_at;
   }
   // Route through the canonical scope-savings helper — same cap and
   // clamp behaviour as the chip, the delta_efficiency report, and
@@ -112,7 +112,6 @@ function aggregate(results: Record<string, BucketScanResult>): {
   };
 }
 
-const NO_SCANS: Record<string, BucketScanResult> = {};
 const NO_BUCKETS: string[] = [];
 
 export default function BucketScanCard({ onRenderActions, scopeBucket }: Props) {
@@ -120,9 +119,9 @@ export default function BucketScanCard({ onRenderActions, scopeBucket }: Props) 
 
   // Persisted totals (shared query, polled every 30 s for cross-tab
   // settling) and the bucket list for the fan-out.
-  const scansQuery = useBucketScans();
-  const scans = scansQuery.data?.buckets ?? NO_SCANS;
-  const scansLoaded = scansQuery.status !== 'pending';
+  const usageQuery = useAllUsage();
+  const scans = useMemo(() => indexUsage(usageQuery.data).scans, [usageQuery.data]);
+  const scansLoaded = usageQuery.status !== 'pending';
   const bucketsQuery = useScannableBuckets();
   const allBuckets = bucketsQuery.data ?? NO_BUCKETS;
   const bucketsLoaded = bucketsQuery.status !== 'pending';
@@ -132,7 +131,7 @@ export default function BucketScanCard({ onRenderActions, scopeBucket }: Props) 
    * head of the queue is the bucket whose live progress shows; a scan
    * that ends refreshes the totals.
    */
-  const scan = useBucketScanQueue(useInvalidateBucketScans());
+  const scan = useBucketScanQueue(useInvalidateUsage());
   const { live: liveProgress, queue } = scan;
 
   // ─── Actions ──────────────────────────────────────────────────────
@@ -292,12 +291,12 @@ export default function BucketScanCard({ onRenderActions, scopeBucket }: Props) 
     const totals = scopeResult
       ? {
           buckets: 1,
-          objects: scopeResult.total_objects,
-          originalBytes: scopeResult.total_original_bytes,
-          storedBytes: scopeResult.total_stored_bytes,
-          savings: scopeResult.savings_percentage,
-          oldestCompletedAt: scopeResult.completed_at,
-          newestCompletedAt: scopeResult.completed_at,
+          objects: scopeResult.object_count,
+          originalBytes: scopeResult.logical_bytes,
+          storedBytes: scopeResult.stored_bytes,
+          savings: summarizeScopeSavings(scopeResult.logical_bytes, scopeResult.stored_bytes).pct,
+          oldestCompletedAt: scopeResult.scanned_at,
+          newestCompletedAt: scopeResult.scanned_at,
           estimated: Boolean(scopeResult.estimated),
         }
       : aggregate(scans);

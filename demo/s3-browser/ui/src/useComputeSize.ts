@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { scanPrefixUsage, getPrefixUsage } from './adminApi';
+import { getUsage, startBucketScan, type UsageScan } from './adminApi';
 import { getBucket } from './s3client';
 import { normalizeUiError } from './errorHandling';
 import { folderSizeBound, type FolderSizeBound } from './folderSize';
@@ -7,15 +7,37 @@ import { USAGE_POLL_INTERVAL_MS, usagePollStep } from './usagePoll';
 
 export interface FolderSizeState {
   /** `bound`: how exact `totalSize` is (see folderSize.ts). */
-  progress: { totalSize: number; totalFiles: number; done: boolean; bound?: FolderSizeBound } | null;
+  progress: {
+    totalSize: number;
+    totalFiles: number;
+    done: boolean;
+    bound?: FolderSizeBound;
+    /** ISO time of the scan that measured it. */
+    scannedAt?: string;
+  } | null;
   loading: boolean;
   error: string | null;
 }
 
+/** The size state of a folder that scan `scan` measured. */
+function measured(scan: UsageScan): FolderSizeState {
+  return {
+    progress: {
+      totalSize: scan.logical_bytes,
+      totalFiles: scan.object_count,
+      done: true,
+      bound: folderSizeBound(scan),
+      scannedAt: scan.scanned_at,
+    },
+    loading: false,
+    error: null,
+  };
+}
+
 /**
- * Hook to manage "Compute Size" requests for folder prefixes.
- * Uses the background usage scanner API instead of client-side pagination.
- * Also exposes auto-populated sizes from cached scanner results.
+ * "Compute Size" of folders: a click starts (or joins) a `scan` job of the
+ * folder and follows it; `autoPopulate` shows the sizes that earlier scans
+ * kept for the folders of a listing.
  */
 export default function useComputeSize() {
   const [sizes, setSizes] = useState<Record<string, FolderSizeState>>({});
@@ -57,11 +79,11 @@ export default function useComputeSize() {
       setSizes((prev) => ({ ...prev, [prefix]: state }));
     };
 
-    // Poll for the result as a setTimeout chain: the next poll is scheduled
+    // Follow the run as a setTimeout chain: the next poll is scheduled
     // only after the previous one settles (no overlapping requests), the
     // attempt budget is bounded, non-retryable errors stop it (usagePollStep),
     // and a hidden tab pauses it until the tab is visible again.
-    const schedule = (attempt: number) => {
+    const schedule = (attempt: number, jobId: number) => {
       const run = async () => {
         if (controller.signal.aborted) return;
         if (document.hidden) {
@@ -78,42 +100,39 @@ export default function useComputeSize() {
           );
           return;
         }
-        let outcome: { result: Awaited<ReturnType<typeof getPrefixUsage>> } | { error: unknown };
+        let outcome: { result: Awaited<ReturnType<typeof getUsage>> } | { error: unknown };
         try {
-          outcome = { result: await getPrefixUsage(bucket, prefix) };
+          outcome = { result: await getUsage(bucket, prefix, controller.signal) };
         } catch (error) {
           outcome = { error };
         }
         if (controller.signal.aborted) return;
         // The bucket changed under us: never show A's size under B.
         if (getBucket() !== bucket) return;
-        const step = usagePollStep(attempt, outcome);
+        const step = usagePollStep(attempt, jobId, outcome);
+        const usage = 'result' in outcome ? outcome.result : null;
         if (step.kind === 'retry') {
-          schedule(attempt + 1);
+          const live = usage?.running?.job_id === jobId ? usage.running : null;
+          if (live) {
+            const counted = { totalSize: live.original_bytes, totalFiles: live.objects, done: false };
+            setSizes((prev) => ({ ...prev, [prefix]: { progress: counted, loading: true, error: null } }));
+          }
+          schedule(attempt + 1, jobId);
         } else if (step.kind === 'fail') {
           settle({ progress: null, loading: false, error: step.error });
-        } else if ('result' in outcome && outcome.result.state === 'ready') {
-          const entry = outcome.result.entry;
-          settle({
-            progress: {
-              totalSize: entry.total_size,
-              totalFiles: entry.total_objects,
-              done: true,
-              bound: folderSizeBound(entry),
-            },
-            loading: false,
-            error: null,
-          });
+        } else if (usage?.scan) {
+          settle(measured(usage.scan));
+        } else {
+          settle({ progress: null, loading: false, error: 'The size scan kept no result. Try again.' });
         }
       };
       pollTimers.current[prefix] = setTimeout(() => void run(), USAGE_POLL_INTERVAL_MS);
     };
 
-    // Trigger the scan
-    scanPrefixUsage(bucket, prefix)
-      .then(() => {
+    startBucketScan(bucket, prefix)
+      .then(({ job_id }) => {
         if (controller.signal.aborted) return;
-        schedule(1);
+        schedule(1, job_id);
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
@@ -125,31 +144,19 @@ export default function useComputeSize() {
       });
   }, []);
 
-  /** Try to auto-populate folder sizes from cached scanner results. */
+  /** Show the sizes that earlier scans kept for the folders of a listing. */
   const autoPopulate = useCallback(async (currentPrefix: string, folderPrefixes: string[]) => {
     const bucket = getBucket();
     try {
-      const lookup = await getPrefixUsage(bucket, currentPrefix);
+      const usage = await getUsage(bucket, currentPrefix);
       // Drop a result for a bucket the user already left (sizes are keyed by
       // folder prefix only, so it would land under the new bucket's folders).
-      if (lookup.state !== 'ready' || getBucket() !== bucket) return;
-      const result = lookup.entry;
-      // Populate sizes for folders that have cached data in the children map
+      if (!usage || getBucket() !== bucket) return;
+      const byPrefix = new Map(usage.children.map((c) => [c.prefix, c]));
       const updates: Record<string, FolderSizeState> = {};
       for (const fp of folderPrefixes) {
-        const child = result.children[fp];
-        if (child) {
-          updates[fp] = {
-            progress: {
-              totalSize: child.size,
-              totalFiles: child.objects,
-              done: true,
-              bound: folderSizeBound(result, child),
-            },
-            loading: false,
-            error: null,
-          };
-        }
+        const child = byPrefix.get(fp);
+        if (child) updates[fp] = measured(child);
       }
       if (Object.keys(updates).length > 0) {
         setSizes((prev) => ({ ...prev, ...updates }));

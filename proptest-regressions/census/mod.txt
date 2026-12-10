@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc de5051fa9cfbdf5cea5d46fbde2af6a5356caf7540b399ad68f4e34852340728 # shrinks to ops = [BeginScan, Start(3, Some(1)), ListOrEnd { quiet_only: false }, ListOrEnd { quiet_only: false }, Advance, ListOrEnd { quiet_only: false }, ListOrEnd { quiet_only: false }, Advance, Start(3, None), Advance, Advance, ListOrEnd { quiet_only: false }]
 cc 1d279a3865be098e6c30f7c3513ec6eb830aa3b84c00663eaf202ec9c50e8bf1 # shrinks to ops = [BeginScan, ListOrEnd { quiet_only: false }, ListOrEnd { quiet_only: false }, ListOrEnd { quiet_only: false }, Start(3, Some(1)), Advance, ListOrEnd { quiet_only: false }, ListOrEnd { quiet_only: false }, Advance]
+cc 8eaadec7c4a47c5bc2fc6843ba734fdf1c2c7da840e02719a6afb97b95d3adf7 # shrinks to r = Some((0, false)), s = Some((1, 0))

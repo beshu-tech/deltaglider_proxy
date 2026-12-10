@@ -125,7 +125,7 @@ async fn test_quota_second_put_enforced() {
     // each probe retriggers a re-scan; in production the default 5-min
     // TTL means the first (racy) scan caches "0 bytes" before the seed
     // PUT lands on disk, sticking around for 5 minutes and defeating
-    // the polling loop. See src/usage_scanner.rs::cache_ttl_secs.
+    // the polling loop. The quota check queues a scan at most once per TTL.
     let server = TestServer::builder()
         .bucket(BUCKET)
         .auth("TESTKEY5", "TESTSECRET5")
@@ -136,29 +136,24 @@ async fn test_quota_second_put_enforced() {
 
     // First PUT: 20 KB, over the quota, but optimistic (no usage known
     // yet): its quota check, on the declared length before the body,
-    // triggers a background scan via check_quota → get_or_scan (cache
-    // empty → enqueue). That scan can finish while the body uploads; the
+    // queues a whole-bucket scan job (no trusted census row). That scan can finish while the body uploads; the
     // write stays optimistic all the same (`exact_quota_check_after_body`).
     put_sized(&server, "seed.bin", 20000)
         .await
         .expect("the first PUT to an unscanned bucket is optimistic");
 
-    // Signal-driven poll: wait for a scan to complete (bounded, non-panicking),
-    // then probe. Replaces the old blind sleep(500ms)×N loop while preserving
-    // its retry-until-cache-reflects-reality structure (an early scan could
-    // cache a pre-seed snapshot). See common::wait_usage_scan_refresh_bounded.
-    let http = reqwest::Client::new();
+    // Wait for the quota check's scan job to settle (bounded, so a probe
+    // still runs when no scan settled yet), then probe.
     let endpoint = server.endpoint();
+    let admin = common::admin_http_client(&endpoint).await;
+    let mut after = 0;
     let mut blocked = false;
     for _ in 0..20 {
-        // Wait for the next scan to settle (signal-driven, bounded to 500ms so
-        // the first iteration — no scan triggered yet — falls through like the
-        // old sleep did). Fresh baseline per iteration: no cross-iter mutation.
-        let baseline = common::get_usage_scan_version(&http, &endpoint).await;
-        let _ = common::wait_usage_scan_refresh_bounded(
-            &http,
+        after = common::wait_scan_settled_bounded(
+            &admin,
             &endpoint,
-            baseline,
+            BUCKET,
+            after,
             std::time::Duration::from_millis(500),
         )
         .await;
@@ -194,20 +189,21 @@ async fn test_quota_delete_frees_space() {
     // smaller fills are not reliable: once the usage cache knows the first,
     // the quota check rejects the second up front (403), which leaves the
     // bucket UNDER quota and the probe below is never blocked.
-    let http = reqwest::Client::new();
     let endpoint = server.endpoint();
+    let admin = common::admin_http_client(&endpoint).await;
+    let mut after = 0;
     put_sized(&server, "fill1.bin", 12000)
         .await
         .expect("first PUT is allowed optimistically");
 
-    // Signal-driven poll for the scanner to catch up and enforce quota.
+    // Poll the quota check's scans until the quota holds.
     let mut blocked = false;
     for _ in 0..20 {
-        let baseline = common::get_usage_scan_version(&http, &endpoint).await;
-        let _ = common::wait_usage_scan_refresh_bounded(
-            &http,
+        after = common::wait_scan_settled_bounded(
+            &admin,
             &endpoint,
-            baseline,
+            BUCKET,
+            after,
             std::time::Duration::from_millis(500),
         )
         .await;
@@ -222,16 +218,15 @@ async fn test_quota_delete_frees_space() {
     // Delete files to free space
     delete(&server, "fill1.bin").await;
 
-    // Signal-driven poll until scanner refreshes and allows writes again.
-    // Scanner cache TTL is 5 minutes, but get_or_scan re-triggers scan when stale.
+    // Poll until the census allows writes again.
     let mut freed = false;
     let mut last_err = String::new();
     for _ in 0..30 {
-        let baseline = common::get_usage_scan_version(&http, &endpoint).await;
-        let _ = common::wait_usage_scan_refresh_bounded(
-            &http,
+        after = common::wait_scan_settled_bounded(
+            &admin,
             &endpoint,
-            baseline,
+            BUCKET,
+            after,
             std::time::Duration::from_millis(500),
         )
         .await;
@@ -561,7 +556,7 @@ async fn test_quota_counts_delta_baselines_and_answers_403() {
 /// not trusted, and it is repeated once the PUT is done. The trusted
 /// counter is exact (every object once) and stays exact for the next
 /// PUTs, which start no more scans. A bucket whose every scan was refused
-/// would leave the quota to the scanner's snapshot, up to the cache TTL old.
+/// would leave the quota to the newest snapshot.
 #[tokio::test]
 async fn a_serial_writer_gets_a_trusted_exact_counter() {
     let server = TestServer::builder()
@@ -572,7 +567,7 @@ async fn a_serial_writer_gets_a_trusted_exact_counter() {
         .await;
     let endpoint = server.endpoint();
     let admin = common::admin_http_client(&endpoint).await;
-    let usage_url = format!("{endpoint}/_/api/admin/usage/bucket/{}", server.bucket());
+    let usage_url = format!("{endpoint}/_/api/admin/usage/{}", server.bucket());
     let counter = || async {
         let body: serde_json::Value = admin
             .get(&usage_url)
@@ -623,7 +618,7 @@ async fn a_serial_writer_gets_a_trusted_exact_counter() {
 }
 
 /// Four writers PUT, overwrite and DELETE at once in a bucket with a quota
-/// while an operator refreshes the counter. Whatever the scans that raced
+/// while an operator rescans the bucket. Whatever the scans that raced
 /// the writes left, once the writers stop the quota check's own scans give
 /// a trusted counter, and a trusted counter is exact: what a LIST shows.
 #[tokio::test]
@@ -665,13 +660,15 @@ async fn a_trusted_counter_is_exact_after_concurrent_writers_and_scans() {
         })
     });
     let writers: Vec<_> = writers.collect();
-    let refresh_url = format!(
-        "{endpoint}/_/api/admin/usage/refresh?bucket={}",
-        server.bucket()
-    );
     while writers.iter().any(|w| !w.is_finished()) {
-        let resp = admin.post(&refresh_url).send().await.expect("refresh");
-        assert!(resp.status().is_success(), "{}", resp.status());
+        let id = common::start_job_ok(
+            &admin,
+            &endpoint,
+            "scan",
+            serde_json::json!({ "bucket": server.bucket() }),
+        )
+        .await;
+        common::wait_for_scan_after(&admin, &endpoint, server.bucket(), "", id - 1).await;
     }
     for w in writers {
         w.await.unwrap();
@@ -690,7 +687,7 @@ async fn a_trusted_counter_is_exact_after_concurrent_writers_and_scans() {
 
     // A PUT asks the quota check, which scans an untrusted counter; a
     // repeated read waits for the stamp.
-    let usage_url = format!("{endpoint}/_/api/admin/usage/bucket/{}", server.bucket());
+    let usage_url = format!("{endpoint}/_/api/admin/usage/{}", server.bucket());
     put_sized(&server, "probe.dat", 10)
         .await
         .expect("probe PUT");

@@ -195,39 +195,6 @@ pub struct ListObjectsPage {
     pub facts_missing_keys: Vec<String>,
 }
 
-/// Result of [`DeltaGliderEngine::list_deltaspace_references`] — the
-/// reference baselines found within a scope, plus a flag telling the
-/// caller whether they're seeing the full set or a bounded prefix.
-///
-/// `truncated == true` means the helper hit [`REFERENCE_SCAN_LIMIT`]
-/// before exhausting the scope. Callers folding these into a savings
-/// total MUST propagate `truncated` to the wire so the UI can render
-/// "scope truncated" rather than implying the number is exact.
-#[derive(Debug, Clone, Default)]
-pub struct ReferenceScan {
-    /// `(deltaspace prefix, reference metadata)`. The prefix has no trailing
-    /// slash (`""` is the bucket root), so callers can attribute each baseline
-    /// to the folder that holds it.
-    pub references: Vec<(String, FileMetadata)>,
-    pub truncated: bool,
-}
-
-/// Default of `DGP_REFERENCE_SCAN_LIMIT`: the most `reference.bin`
-/// baselines that one savings chip (the file browser's figure for a
-/// folder) counts. The chip finds the baselines on the pages of its
-/// listing of the folder, so a baseline costs no request of its own; past
-/// the cap the figure is a lower bound (`truncated`). The admin dashboard
-/// scan and the Refresh count every baseline.
-///
-/// [`DeltaGliderEngine::list_deltaspace_references`] takes it as its
-/// recommended cap: that walk sends one `get_reference_metadata` (a HEAD
-/// on S3) per baseline.
-///
-/// Module-level (rather than associated const on `DeltaGliderEngine`)
-/// so callers can refer to it without specifying the storage backend
-/// type parameter `<S>`.
-pub const REFERENCE_SCAN_LIMIT: usize = 1000;
-
 /// What [`DeltaGliderEngine::delete_if`] did.
 #[derive(Debug)]
 pub enum ConditionalDelete {
@@ -433,11 +400,6 @@ mod reference_lock_hold_tests;
 /// The boot scan: its page walk, baselines, retries and working set.
 #[cfg(test)]
 mod plaintext_scan_tests;
-
-/// The reference walk of the savings scans: a listing of the scope, and a
-/// HEAD only where a reference is.
-#[cfg(test)]
-mod reference_scan_tests;
 
 /// Model test of the cross-instance claim protocol (`coordination::claim`)
 /// in both namespaces, the reference lock and the lease: the pure planners,

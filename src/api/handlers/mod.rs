@@ -74,7 +74,6 @@ impl AppState {
                 .with_spool(spool),
             ),
             metrics: Arc::new(crate::metrics::Metrics::new()),
-            usage_scanner: Arc::new(crate::usage_scanner::UsageScanner::new()),
             census: None,
             reference_lock: None,
             config_db: None,
@@ -94,7 +93,6 @@ pub struct AppState {
     pub engine: ArcSwap<DynEngine>,
     pub multipart: Arc<MultipartStore>,
     pub metrics: Arc<Metrics>,
-    pub usage_scanner: Arc<crate::usage_scanner::UsageScanner>,
     /// Per-instance running bucket-size counter (O(1) reads; None in open-mode
     /// dev when the usage DB couldn't be opened). Re-attached to the engine on
     /// every rebuild so a config reload never drops the counter.

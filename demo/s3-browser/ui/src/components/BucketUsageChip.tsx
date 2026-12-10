@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ReloadOutlined } from '@ant-design/icons';
-import { getBucketUsage, refreshBucketUsage } from '../adminApi';
+import { getUsage, startBucketScan } from '../adminApi';
 import { useBucketOrigins } from '../queries/backends';
 import { qk } from '../queries/keys';
 import { useColors } from '../ThemeContext';
@@ -12,12 +12,9 @@ import { SPACE } from './shared-styles';
 import { tint } from '../themeVars';
 
 /**
- * O(1) bucket-size pill in the TopBar — the Ceph-style running counter
- * (`src/bucket_usage.rs`): `<size> · <N> objects`, maintained inline on every
- * PUT/DELETE so it's instant even on huge buckets. The ⟳ button forces an
- * authoritative full scan (the only O(n) path). Auto-hides without an admin
- * session (the endpoint 403s → null). `last_scan_at` shows when a scan last
- * reconciled the running total; only a scan that no write overlapped sets it.
+ * Bucket-size text in the TopBar: the census counter (`<size> · <N> objects`),
+ * kept on every write. ⟳ starts a scan job of the bucket, which reconciles
+ * the counter when no write overlaps it. Hidden without an admin session.
  */
 export default function BucketUsageChip({
   bucket,
@@ -36,17 +33,18 @@ export default function BucketUsageChip({
 
   const { data } = useQuery({
     queryKey: qk.bucketUsage(bucket),
-    queryFn: () => getBucketUsage(bucket),
+    queryFn: () => getUsage(bucket),
     enabled: canAdmin && !!bucket,
     staleTime: 15_000,
+    // A scan of the bucket runs: read it once a second until it ends.
+    refetchInterval: (q) => (q.state.data?.running ? 1000 : false),
   });
 
-  const refresh = useMutation({
-    mutationFn: () => refreshBucketUsage(bucket),
-    onSuccess: (row) => {
-      if (row) qc.setQueryData(qk.bucketUsage(bucket), row);
-    },
+  const rescan = useMutation({
+    mutationFn: () => startBucketScan(bucket),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.bucketUsage(bucket) }),
   });
+  const scanning = rescan.isPending || Boolean(data?.running);
 
   // When the bucket's backend is unreachable, the running counter is
   // UNVERIFIABLE — showing the stale number as fact misled the beshu-b2
@@ -59,8 +57,10 @@ export default function BucketUsageChip({
   const { data: config } = useAdminConfig({ enabled: canAdmin && !!bucket });
   const quota = bucketPolicyFor(config, bucket)?.quota_bytes ?? null;
 
-  // No session, no data, or a "disabled" payload (open-mode dev) → render nothing.
-  if (!canAdmin || !data || data.object_count == null) return null;
+  // No session, no data, or no census (no jobs database) → render nothing.
+  if (!canAdmin || !data || data.object_count == null || data.logical_bytes == null || data.stored_bytes == null) {
+    return null;
+  }
 
   if (unavailable) {
     return (
@@ -87,20 +87,18 @@ export default function BucketUsageChip({
     );
   }
 
-  // The last Refresh of this chip could not read the size of some objects:
-  // the server kept the counter and answered the scan's own numbers apart.
-  const estimate = refresh.data?.estimated ? refresh.data.estimate : undefined;
+  // The last scan could not read the size of some objects: the counter kept
+  // its value, and the scan's own numbers are an estimate.
+  const estimate = data.scan?.estimated ? data.scan : undefined;
   const scope = `Whole bucket "${bucket}" (all folders). `;
   const scannedTitle =
     scope +
     (data.last_scan_at != null
       ? `Last full scan ${relativeTime(data.last_scan_at * 1000)}`
       : 'Not reconciled — the running total of writes and deletes may be off (never scanned, the last scan ran while writes changed the bucket, or a write could not read the object it replaced); ⟳ to reconcile when no writes are running') +
-    (refresh.data?.estimated
-      ? '. The last Refresh could not read the size of some objects, so it kept the running total' +
-        (estimate
-          ? `; the scan estimated about ${formatBytes(estimate.logical_bytes)} in ${estimate.object_count.toLocaleString()} ${noun(estimate.object_count, 'object')}`
-          : '')
+    (estimate
+      ? '. The last scan could not read the size of some objects, so it kept the running total' +
+        `; the scan estimated about ${formatBytes(estimate.logical_bytes)} in ${estimate.object_count.toLocaleString()} ${noun(estimate.object_count, 'object')}`
       : '');
 
   // Quota: share of it used, amber from 90 %. A quota of 0 freezes the bucket.
@@ -131,7 +129,7 @@ export default function BucketUsageChip({
       }}
     >
       {inFolder && <span style={{ color: c.TEXT_MUTED }}>Bucket total</span>}
-      {refresh.data?.estimated && (
+      {estimate && (
         <span style={{ color: c.ACCENT_AMBER }} aria-label="estimated">
           ≈
         </span>
@@ -155,18 +153,18 @@ export default function BucketUsageChip({
       )}
       <button
         type="button"
-        onClick={() => !refresh.isPending && refresh.mutate()}
-        disabled={refresh.isPending}
-        title="Refresh (full scan)"
-        aria-label={`Refresh the size of bucket ${bucket} (full scan)`}
+        onClick={() => !scanning && rescan.mutate()}
+        disabled={scanning}
+        title={scanning ? 'Scanning the bucket' : 'Rescan (full scan)'}
+        aria-label={`Rescan bucket ${bucket} (full scan)`}
         style={{
           display: 'inline-flex', padding: 0, border: 'none', background: 'none',
-          cursor: refresh.isPending ? 'default' : 'pointer',
+          cursor: scanning ? 'default' : 'pointer',
           color: c.ACCENT_BLUE,
           fontSize: 11,
         }}
       >
-        <ReloadOutlined spin={refresh.isPending} aria-hidden="true" />
+        <ReloadOutlined spin={scanning} aria-hidden="true" />
       </button>
     </span>
   );

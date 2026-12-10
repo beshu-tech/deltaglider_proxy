@@ -213,7 +213,7 @@ function FolderSizeCell({
   if (sizeState?.progress?.done) {
     return (
       <span
-        title={folderSizeTitle(sizeState.progress.totalFiles, sizeState.progress.bound)}
+        title={folderSizeTitle(sizeState.progress.totalFiles, sizeState.progress.bound, sizeState.progress.scannedAt)}
         style={{ ...MONO_CELL_STYLE, color: TEXT_SECONDARY, cursor: 'default' }}
       >
         {folderSizeText(formatBytes(sizeState.progress.totalSize), sizeState.progress.bound)}

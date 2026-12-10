@@ -9,12 +9,12 @@ import { tint } from './themeVars';
 // saved" lie or "−12% saved" looked different in each surface. Every
 // number a user reads must come from one of the two helpers below.
 //
-// Server-driven numbers (per-prefix / per-bucket) should arrive
-// pre-computed in `PrefixSavingsResponse` from `/_/api/admin/...`. The
+// Server-driven numbers (per-prefix / per-bucket) arrive pre-computed in
+// the census (`GET /_/api/admin/usage`). The
 // helpers here handle the per-object / per-batch cases where the
 // browser computes locally because it already has both sides
 // (originalSize + storedSize). They MUST NOT be used to roll up a
-// prefix client-side — see `getPrefixSavings` for that.
+// prefix client-side — see `getUsage` for that.
 
 /**
  * Per-scope savings summary (suitable for "we just saved you ~X%").

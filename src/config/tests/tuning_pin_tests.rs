@@ -57,7 +57,6 @@ const SETS: &[(&str, &str)] = &[
     ("DGP_DISK_HIGH_MAX_BYTES", "500"),
     ("DGP_DISK_CRITICAL_MAX_BYTES", "100"),
     ("DGP_DISK_MEASURE_TIMEOUT_SECS", "4"),
-    ("DGP_REFERENCE_SCAN_LIMIT", "77"),
     ("DGP_AUDIT_RING_SIZE", "123"),
     ("DGP_LOG_RING_SIZE", "77"),
     ("DGP_LOG_RING_LEVEL", "debug"),
@@ -263,10 +262,6 @@ fn dump() -> Vec<(String, String)> {
         format!("{:?}", t.disk_monitor.measure_timeout_secs),
     );
     put("disk monitor notes", format!("{:?}", t.disk_monitor_notes));
-    put(
-        "DGP_REFERENCE_SCAN_LIMIT",
-        format!("{:?}", t.reference_scan_limit),
-    );
 
     let secs = std::time::Duration::from_secs;
     put("DGP_AUDIT_RING_SIZE", format!("{:?}", t.audit_ring_size));

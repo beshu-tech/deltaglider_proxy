@@ -587,8 +587,6 @@ tunables! {
             env "DGP_READY_RETRIES", "Server", "2", "Extra /_/ready backend attempts after the first before reporting not-ready, with a short backoff (default: 2)";
         num ready_cache_ttl_secs: i64 = Num::new(0).at_least(0);
             env "DGP_READY_CACHE_TTL_SECS", "Server", "300", "Last-known-good window for /_/ready. 0 (default) = strict: the ListBuckets probe must succeed. When >0, a throttled list falls back to a cheap HEAD reachability check, then to a backend call that succeeded within this many seconds — so a provider LIST throttle doesn't pull a serving node out of rotation";
-        num reference_scan_limit: usize = Num::new(crate::deltaglider::REFERENCE_SCAN_LIMIT);
-            env "DGP_REFERENCE_SCAN_LIMIT", "Server", "10000", "Max reference baselines one savings figure counts, from its listing (default: 1000)";
         num audit_ring_size: usize = Num::new(500).zero_is_default();
             env "DGP_AUDIT_RING_SIZE", "Server", "500", "In-memory audit-log ring buffer capacity (default: 500)";
         num log_ring_size: usize = Num::new(2000).zero_is_default();
@@ -652,7 +650,7 @@ tunables! {
         num backend_slow_request_secs: u64 = Num::new(5);
             env "DGP_BACKEND_SLOW_REQUEST_SECS", "Storage", "5", "An S3 request (to a storage backend or the coordination bucket) that takes this many seconds or more, retries included, logs one WARN line 'slow backend request' with the backend, the operation, the bucket, the key or prefix, the total time, the attempts, the time before the first attempt was sent, and the final status. An upload (PutObject, UploadPart) gets one more second per MiB of body. 0 turns the log off (default: 5)";
         num usage_cache_ttl_secs: i64 = Num::new(300);
-            env "DGP_USAGE_CACHE_TTL_SECS", "Server", "300", "Lifetime of a cached prefix-usage scan result (default: 300)";
+            env "DGP_USAGE_CACHE_TTL_SECS", "Server", "300", "Snapshot age after which a quota check starts a scan (default: 300)";
         num parity_max_objects: usize = Num::new(crate::replication::parity::MAX_PARITY_OBJECTS).at_least(1000);
             env "DGP_PARITY_MAX_OBJECTS", "Replication", "1000000", "Max objects a replication Verify (parity) audit scans across \
                       both sides before it caps and reports a partial result; a \
@@ -949,10 +947,6 @@ mod tests {
             Zero::Meaningful("strict, no cache"),
         ),
         (
-            "DGP_REFERENCE_SCAN_LIMIT",
-            Zero::Meaningful("the chip counts no reference"),
-        ),
-        (
             "DGP_AUDIT_RING_SIZE",
             Zero::Meaningful("0 reads as the default"),
         ),
@@ -1044,7 +1038,9 @@ mod tests {
         ),
         (
             "DGP_USAGE_CACHE_TTL_SECS",
-            Zero::Meaningful("a scan result is never reused"),
+            Zero::Meaningful(
+                "every quota check without a stamped counter starts a scan, at most one per second",
+            ),
         ),
         ("DGP_PARITY_MAX_OBJECTS", Zero::Floor1),
         ("DGP_PARITY_HEAD_CONCURRENCY", Zero::Floor1),
@@ -1269,10 +1265,6 @@ mod tests {
                 cache_ttl_secs: 0
             }
         );
-        assert_eq!(
-            t.reference_scan_limit,
-            crate::deltaglider::REFERENCE_SCAN_LIMIT
-        );
         assert_eq!(t.bootstrap_hash_env, None);
         assert!(!t.bootstrap_pair_from_env);
     }
@@ -1311,7 +1303,6 @@ mod tests {
             ("DGP_READY_TIMEOUT_SECS", "0"),
             ("DGP_READY_RETRIES", "5"),
             ("DGP_READY_CACHE_TTL_SECS", "-4"),
-            ("DGP_REFERENCE_SCAN_LIMIT", "3"),
             ("DGP_STREAM_COPY_THRESHOLD", "15"),
             ("DGP_MULTIPART_PART_SIZE", "6291456"),
             ("DGP_UPLOAD_CONCURRENCY", "16"),
@@ -1366,7 +1357,6 @@ mod tests {
                 cache_ttl_secs: 0
             }
         );
-        assert_eq!(t.reference_scan_limit, 3);
         assert_eq!(
             (
                 t.stream_copy_threshold,

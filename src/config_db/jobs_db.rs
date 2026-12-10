@@ -51,6 +51,7 @@ pub(crate) const JOBS_ONLY_TABLES: &[&str] = &[
     "verify_results",
     "scan_results",
     "census",
+    "census_prefix",
 ];
 
 /// The most a `-wal` file keeps after a checkpoint (`journal_size_limit`).
@@ -353,6 +354,7 @@ impl JobsDb {
         }
         conn.execute_batch(SCHEMA_JOBS_ONLY)?;
         conn.execute_batch(crate::census::CENSUS_SCHEMA)?;
+        conn.execute_batch(crate::census::SNAPSHOT_SCHEMA)?;
         Ok(())
     }
 }

@@ -11,7 +11,7 @@ import type { DeltaSummary } from '../deltaSummary';
 
 const summary: DeltaSummary = {
   deltaCount: 3, referenceCount: 1, totalCount: 4, originalBytes: 1000, storedBytes: 700, referenceBytes: 0,
-  savingsPct: 30, truncated: false, estimated: false, loading: false,
+  savingsPct: 30, scannedAt: '2026-12-01T00:00:00Z', estimated: false, loading: false,
 };
 
 function bar(over: Partial<Parameters<typeof TopBar>[0]> = {}) {

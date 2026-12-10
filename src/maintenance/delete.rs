@@ -99,11 +99,10 @@ impl Cursor {
 }
 
 /// What a delete job needs besides the engine: the IAM state (to act as
-/// its principal) and the savings cache (to drop the totals it changes).
+/// its principal) and the admission chain.
 #[derive(Clone)]
 pub struct DeleteDeps {
     pub iam: crate::iam::SharedIamState,
-    pub savings: Arc<crate::api::admin::SavingsCache>,
     /// The admission chain of now: a job acting as a user meets its per-resource rules.
     pub admission: crate::admission::SharedAdmissionChain,
 }
@@ -344,12 +343,7 @@ impl WalkStep for DeleteStep<'_> {
     async fn object(&self, paths: &Self::Item) -> Self::Done {
         let actor = self.actor.as_ref().expect("begin_page built the actor");
         let bucket = &self.job.bucket;
-        let answer = run_bulk_delete(self.state, bucket, paths, actor, &|_| {}).await;
-        self.deps
-            .savings
-            .invalidate_keys(bucket, paths.iter().map(|k| k.as_str()))
-            .await;
-        answer
+        run_bulk_delete(self.state, bucket, paths, actor, &|_| {}).await
     }
 
     async fn settle(&mut self, _paths: &Self::Item, answer: Self::Done) -> Result<(), Stop> {

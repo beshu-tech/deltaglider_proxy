@@ -268,28 +268,9 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             "/_/api/admin/buckets/{bucket}/encryption-preview",
             get(admin::bucket_encryption_preview),
         )
-        // Usage scanner
-        .route("/_/api/admin/usage/scan", post(admin::scan_usage))
-        .route("/_/api/admin/usage", get(admin::get_usage))
-        .route(
-            "/_/api/admin/usage/bucket/{bucket}",
-            get(admin::get_bucket_usage),
-        )
-        .route(
-            "/_/api/admin/usage/buckets",
-            get(admin::get_all_bucket_usage),
-        )
-        .route(
-            "/_/api/admin/usage/refresh",
-            post(admin::refresh_bucket_usage),
-        )
-        // Per-prefix delta savings (reference-aware). Powers the SPA's
-        // compression chip; backed by `src/api/admin/savings.rs` with a
-        // 30s in-memory cache so casual click-throughs of a tree don't
-        // fire a scan per click. The math comes from the centralized
-        // `SavingsTotals` accumulator — no other call site is allowed
-        // to compute "savings %" without going through that module.
-        .route("/_/api/admin/deltaspace/savings", get(admin::get_savings))
+        // The census: bucket and folder usage (a scan starts at POST /jobs).
+        .route("/_/api/admin/usage", get(admin::get_all_usage))
+        .route("/_/api/admin/usage/{bucket}", get(admin::get_bucket_usage))
         // Delta-efficiency diagnostics. GET reads the kept result of the
         // bucket's `scan` job (what: delta_efficiency) or its active run;
         // POST /verify HEADs one prefix for true savings.
@@ -300,12 +281,6 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         .route(
             "/_/api/admin/diagnostics/delta-efficiency/verify",
             post(admin::verify_delta_efficiency),
-        )
-        // The kept bucket-scan results and the active scans; a scan
-        // starts at POST /jobs {kind: "scan"}.
-        .route(
-            "/_/api/admin/diagnostics/scan/status",
-            get(admin::get_scan_status),
         )
         // Audit log viewer — recent ring of structured audit entries.
         // Read-only; no corresponding mutation route. Session-gated

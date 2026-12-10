@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { getPrefixSavings } from '../adminApi';
-import { type DeltaSummary, summaryFromResponse } from '../deltaSummary';
+import { getUsage } from '../adminApi';
+import { type DeltaSummary, summaryFromScan } from '../deltaSummary';
 
 interface SummaryOptions {
   bucket: string;
@@ -14,11 +14,9 @@ interface SummaryOptions {
 }
 
 /**
- * Per-prefix delta savings, fetched from the server-side endpoint that owns
- * the canonical (reference-aware) math. A client-side accumulator over the
- * listing undercounted by one `reference.bin` per deltaspace and could read
- * "100% saved" for ROR-shaped buckets. See `src/api/admin/savings.rs` for
- * the wire shape.
+ * Per-folder delta savings: the newest scan of the folder in the census
+ * (`GET /usage/{bucket}?prefix=`), which holds the reference-aware math. No
+ * scan of the folder → no chip; the read never starts a scan.
  */
 export function useDeltaSummary({ bucket, prefix, active, connected, adminSession, trigger }: SummaryOptions) {
   // The summary with the folder it is about: a summary of another bucket or
@@ -46,16 +44,11 @@ export function useDeltaSummary({ bucket, prefix, active, connected, adminSessio
     // looks at must not keep running beside the next folder's walk.
     const request = new AbortController();
     setDeltaSummary((prev) => (prev ? { ...prev, loading: true } : null));
-    getPrefixSavings(bucket, prefix, request.signal)
-      .then((resp) => {
+    getUsage(bucket, prefix, request.signal)
+      .then((usage) => {
         if (request.signal.aborted) return;
-        if (!resp) {
-          // Admin endpoint refused (no admin session) — keep the chip
-          // hidden rather than guessing client-side.
-          setDeltaSummary(null);
-          return;
-        }
-        setDeltaSummary(summaryFromResponse(resp));
+        // No admin session or no scan of the folder: keep the chip hidden.
+        setDeltaSummary(usage?.scan ? summaryFromScan(usage.scan) : null);
       })
       .catch(() => {
         if (request.signal.aborted) return;

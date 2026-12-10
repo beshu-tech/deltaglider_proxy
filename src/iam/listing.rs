@@ -1774,7 +1774,7 @@ mod tests {
     /// pages sent 5 requests.
     #[tokio::test]
     async fn the_scan_budget_counts_backend_requests() {
-        use crate::usage_scanner::test_support::{fake_s3_engine, put_raw_many, scope_lists};
+        use crate::census::test_support::{fake_s3_engine, put_raw_many, scope_lists};
         let (engine, fake, endpoint) = fake_s3_engine().await;
         // Hidden keys whose first page probes for `h/a.delta`.
         put_raw_many(&endpoint, (0..5000).map(|i| format!("h/a-{i:04}"))).await;
@@ -1838,7 +1838,7 @@ mod tests {
             .await
             .unwrap()
             .page;
-            per_page.push(crate::usage_scanner::test_support::scope_lists(fake).len());
+            per_page.push(crate::census::test_support::scope_lists(fake).len());
             entries += page.objects.len();
             if !page.is_truncated {
                 return (per_page, entries);
@@ -1860,7 +1860,7 @@ mod tests {
     /// more engine page (a LIST, and maybe a probe) per truncated page.
     #[tokio::test]
     async fn a_filtered_scan_costs_one_engine_page_more_per_truncated_page() {
-        use crate::usage_scanner::test_support::{fake_s3_engine, put_raw_many};
+        use crate::census::test_support::{fake_s3_engine, put_raw_many};
         let (engine, fake, endpoint) = fake_s3_engine().await;
         put_raw_many(&endpoint, (0..2500).map(|i| format!("rel/img-{i:05}.jpg"))).await;
         // A bucket-wide Allow with a carve-out: the budgeted scan.
@@ -2003,9 +2003,7 @@ mod tests {
     /// of) every hidden key it passed, before the filter dropped it.
     #[tokio::test]
     async fn a_filtered_metadata_listing_heads_only_the_page_it_returns() {
-        use crate::usage_scanner::test_support::{
-            facts_lists, fake_s3_engine, heads, put_raw_many,
-        };
+        use crate::census::test_support::{facts_lists, fake_s3_engine, heads, put_raw_many};
         let (engine, fake, endpoint) = fake_s3_engine().await;
         put_raw_many(&endpoint, (0..40).map(|i| format!("a/h-{i:03}.zip.delta"))).await;
         put_raw_many(&endpoint, (0..3).map(|i| format!("v/{i}.zip"))).await;

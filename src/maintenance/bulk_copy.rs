@@ -428,19 +428,6 @@ impl WalkStep for TransferStep<'_> {
                 ItemOutcome::Held => {}
             }
         }
-        let savings = &self.deps.savings;
-        let dest: Vec<String> = items.iter().map(|it| p.dest_key(it)).collect();
-        savings
-            .invalidate_keys(&p.dest_bucket, dest.iter().map(String::as_str))
-            .await;
-        if self.moving {
-            savings
-                .invalidate_keys(
-                    &p.source_bucket,
-                    items.iter().map(|it| it.source_key.as_str()),
-                )
-                .await;
-        }
         Ok(())
     }
 }
@@ -1247,7 +1234,7 @@ mod tests {
                 .unwrap();
             totals.accumulate(&stored.metadata);
         }
-        // A Refresh: the counter row is ground truth now (100 of 100 B).
+        // A Rescan: the counter row is ground truth now (100 of 100 B).
         usage
             .overwrite_from_scan(usage.begin_scan("b"), &totals, 1)
             .unwrap();

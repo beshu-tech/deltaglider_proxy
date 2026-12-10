@@ -49,7 +49,7 @@ test('a file over max_object_size or the remaining quota is refused before uploa
   const http = mockFetch();
   http.on('GET', '/_/api/admin/storage/status', json({ state: 'healthy', largest_file: 100 }));
   http.on('GET', '/_/api/admin/config', json({ bucket_policies: { releases: { quota_bytes: 1000 } } }));
-  http.on('GET', '/_/api/admin/usage/bucket/releases', json({ bucket: 'releases', stored_bytes: 950, logical_bytes: 950, object_count: 1, never_scanned: false }));
+  http.on('GET', '/_/api/admin/usage/releases', json({ bucket: 'releases', prefix: '', stored_bytes: 950, logical_bytes: 950, object_count: 1, never_scanned: false, scan: null, children: [], running: null, last_run: null }));
   const user = userEvent.setup();
   renderWithQuery(
     <UploadPage

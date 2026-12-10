@@ -1,50 +1,54 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `scan` job kind: a walk of one whole bucket. `what` names the
+//! The `scan` job kind: a walk of one bucket or folder. `what` names the
 //! result: `totals` (objects, original and stored bytes, references
-//! included) or `delta_efficiency` (the compression health of each folder).
+//! included) or `delta_efficiency` (the compression health of each folder
+//! of the whole bucket).
 //!
-//! `POST /jobs {kind: "scan", params: {bucket, what}}` queues the run, or
-//! joins the active scan of that bucket and `what`. The maintenance worker
-//! claims it in the parallel lane, holds its lease
-//! (`_dgp/leases/scan/<what>:<bucket>` with a coordination bucket) and stops
-//! it through its `Control`. The run row carries the running counts. A
-//! completed run keeps its result per bucket and `what` in `scan_results`
-//! (`JobStore`): the dashboard reads the totals through
-//! `GET /diagnostics/scan/status`, the compression-health panel reads its
-//! result through `GET /diagnostics/delta-efficiency`. A cancelled or failed
-//! run keeps the previous result.
+//! `POST /jobs {kind: "scan", params: {bucket, what, prefix}}` queues the
+//! run, or joins the active scan of that bucket, folder and `what`. The
+//! maintenance worker claims it in the parallel lane, holds its lease
+//! (`_dgp/leases/scan/<lease key>` with a coordination bucket) and stops it
+//! through its `Control`. The run row carries the running counts.
 //!
-//! A totals scan is also THE usage Refresh (`POST /usage/refresh` starts or
-//! joins it): a completed scan whose sizes are all known overwrites the
-//! bucket's usage counter. An `estimated` scan (some size unknown) never does.
+//! A totals scan keeps its numbers in the census (`census::scan::measure`):
+//! a snapshot of its folder and of each folder below it, and for the whole
+//! bucket the census row. `GET /usage` and `GET /usage/{bucket}` read them.
+//! A delta-efficiency scan keeps its report in `scan_results` (`JobStore`),
+//! read by `GET /diagnostics/delta-efficiency`. A cancelled or failed run
+//! keeps the previous numbers.
+//!
+//! The quota check is the second starter ([`request_quota_scan`]): while a
+//! bucket with a quota has no trusted census row, it queues a whole-bucket
+//! scan that writes the row only when no write changed the bucket.
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use sha2::Digest as _;
 use tokio::sync::Mutex;
-use tracing::{info, warn};
+use tracing::info;
 
-use super::extract::AdminQuery;
-use super::path_guard::AdminBucket;
+use super::path_guard::{AdminBucket, AdminObjectPath};
 use super::{AdminError, AdminState};
 use crate::api::handlers::AppState;
+use crate::census::scan::{CounterUpdate, MeasureSpec, STAMP_REPEAT_WAIT};
 use crate::config_db::job_store::{JobRun, RunCounters, RunStatus};
 use crate::config_db::JobsDb;
 use crate::jobs::{Kind, RunCtx, Stop};
 
 /// The job kind word (`job_runs.kind`).
 pub const KIND: &str = "scan";
+
+/// The `origin` of a scan that the quota check queued.
+pub const QUOTA_ORIGIN: &str = "quota";
 
 /// The phase of a running scan.
 const LISTING: &str = "listing";
@@ -57,7 +61,7 @@ const FLUSH_EVERY: Duration = Duration::from_millis(250);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanWhat {
-    /// Objects, original bytes and stored bytes of the whole bucket.
+    /// Objects, original bytes and stored bytes of a bucket or folder.
     #[default]
     Totals,
     /// The delta sizes of each folder against its reference.
@@ -73,6 +77,10 @@ impl ScanWhat {
     }
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 /// The `params` of a scan job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,23 +88,52 @@ pub struct ScanParams {
     pub bucket: String,
     #[serde(default)]
     pub what: ScanWhat,
+    /// The folder of a totals scan; `""` = the whole bucket.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prefix: String,
+    /// The quota check's scan (see `MeasureSpec::quiet_only`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub quiet_only: bool,
 }
 
 impl ScanParams {
+    /// A scan of the whole bucket.
+    pub fn of(bucket: &str, what: ScanWhat) -> Self {
+        Self {
+            bucket: bucket.to_string(),
+            what,
+            prefix: String::new(),
+            quiet_only: false,
+        }
+    }
+
     /// The shared lease of the run, and the `$.scan` field of its scope:
-    /// one active scan per bucket and what it collects.
+    /// one active scan per bucket, folder and what it collects. A folder is
+    /// named by a hash: the key names an S3 object.
     pub fn lease_key(&self) -> String {
-        format!("{}:{}", self.what.as_str(), self.bucket)
+        lease_key(&self.bucket, self.what, &self.prefix)
     }
 
     fn scope(&self) -> String {
-        serde_json::json!({
+        let mut scope = serde_json::json!({
             "bucket": self.bucket,
             "what": self.what,
             "scan": self.lease_key(),
-        })
-        .to_string()
+        });
+        if !self.prefix.is_empty() {
+            scope["prefix"] = self.prefix.clone().into();
+        }
+        scope.to_string()
     }
+}
+
+/// PURE: the lease key of a scan of `bucket/prefix`.
+pub fn lease_key(bucket: &str, what: ScanWhat, prefix: &str) -> String {
+    if prefix.is_empty() {
+        return format!("{}:{bucket}", what.as_str());
+    }
+    let digest = sha2::Sha256::digest(prefix.as_bytes());
+    format!("{}:{bucket}:{}", what.as_str(), hex::encode(&digest[..8]))
 }
 
 pub fn parse_params(p: Option<&str>) -> Result<ScanParams, String> {
@@ -104,30 +141,9 @@ pub fn parse_params(p: Option<&str>) -> Result<ScanParams, String> {
         .map_err(|e| format!("bad scan params: {e}"))
 }
 
-/// The kept result of a completed totals scan.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScanResult {
-    pub bucket: String,
-    pub total_objects: u64,
-    pub total_original_bytes: u64,
-    pub total_stored_bytes: u64,
-    /// Bytes of the `reference.bin` files; included in `total_stored_bytes`.
-    pub total_reference_bytes: u64,
-    pub savings_percentage: f64,
-    pub started_at: DateTime<Utc>,
-    pub completed_at: DateTime<Utc>,
-    pub duration_ms: u64,
-    /// Some objects counted their stored size: their logical size was not
-    /// known and a HEAD did not answer. The usage counter kept its value.
-    pub estimated: bool,
-    /// The scan run that made it (`maintenance:<job_id>` in the jobs API).
-    pub job_id: i64,
-}
-
 /// The counts of an active scan, from its run row.
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanProgress {
-    pub bucket: String,
     pub job_id: i64,
     /// `queued`, `running` or `cancelling`.
     pub status: String,
@@ -139,11 +155,10 @@ pub struct ScanProgress {
 }
 
 /// PURE: the progress of active scan run `run`.
-fn progress_of(run: &JobRun, bucket: &str) -> ScanProgress {
+pub(crate) fn progress_of(run: &JobRun) -> ScanProgress {
     let c = &run.counters;
     let at = run.started_at.unwrap_or(run.created_at);
     ScanProgress {
-        bucket: bucket.to_string(),
         job_id: run.id,
         status: run.status.as_str().to_string(),
         objects: c.processed.max(0) as u64,
@@ -165,21 +180,24 @@ fn counters(objects: u64, original: u64, stored: u64, pages: u32) -> RunCounters
     }
 }
 
-/// PURE: the note of a completed scan.
-fn result_note(r: &ScanResult) -> String {
+/// PURE: the note of a completed totals scan.
+fn totals_note(objects: u64, savings: Option<f64>, counter: CounterUpdate) -> String {
     let objects = format!(
-        "{} {}",
-        r.total_objects,
-        if r.total_objects == 1 {
-            "object"
-        } else {
-            "objects"
-        }
+        "{objects} {}",
+        if objects == 1 { "object" } else { "objects" }
     );
-    if r.estimated {
-        format!("{objects}; an estimate: some sizes could not be read, so the usage counter kept its value")
-    } else {
-        format!("{objects}, {:.1}% saved", r.savings_percentage)
+    let saved = format!("{objects}, {:.1}% saved", savings.unwrap_or(0.0));
+    match counter {
+        CounterUpdate::KeptForEstimate => format!(
+            "{objects}; an estimate: some sizes could not be read, so the usage counter kept its value"
+        ),
+        CounterUpdate::WrittenUnstamped => {
+            format!("{saved}; the bucket changed during the scan, so the quota does not trust the counter yet")
+        }
+        CounterUpdate::Declined => {
+            format!("{saved}; the bucket changed during every pass, so the usage counter kept its value")
+        }
+        CounterUpdate::None | CounterUpdate::Stamped => saved,
     }
 }
 
@@ -192,35 +210,64 @@ pub struct StartScan {
     pub bucket: AdminBucket,
     #[serde(default)]
     pub what: ScanWhat,
+    /// A folder of a totals scan (ends in `/`); the whole bucket if absent.
+    #[serde(default)]
+    pub prefix: AdminObjectPath,
 }
 
-/// Kind `scan`: queue a scan of the bucket, or join its active one.
+/// Kind `scan`: queue a scan of the bucket or folder, or join its active one.
 pub(crate) async fn start_scan(
     state: &Arc<AdminState>,
     headers: &HeaderMap,
     req: StartScan,
 ) -> Result<(StatusCode, Json<super::objects::JobStarted>), AdminError> {
     let bucket = req.bucket.admit(state)?.into_string();
+    let prefix = req.prefix.into_string();
+    if !prefix.is_empty() && req.what != ScanWhat::Totals {
+        return Err(AdminError::invalid(
+            "a delta-efficiency scan covers the whole bucket: leave out the prefix",
+        ));
+    }
+    if !prefix.is_empty() && !prefix.ends_with('/') {
+        return Err(AdminError::invalid(
+            "a scan prefix is a folder: it ends in /",
+        ));
+    }
     let params = ScanParams {
-        bucket,
-        what: req.what,
+        prefix,
+        ..ScanParams::of(&bucket, req.what)
     };
-    let id = start_or_join(state, headers, &params).await?;
+    let plane = state.job_plane()?;
+    let id = start_or_join(
+        &plane.db,
+        &state.s3_state.maintenance_notify,
+        &params,
+        "admin",
+    )
+    .await?;
+    crate::audit::audit_log(
+        "bucket_scan",
+        "admin",
+        &params.lease_key(),
+        headers,
+        &bucket,
+        &params.prefix,
+    );
     Ok(super::objects::JobStarted::accepted(id))
 }
 
-/// THE start of a scan (the job start and the usage Refresh): the id of
-/// the active scan of the same bucket and `what`, else of a new one. The
-/// check and the insert run under one lock of the jobs DB.
-async fn start_or_join(
-    state: &Arc<AdminState>,
-    headers: &HeaderMap,
+/// THE start of a scan (an operator's, or the quota check's): the id of the
+/// active scan of the same bucket, folder and `what`, else of a new one.
+/// The check and the insert run under one lock of the jobs DB.
+pub(crate) async fn start_or_join(
+    db: &Arc<Mutex<JobsDb>>,
+    notify: &tokio::sync::Notify,
     params: &ScanParams,
+    origin: &str,
 ) -> Result<i64, AdminError> {
-    let plane = state.job_plane()?;
     let key = params.lease_key();
     let id = {
-        let db = plane.db.lock().await;
+        let db = db.lock().await;
         if let Some(active) = db.jobs().oneoff_latest_by(Kind::Scan, &key, true)? {
             return Ok(active.id);
         }
@@ -231,64 +278,44 @@ async fn start_or_join(
                 &params.scope(),
                 LISTING,
                 Some(&params_json),
-                "admin",
+                origin,
                 crate::replication::current_unix_seconds(),
             )?
             .ok_or_else(|| AdminError::conflict("the scan could not be queued"))?
     };
-    crate::maintenance::wake_workers(&state.s3_state.maintenance_notify);
-    crate::audit::audit_log("bucket_scan", "admin", &key, headers, &params.bucket, "");
-    info!("Bucket scan queued: '{}' job #{id}", params.bucket);
+    crate::maintenance::wake_workers(notify);
+    info!(
+        "Scan queued ({origin}): '{}/{}' job #{id}",
+        params.bucket, params.prefix
+    );
     Ok(id)
 }
 
-/// How a scan that a Refresh waited for ended.
-pub(crate) enum ScanEnd {
-    Completed(Option<ScanResult>),
-    Failed(String),
-}
-
-/// Start or join the totals scan of `bucket` and wait for its end (the
-/// usage Refresh). The scan runs on the worker: a caller that goes away
-/// does not stop it.
-pub(crate) async fn run_to_end(
-    state: &Arc<AdminState>,
-    headers: &HeaderMap,
-    bucket: &str,
-) -> Result<ScanEnd, AdminError> {
-    let params = ScanParams {
-        bucket: bucket.to_string(),
-        what: ScanWhat::Totals,
+/// The quota check of a write into `bucket` found no trusted census row:
+/// queue a whole-bucket scan that writes the row only when it is quiet, or
+/// join the active one. Never waits; the census throttles the requests
+/// (`Census::quota_scan_due`).
+pub(crate) fn request_quota_scan(state: &Arc<AppState>, bucket: &str) {
+    let Some(db) = state.jobs_db.clone() else {
+        return;
     };
-    let id = start_or_join(state, headers, &params).await?;
-    let db = state.job_plane()?.db.clone();
-    loop {
-        let run = db.lock().await.jobs().run(id)?;
-        match run {
-            Some(r) if r.status.is_active() => tokio::time::sleep(FLUSH_EVERY).await,
-            Some(r) if r.status == RunStatus::Completed => {
-                let db = db.lock().await;
-                return Ok(ScanEnd::Completed(kept_result(
-                    &db,
-                    bucket,
-                    ScanWhat::Totals,
-                )));
-            }
-            Some(r) => {
-                return Ok(ScanEnd::Failed(r.note.unwrap_or_else(|| {
-                    format!("the scan ended as {}", r.status.as_str())
-                })))
-            }
-            None => return Ok(ScanEnd::Failed("the scan run was removed".into())),
+    let params = ScanParams {
+        quiet_only: true,
+        ..ScanParams::of(bucket, ScanWhat::Totals)
+    };
+    let notify = state.maintenance_notify.clone();
+    tokio::spawn(async move {
+        if let Err(e) = start_or_join(&db, &notify, &params, QUOTA_ORIGIN).await {
+            tracing::warn!(bucket = %params.bucket, "the quota scan could not be queued: {e:?}");
         }
-    }
+    });
 }
 
 // ─── The run ─────────────────────────────────────────────────────────
 
-/// Run scan job `job` to its end. A completed run keeps its result and
-/// settles its row itself (the note is the summary); every other end goes
-/// back to the worker as a [`Stop`].
+/// Run scan job `job` to its end. A completed run settles its row itself
+/// (the note is the summary); every other end goes back to the worker as a
+/// [`Stop`].
 pub(crate) async fn run_scan(
     state: &Arc<AppState>,
     db: &Arc<Mutex<JobsDb>>,
@@ -306,7 +333,7 @@ pub(crate) async fn run_scan(
         }
     }
     match params.what {
-        ScanWhat::Totals => run_totals(state, db, run, job, &params.bucket).await,
+        ScanWhat::Totals => run_totals(state, db, run, job, &params).await,
         ScanWhat::DeltaEfficiency => run_efficiency(state, db, run, job, &params.bucket).await,
     }
 }
@@ -340,72 +367,33 @@ async fn drive<T>(
     Err(Stop::Failed("the scan stopped before its end".into()))
 }
 
-/// The result a completed scan keeps.
-struct Kept<'a, R> {
-    what: ScanWhat,
-    result: &'a R,
-    completed_at: DateTime<Utc>,
-}
-
-/// Keep `kept` as the result of `bucket` and settle the run as completed
-/// with `final_counters` and `note`.
-async fn complete<R: Serialize>(
+/// Settle the run as completed with `final_counters` and `note`.
+async fn settle(
     db: &Arc<Mutex<JobsDb>>,
     job: &JobRun,
-    bucket: &str,
-    kept: Kept<'_, R>,
     final_counters: &RunCounters,
     note: &str,
 ) -> Result<(), Stop> {
-    let Kept {
-        what,
-        result,
-        completed_at,
-    } = kept;
-    let json = serde_json::to_string(result)
-        .map_err(|e| format!("could not serialize the scan result: {e}"))?;
     let db = db.lock().await;
     let jobs = db.jobs();
-    jobs.scan_result_save(
-        bucket,
-        what.as_str(),
-        job.id,
-        completed_at.timestamp(),
-        &json,
-    )
-    .map_err(|e| Stop::FailedTransient(format!("could not keep the scan result: {e}")))?;
     let _ = jobs.oneoff_update_progress(job.id, LISTING, final_counters, None);
     jobs.oneoff_finish(job.id, RunStatus::Completed, Some(note))
         .map_err(|e| Stop::FailedTransient(format!("could not settle the scan run: {e}")))?;
     Ok(())
 }
 
-/// The totals scan of `bucket`.
+/// The totals scan of `params.bucket/params.prefix`.
 async fn run_totals(
     state: &Arc<AppState>,
     db: &Arc<Mutex<JobsDb>>,
     run: &RunCtx,
     job: &JobRun,
-    bucket: &str,
+    params: &ScanParams,
 ) -> Result<(), Stop> {
-    let started_at = Utc::now();
-    let started = std::time::Instant::now();
-    // The ticket marks the scan start: a write that lands while the scan
-    // runs is kept on top of the scan result (H14b).
-    let usage = state.census.clone();
-    let ticket = usage.as_deref().map(|u| u.begin_scan(bucket));
     let latest = Arc::new(parking_lot::Mutex::new(None::<RunCounters>));
-    let opts = super::savings::TotalsScanOpts {
-        prefix: "",
-        key_cap: None,
-        ref_limit: None,
-        head_unknown: true,
-        folder_totals: false,
-        cancel: None,
-    };
     let on_page = {
         let latest = latest.clone();
-        move |t: &crate::deltaglider::SavingsTotals, pages: u32, _more: bool| {
+        move |t: &crate::deltaglider::SavingsTotals, pages: u32| {
             *latest.lock() = Some(counters(
                 t.user_visible_count(),
                 t.original_bytes,
@@ -414,60 +402,27 @@ async fn run_totals(
             ));
         }
     };
-    let walk = super::savings::scan_totals(state, bucket, opts, on_page);
-    let scan = match drive(db, run, job.id, walk, || latest.lock().take()).await? {
-        Ok(s) => s,
-        Err(e) => {
-            return Err(Stop::Failed(match e {
-                super::savings::TotalsScanError::Failed(e) => e,
-                super::savings::TotalsScanError::Cancelled => {
-                    "the scan stopped before its end".into()
-                }
-            }))
-        }
+    let spec = MeasureSpec {
+        bucket: &params.bucket,
+        prefix: &params.prefix,
+        quiet_only: params.quiet_only,
+        repeat_wait: STAMP_REPEAT_WAIT,
+        run_id: job.id,
     };
-    // A cancel that landed after the walk's last check still wins, before
-    // the usage counter changes.
-    run.control.check().await?;
-    let totals = scan.totals;
-    if let (Some(usage), Some(ticket)) = (usage.as_deref(), ticket) {
-        if scan.estimated {
-            // An estimate never replaces the counter: the ticket drops.
-            warn!("Bucket scan of '{bucket}' is an estimate (unknown object sizes); the usage counter is kept");
-        } else {
-            usage
-                .overwrite_from_scan(ticket, &totals, crate::replication::current_unix_seconds())
-                .map_err(|e| Stop::Failed(format!("usage counter: {e}")))?;
-        }
-    }
-    let completed_at = Utc::now();
-    let result = ScanResult {
-        bucket: bucket.to_string(),
-        total_objects: totals.user_visible_count(),
-        total_original_bytes: totals.original_bytes,
-        total_stored_bytes: totals.stored_bytes,
-        total_reference_bytes: totals.reference_bytes,
-        savings_percentage: totals.savings_percentage().unwrap_or(0.0),
-        started_at,
-        completed_at,
-        duration_ms: started.elapsed().as_millis() as u64,
-        estimated: scan.estimated,
-        job_id: job.id,
-    };
+    let walk = crate::census::scan::measure(state, &spec, on_page);
+    let m = drive(db, run, job.id, walk, || latest.lock().take())
+        .await?
+        .map_err(Stop::Failed)?;
     let pages = latest.lock().take().map_or(job.counters.pages, |c| c.pages);
+    let objects = m.totals.user_visible_count();
     let last = counters(
-        result.total_objects,
-        result.total_original_bytes,
-        result.total_stored_bytes,
+        objects,
+        m.totals.original_bytes,
+        m.totals.stored_bytes,
         pages.clamp(0, i64::from(u32::MAX)) as u32,
     );
-    let note = result_note(&result);
-    let kept = Kept {
-        what: ScanWhat::Totals,
-        result: &result,
-        completed_at,
-    };
-    complete(db, job, bucket, kept, &last, &note).await
+    let note = totals_note(objects, m.totals.savings_percentage(), m.counter);
+    settle(db, job, &last, &note).await
 }
 
 /// The compression-health scan of `bucket`. `processed` counts the listed keys.
@@ -491,12 +446,20 @@ async fn run_efficiency(
     run.control.check().await?;
     let last = counters(listed.load(Ordering::Relaxed), 0, 0, 0);
     let note = super::delta_efficiency::result_note(&result);
-    let kept = Kept {
-        what: ScanWhat::DeltaEfficiency,
-        result: &result,
-        completed_at: result.computed_at,
-    };
-    complete(db, job, bucket, kept, &last, &note).await
+    let json = serde_json::to_string(&result)
+        .map_err(|e| format!("could not serialize the scan result: {e}"))?;
+    db.lock()
+        .await
+        .jobs()
+        .scan_result_save(
+            bucket,
+            ScanWhat::DeltaEfficiency.as_str(),
+            job.id,
+            result.computed_at.timestamp(),
+            &json,
+        )
+        .map_err(|e| Stop::FailedTransient(format!("could not keep the scan result: {e}")))?;
+    settle(db, job, &last, &note).await
 }
 
 // ─── The status ──────────────────────────────────────────────────────
@@ -515,7 +478,7 @@ pub(crate) fn kept_result<T: DeserializeOwned>(
     serde_json::from_str(&row.result_json).ok()
 }
 
-/// The newest run of a bucket's scan, for a client that follows one.
+/// The newest run of a scan, for a client that follows one.
 #[derive(Debug, Serialize)]
 pub struct RunRef {
     pub job_id: i64,
@@ -524,101 +487,14 @@ pub struct RunRef {
     pub note: Option<String>,
 }
 
-/// PURE: one bucket's status: `running` while a scan is active, else
-/// `done` with the kept result, else `idle`. `last_run` is the newest run.
-fn bucket_status(
-    bucket: &str,
-    run: Option<&JobRun>,
-    kept: Option<ScanResult>,
-) -> serde_json::Value {
-    let mut body = match (run.filter(|r| r.status.is_active()), kept) {
-        (Some(active), _) => {
-            let mut v = serde_json::to_value(progress_of(active, bucket)).unwrap_or_default();
-            v["state"] = "running".into();
-            v
-        }
-        (None, Some(result)) => {
-            let mut v = serde_json::to_value(result).unwrap_or_default();
-            v["state"] = "done".into();
-            v
-        }
-        (None, None) => serde_json::json!({ "state": "idle", "bucket": bucket }),
-    };
-    if let Some(r) = run {
-        body["last_run"] = serde_json::to_value(RunRef {
+impl RunRef {
+    pub(crate) fn of(r: &JobRun) -> Self {
+        Self {
             job_id: r.id,
             status: r.status.as_str().to_string(),
             note: r.note.clone(),
-        })
-        .unwrap_or_default();
-    }
-    body
-}
-
-/// `GET /diagnostics/scan/status` with no bucket.
-#[derive(Serialize)]
-pub struct AllStatusResponse {
-    /// The kept result of each bucket.
-    pub buckets: HashMap<String, ScanResult>,
-    /// The buckets with an active scan, with its counts.
-    pub running: HashMap<String, ScanProgress>,
-}
-
-#[derive(Deserialize)]
-pub struct OptionalBucketQuery {
-    pub bucket: Option<AdminBucket>,
-}
-
-/// `GET /_/api/admin/diagnostics/scan/status[?bucket=X]`: one bucket's
-/// status, or every kept result and every active scan.
-pub async fn get_scan_status(
-    State(state): State<Arc<AdminState>>,
-    AdminQuery(q): AdminQuery<OptionalBucketQuery>,
-) -> Result<axum::response::Response, AdminError> {
-    let what = ScanWhat::Totals;
-    if let Some(bucket) = q.bucket {
-        let bucket = bucket.admit(&state)?;
-        let Some(db) = &state.jobs_db else {
-            return Ok(Json(bucket_status(&bucket, None, None)).into_response());
-        };
-        let db = db.lock().await;
-        let key = ScanParams {
-            bucket: bucket.to_string(),
-            what,
-        }
-        .lease_key();
-        let run = db.jobs().oneoff_latest_by(Kind::Scan, &key, false)?;
-        let kept = kept_result(&db, &bucket, what);
-        return Ok(Json(bucket_status(&bucket, run.as_ref(), kept)).into_response());
-    }
-    let mut all = AllStatusResponse {
-        buckets: HashMap::new(),
-        running: HashMap::new(),
-    };
-    if let Some(db) = &state.jobs_db {
-        // The coordination bucket stays out of sight (review B3).
-        let engine = state.s3_state.engine.load();
-        let registry = engine.bucket_policy_registry();
-        let db = db.lock().await;
-        for row in db.jobs().scan_results(what.as_str())? {
-            if registry.is_reserved(&row.bucket) {
-                continue;
-            }
-            if let Ok(r) = serde_json::from_str::<ScanResult>(&row.result_json) {
-                all.buckets.insert(row.bucket, r);
-            }
-        }
-        for run in db.jobs().oneoff_active_of_kind(Kind::Scan)? {
-            match parse_params(run.params.as_deref()) {
-                Ok(p) if p.what == what && !registry.is_reserved(&p.bucket) => {
-                    all.running
-                        .insert(p.bucket.clone(), progress_of(&run, &p.bucket));
-                }
-                _ => {}
-            }
         }
     }
-    Ok(Json(all).into_response())
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────
@@ -627,91 +503,69 @@ pub async fn get_scan_status(
 mod tests {
     use super::*;
 
-    fn run(status: RunStatus) -> JobRun {
-        let mut r = JobRun::oneoff_for_test(KIND, "releases", status, LISTING);
-        r.counters = counters(3, 300, 30, 2);
-        r.started_at = Some(1_700_000_000);
-        r.note = Some("why".into());
-        r
-    }
-
-    fn result(n: u64) -> ScanResult {
-        ScanResult {
-            bucket: "releases".into(),
-            total_objects: n,
-            total_original_bytes: 10 * n,
-            total_stored_bytes: n,
-            total_reference_bytes: 0,
-            savings_percentage: 90.0,
-            started_at: Utc::now(),
-            completed_at: Utc::now(),
-            duration_ms: 0,
-            estimated: false,
-            job_id: 7,
-        }
-    }
-
     #[test]
     fn the_kind_word_is_the_kind() {
         assert_eq!(Kind::Scan.as_str(), KIND);
         let p = parse_params(Some(r#"{"bucket":"releases"}"#)).unwrap();
-        assert_eq!(p.what, ScanWhat::Totals);
+        assert_eq!(p, ScanParams::of("releases", ScanWhat::Totals));
         assert_eq!(p.lease_key(), "totals:releases");
         let scope: serde_json::Value = serde_json::from_str(&p.scope()).unwrap();
         assert_eq!(scope["bucket"], "releases");
         assert_eq!(scope["scan"], "totals:releases");
+        assert!(scope.get("prefix").is_none());
         assert!(parse_params(Some(r#"{"bucket":"b","what":"all"}"#)).is_err());
         assert!(parse_params(Some(r#"{"bucket":"b","x":1}"#)).is_err());
+        // The params of a whole-bucket scan are as before.
+        assert_eq!(
+            serde_json::to_string(&p).unwrap(),
+            r#"{"bucket":"releases","what":"totals"}"#
+        );
     }
 
-    /// While a scan is active the bucket shows its counts; once it ended,
-    /// the kept result (a cancelled or failed run keeps the previous one).
+    /// A folder has its own lease, one per folder; the bucket's stays.
     #[test]
-    fn a_bucket_shows_the_active_scan_else_the_kept_result() {
-        for st in [RunStatus::Queued, RunStatus::Running, RunStatus::Cancelling] {
-            let v = bucket_status("releases", Some(&run(st)), Some(result(9)));
-            assert_eq!(v["state"], "running", "{st}");
-            assert_eq!(v["objects"], 3);
-            assert_eq!(v["original_bytes"], 300);
-            assert_eq!(v["stored_bytes"], 30);
-            assert_eq!(v["pages_done"], 2);
-            assert_eq!(v["status"], st.as_str());
-            assert_eq!(v["last_run"]["job_id"], 1);
-        }
-        for st in [
-            RunStatus::Completed,
-            RunStatus::Failed,
-            RunStatus::Cancelled,
-        ] {
-            let v = bucket_status("releases", Some(&run(st)), Some(result(9)));
-            assert_eq!(v["state"], "done", "{st}");
-            assert_eq!(v["total_objects"], 9);
-            assert_eq!(v["last_run"]["status"], st.as_str());
-            assert_eq!(v["last_run"]["note"], "why");
-        }
-        let v = bucket_status("releases", Some(&run(RunStatus::Failed)), None);
-        assert_eq!(v["state"], "idle");
-        assert_eq!(v["last_run"]["status"], "failed");
-        let v = bucket_status("releases", None, None);
+    fn a_folder_scan_has_its_own_lease() {
+        let folder = |prefix: &str| ScanParams {
+            prefix: prefix.into(),
+            ..ScanParams::of("releases", ScanWhat::Totals)
+        };
+        let a = folder("v1/");
+        let key = a.lease_key();
+        assert!(key.starts_with("totals:releases:"), "{key}");
+        assert_eq!(key.len(), "totals:releases:".len() + 16);
+        assert_ne!(key, folder("v2/").lease_key());
+        assert_eq!(key, folder("v1/").lease_key());
+        let scope: serde_json::Value = serde_json::from_str(&a.scope()).unwrap();
+        assert_eq!(scope["prefix"], "v1/");
+        let quota = ScanParams {
+            quiet_only: true,
+            ..ScanParams::of("releases", ScanWhat::Totals)
+        };
         assert_eq!(
-            v,
-            serde_json::json!({"state": "idle", "bucket": "releases"})
+            quota.lease_key(),
+            "totals:releases",
+            "the quota joins the bucket scan"
         );
     }
 
     #[test]
-    fn the_note_says_when_the_result_is_an_estimate() {
-        assert_eq!(result_note(&result(1)), "1 object, 90.0% saved");
-        let mut r = result(4);
-        r.estimated = true;
-        assert!(result_note(&r).starts_with("4 objects; an estimate"));
+    fn the_note_says_what_happened_to_the_counter() {
+        let note = |c| totals_note(4, Some(90.0), c);
+        assert_eq!(
+            totals_note(1, Some(90.0), CounterUpdate::Stamped),
+            "1 object, 90.0% saved"
+        );
+        assert_eq!(note(CounterUpdate::None), "4 objects, 90.0% saved");
+        assert!(note(CounterUpdate::KeptForEstimate).starts_with("4 objects; an estimate"));
+        assert!(note(CounterUpdate::WrittenUnstamped).contains("changed during the scan"));
+        assert!(note(CounterUpdate::Declined).contains("kept its value"));
     }
 
     // ── The run, on a fake S3 ──
 
+    use crate::census::test_support::{counted_state, put_raw};
     use crate::config_sections::LeaseTiming;
     use crate::jobs::OneoffLease;
-    use crate::usage_scanner::test_support::{counted_state, put_raw};
 
     /// A claimed totals scan of bucket `b`, and its run context.
     fn claimed_scan() -> (Arc<Mutex<JobsDb>>, JobRun, RunCtx) {
@@ -721,10 +575,7 @@ mod tests {
     /// A claimed `what` scan of bucket `b`, and its run context.
     fn claimed(what: ScanWhat) -> (Arc<Mutex<JobsDb>>, JobRun, RunCtx) {
         let db = JobsDb::in_memory("testpass").unwrap();
-        let p = ScanParams {
-            bucket: "b".into(),
-            what,
-        };
+        let p = ScanParams::of("b", what);
         let json = serde_json::to_string(&p).unwrap();
         db.jobs()
             .oneoff_create_scoped(KIND, &p.scope(), LISTING, Some(&json), "admin", 1)
@@ -756,10 +607,10 @@ mod tests {
         db.lock().await.jobs().run(id).unwrap().unwrap()
     }
 
-    /// A completed scan overwrites the usage counter, keeps its result and
+    /// A completed scan overwrites the usage counter, keeps its snapshots and
     /// settles its run with the counts.
     #[tokio::test]
-    async fn a_completed_scan_overwrites_the_counter_and_keeps_its_result() {
+    async fn a_completed_scan_overwrites_the_counter_and_keeps_its_snapshots() {
         let (state, _fake, _, usage) = counted_state().await;
         let engine = state.engine.load_full();
         crate::deltaglider::store_deltas(&engine, "r", 3).await;
@@ -773,14 +624,19 @@ mod tests {
         run_scan(&state, &db, &run, &job).await.unwrap();
         let counter = usage.read("b").unwrap().unwrap();
         assert_eq!(counter.object_count, 4, "the scan replaced the counter");
-        let kept = kept_result::<ScanResult>(&*db.lock().await, "b", ScanWhat::Totals).unwrap();
-        assert_eq!((kept.total_objects, kept.job_id), (4, job.id));
-        assert!(kept.total_reference_bytes > 0 && !kept.estimated);
+        assert!(counter.last_scan_at.is_some());
+        let kept = usage.snapshot("b", "").unwrap().unwrap();
+        assert_eq!((kept.totals.user_visible_count(), kept.run_id), (4, job.id));
+        assert!(kept.totals.reference_bytes > 0 && !kept.estimated);
+        assert_eq!(
+            usage.snapshot("b", "r/").unwrap().unwrap().totals,
+            kept.totals
+        );
         let r = row(&db, job.id).await;
         assert_eq!(r.status, RunStatus::Completed);
         assert_eq!(r.counters.processed, 4);
-        assert_eq!(r.counters.bytes as u64, kept.total_original_bytes);
-        assert_eq!(r.counters.stored_bytes as u64, kept.total_stored_bytes);
+        assert_eq!(r.counters.bytes as u64, kept.totals.original_bytes);
+        assert_eq!(r.counters.stored_bytes as u64, kept.totals.stored_bytes);
         assert!(r.counters.pages >= 1);
         assert!(r.note.unwrap().starts_with("4 objects,"));
     }
@@ -812,9 +668,9 @@ mod tests {
             ),
             "an estimate overwrote the counter"
         );
-        let kept = kept_result::<ScanResult>(&*db.lock().await, "b", ScanWhat::Totals).unwrap();
+        let kept = usage.snapshot("b", "").unwrap().unwrap();
         assert!(kept.estimated);
-        assert_eq!(kept.total_objects, 5);
+        assert_eq!(kept.totals.user_visible_count(), 5);
         assert!(row(&db, job.id).await.note.unwrap().contains("an estimate"));
     }
 
@@ -822,25 +678,21 @@ mod tests {
     /// previous result stays.
     #[tokio::test]
     async fn a_failed_listing_fails_the_run_and_keeps_the_previous_result() {
-        let (state, fake, endpoint, _) = counted_state().await;
+        let (state, fake, endpoint, usage) = counted_state().await;
         put_raw(&endpoint, "a.txt", b"x").await;
         let (db, job, run) = claimed_scan();
-        db.lock()
-            .await
-            .jobs()
-            .scan_result_save(
-                "b",
-                "totals",
-                0,
-                1,
-                &serde_json::to_string(&result(9)).unwrap(),
-            )
-            .unwrap();
+        run_scan(&state, &db, &run, &job).await.unwrap();
+        let (db, job, run) = claimed_scan();
+        put_raw(&endpoint, "b.txt", b"x").await;
         fake.fail("LIST", "", 500, "InternalError", u32::MAX);
         let stop = run_scan(&state, &db, &run, &job).await.unwrap_err();
         assert!(matches!(stop, Stop::Failed(_)), "{stop:?}");
-        let kept = kept_result::<ScanResult>(&*db.lock().await, "b", ScanWhat::Totals).unwrap();
-        assert_eq!(kept.total_objects, 9, "the previous result stays");
+        let kept = usage.snapshot("b", "").unwrap().unwrap();
+        assert_eq!(
+            kept.totals.user_visible_count(),
+            1,
+            "the previous result stays"
+        );
     }
 
     /// A cancel of the run stops the walk mid-listing: the run ends as
@@ -866,8 +718,66 @@ mod tests {
             at.elapsed() < Duration::from_millis(1_500),
             "the walk ran on"
         );
-        assert!(kept_result::<ScanResult>(&*db.lock().await, "b", ScanWhat::Totals).is_none());
+        assert!(usage.snapshot("b", "").unwrap().is_none());
         assert_eq!(usage.read("b").unwrap().unwrap().object_count, 7);
+    }
+
+    /// A folder scan keeps the snapshots of its folder and leaves the
+    /// census row alone; a quota scan writes a quiet row only.
+    #[tokio::test]
+    async fn a_folder_scan_keeps_its_snapshots_and_not_the_counter() {
+        let (state, _fake, _, usage) = counted_state().await;
+        let engine = state.engine.load_full();
+        crate::deltaglider::store_deltas(&engine, "r/v1", 2).await;
+        engine
+            .store("b", "top.txt", b"plain", None, Default::default())
+            .await
+            .unwrap();
+        usage.apply_delta("b", 40, 400, 40);
+        usage.flush_pending();
+        let db = JobsDb::in_memory("testpass").unwrap();
+        let p = ScanParams {
+            prefix: "r/".into(),
+            ..ScanParams::of("b", ScanWhat::Totals)
+        };
+        let json = serde_json::to_string(&p).unwrap();
+        db.jobs()
+            .oneoff_create_scoped(KIND, &p.scope(), LISTING, Some(&json), "admin", 1)
+            .unwrap()
+            .unwrap();
+        let now = crate::replication::current_unix_seconds();
+        let job = db
+            .jobs()
+            .oneoff_claim_next(None, "inst", now, 60)
+            .unwrap()
+            .unwrap();
+        let db = Arc::new(Mutex::new(db));
+        let run = RunCtx::oneoff(
+            db.clone(),
+            job.id,
+            OneoffLease {
+                owner: "inst".into(),
+                timing: LeaseTiming {
+                    ttl_secs: 60,
+                    heartbeat_secs: 1,
+                },
+                bucket: None,
+            },
+        );
+        run_scan(&state, &db, &run, &job).await.unwrap();
+        assert_eq!(
+            usage
+                .snapshot("b", "r/")
+                .unwrap()
+                .unwrap()
+                .totals
+                .delta_count,
+            2
+        );
+        assert!(usage.snapshot("b", "r/v1/").unwrap().is_some());
+        assert!(usage.snapshot("b", "").unwrap().is_none());
+        let row = usage.read("b").unwrap().unwrap();
+        assert_eq!((row.object_count, row.last_scan_at), (43, None), "{row:?}");
     }
 
     /// A compression-health scan keeps its report per bucket, apart from
@@ -887,7 +797,7 @@ mod tests {
             kept_result(&db, "b", ScanWhat::DeltaEfficiency).expect("the report is kept");
         assert_eq!(kept.reported_deltaspaces, 1, "{kept:?}");
         assert_eq!(kept.reports[0].deltas, 3, "{kept:?}");
-        assert!(kept_result::<ScanResult>(&db, "b", ScanWhat::Totals).is_none());
+        assert!(usage.snapshot("b", "").unwrap().is_none());
         let r = db.jobs().run(job.id).unwrap().unwrap();
         assert_eq!(r.status, RunStatus::Completed);
         assert!(r.counters.processed >= 3, "{:?}", r.counters);

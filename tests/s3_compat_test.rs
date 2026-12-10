@@ -3764,7 +3764,7 @@ async fn test_form_post_success_response_has_etag_header() {
 // ============================================================================
 
 // ============================================================================
-// Usage Scanner API
+// Folder usage (the census)
 // ============================================================================
 
 #[tokio::test]
@@ -3802,128 +3802,49 @@ async fn test_scan_prefix_usage() {
     )
     .await;
 
-    // Login to admin API
     let admin = admin_http_client(&endpoint).await;
-
-    // Trigger scan
-    let resp = admin
-        .post(format!("{}/_/api/admin/usage/scan", endpoint))
-        .json(&serde_json::json!({"bucket": bucket, "prefix": "scan/"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status().as_u16(), 202, "POST scan should return 202");
-
-    // Poll for result (max 10 seconds)
-    let mut result = None;
-    for _ in 0..50 {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        let resp = admin
-            .get(format!(
-                "{}/_/api/admin/usage?bucket={}&prefix=scan/",
-                endpoint, bucket
-            ))
-            .send()
-            .await
-            .unwrap();
-        if resp.status().as_u16() == 200 {
-            result = Some(resp.json::<serde_json::Value>().await.unwrap());
-            break;
-        }
-    }
-
-    let result = result.expect("Usage scan should complete within 10 seconds");
+    let result = common::scan_and_wait(&admin, &endpoint, bucket, "scan/").await;
     assert_eq!(result["bucket"], bucket);
     assert_eq!(result["prefix"], "scan/");
-    assert_eq!(result["total_objects"], 3);
-    // total_size = 11 + 14 + 12 = 37
-    assert_eq!(result["total_size"], 37);
-
-    // Check children
-    let children = result["children"].as_object().unwrap();
     assert!(
-        children.contains_key("scan/a/"),
-        "should have child scan/a/"
+        result.get("object_count").is_none(),
+        "the counter is the bucket's: {result}"
     );
-    assert!(
-        children.contains_key("scan/b/"),
-        "should have child scan/b/"
-    );
-    assert_eq!(children["scan/a/"]["objects"], 2);
-    assert_eq!(children["scan/b/"]["objects"], 1);
-}
-
-#[tokio::test]
-async fn test_usage_cache_returns_result() {
-    let (server, http) = signed_setup().await;
-    let endpoint = server.endpoint();
-    let bucket = server.bucket();
-
-    // Upload a file
-    put_object(
-        &http,
-        &endpoint,
-        bucket,
-        "cache_test/file.txt",
-        b"cached content".to_vec(),
-        "text/plain",
-    )
-    .await;
-
-    // Login to admin API
-    let admin = admin_http_client(&endpoint).await;
-
-    // Trigger scan
-    admin
-        .post(format!("{}/_/api/admin/usage/scan", endpoint))
-        .json(&serde_json::json!({"bucket": bucket, "prefix": "cache_test/"}))
-        .send()
-        .await
-        .unwrap();
-
-    // Wait for scan to complete. 30s, not 10s: under a multi-binary local run
-    // the background scan queues behind other TestServers' work and 10s flaked
-    // twice (2026-07-09) — always passing solo.
-    let mut completed = false;
-    for _ in 0..150 {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        let resp = admin
-            .get(format!(
-                "{}/_/api/admin/usage?bucket={}&prefix=cache_test/",
-                endpoint, bucket
-            ))
-            .send()
-            .await
-            .unwrap();
-        // "Not cached yet" is a 200 too (`cached: false`): the scan is
-        // done when the entry carries its counts.
-        assert_eq!(resp.status().as_u16(), 200);
-        let body = resp.json::<serde_json::Value>().await.unwrap();
-        assert!(body["error"].is_null(), "the scan failed: {body}");
-        if !body["total_objects"].is_null() {
-            completed = true;
-            break;
-        }
-    }
-    assert!(completed, "First scan should complete");
-
-    // Second GET should return cached result immediately
-    let resp = admin
-        .get(format!(
-            "{}/_/api/admin/usage?bucket={}&prefix=cache_test/",
-            endpoint, bucket
-        ))
-        .send()
-        .await
-        .unwrap();
+    let scan = &result["scan"];
+    assert_eq!(scan["object_count"], 3);
+    // logical bytes = 11 + 14 + 12 = 37
+    assert_eq!(scan["logical_bytes"], 37);
+    let children: Vec<(String, u64)> = result["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["prefix"].as_str().unwrap().to_string(),
+                c["object_count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
     assert_eq!(
-        resp.status().as_u16(),
-        200,
-        "Cached result should be returned immediately"
+        children,
+        [("scan/a/".to_string(), 2), ("scan/b/".to_string(), 1)]
     );
-    let result = resp.json::<serde_json::Value>().await.unwrap();
-    assert_eq!(result["total_objects"], 1);
-    assert_eq!(result["total_size"], 14); // "cached content" = 14 bytes
+
+    // A read starts no scan: the snapshot stays, with the same run.
+    let job = result["last_run"]["job_id"].as_i64().unwrap();
+    let again = common::usage_of(&admin, &endpoint, bucket, "scan/a/").await;
+    assert_eq!(
+        again["scan"]["object_count"], 2,
+        "a scan of a parent measures its folders"
+    );
+    assert_eq!(again["scan"]["job_id"], job);
+    assert!(
+        again["last_run"].is_null(),
+        "no run of scan/a/ itself: {again}"
+    );
+    let again = common::usage_of(&admin, &endpoint, bucket, "scan/").await;
+    assert_eq!(again["last_run"]["job_id"], job);
+    assert!(again["running"].is_null());
 }
 
 // ============================================================================

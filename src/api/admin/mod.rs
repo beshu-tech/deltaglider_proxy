@@ -29,7 +29,6 @@ pub(crate) mod objects;
 mod path_guard;
 pub(crate) use path_guard::AdminObjectPath;
 pub(crate) mod replication;
-pub(crate) mod savings;
 mod scanner;
 mod sessions;
 pub(crate) mod storage;
@@ -48,7 +47,6 @@ use crate::iam::external_auth::ExternalAuthManager;
 use crate::iam::SharedIamState;
 use crate::rate_limiter::RateLimiter;
 use crate::session::SessionStore;
-use crate::usage_scanner::UsageScanner;
 
 pub use error::AdminError;
 
@@ -66,7 +64,6 @@ pub use backends::{
     legacy_key_usage, list_backends, list_bucket_origins, probe_backend, probe_backend_capability,
 };
 pub use backup::{export_backup, import_backup, MAX_IMPORT_BODY_BYTES};
-pub use bucket_scan::get_scan_status;
 pub(crate) use config::apply_config_inner_with_env;
 pub use config::{
     apply_config_doc, apply_declarative_iam, change_password, config_defaults, export_config,
@@ -100,11 +97,7 @@ pub use jobs::{
 pub use logs::{get_logs, get_logs_stream};
 pub use maintenance::bucket_status as maintenance_bucket_status;
 pub use objects::{cancel_bulk_job, download_zip, get_bulk_job, list_all as list_all_objects};
-pub use savings::{get_savings, SavingsCache};
-pub use scanner::{
-    get_all_bucket_usage, get_bucket_usage, get_usage, refresh_bucket_usage, scan_usage,
-    ScanUsageRequest, UsageQuery,
-};
+pub use scanner::{get_all_usage, get_bucket_usage};
 pub use sessions::{list_sessions, revoke_session, revoke_user_sessions};
 pub use storage::storage_status;
 pub use users::{
@@ -137,12 +130,6 @@ pub struct AdminState {
     /// The node-local jobs database (job state, run history, outbox). Not
     /// synced. `None` when the config DB is `None` or has a key mismatch.
     pub jobs_db: Option<Arc<tokio::sync::Mutex<JobsDb>>>,
-    /// Background usage scanner for computing prefix sizes.
-    pub usage_scanner: Arc<UsageScanner>,
-    /// Per-prefix savings cache for the SPA chip + any other UI that
-    /// asks "how much did this prefix save?". 30 s TTL — see
-    /// `savings.rs`.
-    pub savings_cache: Arc<savings::SavingsCache>,
     /// Per-IP rate limiter for login endpoints and auth failures.
     pub rate_limiter: RateLimiter,
     /// S3 sync for the config database (None if DGP_CONFIG_SYNC_BUCKET is not set).

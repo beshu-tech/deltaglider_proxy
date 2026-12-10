@@ -1,81 +1,105 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Barriers for background work: usage scans, replication events, job runs.
+//! Barriers for background work: scans, replication events, job runs.
 
 use std::time::Duration;
 use tokio::time::sleep;
 
-/// Read the usage-scan refresh counter (`usage_scan` of `GET …/versions`), bumped
-/// after every completed usage-scan cache insert. Sibling of
-/// [`get_iam_version`]; used by [`wait_for_usage_scan_refresh`].
-pub async fn get_usage_scan_version(client: &reqwest::Client, endpoint: &str) -> u64 {
-    super::get_version(client, endpoint, "usage_scan").await
-}
-
-/// Wait until the usage-scan refresh counter advances past `baseline` — i.e.
-/// a background scan has completed and inserted its result into the cache.
-/// Replaces the blind `sleep(500ms)×N` polling the quota tests used to use
-/// (CLAUDE.md testability rule: observable counter over sleep). `deadline_secs`
-/// defaults to 15 because a scan lists the prefix (heavier than an IAM rebuild)
-/// and the TTL-shortened test scans re-trigger on each stale probe.
-///
-/// Call pattern: capture `baseline` BEFORE the action that triggers a scan
-/// (a PUT's `check_quota` → `get_or_scan` enqueues one when the cache is
-/// missing/stale), then `wait_for_usage_scan_refresh(&http, &endpoint, baseline)`.
-pub async fn wait_for_usage_scan_refresh(client: &reqwest::Client, endpoint: &str, baseline: u64) {
-    wait_for_usage_scan_refresh_within(client, endpoint, baseline, Duration::from_secs(15)).await
-}
-
-pub async fn wait_for_usage_scan_refresh_within(
-    client: &reqwest::Client,
+/// `GET /_/api/admin/usage/{bucket}?prefix=` as `admin`: the census of one
+/// folder (`scan`, `children`, `running`, `last_run`; the counter fields
+/// for the whole bucket).
+pub async fn usage_of(
+    admin: &reqwest::Client,
     endpoint: &str,
-    baseline: u64,
-    deadline_dur: Duration,
-) {
-    let deadline = std::time::Instant::now() + deadline_dur;
-    let mut attempts = 0u32;
+    bucket: &str,
+    prefix: &str,
+) -> serde_json::Value {
+    let resp = admin
+        .get(format!("{endpoint}/_/api/admin/usage/{bucket}"))
+        .query(&[("prefix", prefix)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200, "usage of {bucket}/{prefix}");
+    resp.json().await.unwrap()
+}
+
+/// Wait until a scan run of `bucket/prefix` newer than `after` settles and
+/// return the folder's census (see [`usage_of`]).
+pub async fn wait_for_scan_after(
+    admin: &reqwest::Client,
+    endpoint: &str,
+    bucket: &str,
+    prefix: &str,
+    after: i64,
+) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
-        let current = get_usage_scan_version(client, endpoint).await;
-        if current > baseline {
-            return;
+        let v = usage_of(admin, endpoint, bucket, prefix).await;
+        let run = &v["last_run"];
+        if run["job_id"].as_i64().unwrap_or(0) > after
+            && !matches!(
+                run["status"].as_str(),
+                Some("queued" | "running" | "cancelling")
+            )
+        {
+            return v;
         }
-        if std::time::Instant::now() >= deadline {
-            panic!(
-                "wait_for_usage_scan_refresh timed out after {deadline_dur:?}: \
-                 baseline={baseline}, current={current}, attempts={attempts} — no \
-                 usage scan completed; either nothing triggered get_or_scan or \
-                 the counter isn't being bumped"
-            );
-        }
-        attempts += 1;
-        sleep(Duration::from_millis(20)).await;
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no scan of {bucket}/{prefix} after #{after} settled: {v}"
+        );
+        sleep(Duration::from_millis(50)).await;
     }
 }
 
-/// Bounded, NON-panicking variant of [`wait_for_usage_scan_refresh`]: waits up
-/// to `max` for the counter to advance past `baseline`, returning the highest
-/// version seen (== `baseline` if no scan completed in the window). For retry
-/// loops that must fall through on no-advance (e.g. the first iteration before
-/// any scan is triggered) instead of panicking — replaces the old blind
-/// `sleep(500ms)` polls in the quota tests with a signal-driven wait that still
-/// preserves their retry-until-cache-reflects-reality structure.
-pub async fn wait_usage_scan_refresh_bounded(
-    client: &reqwest::Client,
+/// Bounded, NON-panicking [`wait_for_scan_after`] of the whole bucket: the
+/// id of the newest settled scan run newer than `after`, or `after` when
+/// none settled within `max` (the quota check queues the runs).
+pub async fn wait_scan_settled_bounded(
+    admin: &reqwest::Client,
     endpoint: &str,
-    baseline: u64,
+    bucket: &str,
+    after: i64,
     max: Duration,
-) -> u64 {
+) -> i64 {
     let deadline = std::time::Instant::now() + max;
     loop {
-        let current = get_usage_scan_version(client, endpoint).await;
-        if current > baseline {
-            return current;
+        let run = usage_of(admin, endpoint, bucket, "").await["last_run"].clone();
+        let id = run["job_id"].as_i64().unwrap_or(0);
+        if id > after
+            && !matches!(
+                run["status"].as_str(),
+                Some("queued" | "running" | "cancelling")
+            )
+        {
+            return id;
         }
         if std::time::Instant::now() >= deadline {
-            return current;
+            return after;
         }
         sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// Start a `scan` job of `bucket/prefix` (or join the active one), wait for
+/// its end and return the folder's census. The run must complete.
+pub async fn scan_and_wait(
+    admin: &reqwest::Client,
+    endpoint: &str,
+    bucket: &str,
+    prefix: &str,
+) -> serde_json::Value {
+    let id = start_job_ok(
+        admin,
+        endpoint,
+        "scan",
+        serde_json::json!({ "bucket": bucket, "prefix": prefix }),
+    )
+    .await;
+    let v = wait_for_scan_after(admin, endpoint, bucket, prefix, id - 1).await;
+    assert_eq!(v["last_run"]["status"], "completed", "scan #{id}: {v}");
+    v
 }
 
 /// Read the event-driven replication drain counter

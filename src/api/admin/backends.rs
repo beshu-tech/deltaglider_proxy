@@ -1245,7 +1245,7 @@ mod legacy_usage_tests {
     }
 
     use super::{legacy_usage_single_flight, scan_legacy_usage};
-    use crate::usage_scanner::test_support::{fake_s3_engine, heads, put_raw};
+    use crate::census::test_support::{fake_s3_engine, heads, put_raw};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 

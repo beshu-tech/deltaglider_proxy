@@ -4,7 +4,7 @@
 //! Ceph-style size). Exercises the real PUT/DELETE pipeline + the admin
 //! endpoints — proves the counter is maintained inline (no scan on read),
 //! decrements exactly on delete (including reclaimed reference bytes), and that
-//! Refresh reconciles against a full scan.
+//! Rescan reconciles against a full scan.
 //!
 //! Filesystem backend (default TestServer, `authentication: none`) — deltas +
 //! references still form, and the counter lives at the engine layer so the
@@ -24,7 +24,7 @@ struct UsageBody {
 }
 
 async fn get_usage(server: &TestServer, admin: &reqwest::Client, bucket: &str) -> UsageBody {
-    let url = format!("{}/_/api/admin/usage/bucket/{}", server.endpoint(), bucket);
+    let url = format!("{}/_/api/admin/usage/{}", server.endpoint(), bucket);
     let resp = admin.get(&url).send().await.expect("usage request");
     assert!(
         resp.status().is_success(),
@@ -178,15 +178,8 @@ async fn refresh_reconciles_against_full_scan() {
         .await;
     }
 
-    // Refresh runs the uncapped scan and stamps last_scan_at.
-    let url = format!(
-        "{}/_/api/admin/usage/refresh?bucket={}",
-        server.endpoint(),
-        bucket
-    );
-    let resp = admin.post(&url).send().await.expect("refresh request");
-    assert!(resp.status().is_success(), "refresh got {}", resp.status());
-    let refreshed: UsageBody = resp.json().await.expect("refresh json");
+    // Rescan runs the uncapped scan and stamps last_scan_at.
+    let refreshed = refresh(&server, &admin, &bucket).await;
 
     assert_eq!(refreshed.object_count, 4, "scan count: {:?}", refreshed);
     assert_eq!(refreshed.logical_bytes, 4 * 128 * 1024);
@@ -251,13 +244,8 @@ async fn overwriting_a_key_does_not_inflate_the_counter() {
         u2
     );
 
-    // Refresh (full scan ground truth) must agree with the inline counter.
-    let url = format!(
-        "{}/_/api/admin/usage/refresh?bucket={}",
-        server.endpoint(),
-        bucket
-    );
-    let refreshed: UsageBody = admin.post(&url).send().await.unwrap().json().await.unwrap();
+    // Rescan (full scan ground truth) must agree with the inline counter.
+    let refreshed = refresh(&server, &admin, &bucket).await;
     assert_eq!(
         refreshed.object_count, 1,
         "scan agrees: one object: {:?}",
@@ -326,12 +314,7 @@ async fn delta_path_counter_and_reference_reclamation() {
     // proves stored_bytes accounting incl. the reference is correct on BOTH
     // paths). This is what would have caught the "store omits reference bytes"
     // finding.
-    let url = format!(
-        "{}/_/api/admin/usage/refresh?bucket={}",
-        server.endpoint(),
-        bucket
-    );
-    let scanned: UsageBody = admin.post(&url).send().await.unwrap().json().await.unwrap();
+    let scanned = refresh(&server, &admin, &bucket).await;
     assert_eq!(
         scanned.object_count, u.object_count,
         "count: inline == scan"
@@ -361,7 +344,7 @@ async fn delta_path_counter_and_reference_reclamation() {
     }
 }
 
-/// `GET /usage/buckets` answers the counter of every bucket in one request,
+/// `GET /usage` answers the counter of every bucket in one request,
 /// with the same numbers as the per-bucket read (the analytics dashboard).
 #[tokio::test]
 async fn all_bucket_counters_in_one_request() {
@@ -379,7 +362,7 @@ async fn all_bucket_counters_in_one_request() {
     )
     .await;
     let one = get_usage(&server, &admin, &bucket).await;
-    let url = format!("{}/_/api/admin/usage/buckets", server.endpoint());
+    let url = format!("{}/_/api/admin/usage", server.endpoint());
     let resp = admin.get(&url).send().await.expect("usage request");
     assert!(resp.status().is_success(), "{}", resp.status());
     let body: serde_json::Value = resp.json().await.unwrap();
@@ -495,13 +478,9 @@ async fn counter_follows_copy_multipart_and_a_restart() {
     assert_eq!(after.last_scan_at, refreshed.last_scan_at, "{after:?}");
 }
 
-/// The usage Refresh of `bucket`: a full scan that overwrites the counter.
+/// The Rescan of `bucket`: a `scan` job of the whole bucket, which
+/// overwrites the counter; the counter after it.
 async fn refresh(server: &TestServer, admin: &reqwest::Client, bucket: &str) -> UsageBody {
-    let url = format!(
-        "{}/_/api/admin/usage/refresh?bucket={bucket}",
-        server.endpoint()
-    );
-    let resp = admin.post(&url).send().await.expect("refresh request");
-    assert!(resp.status().is_success(), "refresh got {}", resp.status());
-    resp.json().await.expect("refresh json")
+    let v = common::scan_and_wait(admin, &server.endpoint(), bucket, "").await;
+    serde_json::from_value(v).expect("usage json")
 }

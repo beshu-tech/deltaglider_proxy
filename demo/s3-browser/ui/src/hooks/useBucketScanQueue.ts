@@ -1,25 +1,24 @@
 /**
  * Runs the bucket scan queue (`scanQueue.ts`): it starts (or joins) the
- * head bucket's scan job, polls the bucket's scan status, and calls
+ * head bucket's scan job, polls the bucket's usage, and calls
  * `onSettled` when that run ends. One poll per head, closed by identity, so
  * a late answer for a previous bucket never touches the next one.
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { message } from 'antd';
-import {
-  getBucketScan,
-  startBucketScan,
-  stopBucketScan,
-  type BucketScanProgress,
-} from '../adminApi/bucketScan';
+import { startBucketScan, stopBucketScan } from '../adminApi/bucketScan';
+import { getUsage, type ScanProgress } from '../adminApi/scanner';
 import { initialScanQueue, scanQueueReducer, scanRunEnd } from '../scanQueue';
 
-/** How often the head's status is read while its scan runs. */
+/** The progress of the head's scan, with its bucket. */
+export type QueueProgress = ScanProgress & { bucket: string };
+
+/** How often the head's usage is read while its scan runs. */
 const SCAN_POLL_MS = 1000;
 
 export function useBucketScanQueue(onSettled: () => void) {
   const [state, dispatch] = useReducer(scanQueueReducer, initialScanQueue);
-  const [progress, setProgress] = useState<BucketScanProgress | null>(null);
+  const [progress, setProgress] = useState<QueueProgress | null>(null);
   const onSettledRef = useRef(onSettled);
   useEffect(() => {
     onSettledRef.current = onSettled;
@@ -39,14 +38,16 @@ export function useBucketScanQueue(onSettled: () => void) {
     const poll = async (jobId: number) => {
       let status;
       try {
-        status = await getBucketScan(head);
+        status = await getUsage(head);
       } catch {
-        if (!open) return;
+        status = null;
+      }
+      if (!open) return;
+      if (!status) {
         close();
         dispatch({ type: 'statusLost', bucket: head });
         return;
       }
-      if (!open) return;
       const run = status.last_run;
       const end = run && run.job_id === jobId ? scanRunEnd(run) : undefined;
       if (end !== undefined) {
@@ -55,7 +56,7 @@ export function useBucketScanQueue(onSettled: () => void) {
         dispatch({ type: 'ended', bucket: head, error: end });
         return;
       }
-      if (status.state === 'running' && status.job_id === jobId) setProgress(status);
+      if (status.running?.job_id === jobId) setProgress({ ...status.running, bucket: head });
       timer = setTimeout(() => void poll(jobId), SCAN_POLL_MS);
     };
     startBucketScan(head).then(

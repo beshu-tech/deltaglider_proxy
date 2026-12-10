@@ -298,7 +298,7 @@ fn the_metadata_listing_guard_reads_multiline_calls() {
 /// needs a HEAD per listed object goes in `ALLOWED` with its reason.
 #[test]
 fn admin_scans_never_list_with_metadata() {
-    const SCOPE: &[&str] = &["src/api/admin", "src/usage_scanner.rs"];
+    const SCOPE: &[&str] = &["src/api/admin", "src/census"];
     const ALLOWED: &[(&str, &str)] = &[];
     let mut offenders = Vec::new();
     for src in crate::source_scan::ast::src() {
@@ -369,4 +369,43 @@ fn the_no_content_guard_sees_a_header_between_status_and_body() {
         n("fn f() { StatusCode::NO_CONTENT.into_response(); (StatusCode::OK, Json(x)); }"),
         0
     );
+}
+
+/// One totals walk: only the `scan` job runs `census::scan::measure`, and only
+/// the census decides what the quota counts (`quota_used_from`). A second
+/// caller would be a reader with a scan of its own.
+#[test]
+fn the_census_has_one_totals_walk_and_one_quota_rule() {
+    use crate::source_scan::ast::outside;
+    let calls = |name: &'static str| {
+        move |s: &crate::source_scan::ast::Source| -> Vec<String> {
+            s.prod
+                .calls_named(name)
+                .filter(|c| !c.method && c.segs.iter().any(|g| g == "census" || g == "scan"))
+                .map(|c| format!("{}: {}", c.line, c.name))
+                .collect()
+        }
+    };
+    let walks = outside(&["src/api/admin/bucket_scan.rs"], calls("measure"));
+    assert!(
+        walks.is_empty(),
+        "a totals walk outside the scan job: {walks:?}"
+    );
+    let bare = |s: &crate::source_scan::ast::Source| -> Vec<String> {
+        s.prod
+            .calls_named("quota_used_from")
+            .map(|c| format!("{}: {}", c.line, c.name))
+            .collect()
+    };
+    let rules = outside(&["src/census/mod.rs"], bare);
+    assert!(
+        rules.is_empty(),
+        "a quota rule outside the census: {rules:?}"
+    );
+    let n = crate::source_scan::ast::src()
+        .iter()
+        .filter(|s| s.rel == "src/api/admin/bucket_scan.rs")
+        .flat_map(|s| calls("measure")(s))
+        .count();
+    assert_eq!(n, 1, "the scan job runs the totals walk once");
 }

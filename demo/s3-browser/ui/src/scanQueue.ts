@@ -12,7 +12,7 @@
  *    run, and a second scan must not start beside it;
  *  - a start that fails moves to the next bucket, with a notice.
  */
-import type { BucketScanRun } from './adminApi/bucketScan';
+import type { ScanRun } from './adminApi/scanner';
 import { isActiveJobStatus } from './jobsView';
 import { noun } from './utils';
 
@@ -85,7 +85,7 @@ export function scanCallToAction(unscanned: number, total: number): string {
  * How the scan run `run` ended: `undefined` while it is active, `null` when
  * it completed, else why it did not.
  */
-export function scanRunEnd(run: BucketScanRun): string | null | undefined {
+export function scanRunEnd(run: ScanRun): string | null | undefined {
   if (isActiveJobStatus(run.status)) return undefined;
   if (run.status === 'completed') return null;
   if (run.status === 'cancelled') return 'the scan was cancelled';

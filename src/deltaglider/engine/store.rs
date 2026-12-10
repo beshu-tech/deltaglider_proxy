@@ -654,7 +654,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         // Usage-counter accounting: capture the PRIOR object metadata (S3 PUT is
         // an upsert) so the counter nets an overwrite to +0 instead of double-
         // counting. Small TOCTOU window vs the write below is acceptable — the
-        // counter is best-effort and reconciled by Refresh.
+        // counter is best-effort and reconciled by a Rescan.
         let prior = self.prior_or_read(bucket, key, known_prior).await;
 
         // The hashes of the body: from its ingest, else computed here.

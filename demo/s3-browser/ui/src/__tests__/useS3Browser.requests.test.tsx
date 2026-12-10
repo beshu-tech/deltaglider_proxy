@@ -1,7 +1,7 @@
 /**
  * What the object browser sends while it sits on a folder (cockroach scan
- * 2026-10-10, UI findings A, C and J). Each request here costs the proxy a
- * walk of the backend: the savings chip walks the folder's whole subtree.
+ * 2026-10-10, UI findings A, C and J). The savings chip reads the folder's
+ * newest scan from the census; the read never starts a scan.
  *
  * - The savings chip loads once per folder: not on the 60 s auto-refresh,
  *   not after each bulk-delete batch, and a folder change aborts it.
@@ -13,6 +13,7 @@ import { act, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderHookWithQuery } from '../test/render';
+import { prefixUsage, usageScan } from '../test/usage';
 
 const s3 = vi.hoisted(() => ({
   /** ListObjectsV2 runs of the browsed folder. */
@@ -32,27 +33,16 @@ vi.mock('../s3client', () => ({
 import useS3Browser from '../useS3Browser';
 import { folderRowKey } from '../rowKey';
 
-const SAVINGS = '/_/api/admin/deltaspace/savings';
+const SAVINGS = '/_/api/admin/usage/releases';
 const LIST = '/_/api/admin/objects/list';
 const DELETE_JOB = '/_/api/admin/jobs';
 
-const savings = json({
-  bucket: 'releases',
-  prefix: 'builds/',
-  totals: {
-    original_bytes: 100,
-    stored_bytes: 10,
-    reference_bytes: 5,
-    delta_stored_bytes: 5,
-    passthrough_bytes: 0,
-    reference_count: 1,
-    delta_count: 2,
-    passthrough_count: 0,
-  },
-  savings_percentage: 90,
-  truncated: false,
-  computed_at: '2026-10-10T00:00:00Z',
-});
+const savings = () =>
+  json(
+    prefixUsage('releases', 'builds/', {
+      scan: usageScan({ prefix: 'builds/', logical_bytes: 100, stored_bytes: 10, reference_bytes: 5, savings_percentage: 90 }),
+    }),
+  );
 
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {

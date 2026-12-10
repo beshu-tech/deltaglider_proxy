@@ -5,6 +5,7 @@
 import { act, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { json, mockFetch } from '../test/fetchMock';
+import { prefixUsage } from '../test/usage';
 import { renderHookWithQuery } from '../test/render';
 import { qk } from '../queries/keys';
 
@@ -39,7 +40,7 @@ beforeEach(() => {
   s3.lists = 0;
   s3.keys = ['a.zip', 'b.zip', 'c.zip'];
   s3.gate = null;
-  mockFetch().on('GET', '/_/api/admin/deltaspace/savings', json({ totals: {}, savings_percentage: null }));
+  mockFetch().on('GET', '/_/api/admin/usage/releases', json(prefixUsage('releases')));
   Object.defineProperty(document, 'hidden', { configurable: true, value: false });
 });
 afterEach(() => vi.unstubAllGlobals());

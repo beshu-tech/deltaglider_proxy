@@ -482,31 +482,20 @@ pub(crate) async fn check_quota_for_write(
 }
 
 /// The STORED bytes a quota check counts (delta baselines included; the
-/// LOGICAL size is the wrong figure for a storage quota).
-///
-/// The O(1) running counter (`census`) is trusted only after a full
-/// scan stamped its row (`last_scan_at`). A never-scanned row holds only
-/// the writes since the counter started: data that was in the bucket before
-/// (a bucket adopted in place, data from before the counter, writes through
-/// another instance) is missing, and the bucket could grow past its quota
-/// by all of it. Then the usage scanner's size counts too (a cached scan,
-/// up to 5 minutes old; a missing one starts a background scan), and the
-/// larger of the two wins. With neither source warm the write is let
-/// through optimistically.
+/// LOGICAL size is the wrong figure for a storage quota), by THE rule
+/// `census::quota_used_from`. When the census row is not trusted, the
+/// check asks for a whole-bucket `scan` job (at most once per
+/// `DGP_USAGE_CACHE_TTL_SECS`); the write never waits for it. No census
+/// (no jobs DB): the write is let through.
 fn quota_used(state: &Arc<AppState>, bucket: &str) -> Option<u64> {
-    let row = state
-        .census
-        .as_ref()
-        .and_then(|u| u.read(bucket).ok().flatten());
-    if let Some(row) = row.filter(|r| r.last_scan_at.is_some()) {
-        return Some(row.stored_bytes);
+    let census = state.census.as_ref()?;
+    let ttl = crate::config::tuning::current().usage_cache_ttl_secs;
+    let q = census.quota_used(bucket, crate::replication::current_unix_seconds(), ttl);
+    let every = std::time::Duration::from_secs(ttl.clamp(1, 60) as u64);
+    if q.wants_scan && census.quota_scan_due(bucket, std::time::Instant::now(), every) {
+        crate::api::admin::bucket_scan::request_quota_scan(state, bucket);
     }
-    let counted = row.map(|r| r.stored_bytes);
-    let scanned = state
-        .usage_scanner
-        .get_or_scan(state, bucket, "")
-        .map(|u| u.stored_size);
-    counted.max(scanned)
+    q.used
 }
 
 /// 1024-based, so IEC labels: the quota field in the admin GUI says GiB.
@@ -830,11 +819,33 @@ mod write_path_tests {
         put(&f.state, "a.jpg", 20)
             .await
             .expect("no usage known yet");
+        // The quota check queued a whole-bucket scan job; the worker runs it.
+        let db = f.state.jobs_db.clone().unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while f.state.usage_scanner.get("b", "").is_none() {
+        let job = loop {
+            let active = db
+                .lock()
+                .await
+                .jobs()
+                .oneoff_latest_by(crate::jobs::Kind::Scan, "totals:b", true)
+                .unwrap();
+            if let Some(job) = active {
+                break job;
+            }
             assert!(tokio::time::Instant::now() < deadline, "no usage scan");
             tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        };
+        assert_eq!(job.origin, "quota");
+        let spec = crate::census::scan::MeasureSpec {
+            bucket: "b",
+            prefix: "",
+            quiet_only: true,
+            repeat_wait: Duration::from_millis(20),
+            run_id: job.id,
+        };
+        crate::census::scan::measure(&f.state, &spec, |_, _| {})
+            .await
+            .unwrap();
         assert!(
             put(&f.state, "c.jpg", 20).await.is_err(),
             "the never-scanned counter (20 B) hid the 90 B the counter never saw"
@@ -848,7 +859,7 @@ mod write_path_tests {
         let f = fixture(100).await;
         put(&f.state, "k.jpg", 10).await.unwrap();
         put(&f.state, "big.jpg", 90).await.unwrap();
-        // A Refresh: the counter row is ground truth now.
+        // A Rescan: the counter row is ground truth now.
         let engine = f.state.engine.load();
         let mut totals = SavingsTotals::default();
         for k in ["k.jpg", "big.jpg"] {

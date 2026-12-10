@@ -1,284 +1,238 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Usage scanner handlers: scan_usage, get_usage, plus the
-//! O(1) bucket-usage COUNTER (`get_bucket_usage`) and its full-scan
-//! `refresh_bucket_usage` (the dashboard bucket scan, joined or started).
+//! The usage API: what the census knows of each bucket and folder.
+//!
+//! - `GET /_/api/admin/usage`: every bucket: its census row (live), its
+//!   newest whole-bucket snapshot and its running whole-bucket scan.
+//! - `GET /_/api/admin/usage/{bucket}?prefix=P`: one folder: its snapshot,
+//!   the snapshots of the folders directly below it, its running scan and
+//!   newest run; for the whole bucket also the census row.
+//!
+//! A scan starts at `POST /jobs {kind: "scan", params: {bucket, prefix}}`.
+//! No read starts one, and no reader keeps a cache.
 
-use super::path_guard::{AdminBucket, AdminObjectPath};
-use crate::api::admin::extract::{AdminJson, AdminQuery};
-use axum::{
-    extract::{Path, State},
-    http::StatusCode,
-    response::IntoResponse,
-    Json,
-};
-use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use axum::extract::{Path, State};
+use axum::Json;
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+
+use super::bucket_scan::{lease_key, parse_params, progress_of, RunRef, ScanWhat};
+use super::extract::AdminQuery;
+use super::path_guard::{AdminBucket, AdminObjectPath};
 use super::{AdminError, AdminState};
+use crate::census::{CensusRow, Snapshot};
+use crate::jobs::Kind;
 
 #[derive(Deserialize)]
-pub struct ScanUsageRequest {
-    bucket: AdminBucket,
-    prefix: Option<AdminObjectPath>,
+pub struct PrefixQuery {
+    #[serde(default)]
+    prefix: AdminObjectPath,
 }
 
-#[derive(Deserialize)]
-pub struct UsageQuery {
-    bucket: AdminBucket,
-    prefix: Option<AdminObjectPath>,
+/// PURE: the census row fields of a bucket's answer. No row reads as zeros
+/// and `never_scanned`.
+fn counter_fields(body: &mut serde_json::Value, row: Option<&CensusRow>) {
+    let (count, logical, stored, last) = row.map_or((0, 0, 0, None), |r| {
+        (
+            r.object_count,
+            r.logical_bytes,
+            r.stored_bytes,
+            r.last_scan_at,
+        )
+    });
+    body["object_count"] = count.into();
+    body["logical_bytes"] = logical.into();
+    body["stored_bytes"] = stored.into();
+    body["savings_percentage"] = crate::census::savings_pct(logical, stored).into();
+    body["last_scan_at"] = last.into();
+    body["never_scanned"] = last.is_none().into();
 }
 
-/// POST /_/api/admin/usage/scan — trigger a background usage scan.
-pub async fn scan_usage(
+fn iso(secs: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp(secs, 0).unwrap_or_default()
+}
+
+/// PURE: the answer for one snapshot at `now` (unix seconds).
+fn snapshot_json(s: &Snapshot, now: i64) -> serde_json::Value {
+    let t = &s.totals;
+    serde_json::json!({
+        "prefix": s.prefix,
+        "object_count": t.user_visible_count(),
+        "logical_bytes": t.original_bytes,
+        "stored_bytes": t.stored_bytes,
+        "reference_bytes": t.reference_bytes,
+        "savings_percentage": t.savings_percentage(),
+        "estimated": s.estimated,
+        "started_at": iso(s.started_at),
+        "scanned_at": iso(s.scanned_at),
+        "age_seconds": now.saturating_sub(s.scanned_at).max(0),
+        "job_id": s.run_id,
+        "totals": t,
+    })
+}
+
+/// The answer of `bucket` in `buckets`: a new one reads as no row, no scan.
+fn slot<'m>(
+    buckets: &'m mut BTreeMap<String, serde_json::Value>,
+    bucket: &str,
+) -> &'m mut serde_json::Value {
+    buckets.entry(bucket.to_string()).or_insert_with(|| {
+        let mut body = serde_json::json!({ "bucket": bucket, "scan": null, "running": null });
+        counter_fields(&mut body, None);
+        body
+    })
+}
+
+fn census_error(e: rusqlite::Error) -> AdminError {
+    AdminError::internal(format!("census read failed: {e}"))
+}
+
+/// `GET /_/api/admin/usage`: every bucket that a client may address and
+/// that the census or a scan knows.
+pub async fn get_all_usage(
     State(state): State<Arc<AdminState>>,
-    AdminJson(req): AdminJson<ScanUsageRequest>,
-) -> axum::response::Response {
-    let bucket = match req.bucket.admit(&state) {
-        Ok(b) => b,
-        Err(e) => return e.into_response(),
+) -> Result<Json<serde_json::Value>, AdminError> {
+    let Some(census) = state.s3_state.census.as_ref() else {
+        return Ok(Json(serde_json::json!({ "disabled": true })));
     };
-    let prefix = req.prefix.unwrap_or_default().into_string();
-    let started =
-        state
-            .usage_scanner
-            .enqueue_scan(bucket.into_string(), prefix, state.s3_state.clone());
-    if started {
-        (
-            StatusCode::ACCEPTED,
-            Json(serde_json::json!({"status": "scan_started"})),
-        )
-            .into_response()
-    } else {
-        (
-            StatusCode::ACCEPTED,
-            Json(serde_json::json!({"status": "scan_already_running"})),
-        )
-            .into_response()
+    let engine = state.s3_state.engine.load();
+    let registry = engine.bucket_policy_registry();
+    let visible =
+        |b: &str| !crate::census::is_transient_bucket(b) && registry.client_bucket(b).is_ok();
+    let now = crate::replication::current_unix_seconds();
+    let mut buckets: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    for (bucket, row) in census.read_all().map_err(census_error)? {
+        if visible(&bucket) {
+            counter_fields(slot(&mut buckets, &bucket), Some(&row));
+        }
     }
-}
-
-/// GET /_/api/admin/usage?bucket=X&prefix=Y — return cached usage entry.
-pub async fn get_usage(
-    State(state): State<Arc<AdminState>>,
-    AdminQuery(q): AdminQuery<UsageQuery>,
-) -> impl IntoResponse {
-    let bucket = match q.bucket.admit(&state) {
-        Ok(b) => b,
-        Err(e) => return e.into_response(),
-    };
-    let prefix = q.prefix.unwrap_or_default();
-    match state.usage_scanner.get(&bucket, &prefix) {
-        Some(entry) => (StatusCode::OK, Json(serde_json::json!(entry))).into_response(),
-        None => {
-            // "Not cached yet" is an expected state (no scan has run, or the
-            // result expired), NOT an error. Returning 404 made the browser log
-            // a red network error for a benign condition. Return 200 with
-            // `cached: false` so the client can treat it as "no data yet"
-            // without a console trace. (Mirrors the reasoning behind
-            // delta_efficiency's 202 — 404/"not found" is the wrong semantic.)
-            //
-            // A scan that failed a short time ago answers its error, so the
-            // client stops polling and shows why (a failed scan caches no
-            // result: without this it read as "not yet" until a timeout).
-            let scanning = state.usage_scanner.is_scanning(&bucket, &prefix);
-            let mut body = serde_json::json!({"cached": false, "scanning": scanning});
-            if let Some(error) = state.usage_scanner.failure(&bucket, &prefix) {
-                body["error"] = serde_json::Value::String(error);
+    for (bucket, snap) in census.bucket_snapshots().map_err(census_error)? {
+        if visible(&bucket) {
+            slot(&mut buckets, &bucket)["scan"] = snapshot_json(&snap, now);
+        }
+    }
+    if let Some(db) = &state.jobs_db {
+        for run in db.lock().await.jobs().oneoff_active_of_kind(Kind::Scan)? {
+            match parse_params(run.params.as_deref()) {
+                Ok(p)
+                    if p.what == ScanWhat::Totals && p.prefix.is_empty() && visible(&p.bucket) =>
+                {
+                    slot(&mut buckets, &p.bucket)["running"] =
+                        serde_json::to_value(progress_of(&run)).unwrap_or_default();
+                }
+                _ => {}
             }
-            (StatusCode::OK, Json(body)).into_response()
         }
     }
+    Ok(Json(serde_json::json!({
+        "buckets": buckets.into_values().collect::<Vec<_>>(),
+    })))
 }
 
-/// JSON body of the O(1) bucket-usage counter.
-fn usage_json(bucket: &str, row: Option<crate::census::CensusRow>) -> serde_json::Value {
-    match row {
-        Some(r) => {
-            serde_json::json!({
-                "bucket": bucket,
-                "object_count": r.object_count,
-                "logical_bytes": r.logical_bytes,
-                "stored_bytes": r.stored_bytes,
-                "savings_percentage": r.savings_pct(),
-                "last_scan_at": r.last_scan_at,
-                "never_scanned": r.last_scan_at.is_none(),
-            })
-        }
-        // No row yet: report zeros + never_scanned so the UI nudges a Refresh.
-        None => serde_json::json!({
-            "bucket": bucket,
-            "object_count": 0,
-            "logical_bytes": 0,
-            "stored_bytes": 0,
-            "savings_percentage": serde_json::Value::Null,
-            "last_scan_at": serde_json::Value::Null,
-            "never_scanned": true,
-        }),
-    }
-}
-
-/// GET /_/api/admin/usage/bucket/:bucket — O(1) counter read (no scan).
+/// `GET /_/api/admin/usage/{bucket}?prefix=P`.
 pub async fn get_bucket_usage(
     State(state): State<Arc<AdminState>>,
     Path(bucket): Path<AdminBucket>,
+    AdminQuery(q): AdminQuery<PrefixQuery>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     let bucket = bucket.admit(&state)?;
-    let Some(usage) = state.s3_state.census.as_ref() else {
+    let prefix = q.prefix.into_string();
+    let Some(census) = state.s3_state.census.as_ref() else {
         return Ok(Json(
-            serde_json::json!({"bucket": bucket, "disabled": true}),
+            serde_json::json!({ "bucket": bucket, "prefix": prefix, "disabled": true }),
         ));
     };
-    let row = usage
-        .read(&bucket)
-        .map_err(|e| AdminError::internal(e.to_string()))?;
-    Ok(Json(usage_json(&bucket, row)))
-}
-
-/// GET /_/api/admin/usage/buckets — the O(1) counters of every bucket in
-/// one answer (the analytics dashboard), instead of one request per bucket.
-pub async fn get_all_bucket_usage(
-    State(state): State<Arc<AdminState>>,
-) -> Result<Json<serde_json::Value>, AdminError> {
-    all_usage_json(&state.s3_state)
-        .map(Json)
-        .map_err(AdminError::internal)
-}
-
-/// `{ buckets: [<counter of each bucket>] }`: every bucket the counter
-/// knows that a client may address (no transient migrate route, no
-/// reserved bucket). A bucket with no counter row is left out; the
-/// dashboard shows it as 0, as a `never_scanned` row of zeros.
-fn all_usage_json(s3_state: &crate::api::handlers::AppState) -> Result<serde_json::Value, String> {
-    let Some(usage) = s3_state.census.as_ref() else {
-        return Ok(serde_json::json!({"disabled": true}));
-    };
-    let engine = s3_state.engine.load();
-    let registry = engine.bucket_policy_registry();
-    let buckets: Vec<serde_json::Value> = usage
-        .read_all()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .filter(|(bucket, _)| {
-            !crate::census::is_transient_bucket(bucket) && registry.client_bucket(bucket).is_ok()
-        })
-        .map(|(bucket, row)| usage_json(&bucket, Some(row)))
-        .collect();
-    Ok(serde_json::json!({ "buckets": buckets }))
-}
-
-/// POST /_/api/admin/usage/refresh?bucket=X — scan the whole bucket and
-/// overwrite the counter with ground truth. The scan is a `scan` job
-/// (`bucket_scan.rs`): one active per bucket, cancellable like any job and
-/// run by the worker, so a second Refresh, a reload or a second admin joins
-/// the running scan instead of starting another. Answers when the scan ends.
-pub async fn refresh_bucket_usage(
-    State(state): State<Arc<AdminState>>,
-    headers: axum::http::HeaderMap,
-    AdminQuery(q): AdminQuery<UsageQuery>,
-) -> Result<Json<serde_json::Value>, AdminError> {
-    let bucket = q.bucket.admit(&state)?;
-    let Some(usage) = state.s3_state.census.as_ref() else {
-        return Ok(Json(
-            serde_json::json!({"bucket": bucket, "disabled": true}),
-        ));
-    };
-    let end = super::bucket_scan::run_to_end(&state, &headers, &bucket).await?;
-    let row = usage
-        .read(&bucket)
-        .map_err(|e| AdminError::internal(e.to_string()))?;
-    refresh_answer(&bucket, row, end)
-        .map(Json)
-        .map_err(AdminError::internal)
-}
-
-/// PURE: the Refresh answer: the counter row. An `estimated` scan (a size it
-/// could not read) kept the counter: the answer is the kept row with
-/// `estimated: true` and the scan's numbers in `estimate`.
-fn refresh_answer(
-    bucket: &str,
-    row: Option<crate::census::CensusRow>,
-    end: super::bucket_scan::ScanEnd,
-) -> Result<serde_json::Value, String> {
-    let result = match end {
-        super::bucket_scan::ScanEnd::Failed(e) => return Err(e),
-        super::bucket_scan::ScanEnd::Completed(r) => r,
-    };
-    let estimated = result.as_ref().is_some_and(|r| r.estimated);
-    let mut body = usage_json(bucket, row);
-    body["estimated"] = serde_json::Value::Bool(estimated);
-    if let Some(r) = result.filter(|r| r.estimated) {
-        body["estimate"] = serde_json::json!({
-            "object_count": r.total_objects,
-            "logical_bytes": r.total_original_bytes,
-            "stored_bytes": r.total_stored_bytes,
-        });
+    let now = crate::replication::current_unix_seconds();
+    let mut body = serde_json::json!({ "bucket": bucket, "prefix": prefix });
+    if prefix.is_empty() {
+        counter_fields(
+            &mut body,
+            census.read(&bucket).map_err(census_error)?.as_ref(),
+        );
     }
-    Ok(body)
+    body["scan"] = match census.snapshot(&bucket, &prefix).map_err(census_error)? {
+        Some(s) => snapshot_json(&s, now),
+        None => serde_json::Value::Null,
+    };
+    body["children"] = census
+        .child_snapshots(&bucket, &prefix)
+        .map_err(census_error)?
+        .iter()
+        .map(|s| snapshot_json(s, now))
+        .collect();
+    let run = match &state.jobs_db {
+        Some(db) => db.lock().await.jobs().oneoff_latest_by(
+            Kind::Scan,
+            &lease_key(&bucket, ScanWhat::Totals, &prefix),
+            false,
+        )?,
+        None => None,
+    };
+    body["running"] = match run.as_ref().filter(|r| r.status.is_active()) {
+        Some(r) => serde_json::to_value(progress_of(r)).unwrap_or_default(),
+        None => serde_json::Value::Null,
+    };
+    body["last_run"] = match &run {
+        Some(r) => serde_json::to_value(RunRef::of(r)).unwrap_or_default(),
+        None => serde_json::Value::Null,
+    };
+    Ok(Json(body))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::admin::bucket_scan::{ScanEnd, ScanResult};
-    use crate::usage_scanner::test_support::counted_state;
+    use crate::deltaglider::SavingsTotals;
 
-    fn result(estimated: bool) -> ScanResult {
-        ScanResult {
-            bucket: "b".into(),
-            total_objects: 5,
-            total_original_bytes: 500,
-            total_stored_bytes: 50,
-            total_reference_bytes: 0,
-            savings_percentage: 90.0,
-            started_at: chrono::Utc::now(),
-            completed_at: chrono::Utc::now(),
-            duration_ms: 0,
-            estimated,
-            job_id: 1,
-        }
-    }
-
-    /// Cockroach scan (accounting.md "Refresh saves HEAD-failure stubs"): an
-    /// estimate answers the kept counter, flagged, with the scan's numbers
-    /// beside it; a failed scan is an error.
-    #[tokio::test]
-    async fn the_refresh_answer_flags_an_estimate() {
-        let (_state, _fake, _, usage) = counted_state().await;
-        usage.apply_delta("b", 3, 300, 30);
-        usage.flush_pending();
-        let row = || usage.read("b").unwrap();
-        let body = refresh_answer("b", row(), ScanEnd::Completed(Some(result(true)))).unwrap();
-        assert_eq!(body["estimated"], true, "{body}");
-        assert_eq!(body["object_count"], 3, "the kept counter: {body}");
-        assert_eq!(body["estimate"]["object_count"], 5, "{body}");
-        let body = refresh_answer("b", row(), ScanEnd::Completed(Some(result(false)))).unwrap();
-        assert_eq!(body["estimated"], false, "{body}");
-        assert!(body.get("estimate").is_none(), "{body}");
-        let err = refresh_answer("b", row(), ScanEnd::Failed("boom".into())).unwrap_err();
-        assert_eq!(err, "boom");
-    }
-
-    /// P8.8a: one request answers the counters of every bucket.
-    #[tokio::test]
-    async fn all_bucket_counters_in_one_answer() {
-        let (state, _fake, _, usage) = counted_state().await;
-        usage.apply_delta("b", 3, 300, 30);
-        usage.apply_delta("other", 1, 10, 10);
-        usage.flush_pending();
-        let body = all_usage_json(&state).unwrap();
-        let mut rows: Vec<(String, u64)> = body["buckets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| {
-                (
-                    r["bucket"].as_str().unwrap().to_string(),
-                    r["object_count"].as_u64().unwrap(),
-                )
+    #[test]
+    fn a_missing_row_reads_as_zeros_never_scanned() {
+        let mut body = serde_json::json!({});
+        counter_fields(&mut body, None);
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "object_count": 0, "logical_bytes": 0, "stored_bytes": 0,
+                "savings_percentage": null, "last_scan_at": null, "never_scanned": true,
             })
-            .collect();
-        rows.sort();
-        assert_eq!(rows, [("b".to_string(), 3), ("other".to_string(), 1)]);
+        );
+        let row = CensusRow {
+            object_count: 3,
+            logical_bytes: 300,
+            stored_bytes: 30,
+            last_scan_at: Some(7),
+        };
+        counter_fields(&mut body, Some(&row));
+        assert_eq!(body["never_scanned"], false);
+        assert_eq!(body["savings_percentage"], 90.0);
+    }
+
+    #[test]
+    fn a_snapshot_answers_its_totals_and_age() {
+        let s = Snapshot {
+            prefix: "v1/".into(),
+            totals: SavingsTotals {
+                original_bytes: 1000,
+                stored_bytes: 100,
+                reference_bytes: 60,
+                reference_count: 1,
+                delta_count: 4,
+                ..Default::default()
+            },
+            estimated: true,
+            started_at: 1_700_000_000,
+            scanned_at: 1_700_000_010,
+            run_id: 9,
+        };
+        let v = snapshot_json(&s, 1_700_000_070);
+        assert_eq!(v["object_count"], 4, "references are not objects");
+        assert_eq!(v["age_seconds"], 60);
+        assert_eq!(v["savings_percentage"], 90.0);
+        assert_eq!(v["estimated"], true);
+        assert_eq!(v["job_id"], 9);
+        assert_eq!(v["scanned_at"], "2023-11-14T22:13:30Z");
+        assert_eq!(v["totals"]["delta_count"], 4);
     }
 }

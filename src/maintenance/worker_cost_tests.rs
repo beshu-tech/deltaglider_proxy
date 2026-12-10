@@ -753,7 +753,6 @@ async fn the_worker_drains_at_start_and_wakes_when_a_row_comes_due() {
             iam: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
                 crate::iam::IamState::deny_all(),
             )),
-            savings: Default::default(),
             admission: crate::admission::build_shared_chain_from_parts(&Default::default(), &[]),
         },
     );

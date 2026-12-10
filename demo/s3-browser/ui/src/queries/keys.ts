@@ -82,12 +82,14 @@ export const qk = {
   metrics: () => ['metrics'] as const,
   deltaEfficiency: (bucket: string, minDeltas: number) => ['delta-efficiency', bucket, minDeltas] as const,
   bucketScans: {
-    status: () => ['bucket-scans', 'status'] as const,
     buckets: () => ['bucket-scans', 'buckets'] as const,
-    /** NOT under `bucket-usage`: a per-bucket usage refresh must not refetch every counter. */
+    /** NOT under `bucket-usage`: a per-bucket usage read must not refetch every bucket. */
     usage: () => ['bucket-scans', 'usage'] as const,
   },
+  /** `GET /usage/{bucket}` of the bucket root. */
   bucketUsage: (bucket: string) => ['bucket-usage', bucket] as const,
+  /** `GET /usage/{bucket}?prefix=` of a folder: its scan and its children. */
+  folderUsage: (bucket: string, prefix: string) => ['bucket-usage', bucket, 'folder', prefix] as const,
 
   // ── Jobs (replication / lifecycle / reencrypt / migrate) ────────
   jobs: {

@@ -623,21 +623,28 @@ async fn test_admin_inputs_refuse_path_escapes() {
         .await
         .unwrap();
     assert_eq!(r.status().as_u16(), 400, "zip");
-    let r = admin
-        .post(format!("{ep}/_/api/admin/usage/scan"))
-        .json(&json!({ "bucket": "/tmp", "prefix": "" }))
-        .send()
-        .await
-        .unwrap();
+    let r = common::start_job(
+        &admin,
+        &ep,
+        "scan",
+        json!({ "bucket": "/tmp", "prefix": "" }),
+    )
+    .await;
     assert!(r.status().is_client_error(), "usage scan: {}", r.status());
+    let r = common::start_job(
+        &admin,
+        &ep,
+        "scan",
+        json!({ "bucket": bucket, "prefix": "../../" }),
+    )
+    .await;
+    assert!(r.status().is_client_error(), "folder scan: {}", r.status());
     let r = admin
-        .get(format!(
-            "{ep}/_/api/admin/deltaspace/savings?bucket={bucket}&prefix=..%2F..%2F"
-        ))
+        .get(format!("{ep}/_/api/admin/usage/{bucket}?prefix=..%2F..%2F"))
         .send()
         .await
         .unwrap();
-    assert!(r.status().is_client_error(), "savings: {}", r.status());
+    assert!(r.status().is_client_error(), "usage read: {}", r.status());
 }
 
 /// S5 (CSRF): the session cookie is SameSite=Strict, which does not stop a

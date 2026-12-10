@@ -588,7 +588,7 @@ mod tests {
     }
 
     fn facts_lists(fake: &FakeS3) -> usize {
-        crate::usage_scanner::test_support::facts_lists(fake)
+        crate::census::test_support::facts_lists(fake)
     }
 
     /// A client LIST page (the only kind that HEADs its misses inline).

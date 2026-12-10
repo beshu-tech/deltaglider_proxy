@@ -3,12 +3,12 @@ import { ClockCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined }
 import { useColors } from '../ThemeContext';
 import { formatBytes, relativeTime, noun } from '../utils';
 import { fmtNum } from './dashboard/chartDefaults';
-import type { BucketScanProgress } from '../adminApi';
+import type { QueueProgress } from '../hooks/useBucketScanQueue';
 import { scanCallToAction } from '../scanQueue';
 
 interface ScanStatusBannerProps {
   colors: ReturnType<typeof useColors>;
-  liveProgress: BucketScanProgress | null;
+  liveProgress: QueueProgress | null;
   queue: string[];
   /** Count of buckets that have a cached scan (subset of bucketCount). */
   cachedCount: number;

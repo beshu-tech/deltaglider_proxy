@@ -225,10 +225,8 @@ async fn admin_jobs_and_scans_refuse_the_coordination_bucket() {
     // lists the bucket, or rewrites its references.
     for (what, request) in [
         (
-            "scan status",
-            admin.get(format!(
-                "{ep}/_/api/admin/diagnostics/scan/status?bucket={SYNC}"
-            )),
+            "usage read",
+            admin.get(format!("{ep}/_/api/admin/usage/{SYNC}")),
         ),
         (
             "delta-efficiency read",
@@ -237,8 +235,8 @@ async fn admin_jobs_and_scans_refuse_the_coordination_bucket() {
             )),
         ),
         (
-            "savings",
-            admin.get(format!("{ep}/_/api/admin/deltaspace/savings?bucket={SYNC}")),
+            "folder usage read",
+            admin.get(format!("{ep}/_/api/admin/usage/{SYNC}?prefix=a/")),
         ),
     ] {
         let r = request.send().await.unwrap();

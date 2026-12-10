@@ -31,6 +31,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::{debug, warn};
 
+pub mod scan;
+mod snapshot;
+#[cfg(test)]
+pub(crate) mod test_support;
+pub(crate) use snapshot::SNAPSHOT_SCHEMA;
+pub use snapshot::{Measured, Snapshot};
+
 /// The census table, in the jobs DB. `last_scan_at`: see [`CensusRow`];
 /// `baselined`: a scan ever set the row (a negative column is a miscount).
 pub(crate) const CENSUS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS census (
@@ -72,6 +79,40 @@ pub fn savings_pct(logical_bytes: u64, stored_bytes: u64) -> Option<f64> {
     Some(((1.0 - stored_bytes as f64 / logical_bytes as f64) * 100.0).clamp(0.0, 99.99))
 }
 
+/// What the quota check of a bucket counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuotaUse {
+    /// The stored bytes; `None` = nothing known, the write goes through.
+    pub used: Option<u64>,
+    /// No trusted row, and no snapshot younger than the TTL: ask for a scan.
+    pub wants_scan: bool,
+}
+
+/// PURE: THE quota rule. A stamped row is the count. Otherwise the row
+/// holds only the writes since the counter started (data from before is
+/// missing), so the larger of the row and the newest whole-bucket snapshot
+/// counts, and a scan is due when the snapshot is missing or older than
+/// `ttl_secs`.
+pub fn quota_used_from(
+    row: Option<&CensusRow>,
+    snapshot: Option<&Snapshot>,
+    now: i64,
+    ttl_secs: i64,
+) -> QuotaUse {
+    if let Some(r) = row.filter(|r| r.last_scan_at.is_some()) {
+        return QuotaUse {
+            used: Some(r.stored_bytes),
+            wants_scan: false,
+        };
+    }
+    let counted = row.map(|r| r.stored_bytes);
+    let scanned = snapshot.map(|s| s.totals.stored_bytes);
+    QuotaUse {
+        used: counted.max(scanned),
+        wants_scan: snapshot.is_none_or(|s| now.saturating_sub(s.scanned_at) >= ttl_secs),
+    }
+}
+
 impl CensusRow {
     /// This row's savings % (see [`savings_pct`]).
     pub fn savings_pct(&self) -> Option<f64> {
@@ -82,7 +123,7 @@ impl CensusRow {
 /// The (count, logical, stored) delta a single object contributes, signed.
 ///
 /// Mirrors [`SavingsTotals::accumulate`] EXACTLY so the inline counter and the
-/// Refresh scan can never diverge by interpretation: a Reference is on-disk
+/// whole-bucket scan can never diverge by interpretation: a Reference is on-disk
 /// bytes only (not user-visible → no count, no logical); a Delta stores its
 /// `delta_size`; a Passthrough stores its `file_size`. `sign` is +1 on create,
 /// -1 on delete.
@@ -109,24 +150,26 @@ pub fn usage_delta_for(meta: &FileMetadata, sign: i8) -> (i64, i64, i64) {
 ///
 /// - `read`/`read_all` merge pending deltas OVER the stored row, so a read
 ///   is exact even before a flush.
-/// - `overwrite_from_scan` (Refresh) replaces the row with the scan totals
+/// - `overwrite_from_scan` (Rescan) replaces the row with the scan totals
 ///   plus the deltas journaled since `begin_scan`: stale deltas from before
 ///   the scan are superseded, writes during the scan are kept.
 ///
 /// Durability is unchanged from the old write-through shape: this DB is a
 /// best-effort derived counter (WAL + `synchronous=NORMAL`, failures are
-/// warn-and-continue, drift is repairable by Refresh). A crash now loses at
+/// warn-and-continue, drift is repairable by Rescan). A crash now loses at
 /// most the un-flushed pending map — the same class of loss a power cut
 /// already caused, just with a slightly larger window.
 pub struct Census {
     conn: Mutex<Connection>,
     /// Un-flushed net deltas keyed by bucket, plus the journal of each
-    /// Refresh scan that runs on the bucket.
+    /// whole-bucket scan that runs on the bucket.
     pending: DashMap<String, Pending>,
     /// Source of [`ScanTicket`] ids.
     next_scan: AtomicU64,
     /// Woken when a [`WriteWindow`] ends ([`Self::wait_windows_closed`]).
     window_closed: tokio::sync::Notify,
+    /// When the quota check last asked for a scan of each bucket.
+    quota_scans: Mutex<std::collections::HashMap<String, std::time::Instant>>,
 }
 
 /// A signed (count, logical, stored) delta — the triple `apply_delta` takes.
@@ -144,7 +187,7 @@ struct Pending {
     /// Not yet flushed to SQLite.
     delta: Triple,
     /// A write with an unknown net change skipped its delta: the row needs
-    /// a Refresh. Not yet flushed (the flush clears `last_scan_at`).
+    /// a Rescan. Not yet flushed (the flush clears `last_scan_at`).
     recount: bool,
     /// Per running scan (ticket id): every change since that scan started,
     /// flushed or not. One shard lock guards all fields, so a change can
@@ -164,7 +207,7 @@ impl Pending {
     }
 }
 
-/// The changes of a bucket since one Refresh scan started.
+/// The changes of a bucket since one whole-bucket scan started.
 #[derive(Debug, Default, Clone, Copy)]
 struct Journal {
     delta: Triple,
@@ -176,7 +219,7 @@ struct Journal {
     recount: bool,
 }
 
-/// A Refresh scan in flight, from [`Census::begin_scan`]. Consumed by
+/// A whole-bucket scan in flight, from [`Census::begin_scan`]. Consumed by
 /// [`Census::overwrite_from_scan`]; a dropped ticket (failed scan)
 /// removes its journal.
 pub struct ScanTicket<'a> {
@@ -295,6 +338,7 @@ impl Census {
             pending: DashMap::new(),
             next_scan: AtomicU64::new(0),
             window_closed: tokio::sync::Notify::new(),
+            quota_scans: Mutex::default(),
         }
     }
 
@@ -314,6 +358,7 @@ impl Census {
         )?;
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
         conn.execute_batch(CENSUS_SCHEMA)?;
+        conn.execute_batch(snapshot::SNAPSHOT_SCHEMA)?;
         adopt_legacy_usage_db(&conn, &legacy_usage_db_path(jobs_db));
         Ok(Self::with_conn(conn))
     }
@@ -323,6 +368,7 @@ impl Census {
     pub fn in_memory() -> Result<Self, rusqlite::Error> {
         let conn = crate::sqlite_open::open_in_memory()?;
         conn.execute_batch(CENSUS_SCHEMA)?;
+        conn.execute_batch(snapshot::SNAPSHOT_SCHEMA)?;
         Ok(Self::with_conn(conn))
     }
 
@@ -348,10 +394,10 @@ impl Census {
         }
     }
 
-    /// Mark a bucket's row for a Refresh: a write changed the bucket by an
+    /// Mark a bucket's row for a Rescan: a write changed the bucket by an
     /// unknown amount (its prior-object read failed) and recorded no delta.
     /// The flush clears `last_scan_at`, so the row reads as not scanned: the
-    /// UI asks for a Refresh and the quota gate stops trusting the row.
+    /// UI asks for a Rescan and the quota gate stops trusting the row.
     /// Like `apply_delta`, never touches SQLite.
     pub fn mark_for_recount(&self, bucket: &str) {
         if is_transient_bucket(bucket) {
@@ -471,7 +517,7 @@ impl Census {
             if scanned && (oc < 0 || lb < 0 || sb < 0) {
                 warn!(
                     "census: counter for '{}' went negative (count={}, logical={}, stored={}) — \
-                     an upstream mutation was miscounted; run Refresh to reconcile",
+                     an upstream mutation was miscounted; run a Rescan to reconcile",
                     bucket, oc, lb, sb
                 );
             }
@@ -513,7 +559,7 @@ impl Census {
         Some(journal)
     }
 
-    /// Start a Refresh scan of `bucket`: from now on every delta of the
+    /// Start a whole-bucket scan of `bucket`: from now on every delta of the
     /// bucket is also journaled for this scan, so
     /// [`Self::overwrite_from_scan`] can keep the writes that land while
     /// the scan runs.
@@ -714,25 +760,25 @@ impl Census {
     /// the row that this REPLACE overwrites. The bucket's un-flushed delta
     /// is dropped: its part from before the scan is superseded, its part
     /// from during the scan is in the journal. A write whose key the scan
-    /// passes after the write can count twice; a Refresh repairs it, which
-    /// is better than losing writes on every Refresh of a busy bucket. So
+    /// passes after the write can count twice; a Rescan repairs it, which
+    /// is better than losing writes on every Rescan of a busy bucket. So
     /// a busy scan leaves `last_scan_at` empty: its totals show, but the
     /// quota gate (`quota_used`) and the job progress total
-    /// (`trusted_object_count`) do not trust them. Before, a busy Refresh
+    /// (`trusted_object_count`) do not trust them. Before, a busy Rescan
     /// stamped the row, and its double count held the bucket over its quota
-    /// with no further scan.
+    /// with no further scan. `Ok(true)`: stamped.
     pub fn overwrite_from_scan(
         &self,
         ticket: ScanTicket<'_>,
         totals: &SavingsTotals,
         now: i64,
-    ) -> Result<(), rusqlite::Error> {
+    ) -> Result<bool, rusqlite::Error> {
         self.overwrite_from_scan_inner(ticket, totals, now, false)
-            .map(|_| ())
     }
 
     /// `quiet_only`: write nothing (and keep the un-flushed delta) when the
-    /// bucket changed while the scan ran. `Ok(false)`: nothing written.
+    /// bucket changed while the scan ran. `Ok(true)`: the scan was quiet, so
+    /// the row is stamped.
     fn overwrite_from_scan_inner(
         &self,
         mut ticket: ScanTicket<'_>,
@@ -776,20 +822,20 @@ impl Census {
                 scanned_at
             ],
         )?;
-        Ok(true)
+        Ok(quiet)
     }
 
     /// [`Self::overwrite_from_scan`] for a scan that nobody repeats: the
-    /// quota check's own scan of a bucket (`UsageScanner`, prefix "").
+    /// quota check's own scan of a bucket (a `scan` job with the origin `quota`).
     ///
     /// A write that lands while the scan lists can count twice in
     /// `overwrite_from_scan` (the scan may list the key AND the journal
-    /// adds its delta). An operator's Refresh repairs that. A quota scan
+    /// adds its delta). An operator's Rescan repairs that. A quota scan
     /// stamps a row that the quota check then trusts with no further scan,
     /// so a double count would hold a bucket over its quota for good. This
     /// variant stamps only a QUIET scan, one with no change of the bucket
     /// while it ran; otherwise it writes nothing, and the next quota scan
-    /// (after the scanner's TTL) tries again. `Ok(true)`: stamped.
+    /// (after `DGP_USAGE_CACHE_TTL_SECS`) tries again. `Ok(true)`: stamped.
     pub fn overwrite_from_quiet_scan(
         &self,
         ticket: ScanTicket<'_>,
@@ -799,9 +845,38 @@ impl Census {
         self.overwrite_from_scan_inner(ticket, totals, now, true)
     }
 
-    /// Forget a bucket (DeleteBucket): its row and its un-flushed changes
-    /// go. `/_/stats` sums every row, and a bucket created again under the
-    /// same name must start at zero, not scanned. A Refresh still running
+    /// The stored bytes that the quota check of `bucket` counts, and
+    /// whether it should ask for a scan (see [`quota_used_from`]).
+    pub fn quota_used(&self, bucket: &str, now: i64, ttl_secs: i64) -> QuotaUse {
+        let row = self.read(bucket).ok().flatten();
+        let snapshot = match row {
+            Some(r) if r.last_scan_at.is_some() => None,
+            _ => self.snapshot(bucket, "").ok().flatten(),
+        };
+        quota_used_from(row.as_ref(), snapshot.as_ref(), now, ttl_secs)
+    }
+
+    /// Whether the quota check of `bucket` may ask for a scan now: at most
+    /// once per `every`, so a burst of writes queues one scan.
+    pub fn quota_scan_due(
+        &self,
+        bucket: &str,
+        now: std::time::Instant,
+        every: std::time::Duration,
+    ) -> bool {
+        let mut asked = self.quota_scans.lock().unwrap();
+        match asked.get(bucket) {
+            Some(at) if now.saturating_duration_since(*at) < every => false,
+            _ => {
+                asked.insert(bucket.to_string(), now);
+                true
+            }
+        }
+    }
+
+    /// Forget a bucket (DeleteBucket): its row, its snapshots and its
+    /// un-flushed changes go. `/_/stats` sums every row, and a bucket created again under the
+    /// same name must start at zero, not scanned. A Rescan still running
     /// on the bucket keeps its journal.
     pub fn forget(&self, bucket: &str) -> Result<(), rusqlite::Error> {
         // conn → pending, the lock order of flush and read: no flush can
@@ -811,6 +886,10 @@ impl Census {
         self.pending
             .remove_if(bucket, |_, p| p.scans.is_empty() && p.windows == 0);
         conn.execute("DELETE FROM census WHERE bucket = ?1", params![bucket])?;
+        conn.execute(
+            "DELETE FROM census_prefix WHERE bucket = ?1",
+            params![bucket],
+        )?;
         Ok(())
     }
 
@@ -1561,10 +1640,10 @@ mod tests {
 
     /// A write that reaches storage before a scan lists, but records its
     /// delta after the scan started, is in the listing AND in the journal.
-    /// `overwrite_from_scan` (an operator's Refresh, which they can repeat)
+    /// `overwrite_from_scan` (an operator's Rescan, which they can repeat)
     /// counts it twice, for display, but does not stamp the row: the quota
     /// gate trusts only a stamped row, and a double count must not hold a
-    /// bucket over its quota (review 2d: the Refresh stamped it). The quota
+    /// bucket over its quota (review 2d: the Rescan stamped it). The quota
     /// scan's `overwrite_from_quiet_scan` writes nothing instead. One rule
     /// for both: only a quiet scan stamps.
     #[test]
@@ -1583,7 +1662,7 @@ mod tests {
         assert_eq!(
             (row.logical_bytes, row.last_scan_at),
             (200, None),
-            "a busy Refresh shows its totals but is not trusted"
+            "a busy Rescan shows its totals but is not trusted"
         );
 
         let db = Census::in_memory().unwrap();
@@ -1612,7 +1691,7 @@ mod tests {
         );
     }
 
-    /// H14b: a PUT or DELETE that lands while the Refresh scan runs is
+    /// H14b: a PUT or DELETE that lands while the whole-bucket scan runs is
     /// kept on top of the scan result, also when a periodic flush moves it
     /// into SQLite before the scan ends. A delta from BEFORE the scan is
     /// still superseded.
@@ -1684,7 +1763,7 @@ mod tests {
 
     // ── recount marks and forget ─────────────────────────────────────
     /// A write with an unknown net change marks the row: read and flush
-    /// both show it as not scanned until the next Refresh stamps it.
+    /// both show it as not scanned until the next Rescan stamps it.
     #[test]
     fn a_recount_mark_clears_the_scan_stamp() {
         let db = Census::in_memory().unwrap();
@@ -1707,7 +1786,7 @@ mod tests {
         assert!(db.pending.is_empty());
     }
 
-    /// A mark that arrives while a Refresh scans the bucket: the scan may
+    /// A mark that arrives while a whole-bucket scans the bucket: the scan may
     /// have missed that write's change, so its result is not stamped.
     #[test]
     fn a_recount_mark_during_a_scan_leaves_the_row_unstamped() {
@@ -1882,5 +1961,98 @@ mod census_model_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod quota_rule_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn row(stored: u64, stamped: bool) -> CensusRow {
+        CensusRow {
+            object_count: 1,
+            logical_bytes: stored,
+            stored_bytes: stored,
+            last_scan_at: stamped.then_some(1),
+        }
+    }
+
+    fn snap(stored: u64, scanned_at: i64) -> Snapshot {
+        Snapshot {
+            prefix: String::new(),
+            totals: SavingsTotals {
+                stored_bytes: stored,
+                ..Default::default()
+            },
+            estimated: false,
+            started_at: scanned_at,
+            scanned_at,
+            run_id: 1,
+        }
+    }
+
+    #[test]
+    fn the_quota_rule_table() {
+        let q = |r: Option<CensusRow>, s: Option<Snapshot>| {
+            quota_used_from(r.as_ref(), s.as_ref(), 1_000, 300)
+        };
+        let is = |used, wants_scan| QuotaUse { used, wants_scan };
+        assert_eq!(q(None, None), is(None, true), "nothing known");
+        assert_eq!(q(Some(row(5, true)), Some(snap(90, 0))), is(Some(5), false));
+        assert_eq!(q(Some(row(20, false)), None), is(Some(20), true));
+        assert_eq!(
+            q(Some(row(20, false)), Some(snap(90, 900))),
+            is(Some(90), false)
+        );
+        assert_eq!(
+            q(Some(row(95, false)), Some(snap(90, 900))),
+            is(Some(95), false)
+        );
+        assert_eq!(
+            q(None, Some(snap(90, 700))),
+            is(Some(90), true),
+            "stale snapshot"
+        );
+    }
+
+    proptest! {
+        /// A stamped row is the count. Otherwise neither source is ever
+        /// undercounted (the old rule: the larger of the row and the scan),
+        /// and a scan is asked for exactly when no young snapshot exists.
+        #[test]
+        fn the_quota_never_counts_less_than_a_source(
+            r in proptest::option::of((0u64..1 << 40, any::<bool>())),
+            s in proptest::option::of((0u64..1 << 40, 0i64..2_000)),
+        ) {
+            let r = r.map(|(b, st)| row(b, st));
+            let s = s.map(|(b, at)| snap(b, at));
+            let q = quota_used_from(r.as_ref(), s.as_ref(), 1_000, 300);
+            match r {
+                Some(r) if r.last_scan_at.is_some() => {
+                    prop_assert_eq!(q, QuotaUse { used: Some(r.stored_bytes), wants_scan: false });
+                }
+                _ => {
+                    let sources = [r.map(|r| r.stored_bytes), s.as_ref().map(|s| s.totals.stored_bytes)];
+                    for v in sources.into_iter().flatten() {
+                        prop_assert!(q.used >= Some(v));
+                    }
+                    prop_assert_eq!(q.used.is_some(), sources.iter().any(Option::is_some));
+                    let young = s.as_ref().is_some_and(|s| 1_000 - s.scanned_at < 300);
+                    prop_assert_eq!(q.wants_scan, !young);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_burst_of_writes_asks_for_one_scan() {
+        let c = Census::in_memory().unwrap();
+        let t = std::time::Instant::now();
+        let every = std::time::Duration::from_secs(60);
+        assert!(c.quota_scan_due("b", t, every));
+        assert!(!c.quota_scan_due("b", t + every / 2, every));
+        assert!(c.quota_scan_due("other", t, every));
+        assert!(c.quota_scan_due("b", t + every, every));
     }
 }

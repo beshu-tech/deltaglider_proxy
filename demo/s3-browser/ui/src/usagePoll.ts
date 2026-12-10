@@ -1,32 +1,32 @@
 /**
- * Pure decision for the folder-size ("Compute Size") result poll in
- * `useComputeSize.ts`: after each poll, continue, finish, or stop with an
- * error. Kept React-free so a unit test can check the table
+ * Pure decision for the folder-size ("Compute Size") poll in
+ * `useComputeSize.ts`: after each read of the folder's usage, continue,
+ * finish, or stop with an error. React-free, so a unit test checks the table
  * (src/__tests__/usagePoll.test.ts).
  */
 import { ApiError, isSessionExpired, normalizeUiError } from './errorHandling';
-import type { PrefixUsageLookup } from './adminApi';
+import type { PrefixUsage } from './adminApi';
+import { scanRunEnd } from './scanQueue';
 
 /** Delay between the end of one poll and the start of the next. */
 export const USAGE_POLL_INTERVAL_MS = 2000;
-/** Give up after this many polls (~5 minutes at the interval above). */
+/** Stop following after this many polls (~5 minutes at the interval above). */
 const USAGE_POLL_MAX_ATTEMPTS = 150;
 
 export type UsagePollStep = { kind: 'done' } | { kind: 'retry' } | { kind: 'fail'; error: string };
 
 /**
- * `attempt` is 1-based (the poll that just finished), after the scan was
- * asked for. A result finishes. A failed scan stops at once with its error:
- * the server caches no result for it, so polling again only waited for the
- * timeout. "No result, no scan, no failure" also stops: the scan ended and
- * its answer is gone (a tab hidden for longer than the server keeps a
- * failure). A running scan or a transient error (network, 5xx, 408, 429)
- * retries until the attempt budget runs out; an expired session or any
- * other 4xx stops at once, because polling again cannot succeed.
+ * `attempt` is 1-based (the poll that just finished); `jobId` is the scan run
+ * that the click started or joined. The run's end decides: completed is done,
+ * any other end stops with its note. A transient error (network, 5xx, 408,
+ * 429) retries until the attempt budget runs out; an expired session, any
+ * other 4xx, or an answer without usage (no admin session, no jobs database)
+ * stops at once, because polling again cannot succeed.
  */
 export function usagePollStep(
   attempt: number,
-  outcome: { result: PrefixUsageLookup } | { error: unknown },
+  jobId: number,
+  outcome: { result: PrefixUsage | null } | { error: unknown },
 ): UsagePollStep {
   if ('error' in outcome) {
     const err = outcome.error;
@@ -35,13 +35,16 @@ export function usagePollStep(
       return { kind: 'fail', error: normalizeUiError(err, 'Compute size failed') };
     }
   } else {
-    const r = outcome.result;
-    if (r.state === 'ready') return { kind: 'done' };
-    if (r.state === 'failed') return { kind: 'fail', error: `The size scan failed: ${r.error}` };
-    if (r.state === 'none') return { kind: 'fail', error: 'The size scan ended without a result. Try again.' };
+    if (!outcome.result) return { kind: 'fail', error: 'Folder sizes are not available on this server.' };
+    const run = outcome.result.last_run;
+    if (run && run.job_id === jobId) {
+      const end = scanRunEnd(run);
+      if (end === null) return { kind: 'done' };
+      if (end !== undefined) return { kind: 'fail', error: `The size scan stopped: ${end}` };
+    }
   }
   if (attempt >= USAGE_POLL_MAX_ATTEMPTS) {
-    return { kind: 'fail', error: 'Timed out waiting for the size scan' };
+    return { kind: 'fail', error: 'The size scan still runs. Open the folder again later to see its size.' };
   }
   return { kind: 'retry' };
 }

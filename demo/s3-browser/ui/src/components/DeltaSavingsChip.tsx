@@ -1,5 +1,5 @@
 import { useColors } from '../ThemeContext';
-import { formatBytes } from '../utils';
+import { formatBytes, relativeTime } from '../utils';
 import { savingsColors, summarizeScopeSavings } from '../savings';
 import { SPACE } from './shared-styles';
 import { useTweenedCount } from '../hooks/useTweenedCount';
@@ -57,8 +57,8 @@ export default function DeltaSavingsChip({ summary, compact = false }: Props) {
     ? 'Reading the savings of this folder…'
     : `${compact ? `${formatBytes(target)} saved · ` : ''}${summary.deltaCount} delta${summary.deltaCount === 1 ? '' : 's'} of ${summary.totalCount} object${summary.totalCount === 1 ? '' : 's'} · ` +
       `${formatBytes(summary.originalBytes)} → ${formatBytes(summary.storedBytes)}${refDetail}` +
-      (summary.truncated ? ' · scope truncated (>100k objects)' : '') +
-      (summary.estimated ? ' · estimated: the original size of some objects is not known' : '');
+      (summary.estimated ? ' · estimated: the original size of some objects is not known' : '') +
+      ` · scanned ${relativeTime(summary.scannedAt)}`;
 
   return (
     <div
@@ -104,7 +104,7 @@ export default function DeltaSavingsChip({ summary, compact = false }: Props) {
         />
       </svg>
       <span>
-        {summary.estimated ? '≈' : ''}{pct}% smaller{summary.truncated ? '+' : ''}
+        {summary.estimated ? '≈' : ''}{pct}% smaller
       </span>
       {!compact && (
         <>

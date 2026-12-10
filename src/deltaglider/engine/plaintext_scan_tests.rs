@@ -4,12 +4,12 @@
 //! pages), its retries of a transient error, and what a cut scan reads.
 
 use super::*;
+use crate::census::test_support::{fake_s3_engine, put_raw_many, scope_lists};
 use crate::config::Config;
 use crate::job_loop::Pager;
 use crate::storage::{
     DynStorageBackend, Fault, FaultPoint, FaultyFs, FilesystemBackend, StorageBackend,
 };
-use crate::usage_scanner::test_support::{fake_s3_engine, put_raw_many, scope_lists};
 
 const OBJECTS: usize = 2300;
 const DELTASPACES: [&str; 3] = ["d1", "d2", "d3"];

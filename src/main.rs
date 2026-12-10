@@ -20,7 +20,6 @@ use deltaglider_proxy::multipart::MultipartStore;
 use deltaglider_proxy::rate_limiter::RateLimiter;
 use deltaglider_proxy::session::SessionStore;
 use deltaglider_proxy::storage::StorageBackend;
-use deltaglider_proxy::usage_scanner::UsageScanner;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::info;
@@ -808,7 +807,6 @@ async fn async_main(
     }
 
     // --- App state ---
-    let usage_scanner = Arc::new(UsageScanner::new());
     let write_gate = Arc::new(deltaglider_proxy::maintenance::gate::WriteGate::new());
     let maintenance_notify = Arc::new(tokio::sync::Notify::new());
     let backend_capabilities =
@@ -850,7 +848,6 @@ async fn async_main(
         engine: ArcSwap::from_pointee(engine),
         multipart,
         metrics: metrics.clone(),
-        usage_scanner: usage_scanner.clone(),
         census: census.clone(),
         reference_lock: reference_lock.clone(),
         config_db: config_db.clone(),
@@ -993,9 +990,6 @@ async fn async_main(
         None => None,
     };
 
-    // Shared by the admin API and the delete jobs (both drop the totals a
-    // delete changes).
-    let savings_cache = Arc::new(deltaglider_proxy::api::admin::SavingsCache::new());
     // Admission chain (lock-free, hot-swappable): bucket public prefixes plus
     // the operator's blocks. Shared with the delete jobs, which act as a
     // user and meet the same per-resource rules.
@@ -1013,7 +1007,6 @@ async fn async_main(
                 lease.clone(),
                 deltaglider_proxy::maintenance::delete::DeleteDeps {
                     iam: iam_state.clone(),
-                    savings: savings_cache.clone(),
                     admission: admission_chain.clone(),
                 },
             ));
@@ -1187,8 +1180,6 @@ async fn async_main(
         iam_state,
         config_db: config_db.clone(),
         jobs_db: jobs_db.clone(),
-        usage_scanner: usage_scanner.clone(),
-        savings_cache,
         rate_limiter,
         config_sync,
         config_db_mismatch,
@@ -1275,7 +1266,7 @@ async fn async_main(
     // every DGP_BUCKET_USAGE_FLUSH_SECS; without this, a clean exit
     // (restart, deploy, SIGTERM) discards up to that window, where the old
     // write-through design lost nothing. Best-effort: a crash still loses
-    // the window and Refresh reconciles it.
+    // the window and a Rescan reconciles it.
     if let Some(usage) = census.as_ref() {
         usage.flush_pending();
     }

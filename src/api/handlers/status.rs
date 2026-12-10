@@ -11,15 +11,6 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
-
-/// Cached stats response — avoids re-scanning storage on every dashboard poll.
-/// Uses tokio::sync::Mutex so the lock can be held across the async compute_stats()
-/// call, preventing thundering herd (N concurrent requests all scanning storage).
-static STATS_CACHE: std::sync::LazyLock<tokio::sync::Mutex<Option<(Instant, StatsResponse)>>> =
-    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(None));
-
-const STATS_CACHE_TTL_SECS: u64 = 10;
 
 /// Query parameters for /stats endpoint
 #[derive(Debug, Deserialize, Default)]
@@ -36,43 +27,17 @@ pub struct StatsResponse {
     pub savings_percentage: f64,
 }
 
-/// Stats handler
-/// GET /stats — aggregate stats across all buckets (cached for 10s)
-/// GET /stats?bucket=NAME — stats for a specific bucket (uncached)
+/// `GET /stats[?bucket=NAME]`: the census totals of every bucket, or of one.
 pub async fn get_stats(
     State(state): State<Arc<AppState>>,
     Query(query): Query<StatsQuery>,
 ) -> Result<Json<StatsResponse>, S3Error> {
-    // Bucket-specific queries bypass the cache
-    if query.bucket.is_some() {
-        let result = compute_stats(&state, query.bucket.as_deref()).await?;
-        return Ok(Json(result));
-    }
-
-    // Hold the lock across compute to prevent thundering herd:
-    // only one request computes stats, others wait and get the cached result.
-    let mut cache = STATS_CACHE.lock().await;
-    if let Some((ts, cached)) = cache.as_ref() {
-        if ts.elapsed().as_secs() < STATS_CACHE_TTL_SECS {
-            return Ok(Json(cached.clone()));
-        }
-    }
-
-    let result = compute_stats(&state, None).await?;
-    *cache = Some((Instant::now(), result.clone()));
-
-    Ok(Json(result))
+    compute_stats(&state, query.bucket.as_deref()).map(Json)
 }
 
-async fn compute_stats(
-    state: &AppState,
-    bucket_filter: Option<&str>,
-) -> Result<StatsResponse, S3Error> {
-    // O(1): read the per-bucket running counter instead of scanning. The 1000-
-    // object cap (and its `truncated` best-effort contract) is gone — the
-    // counter is maintained inline on every PUT/DELETE and reconciled by the
-    // explicit Refresh endpoint. savings% is derived from the SAME logical-vs-
-    // stored math the scan uses (see `SavingsTotals`), just pre-aggregated.
+fn compute_stats(state: &AppState, bucket_filter: Option<&str>) -> Result<StatsResponse, S3Error> {
+    // O(1): the census counters, kept on every write and reconciled by a scan
+    // job; savings% uses the math of `SavingsTotals`.
     let Some(usage) = state.census.as_ref() else {
         // Open-mode dev with no usage DB: report zeros rather than fall back to
         // an unbounded scan. (Counters are the one size system now.)
