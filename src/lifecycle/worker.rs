@@ -2208,7 +2208,7 @@ fn maintenance_write_bucket_busy(
 /// engine.store/delete on the same key (H22). `admit_background_write` counts
 /// BEFORE it asks the gate, so either our +1 is visible to the drain, or the
 /// check sees the job and we defer (`Err`) with every guard dropped.
-fn admit_write_windows(
+pub(crate) fn admit_write_windows(
     rule: &LifecycleRule,
     gate: Option<&Arc<crate::maintenance::gate::WriteGate>>,
     storing: bool,

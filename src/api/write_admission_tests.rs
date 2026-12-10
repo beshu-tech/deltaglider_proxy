@@ -30,6 +30,14 @@ enum Path {
     S3Put,
     /// The s3s access hook, then the DeleteObject handler's gate.
     S3Delete,
+    /// CopyObject: the hook, then the handler's store gate.
+    S3Copy,
+    /// CompleteMultipartUpload (and every multipart verb that stores).
+    S3Complete,
+    /// DeleteObjects (`POST ?delete`): the hook, then the write gate.
+    S3DeleteObjects,
+    /// DeleteBucket.
+    S3DeleteBucket,
     /// The form-POST handler after its policy check.
     FormPost,
     /// The start of a copy job (`POST /jobs`) into the gated bucket.
@@ -166,12 +174,11 @@ async fn fixture(gates: &[Gate]) -> Fixture {
         None,
     );
     let shared = config.into_shared();
-    // The boot wiring (`main.rs`), with the monitor off: the disk fact comes
-    // from this thread's watch.
+    // The boot wiring (`main.rs`), with this thread's watch as the monitor.
     crate::maintenance::probes::install(
         &state.write_gate,
         Arc::downgrade(&state),
-        None,
+        Some(watch),
         shared.clone(),
     );
     let mut ext = axum::http::Extensions::new();
@@ -223,12 +230,30 @@ async fn answer(path: Path, f: &Fixture) -> Got {
     use crate::maintenance::gate::check_verified_request_q;
     let state = &f.state;
     let hook = |method: Method, p: &str| check_verified_request_q(&f.ext, &method, p, None);
+    let hook_q =
+        |method: Method, p: &str, q: &str| check_verified_request_q(&f.ext, &method, p, Some(q));
     let result = match path {
         Path::S3Put => match hook(Method::PUT, "/b/k") {
             Err(e) => Err(e),
             Ok(()) => oh::check_client_store_allowed(state, "b").await.map(drop),
         },
         Path::S3Delete => match hook(Method::DELETE, "/b/k") {
+            Err(e) => Err(e),
+            Ok(()) => oh::check_client_write_allowed(state, "b").await.map(drop),
+        },
+        Path::S3Copy => match hook(Method::PUT, "/b/k") {
+            Err(e) => Err(e),
+            Ok(()) => oh::check_client_store_allowed(state, "b").await.map(drop),
+        },
+        Path::S3Complete => match hook_q(Method::POST, "/b/k", "uploadId=1") {
+            Err(e) => Err(e),
+            Ok(()) => oh::check_client_store_allowed(state, "b").await.map(drop),
+        },
+        Path::S3DeleteObjects => match hook_q(Method::POST, "/b", "delete") {
+            Err(e) => Err(e),
+            Ok(()) => oh::check_client_write_allowed(state, "b").await.map(drop),
+        },
+        Path::S3DeleteBucket => match hook(Method::DELETE, "/b") {
             Err(e) => Err(e),
             Ok(()) => oh::check_client_write_allowed(state, "b").await.map(drop),
         },
@@ -288,7 +313,7 @@ fn table() -> Vec<(Path, &'static [Gate], Answer)> {
     const PAUSED: &str = "Uploads are paused";
     const DISK: A = (503, "ServiceUnavailable", PAUSED, "uploads-paused");
     const DISK_ADMIN: A = (503, "unavailable", PAUSED, "uploads-paused");
-    vec![
+    let mut rows: Vec<(Path, &'static [Gate], Answer)> = vec![
         // S3 PutObject.
         (S3Put, &[], None),
         (S3Put, &[Maintenance], Some(MAINT)),
@@ -361,7 +386,24 @@ fn table() -> Vec<(Path, &'static [Gate], Answer)> {
         (AdminDeleteJob, &[ReadOnly], Some(READ_ONLY_ADMIN)),
         (AdminDeleteJob, &[TargetOnly], Some(TARGET_ADMIN)),
         (AdminDeleteJob, &[Disk], None),
+    ];
+    // The other storing verbs answer as PutObject, the other deletes as
+    // DeleteObject.
+    let same_as = |rows: &[(Path, &'static [Gate], Answer)], from: Path, to: Path| {
+        rows.iter()
+            .filter(|(p, _, _)| *p == from)
+            .map(|(_, g, a)| (to, *g, *a))
+            .collect::<Vec<_>>()
+    };
+    let more: Vec<_> = [
+        same_as(&rows, S3Put, S3Copy),
+        same_as(&rows, S3Put, S3Complete),
+        same_as(&rows, S3Delete, S3DeleteObjects),
+        same_as(&rows, S3Delete, S3DeleteBucket),
     ]
+    .concat();
+    rows.extend(more);
+    rows
 }
 
 #[tokio::test]
@@ -378,6 +420,267 @@ async fn every_write_path_answers_every_gate_as_the_table_says() {
                     && message.contains(phrase)
                     && reason.as_deref() == Some(r)
             }
+            _ => false,
+        };
+        if !ok {
+            wrong.push(format!("{path:?} {gates:?}: want {want:?}, got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// A background writer (a job, replication, lifecycle): what it asks before
+/// its write, as the code of that writer calls it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bg {
+    /// A replication walk copy into `b`.
+    ReplWalkCopy,
+    /// The start of a replication run into `b` that only copies.
+    ReplRunCopies,
+    /// The start of a replication run into `b` that also mirrors deletes.
+    ReplRunDeletes,
+    /// An event-driven replication copy into `b`.
+    EventCopy,
+    /// An event-driven replication delete in `b`.
+    EventDelete,
+    /// A mirror-delete batch in `b`.
+    MirrorDelete,
+    /// A lifecycle expiry window on `b`.
+    LifecycleExpiry,
+    /// A lifecycle transition window from `s` into `b`.
+    LifecycleTransition,
+    /// A lifecycle transition window from `b` into `d`.
+    LifecycleTransitionSource,
+    /// A re-encrypt rewrite or a migrate copy into `b` (before each object).
+    JobStore,
+    /// A metadata backfill of `b` (stores no bytes, holds the bucket).
+    Backfill,
+    /// One page of a delete job on `b`: the page gate, then the batch.
+    DeleteJobPage,
+    /// One page of a copy job into `b`: the page gate, the page admission,
+    /// then the check before each item.
+    CopyJobPage,
+    /// One page of a move job from `b` into `d`.
+    MoveJobSourcePage,
+}
+
+/// `(outcome, phrase of the reason)`; `None` = admitted.
+type BgAnswer = Option<(&'static str, &'static str)>;
+
+fn refused(r: crate::maintenance::gate::WriteRefusal) -> (String, String) {
+    (
+        format!("refused:{}", r.reason_kind().slug()),
+        r.into_reason(),
+    )
+}
+
+fn stopped(s: crate::jobs::Stop) -> (String, String) {
+    match s {
+        crate::jobs::Stop::Deferred(why) => ("deferred".into(), why),
+        crate::jobs::Stop::Failed(why) => ("failed".into(), why),
+        other => (format!("{other:?}"), String::new()),
+    }
+}
+
+fn lifecycle_rule(source: &str, dest: Option<&str>) -> crate::config_sections::LifecycleRule {
+    use crate::config_sections::{BucketPrefix, LifecycleAction, LifecycleTransitionAction};
+    crate::config_sections::LifecycleRule {
+        name: "r".into(),
+        enabled: true,
+        bucket: source.into(),
+        prefix: String::new(),
+        action: match dest {
+            None => LifecycleAction::default(),
+            Some(d) => LifecycleAction::Transition(LifecycleTransitionAction {
+                destination: BucketPrefix {
+                    bucket: d.into(),
+                    prefix: String::new(),
+                },
+                delete_source_after_success: true,
+            }),
+        },
+        expire_after: Some("30d".into()),
+        include_globs: vec![],
+        exclude_globs: vec![],
+        batch_size: 100,
+    }
+}
+
+/// The answer of the background writer `path` under the fixture's gates.
+async fn bg_answer(path: Bg, f: &Fixture) -> Option<(String, String)> {
+    use crate::maintenance::gate::{admit_all, admit_stores, WriteKind, Writer};
+    let state = &f.state;
+    let gate = &state.write_gate;
+    let window = |rule: crate::config_sections::LifecycleRule, storing: bool| {
+        crate::lifecycle::worker::admit_write_windows(&rule, Some(gate), storing)
+            .err()
+            .map(|why| ("deferred".to_string(), why))
+    };
+    match path {
+        Bg::ReplWalkCopy => admit_stores(Some(gate), &["b"]).err().map(refused),
+        Bg::ReplRunCopies => gate.run_blocked("b", false).map(|w| ("deferred".into(), w)),
+        Bg::ReplRunDeletes => gate.run_blocked("b", true).map(|w| ("deferred".into(), w)),
+        Bg::EventCopy => gate
+            .admit_background("b", WriteKind::Store)
+            .err()
+            .map(refused),
+        Bg::EventDelete => gate
+            .admit_background("b", WriteKind::FreesSpace)
+            .err()
+            .map(refused),
+        Bg::MirrorDelete => admit_all(Some(gate), &["b"]).err().map(refused),
+        Bg::LifecycleExpiry => window(lifecycle_rule("b", None), false),
+        Bg::LifecycleTransition => window(lifecycle_rule("s", Some("b")), true),
+        Bg::LifecycleTransitionSource => window(lifecycle_rule("b", Some("d")), true),
+        Bg::JobStore => crate::maintenance::probes::backend_store_refusal(state, "b")
+            .map(|w| ("deferred".into(), w)),
+        Bg::Backfill => None,
+        Bg::DeleteJobPage => {
+            if let Some(why) = gate.write_blocked("b") {
+                return Some(("deferred".into(), why));
+            }
+            gate.is_busy_for("b", WriteKind::FreesSpace)
+                .then(|| ("held".into(), String::new()))
+        }
+        Bg::CopyJobPage | Bg::MoveJobSourcePage => {
+            let moving = path == Bg::MoveJobSourcePage;
+            let (dest, source) = if moving { ("d", "b") } else { ("b", "s") };
+            if let Some(why) = gate.store_blocked(dest) {
+                return Some(("deferred".into(), why));
+            }
+            if moving {
+                if let Some(why) = gate.write_blocked(source) {
+                    return Some(("deferred".into(), why));
+                }
+            }
+            let mut targets = vec![(dest, WriteKind::Store)];
+            if moving {
+                targets.push((source, WriteKind::FreesSpace));
+            }
+            if let Err(r) = state.admit(Writer::Admin, &targets).await {
+                return Some(stopped(crate::maintenance::bulk_copy::refusal_stop(&r)));
+            }
+            gate.is_busy_for(dest, WriteKind::Store)
+                .then(|| ("held".into(), String::new()))
+        }
+    }
+}
+
+/// The answers of the background writers, one row per (writer, gates).
+fn bg_table() -> Vec<(Bg, &'static [Gate], BgAnswer)> {
+    use Bg::*;
+    use Gate::*;
+    const MAINT: &str = "has an active maintenance job (reencrypt)";
+    const PENDING: &str = "is still running";
+    const READ_ONLY: &str = "is read-only";
+    const DISK: &str = "Uploads are paused";
+    const RESERVED: &str = "is the coordination bucket";
+    const DOWN: &str = "which is currently unavailable";
+    const ONLY: &str = "replication targets only";
+    let mut rows: Vec<(Bg, &'static [Gate], BgAnswer)> = Vec::new();
+    for path in [
+        ReplWalkCopy,
+        ReplRunCopies,
+        ReplRunDeletes,
+        EventCopy,
+        EventDelete,
+        MirrorDelete,
+        LifecycleExpiry,
+        LifecycleTransition,
+        LifecycleTransitionSource,
+        JobStore,
+        Backfill,
+        DeleteJobPage,
+        CopyJobPage,
+        MoveJobSourcePage,
+    ] {
+        rows.push((path, &[], None));
+    }
+    let refused_maint = Some(("refused:maintenance", MAINT));
+    let refused_pending = Some(("refused:writes-refused", PENDING));
+    let refused_ro = Some(("refused:writes-refused", READ_ONLY));
+    let refused_disk = Some(("refused:uploads-paused", DISK));
+    let deferred = |phrase| Some(("deferred", phrase));
+    rows.extend([
+        // A replication walk copy: every background gate, the disk included.
+        (ReplWalkCopy, &[Maintenance][..], refused_maint),
+        (ReplWalkCopy, &[Pending], refused_pending),
+        (ReplWalkCopy, &[ReadOnly], refused_ro),
+        (ReplWalkCopy, &[Disk], refused_disk),
+        (ReplWalkCopy, &[Reserved], None),
+        (ReplWalkCopy, &[Health], None),
+        (ReplWalkCopy, &[TargetOnly], None),
+        (ReplRunCopies, &[Maintenance], deferred(MAINT)),
+        (ReplRunCopies, &[Pending], deferred(PENDING)),
+        (ReplRunCopies, &[Disk], deferred(DISK)),
+        (ReplRunCopies, &[TargetOnly], None),
+        (ReplRunDeletes, &[Maintenance], deferred(MAINT)),
+        (ReplRunDeletes, &[ReadOnly], deferred(READ_ONLY)),
+        // Its deletes free space: the run goes on, each copy is refused.
+        (ReplRunDeletes, &[Disk], None),
+        (EventCopy, &[Maintenance], refused_maint),
+        (EventCopy, &[ReadOnly], refused_ro),
+        (EventCopy, &[Disk], refused_disk),
+        (EventCopy, &[TargetOnly], None),
+        (EventDelete, &[Maintenance], refused_maint),
+        (EventDelete, &[Pending], refused_pending),
+        (EventDelete, &[Disk], None),
+        (MirrorDelete, &[Maintenance], refused_maint),
+        (MirrorDelete, &[ReadOnly], refused_ro),
+        (MirrorDelete, &[Disk], None),
+        (MirrorDelete, &[Health], None),
+        (LifecycleExpiry, &[Maintenance], deferred(MAINT)),
+        (LifecycleExpiry, &[ReadOnly], deferred(READ_ONLY)),
+        (LifecycleExpiry, &[Disk], None),
+        (LifecycleExpiry, &[TargetOnly], None),
+        (LifecycleTransition, &[Maintenance], deferred(MAINT)),
+        (LifecycleTransition, &[Pending], deferred(PENDING)),
+        (LifecycleTransition, &[Disk], deferred(DISK)),
+        (LifecycleTransitionSource, &[Maintenance], deferred(MAINT)),
+        (LifecycleTransitionSource, &[ReadOnly], deferred(READ_ONLY)),
+        // `d` shares the disk of `b`: the destination waits.
+        (LifecycleTransitionSource, &[Disk], deferred(DISK)),
+        // A job that holds the bucket asks only the disk of its backend.
+        (JobStore, &[Maintenance], None),
+        (JobStore, &[Pending], None),
+        (JobStore, &[ReadOnly], None),
+        (JobStore, &[Disk], deferred(DISK)),
+        (JobStore, &[TargetOnly], None),
+        (Backfill, &[Maintenance], None),
+        (Backfill, &[Disk], None),
+        (Backfill, &[ReadOnly], None),
+        (DeleteJobPage, &[Maintenance], deferred(MAINT)),
+        (DeleteJobPage, &[Pending], deferred(PENDING)),
+        (DeleteJobPage, &[ReadOnly], deferred(READ_ONLY)),
+        (DeleteJobPage, &[Disk], None),
+        (DeleteJobPage, &[Health], None),
+        (DeleteJobPage, &[TargetOnly], None),
+        (DeleteJobPage, &[Reserved], None),
+        (CopyJobPage, &[Maintenance], deferred(MAINT)),
+        (CopyJobPage, &[Pending], deferred(PENDING)),
+        (CopyJobPage, &[ReadOnly], deferred(READ_ONLY)),
+        (CopyJobPage, &[Disk], deferred(DISK)),
+        (CopyJobPage, &[Health], deferred(DOWN)),
+        (CopyJobPage, &[TargetOnly], Some(("failed", ONLY))),
+        (CopyJobPage, &[Reserved], Some(("failed", RESERVED))),
+        (MoveJobSourcePage, &[Maintenance], deferred(MAINT)),
+        (MoveJobSourcePage, &[ReadOnly], deferred(READ_ONLY)),
+        (MoveJobSourcePage, &[Disk], deferred(DISK)),
+        (MoveJobSourcePage, &[Health], deferred(DOWN)),
+        (MoveJobSourcePage, &[TargetOnly], Some(("failed", ONLY))),
+    ]);
+    rows
+}
+
+#[tokio::test]
+async fn every_background_writer_answers_every_gate_as_the_table_says() {
+    let mut wrong = Vec::new();
+    for (path, gates, want) in bg_table() {
+        let f = fixture(gates).await;
+        let got = bg_answer(path, &f).await;
+        let ok = match (&got, want) {
+            (None, None) => true,
+            (Some((outcome, reason)), Some((o, phrase))) => outcome == o && reason.contains(phrase),
             _ => false,
         };
         if !ok {
