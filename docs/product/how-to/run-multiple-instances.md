@@ -86,7 +86,7 @@ curl -b cookies -X POST https://dgp-reader-1:9000/_/api/admin/config/sync-now
 
 The first request forgets the floor of the instance for its current sync target and deletes its merge base. It answers with the floor that it dropped, and the audit log has the entry `config_sync_floor_reset`. The instance never does this by itself. After the reset, the instance accepts any copy that the bucket holds, so run it only when you trust the content of the bucket.
 
-The synced database holds IAM only. The job state of each instance (replication and lifecycle cursors, run history, failure rows, maintenance jobs, the parity cache and the event outbox) is in a separate file, `deltaglider_jobs.db`, which the sync never uploads. An IAM change therefore uploads a file of a few hundred kilobytes, not the job history of the instance. During a rolling upgrade from a release that kept the job state in the config database, the instances keep merging IAM in both directions: a new instance ignores the job rows in a copy that an older instance uploads, and an older instance reads only the IAM tables of a copy that a new instance uploads.
+The synced database holds IAM only. The job state of each instance (replication and lifecycle cursors, run history, failure rows, maintenance jobs, the parity cache and the event outbox) is in a separate file, `deltaglider_jobs.db`, which the sync never uploads. An IAM change therefore uploads a file of a few hundred kilobytes, not the job history of the instance. An instance of the next release merges a copy from release 2.2 or 2.3 (config DB schema v29), but an instance of release 2.2 or 2.3 refuses the schema v30 copy that the next release uploads. Upgrade every instance at the same time.
 
 If you want no writer at all, switch to `iam_mode: declarative` and manage IAM through YAML and GitOps. See [How to manage IAM as code](manage-iam-as-code.md).
 
@@ -249,7 +249,7 @@ An apply with the confirmation header also publishes the confirmed buckets whose
 
 ## 9. Mind upgrades across the fleet
 
-During a rolling upgrade, a newer binary may migrate the DB schema forward; older instances still running will download a DB they can't fully read. Upgrade all instances before making IAM mutations, or accept that mid-rollout mutations are lost on older readers. Details: [How to upgrade the proxy](upgrade.md).
+A newer binary can move the config DB to a newer schema, and an instance on an older release refuses a synced copy with a newer schema. It then keeps its own database and does not see the IAM changes of the other instances. Upgrade every instance at the same time, or make no IAM change until the last instance is upgraded. The next release moves the config DB to schema v30, which releases 2.2 and 2.3 refuse. Details: [How to upgrade the proxy](upgrade.md#upgrade-every-instance-at-the-same-time-config-db-schema-v30-next-release).
 
 ## Verify
 

@@ -64,7 +64,7 @@ The proxy is a single stateful binary. Every upgrade has three steps: back up, s
 
 Patch and minor upgrades inside one major version (for example from 1.18 to 1.19) need no extra steps. Read the [changelog](../changelog.md) entries of the versions that you skip, because a minor release can still change a default.
 
-Schema migrations of the config DB run automatically on the first start. The config DB is on schema v29 in 2.0. A migration is one-way: a binary refuses a config DB whose schema is newer than the one it knows, so an older binary cannot open a database that a newer binary migrated.
+Schema migrations of the config DB run automatically on the first start. The config DB was on schema v29 from 2.2 to 2.3, and the next release moves it to schema v30. A migration is one-way: a binary refuses a config DB whose schema is newer than the one it knows, so an older binary cannot open a database that a newer binary migrated.
 
 A major upgrade (for example from 1.19 to 2.0) has steps that you must do before the new version starts. Follow the upgrade notes of that version in this guide and the [release notes](https://github.com/beshu-tech/deltaglider_proxy/releases), and always export a Full Backup before you start.
 
@@ -157,7 +157,7 @@ OAuth `client_secret` values live in the encrypted config DB, not in the YAML, s
 
 The IAM database is separate from the YAML config. `deltaglider_config.db` (SQLCipher-encrypted SQLite) holds users, groups, OAuth providers, and mapping rules. The YAML config never carries IAM state (unless you run [declarative IAM](../reference/declarative-iam.md)).
 
-When upgrading across instances with `DGP_CONFIG_SYNC_BUCKET` set, the *newer* binary uploads after any mutation; *older* binaries (still running during a rolling upgrade) refuse a database with a newer schema, so they do not see the change. A newer binary reads the schema version of a synced database before it migrates it. It merges a copy from an older release after it migrates that copy, and the rows of that copy have an unknown change time, so a conflict with them goes to the copy in the bucket. Either:
+When upgrading across instances with `DGP_CONFIG_SYNC_BUCKET` set, the *newer* binary uploads after any mutation; *older* binaries (still running during a rolling upgrade) refuse a database with a newer schema, so they do not see the change. A newer binary reads the schema version of a synced database before it migrates it. It migrates a copy that it can open (schema v29 or newer) on a temporary file and then merges it. It does not merge a copy below schema v29: the next upload of the newer binary replaces that copy. Either:
 
 - Upgrade all instances before you make IAM changes, or
 - Accept that the instances on the older release lose the IAM changes of the rollout until they upgrade too.
@@ -472,6 +472,55 @@ A file that has `storage.backend` or `storage.backend_encryption` beside a non-e
 The environment variables keep their names. `DGP_ENCRYPTION_KEY` and `DGP_SSE_KMS_KEY_ID` set the encryption of the backend named `default`. `DGP_DATA_DIR`, `DGP_S3_ENDPOINT` and `DGP_S3_REGION` replace the definition of the backend named `default`. When no backend has that name, the proxy ignores these three variables and prints a warning at start.
 
 A backup that a release before this one made can hold the secrets of the single backend under the names `storage` and `backend_encryption` in `secrets.json`. The next release refuses to restore such a backup, because it would lose the key of the encrypted objects. To restore it, unzip the backup, move the value of `storage` to `storage_backends.default` and the value of `backend_encryption` to `backend_encryption_named.default` in `secrets.json`, convert `config.yaml` with `config lint`, and update the SHA-256 hashes of both files in `manifest.json`. Then zip the files again. You can also restore the backup with the earlier release, upgrade, and make a new backup.
+
+## Upgrade every instance at the same time: config DB schema v30 (next release)
+
+The config DB (`deltaglider_config.db`) of releases 2.2 and 2.3 is on schema v29. It still holds empty copies of the job tables, which live in the jobs database since 2.2. The next release moves the config DB to schema v30 when it opens the file, and the move deletes those tables. A table that still holds rows is deleted too, because no release since 2.2.4 reads them, and the start logs how many rows it deleted.
+
+This ends the config sync with releases 2.2 and 2.3:
+
+- A node of the next release migrates a v29 copy from the sync bucket on a temporary file, merges its IAM rows, and then uploads a v30 copy.
+- A node of release 2.2 or 2.3 refuses that v30 copy as a copy from a newer release. It keeps its own database, and it does not see the IAM changes of the other nodes until you upgrade it.
+
+So stop every instance that shares the `config_sync_bucket`, upgrade all of them, and then start them. An older release also refuses the local v30 file. Before the upgrade, stop the proxy and copy `deltaglider_config.db` and `deltaglider_jobs.db` to a safe place, so that a rollback can start from those copies. A config DB below schema v29 still needs release 2.2.3 first, as before.
+
+## The jobs database is converted once (next release)
+
+The jobs database (`deltaglider_jobs.db`) moves to schema v2 at the first start of the next release. Schema v2 keeps every run of every job in one table, so the conversion keeps only the rules:
+
+- **Kept:** the pause flag of each replication and lifecycle rule, the time when it is next due, and its lifetime counters.
+- **Dropped:** the run history, the failure lists and the resume cursors. The next run of each rule starts its walk from the beginning.
+- **The start is refused while a one-off job is active in the old file.** A queued, running or cancelling re-encrypt, migrate, metadata-backfill or delete job would lose its state. The error names the job, and the file stays as it was. Let the job finish, or cancel it, on the old release, and then upgrade.
+
+The usage counters move into the jobs database too. The first start reads `deltaglider_usage.db`, copies its rows into the jobs database and deletes the file. When the file does not read, the proxy deletes it with a warning, and the next scan of each bucket repairs its counter.
+
+An older release refuses a jobs database on schema v2. A rollback needs the copy of the file that you made before the upgrade.
+
+## Event delivery uses a list of destinations (next release)
+
+The fields `webhook_url`, `webhook_urls`, `webhook_headers`, `format` and every `slack_*` field of `advanced.event_delivery` are removed. Each receiver is now one entry of `advanced.event_delivery.destinations`, with a `name`, a `type` (`webhook` or `slack`), the event kinds that it gets and the objects that it gets. A file with a removed field stops the start, and the error names `destinations`.
+
+Run `deltaglider_proxy config lint deltaglider_proxy.yaml` with the new binary. The command prints the converted document, with one destination for each old receiver. A webhook destination now skips folder markers and the files of the proxy itself, as Slack destinations already did. See [How to send event notifications](send-event-notifications.md).
+
+## Scripts that start jobs or read usage (next release)
+
+The next release starts every one-off job with one request, `POST /_/api/admin/jobs` with `{"kind": "...", "params": {...}}`. The kinds are `delete`, `copy`, `move`, `reencrypt`, `migrate`, `backfill-metadata`, `verify` and `scan` (see [Starting a job](../reference/jobs.md#starting-a-job)). A script that sends one of the removed requests gets `404` or `405`. Change it as follows:
+
+| Removed request | Replacement |
+|---|---|
+| `POST /_/api/admin/objects/copy`, `/objects/move`, `/objects/delete`, `/objects/delete-jobs` | `POST /_/api/admin/jobs` with the kind `copy`, `move` or `delete`; stop it with `POST /_/api/admin/objects/jobs/:id/cancel` |
+| `POST /_/api/admin/jobs/reencrypt`, `/jobs/backfill-metadata`, `/buckets/:bucket/migrate` | `POST /_/api/admin/jobs` with the kind `reencrypt`, `backfill-metadata` or `migrate` and the old body as `params` |
+| `POST /_/api/admin/jobs/replication:<rule>/verify` and `/verify/cancel` | `POST /_/api/admin/jobs` with the kind `verify`; stop it with `POST /_/api/admin/jobs/maintenance:<n>/cancel` |
+| `/_/api/admin/diagnostics/scan/start`, `/diagnostics/scan/stop`, `/diagnostics/scan/stream`, `/diagnostics/delta-efficiency/scan`, `/usage/scan`, `/usage/refresh` | `POST /_/api/admin/jobs` with the kind `scan`; follow it with `GET /_/api/admin/usage/<bucket>` |
+| `GET /_/api/admin/usage/buckets`, `/usage/bucket/:bucket`, `/deltaspace/savings`, `/diagnostics/scan/status` | `GET /_/api/admin/usage` and `GET /_/api/admin/usage/<bucket>?prefix=<folder>` |
+| `GET /_/api/admin/iam/version`, `/ext-auth/version`, `/jobs/parity-version`, `/jobs/replication-event-version` | `GET /_/api/admin/versions` |
+| `PUT /_/api/admin/config` | `PUT /_/api/admin/config/section/<name>` or `POST /_/api/admin/config/apply` |
+
+The status words of a run change too: a run that ended without errors says `completed` (it said `succeeded`), and a run that ended with failed objects also says `completed`, with a failure count above zero (it said `completed_with_errors`).
+
+## The `deltaglider_proxy s3` commands are removed (next release)
+
+The commands `deltaglider_proxy s3 cp`, `sync`, `rm`, `ls`, `stats`, `verify`, `migrate`, `purge`, `get-bucket-acl` and `put-bucket-acl` are removed. Each of them ran its own copy of the delta engine outside the write lock of the proxy. Use any S3 client against the proxy instead, for example `aws --endpoint-url https://s3.acme.example s3 cp`. To move a bucket to another backend, use the migrate job. The commands `config` and `admission trace` stay.
 
 ## A key below a `.dg` directory is hidden and refused (2.2.0, next release)
 
