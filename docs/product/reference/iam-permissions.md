@@ -105,7 +105,9 @@ For `dana` this expands to `db-archive/home/dana/*`.
 
 Conditions within a single rule are ANDed: all must match for the rule to apply. For a positive operator (`StringLike`, `IpAddress`, …), several values for one key are ORed: one match is enough. A negated operator (`StringNotLike`, `NotIpAddress`, …) takes one value only. To exclude several values, use the opposite rule: a Deny with `StringLike` and the list, in place of an Allow with `StringNotLike`.
 
-When a request has no value for the key of a condition, a positive operator is false and a negated operator is true, as in AWS. For example, a `GetObject` request has no `s3:prefix`, so `StringNotLike` on `s3:prefix` holds for it, and an Allow rule with that condition grants the read. An operator that ends in `IfExists` is true when the key is absent.
+When a request has no value for the key of a condition, a positive operator is false and a negated operator is true, as in AWS. A negated operator with a `ForAnyValue:` or `ForAllValues:` qualifier is the exception: it is false when the request has no value for the key. An operator that ends in `IfExists` is true when the key is absent.
+
+The keys `s3:prefix`, `s3:delimiter` and `s3:max-keys` exist only on LIST requests. A negated operator on one of these keys is therefore true for every other request, such as `GetObject`, `PutObject` and `DeleteObject`, and an Allow rule with such a condition would grant all of those requests. For this reason, the proxy refuses an Allow rule with a negated operator (`StringNotLike`, `StringNotEquals`, `StringNotEqualsIgnoreCase`, `NumericNotEquals`, `DateNotEquals`, `NotIpAddress`, `ArnNotEquals`, `ArnNotLike`, or the `IfExists` form of one of them) on one of these keys when you save the rule. Write a positive condition instead, for example `StringLike` with the prefixes that the user may list, or put the negated condition in a Deny rule. A Deny rule with such a condition stays valid, and so does a negated operator with a `ForAnyValue:` or `ForAllValues:` qualifier, because it is false for a request without the key. A stored Allow rule with such a condition (from an older release, for example) grants nothing, and the proxy logs a warning that names the user or group, the rule and the key each time it builds the permission index.
 
 The proxy checks every condition when you save the rule, and refuses one that its policy engine cannot evaluate: a value of the wrong type for its operator (`Null` takes `true` or `false`; a String or Arn operator takes text; a date operator takes a date as text or an epoch number), an empty value list, a positive `ForAllValues:` operator, or an operator that cannot compare the key (an IP or number operator on `s3:prefix`, a String or Arn operator on `s3:max-keys`). AWS evaluates a positive `ForAllValues:` operator as true when the request has no value for the key or when the value is empty, and the proxy sets no key with several values, so such a condition would let a root listing through. A `${iam:…}` variable works only in a String or Arn operator. A rule that is already stored and that the proxy cannot evaluate (synced from an older instance, for example) is contained: an Allow rule grants nothing, and a Deny rule applies without its condition. A declarative YAML file with such a rule still starts the proxy, which logs an error that names the rule and contains it. `config lint` and a config apply refuse the rule.
 
@@ -142,8 +144,8 @@ A client can write any `X-Forwarded-For` value, so the proxy reads that header f
   "IpAddress": {
     "aws:SourceIp": ["203.0.113.0/24"]
   },
-  "StringNotLike": {
-    "s3:prefix": "internal/*"
+  "StringLike": {
+    "s3:prefix": "firmware/*"
   }
 }
 ```

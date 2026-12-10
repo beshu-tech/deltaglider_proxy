@@ -321,6 +321,17 @@ Before this release, the proxy read the whole body of a `PutObject` request into
 
 A large upload that finds the spool budget full waits for space, up to `DGP_SPOOL_ACQUIRE_TIMEOUT_SECS`, before the proxy reads its body. That wait counts toward the request timeout of 300 seconds. The [capacity planning reference](../reference/capacity-planning.md#memory) shows how to size the memory and the spool disk.
 
+## IAM conditions on a key that the request does not have (next release)
+
+The next release moves the policy engine to `iam-rs` 0.15, which follows the AWS rule for a key that a request does not have: a negated operator such as `StringNotLike` is true for such a request. The keys `s3:prefix`, `s3:delimiter` and `s3:max-keys` exist only on LIST requests. An Allow rule with a negated condition on one of them would therefore grant every read, write and delete that the rule's actions and resources cover.
+
+The proxy refuses such an Allow rule when you save it, and a stored one grants nothing. The proxy logs a warning that names the user or group, the rule and the key. Before you upgrade, rewrite each such rule in one of two ways:
+
+- Write a positive condition, for example an Allow on `list` for `db-archive` with `StringLike` on `s3:prefix` and the prefixes that the user may list.
+- Put the negated condition in a Deny rule, for example a Deny on `list` for `db-archive` with `StringNotLike` on `s3:prefix` `"home/dana/*"`, as in [How to restrict access with conditions](restrict-access-with-conditions.md).
+
+A Deny rule with a negated condition now also applies to requests that do not carry its key. Check each such Deny rule too: a Deny on `read` with `StringNotLike` on `s3:prefix` now refuses every `GetObject` request.
+
 ## A dropped request stops its work (next release)
 
 An S3 request is stateless: when the client drops the connection or the request times out, the proxy stops the work of that request. Release 2.2.1 ran a `DeleteObjects` batch and the store of a `CompleteMultipartUpload` on a task that went on after the request ended. The next release runs them inside the request, so a dropped connection stops them.

@@ -234,7 +234,7 @@ pub fn permission_to_iam_policy(perm: &Permission) -> IAMPolicy {
     // cannot evaluate errs every request it reaches, which denied the
     // user's OTHER grants too (review B5).
     if let Some(ref cond_json) = perm.conditions {
-        match parse_conditions(cond_json) {
+        match parse_conditions(&effect, cond_json) {
             Ok(cb) => {
                 for (operator, key_values) in &cb.conditions {
                     for (key, value) in key_values {
@@ -246,26 +246,31 @@ pub fn permission_to_iam_policy(perm: &Permission) -> IAMPolicy {
                     }
                 }
             }
-            Err(e) if effect == IAMEffect::Allow => {
-                tracing::error!(
-                    "Allow permission has a condition the proxy cannot evaluate ({e}); it \
-                     grants nothing — this should have been rejected at config time: {}",
-                    cond_json
-                );
-                return IAMPolicy::new();
-            }
-            Err(e) => {
-                tracing::error!(
-                    "Deny permission has a condition the proxy cannot evaluate ({e}); it \
-                     applies WITHOUT the condition — this should have been rejected at \
-                     config time: {}",
-                    cond_json
-                );
-            }
+            // `contained_condition` names the owner of the rule in the index build's warning.
+            Err(_) if effect == IAMEffect::Allow => return IAMPolicy::new(),
+            Err(_) => {}
         }
     }
 
     IAMPolicy::new().add_statement(stmt)
+}
+
+/// Why the proxy contains this stored permission (see
+/// [`permission_to_iam_policy`]), or `None` when it is evaluated as written.
+pub fn contained_condition(perm: &Permission) -> Option<String> {
+    let effect = if perm.effect == "Deny" {
+        IAMEffect::Deny
+    } else {
+        IAMEffect::Allow
+    };
+    let found = parse_conditions(&effect, perm.conditions.as_ref()?).err()?;
+    Some(format!(
+        "condition {found} — the rule is contained ({})",
+        match effect {
+            IAMEffect::Allow => "it grants nothing",
+            IAMEffect::Deny => "it applies without its condition",
+        }
+    ))
 }
 
 /// The value type of a request context key the proxy sets.
@@ -286,10 +291,33 @@ pub(crate) const PROXY_CONTEXT_KEYS: &[(&str, KeyType)] = &[
     ("s3:max-keys", KeyType::Number),
 ];
 
+/// The context keys that only a LIST request carries (iam/middleware.rs).
+pub(crate) const LIST_ONLY_KEYS: &[&str] = &["s3:prefix", "s3:delimiter", "s3:max-keys"];
+
+/// THE option-B rule: does this condition make an Allow grant every request
+/// that is not a LIST? iam-rs 0.15 reads a negated operator (its own
+/// `is_negated_operator`, `IfExists` forms included) as true for a request
+/// without the key, and only a LIST has these keys. The set-qualified
+/// negated forms (`ForAnyValue:`/`ForAllValues:`) are false without the key,
+/// so they stay valid, as does a Deny (the `StringNotLike s3:prefix` recipe).
+/// Key names compare without case, as iam-rs looks them up.
+pub(crate) fn negated_list_key_in_allow(
+    effect: &IAMEffect,
+    op: &iam_rs::IAMOperator,
+    key: &str,
+) -> bool {
+    *effect == IAMEffect::Allow
+        && op.is_negated_operator()
+        && !op.is_multivalued_operator()
+        && LIST_ONLY_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key))
+}
+
 /// THE rule for a permission's condition block (review B5): parse it, and
 /// refuse what iam-rs cannot evaluate as meant. Save-time validation
 /// refuses on `Err`; the policy build contains it. Checks, in order:
 /// - an empty value list (never matches; a Deny with it never fires);
+/// - a negated operator on a LIST-only key in an Allow
+///   ([`negated_list_key_in_allow`]);
 /// - a negated operator with several values, set-qualified ones too
 ///   (iam-rs before 0.15 read "misses one"; stored rules stay contained);
 /// - a positive `ForAllValues:` operator (AWS: true with no request value,
@@ -299,7 +327,10 @@ pub(crate) const PROXY_CONTEXT_KEYS: &[(&str, KeyType)] = &[
 ///   an empty context (iam-rs type-checks a value before the key lookup, so
 ///   an error here errs every request);
 /// - the operator family against the type of a key the proxy sets.
-pub(crate) fn parse_conditions(c: &serde_json::Value) -> Result<iam_rs::ConditionBlock, String> {
+pub(crate) fn parse_conditions(
+    effect: &IAMEffect,
+    c: &serde_json::Value,
+) -> Result<iam_rs::ConditionBlock, String> {
     let block = serde_json::from_value::<iam_rs::ConditionBlock>(c.clone())
         .map_err(|e| format!("could not be parsed: {e}"))?;
     for (op, entries) in &block.conditions {
@@ -310,6 +341,15 @@ pub(crate) fn parse_conditions(c: &serde_json::Value) -> Result<iam_rs::Conditio
             };
             if list.is_some_and(|v| v.is_empty()) {
                 return Err(format!("`{op}` on {key} has no value"));
+            }
+            if negated_list_key_in_allow(effect, op, key) {
+                return Err(format!(
+                    "`{op}` on {key} in an Allow rule is also true for every request that is \
+                     not a LIST (only a LIST request has {key}), so the rule would allow \
+                     reads, writes and deletes too: write a positive condition (for example \
+                     `StringLike` with the prefixes to allow), or put the negated condition \
+                     in a Deny rule"
+                ));
             }
             if op.to_string().starts_with("ForAllValues:") && !op.is_negated_operator() {
                 return Err(format!(
@@ -341,7 +381,10 @@ pub(crate) fn parse_conditions(c: &serde_json::Value) -> Result<iam_rs::Conditio
                 ));
             }
             probe_condition_value(op, key, value, templated)?;
-            if let Some((_, ty)) = PROXY_CONTEXT_KEYS.iter().find(|(k, _)| k == key) {
+            if let Some((_, ty)) = PROXY_CONTEXT_KEYS
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            {
                 let fits = if op.is_numeric_operator() {
                     *ty == KeyType::Number
                 } else if op.is_date_operator() {
@@ -741,7 +784,12 @@ pub fn validate_permissions_with(
             // would otherwise be tempted to broaden into an unconditional Deny.
             // Catching it here keeps the condition's intent: an un-evaluatable
             // condition is a configuration error, not a silent scope change.
-            if let Err(e) = parse_conditions(conditions) {
+            let effect = if effect_lower == "deny" {
+                IAMEffect::Deny
+            } else {
+                IAMEffect::Allow
+            };
+            if let Err(e) = parse_conditions(&effect, conditions) {
                 let finding = format!("{}: condition {}", ctx, e);
                 match policy {
                     ConditionPolicy::Refuse => return Err(finding),
@@ -2055,7 +2103,8 @@ mod tests {
     }
 
     /// AWS: a negated operator holds when the request has no value for its
-    /// key (iam-rs 0.15); `Null` takes "true" as text.
+    /// key (iam-rs 0.15); `Null` takes "true" as text. The first rows are
+    /// Allows that the save refuses (option B), so they are built raw.
     #[test]
     fn a_negated_condition_holds_when_the_key_is_absent() {
         let cases = [
@@ -2073,15 +2122,15 @@ mod tests {
             ),
             (
                 "Allow",
-                serde_json::json!({"StringLike": {"s3:prefix": "secret/*"}}),
-                S3Action::Read,
-                false,
-            ),
-            (
-                "Allow",
                 serde_json::json!({"StringNotLikeIfExists": {"s3:prefix": "a*"}}),
                 S3Action::Read,
                 true,
+            ),
+            (
+                "Allow",
+                serde_json::json!({"StringLike": {"s3:prefix": "secret/*"}}),
+                S3Action::Read,
+                false,
             ),
             (
                 "Allow",
@@ -2102,17 +2151,27 @@ mod tests {
                 false,
             ),
         ];
-        for (effect, cond, action, want) in cases {
+        for (i, (effect, cond, action, want)) in cases.into_iter().enumerate() {
             let rule = with_cond(p(effect, &["read", "list"], &["b/*"]), cond.clone());
-            assert!(
-                validate_permissions(std::slice::from_ref(&rule)).is_ok(),
-                "{cond}"
-            );
-            let mut rules = vec![rule];
+            let saved = validate_permissions(std::slice::from_ref(&rule));
+            assert_eq!(saved.is_ok(), i >= 3, "{cond}: {saved:?}");
+            let block = parse_conditions(&IAMEffect::Deny, &cond).unwrap();
+            let mut stmt = IAMStatement::new(if effect == "Deny" {
+                IAMEffect::Deny
+            } else {
+                IAMEffect::Allow
+            })
+            .with_action(IAMAction::Multiple(vec!["s3:*".into()]))
+            .with_resource(IAMResource::Multiple(vec!["arn:aws:s3:::b/*".into()]));
+            stmt.condition = Some(block);
+            let mut policies = vec![IAMPolicy::new().add_statement(stmt)];
             if effect == "Deny" {
-                rules.push(p("Allow", &["read", "list"], &["b/*"]));
+                policies.push(permission_to_iam_policy(&p(
+                    "Allow",
+                    &["read", "list"],
+                    &["b/*"],
+                )));
             }
-            let policies: Vec<_> = rules.iter().map(permission_to_iam_policy).collect();
             assert_eq!(
                 evaluate_iam(&policies, action, "b", "k", &Context::new()),
                 want,
@@ -3710,7 +3769,7 @@ mod review_b5_tests {
                     for key in KEYS {
                         for value in &values {
                             let cond = serde_json::json!({ name.as_str(): { *key: value } });
-                            if parse_conditions(&cond).is_err() {
+                            if parse_conditions(&IAMEffect::Allow, &cond).is_err() {
                                 continue;
                             }
                             accepted += 1;
@@ -3756,6 +3815,234 @@ mod review_b5_tests {
                 !evaluate_iam(&policies, S3Action::Read, "b", "k", &Context::new()),
                 "an unevaluable Deny let the read through"
             );
+        }
+    }
+
+    /// Every operator of iam-rs 0.15.4 (`core/operator.rs`, 75 variants),
+    /// from the grid of families, set qualifiers and `IfExists`.
+    fn every_operator() -> Vec<(String, iam_rs::IAMOperator)> {
+        let mut out = Vec::new();
+        for op in OPS {
+            for qualifier in ["", "ForAllValues:", "ForAnyValue:"] {
+                for suffix in ["", "IfExists"] {
+                    let name = format!("{qualifier}{op}{suffix}");
+                    if let Ok(parsed) = name.parse::<iam_rs::IAMOperator>() {
+                        out.push((name, parsed));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Option B truth table: effect × key × every operator. The oracle is
+    /// the operator's name ("Not" = negated, "For" = set-qualified), not the
+    /// iam-rs predicates.
+    #[test]
+    fn option_b_flags_exactly_a_negated_list_key_condition_in_an_allow() {
+        let ops = every_operator();
+        assert_eq!(ops.len(), 75, "the grid misses an iam-rs operator");
+        assert_eq!(ops.iter().filter(|(n, _)| n.contains("Not")).count(), 26);
+        let keys = [
+            ("s3:prefix", true),
+            ("S3:Prefix", true),
+            ("s3:delimiter", true),
+            ("s3:max-keys", true),
+            ("S3:MAX-KEYS", true),
+            ("aws:SourceIp", false),
+            ("aws:CurrentTime", false),
+            ("s3:prefixes", false),
+            ("", false),
+        ];
+        for (name, op) in &ops {
+            assert_eq!(op.is_negated_operator(), name.contains("Not"), "{name}");
+            for effect in [IAMEffect::Allow, IAMEffect::Deny] {
+                for (key, list_only) in keys {
+                    let want = effect == IAMEffect::Allow
+                        && name.contains("Not")
+                        && !name.starts_with("For")
+                        && list_only;
+                    assert_eq!(
+                        negated_list_key_in_allow(&effect, op, key),
+                        want,
+                        "{effect:?} {name} {key}"
+                    );
+                }
+            }
+        }
+        for key in LIST_ONLY_KEYS {
+            assert!(
+                PROXY_CONTEXT_KEYS.iter().any(|(k, _)| k == key),
+                "{key} is not a key the proxy sets"
+            );
+        }
+    }
+
+    /// The iam-rs 0.15 facts option B rests on: with the key absent, a plain
+    /// negated operator (`IfExists` too) is true and a set-qualified one is
+    /// false (`evaluation/operator_eval.rs` `ev_*`, `set_operator_without_request_values`).
+    #[test]
+    fn iam_rs_reads_a_negated_operator_on_an_absent_key_as_option_b_assumes() {
+        for (name, op) in every_operator() {
+            if !op.is_negated_operator() {
+                continue;
+            }
+            let value = match op.category() {
+                iam_rs::OperatorType::Numeric => "5",
+                iam_rs::OperatorType::Date => "2020-01-01T00:00:00Z",
+                iam_rs::OperatorType::IpAddress => "10.0.0.0/8",
+                _ => "x",
+            };
+            let stmt = IAMStatement::new(IAMEffect::Allow)
+                .with_action(IAMAction::Multiple(vec!["s3:*".into()]))
+                .with_resource(IAMResource::Multiple(vec!["arn:aws:s3:::b/*".into()]))
+                .with_condition_struct(iam_rs::Condition::new(
+                    op.clone(),
+                    "s3:prefix".to_string(),
+                    iam_rs::ConditionValue::String(value.into()),
+                ));
+            let policies = [IAMPolicy::new().add_statement(stmt)];
+            assert_eq!(
+                evaluate_iam(&policies, S3Action::Read, "b", "k", &Context::new()),
+                !name.starts_with("For"),
+                "{name}"
+            );
+        }
+    }
+
+    fn list_contexts(prefix: &str) -> [(S3Action, Context); 5] {
+        let mut get = Context::new();
+        insert_source_ip(&mut get, Some("10.1.2.3".parse().unwrap()));
+        let mut list = get.clone();
+        list.insert(
+            "s3:prefix".to_string(),
+            iam_rs::ContextValue::String(prefix.into()),
+        );
+        list.insert(
+            "s3:delimiter".to_string(),
+            iam_rs::ContextValue::String("/".into()),
+        );
+        list.insert(
+            "s3:max-keys".to_string(),
+            iam_rs::ContextValue::Number(100.0),
+        );
+        [
+            (S3Action::Read, get.clone()),
+            (S3Action::Write, get.clone()),
+            (S3Action::Delete, get),
+            (S3Action::List, list),
+            (S3Action::Read, Context::new()),
+        ]
+    }
+
+    /// Option B: an Allow with a negated condition on a LIST-only key is
+    /// refused at save; a stored one grants nothing (iam-rs and compiled);
+    /// the same condition in a Deny is valid.
+    #[test]
+    fn a_negated_list_key_condition_in_an_allow_is_refused_and_grants_nothing() {
+        use crate::iam::compiled::CompiledPolicy;
+        let conds = [
+            serde_json::json!({"StringNotLike": {"s3:prefix": "secret/*"}}),
+            serde_json::json!({"StringNotEqualsIfExists": {"s3:delimiter": "/"}}),
+            serde_json::json!({"NumericNotEquals": {"s3:max-keys": "5"}}),
+            serde_json::json!({"ArnNotLike": {"S3:Prefix": "secret/*"}}),
+        ];
+        for cond in conds {
+            let verbs = ["read", "write", "delete", "list"];
+            let allow = perm("Allow", &verbs, &["b/*"], Some(cond.clone()));
+            let err = validate_permissions(std::slice::from_ref(&allow)).unwrap_err();
+            assert!(
+                err.contains("in an Allow rule")
+                    && err.contains("positive condition")
+                    && err.contains("Deny rule"),
+                "{cond}: {err}"
+            );
+            let found =
+                validate_permissions_with(std::slice::from_ref(&allow), ConditionPolicy::Contain)
+                    .unwrap();
+            assert_eq!(found.len(), 1, "{cond}: {found:?}");
+            let why = contained_condition(&allow).unwrap();
+            assert!(why.contains("grants nothing"), "{why}");
+            let policies = vec![permission_to_iam_policy(&allow)];
+            let compiled = CompiledPolicy::new(&policies);
+            for (action, ctx) in list_contexts("public/") {
+                assert!(
+                    !evaluate_iam(&policies, action, "b", "k", &ctx),
+                    "{cond} {action:?}"
+                );
+                assert!(
+                    !evaluate_compiled(&compiled, action, "b", "k", &ctx),
+                    "{cond} {action:?}"
+                );
+            }
+            let deny = perm("Deny", &verbs, &["b/*"], Some(cond.clone()));
+            assert!(
+                validate_permissions(std::slice::from_ref(&deny)).is_ok(),
+                "{cond}"
+            );
+            assert_eq!(contained_condition(&deny), None, "{cond}");
+        }
+        // A set-qualified negated operator is false without the key: valid,
+        // and it grants only a LIST outside its pattern.
+        for qualifier in ["ForAnyValue:", "ForAllValues:"] {
+            let name = format!("{qualifier}StringNotLike");
+            let cond = serde_json::json!({ name: {"s3:prefix": "secret/*"} });
+            let allow = perm("Allow", &["read", "list"], &["b/*"], Some(cond.clone()));
+            assert!(
+                validate_permissions(std::slice::from_ref(&allow)).is_ok(),
+                "{cond}"
+            );
+            let policies = vec![permission_to_iam_policy(&allow)];
+            let compiled = CompiledPolicy::new(&policies);
+            for (action, ctx) in list_contexts("public/") {
+                let want = action == S3Action::List;
+                assert_eq!(
+                    evaluate_iam(&policies, action, "b", "k", &ctx),
+                    want,
+                    "{cond} {action:?}"
+                );
+                assert_eq!(
+                    evaluate_compiled(&compiled, action, "b", "k", &ctx),
+                    want,
+                    "{cond} {action:?}"
+                );
+            }
+        }
+    }
+
+    proptest::proptest! {
+        /// Option B over random negated operators, LIST-only keys and values:
+        /// the save refuses the Allow, and the stored Allow grants no request
+        /// in either evaluator.
+        #[test]
+        fn a_stored_negated_list_key_allow_grants_nothing(
+            (name, op) in proptest::sample::select(
+                every_operator()
+                    .into_iter()
+                    .filter(|(_, op)| op.is_negated_operator() && !op.is_multivalued_operator())
+                    .collect::<Vec<_>>(),
+            ),
+            key in proptest::sample::select(&["s3:prefix", "S3:PREFIX", "s3:delimiter", "s3:max-keys"][..]),
+            value in condition_value(),
+            prefix in "[a-z/]{0,6}",
+            deny_too in proptest::prelude::any::<bool>(),
+        ) {
+            use crate::iam::compiled::CompiledPolicy;
+            proptest::prop_assert!(negated_list_key_in_allow(&IAMEffect::Allow, &op, key));
+            proptest::prop_assert!(!negated_list_key_in_allow(&IAMEffect::Deny, &op, key));
+            let cond = serde_json::json!({ name.as_str(): { key: value } });
+            let allow = perm("Allow", &["read", "write", "delete", "list"], &["b/*"], Some(cond.clone()));
+            proptest::prop_assert!(validate_permissions(std::slice::from_ref(&allow)).is_err());
+            let mut perms = vec![allow];
+            if deny_too {
+                perms.push(perm("Deny", &["list"], &["b/*"], Some(cond.clone())));
+            }
+            let policies: Vec<IAMPolicy> = perms.iter().map(permission_to_iam_policy).collect();
+            let compiled = CompiledPolicy::new(&policies);
+            for (action, ctx) in list_contexts(&prefix) {
+                proptest::prop_assert!(!evaluate_iam(&policies, action, "b", "k", &ctx), "{} {:?}", cond, action);
+                proptest::prop_assert!(!evaluate_compiled(&compiled, action, "b", "k", &ctx), "{} {:?}", cond, action);
+            }
         }
     }
 }

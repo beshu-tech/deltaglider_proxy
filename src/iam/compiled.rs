@@ -798,6 +798,9 @@ mod tests {
             json!({"StringLike": {"s3:prefix": "${iam:username}*"}}),
             json!({"StringNotLike": {"s3:prefix": "${aws:username}*"}}),
             json!({"StringLike": {"s3:prefix": "${*}"}}),
+            json!({"NumericNotEquals": {"s3:max-keys": "5"}}),
+            json!({"StringNotEqualsIfExists": {"S3:Prefix": "a/"}}),
+            json!({"ForAnyValue:StringNotLike": {"s3:prefix": "a*"}}),
         ]
     }
 

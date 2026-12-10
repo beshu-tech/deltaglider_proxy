@@ -31,6 +31,8 @@ If the proxy is exposed directly to the internet, leave `DGP_TRUST_PROXY_HEADERS
 
 `aws:SourceIp` works on every request. `s3:prefix` works on LIST requests and matches the `prefix` query parameter. A rule with **List prefix** therefore applies only to listings whose requested prefix matches the pattern.
 
+A negated operator such as `StringNotLike` on `s3:prefix` belongs in a Deny rule. A request that is not a listing has no `s3:prefix`, so a negated condition on that key holds for every read, write and delete, and an Allow rule with it would grant all of them. The proxy therefore refuses such an Allow rule when you save it.
+
 As an example, refuse every listing of `dana` whose prefix starts with a dot (for example `prefix=.config/`).
 
 In the admin UI:

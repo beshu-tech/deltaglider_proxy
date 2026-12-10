@@ -290,6 +290,22 @@ impl IamIndex {
             .map(|g| (g.id, g.permissions.as_slice()))
             .collect();
 
+        let owners = groups
+            .iter()
+            .map(|g| (format!("group '{}'", g.name), &g.permissions))
+            .chain(
+                users
+                    .iter()
+                    .map(|u| (format!("user '{}'", u.name), &u.permissions)),
+            );
+        for (who, perms) in owners {
+            for (i, perm) in perms.iter().enumerate() {
+                if let Some(why) = permissions::contained_condition(perm) {
+                    warn!("IAM {who}: rule {}: {why}", i + 1);
+                }
+            }
+        }
+
         let mut map = HashMap::with_capacity(users.len());
         for mut user in users {
             for gid in &user.group_ids {
@@ -441,6 +457,40 @@ pub struct CannedPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Option B: a stored Allow that the save refuses grants nothing, and the
+    /// index build names its user and group.
+    #[test]
+    fn a_stored_negated_list_key_allow_is_named_and_grants_nothing() {
+        let log = crate::test_log_capture::capture("warn");
+        let rule = serde_json::json!([{
+            "effect": "Allow",
+            "actions": ["read", "list"],
+            "resources": ["releases/*"],
+            "conditions": {"StringNotLike": {"s3:prefix": "secret/*"}},
+        }]);
+        let dana: IamUser = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "dana", "access_key_id": "AKDANA", "secret_access_key": "s",
+            "permissions": rule, "group_ids": [7],
+        }))
+        .unwrap();
+        let engineering: Group = serde_json::from_value(serde_json::json!({
+            "id": 7, "name": "Engineering", "permissions": rule,
+        }))
+        .unwrap();
+        let index = IamIndex::from_users_and_groups(vec![dana], vec![engineering]);
+        let principal = index.principal("AKDANA").unwrap();
+        assert!(!principal.can(S3Action::Read, "releases", "v1.zip"));
+        let text = log.text();
+        for who in ["user 'dana'", "group 'Engineering'"] {
+            assert!(
+                text.contains(&format!(
+                    "IAM {who}: rule 1: condition `StringNotLike` on s3:prefix"
+                )) && text.contains("grants nothing"),
+                "{who} not named:\n{text}"
+            );
+        }
+    }
 
     /// auth-4: the pair the S3 API accepts, per mode. In IAM mode the
     /// bootstrap pair counts only when a user carries it.
