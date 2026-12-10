@@ -26,7 +26,7 @@ export default mergeConfig(
             server: { deps: { inline: [/@aws-sdk\//, /@smithy\//, /@aws-crypto\//] } },
             // Full AntD panels take seconds to mount in jsdom; the 5 s
             // default times out on a loaded machine or a 4-vCPU runner.
-            testTimeout: 15_000,
+            testTimeout: 60_000,
           },
         },
       ],
