@@ -16,7 +16,8 @@
 #
 # Usage: scripts/coverage.sh [libtest filters for `cargo test --test all`]
 # (no filter = every integration test). Exits non-zero if a test failed,
-# after the reports are written.
+# after the reports are written. `--failure-mode all`: a test that SIGKILLs a
+# process on purpose can leave one torn profile; the report skips it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,12 +31,12 @@ cargo llvm-cov clean --workspace
 
 status=0
 cargo test --locked --lib || status=$?
-cargo llvm-cov report --summary-only > "$OUT/summary-lib.txt"
-cargo llvm-cov report --lcov --output-path "$OUT/lcov-lib.info"
+cargo llvm-cov report --failure-mode all --summary-only > "$OUT/summary-lib.txt"
+cargo llvm-cov report --failure-mode all --lcov --output-path "$OUT/lcov-lib.info"
 
 cargo test --locked --test all -- "$@" || status=$?
-cargo llvm-cov report --summary-only > "$OUT/summary-combined.txt"
-cargo llvm-cov report --lcov --output-path "$OUT/lcov.info"
+cargo llvm-cov report --failure-mode all --summary-only > "$OUT/summary-combined.txt"
+cargo llvm-cov report --failure-mode all --lcov --output-path "$OUT/lcov.info"
 
 # Line cover % is column 10 of the summary table (Filename, Regions,
 # Missed, Cover, Functions, Missed, Executed, Lines, Missed, Cover, ...).
