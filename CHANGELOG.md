@@ -230,6 +230,8 @@ Each item names the replacement. The sections below have the details.
 
 ### Fixed
 
+- **A long name in a list no longer blanks the page.** A name that is too long for its column is shown with its middle cut. When the whole name did not fit but the cut name did, the admin UI switched between the two forms without end, and the page went blank. This happened on the Jobs page when a new run appeared. The name now stays cut at a width where the whole name did not fit.
+- **The Jobs page shows a new job at once.** A migrate, re-encrypt or metadata backfill that starts from its dialog now refreshes the list of runs. Before, the new run appeared only at the next refresh, up to 10 seconds later.
 - **The conditions how-to refused a listing with the wrong rule.** [How to restrict access with conditions](docs/product/how-to/restrict-access-with-conditions.md) wrote a `StringNotLike` Deny of listings on the resource `db-archive/*`. The proxy checks a listing against the bucket itself, so that rule never matched, and a listing of `home/` passed (filtered to the user's keys) instead of being refused. The example now names the bucket `db-archive`.
 - **A section update refuses a log filter that does not parse.** Only the full-document apply checked `log_level`, so a section update could write a bad filter to the config file, and the next start ignored it. A section update now answers `400` for it, also when `RUST_LOG` or `DGP_LOG_LEVEL` sets the running filter.
 - **The file browser lists a folder once when it opens.** When the user's identity arrived after the first listing, the browser listed the whole folder again (up to 10 pages) only to add the folders that the user can write to but that hold no objects. It now adds them without a second listing.

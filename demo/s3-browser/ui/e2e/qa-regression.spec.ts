@@ -705,7 +705,7 @@ test('7. backup export downloads a zip; audit log shows actors; Jobs lists the b
   await openAdmin('jobs', 'Jobs');
   const deleteRun = page.getByRole('row').filter({ hasText: 'Delete' }).filter({ hasText: /File browser/ });
   await expect(deleteRun.first()).toBeVisible({ timeout: 30_000 });
-  await expect(deleteRun.first()).toContainText(/succeeded/);
+  await expect(deleteRun.first()).toContainText(/completed/);
 });
 
 // ── 8. Security behaviours the UI must survive ──────────────────────────

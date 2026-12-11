@@ -105,7 +105,7 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
       messageApi.success(
         `Migration of ${effectiveBucket} → ${target} started — track progress on the Jobs page`
       );
-      qc.invalidateQueries({ queryKey: qk.jobs.list() });
+      qc.invalidateQueries({ queryKey: qk.jobs.all() });
       qc.invalidateQueries({ queryKey: qk.backends.origins() });
       reset();
       onClose();

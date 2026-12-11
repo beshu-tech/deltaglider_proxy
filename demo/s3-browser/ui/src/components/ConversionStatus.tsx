@@ -124,6 +124,7 @@ function useActions(
       const refused = r.errors[0]?.error;
       if (refused) setError(plainError(refused, `The conversion of ${bucket} could not be resumed.`));
       else message.success(`Conversion of ${bucket} resumed`);
+      void qc.invalidateQueries({ queryKey: qk.jobs.all() });
       await qc.invalidateQueries({ queryKey: qk.backends.origins() });
     } catch (e) {
       setError(plainError(e, `The conversion of ${bucket} could not be resumed.`));

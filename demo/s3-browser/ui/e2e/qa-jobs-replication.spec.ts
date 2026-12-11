@@ -97,7 +97,7 @@ test('replication: create a rule, watch it run, verify the mirror', async ({ pag
   // The scheduler starts the rule (it is due at once) at its next check, up
   // to 30 s later; its run settles with the number of objects that it copied.
   // No poll lands while it runs (see the header), so wait for the outcome.
-  await expect(row).toContainText(/succeeded/i, { timeout: 60_000 });
+  await expect(row).toContainText(/completed/i, { timeout: 60_000 });
   await expect(row).toContainText(/\d[\d,]* copied/, { timeout: 15_000 });
   // The drawer closes after the apply (the row flashes); reopen it.
   await expect(drawer).toBeHidden();

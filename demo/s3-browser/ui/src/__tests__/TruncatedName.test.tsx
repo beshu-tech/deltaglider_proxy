@@ -62,3 +62,28 @@ test('an overflowing name is split: the end stays in its own element', () => {
     else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
   }
 });
+
+test('layouts that disagree (joined overflows, split fits) settle on the split name', () => {
+  const name = 'qa-this-is-a-very-long-bucket-name-to-test-overflow-in-ui-12345';
+  const sw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+  const cw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => 500 });
+  // The root is wide enough only while it holds the two split parts.
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.children.length === 2 ? 1200 : 100;
+    },
+  });
+  try {
+    const { container } = render(<TruncatedName text={name} />);
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.children).toHaveLength(2);
+    expect(root.textContent).toBe(name);
+  } finally {
+    if (sw) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', sw);
+    else delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+    if (cw) Object.defineProperty(HTMLElement.prototype, 'clientWidth', cw);
+    else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+  }
+});

@@ -143,7 +143,7 @@ export default function ReencryptProposalModal({
         if (!e.atomic_writes) messageApi.error(`${e.bucket}: ${e.error}`);
       }
       setRefusals(res.errors.filter((e) => e.atomic_writes));
-      qc.invalidateQueries({ queryKey: qk.jobs.list() });
+      qc.invalidateQueries({ queryKey: qk.jobs.all() });
       // Only the buckets that failed stay selected: a second Start must not
       // send the started ones again.
       const failed = new Set(res.errors.map((e) => e.bucket));

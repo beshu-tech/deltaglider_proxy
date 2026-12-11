@@ -65,7 +65,7 @@ export default function BackfillMetadataModal({ open, onClose }: Props) {
         messageApi.success(`Started for ${res.started.map((s) => s.bucket).join(', ')}`);
       }
       for (const e of res.errors) messageApi.error(`${e.bucket}: ${e.error}`);
-      qc.invalidateQueries({ queryKey: qk.jobs.list() });
+      qc.invalidateQueries({ queryKey: qk.jobs.all() });
       // Only the buckets that failed stay selected: a second Start must not
       // send the started ones again.
       const failed = new Set(res.errors.map((e) => e.bucket));

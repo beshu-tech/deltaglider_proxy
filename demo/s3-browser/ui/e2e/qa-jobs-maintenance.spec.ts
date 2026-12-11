@@ -6,7 +6,7 @@
  * Flow: seed a bucket through the S3 API → Jobs → New job → Migrate bucket
  * in the UI → a second page on that bucket's browser view shows the busy
  * banner → the Jobs row shows progress while the job runs → the job ends
- * succeeded → the bucket lists every object from its new backend.
+ * completed → the bucket lists every object from its new backend.
  *
  * The proxy needs TWO named backends (a migrate moves a bucket between
  * backends). The bootstrap mode of scripts/lib/e2e-proxy.sh has one
@@ -110,7 +110,7 @@ async function pickOption(page: Page, root: Locator, combobox: string, labelStar
     .click();
 }
 
-test('migrate a bucket from the UI: busy banner, live row, succeeded, listing works', async ({ browser }) => {
+test('migrate a bucket from the UI: busy banner, live row, completed, listing works', async ({ browser }) => {
   const pageErrors: string[] = [];
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
   const page = await ctx.newPage();
@@ -160,10 +160,10 @@ test('migrate a bucket from the UI: busy banner, live row, succeeded, listing wo
   await expect(jobRow).toBeVisible({ timeout: 10_000 });
   await expect(jobRow.locator('[data-col="status"]')).toContainText(/\d|stag|copy|verif|switch|clean/i);
 
-  // The job ends succeeded (the API is the authority on the status word).
+  // The job ends completed (the API is the authority on the status word).
   await expect
     .poll(async () => (await migrateRow(page))?.status, { timeout: 60_000, intervals: [500] })
-    .toBe('succeeded');
+    .toBe('completed');
   // The row stops looking active.
   await expect(jobRow).not.toContainText(/running|queued|cancelling/i, { timeout: 15_000 });
 

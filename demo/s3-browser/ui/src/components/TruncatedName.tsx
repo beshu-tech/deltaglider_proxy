@@ -39,6 +39,8 @@ export default function TruncatedName({
   const { head, tail } = splitForMiddleEllipsis(text, tailChars);
   const rootRef = useRef<HTMLSpanElement>(null);
   const [split, setSplit] = useState(false);
+  // Root widths where the joined name overflowed again: the two layouts can disagree.
+  const flips = useRef<{ text: string; joinedAt: number | null; noFit: number }>({ text, joinedAt: null, noFit: 0 });
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -46,15 +48,24 @@ export default function TruncatedName({
       setSplit(false);
       return;
     }
+    const memo = flips.current.text === text ? flips.current : (flips.current = { text, joinedAt: null, noFit: 0 });
     const check = () => {
       const headEl = root.firstElementChild as HTMLElement | null;
       if (!headEl) return;
       if (!split) {
-        if (headEl.scrollWidth > headEl.clientWidth + 1) setSplit(true);
+        if (headEl.scrollWidth > headEl.clientWidth + 1) {
+          // The join at this root width overflowed: never join at it again.
+          if (memo.joinedAt !== null) memo.noFit = Math.max(memo.noFit, memo.joinedAt);
+          memo.joinedAt = null;
+          setSplit(true);
+        }
       } else {
         const tailEl = headEl.nextElementSibling as HTMLElement | null;
         const needed = headEl.scrollWidth + (tailEl?.scrollWidth ?? 0);
-        if (needed <= root.clientWidth) setSplit(false);
+        if (needed <= root.clientWidth && root.clientWidth > memo.noFit) {
+          memo.joinedAt = root.clientWidth;
+          setSplit(false);
+        }
       }
     };
     check();
