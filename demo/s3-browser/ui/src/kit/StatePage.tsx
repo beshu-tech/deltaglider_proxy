@@ -3,7 +3,7 @@ import { ProgressBar } from 'react-aria-components';
 import { Icon, type IconName } from './Icon';
 
 /** HIG: no indicator for a wait under about 3 s; a spinner only after it. */
-export const SPINNER_DELAY_MS = 3000;
+const SPINNER_DELAY_MS = 3000;
 
 /** True once `ms` have passed since mount. */
 function useAfter(ms: number): boolean {
@@ -17,7 +17,7 @@ function useAfter(ms: number): boolean {
 }
 
 /** An indeterminate spinner with a name. */
-export function Spinner({ label }: { label: string }) {
+function Spinner({ label }: { label: string }) {
   return (
     <ProgressBar isIndeterminate aria-label={label} className="kit-spinner">
       <span className="kit-spinner__ring" aria-hidden="true" />

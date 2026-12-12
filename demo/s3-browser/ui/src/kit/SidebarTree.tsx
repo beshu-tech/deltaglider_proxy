@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
 import { Icon } from './Icon';
 
-export interface TreeRow {
+interface TreeRow {
   id: string;
   label: string;
   href: string;

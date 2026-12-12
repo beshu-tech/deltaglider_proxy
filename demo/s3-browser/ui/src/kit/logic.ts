@@ -1,6 +1,6 @@
 // Pure helpers of the kit: no JSX, so the component files stay Fast Refresh boundaries.
 
-export type SortOrder = 'ascend' | 'descend';
+type SortOrder = 'ascend' | 'descend';
 
 export interface TableSort<C extends string> {
   column: C;
@@ -51,7 +51,7 @@ export function paneMode(viewportWidth: number, wide: number, phone: number): Pa
   return viewportWidth < phone ? 'sheet' : 'overlay';
 }
 
-export interface ToastAction {
+interface ToastAction {
   label: string;
   onAction: () => void;
 }

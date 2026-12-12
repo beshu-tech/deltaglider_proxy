@@ -3,7 +3,7 @@ import { Button as RacButton, type ButtonProps as RacButtonProps, Tooltip as Rac
 import { Icon, type IconName } from './Icon';
 
 /** flat: top bar and rows; suggested / destructive: at most one per view; pill: the button of an empty state. */
-export type ButtonVariant = 'flat' | 'normal' | 'suggested' | 'destructive' | 'pill';
+type ButtonVariant = 'flat' | 'normal' | 'suggested' | 'destructive' | 'pill';
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
   flat: 'kit-btn kit-btn--flat',
