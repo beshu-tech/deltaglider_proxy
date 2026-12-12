@@ -1,0 +1,69 @@
+// Pure helpers of the kit: no JSX, so the component files stay Fast Refresh boundaries.
+
+export type SortOrder = 'ascend' | 'descend';
+
+export interface TableSort<C extends string> {
+  column: C;
+  order: SortOrder;
+}
+
+/**
+ * The sort after a click on `column`'s header: an unsorted column sorts in
+ * its natural order (A–Z, smallest, earliest); a second click reverses. Pure.
+ */
+export function nextSort<C extends string>(current: TableSort<C>, column: C): TableSort<C> {
+  if (current.column !== column) return { column, order: 'ascend' };
+  return { column, order: current.order === 'ascend' ? 'descend' : 'ascend' };
+}
+
+export interface MenuEntry {
+  id: string;
+  /** Header capitalization; an ellipsis when the command asks for more input. */
+  label: string;
+  /** A link item: opens in place, or in a new tab with the browser's own keys. */
+  href?: string;
+  onAction?: () => void;
+  isDisabled?: boolean;
+  /** A checkbox item (a setting); `onAction` toggles it. */
+  checked?: boolean;
+}
+
+/** The keys of a section's checked items. Pure. */
+export function checkedKeys(entries: MenuEntry[]): Set<string> {
+  return new Set(entries.filter((e) => e.checked).map((e) => e.id));
+}
+
+/**
+ * Which crumbs show and which go in the "…" menu: the first and the last
+ * `keepEnd` stay, the middle collapses when there are more than `max`. Pure.
+ */
+export function collapseCrumbs<T>(crumbs: T[], max: number, keepEnd = 2): { head: T[]; hidden: T[]; tail: T[] } {
+  if (crumbs.length <= max || crumbs.length <= keepEnd + 1) return { head: crumbs, hidden: [], tail: [] };
+  return { head: crumbs.slice(0, 1), hidden: crumbs.slice(1, crumbs.length - keepEnd), tail: crumbs.slice(crumbs.length - keepEnd) };
+}
+
+/** beside: next to the main view; overlay: over its end side; sheet: a bottom sheet on a phone. */
+export type PaneMode = 'beside' | 'overlay' | 'sheet';
+
+/** The pane's mode for the viewport: beside from `wide`, a bottom sheet below `phone`. Pure. */
+export function paneMode(viewportWidth: number, wide: number, phone: number): PaneMode {
+  if (viewportWidth >= wide) return 'beside';
+  return viewportWidth < phone ? 'sheet' : 'overlay';
+}
+
+export interface ToastAction {
+  label: string;
+  onAction: () => void;
+}
+
+export interface ToastMessage {
+  /** An informal heading: a sentence in sentence capitalization, no final period. */
+  title: string;
+  /** A directly relevant button (Undo, Retry). */
+  action?: ToastAction;
+}
+
+/** How long a toast stays: long enough to read, longer with a button. */
+export function toastTimeout(t: ToastMessage): number {
+  return t.action ? 10_000 : 5_000;
+}

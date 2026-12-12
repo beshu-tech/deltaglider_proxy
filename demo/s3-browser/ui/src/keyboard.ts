@@ -59,6 +59,8 @@ export function anyOverlayOpen(doc: Document = document): boolean {
   // Menus: Escape closes them, and must not also go up a folder.
   if (doc.querySelector('.ant-dropdown:not(.ant-dropdown-hidden)') !== null) return true;
   if (doc.querySelector('.account-menu-panel') !== null) return true;
+  // The kit's open menus, dialogs and overlay panes (src/kit/) carry this class.
+  if (doc.querySelector('.kit-overlay') !== null) return true;
   return false;
 }
 

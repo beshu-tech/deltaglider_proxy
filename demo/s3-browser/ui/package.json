@@ -42,6 +42,7 @@
     "minisearch": "^7.2.0",
     "motion": "^15.0.2",
     "react": "^19.2.7",
+    "react-aria-components": "^1.23.0",
     "react-dom": "^19.2.7",
     "react-hook-form": "^7.73.1",
     "react-markdown": "^10.1.0",

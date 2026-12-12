@@ -52,7 +52,7 @@ export function downloadText(text: string, filename: string, mimeType = 'text/pl
  * textarea, which browsers still honour inside a user gesture. The textarea
  * goes next to the focused element so an open modal's focus trap keeps it.
  */
-async function writeClipboard(text: string): Promise<void> {
+export async function writeClipboard(text: string): Promise<void> {
   if (window.isSecureContext && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
@@ -62,7 +62,7 @@ async function writeClipboard(text: string): Promise<void> {
     }
   }
   const active = document.activeElement as HTMLElement | null;
-  const host = active?.closest('.ant-modal, .ant-drawer') ?? document.body;
+  const host = active?.closest('.ant-modal, .ant-drawer, .kit-overlay') ?? document.body;
   const ta = document.createElement('textarea');
   ta.value = text;
   ta.setAttribute('readonly', '');

@@ -1,0 +1,97 @@
+import { Fragment } from 'react';
+import {
+  Button as RacButton,
+  Menu,
+  MenuItem,
+  MenuSection,
+  MenuTrigger,
+  Popover,
+  Separator,
+  type Selection,
+} from 'react-aria-components';
+import { Tooltip } from './Button';
+import { checkedKeys, type MenuEntry } from './logic';
+import { Icon, type IconName } from './Icon';
+
+
+function Section({ entries }: { entries: MenuEntry[] }) {
+  const isCheckSection = entries.some((e) => e.checked !== undefined);
+  const onSelectionChange = (next: Selection) => {
+    if (next === 'all') return;
+    const before = checkedKeys(entries);
+    for (const e of entries) if (before.has(e.id) !== next.has(e.id)) e.onAction?.();
+  };
+  return (
+    <MenuSection
+      className="kit-menu__section"
+      selectionMode={isCheckSection ? 'multiple' : undefined}
+      selectedKeys={isCheckSection ? checkedKeys(entries) : undefined}
+      onSelectionChange={isCheckSection ? onSelectionChange : undefined}
+    >
+      {entries.map((e) => (
+        <MenuItem
+          key={e.id}
+          id={e.id}
+          href={e.href}
+          isDisabled={e.isDisabled}
+          textValue={e.label}
+          onAction={isCheckSection ? undefined : e.onAction}
+          className="kit-menu__item"
+        >
+          {({ isSelected }) => (
+            <>
+              {isCheckSection && (
+                <span className="kit-menu__check" aria-hidden="true">
+                  {isSelected && <Icon name="check" />}
+                </span>
+              )}
+              <span>{e.label}</span>
+            </>
+          )}
+        </MenuItem>
+      ))}
+    </MenuSection>
+  );
+}
+
+/**
+ * An icon button that opens a menu of 3–12 items in groups. Arrow keys move,
+ * Esc closes, focus returns to the button.
+ */
+export function MenuButton({ label, icon, text, sections, placement = 'bottom end' }: {
+  /** The accessible name and the tooltip: "Main Menu", "fw-1.4.1.tar Menu". */
+  label: string;
+  icon: IconName;
+  /** A visible label (a dropdown button: "Share" + chevron); it is the name, with no tooltip. */
+  text?: string;
+  sections: MenuEntry[][];
+  placement?: 'bottom end' | 'bottom start' | 'top end';
+}) {
+  const shown = sections.filter((s) => s.length > 0);
+  return (
+    <MenuTrigger>
+      {text !== undefined ? (
+        <RacButton className="kit-btn kit-btn--normal">
+          <span>{text}</span>
+          <Icon name={icon} />
+        </RacButton>
+      ) : (
+        <Tooltip label={label}>
+          <RacButton aria-label={label} className="kit-btn kit-btn--flat kit-btn--icon">
+            <Icon name={icon} />
+          </RacButton>
+        </Tooltip>
+      )}
+      <Popover placement={placement} className="kit-popover kit-overlay">
+        <Menu className="kit-menu" aria-label={label}>
+          {shown.map((s, i) => (
+            <Fragment key={s[0].id}>
+              {i > 0 && <Separator className="kit-menu__sep" />}
+              <Section entries={s} />
+            </Fragment>
+          ))}
+        </Menu>
+      </Popover>
+    </MenuTrigger>
+  );
+}

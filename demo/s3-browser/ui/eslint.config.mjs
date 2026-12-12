@@ -223,6 +223,13 @@ const UI_RULES = {
   ],
 };
 
+const KIT_ANTD_MESSAGE = 'src/kit and src/next do not use AntD: build on react-aria-components and the kit.';
+/** The kit bans AntD by name too: a `patterns` group alone misses `import ... from "antd"` in some resolvers. */
+const KIT_BANNED_PATHS = [
+  { name: 'antd', message: KIT_ANTD_MESSAGE },
+  { name: '@ant-design/icons', message: KIT_ANTD_MESSAGE },
+];
+
 export default tseslint.config(
   {
     ignores: ['dist/**', 'node_modules/**', 'coverage/**'],
@@ -282,6 +289,24 @@ export default tseslint.config(
   {
     files: ['src/storyboard.tsx'],
     rules: { 'react-refresh/only-export-components': 'off' },
+  },
+  // The kit and the screens built on it: no AntD, and every style lives in CSS.
+  {
+    files: ['src/kit/**/*.{ts,tsx}', 'src/next/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: KIT_BANNED_PATHS,
+          patterns: [{ group: ['antd', 'antd/*', '@ant-design/*'], message: KIT_ANTD_MESSAGE }],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        ...UI_RULES['no-restricted-syntax'].slice(1),
+        { selector: "JSXAttribute[name.name='style']", message: 'No inline style in src/kit or src/next: add a class to kit.css or next.css.' },
+      ],
+    },
   },
   // The two sanctioned wrappers are the only places allowed to touch the raw APIs.
   {

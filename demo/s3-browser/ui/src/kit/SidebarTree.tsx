@@ -1,0 +1,66 @@
+import { useId, type ReactNode } from 'react';
+import { Link } from 'react-aria-components';
+import { Icon } from './Icon';
+
+export interface TreeRow {
+  id: string;
+  label: string;
+  href: string;
+  /** Quiet text or an icon at the end of the row (a state, a count). */
+  meta?: ReactNode;
+}
+
+export interface TreeGroup {
+  /** The parent that owns the rows (a backend), or null for rows with no parent. */
+  parent: string | null;
+  rows: TreeRow[];
+}
+
+/**
+ * A navigation sidebar of locations. A parent row has an icon and its child
+ * rows are indented to its text, so the two levels differ in icon, indent,
+ * size and colour.
+ */
+export function SidebarTree({ label, groups, current, before, after }: {
+  label: string;
+  groups: TreeGroup[];
+  current: string | null;
+  /** Controls that change the list (a filter): above the list. */
+  before?: ReactNode;
+  after?: ReactNode;
+}) {
+  const idBase = useId();
+  return (
+    <nav aria-label={label} className="kit-tree">
+      {before}
+      {groups.map((g, i) => {
+        const headingId = `${idBase}-g${i}`;
+        return (
+          <div key={g.parent ?? `none-${i}`} className="kit-tree__group">
+            {g.parent !== null && (
+              <h2 id={headingId} className="kit-tree__parent">
+                <Icon name="server" />
+                <span className="kit-truncate" data-truncate="">{g.parent}</span>
+              </h2>
+            )}
+            <ul className="kit-tree__list" aria-labelledby={g.parent !== null ? headingId : undefined}>
+              {g.rows.map((r) => (
+                <li key={r.id}>
+                  <Link
+                    href={r.href}
+                    className={g.parent !== null ? 'kit-tree__row kit-tree__row--child' : 'kit-tree__row'}
+                    aria-current={r.id === current ? 'page' : undefined}
+                  >
+                    <span className="kit-tree__name kit-truncate" data-truncate="">{r.label}</span>
+                    {r.meta !== undefined && <span className="kit-tree__meta">{r.meta}</span>}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+      {after}
+    </nav>
+  );
+}
