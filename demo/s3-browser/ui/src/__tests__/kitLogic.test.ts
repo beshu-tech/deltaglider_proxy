@@ -1,0 +1,39 @@
+import { describe, expect, test } from 'vitest';
+import { checkedKeys, collapseCrumbs, nextSort, paneMode, toastTimeout } from '../kit/logic';
+import { BREAKPOINT } from '../components/shared-styles';
+
+describe('kit logic', () => {
+  test('sort cycle: a new column sorts ascending, the same column toggles', () => {
+    let s = nextSort({ column: 'name', order: 'ascend' }, 'size');
+    expect(s).toEqual({ column: 'size', order: 'ascend' });
+    s = nextSort(s, 'size');
+    expect(s).toEqual({ column: 'size', order: 'descend' });
+    s = nextSort(s, 'size');
+    expect(s).toEqual({ column: 'size', order: 'ascend' });
+  });
+
+  test('crumbs: short paths show whole; long paths keep the first and the last two', () => {
+    expect(collapseCrumbs([1, 2, 3], 4)).toEqual({ head: [1, 2, 3], hidden: [], tail: [] });
+    expect(collapseCrumbs([1, 2, 3, 4, 5, 6], 4)).toEqual({ head: [1], hidden: [2, 3, 4], tail: [5, 6] });
+    expect(collapseCrumbs([1, 2], 1)).toEqual({ head: [1, 2], hidden: [], tail: [] });
+  });
+
+  test('pane: beside from the wide breakpoint, sheet below phone, overlay between', () => {
+    const at = (w: number) => paneMode(w, BREAKPOINT.wide, BREAKPOINT.phone);
+    expect(at(1280)).toBe('beside');
+    expect(at(BREAKPOINT.wide)).toBe('beside');
+    expect(at(BREAKPOINT.wide - 1)).toBe('overlay');
+    expect(at(730)).toBe('overlay');
+    expect(at(BREAKPOINT.phone)).toBe('overlay');
+    expect(at(BREAKPOINT.phone - 1)).toBe('sheet');
+  });
+
+  test('menu: the checked items of a section', () => {
+    expect([...checkedKeys([{ id: 'a', label: 'A', checked: true }, { id: 'b', label: 'B', checked: false }, { id: 'c', label: 'C' }])]).toEqual(['a']);
+  });
+
+  test('toast: a toast with a button stays longer', () => {
+    expect(toastTimeout({ title: 'Saved' })).toBe(5000);
+    expect(toastTimeout({ title: 'Deleted', action: { label: 'Undo', onAction: () => {} } })).toBe(10000);
+  });
+});

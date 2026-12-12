@@ -1,0 +1,36 @@
+import { describe, expect, test } from 'vitest';
+import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, transferActionLabel } from '../next/objectsView';
+import type { S3Object } from '../types';
+
+const obj = (key: string, size: number, lastModified = '2026-01-01T00:00:00Z'): S3Object => ({ key, size, lastModified }) as S3Object;
+
+describe('objectsView', () => {
+  test('folders come first in every sort; objects follow the sort', () => {
+    const rows = orderedRows(['p/z/', 'p/a/'], [obj('p/big', 300), obj('p/small', 1)], 'p/', { column: 'size', order: 'descend' });
+    expect(rows.slice(0, 2).every((r) => r._isFolder)).toBe(true);
+    expect(rows.slice(2).map((r) => r.name)).toEqual(['big', 'small']);
+  });
+
+  test('caption counts folders, objects and bytes; a truncated listing says so', () => {
+    expect(listingCaption(2, [obj('a', 1024), obj('b', 1024)], false)).toBe('2 folders · 2 objects · 2.0 KiB');
+    expect(listingCaption(0, [], false)).toBe('0 objects');
+    expect(listingCaption(1, [obj('a', 1)], true)).toMatch(/^1 folder · 1\+ object · /);
+  });
+
+  test('selection title and the transfer verb', () => {
+    expect(selectedTitle(2)).toBe('2 Selected');
+    expect(transferActionLabel('copy', 1)).toBe('Copy 1 Item');
+    expect(transferActionLabel('move', 3)).toBe('Move 3 Items');
+  });
+
+  test('delete dialogs name the count, the verb, and that there is no undo', () => {
+    expect(bulkDeleteDialog({ objects: 2, folders: 0, files: 2 })).toEqual({
+      title: 'Delete 2 Objects?',
+      body: 'This cannot be undone',
+      actionLabel: 'Delete 2 Objects',
+    });
+    const withFolder = bulkDeleteDialog({ objects: 5, folders: 1, files: 0 });
+    expect(withFolder.body).toBe('The folder and everything inside it, 5 objects in all, are deleted from the server. This cannot be undone.');
+    expect(objectDeleteDialog('a/b/notes.txt')).toMatchObject({ title: 'Delete “notes.txt”?', actionLabel: 'Delete Object' });
+  });
+});
