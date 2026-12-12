@@ -147,3 +147,45 @@ for (const theme of THEMES) {
     });
   }
 }
+
+test('Objects screen: the URL holds the view, Back works, and the choice is remembered', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/_/browse/${BUCKET}/?ui=objects`);
+  const table = page.getByRole('table', { name: `Objects in ${BUCKET}` });
+
+  // A folder row is a real link; Back returns to the bucket.
+  const app = table.getByRole('link', { name: 'app', exact: true });
+  await expect(app).toHaveAttribute('href', `/_/browse/${BUCKET}/app/?ui=objects`);
+  await app.click();
+  await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/app/\\?ui=objects$`));
+  await expect(page.getByRole('navigation', { name: 'Location' }).getByRole('link', { name: 'app' })).toHaveAttribute('aria-current', 'page');
+  await page.goBack();
+  await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible();
+
+  // The sort is in the URL and survives a reload.
+  await page.getByRole('columnheader', { name: 'Size' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]sort=size-asc/);
+  await page.reload();
+  await expect(page.getByRole('columnheader', { name: 'Size' })).toHaveAttribute('aria-sort', 'ascending');
+
+  // An object opens the pane in the URL; Back closes it.
+  await table.getByRole('link', { name: 'notes.txt' }).click();
+  await expect(page).toHaveURL(/[?&]object=notes\.txt/);
+  await expect(page.getByRole('complementary', { name: 'notes.txt' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('complementary', { name: 'notes.txt' })).toBeHidden();
+  await expect(page).not.toHaveURL(/object=/);
+
+  // The choice is remembered: the classic URL now opens the Objects screen ...
+  await page.goto(`/_/browse/${BUCKET}/`);
+  await expect(page).toHaveURL(/[?&]ui=objects/);
+  await expect(table).toBeVisible();
+
+  // ... until the main menu switches back, which is remembered too.
+  await page.getByRole('button', { name: 'Main Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Use Classic Browser' }).click();
+  await expect(page).not.toHaveURL(/ui=objects/);
+  await page.goto(`/_/browse/${BUCKET}/`);
+  await expect(page).not.toHaveURL(/ui=objects/);
+  await expect(page.locator('.next-app')).toHaveCount(0);
+});
