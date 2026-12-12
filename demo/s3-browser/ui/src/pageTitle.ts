@@ -11,6 +11,7 @@ const APP = 'DeltaGlider Proxy';
 export function pageTitle(view: View, bucket: string, adminPageLabel?: string): string {
   switch (view) {
     case 'browser':
+    case 'objects':
       return bucket ? `${bucket} — ${APP}` : `Browse — ${APP}`;
     case 'upload':
       return bucket ? `Upload to ${bucket} — ${APP}` : `Upload — ${APP}`;

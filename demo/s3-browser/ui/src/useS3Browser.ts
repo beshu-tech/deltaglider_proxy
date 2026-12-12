@@ -117,6 +117,7 @@ export default function useS3Browser(options: UseS3BrowserOptions) {
     selectedKeys,
     toggleKey: selection.toggleKey,
     toggleAll,
+    clearSelection,
     // Inspector (URL-backed: ?object=)
     inspectorObject,
     openInspector: location.openInspector,

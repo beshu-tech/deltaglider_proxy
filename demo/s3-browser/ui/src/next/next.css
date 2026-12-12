@@ -1,0 +1,135 @@
+/* Layout of the Objects screen (src/next). Components live in src/kit/kit.css. */
+.next-app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--dg-bg-base);
+  color: var(--dg-text-primary);
+  font-family: var(--font-ui);
+}
+.next-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.next-side {
+  width: 264px;
+  flex: none;
+  overflow: auto;
+  background: var(--dg-bg-sidebar);
+  border-inline-end: 1px solid var(--dg-border);
+}
+.next-drawer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: min(300px, calc(100% - 48px));
+  overflow: auto;
+  background: var(--dg-bg-sidebar);
+  box-shadow: var(--dg-float-shadow);
+  z-index: 10;
+}
+.next-drawer-scrim {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--dg-bg-base) 50%, transparent);
+  z-index: 10;
+}
+.next-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 24px 32px;
+}
+.next-main:focus {
+  outline: none;
+}
+.next-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--dg-border);
+  border-radius: var(--kit-radius);
+  background: var(--dg-bg-card);
+  color: var(--dg-text-secondary);
+}
+.next-filter:focus-within {
+  border-color: var(--dg-accent-blue);
+}
+.next-filter input {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--dg-text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+.next-filter input:focus-visible {
+  outline: none;
+}
+.next-filter--side {
+  margin: 8px;
+}
+.next-side-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px 12px;
+  color: var(--dg-text-secondary);
+  font-size: 12px;
+}
+.next-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.next-name[href]:hover .kit-truncate {
+  text-decoration: underline;
+}
+.next-quiet {
+  color: var(--dg-text-secondary);
+}
+.next-caption {
+  margin: 0;
+  color: var(--dg-text-secondary);
+  font-size: 12px;
+}
+.next-caption--bar {
+  padding: 4px 16px;
+  text-align: center;
+  background: var(--dg-bg-card);
+}
+.next-progress-text {
+  align-self: center;
+  min-width: 0;
+  color: var(--dg-text-secondary);
+  font-size: 14px;
+}
+.next-progress {
+  flex: 1;
+  max-width: 240px;
+  height: 4px;
+  align-self: center;
+  accent-color: var(--dg-accent-blue);
+}
+.next-pane-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.next-pane-note {
+  margin: 0;
+  color: var(--dg-text-secondary);
+  font-size: 12px;
+}

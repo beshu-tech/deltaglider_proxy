@@ -1,0 +1,68 @@
+/**
+ * Pure rules of the Objects screen: row order, the words of the counts and
+ * of the destructive dialogs. React-free (objectsView.test.ts).
+ */
+import { buildRows, sortRows, type BrowserRow, type SortState } from '../browserNav';
+import { count } from '../bulkBatches';
+import type { DeletePlanSummary } from '../bulkDelete';
+import { getFileName, formatBytes, noun } from '../utils';
+import type { S3Object } from '../types';
+
+/** The table rows: folders first, then objects, each in the sort order. */
+export function orderedRows(folders: string[], objects: S3Object[], prefix: string, sort: SortState): BrowserRow[] {
+  const rows = buildRows(folders, objects, prefix);
+  const noSize = () => 0;
+  return [
+    ...sortRows(rows.filter((r) => r._isFolder), sort, noSize),
+    ...sortRows(rows.filter((r) => !r._isFolder), sort, noSize),
+  ];
+}
+
+/** "2 folders · 5 objects · 15.0 MiB" for the shown rows. */
+export function listingCaption(folders: number, objects: S3Object[], truncated: boolean): string {
+  const parts: string[] = [];
+  if (folders > 0) parts.push(`${count(folders)} ${noun(folders, 'folder')}`);
+  const more = truncated ? '+' : '';
+  parts.push(`${count(objects.length)}${more} ${noun(objects.length, 'object')}`);
+  if (objects.length > 0) parts.push(formatBytes(objects.reduce((sum, o) => sum + (o.size || 0), 0)));
+  return parts.join(' · ');
+}
+
+/** The top-bar title of selection mode (header capitalization). */
+export function selectedTitle(n: number): string {
+  return `${count(n)} Selected`;
+}
+
+/** "2 Objects" with a header-style noun, for button labels. */
+function objectsLabel(n: number): string {
+  return `${count(n)} ${n === 1 ? 'Object' : 'Objects'}`;
+}
+
+/** The confirmation of a bulk delete: there is no undo (the server deletes for good). */
+export function bulkDeleteDialog(plan: DeletePlanSummary): { title: string; body: string; actionLabel: string } {
+  const what = objectsLabel(plan.objects);
+  const inside =
+    plan.folders > 0
+      ? `The ${noun(plan.folders, 'folder')} and everything inside ${plan.folders === 1 ? 'it' : 'them'}, ${count(plan.objects)} ${noun(plan.objects, 'object')} in all, are deleted from the server. `
+      : '';
+  return {
+    title: `Delete ${what}?`,
+    body: inside ? `${inside}This cannot be undone.` : 'This cannot be undone',
+    actionLabel: `Delete ${what}`,
+  };
+}
+
+/** The confirmation of one object's delete. */
+export function objectDeleteDialog(key: string): { title: string; body: string; actionLabel: string } {
+  return {
+    title: `Delete “${getFileName(key)}”?`,
+    body: 'The object is deleted from the server. This cannot be undone.',
+    actionLabel: 'Delete Object',
+  };
+}
+
+/** The affirmative verb of a copy or move dialog. */
+export function transferActionLabel(action: 'copy' | 'move', rows: number): string {
+  const verb = action === 'copy' ? 'Copy' : 'Move';
+  return `${verb} ${rows === 1 ? '1 Item' : `${count(rows)} Items`}`;
+}

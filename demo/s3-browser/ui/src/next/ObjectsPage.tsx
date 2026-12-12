@@ -1,0 +1,662 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Link, RouterProvider } from 'react-aria-components';
+import '../kit/kit.css';
+import './next.css';
+import type { S3Browser } from '../useS3Browser';
+import type { BrowserCapabilities } from '../browserCapabilities';
+import type { WhoamiResponse } from '../adminApi/whoami';
+import type { BrowserRow, SortColumn } from '../browserNav';
+import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState';
+import { parseSort, rememberInterface, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
+import { deleteObject, getPresignedUrl } from '../s3client';
+import { deleteJobMessage } from '../bulkDelete';
+import { bulkTransferOutcomeMessage } from '../bulkTransfer';
+import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
+import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
+import { storageChip } from '../deltaSummary';
+import { isSessionExpired } from '../errorHandling';
+import { plainError } from '../plainError';
+import { formatBytes, prefixSegments, relativeTime } from '../utils';
+import { isCommandCombo, isTypingTarget } from '../keyboard';
+import { useBrowserKeyboardNav } from '../useBrowserKeyboardNav';
+import { useIsNarrow } from '../useIsNarrow';
+import { BREAKPOINT } from '../components/shared-styles';
+import { BUCKET_FILTER_MIN, filterBuckets, groupBucketsByBackend } from '../sidebarLayout';
+import { Button, IconButton } from '../kit/Button';
+import { Checkbox } from '../kit/Checkbox';
+import { DataTable, type Column } from '../kit/DataTable';
+import { paneMode, type MenuEntry, type TableSort } from '../kit/logic';
+import { Dialog } from '../kit/Dialog';
+import { Icon } from '../kit/Icon';
+import { MenuButton } from '../kit/Menu';
+import { PathBar } from '../kit/PathBar';
+import { ActionBar, Banner, TopBar, ViewSwitcher, type SwitcherView } from '../kit/Shell';
+import { SidebarTree, type TreeGroup } from '../kit/SidebarTree';
+import { LoadingState, Placeholder } from '../kit/StatePage';
+import { ToastProvider } from '../kit/Toast';
+import { useToast } from '../kit/toastContext';
+import DetailsPane from './DetailsPane';
+import { useCopy, useDownload } from './useObjectActions';
+import TransferDialog from './TransferDialog';
+import { useBucketList } from './useBucketList';
+import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle } from './objectsView';
+
+declare module 'react-aria-components' {
+  interface RouterConfig {
+    // A link that opens the details pane goes through the browser hook, so Back closes the pane.
+    routerOptions: { inspect?: string };
+  }
+}
+
+export interface ObjectsPageProps {
+  s3: S3Browser;
+  caps: BrowserCapabilities;
+  identity: WhoamiResponse | null;
+  /** The bucket of the URL ('' before one is chosen). */
+  bucket: string;
+  /** The query string of the URL (the sort lives there). */
+  search: string;
+  includeBucketOrigins: boolean;
+  writesBlocked: boolean;
+  runningJobs: number;
+  /** The app router's navigate (full URLs). */
+  navigate: (url: string, opts?: { replace?: boolean }) => void;
+  onUpload?: () => void;
+  onLogout: () => void;
+  onShowShortcuts: () => void;
+  onSessionExpired: () => void;
+}
+
+type Ask = {
+  title: string;
+  body: string[];
+  actionLabel: string;
+  destructive?: boolean;
+  extraLabel?: string;
+  resolve: (answer: 'cancel' | 'extra' | 'action') => void;
+};
+
+/** The Objects screen: buckets, the folder listing, selection mode and the details pane. */
+export default function ObjectsPage(props: ObjectsPageProps) {
+  return (
+    <ToastProvider>
+      <ObjectsScreen {...props} />
+    </ToastProvider>
+  );
+}
+
+function ObjectsScreen({
+  s3, caps, identity, bucket, search, includeBucketOrigins, writesBlocked, runningJobs,
+  navigate, onUpload, onLogout, onShowShortcuts, onSessionExpired,
+}: ObjectsPageProps) {
+  const toast = useToast();
+  const copy = useCopy();
+  const download = useDownload();
+  const sort = parseSort(search);
+  const prefix = s3.prefix;
+  const q = s3.searchQuery;
+  const openKey = s3.inspectorObject?.key ?? null;
+
+  const phone = useIsNarrow(BREAKPOINT.phone);
+  const narrowShell = useIsNarrow(BREAKPOINT.shell);
+  const [width, setWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const mode = paneMode(width, BREAKPOINT.wide, BREAKPOINT.phone);
+
+  // ── URLs: every link of the screen is a real href ──
+  const href = useCallback(
+    (loc: Partial<BrowserLocation>) => toObjectsUrl(buildBrowserUrl(loc), sort),
+    [sort],
+  );
+  const folderHref = (p: string) => href({ bucket, prefix: p });
+  const objectHref = (key: string) => href({ bucket, prefix, q, object: key });
+  const routerNavigate = useCallback(
+    (to: string, opts?: { inspect?: string }) => {
+      if (opts?.inspect) s3.openInspector(opts.inspect);
+      else navigate(to);
+    },
+    [navigate, s3],
+  );
+
+  // ── Buckets ──
+  const { buckets, error: bucketsError, reload: reloadBuckets } = useBucketList(includeBucketOrigins);
+  const [bucketFilter, setBucketFilter] = useState('');
+  useEffect(() => {
+    if (bucket || !buckets || buckets.length === 0) return;
+    const first = buckets.find((b) => !b.unavailable) ?? buckets[0];
+    navigate(href({ bucket: first.name }), { replace: true });
+  }, [bucket, buckets, href, navigate]);
+  const bucketMissing = Boolean(bucket) && buckets !== null && !buckets.some((b) => b.name === bucket);
+  const groups: TreeGroup[] = useMemo(() => {
+    const shown = filterBuckets(buckets ?? [], bucketFilter);
+    const toRows = (list: typeof shown) =>
+      list.map((b) => ({
+        id: b.name,
+        label: b.name,
+        href: href({ bucket: b.name }),
+        meta: b.unavailable ? (
+          'Unavailable'
+        ) : b.backend?.encryptedAtRest ? (
+          <>
+            <Icon name="lock" />
+            <span className="kit-sr-only">Encrypted</span>
+          </>
+        ) : undefined,
+      }));
+    const byBackend = groupBucketsByBackend(shown);
+    return byBackend
+      ? byBackend.map((g) => ({ parent: g.backend ?? 'Other', rows: toRows(g.buckets) }))
+      : [{ parent: null, rows: toRows(shown) }];
+  }, [buckets, bucketFilter, href]);
+
+  // ── Rows ──
+  const rows = useMemo(() => orderedRows(s3.folders, s3.objects, prefix, sort), [s3.folders, s3.objects, prefix, sort]);
+  const selectionMode = s3.selectedKeys.size > 0 || s3.bulkRunning;
+  const allSelected = rows.length > 0 && rows.every((r) => s3.selectedKeys.has(r.rowKey));
+
+  // ── Dialogs ──
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const question = (a: Omit<Ask, 'resolve'>) =>
+    new Promise<'cancel' | 'extra' | 'action'>((resolve) => setAsk({ ...a, resolve }));
+  const answer = (choice: 'cancel' | 'extra' | 'action') => {
+    ask?.resolve(choice);
+    setAsk(null);
+  };
+  const [transfer, setTransfer] = useState<'copy' | 'move' | null>(null);
+  const [about, setAbout] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterInput = useRef<HTMLInputElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const dialogOpen = ask !== null || transfer !== null || about;
+
+  const failed = (e: unknown, fallback: string) => {
+    if (isSessionExpired(e)) onSessionExpired();
+    else toast({ title: plainError(e, fallback).text });
+  };
+
+  const runDelete = async () => {
+    try {
+      const outcome = await s3.bulkDelete(async (plan) => {
+        const d = bulkDeleteDialog(plan);
+        return (await question({ title: d.title, body: [d.body], actionLabel: d.actionLabel, destructive: true })) === 'action';
+      });
+      const shown = deleteJobMessage(outcome);
+      if (shown) toast({ title: shown.text });
+    } catch (e) {
+      failed(e, 'The delete failed');
+    }
+  };
+  const resolveConflicts: ConflictResolver = async (c) => {
+    const words = conflictConfirm(c);
+    const choice = await question({ title: words.title, body: words.body, actionLabel: 'Replace Existing', destructive: true, extraLabel: 'Skip Existing' });
+    return choice === 'action' ? 'overwrite' : choice === 'extra' ? 'skip' : 'cancel';
+  };
+  const runTransfer = async (action: 'copy' | 'move', destBucket: string, destPrefix: string) => {
+    setTransfer(null);
+    try {
+      const outcome = await (action === 'copy' ? s3.bulkCopy : s3.bulkMove)(destBucket, destPrefix, resolveConflicts);
+      toast({ title: bulkTransferOutcomeMessage(outcome).text });
+    } catch (e) {
+      failed(e, `The ${action} failed`);
+    }
+  };
+  const runZip = async () => {
+    try {
+      await s3.downloadZip();
+    } catch (e) {
+      failed(e, 'The download failed');
+    }
+  };
+  const deleteOne = async (key: string) => {
+    const d = objectDeleteDialog(key);
+    if ((await question({ title: d.title, body: [d.body], actionLabel: d.actionLabel, destructive: true })) !== 'action') return;
+    try {
+      await deleteObject(key);
+      if (openKey === key) s3.closeInspector();
+      s3.removeObject(key);
+      toast({ title: `${d.title.slice('Delete '.length, -1)} deleted` });
+    } catch (e) {
+      failed(e, 'The object cannot be deleted');
+    }
+  };
+
+  // ── Keyboard: arrows move a cursor (the classic browser's keys), Esc leaves one layer ──
+  const nav = useBrowserKeyboardNav({
+    folders: s3.folders,
+    objects: s3.objects,
+    prefix,
+    navigate: s3.navigate,
+    openInspector: s3.openInspector,
+    enabled: !selectionMode && !dialogOpen && !drawerOpen,
+  });
+  const { setRowOrder, cursorKey } = nav;
+  useEffect(() => setRowOrder(rows.map((r) => r.rowKey)), [rows, setRowOrder]);
+  useEffect(() => {
+    if (!cursorKey) return;
+    const row = document.querySelector(`[data-row-key="${CSS.escape(cursorKey)}"]`);
+    row?.querySelector<HTMLElement>('.next-name')?.focus();
+  }, [cursorKey]);
+  const { clearSelection, closeInspector } = s3;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      // A menu, a dialog or an AntD layer handles its own Esc.
+      if (document.querySelector('.kit-popover, .kit-scrim, .ant-modal-root .ant-modal') !== null) return;
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setFilterOpen(true);
+        window.setTimeout(() => filterInput.current?.focus(), 0);
+        return;
+      }
+      if (e.key !== 'Escape') return;
+      let handled = true;
+      if (selectionMode) clearSelection();
+      else if (drawerOpen) setDrawerOpen(false);
+      else if (openKey) closeInspector();
+      else handled = false;
+      if (handled) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [selectionMode, drawerOpen, openKey, clearSelection, closeInspector]);
+
+  // A new folder or bucket: the drawer closes and focus goes to the view.
+  const place = `${bucket}\u0000${prefix}`;
+  const lastPlace = useRef(place);
+  useEffect(() => {
+    if (lastPlace.current === place) return;
+    lastPlace.current = place;
+    setDrawerOpen(false);
+    mainRef.current?.focus();
+  }, [place]);
+
+  const onTableKeyDown = (e: ReactKeyboardEvent) => {
+    if (isCommandCombo(e) && e.key.toLowerCase() === 'a' && !isTypingTarget(e.target)) {
+      e.preventDefault();
+      if (!allSelected) s3.toggleAll();
+    }
+  };
+
+  // ── Table ──
+  const nameOf = (r: BrowserRow) => (r._isFolder ? r.name.replace(/\/$/, '') : r.name);
+  const rowMenu = (r: BrowserRow): MenuEntry[][] =>
+    r._isFolder
+      ? [
+          [
+            { id: 'open', label: 'Open', href: folderHref(r.prefix) },
+            { id: 'path', label: 'Copy Path', onAction: () => void copy(r.prefix, 'Path copied') },
+            { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
+          ],
+        ]
+      : [
+          [
+            { id: 'details', label: 'Show Details', href: objectHref(r.key) },
+            { id: 'download', label: 'Download', isDisabled: !caps.canReadFolder, onAction: () => void download(r.key) },
+            {
+              id: 'link',
+              label: 'Copy 7-Day Link',
+              onAction: () =>
+                void getPresignedUrl(r.key).then(
+                  (url) => copy(url, 'Link copied, it works for 7 days'),
+                  (e: unknown) => failed(e, 'The proxy cannot sign a link'),
+                ),
+            },
+            { id: 'path', label: 'Copy Path', onAction: () => void copy(r.key, 'Path copied') },
+            { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
+          ],
+          [{ id: 'delete', label: 'Delete…', onAction: () => void deleteOne(r.key) }],
+        ];
+
+  const columns: Column<BrowserRow, SortColumn | 'select' | 'stored' | 'menu'>[] = [
+    {
+      id: 'select',
+      label: 'Select',
+      control: true,
+      header: (
+        <Checkbox
+          aria-label="Select All"
+          isSelected={allSelected}
+          isIndeterminate={s3.selectedKeys.size > 0 && !allSelected}
+          isDisabled={rows.length === 0}
+          onChange={() => s3.toggleAll()}
+        />
+      ),
+      render: (r) => (
+        <Checkbox aria-label={`Select ${nameOf(r)}`} isSelected={s3.selectedKeys.has(r.rowKey)} onChange={() => s3.toggleKey(r.rowKey)} />
+      ),
+    },
+    {
+      id: 'name',
+      label: 'Name',
+      sortable: true,
+      grow: true,
+      render: (r) =>
+        selectionMode ? (
+          <span className="next-name">
+            <Icon name={r._isFolder ? 'folder' : 'file'} />
+            <span className="kit-truncate" data-truncate="" title={nameOf(r)}>{nameOf(r)}</span>
+          </span>
+        ) : (
+          <Link
+            className="next-name"
+            href={r._isFolder ? folderHref(r.prefix) : objectHref(r.key)}
+            routerOptions={r._isFolder ? undefined : { inspect: r.key }}
+            aria-current={!r._isFolder && r.key === openKey ? 'true' : undefined}
+          >
+            <Icon name={r._isFolder ? 'folder' : 'file'} />
+            <span className="kit-truncate" data-truncate="" title={nameOf(r)}>{nameOf(r)}</span>
+          </Link>
+        ),
+    },
+    {
+      id: 'size',
+      label: 'Size',
+      sortable: true,
+      align: 'end',
+      render: (r) => (r._isFolder ? '—' : formatBytes(r.size)),
+    },
+    ...(phone
+      ? []
+      : [
+          {
+            id: 'modified' as const,
+            label: 'Modified',
+            sortable: true,
+            render: (r: BrowserRow) =>
+              r._isFolder || !r.lastModified ? '—' : <span title={new Date(r.lastModified).toLocaleString()}>{relativeTime(r.lastModified)}</span>,
+          },
+          {
+            id: 'stored' as const,
+            label: 'Stored As',
+            render: (r: BrowserRow) => (r._isFolder ? '' : <span className="next-quiet">{storageChip(r.storageType, Boolean(r.isBaseline)).label}</span>),
+          },
+        ]),
+    ...(selectionMode
+      ? []
+      : [
+          {
+            id: 'menu' as const,
+            label: 'Actions',
+            labelHidden: true,
+            control: true,
+            render: (r: BrowserRow) => <MenuButton label={`${nameOf(r)} Menu`} icon="more" sections={rowMenu(r)} />,
+          },
+        ]),
+  ];
+
+  const onSort = (next: TableSort<SortColumn | 'select' | 'stored' | 'menu'>) => {
+    if (next.column === 'select' || next.column === 'stored' || next.column === 'menu') return;
+    navigate(withObjectsSort(window.location.pathname + window.location.search, { column: next.column, order: next.order }), { replace: true });
+  };
+
+  // ── Content of the main view ──
+  let content;
+  if (buckets === null && !bucketsError) content = <LoadingState label="Listing buckets" />;
+  else if (buckets !== null && buckets.length === 0)
+    content = (
+      <Placeholder
+        icon="empty"
+        title="No Buckets"
+        description={caps.canCreateBucket ? 'Create a bucket in Settings to store objects' : 'This account cannot see any bucket'}
+        action={caps.canCreateBucket ? <Link className="kit-btn kit-btn--pill" href={buildViewUrl('admin', 'storage/buckets')}>Open Bucket Settings</Link> : undefined}
+      />
+    );
+  else if (bucketMissing)
+    content = <Placeholder icon="warning" title={`No Bucket Named “${bucket}”`} description="It does not exist, or this account cannot see it" />;
+  else if (s3.error && !s3.loading)
+    content = (
+      <Placeholder
+        icon="warning"
+        title="Objects Cannot Be Listed"
+        description={plainError(s3.error, 'The listing failed.').text}
+        action={<Button variant="pill" onPress={() => s3.mutate()}>Retry</Button>}
+      />
+    );
+  else if (s3.loading && rows.length === 0) content = <LoadingState label="Listing objects" />;
+  else if (rows.length === 0 && q)
+    content = (
+      <Placeholder
+        icon="search"
+        title="No Results Found"
+        description={`No name in this folder holds “${q}”`}
+        action={<Button variant="pill" onPress={() => s3.setSearchQuery('')}>Clear Filter</Button>}
+      />
+    );
+  else if (rows.length === 0)
+    content = (
+      <Placeholder
+        icon="folder"
+        title="Empty Folder"
+        description={onUpload ? 'Upload files to add them here' : undefined}
+        action={onUpload ? <Button variant="pill" onPress={onUpload}>Upload Files…</Button> : undefined}
+      />
+    );
+  else
+    content = (
+      <div onKeyDown={onTableKeyDown}>
+        <DataTable
+          label={prefix ? `Objects in ${prefix}` : `Objects in ${bucket}`}
+          columns={columns}
+          rows={rows}
+          rowKey={(r) => r.rowKey}
+          sort={sort}
+          onSort={onSort}
+          rowProps={(r) => ({
+            'data-row-key': r.rowKey,
+            'data-selected': s3.selectedKeys.has(r.rowKey) || (!r._isFolder && r.key === openKey) || undefined,
+            'data-cursor': cursorKey === r.rowKey || undefined,
+            onClick: selectionMode
+              ? (e) => {
+                  if (!(e.target as HTMLElement).closest('.kit-checkbox')) s3.toggleKey(r.rowKey);
+                }
+              : undefined,
+          }) as React.HTMLAttributes<HTMLTableRowElement>}
+        />
+        {s3.isTruncated && <p className="next-caption">The listing shows the first page of this folder. Filter by name to find more</p>}
+      </div>
+    );
+
+  const crumbs = bucket ? [{ label: bucket, href: folderHref('') }, ...prefixSegments(prefix).map((s) => ({ label: s.label, href: folderHref(s.prefix) }))] : [];
+  const views: SwitcherView[] = [
+    { id: 'objects', label: 'Objects', icon: 'objects', href: href({ bucket, prefix }) },
+    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: buildViewUrl('admin', 'dashboard') },
+    { id: 'settings', label: 'Settings', icon: 'settings', href: buildViewUrl('admin') },
+  ];
+  const mainMenu: MenuEntry[][] = [
+    [
+      ...(caps.canAdmin ? [{ id: 'settings', label: 'Settings', href: buildViewUrl('admin') }] : []),
+      { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
+      { id: 'help', label: 'Help', href: buildViewUrl('docs') },
+      {
+        id: 'classic',
+        label: 'Use Classic Browser',
+        onAction: () => {
+          rememberInterface('classic');
+          navigate(toBrowseUrl(window.location.pathname + window.location.search));
+        },
+      },
+      { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },
+    ],
+    [{ id: 'signout', label: 'Sign Out', onAction: onLogout }],
+  ];
+  const folderMenu: MenuEntry[][] = [
+    [
+      { id: 'refresh', label: 'Refresh', onAction: () => s3.mutate() },
+      { id: 'path', label: 'Copy Folder Path', isDisabled: !bucket, onAction: () => void copy(`${bucket}/${prefix}`, 'Path copied') },
+    ],
+    [{ id: 'hidden', label: 'Show System Files', checked: s3.showHidden, onAction: () => s3.setShowHidden(!s3.showHidden) }],
+  ];
+
+  const sidebar = (
+    <SidebarTree
+      label="Buckets"
+      groups={groups}
+      current={bucket || null}
+      before={
+        (buckets?.length ?? 0) >= BUCKET_FILTER_MIN ? (
+          <div className="next-filter next-filter--side" role="search">
+            <Icon name="search" />
+            <input
+              type="search"
+              aria-label="Filter buckets"
+              placeholder="Filter buckets…"
+              value={bucketFilter}
+              onChange={(e) => setBucketFilter(e.target.value)}
+            />
+          </div>
+        ) : undefined
+      }
+      after={
+        bucketsError ? (
+          <div className="next-side-error" role="alert">
+            <span>{bucketsError}</span>
+            <Button variant="flat" onPress={reloadBuckets}>Retry</Button>
+          </div>
+        ) : undefined
+      }
+    />
+  );
+
+  const progress = s3.bulkProgress && s3.bulkProgress.phase !== 'confirming' ? s3.bulkProgress : null;
+  const percent = progress ? bulkProgressPercent(progress) : null;
+  const bulkAllowed = caps.bulk.zip || caps.bulk.copy || caps.bulk.move || caps.bulk.delete;
+
+  return (
+    <RouterProvider navigate={routerNavigate}>
+      <div className="next-app">
+        <a href="#objects-main" className="sr-only sr-only-focusable">Skip to Objects</a>
+        {selectionMode ? (
+          <TopBar
+            mode="selection"
+            start={<Button variant="flat" onPress={clearSelection} isDisabled={s3.bulkRunning}>Cancel</Button>}
+            center={<span className="kit-topbar__title" aria-live="polite">{selectedTitle(s3.selectedKeys.size)}</span>}
+            end={
+              <Button variant="flat" onPress={() => s3.toggleAll()} isDisabled={s3.bulkRunning}>
+                {allSelected ? 'Select None' : 'Select All'}
+              </Button>
+            }
+          />
+        ) : (
+          <TopBar
+            start={
+              <>
+                {narrowShell && <IconButton label="Buckets" icon="side" onPress={() => setDrawerOpen(true)} />}
+                {onUpload && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
+              </>
+            }
+            center={phone ? <span className="kit-topbar__title kit-truncate" data-truncate="">{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
+            end={
+              <>
+                <IconButton label="Filter Objects" icon="search" shortcut="/" onPress={() => {
+                  setFilterOpen((o) => !o);
+                  window.setTimeout(() => filterInput.current?.focus(), 0);
+                }} />
+                <MenuButton label="Folder Menu" icon="more" sections={folderMenu} />
+                <MenuButton label="Main Menu" icon="menu" sections={mainMenu} />
+              </>
+            }
+          />
+        )}
+        {writesBlocked && <Banner>Uploads and deletes in this bucket wait until its job ends</Banner>}
+        {!writesBlocked && runningJobs > 0 && <Banner>A bulk job is changing this bucket</Banner>}
+        <div className="next-body">
+          {!narrowShell && <div className="next-side">{sidebar}</div>}
+          {narrowShell && drawerOpen && (
+            <>
+              <div className="next-drawer-scrim" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
+              <div className="next-drawer kit-overlay">{sidebar}</div>
+            </>
+          )}
+          <main id="objects-main" ref={mainRef} tabIndex={-1} className="next-main">
+            <h1 className="kit-sr-only">{bucket ? `Objects in ${bucket}` : 'Objects'}</h1>
+            {(filterOpen || q) && (
+              <div className="next-filter" role="search">
+                <Icon name="search" />
+                <input
+                  ref={filterInput}
+                  type="search"
+                  aria-label="Filter objects in this folder"
+                  placeholder="Filter this folder…"
+                  value={q}
+                  onChange={(e) => s3.setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      s3.setSearchQuery('');
+                      setFilterOpen(false);
+                      mainRef.current?.focus();
+                    }
+                  }}
+                />
+              </div>
+            )}
+            {crumbs.length > 0 && !bucketMissing && (
+              <PathBar crumbs={crumbs} max={phone ? 3 : 5} caption={s3.loading && rows.length === 0 ? undefined : listingCaption(s3.folders.length, s3.objects, s3.isTruncated)} />
+            )}
+            {content}
+          </main>
+          {s3.inspectorObject && !selectionMode && (
+            <DetailsPane key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} />
+          )}
+        </div>
+        {selectionMode && (
+          <ActionBar label="Actions for Selection">
+            {progress ? (
+              <>
+                <span className="next-progress-text" role="status">{bulkProgressText(progress)}</span>
+                <progress className="next-progress" aria-label={`${progress.action} progress`} max={100} value={percent ?? undefined} />
+                <Button onPress={() => s3.cancelBulk()} isDisabled={progress.stopping}>Stop</Button>
+              </>
+            ) : (
+              <>
+                <Button isDisabled={!caps.bulk.zip} onPress={() => void runZip()}>Download</Button>
+                <Button isDisabled={!caps.bulk.copy} onPress={() => setTransfer('copy')}>Copy To…</Button>
+                <Button isDisabled={!caps.bulk.move} onPress={() => setTransfer('move')}>Move To…</Button>
+                <Button variant="destructive" isDisabled={!caps.bulk.delete} onPress={() => void runDelete()}>Delete…</Button>
+              </>
+            )}
+          </ActionBar>
+        )}
+        {selectionMode && !bulkAllowed && <p className="next-caption next-caption--bar">This sign-in cannot change the selected objects</p>}
+        {phone && !selectionMode && <ViewSwitcher views={views} current="objects" placement="bottom" />}
+      </div>
+
+      {ask && (
+        <Dialog
+          isOpen
+          title={ask.title}
+          actionLabel={ask.actionLabel}
+          destructive={ask.destructive}
+          extra={ask.extraLabel ? { label: ask.extraLabel, onAction: () => answer('extra') } : undefined}
+          onCancel={() => answer('cancel')}
+          onAction={() => answer('action')}
+        >
+          {ask.body.map((p) => <p key={p}>{p}</p>)}
+        </Dialog>
+      )}
+      {transfer && (
+        <TransferDialog
+          action={transfer}
+          rows={s3.selectedKeys.size}
+          buckets={(buckets ?? []).map((b) => b.name)}
+          bucket={bucket}
+          prefix={prefix}
+          onCancel={() => setTransfer(null)}
+          onConfirm={(b, p) => void runTransfer(transfer, b, p)}
+        />
+      )}
+      <Dialog isOpen={about} onCancel={() => setAbout(false)} title="DeltaGlider Proxy">
+        <p>{identity?.version ? `Version ${identity.version}` : 'Version not known'}</p>
+        <p>S3-compatible storage with delta compression</p>
+      </Dialog>
+    </RouterProvider>
+  );
+}

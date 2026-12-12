@@ -13,7 +13,7 @@ import ConnectPage, { type ConnectOutcome } from './components/ConnectPage';
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
 import ShortcutsHelp from './components/ShortcutsHelp';
-import { AdminScreen, DocsScreen } from './screens/LazyScreens';
+import { AdminScreen, DocsScreen, ObjectsScreen } from './screens/LazyScreens';
 import UploadScreen from './screens/UploadScreen';
 import BrowserScreen from './screens/BrowserScreen';
 import MissingBucketScreen from './screens/MissingBucketScreen';
@@ -32,6 +32,7 @@ import { NavigationContext } from './NavigationContext';
 import { canRequestPrefixUsageScan, canUse, writablePrefixesForBucket } from './permissions';
 import { useUrlRouter } from './useUrlRouter';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
+import { parseSort, prefersObjectsScreen, rememberInterface, toObjectsUrl } from './objectsUrl';
 import { writeStorage } from './safeStorage';
 import { pageTitle } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
@@ -49,6 +50,26 @@ export default function App() {
   // Stable "go back to browser" callback: a fresh arrow per render would
   // propagate to every admin panel and re-render them all.
   const navigateToBrowse = useCallback(() => navigate(buildViewUrl('browser')), [navigate]);
+  // The opt-in Objects screen (src/next/) shows the browser location at /_/objects/.
+  const objectsView = view === 'objects';
+  const browsing = view === 'browser' || objectsView;
+  // The browser hooks build /_/browse/ URLs: on the Objects screen they go to
+  // its own segment and keep the sort of the current URL.
+  const browserNavigate = useCallback(
+    (url: string, opts?: { replace?: boolean }) =>
+      window.location.pathname.startsWith(buildViewUrl('objects'))
+        ? navigate(toObjectsUrl(url, parseSort(window.location.search)), opts)
+        : navigate(url, opts),
+    [navigate],
+  );
+  // The classic browser stays the default; a user who chose the Objects
+  // screen (its URL, or its main menu) is sent there from the browser URL.
+  useEffect(() => {
+    if (objectsView) rememberInterface('objects');
+    else if (view === 'browser' && prefersObjectsScreen()) {
+      navigate(toObjectsUrl(buildBrowserUrl(browser)), { replace: true });
+    }
+  }, [objectsView, view, browser, navigate]);
   const [siderOpen, setSiderOpen] = useState(false);
   const [needsConnect, setNeedsConnect] = useState(true); // start true, resolved in useEffect
   const [sessionLoading, setSessionLoading] = useState(true);
@@ -89,7 +110,7 @@ export default function App() {
   // Maintenance (re-encryption) status for the active bucket. Polls fast
   // while a job runs; the banner self-dismisses on completion. Reads keep
   // working — only write affordances are disabled below.
-  const bucketStatusQuery = useBucketMaintenance(view === 'browser' ? activeBucket || null : null);
+  const bucketStatusQuery = useBucketMaintenance(browsing ? activeBucket || null : null);
   const bucketStatus = bucketStatusQuery.data;
   const runningBulk = useMemo(() => bucketStatus?.bulk ?? [], [bucketStatus]);
   // The server's write gate decides: a migration that is being cancelled
@@ -103,10 +124,10 @@ export default function App() {
   // until the user switches buckets. REPLACE (not push) so it doesn't add a
   // spurious history entry. Fixes the v1.3.1 "folders don't open at /_/browse".
   useEffect(() => {
-    if (view === 'browser' && !browser.bucket && activeBucket) {
-      navigate(buildBrowserUrl({ bucket: activeBucket }), { replace: true });
+    if (browsing && !browser.bucket && activeBucket) {
+      browserNavigate(buildBrowserUrl({ bucket: activeBucket }), { replace: true });
     }
-  }, [view, browser.bucket, activeBucket, navigate]);
+  }, [browsing, browser.bucket, activeBucket, browserNavigate]);
   const writablePrefixes = useMemo(
     () => writablePrefixesForBucket(identity, activeBucket),
     [identity, activeBucket],
@@ -120,10 +141,10 @@ export default function App() {
     prefix: browser.prefix,
     q: browser.q,
     object: browser.object,
-    navigateUrl: navigate,
+    navigateUrl: browserNavigate,
     // Settings, Upload and the docs keep the hook mounted: it lists nothing
     // there, nor for a linked bucket that does not exist.
-    active: view === 'browser' && !bucketMissing,
+    active: (view === 'browser' && !bucketMissing) || objectsView,
   });
 
   const { previewObject, openPreview, closePreview, clearPreview } = useFilePreview(browser, navigate, s3.objects);
@@ -438,6 +459,30 @@ export default function App() {
         onConnect={onConnectComplete}
         showError={hasCredentials()}
       />
+    );
+  }
+
+  if (objectsView) {
+    return (
+      <NavigationContext.Provider value={navValue}>
+        <ObjectsScreen
+          bucket={browser.bucket}
+          search={search}
+          s3={s3}
+          caps={caps}
+          identity={identity}
+          includeBucketOrigins={sessionCaps.canLoadBucketOrigins}
+          writesBlocked={bucketBusy}
+          runningJobs={runningBulk.length}
+          navigate={navigate}
+          onUpload={canUpload ? openUpload : undefined}
+          onLogout={handleLogout}
+          onShowShortcuts={showShortcuts}
+          onSessionExpired={handleSessionExpired}
+        />
+        {hasAdminSession && <ReloginModal />}
+        {shortcutsOpen && <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />}
+      </NavigationContext.Provider>
     );
   }
 
