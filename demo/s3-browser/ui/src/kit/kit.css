@@ -199,6 +199,12 @@
   font-size: 12px;
 }
 
+/* Crumbs and tree rows are stand-alone links in an <li>: beat theme.css's (0,3,1) running-text underline. */
+.kit-path .kit-path__list .kit-path__link:any-link,
+.kit-tree .kit-tree__list .kit-tree__row:any-link {
+  text-decoration: none;
+}
+
 /* ── Banner ── */
 .kit-banner {
   display: flex;

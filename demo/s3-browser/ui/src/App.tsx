@@ -32,7 +32,7 @@ import { NavigationContext } from './NavigationContext';
 import { canRequestPrefixUsageScan, canUse, writablePrefixesForBucket } from './permissions';
 import { useUrlRouter } from './useUrlRouter';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
-import { parseSort, prefersObjectsScreen, rememberInterface, toObjectsUrl } from './objectsUrl';
+import { isObjectsSearch, parseSort, prefersObjectsScreen, rememberInterface, toObjectsUrl } from './objectsUrl';
 import { writeStorage } from './safeStorage';
 import { pageTitle } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
@@ -50,14 +50,12 @@ export default function App() {
   // Stable "go back to browser" callback: a fresh arrow per render would
   // propagate to every admin panel and re-render them all.
   const navigateToBrowse = useCallback(() => navigate(buildViewUrl('browser')), [navigate]);
-  // The opt-in Objects screen (src/next/) shows the browser location at /_/objects/.
-  const objectsView = view === 'objects';
-  const browsing = view === 'browser' || objectsView;
-  // The browser hooks build /_/browse/ URLs: on the Objects screen they go to
-  // its own segment and keep the sort of the current URL.
+  // The opt-in Objects screen (src/next/): the browser location plus ?ui=objects.
+  const objectsView = view === 'browser' && isObjectsSearch(search);
+  // The browser hooks build classic URLs: on the Objects screen they keep its flag and sort.
   const browserNavigate = useCallback(
     (url: string, opts?: { replace?: boolean }) =>
-      window.location.pathname.startsWith(buildViewUrl('objects'))
+      isObjectsSearch(window.location.search)
         ? navigate(toObjectsUrl(url, parseSort(window.location.search)), opts)
         : navigate(url, opts),
     [navigate],
@@ -110,7 +108,7 @@ export default function App() {
   // Maintenance (re-encryption) status for the active bucket. Polls fast
   // while a job runs; the banner self-dismisses on completion. Reads keep
   // working — only write affordances are disabled below.
-  const bucketStatusQuery = useBucketMaintenance(browsing ? activeBucket || null : null);
+  const bucketStatusQuery = useBucketMaintenance(view === 'browser' ? activeBucket || null : null);
   const bucketStatus = bucketStatusQuery.data;
   const runningBulk = useMemo(() => bucketStatus?.bulk ?? [], [bucketStatus]);
   // The server's write gate decides: a migration that is being cancelled
@@ -124,10 +122,10 @@ export default function App() {
   // until the user switches buckets. REPLACE (not push) so it doesn't add a
   // spurious history entry. Fixes the v1.3.1 "folders don't open at /_/browse".
   useEffect(() => {
-    if (browsing && !browser.bucket && activeBucket) {
+    if (view === 'browser' && !browser.bucket && activeBucket) {
       browserNavigate(buildBrowserUrl({ bucket: activeBucket }), { replace: true });
     }
-  }, [browsing, browser.bucket, activeBucket, browserNavigate]);
+  }, [view, browser.bucket, activeBucket, browserNavigate]);
   const writablePrefixes = useMemo(
     () => writablePrefixesForBucket(identity, activeBucket),
     [identity, activeBucket],
@@ -144,7 +142,7 @@ export default function App() {
     navigateUrl: browserNavigate,
     // Settings, Upload and the docs keep the hook mounted: it lists nothing
     // there, nor for a linked bucket that does not exist.
-    active: (view === 'browser' && !bucketMissing) || objectsView,
+    active: view === 'browser' && !bucketMissing,
   });
 
   const { previewObject, openPreview, closePreview, clearPreview } = useFilePreview(browser, navigate, s3.objects);

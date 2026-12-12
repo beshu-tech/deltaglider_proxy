@@ -1,4 +1,8 @@
 /* Layout of the Objects screen (src/next). Components live in src/kit/kit.css. */
+/* The screen scrolls inside its panes: no page scrollbar gutter. */
+:root:has(.next-app) {
+  scrollbar-gutter: auto;
+}
 .next-app {
   display: flex;
   flex-direction: column;
@@ -99,6 +103,10 @@
 }
 .next-quiet {
   color: var(--dg-text-secondary);
+}
+/* Secondary text loses contrast on the selection tint (dark theme): use the primary colour there. */
+.kit-table__row[data-selected] .next-quiet {
+  color: var(--dg-text-primary);
 }
 .next-caption {
   margin: 0;

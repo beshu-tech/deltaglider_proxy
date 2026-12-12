@@ -2,27 +2,34 @@
  * The URL of the opt-in Objects screen (src/next/) and the remembered choice
  * between it and the classic browser. Pure except the two storage helpers.
  *
- * The Objects screen keeps the browser location of `buildBrowserUrl` (bucket,
- * folder, `?q=`, `?object=`) under the `/_/objects/` segment and adds the sort
- * (`?sort=size-desc`; the default name order is not written). The browser
- * hooks build `/_/browse/…` URLs; `toObjectsUrl` moves them to the screen.
+ * The Objects screen uses the classic browser location (`buildBrowserUrl`:
+ * bucket, folder, `?q=`, `?object=`) plus `?ui=objects` and the sort
+ * (`?sort=size-desc`; the default name order is not written). The path stays
+ * under `/_/browse/`, a route the server already serves.
  */
 import type { SortColumn, SortState } from './browserNav';
 import { readStorage, writeStorage } from './safeStorage';
-import { BASE } from './urlState';
 
-const BROWSE = `${BASE}browse`;
-const OBJECTS = `${BASE}objects`;
+const UI_PARAM = 'ui';
+const UI_OBJECTS = 'objects';
 const SORT_PARAM = 'sort';
 const SORT_COLUMNS: readonly SortColumn[] = ['name', 'size', 'modified'];
 
 /** The order of a listing with no `?sort=`: names A–Z. */
 export const DEFAULT_SORT: SortState = { column: 'name', order: 'ascend' };
 
+function params(search: string): URLSearchParams {
+  return new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+}
+
+/** True when the query string asks for the Objects screen. */
+export function isObjectsSearch(search: string): boolean {
+  return params(search).get(UI_PARAM) === UI_OBJECTS;
+}
+
 /** The sort in a query string; anything unknown reads as the default. */
 export function parseSort(search: string): SortState {
-  const raw = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search).get(SORT_PARAM) ?? '';
-  const [column, dir] = raw.split('-');
+  const [column, dir] = (params(search).get(SORT_PARAM) ?? '').split('-');
   if (!SORT_COLUMNS.includes(column as SortColumn)) return DEFAULT_SORT;
   return { column: column as SortColumn, order: dir === 'desc' ? 'descend' : 'ascend' };
 }
@@ -33,38 +40,36 @@ export function sortValue(sort: SortState): string {
   return `${sort.column}-${sort.order === 'descend' ? 'desc' : 'asc'}`;
 }
 
-/** `url` with `?sort=` set to `value` ('' removes it); other parameters keep their order. */
-function withSort(url: string, value: string): string {
+/** `url` with each named parameter set ('' or null removes it); the others keep their order. */
+function withParams(url: string, values: Record<string, string | null>): string {
   const q = url.indexOf('?');
   const path = q < 0 ? url : url.slice(0, q);
-  const params = new URLSearchParams(q < 0 ? '' : url.slice(q + 1));
-  params.delete(SORT_PARAM);
-  if (value) params.set(SORT_PARAM, value);
-  const qs = params.toString();
+  const p = new URLSearchParams(q < 0 ? '' : url.slice(q + 1));
+  for (const [name, value] of Object.entries(values)) {
+    p.delete(name);
+    if (value) p.set(name, value);
+  }
+  const qs = p.toString();
   return qs ? `${path}?${qs}` : path;
 }
 
 /**
- * A browser URL (`/_/browse/…`, from `buildBrowserUrl`) as an Objects-screen
- * URL. `sort` is the sort to keep when the URL names none (`null` keeps none).
- * Any other URL is returned as it is.
+ * A browser URL (from `buildBrowserUrl`) as an Objects-screen URL. `sort` is
+ * the sort to keep when the URL names none (`null` keeps none).
  */
 export function toObjectsUrl(url: string, sort: SortState | null = null): string {
-  if (url !== BROWSE && !url.startsWith(`${BROWSE}/`) && !url.startsWith(`${BROWSE}?`)) return url;
-  const moved = OBJECTS + url.slice(BROWSE.length);
-  if (!sort || new URLSearchParams(moved.split('?')[1] ?? '').has(SORT_PARAM)) return moved;
-  return withSort(moved, sortValue(sort));
+  const named = params(url.split('?')[1] ?? '').has(SORT_PARAM);
+  return withParams(url, { [UI_PARAM]: UI_OBJECTS, ...(sort && !named ? { [SORT_PARAM]: sortValue(sort) } : {}) });
 }
 
 /** An Objects-screen URL with another sort. */
 export function withObjectsSort(url: string, sort: SortState): string {
-  return withSort(url, sortValue(sort));
+  return withParams(url, { [SORT_PARAM]: sortValue(sort) });
 }
 
-/** An Objects-screen URL as the classic browser URL of the same place (the sort is dropped). */
+/** An Objects-screen URL as the classic browser URL of the same place. */
 export function toBrowseUrl(url: string): string {
-  if (url !== OBJECTS && !url.startsWith(`${OBJECTS}/`) && !url.startsWith(`${OBJECTS}?`)) return url;
-  return withSort(BROWSE + url.slice(OBJECTS.length), '');
+  return withParams(url, { [UI_PARAM]: null, [SORT_PARAM]: null });
 }
 
 /** The storage name of the remembered interface choice. */
@@ -72,7 +77,7 @@ const UI_CHOICE_STORAGE = 'dg-ui';
 
 /** True when the user last chose the Objects screen. The classic browser stays the default. */
 export function prefersObjectsScreen(): boolean {
-  return readStorage(UI_CHOICE_STORAGE) === 'objects';
+  return readStorage(UI_CHOICE_STORAGE) === UI_OBJECTS;
 }
 
 /** Remember the interface the user is on. */

@@ -16,7 +16,7 @@
 
 // No 'metrics' view: the proxy's Prometheus endpoint owns /_/metrics, so an
 // SPA page there was unreachable. The dashboard lives at /_/admin/dashboard.
-export type View = 'browser' | 'objects' | 'upload' | 'docs' | 'admin';
+export type View = 'browser' | 'upload' | 'docs' | 'admin';
 
 /** URL path prefix the SPA is served under. `_` is not a valid S3 bucket char. */
 export const BASE = '/_/';
@@ -24,8 +24,6 @@ export const BASE = '/_/';
 const SEGMENT_TO_VIEW: Record<string, View> = {
   '': 'browser',
   browse: 'browser',
-  // The opt-in Objects screen (src/next/): the same browser location under its own segment.
-  objects: 'objects',
   upload: 'upload',
   docs: 'docs',
   admin: 'admin',
@@ -34,7 +32,6 @@ const SEGMENT_TO_VIEW: Record<string, View> = {
 /** Canonical first URL segment for each view (browser uses `browse`). */
 const VIEW_TO_SEGMENT: Record<View, string> = {
   browser: 'browse',
-  objects: 'objects',
   upload: 'upload',
   docs: 'docs',
   admin: 'admin',
@@ -100,7 +97,7 @@ export function parseBrowserLocation(pathname: string, search: string): BrowserL
   const path = stripBase(pathname);
   const segments = path.split('/').filter((s) => s.length > 0);
   // segments[0] is the view ('browse' or ''); the rest are bucket + prefix.
-  const isBrowse = segments.length === 0 || segments[0] === 'browse' || segments[0] === 'objects' || segments[0] === '';
+  const isBrowse = segments.length === 0 || segments[0] === 'browse' || segments[0] === '';
   let bucket = '';
   let prefix = '';
   if (isBrowse && segments.length > 1) {
