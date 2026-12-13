@@ -58,7 +58,7 @@ import { indexUsage, isAdminStatus } from '../adminApi';
 import { storageBannerCopy } from '../storageStatusView';
 import { isGating } from './backendsView';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
-import { bucketSavingsText, bulkDeleteDialog, listingCaption, objectDeleteDialog, objectsBanner, orderedRows, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
+import { bucketSavingsText, bulkDeleteDialog, filterByName, filterNote, listingCaption, objectDeleteDialog, objectsBanner, orderedRows, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -186,8 +186,11 @@ export default function ObjectsPage({
 
   // ── Rows ──
   // A folder's own marker (New Folder) is not a row.
-  const objects = useMemo(() => withoutMarker(s3.objects, prefix), [s3.objects, prefix]);
-  const rows = useMemo(() => orderedRows(s3.folders, objects, prefix, sort), [s3.folders, objects, prefix, sort]);
+  // The hook filters by full key (classic); the name filter keeps only names that hold the query.
+  const named = useMemo(() => filterByName(s3.folders, withoutMarker(s3.objects, prefix), prefix, q), [s3.folders, s3.objects, prefix, q]);
+  const objects = named.objects;
+  const rows = useMemo(() => orderedRows(named.folders, objects, prefix, sort), [named.folders, objects, prefix, sort]);
+  const note = filterNote({ q, truncated: s3.isTruncated, shown: rows.length });
   const selectionMode = s3.selectedKeys.size > 0 || s3.bulkRunning;
   const allSelected = rows.length > 0 && rows.every((r) => s3.selectedKeys.has(r.rowKey));
 
@@ -617,8 +620,8 @@ export default function ObjectsPage({
     content = (
       <Placeholder
         icon="search"
-        title="No Results Found"
-        description={`No name in this folder holds “${q}”`}
+        title={note?.kind === 'none-partial' ? note.title : 'No Results Found'}
+        description={note?.text}
         action={<Button variant="pill" onPress={() => s3.setSearchQuery('')}>Clear Filter</Button>}
       />
     );
@@ -659,7 +662,7 @@ export default function ObjectsPage({
               : undefined,
           }) as React.HTMLAttributes<HTMLTableRowElement>}
         />
-        {s3.isTruncated && <p className="next-caption">The listing shows the first page of this folder. Filter by name to find more</p>}
+        {note && <p className="next-caption">{note.text}</p>}
       </div>
     );
 
@@ -830,7 +833,7 @@ export default function ObjectsPage({
               <PathBar
                 crumbs={titleIsBucket && !prefix ? [] : crumbs}
                 max={phone ? 3 : 5}
-                caption={[(s3.loading && rows.length === 0) || s3.error || signInNeeded ? null : listingCaption(s3.folders.length, objects, s3.isTruncated), savings]}
+                caption={[(s3.loading && rows.length === 0) || s3.error || signInNeeded ? null : listingCaption(named.folders.length, objects, s3.isTruncated && !q), savings]}
               />
             )}
             {uploads && <UploadList uploads={uploads} onRetry={uploadFlow.retry} />}

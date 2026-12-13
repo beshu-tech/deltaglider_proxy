@@ -14,6 +14,7 @@ import type { ToastMessage } from '../kit/logic';
 import type { DeltaSummary } from '../deltaSummary';
 import { summarizeScopeSavings } from '../savings';
 import { relativeTime } from '../utils';
+import { MAX_LIST_PAGES } from '../s3client';
 
 /**
  * Bytes the proxy keeps for an object: a whole object (passthrough, reference) its size; a delta its
@@ -182,5 +183,30 @@ export function objectsBanner(s: BannerInputs): ObjectsBanner | null {
   if (s.writesBlocked) return { kind: 'writes-blocked', text: 'Uploads and deletes in this bucket wait until its job ends' };
   if (storage) return storage;
   if (s.runningJobs > 0) return { kind: 'bulk-job', text: 'A bulk job is changing this bucket' };
+  return null;
+}
+
+/** Entries a folder listing reads at most: S3 pages of 1,000. */
+export const LISTED_ENTRIES = MAX_LIST_PAGES * 1000;
+
+/** The folders and objects whose name (not their full key) holds `q`, case ignored. Pure. */
+export function filterByName(folders: string[], objects: S3Object[], prefix: string, q: string): { folders: string[]; objects: S3Object[] } {
+  const query = q.toLowerCase();
+  if (!query) return { folders, objects };
+  const name = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path).replace(/\/$/, '').toLowerCase();
+  return { folders: folders.filter((f) => name(f).includes(query)), objects: objects.filter((o) => name(o.key).includes(query)) };
+}
+
+/** What the screen says about a filter and a cut listing (`truncated`): never "no results" when it saw only part. Pure. */
+export function filterNote({ q, truncated, shown }: { q: string; truncated: boolean; shown: number }):
+  | { kind: 'none-partial'; title: string; text: string }
+  | { kind: 'none' | 'partial' | 'cut'; text: string }
+  | null {
+  const first = `the first ${count(LISTED_ENTRIES)} entries of this folder`;
+  if (q && truncated && shown === 0)
+    return { kind: 'none-partial', title: 'No Match in the Listed Entries', text: `No name in ${first} holds “${q}”. The folder has more entries, and the filter does not see them` };
+  if (q && truncated) return { kind: 'partial', text: `Partial result: the filter sees only ${first}` };
+  if (q && shown === 0) return { kind: 'none', text: `No name in this folder holds “${q}”` };
+  if (!q && truncated) return { kind: 'cut', text: `The listing shows ${first}` };
   return null;
 }

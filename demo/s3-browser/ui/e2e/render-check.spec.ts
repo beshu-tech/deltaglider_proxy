@@ -904,6 +904,31 @@ test.describe('Objects states', () => {
         await check(page, testInfo, `objects-no-results-${tag}`);
         await page.keyboard.press('Escape');
         await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible();
+
+        // The filter matches names, not keys: in app/ the query "app" matches no folder name.
+        await page.goto(`/_/browse/${BUCKET}/app/?q=app&ui=next`);
+        await expect(main.getByText('No Results Found')).toBeVisible({ timeout: 30_000 });
+        // A cut listing (each next page empty and cut again): a filter there says its result is partial.
+        const APP = (url: URL) => listingOf(BUCKET)(url) && url.searchParams.get('prefix') === 'app/';
+        const more = '<IsTruncated>true</IsTruncated><NextContinuationToken>more</NextContinuationToken>';
+        const cut = async (route: Route) => {
+          if (new URL(route.request().url()).searchParams.has('continuation-token'))
+            return route.fulfill({ contentType: 'application/xml', body: `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${more}</ListBucketResult>` });
+          const res = await route.fetch();
+          await route.fulfill({ response: res, body: (await res.text()).replace('<IsTruncated>false</IsTruncated>', more) });
+        };
+        await page.route(APP, cut);
+        await page.reload();
+        await expect(main.getByText('No Match in the Listed Entries')).toBeVisible({ timeout: 30_000 });
+        await expect(main.getByText('No Results Found')).toHaveCount(0);
+        await check(page, testInfo, `objects-no-match-partial-${tag}`);
+        await page.goto(`/_/browse/${BUCKET}/app/?q=v1.0.1&ui=next`);
+        await expect(main.getByRole('link', { name: 'v1.0.1' })).toBeVisible({ timeout: 30_000 });
+        await expect(main.getByText(/^Partial result: the filter sees only the first 10,000 entries/)).toBeVisible();
+        await check(page, testInfo, `objects-partial-${tag}`);
+        await page.unroute(APP, cut);
+        await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+        await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
         for (const menu of ['Folder Menu', 'Main Menu']) {
           await page.getByRole('button', { name: menu }).click();
           await expect(page.getByRole('menu')).toBeVisible();

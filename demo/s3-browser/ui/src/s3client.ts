@@ -216,7 +216,7 @@ function isValidCommonPrefix(prefix: string | undefined, currentPrefix: string):
   return !!prefix && prefix !== currentPrefix && !prefix.endsWith('//');
 }
 
-const MAX_LIST_PAGES = 10; // ~10,000 objects max
+export const MAX_LIST_PAGES = 10; // ~10,000 objects max
 
 /** The storage facts of one listed object, as HeadObject would show them. */
 interface ListFacts {
