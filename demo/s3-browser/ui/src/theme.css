@@ -432,6 +432,13 @@ code, kbd, pre, samp, .ant-typography code,
   outline: var(--focus-ring-width) var(--focus-ring-style) var(--focus-ring) !important;
   outline-offset: var(--focus-ring-offset) !important;
 }
+/* The kit's surfaces draw this ring in the kit's colour (--kit-focus-ring, src/kit/tokens.css). */
+.next-app,
+.kit-scrim,
+.kit-popover,
+.kit-toast-region {
+  --focus-ring: var(--kit-focus-ring);
+}
 /* Text fields (D2): the focused <input> of an AntD field sits inside a
    wrapper (affix wrapper, select, input number), so the ring goes on the
    element the user sees as the field. A text field shows its ring on a

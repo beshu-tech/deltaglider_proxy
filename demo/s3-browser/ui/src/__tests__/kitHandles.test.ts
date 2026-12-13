@@ -71,6 +71,14 @@ test('the base handles of tokens.css are KIT_HANDLES, and only theme.css re-maps
   expect(others).toEqual(['theme.css: --kit-focus-ring']);
 });
 
+// The app-wide :focus-visible rule (theme.css) wins with !important, so it reads the kit ring on every kit surface.
+test('theme.css draws the focus ring in --kit-focus-ring on the page and on every portal surface of the kit', () => {
+  const theme = strip(read('theme.css'));
+  const mapped = [...theme.matchAll(/([^{}]+)\{\s*--focus-ring:\s*var\(--kit-focus-ring\);\s*\}/g)].flatMap((m) => m[1].split(',').map((x) => x.trim()));
+  expect(mapped.sort()).toEqual(['.kit-popover', '.kit-scrim', '.kit-toast-region', '.next-app']);
+  expect(theme).toMatch(/:focus-visible[^{]*\{[^}]*outline:[^;]*var\(--focus-ring\)/);
+});
+
 test('kitThemeCss writes the handles given, in KIT_HANDLES order, and refuses a value that escapes the rule', () => {
   expect(kitThemeCss({ radius: '0', accent: 'rebeccapurple' })).toBe(':root { --kit-accent: rebeccapurple; --kit-radius: 0; }');
   expect(kitThemeCss({ font: 'serif' }, ':root[data-x]')).toBe(':root[data-x] { --kit-font: serif; }');
