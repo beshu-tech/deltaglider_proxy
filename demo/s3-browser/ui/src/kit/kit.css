@@ -320,9 +320,6 @@
   text-decoration: none;
   max-width: 240px;
 }
-.kit-path__item:first-child .kit-path__link {
-  margin-inline-start: 0;
-}
 .kit-path__item + .kit-path__sep {
   margin-inline-start: 8px;
 }
@@ -806,4 +803,206 @@
   .kit-spinner__ring {
     animation-duration: 3s;
   }
+}
+
+/* ── Sidebar categories (Settings): a caption heading, rows not indented ── */
+.kit-tree__category {
+  margin: 0 0 4px;
+  padding: 4px 12px;
+  color: var(--dg-text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* ── More boxed-list rows ── */
+.kit-row__sub {
+  color: var(--dg-text-secondary);
+  font-size: 12px;
+}
+.kit-row__label.kit-truncate,
+.kit-row__sub.kit-truncate {
+  display: block;
+}
+.kit-row--link {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.kit-box .kit-row--link:any-link {
+  text-decoration: none;
+}
+.kit-row--link[data-hovered] {
+  background: var(--kit-hover);
+}
+.kit-row__chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--dg-text-muted);
+}
+.kit-row--action {
+  justify-content: flex-start;
+  font-weight: 700;
+}
+.kit-row--action .kit-row__label {
+  color: var(--dg-text-primary);
+}
+.kit-row--destructive .kit-row__label {
+  color: var(--dg-accent-red);
+}
+.kit-row--button[data-disabled] {
+  cursor: default;
+}
+.kit-row--button[data-disabled] .kit-row__label,
+.kit-row--button[data-disabled] .kit-icon {
+  color: var(--dg-text-muted);
+}
+.kit-row--switch {
+  cursor: pointer;
+}
+.kit-row--switch[data-hovered] {
+  background: var(--kit-hover);
+}
+.kit-row--switch[data-disabled] {
+  cursor: default;
+}
+.kit-row__status {
+  flex: none;
+  color: var(--dg-text-secondary);
+  font-size: 12px;
+}
+.kit-row--link[data-focus-visible],
+.kit-row--button[data-focus-visible],
+.kit-row--switch[data-focus-visible] {
+  outline: var(--focus-ring-width) var(--focus-ring-style) var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* ── Switch ── */
+.kit-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  padding: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dg-text-primary) 24%, transparent);
+}
+.kit-switch__knob {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dg-bg-card);
+  transition: transform 0.15s;
+}
+[data-selected] > .kit-switch {
+  background: var(--dg-accent-blue);
+}
+[data-selected] > .kit-switch .kit-switch__knob {
+  transform: translateX(16px);
+  background: var(--dg-on-accent);
+}
+[data-disabled] > .kit-switch {
+  opacity: 0.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kit-switch__knob {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .kit-switch {
+    border: 1px solid ButtonText;
+  }
+  .kit-switch__knob {
+    background: ButtonText;
+  }
+}
+
+/* ── Status text ── */
+.kit-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  color: var(--dg-text-secondary);
+}
+.kit-status[data-tone='ok'] {
+  color: var(--dg-accent-green);
+}
+.kit-status[data-tone='warn'] {
+  color: var(--dg-accent-amber);
+}
+.kit-status[data-tone='bad'] {
+  color: var(--dg-accent-red);
+}
+
+/* ── Form fields ── */
+.kit-field__label {
+  color: var(--dg-text-primary);
+}
+.kit-field__help {
+  color: var(--dg-text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+.kit-field__error {
+  color: var(--dg-accent-red);
+  font-size: 12px;
+  font-weight: 400;
+}
+.kit-field__control[aria-invalid='true'] {
+  border-color: var(--dg-accent-red);
+}
+.kit-field__control[data-disabled] {
+  opacity: 0.5;
+}
+.kit-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.kit-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.kit-radio__dot {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 2px solid var(--dg-text-muted);
+  border-radius: 50%;
+}
+.kit-radio[data-selected] .kit-radio__dot {
+  border: 4px solid var(--dg-accent-blue);
+}
+.kit-radio[data-focus-visible] .kit-radio__dot {
+  outline: var(--focus-ring-width) var(--focus-ring-style) var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+.kit-dialog__error {
+  margin: 0;
+  color: var(--dg-accent-red);
+}
+
+/* ── Drawer (a navigation sidebar over the view) ── */
+.kit-drawer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: min(300px, calc(100% - 48px));
+  overflow: auto;
+  background: var(--dg-bg-sidebar);
+  box-shadow: var(--dg-float-shadow);
+  z-index: 10;
+}
+.kit-drawer-scrim {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--dg-bg-base) 50%, transparent);
+  z-index: 10;
 }

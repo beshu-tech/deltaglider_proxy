@@ -13,6 +13,8 @@ interface TreeRow {
 export interface TreeGroup {
   /** The parent that owns the rows (a backend), or null for rows with no parent. */
   parent: string | null;
+  /** With no parent: a category heading ("Storage") above rows that are not indented. */
+  category?: string;
   rows: TreeRow[];
 }
 
@@ -36,14 +38,20 @@ export function SidebarTree({ label, groups, current, before, after }: {
       {groups.map((g, i) => {
         const headingId = `${idBase}-g${i}`;
         return (
-          <div key={g.parent ?? `none-${i}`} className="kit-tree__group">
-            {g.parent !== null && (
+          <div key={g.parent ?? g.category ?? `none-${i}`} className="kit-tree__group">
+            {g.parent !== null ? (
               <h2 id={headingId} className="kit-tree__parent">
                 <Icon name="server" />
                 <span className="kit-truncate" data-truncate="">{g.parent}</span>
               </h2>
+            ) : (
+              g.category !== undefined && (
+                <h2 id={headingId} className="kit-tree__category">
+                  {g.category}
+                </h2>
+              )
             )}
-            <ul className="kit-tree__list" aria-labelledby={g.parent !== null ? headingId : undefined}>
+            <ul className="kit-tree__list" aria-labelledby={g.parent !== null || g.category !== undefined ? headingId : undefined}>
               {g.rows.map((r) => (
                 <li key={r.id}>
                   <Link

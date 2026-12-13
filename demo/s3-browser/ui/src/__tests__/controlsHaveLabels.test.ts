@@ -1,6 +1,7 @@
 // review4 frontend-3: a form control needs an accessible name. FormField
 // wires its label to its single child; a control outside FormField must
-// carry aria-label, aria-labelledby or an id (for a <label htmlFor>).
+// carry aria-label, aria-labelledby or an id (for a <label htmlFor>). A
+// react-aria field names its Input from its own <Label> child.
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -31,6 +32,19 @@ function insideFormField(node: ts.Node, sf: ts.SourceFile): boolean {
   return false;
 }
 
+const RAC_FIELDS = /(^|\.)(Rac)?(TextField|SearchField|NumberField)$/;
+
+/** True when the nearest enclosing JSX element is a react-aria field with a <Label> child. */
+function insideLabelledRacField(node: ts.Node, sf: ts.SourceFile): boolean {
+  for (let p = node.parent; p && !ts.isSourceFile(p); p = p.parent) {
+    if (ts.isJsxElement(p) && p !== node) {
+      if (!RAC_FIELDS.test(p.openingElement.tagName.getText(sf))) return false;
+      return p.children.some((c) => ts.isJsxElement(c) && c.openingElement.tagName.getText(sf) === 'Label');
+    }
+  }
+  return false;
+}
+
 function unlabelledControls(file: string, text: string): string[] {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const hits: string[] = [];
@@ -44,7 +58,7 @@ function unlabelledControls(file: string, text: string): string[] {
         );
         // A Checkbox's own children are its label.
         const textChildren = name === 'Checkbox' && ts.isJsxElement(element) && element.children.length > 0;
-        if (!named && !textChildren && !insideFormField(element, sf)) {
+        if (!named && !textChildren && !insideFormField(element, sf) && !insideLabelledRacField(element, sf)) {
           hits.push(`${file}:${sf.getLineAndCharacterOfPosition(node.getStart()).line + 1} <${name}>`);
         }
       }
@@ -62,4 +76,11 @@ test('every form control has an accessible name', async () => {
     hits.push(...unlabelledControls(f.replace(root, 'src/'), await readFile(f, 'utf8')));
   }
   expect(hits).toEqual([]);
+});
+
+test('a react-aria Input counts as named only inside a field with a <Label>', () => {
+  const labelled = '<RacTextField><Label>Region</Label><Input /></RacTextField>';
+  const bare = '<RacTextField><Input /></RacTextField>';
+  expect(unlabelledControls('a.tsx', `const a = ${labelled};`)).toEqual([]);
+  expect(unlabelledControls('b.tsx', `const b = ${bare};`)).toEqual(['b.tsx:1 <Input>']);
 });

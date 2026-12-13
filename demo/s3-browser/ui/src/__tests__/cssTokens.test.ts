@@ -27,9 +27,9 @@ const CSS = files(SRC, /\.css$/);
 const CODE = files(SRC, /\.tsx?$/);
 const THEME_CSS = join(SRC, 'theme.css');
 
-/** Custom properties a stylesheet declares (`--x:`). */
+/** Custom properties a stylesheet declares (`--x:`); not a BEM modifier before a pseudo-class (`.a--b:hover`). */
 function declared(css: string): Set<string> {
-  return new Set([...stripComments(css).matchAll(/(--[a-z][\w-]*)\s*:/g)].map((m) => m[1]));
+  return new Set([...stripComments(css).matchAll(/(^|[^\w-])(--[a-z][\w-]*)\s*:/g)].map((m) => m[2]));
 }
 /** Custom properties an inline style sets (`'--x':` in TSX). */
 function setInline(src: string): Set<string> {
@@ -91,6 +91,10 @@ test('every var(--x) the app reads is defined somewhere', () => {
   // An undefined var falls back silently: --docs-muted was never defined, and
   // its #8a93a6 fallback read 3:1 on the light docs page.
   expect([...missing]).toEqual([]);
+});
+
+test('a BEM modifier before a pseudo-class is not a declaration', () => {
+  expect([...declared('.kit-row--link:any-link { color: inherit } :root { --gap: 4px }')]).toEqual(['--gap']);
 });
 
 test('every custom property a stylesheet declares is read', () => {

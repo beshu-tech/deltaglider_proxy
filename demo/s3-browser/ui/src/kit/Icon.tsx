@@ -1,6 +1,7 @@
 // One symbolic set: 16 px grid, 2 px strokes, currentColor (see kit.css .kit-icon).
 const PATHS = {
   menu: 'M2 4h12M2 8h12M2 12h12',
+  add: 'M8 2v12M2 8h12',
   more: 'M8 3v.01M8 8v.01M8 13v.01',
   search: 'M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9M10.5 10.5 14 14',
   upload: 'M8 11V2M4.5 5.5 8 2l3.5 3.5M2 11v3h12v-3',
