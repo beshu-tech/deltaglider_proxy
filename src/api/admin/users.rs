@@ -442,6 +442,7 @@ pub async fn clone_user(
 pub async fn update_user(
     State(state): State<Arc<AdminState>>,
     axum::extract::Path(user_id): axum::extract::Path<i64>,
+    session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<UpdateUserRequest>,
 ) -> Result<Json<IamUser>, AdminError> {
@@ -450,6 +451,13 @@ pub async fn update_user(
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
+
+    // A disable is judged as the batch judges it: own user and last admin are 409.
+    if body.enabled == Some(false) {
+        let users = db.load_users()?;
+        let caller = caller_user_id(session.as_deref(), &users);
+        plan_bulk_enable(&users, &db.load_groups()?, &[user_id], false, caller)?;
+    }
 
     // Refuse a RENAME to a name outside the rule. A row that already carries
     // one (an OAuth user named by its IdP, a name from before the rule)
@@ -560,14 +568,7 @@ pub async fn set_users_enabled(
     let db = db.lock().await;
     let users = db.load_users()?;
     let groups = db.load_groups()?;
-    let caller = match session.and_then(|s| s.auth_method()) {
-        Some(AuthMethod::IamLoginAs { access_key_id }) => users
-            .iter()
-            .find(|u| u.access_key_id == access_key_id)
-            .map(|u| u.id),
-        Some(AuthMethod::External { user_id, .. }) => Some(user_id),
-        _ => None,
-    };
+    let caller = caller_user_id(session.as_deref(), &users);
     let changed = plan_bulk_enable(&users, &groups, &body.user_ids, body.enabled, caller)?;
     if changed.is_empty() {
         return Ok(Json(serde_json::json!({ "changed": changed })));
@@ -587,6 +588,21 @@ pub async fn set_users_enabled(
     }
     tracing::info!("IAM users {:?} set enabled={}", changed, body.enabled);
     Ok(Json(serde_json::json!({ "changed": changed })))
+}
+
+/// The IAM user the admin session signs in as; `None` for the bootstrap password.
+fn caller_user_id(
+    session: Option<&super::auth::AdminSessionCheck>,
+    users: &[IamUser],
+) -> Option<i64> {
+    match session.and_then(|s| s.auth_method()) {
+        Some(AuthMethod::IamLoginAs { access_key_id }) => users
+            .iter()
+            .find(|u| u.access_key_id == access_key_id)
+            .map(|u| u.id),
+        Some(AuthMethod::External { user_id, .. }) => Some(user_id),
+        _ => None,
+    }
 }
 
 /// Why a batch enable/disable is refused; nothing is applied.

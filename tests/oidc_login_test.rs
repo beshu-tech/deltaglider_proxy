@@ -731,3 +731,93 @@ async fn an_unlisted_signing_key_is_refused_after_exactly_one_jwks_refresh() {
         "exactly one JWKS refresh"
     );
 }
+
+/// An admin signed in through OIDC cannot disable their own user (#213):
+/// the session's external identity is the caller, on the batch PATCH and
+/// on the one-user PUT alike.
+#[tokio::test]
+async fn an_oidc_admin_cannot_disable_their_own_user() {
+    let (issuer, ca_pem, _idp) = start_idp_inner(std::time::Duration::ZERO, Rotation::None).await;
+    let dir = tempfile::tempdir().unwrap();
+    let ca_path = dir.path().join("idp-ca.pem");
+    std::fs::write(&ca_path, &ca_pem).unwrap();
+    let server = TestServer::builder().build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let r = admin
+        .post(format!("{ep}/_/api/admin/ext-auth/providers"))
+        .json(&json!({
+            "name": "corp", "provider_type": "oidc", "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET, "issuer_url": issuer,
+            "scopes": "openid email profile",
+            "extra_config": { "allow_local": true, "ca_cert_path": ca_path.display().to_string() },
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let r = admin
+        .post(format!("{ep}/_/api/admin/groups"))
+        .json(
+            &json!({ "name": "Admins", "permissions": [{ "actions": ["*"], "resources": ["*"] }] }),
+        )
+        .send()
+        .await
+        .unwrap();
+    let gid = r.json::<Value>().await.unwrap()["id"].as_i64().unwrap();
+    let r = admin
+        .post(format!("{ep}/_/api/admin/ext-auth/mappings"))
+        .json(&json!({ "match_type": "email_domain", "match_value": "acme.example", "group_id": gid }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let browser = reqwest::Client::builder()
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .add_root_certificate(reqwest::Certificate::from_pem(ca_pem.as_bytes()).unwrap())
+        .build()
+        .unwrap();
+    let (status, _, body) = oauth_login(&browser, &ep, &issuer).await;
+    assert_eq!(status, 302, "callback: {body}");
+
+    let users: Value = browser
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let alice = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["name"] == "Alice")
+        .unwrap_or_else(|| panic!("{users}"))["id"]
+        .as_i64()
+        .unwrap();
+    for (method, url, body) in [
+        (
+            "PATCH",
+            format!("{ep}/_/api/admin/users"),
+            json!({ "user_ids": [alice], "enabled": false }),
+        ),
+        (
+            "PUT",
+            format!("{ep}/_/api/admin/users/{alice}"),
+            json!({ "enabled": false }),
+        ),
+    ] {
+        let r = browser
+            .request(method.parse().unwrap(), &url)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = r.status();
+        let v: Value = r.json().await.unwrap_or_default();
+        assert_eq!(status, 409, "{method}: {v}");
+        assert_eq!(v["error"], "own_identity", "{method}: {v}");
+    }
+}

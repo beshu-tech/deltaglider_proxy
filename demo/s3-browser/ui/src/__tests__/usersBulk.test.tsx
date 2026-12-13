@@ -132,3 +132,26 @@ test('declarative IAM: no selection, the YAML owns the users', async () => {
   await screen.findByText(/Read-only: the YAML configuration owns users/);
   expect(screen.queryByRole('checkbox', { name: /^Select/ })).toBeNull();
 });
+
+const OWN = { error: 'own_identity', message: 'You cannot disable eve: you are signed in as this user' };
+
+test('the row menu Disable shows the same refusal as the batch', async () => {
+  const u = userEvent.setup();
+  http.on('PUT', '/_/api/admin/users/5', json(OWN, 409));
+  open();
+  await u.click(await screen.findByRole('button', { name: 'eve Menu' }));
+  await u.click(screen.getByRole('menuitem', { name: 'Disable' }));
+  expect(await screen.findByText(/You cannot disable eve: you are signed in as this user/)).toBeInTheDocument();
+  expect(writes()).toEqual([expect.objectContaining({ method: 'PUT', path: '/_/api/admin/users/5', body: { enabled: false } })]);
+});
+
+test('the Enabled switch of the user page shows the same refusal and stays on', async () => {
+  const u = userEvent.setup();
+  http.on('PUT', '/_/api/admin/users/5', json(OWN, 409));
+  window.history.replaceState(null, '', '/_/admin/access/users/eve?ui=next');
+  renderWithQuery(<Harness />);
+  const sw = await screen.findByRole('switch', { name: /Enabled/ });
+  await u.click(sw);
+  expect(await screen.findByText(/You cannot disable eve: you are signed in as this user/)).toBeInTheDocument();
+  await waitFor(() => expect(sw).toBeChecked());
+});

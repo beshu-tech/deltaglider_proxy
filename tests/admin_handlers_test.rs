@@ -3141,3 +3141,69 @@ async fn trace_with_a_user_names_the_deciding_rule_and_its_source() {
     let (_, t) = trace_as(&admin, &ep, json!({ "method": "GET", "path": "/x" })).await;
     assert!(t.get("iam").is_none(), "{t}");
 }
+
+/// The one-user PUT refuses what the batch refuses (#213): disabling the
+/// caller's own user, and the last enabled admin, with the same codes.
+#[tokio::test]
+async fn user_put_refuses_self_disable_and_the_last_admin() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let a1 = create_user(&admin, &ep, "put-a1", admin_perms()).await;
+    let a2 = create_user(&admin, &ep, "put-a2", admin_perms()).await;
+    let id = |u: &Value| u["id"].as_i64().unwrap();
+    let put = |c: &reqwest::Client, uid: i64| {
+        c.put(format!("{ep}/_/api/admin/users/{uid}"))
+            .json(&json!({ "enabled": false }))
+            .send()
+    };
+
+    let me = cookie_client();
+    let r = me
+        .post(format!("{ep}/_/api/admin/login-as"))
+        .json(&json!({ "access_key_id": a1["access_key_id"], "secret_access_key": a1["secret_access_key"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let (code, v) = json_of(put(&me, id(&a1)).await.unwrap()).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"], "own_identity");
+
+    // Disable every other admin one by one; the last one is refused.
+    let (code, v) = json_of(put(&admin, id(&a2)).await.unwrap()).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let users: Value = admin
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut last = None;
+    for u in users
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|u| u["enabled"] == true)
+    {
+        let (code, v) = json_of(put(&admin, id(u)).await.unwrap()).await;
+        if code == StatusCode::CONFLICT {
+            assert_eq!(v["error"], "last_admin", "{v}");
+            last = Some(u["name"].clone());
+        }
+    }
+    assert!(last.is_some(), "no PUT was refused as the last admin");
+    // A PUT that does not disable is not judged: a rename of the last admin works.
+    let (code, v) = json_of(
+        admin
+            .put(format!("{ep}/_/api/admin/users/{}", id(&a1)))
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+}
