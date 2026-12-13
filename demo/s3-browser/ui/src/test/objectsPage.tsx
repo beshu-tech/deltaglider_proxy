@@ -8,16 +8,15 @@ import { deriveSessionCapabilities } from '../sessionCapabilities';
 import type { S3Browser } from '../useS3Browser';
 import { renderWithQuery } from './render';
 
-export const iam = (rules: Omit<IamPermission, 'id'>[]): WhoamiResponse => ({
+const iam = (rules: Omit<IamPermission, 'id'>[]): WhoamiResponse => ({
   mode: 'iam',
   user: { name: 'dana', access_key_id: 'AK', is_admin: false, permissions: rules.map((r, id) => ({ id, ...r })) },
 });
 export const READER = iam([{ effect: 'Allow', actions: ['read', 'list'], resources: ['releases/*'] }]);
 export const DELETER = iam([{ effect: 'Allow', actions: ['read', 'list', 'write', 'delete'], resources: ['releases/*'] }]);
-export const BOOTSTRAP: WhoamiResponse = { mode: 'bootstrap', user: { name: 'admin', access_key_id: 'AK', is_admin: true } };
 
 /** The fields of the browser hook the screen reads, for one object at the bucket root. */
-export function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
+function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
   return {
     objects: [{ key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' }],
     folders: [],

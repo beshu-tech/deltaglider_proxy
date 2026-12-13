@@ -1,5 +1,8 @@
 import { isHtmlKey } from './htmlPreviewRules';
 
+/** The largest text file a preview reads (the classic modal and the details pane). */
+export const MAX_TEXT_PREVIEW = 512 * 1024;
+
 const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'json', 'yaml', 'yml', 'xml', 'csv', 'log',
   'toml', 'ini', 'cfg', 'conf', 'properties', 'env',

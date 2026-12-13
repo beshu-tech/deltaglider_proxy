@@ -5,7 +5,7 @@ import type { S3Object } from '../types';
 import { downloadObject, getDownloadUrl, getPresignedUrl } from '../s3client';
 import { formatBytes, getFileName, downloadFromUrl } from '../utils';
 import { useColors } from '../ThemeContext';
-import { getPreviewMode } from './filePreviewMode';
+import { getPreviewMode, MAX_TEXT_PREVIEW } from './filePreviewMode';
 import { plainError } from '../plainError';
 import { EmptyState, ErrorState, LoadingState } from './StatePlaceholders';
 import { SPACE } from './shared-styles';
@@ -13,8 +13,6 @@ import HtmlPreview from './HtmlPreview';
 import { MAX_HTML_PREVIEW } from './htmlPreviewRules';
 
 const { Text } = Typography;
-
-const MAX_TEXT_PREVIEW = 512 * 1024; // 512 KiB
 
 type MediaMode = 'image' | 'video' | 'audio';
 
