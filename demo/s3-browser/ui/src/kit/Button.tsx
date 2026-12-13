@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button as RacButton, type ButtonProps as RacButtonProps, Tooltip as RacTooltip, TooltipTrigger } from 'react-aria-components';
-import { Icon, type IconName } from './Icon';
+import { Icon, LeaveMark, type IconName } from './Icon';
 
 /** flat: top bar and rows; suggested / destructive: at most one per view; pill: the button of an empty state. */
 type ButtonVariant = 'flat' | 'normal' | 'suggested' | 'destructive' | 'pill';
@@ -47,16 +47,20 @@ export interface IconButtonProps extends Omit<RacButtonProps, 'className' | 'chi
   text?: string;
   textHidden?: boolean;
   shortcut?: string;
+  /** The button leaves this interface: the note goes in the name, and a shown text gets the leave mark. */
+  leaves?: string;
 }
 
 /** An icon button: its name is the tooltip, so the two never differ. */
-export function IconButton({ label, icon, text, textHidden, shortcut, ...props }: IconButtonProps) {
+export function IconButton({ label, icon, text, textHidden, shortcut, leaves, ...props }: IconButtonProps) {
   const showText = text !== undefined && !textHidden;
+  const name = leaves === undefined ? label : `${label} (${leaves})`;
   return (
-    <Tooltip label={label} shortcut={shortcut}>
-      <RacButton {...props} aria-label={showText ? undefined : label} className={showText ? 'kit-btn kit-btn--flat' : 'kit-btn kit-btn--flat kit-btn--icon'}>
+    <Tooltip label={name} shortcut={shortcut}>
+      <RacButton {...props} aria-label={showText ? undefined : name} className={showText ? 'kit-btn kit-btn--flat' : 'kit-btn kit-btn--flat kit-btn--icon'}>
         <Icon name={icon} />
         {showText && <span>{text}</span>}
+        {showText && leaves !== undefined && <LeaveMark note={leaves} />}
       </RacButton>
     </Tooltip>
   );

@@ -138,3 +138,9 @@ test('a refused bucket list shows its message once and hides the actions that ne
   expect(screen.queryByRole('button', { name: 'Filter Objects' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Folder Menu' })).toBeNull();
 });
+
+test('Upload opens the classic Upload view, and both its buttons say so', async () => {
+  show(DELETER, false, { objects: [] }, vi.fn(), vi.fn());
+  expect(await screen.findByRole('button', { name: /^Upload… ?\(opens the classic interface\)$/ })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^Upload Files… ?\(opens the classic interface\)$/ })).toBeInTheDocument();
+});

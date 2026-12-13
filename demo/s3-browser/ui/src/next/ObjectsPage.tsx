@@ -9,7 +9,7 @@ import type { BrowserRow, SortColumn } from '../browserNav';
 import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState';
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { rememberInterface } from '../nextUi';
-import { classicPage, SETTINGS_HOME, switcherViews } from './settingsNav';
+import { CLASSIC_NOTE, classicPage, SETTINGS_HOME, switcherViews } from './settingsNav';
 import { deleteObject, getCredentials, getPresignedUrl } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
@@ -490,7 +490,14 @@ function ObjectsScreen({
         icon="folder"
         title="Empty Folder"
         description={onUpload ? 'Upload files to add them here' : undefined}
-        action={onUpload ? <Button variant="pill" onPress={onUpload}>Upload Files…</Button> : undefined}
+        action={
+          onUpload ? (
+            <Button variant="pill" onPress={onUpload}>
+              Upload Files…
+              <LeaveMark note={CLASSIC_NOTE} />
+            </Button>
+          ) : undefined
+        }
       />
     );
   else
@@ -605,7 +612,7 @@ function ObjectsScreen({
             start={
               <>
                 {narrowShell && <IconButton label="Buckets" icon="side" onPress={() => setDrawerOpen(true)} />}
-                {onUpload && !signInNeeded && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
+                {onUpload && !signInNeeded && <IconButton label="Upload Files to This Folder" leaves={CLASSIC_NOTE} icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
               </>
             }
             center={titleIsBucket ? <span className="kit-topbar__title kit-truncate" data-truncate="" title={bucket || 'Objects'}>{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
