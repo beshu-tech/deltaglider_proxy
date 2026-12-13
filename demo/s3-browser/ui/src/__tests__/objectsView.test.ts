@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, transferActionLabel } from '../next/objectsView';
+import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, transferActionLabel, transferToast } from '../next/objectsView';
 import { folderRowKey, objectRowKey } from '../rowKey';
 import type { S3Object } from '../types';
 
@@ -40,5 +40,11 @@ describe('objectsView', () => {
 
   test('a selection counts its folders and objects apart', () => {
     expect(selectionCount([folderRowKey('a/'), objectRowKey('a'), objectRowKey('b/c')])).toEqual({ folders: 1, objects: 2 });
+  });
+  test('the toast after a copy or move opens the destination only when objects arrived', () => {
+    const base = { action: 'copy' as const, total: 2, succeeded: 2, failed: 0, deleted: 0, failures: [], cancelled: false };
+    const open = () => {};
+    expect(transferToast(base, open)).toEqual({ title: '2 objects copied', action: { label: 'Open Folder', onAction: open } });
+    expect(transferToast({ ...base, succeeded: 0, failed: 2 }, open).action).toBeUndefined();
   });
 });

@@ -8,6 +8,8 @@ import type { DeletePlanSummary } from '../bulkDelete';
 import { getFileName, formatBytes, noun } from '../utils';
 import { parseRowKey, type RowKey } from '../rowKey';
 import type { S3Object } from '../types';
+import { bulkTransferOutcomeMessage, type BulkTransferOutcome } from '../bulkTransfer';
+import type { ToastMessage } from '../kit/logic';
 
 /** The table rows: folders first, then objects, each in the sort order. */
 export function orderedRows(folders: string[], objects: S3Object[], prefix: string, sort: SortState): BrowserRow[] {
@@ -81,4 +83,10 @@ export function selectionCount(keys: Iterable<RowKey>): SelectionCount {
   const out = { folders: 0, objects: 0 };
   for (const k of keys) out[parseRowKey(k).kind === 'folder' ? 'folders' : 'objects'] += 1;
   return out;
+}
+
+/** The toast after a copy or move: it opens the destination when something arrived. */
+export function transferToast(outcome: BulkTransferOutcome, openDestination: () => void): ToastMessage {
+  const title = bulkTransferOutcomeMessage(outcome).text;
+  return outcome.succeeded > 0 ? { title, action: { label: 'Open Folder', onAction: openDestination } } : { title };
 }

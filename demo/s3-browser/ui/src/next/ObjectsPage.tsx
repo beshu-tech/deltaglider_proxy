@@ -12,7 +12,6 @@ import { rememberInterface } from '../nextUi';
 import { classicPage, SETTINGS_HOME, switcherViews } from './settingsNav';
 import { deleteObject, getPresignedUrl } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
-import { bulkTransferOutcomeMessage } from '../bulkTransfer';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
 import { storageChip } from '../deltaSummary';
@@ -43,7 +42,7 @@ import DetailsPane from './DetailsPane';
 import { useCopy, useDownload } from './useObjectActions';
 import TransferDialog from './TransferDialog';
 import { useBucketList } from './useBucketList';
-import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount } from './objectsView';
+import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, transferToast } from './objectsView';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -212,7 +211,7 @@ function ObjectsScreen({
     setTransfer(null);
     try {
       const outcome = await (action === 'copy' ? s3.bulkCopy : s3.bulkMove)(destBucket, destPrefix, resolveConflicts);
-      toast({ title: bulkTransferOutcomeMessage(outcome).text });
+      toast(transferToast(outcome, () => navigate(href({ bucket: destBucket, prefix: destPrefix }))));
     } catch (e) {
       failed(e, `The ${action} failed`);
     }
