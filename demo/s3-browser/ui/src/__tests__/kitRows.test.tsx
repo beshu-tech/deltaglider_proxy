@@ -11,16 +11,16 @@ describe('boxed-list rows', () => {
   test('a press anywhere on a switch row toggles it; a disabled one does not', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
-    const { rerender } = render(<SwitchRow title="Default Backend" subtitle="New buckets are created here" isSelected={false} onChange={onChange} />);
-    const sw = screen.getByRole('switch', { name: /Default Backend/ });
+    const { rerender } = render(<SwitchRow title="Default backend" subtitle="New buckets are created here" isSelected={false} onChange={onChange} />);
+    const sw = screen.getByRole('switch', { name: /Default backend/ });
     expect(sw).not.toBeChecked();
     await user.click(screen.getByText('New buckets are created here'));
     expect(onChange).toHaveBeenCalledWith(true);
 
-    rerender(<SwitchRow title="Default Backend" isSelected onChange={onChange} isDisabled status="Saved" />);
-    expect(screen.getByRole('switch', { name: /Default Backend/ })).toBeChecked();
-    expect(screen.getByRole('switch', { name: /Default Backend/ })).toBeDisabled();
-    await user.click(screen.getByText('Default Backend'));
+    rerender(<SwitchRow title="Default backend" isSelected onChange={onChange} isDisabled status="Saved" />);
+    expect(screen.getByRole('switch', { name: /Default backend/ })).toBeChecked();
+    expect(screen.getByRole('switch', { name: /Default backend/ })).toBeDisabled();
+    await user.click(screen.getByText('Default backend'));
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Saved')).toBeInTheDocument();
   });

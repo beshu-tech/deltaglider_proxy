@@ -129,7 +129,7 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
             ) : (
               userMeta.map(([k, v]) => <PropertyRow key={k} label={k} below={v} mono />)
             )}
-            <ExpanderRow title="DeltaGlider Metadata" value={String(ownMeta.length)}>
+            <ExpanderRow title="DeltaGlider metadata" value={String(ownMeta.length)}>
               {ownMeta.map(([k, v]) => (
                 <PropertyRow key={k} label={`dg-${k}`} below={<Breakable text={v} />} mono />
               ))}

@@ -318,7 +318,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         caption={isDefault ? 'To change the default, turn it on for a different backend' : undefined}
       >
         <SwitchRow
-          title="Default Backend"
+          title="Default backend"
           subtitle="New buckets are created here"
           isSelected={switchOn}
           isDisabled={isDefault || switchState.kind === 'saving'}
