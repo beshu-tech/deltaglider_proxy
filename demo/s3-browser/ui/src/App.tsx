@@ -13,7 +13,7 @@ import ConnectPage, { type ConnectOutcome } from './components/ConnectPage';
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
 import ShortcutsHelp from './components/ShortcutsHelp';
-import { AdminScreen, DocsScreen, ObjectsScreen } from './screens/LazyScreens';
+import { AdminScreen, DocsScreen, ObjectsScreen, SettingsScreen } from './screens/LazyScreens';
 import UploadScreen from './screens/UploadScreen';
 import BrowserScreen from './screens/BrowserScreen';
 import MissingBucketScreen from './screens/MissingBucketScreen';
@@ -32,7 +32,8 @@ import { NavigationContext } from './NavigationContext';
 import { canRequestPrefixUsageScan, canUse, writablePrefixesForBucket } from './permissions';
 import { useUrlRouter } from './useUrlRouter';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
-import { isObjectsSearch, parseSort, prefersObjectsScreen, rememberInterface, toObjectsUrl } from './objectsUrl';
+import { parseSort, toObjectsUrl } from './objectsUrl';
+import { isNextSearch, prefersNextUi, rememberInterface, settingsRoute, withNextFlag } from './nextUi';
 import { writeStorage } from './safeStorage';
 import { pageTitle } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
@@ -50,24 +51,28 @@ export default function App() {
   // Stable "go back to browser" callback: a fresh arrow per render would
   // propagate to every admin panel and re-render them all.
   const navigateToBrowse = useCallback(() => navigate(buildViewUrl('browser')), [navigate]);
-  // The opt-in Objects screen (src/next/): the browser location plus ?ui=objects.
-  const objectsView = view === 'browser' && isObjectsSearch(search);
+  // The opt-in interface (src/next/): a migrated screen's URL plus ?ui=next.
+  const nextFlag = isNextSearch(search);
+  const objectsView = view === 'browser' && nextFlag;
+  const migratedSettings = view === 'admin' ? settingsRoute(subPath) : null;
+  const onMigratedScreen = view === 'browser' || migratedSettings !== null;
   // The browser hooks build classic URLs: on the Objects screen they keep its flag and sort.
   const browserNavigate = useCallback(
     (url: string, opts?: { replace?: boolean }) =>
-      isObjectsSearch(window.location.search)
+      isNextSearch(window.location.search)
         ? navigate(toObjectsUrl(url, parseSort(window.location.search)), opts)
         : navigate(url, opts),
     [navigate],
   );
-  // The classic browser stays the default; a user who chose the Objects
-  // screen (its URL, or its main menu) is sent there from the browser URL.
+  // The classic interface stays the default; a user who chose the new one
+  // (its URL, or its main menu) is sent there from every migrated screen.
   useEffect(() => {
-    if (objectsView) rememberInterface('objects');
-    else if (view === 'browser' && prefersObjectsScreen()) {
-      navigate(toObjectsUrl(buildBrowserUrl(browser)), { replace: true });
+    if (!onMigratedScreen) return;
+    if (nextFlag) rememberInterface('next');
+    else if (prefersNextUi()) {
+      navigate(view === 'browser' ? toObjectsUrl(buildBrowserUrl(browser)) : withNextFlag(window.location.pathname + window.location.search), { replace: true });
     }
-  }, [objectsView, view, browser, navigate]);
+  }, [nextFlag, onMigratedScreen, view, browser, navigate]);
   const [siderOpen, setSiderOpen] = useState(false);
   const [needsConnect, setNeedsConnect] = useState(true); // start true, resolved in useEffect
   const [sessionLoading, setSessionLoading] = useState(true);
@@ -294,7 +299,8 @@ export default function App() {
   // Tab title follows the view, the bucket and the admin page. Keep the
   // unsaved-edits "● " marker that useDirtyGlobalIndicators owns.
   useEffect(() => {
-    const label = view === 'admin' ? headerForPath(subPath)?.title : undefined;
+    const route = view === 'admin' ? settingsRoute(subPath) : null;
+    const label = view === 'admin' ? (route?.page === 'backend' ? route.name : headerForPath(subPath)?.title) : undefined;
     const marker = document.title.startsWith('● ') ? '● ' : '';
     document.title = marker + pageTitle(view, activeBucket, label);
   }, [view, activeBucket, subPath]);
@@ -477,6 +483,25 @@ export default function App() {
           onLogout={handleLogout}
           onShowShortcuts={showShortcuts}
           onSessionExpired={handleSessionExpired}
+        />
+        {hasAdminSession && <ReloginModal />}
+        {shortcutsOpen && <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />}
+      </NavigationContext.Provider>
+    );
+  }
+
+  // Settings on the new interface: the admin sign-in gate is the classic one.
+  if (migratedSettings && nextFlag && canAdmin) {
+    return (
+      <NavigationContext.Provider value={navValue}>
+        <SettingsScreen
+          route={migratedSettings}
+          version={identity?.version}
+          navigate={navigate}
+          onLogout={handleLogout}
+          onShowShortcuts={showShortcuts}
+          onSessionExpired={handleSessionExpired}
+          onBack={navigateToBrowse}
         />
         {hasAdminSession && <ReloginModal />}
         {shortcutsOpen && <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />}

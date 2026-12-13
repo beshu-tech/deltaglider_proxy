@@ -1,6 +1,7 @@
 /**
- * Render check of the opt-in Objects screen (src/next/, `?ui=objects`):
- * each state (listing, selection mode, details pane) at 390, 730 and 1280 px,
+ * Render check of the opt-in screens (src/next/, `?ui=next`): each state of
+ * Objects (listing, selection mode, details pane) and Settings (Backends list,
+ * backend detail, Edit Connection dialog, narrow sidebar) at 390, 730 and 1280 px,
  * in the light and the dark theme. A state fails on horizontal page overflow,
  * a clipped cell, row or button (unless it is marked `data-truncate`),
  * overlapping siblings in a bar or row, a visible `hidden` element, a row menu
@@ -10,7 +11,7 @@
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, type Page, type TestInfo } from '@playwright/test';
+import { test, expect, request, type Page, type TestInfo } from '@playwright/test';
 
 test.skip(process.env.E2E_AUTH === 'bootstrap', 'seeds through open auth');
 
@@ -111,7 +112,7 @@ for (const theme of THEMES) {
       const tag = `${theme}-${width}`;
 
       // 1. The listing.
-      await page.goto(`/_/browse/${BUCKET}/?ui=objects`);
+      await page.goto(`/_/browse/${BUCKET}/?ui=next`);
       const table = page.getByRole('table', { name: `Objects in ${BUCKET}` });
       await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
       await check(page, testInfo, `objects-${tag}`);
@@ -139,7 +140,7 @@ for (const theme of THEMES) {
       await expect(page.getByText('2 Selected')).toBeHidden();
 
       // 3. The details pane (a deep link).
-      await page.goto(`/_/browse/${BUCKET}/?ui=objects&object=notes.txt`);
+      await page.goto(`/_/browse/${BUCKET}/?object=notes.txt&ui=next`);
       const pane = page.getByRole('complementary', { name: 'notes.txt' });
       await expect(pane).toBeVisible({ timeout: 30_000 });
       await expect(pane.getByText('Content type')).toBeVisible();
@@ -150,14 +151,14 @@ for (const theme of THEMES) {
 
 test('Objects screen: the URL holds the view, Back works, and the choice is remembered', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`/_/browse/${BUCKET}/?ui=objects`);
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
   const table = page.getByRole('table', { name: `Objects in ${BUCKET}` });
 
   // A folder row is a real link; Back returns to the bucket.
   const app = table.getByRole('link', { name: 'app', exact: true });
-  await expect(app).toHaveAttribute('href', `/_/browse/${BUCKET}/app/?ui=objects`);
+  await expect(app).toHaveAttribute('href', `/_/browse/${BUCKET}/app/?ui=next`);
   await app.click();
-  await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/app/\\?ui=objects$`));
+  await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/app/\\?ui=next$`));
   await expect(page.getByRole('navigation', { name: 'Location' }).getByRole('link', { name: 'app' })).toHaveAttribute('aria-current', 'page');
   await page.goBack();
   await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible();
@@ -178,14 +179,122 @@ test('Objects screen: the URL holds the view, Back works, and the choice is reme
 
   // The choice is remembered: the classic URL now opens the Objects screen ...
   await page.goto(`/_/browse/${BUCKET}/`);
-  await expect(page).toHaveURL(/[?&]ui=objects/);
+  await expect(page).toHaveURL(/[?&]ui=next/);
   await expect(table).toBeVisible();
 
   // ... until the main menu switches back, which is remembered too.
   await page.getByRole('button', { name: 'Main Menu' }).click();
-  await page.getByRole('menuitem', { name: 'Use Classic Browser' }).click();
-  await expect(page).not.toHaveURL(/ui=objects/);
+  await page.getByRole('menuitem', { name: 'Use Classic Interface' }).click();
+  await expect(page).not.toHaveURL(/ui=next/);
   await page.goto(`/_/browse/${BUCKET}/`);
-  await expect(page).not.toHaveURL(/ui=objects/);
+  await expect(page).not.toHaveURL(/ui=next/);
   await expect(page.locator('.next-app')).toHaveCount(0);
+});
+
+test.describe('Settings', () => {
+  const PASSWORD = 'testpass';
+  // Never contacted: probes are off in e2e, and an unresolvable host is not an SSRF refusal.
+  const S3 = 'rc-s3';
+  const LIST = '/_/admin/storage/backends?ui=next';
+
+  async function admin(baseURL: string | undefined) {
+    const ctx = await request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL ?? '' } });
+    expect((await ctx.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
+    return ctx;
+  }
+
+  test.beforeAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    const res = await ctx.post('/_/api/admin/backends', {
+      data: { name: S3, type: 's3', endpoint: 'https://s3.render-check.invalid', region: 'eu-central-1', force_path_style: true, access_key_id: 'rc-key-id', secret_access_key: 'rc-secret', set_default: false },
+    });
+    expect(res.ok(), await res.text()).toBe(true);
+    await ctx.dispose();
+  });
+
+  test.afterAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    await ctx.delete(`/_/api/admin/backends/${S3}`);
+    await ctx.dispose();
+  });
+
+  async function signIn(page: Page, url: string) {
+    await page.goto(url);
+    await page.getByRole('textbox', { name: 'Admin password' }).fill(PASSWORD);
+    await page.getByRole('button', { name: 'Sign In' }).click();
+  }
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Backends screens render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+
+        // 1. The list.
+        await signIn(page, LIST);
+        await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
+        const row = page.getByRole('link', { name: new RegExp(`^${S3}`) });
+        await expect(row).toContainText('S3-compatible');
+        await check(page, testInfo, `backends-${tag}`);
+
+        // 2. The narrow sidebar is a drawer; Esc closes it.
+        if (width < 900) {
+          await page.getByRole('button', { name: 'Settings Sections' }).click();
+          const nav = page.getByRole('navigation', { name: 'Settings sections' });
+          await expect(nav.getByRole('link', { name: 'Backends' })).toBeFocused();
+          await check(page, testInfo, `sidebar-${tag}`);
+          await page.keyboard.press('Escape');
+          await expect(nav).toBeHidden();
+        }
+
+        // 3. The detail.
+        await row.click();
+        await expect(page).toHaveURL(new RegExp(`/_/admin/storage/backends/${S3}\\?ui=next$`));
+        await expect(page.getByRole('heading', { level: 1, name: S3 })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 2, name: 'Connection' })).toBeVisible();
+        await check(page, testInfo, `backend-${tag}`);
+
+        // 4. The Edit Connection dialog.
+        await page.getByRole('button', { name: 'Edit Connection…' }).click();
+        const dialog = page.getByRole('dialog', { name: `Edit Connection of ${S3}` });
+        await expect(dialog.getByRole('textbox', { name: 'Region' })).toHaveValue('eu-central-1');
+        await check(page, testInfo, `edit-connection-${tag}`);
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        await expect(dialog).toBeHidden();
+      });
+    }
+  }
+
+  test('Backends: the URL holds the view, Back works, and the choice is remembered', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, LIST);
+    await page.getByRole('link', { name: new RegExp(`^${S3}`) }).click();
+    await expect(page.getByRole('heading', { level: 1, name: S3 })).toBeVisible({ timeout: 30_000 });
+
+    // The path bar and browser Back both return to the list.
+    await page.getByRole('navigation', { name: 'Location' }).getByRole('link', { name: 'Backends' }).click();
+    await expect(page).toHaveURL(/\/_\/admin\/storage\/backends\?ui=next$/);
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1, name: S3 })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible();
+
+    // A backend the server does not know is a page, not a crash.
+    await page.goto('/_/admin/storage/backends/no-such-backend?ui=next');
+    await expect(page.getByText('No Backend Named “no-such-backend”')).toBeVisible({ timeout: 30_000 });
+
+    // The choice is remembered: the classic URL opens the new screen ...
+    await page.goto('/_/admin/storage/backends');
+    await expect(page).toHaveURL(/\?ui=next$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
+
+    // ... until the main menu switches back, which is remembered too.
+    await page.getByRole('button', { name: 'Main Menu' }).click();
+    await page.getByRole('menuitem', { name: 'Use Classic Interface' }).click();
+    await expect(page).not.toHaveURL(/ui=next/);
+    await page.goto('/_/admin/storage/backends');
+    await expect(page).not.toHaveURL(/ui=next/);
+    await expect(page.locator('.next-app')).toHaveCount(0);
+  });
 });

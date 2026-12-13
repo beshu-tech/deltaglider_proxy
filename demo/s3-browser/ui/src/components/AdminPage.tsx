@@ -1,7 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Alert, Button, Spin, Drawer } from 'antd';
-import { checkSession, whoami, loginAs, isNotAdminDenial, type ExternalProviderInfo, type LoginAsResult } from '../adminApi';
-import { getCredentials } from '../s3client';
+import { Alert, Button, Drawer } from 'antd';
 import { MenuOutlined } from '@ant-design/icons';
 import { THEME_STYLES, useColors, useTheme } from '../ThemeContext';
 import { BgColorsOutlined } from '@ant-design/icons';
@@ -30,9 +28,9 @@ import { YamlImportExportModal } from './YamlImportExportModal';
 import { FullIamYamlModal } from './FullIamYamlModal';
 import { useDirtyGlobalIndicators, requestApplyFirst } from '../useDirtySection';
 import { useAdminConfig } from '../queries/config';
-import { plainError } from '../plainError';
 import { AdminRouteContent, type AdminRouteContext } from './admin/adminRoutes';
-import { AdminAccessDenied, AdminLoginGate } from './admin/AdminLoginGate';
+import { AdminGateScreen } from './admin/AdminGateScreen';
+import { useAdminGate } from './admin/useAdminGate';
 import RestoreBackupModal from './admin/RestoreBackupModal';
 
 /**
@@ -131,14 +129,9 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
     }
   }, [rawSubPath, adminPath, navigate, search, unknownPath]);
 
-  const [authed, setAuthed] = useState(false);
-  const [checkingSession, setCheckingSession] = useState(true);
-  const [externalProviders, setExternalProviders] = useState<ExternalProviderInfo[]>([]);
-  const [accessDenied, setAccessDenied] = useState(false);
-  /** Valid session from access-key / open connect — file browser only, not Settings sign-in. */
-  const [s3BrowserSessionOnly, setS3BrowserSessionOnly] = useState(false);
+  const gate = useAdminGate();
+  const { authed } = gate;
   const [pendingGroupId, setPendingGroupId] = useState<number | null>(null);
-  const [loginError, setLoginError] = useState('');
   // YAML import/export modal state. Mode flips between 'import'
   // (paste YAML → validate → apply) and 'export' (fetch current
   // canonical YAML → copy to clipboard).
@@ -285,76 +278,6 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
     [navigateAdmin, onBack, onShowShortcuts, openYamlModal, setStyle]
   );
 
-  // Check existing session on mount, or auto-login for IAM admins
-  useEffect(() => {
-    let cancelled = false;
-    setCheckingSession(true);
-    setAccessDenied(false);
-    setS3BrowserSessionOnly(false);
-
-    (async () => {
-      const info = await whoami();
-      if (cancelled) return;
-      setExternalProviders(info.external_providers || []);
-
-      // A failed probe (5xx, network) is not "no session": fall through to the
-      // login gate, which still works, rather than hang on the spinner.
-      const session = await checkSession().catch(() => ({ valid: false, admin_gui: false }));
-      if (cancelled) return;
-      if (session.valid) {
-        if (session.admin_gui) {
-          if (info.user?.is_admin) {
-            setAuthed(true);
-          } else {
-            setAccessDenied(true);
-          }
-          setCheckingSession(false);
-          return;
-        }
-        // An IAM user who is not an admin: the bootstrap password is not
-        // theirs to know, so say what is true instead of asking for it.
-        if (info.mode === 'iam' && info.user && !info.user.is_admin) {
-          setAccessDenied(true);
-          setCheckingSession(false);
-          return;
-        }
-        // Valid browser S3 session but no admin GUI cookie yet — still allow bootstrap / OAuth
-        // login here (open-access and access-key connects both land here).
-        setS3BrowserSessionOnly(true);
-        setCheckingSession(false);
-        return;
-      }
-
-      // In IAM mode, attempt auto-login with the current S3 credentials.
-      // loginAs will succeed if the user is an IAM admin, or return 403 otherwise.
-      if (info.mode === 'iam') {
-        const creds = getCredentials();
-        const ak = creds.accessKeyId;
-        const sk = creds.secretAccessKey;
-        if (ak && sk) {
-          const result = await loginAs(ak, sk).catch(
-            (e): LoginAsResult => ({ ok: false, status: 0, error: plainError(e, 'The proxy does not answer. Check the network connection and try again.').text }),
-          );
-          if (cancelled) return;
-          if (result.ok) {
-            setAuthed(true);
-          } else if (isNotAdminDenial(result)) {
-            setAccessDenied(true);
-          } else {
-            // Rate limit / server error: not an answer about the user. Show it
-            // on the login gate instead of claiming "not an admin".
-            setLoginError(result.error);
-          }
-        }
-      }
-
-      if (cancelled) return;
-      setCheckingSession(false);
-    })();
-
-    return () => { cancelled = true; };
-  }, []);
-
   const navigateToGroup = useCallback(
     (groupId: number) => {
       setPendingGroupId(groupId);
@@ -388,31 +311,8 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
     proxyVersion,
   };
 
-  // Access denied (IAM user without admin permissions)
-  if (!authed && !checkingSession && accessDenied) {
-    return <AdminAccessDenied onBack={onBack} />;
-  }
-
-  // Login gate (admin password + optional OAuth buttons)
-  if (!authed && !checkingSession) {
-    return (
-      <AdminLoginGate
-        externalProviders={externalProviders}
-        s3BrowserSessionOnly={s3BrowserSessionOnly}
-        initialError={loginError}
-        onAuthed={() => setAuthed(true)}
-        onBack={onBack}
-      />
-    );
-  }
-
-  if (checkingSession) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, background: colors.BG_BASE }}>
-        <Spin size="large" />
-      </div>
-    );
-  }
+  // Session check, login gate or access denied, shared with the new Settings screens.
+  if (!authed || gate.checkingSession) return <AdminGateScreen gate={gate} onBack={onBack} />;
 
 
   return (

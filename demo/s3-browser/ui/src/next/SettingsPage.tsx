@@ -1,0 +1,116 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RouterProvider } from 'react-aria-components';
+import '../kit/kit.css';
+import './next.css';
+import { BREAKPOINT } from '../components/shared-styles';
+import { useIsNarrow } from '../useIsNarrow';
+import { buildBrowserUrl, buildViewUrl } from '../urlState';
+import { toObjectsUrl } from '../objectsUrl';
+import { classicAdminPath, rememberInterface, settingsPath, withoutNextFlag, type SettingsRoute } from '../nextUi';
+import { IconButton } from '../kit/Button';
+import { Dialog } from '../kit/Dialog';
+import { Drawer } from '../kit/Drawer';
+import type { MenuEntry } from '../kit/logic';
+import { MenuButton } from '../kit/Menu';
+import { TopBar, ViewSwitcher, type SwitcherView } from '../kit/Shell';
+import { SidebarTree } from '../kit/SidebarTree';
+import { ToastProvider } from '../kit/Toast';
+import { BackendDetail, BackendsList } from './BackendsPage';
+import { settingsGroups, settingsHref } from './settingsNav';
+
+/** The sidebar row of the Backends pages (an ADMIN_IA leaf path). */
+const BACKENDS_LEAF = 'storage/backends';
+
+export interface SettingsPageProps {
+  route: SettingsRoute;
+  /** The proxy version for About. */
+  version?: string;
+  /** The app router's navigate (full URLs). */
+  navigate: (url: string, opts?: { replace?: boolean }) => void;
+  onLogout: () => void;
+  onShowShortcuts: () => void;
+  onSessionExpired: () => void;
+}
+
+/** Settings on the new interface: the admin IA as a sidebar, a migrated page in the content. */
+export default function SettingsPage(props: SettingsPageProps) {
+  return (
+    <ToastProvider>
+      <SettingsScreen {...props} />
+    </ToastProvider>
+  );
+}
+
+function SettingsScreen({ route, version, navigate, onLogout, onShowShortcuts, onSessionExpired }: SettingsPageProps) {
+  const narrow = useIsNarrow(BREAKPOINT.shell);
+  const phone = useIsNarrow(BREAKPOINT.phone);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+  const [about, setAbout] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+
+  // A new page: the drawer closes and focus goes to the view's heading.
+  const place = settingsPath(route);
+  const lastPlace = useRef(place);
+  useEffect(() => {
+    if (lastPlace.current === place) return;
+    lastPlace.current = place;
+    setDrawerOpen(false);
+    (mainRef.current?.querySelector<HTMLElement>('h1') ?? mainRef.current)?.focus();
+  }, [place]);
+
+  const groups = useMemo(() => settingsGroups(), []);
+  const sidebar = <SidebarTree label="Settings sections" groups={groups} current={BACKENDS_LEAF} />;
+  const views: SwitcherView[] = [
+    { id: 'objects', label: 'Objects', icon: 'objects', href: toObjectsUrl(buildBrowserUrl({})) },
+    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: buildViewUrl('admin', 'dashboard') },
+    { id: 'settings', label: 'Settings', icon: 'settings', href: settingsHref(route) },
+  ];
+  const mainMenu: MenuEntry[][] = [
+    [
+      { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
+      { id: 'help', label: 'Help', href: buildViewUrl('docs') },
+      {
+        id: 'classic',
+        label: 'Use Classic Interface',
+        onAction: () => {
+          rememberInterface('classic');
+          navigate(withoutNextFlag(buildViewUrl('admin', classicAdminPath(place))));
+        },
+      },
+      { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },
+    ],
+    [{ id: 'signout', label: 'Sign Out', onAction: onLogout }],
+  ];
+
+  return (
+    <RouterProvider navigate={(to: string) => navigate(to)}>
+      <div className="next-app">
+        <a href="#settings-main" className="sr-only sr-only-focusable">Skip to Settings</a>
+        <TopBar
+          start={narrow ? <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} /> : undefined}
+          center={phone ? <span className="kit-topbar__title">Settings</span> : <ViewSwitcher views={views} current="settings" />}
+          end={<MenuButton label="Main Menu" icon="menu" sections={mainMenu} />}
+        />
+        <div className="next-body">
+          {!narrow && <div className="next-side">{sidebar}</div>}
+          {narrow && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
+          <main id="settings-main" ref={mainRef} tabIndex={-1} className="next-main">
+            <div className="next-clamp">
+              {route.page === 'backends' ? (
+                <BackendsList navigate={navigate} onSessionExpired={onSessionExpired} />
+              ) : (
+                <BackendDetail name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />
+              )}
+            </div>
+          </main>
+        </div>
+        {phone && <ViewSwitcher views={views} current="settings" placement="bottom" />}
+      </div>
+      <Dialog isOpen={about} onCancel={() => setAbout(false)} title="DeltaGlider Proxy">
+        <p>{version ? `Version ${version}` : 'Version not known'}</p>
+        <p>S3-compatible storage with delta compression</p>
+      </Dialog>
+    </RouterProvider>
+  );
+}

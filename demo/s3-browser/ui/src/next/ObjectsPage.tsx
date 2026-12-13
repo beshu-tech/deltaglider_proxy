@@ -7,7 +7,9 @@ import type { BrowserCapabilities } from '../browserCapabilities';
 import type { WhoamiResponse } from '../adminApi/whoami';
 import type { BrowserRow, SortColumn } from '../browserNav';
 import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState';
-import { parseSort, rememberInterface, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
+import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
+import { rememberInterface } from '../nextUi';
+import { SETTINGS_HOME } from './settingsNav';
 import { deleteObject, getPresignedUrl } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkTransferOutcomeMessage } from '../bulkTransfer';
@@ -27,6 +29,7 @@ import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
 import { paneMode, type MenuEntry, type TableSort } from '../kit/logic';
 import { Dialog } from '../kit/Dialog';
+import { Drawer } from '../kit/Drawer';
 import { Icon } from '../kit/Icon';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
@@ -169,6 +172,7 @@ function ObjectsScreen({
   const [transfer, setTransfer] = useState<'copy' | 'move' | null>(null);
   const [about, setAbout] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [filterOpen, setFilterOpen] = useState(false);
   const filterInput = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -468,16 +472,16 @@ function ObjectsScreen({
   const views: SwitcherView[] = [
     { id: 'objects', label: 'Objects', icon: 'objects', href: href({ bucket, prefix }) },
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: buildViewUrl('admin', 'dashboard') },
-    { id: 'settings', label: 'Settings', icon: 'settings', href: buildViewUrl('admin') },
+    { id: 'settings', label: 'Settings', icon: 'settings', href: SETTINGS_HOME },
   ];
   const mainMenu: MenuEntry[][] = [
     [
-      ...(caps.canAdmin ? [{ id: 'settings', label: 'Settings', href: buildViewUrl('admin') }] : []),
+      ...(caps.canAdmin ? [{ id: 'settings', label: 'Settings', href: SETTINGS_HOME }] : []),
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
       { id: 'help', label: 'Help', href: buildViewUrl('docs') },
       {
         id: 'classic',
-        label: 'Use Classic Browser',
+        label: 'Use Classic Interface',
         onAction: () => {
           rememberInterface('classic');
           navigate(toBrowseUrl(window.location.pathname + window.location.search));
@@ -569,12 +573,7 @@ function ObjectsScreen({
         {!writesBlocked && runningJobs > 0 && <Banner>A bulk job is changing this bucket</Banner>}
         <div className="next-body">
           {!narrowShell && <div className="next-side">{sidebar}</div>}
-          {narrowShell && drawerOpen && (
-            <>
-              <div className="next-drawer-scrim" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
-              <div className="next-drawer kit-overlay">{sidebar}</div>
-            </>
-          )}
+          {narrowShell && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
           <main id="objects-main" ref={mainRef} tabIndex={-1} className="next-main">
             <h1 className="kit-sr-only">{bucket ? `Objects in ${bucket}` : 'Objects'}</h1>
             {(filterOpen || q) && (

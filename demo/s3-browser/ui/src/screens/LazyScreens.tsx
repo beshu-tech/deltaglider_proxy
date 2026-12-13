@@ -7,6 +7,7 @@ const AdminPage = lazy(() => import('../components/AdminPage'));
 const DocsPage = lazy(() => import('../components/DocsPage'));
 // The opt-in Objects screen and its kit: a chunk of its own, off the default bundle.
 const ObjectsPage = lazy(() => import('../next/ObjectsPage'));
+const GatedSettingsScreen = lazy(() => import('./GatedSettingsScreen'));
 
 // Shared Suspense fallback for the lazy page chunks. Module-scope so it is
 // not reallocated on every render.
@@ -36,6 +37,14 @@ export function ObjectsScreen(props: ComponentProps<typeof ObjectsPage>) {
   return (
     <Suspense fallback={LAZY_FALLBACK}>
       <ObjectsPage {...props} />
+    </Suspense>
+  );
+}
+
+export function SettingsScreen(props: ComponentProps<typeof GatedSettingsScreen>) {
+  return (
+    <Suspense fallback={LAZY_FALLBACK}>
+      <GatedSettingsScreen {...props} />
     </Suspense>
   );
 }

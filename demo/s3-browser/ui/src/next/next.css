@@ -24,22 +24,6 @@
   background: var(--dg-bg-sidebar);
   border-inline-end: 1px solid var(--dg-border);
 }
-.next-drawer {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0;
-  width: min(300px, calc(100% - 48px));
-  overflow: auto;
-  background: var(--dg-bg-sidebar);
-  box-shadow: var(--dg-float-shadow);
-  z-index: 10;
-}
-.next-drawer-scrim {
-  position: absolute;
-  inset: 0;
-  background: color-mix(in srgb, var(--dg-bg-base) 50%, transparent);
-  z-index: 10;
-}
 .next-main {
   display: flex;
   flex-direction: column;
@@ -140,4 +124,39 @@
   margin: 0;
   color: var(--dg-text-secondary);
   font-size: 12px;
+}
+/* ── Settings (SettingsPage): one column of boxed groups with a maximum width ── */
+.next-clamp {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
+}
+/* The head starts on the row text's edge (the box padding), like the group titles. */
+.next-pagehead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline: 12px;
+}
+.next-pagehead .kit-path {
+  margin-bottom: 8px;
+}
+.next-viewhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.next-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  outline: none;
 }

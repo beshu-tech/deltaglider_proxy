@@ -1,0 +1,129 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
+import { RouterProvider } from 'react-aria-components';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { ToastProvider } from '../kit/Toast';
+import { BackendDetail, BackendsList } from '../next/BackendsPage';
+import { json, mockFetch } from '../test/fetchMock';
+import { renderWithQuery } from '../test/render';
+
+const NONE = { mode: 'none', has_key: false, shim_active: false };
+const AES = { mode: 'aes256-gcm-proxy', has_key: true, key_id: 'k1', shim_active: false };
+const s3 = (name: string, encryption = NONE) => ({
+  name, backend_type: 's3', path: null, endpoint: 'https://s3.example.com', region: 'eu-west-1',
+  force_path_style: true, has_credentials: true, access_key_id: `${name}-key`, encryption,
+});
+const BACKENDS = {
+  backends: [
+    { ...s3('main', AES), health: { status: 'healthy', detail: null, probed_at: 1_700_000_000 } },
+    { ...s3('aws-dr'), health: { status: 'unreachable', detail: 'connect timeout', probed_at: 1_700_000_000 } },
+  ],
+  default_backend: 'main',
+};
+const STORAGE = {
+  backends: [
+    { name: 'main', type: 's3', endpoint: 'https://s3.example.com', region: 'eu-west-1', force_path_style: true, access_key_id: 'main-key', secret_access_key: null },
+    { name: 'aws-dr', type: 's3', endpoint: 'https://s3.example.com', region: 'eu-west-1', force_path_style: true, access_key_id: 'aws-dr-key', secret_access_key: null },
+  ],
+  default_backend: 'main',
+};
+
+let http: ReturnType<typeof mockFetch>;
+const navigate = vi.fn();
+beforeEach(() => {
+  http = mockFetch();
+  navigate.mockReset();
+  http.on('GET', '/_/api/admin/backends', json(BACKENDS));
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases', creation_date: null, backend_name: 'main' }, { name: 'logs', creation_date: null, backend_name: 'main' }] }));
+  http.on('GET', '/_/api/admin/config', json({ env_overrides: [] }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const screenOf = (ui: ReactElement) =>
+  renderWithQuery(
+    <RouterProvider navigate={navigate}>
+      <ToastProvider>{ui}</ToastProvider>
+    </RouterProvider>,
+  );
+
+test('the list: one link for each backend with its type, buckets, encryption and reachability', async () => {
+  screenOf(<BackendsList navigate={navigate} onSessionExpired={vi.fn()} />);
+  const main = await screen.findByRole('link', { name: /^main/ });
+  expect(main).toHaveAttribute('href', '/_/admin/storage/backends/main?ui=next');
+  expect(main).toHaveTextContent('Default · S3-compatible · 2 buckets · encrypted with a proxy key');
+  expect(main).toHaveTextContent('Reachable');
+  expect(screen.getByRole('link', { name: /^aws-dr/ })).toHaveTextContent('Unreachable');
+  expect(screen.getByRole('button', { name: 'Add Backend…' })).toBeEnabled();
+});
+
+test('Remove is off, with the reason, while buckets are stored on the backend', async () => {
+  screenOf(<BackendDetail name="main" navigate={navigate} onSessionExpired={vi.fn()} />);
+  const remove = await screen.findByRole('button', { name: 'Remove Backend…' });
+  expect(remove).toBeDisabled();
+  expect(remove).toHaveAccessibleDescription(/default backend/);
+});
+
+test('Default Backend: one validated write of default_backend, then Saved', async () => {
+  const user = userEvent.setup();
+  http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: true, warnings: [], requires_restart: false }));
+  http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: true, warnings: [], requires_restart: false }));
+  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  const sw = await screen.findByRole('switch', { name: /Default Backend/ });
+  expect(sw).not.toBeChecked();
+  await user.click(sw);
+  expect(await screen.findByText('Saved')).toBeInTheDocument();
+  const put = http.calls.find((c) => c.method === 'PUT');
+  expect(put?.body).toEqual({ default_backend: 'aws-dr' });
+  expect(put?.headers['x-dgp-confirm-encryption-downgrade']).toBeUndefined();
+});
+
+test('Default Backend: a refused write puts the switch back and says why, with Retry', async () => {
+  const user = userEvent.setup();
+  http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: true, warnings: [], requires_restart: false }));
+  http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: false, error: 'aws-dr failed its connection probe — connect timeout (nothing was changed)' }, 400));
+  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  const sw = await screen.findByRole('switch', { name: /Default Backend/ });
+  await user.click(sw);
+  const toast = await screen.findByText(/failed its connection probe/);
+  expect(toast).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  expect(sw).not.toBeChecked();
+});
+
+test('Default Backend: a change that makes writes plaintext asks first, then sends the confirmation', async () => {
+  const user = userEvent.setup();
+  http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: false, error: 'confirm with X-DGP-Confirm-Encryption-Downgrade: route:default' }, 422));
+  http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: true, warnings: [], requires_restart: false }));
+  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('switch', { name: /Default Backend/ }));
+  const dialog = await screen.findByRole('alertdialog', { name: 'Make aws-dr the Default Backend?' });
+  expect(dialog).toHaveTextContent('The default backend main encrypts');
+  expect(http.calls.some((c) => c.method === 'PUT')).toBe(false);
+  await user.click(within(dialog).getByRole('button', { name: 'Make Default' }));
+  await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = http.calls.find((c) => c.method === 'PUT');
+  expect(put?.headers['x-dgp-confirm-encryption-downgrade']).toBe('route:default');
+});
+
+test('Edit Connection: the PUT keeps the stored secret, and a refusal shows in the dialog', async () => {
+  const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/config/section/storage', () => new Response(JSON.stringify(STORAGE), { headers: { 'content-type': 'application/json', etag: '"v1"' } }));
+  http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: false, error: 'aws-dr failed its connection probe — credentials rejected (nothing was changed)' }, 400));
+  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Edit Connection…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Edit Connection of aws-dr' });
+  const region = within(dialog).getByRole('textbox', { name: 'Region' });
+  await user.clear(region);
+  await user.type(region, 'eu-central-1');
+  await user.click(within(dialog).getByRole('button', { name: 'Save Connection' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('credentials rejected');
+
+  const put = http.calls.find((c) => c.method === 'PUT');
+  expect(put?.headers['if-match']).toBe('"v1"');
+  const body = put?.body as typeof STORAGE;
+  const target = body.backends.find((b) => b.name === 'aws-dr');
+  expect(target).toMatchObject({ region: 'eu-central-1', access_key_id: 'aws-dr-key' });
+  expect(target).not.toHaveProperty('secret_access_key');
+  expect(body.backends.find((b) => b.name === 'main')).toEqual(STORAGE.backends[0]);
+});

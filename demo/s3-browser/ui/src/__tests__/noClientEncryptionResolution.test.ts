@@ -86,6 +86,9 @@ const ENCRYPTION_READS: Record<string, [number, string]> = {
   'backendEncryptionPayload.ts': [1, 'the storage section body of a backend change (one field changed)'],
   'envOverrides.ts': [1, 'a YAML path string'],
   'bucketEncryption.ts': [1, 'the YAML path in the key file text'],
+  'next/BackendsPage.tsx': [1, 'the backend detail shows that backend\'s own mode'],
+  'next/backendsView.ts': [1, 'a backend row names that backend\'s own mode'],
+  'next/BackendDialogs.tsx': [1, 'the default backend\'s own mode (the route:default downgrade warning)'],
 };
 
 test('every `.encryption` read is on the allowlist', () => {
