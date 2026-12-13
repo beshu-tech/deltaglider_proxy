@@ -17,7 +17,7 @@ test('the list uses the words of the new interface, never the classic terms', ()
 
 test('the dialog is a kit dialog titled Keyboard Shortcuts, with each key in a kbd', () => {
   render(<ShortcutsDialog screen="objects" onClose={vi.fn()} />);
-  const dialog = screen.getByRole('alertdialog', { name: 'Keyboard Shortcuts' });
+  const dialog = screen.getByRole('dialog', { name: 'Keyboard Shortcuts' });
   expect(within(dialog).getByText('Filter This Folder')).toBeInTheDocument();
   expect(dialog.querySelectorAll('kbd').length).toBeGreaterThan(10);
 });

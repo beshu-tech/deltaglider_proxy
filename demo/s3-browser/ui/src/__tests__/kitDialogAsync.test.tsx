@@ -33,3 +33,11 @@ test('an action that returns a promise keeps the dialog open and busy, and runs 
   expect(screen.getByRole('alertdialog').querySelector('form')).not.toHaveAttribute('aria-busy');
   expect(screen.getByRole('button', { name: 'Delete User' })).toBeEnabled();
 });
+
+test('a confirmation is an alertdialog; a message or a reference with only Close is a dialog', () => {
+  const { rerender } = render(<Dialog isOpen onCancel={vi.fn()} title="Delete User x?" actionLabel="Delete User" destructive onAction={vi.fn()} />);
+  expect(screen.getByRole('alertdialog', { name: 'Delete User x?' })).toBeInTheDocument();
+  rerender(<Dialog isOpen onCancel={vi.fn()} title="Keyboard Shortcuts">keys</Dialog>);
+  expect(screen.getByRole('dialog', { name: 'Keyboard Shortcuts' })).toBeInTheDocument();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+});

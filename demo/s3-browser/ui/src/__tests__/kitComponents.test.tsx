@@ -140,7 +140,7 @@ describe('Dialog', () => {
     const user = userEvent.setup();
     const onCancel = vi.fn();
     render(<Dialog isOpen title="About" onCancel={onCancel}>Version 1</Dialog>);
-    const dialog = screen.getByRole('alertdialog', { name: 'About' });
+    const dialog = screen.getByRole('dialog', { name: 'About' });
     expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close']);
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(onCancel).toHaveBeenCalled();

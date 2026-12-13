@@ -61,7 +61,8 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
       className="kit-scrim kit-overlay"
     >
       <Modal className="kit-dialog">
-        <RacDialog role="alertdialog" className="kit-dialog__body">
+        {/* A confirmation interrupts (alertdialog); a message or a reference does not. */}
+        <RacDialog role={actionLabel ? 'alertdialog' : 'dialog'} className="kit-dialog__body">
           <form
             aria-busy={busy || undefined}
             className="kit-dialog__form"

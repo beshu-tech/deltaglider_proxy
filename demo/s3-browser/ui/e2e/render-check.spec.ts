@@ -564,7 +564,7 @@ test('Objects screen: a closed dialog, menu, pane or selection mode gives focus 
   await page.keyboard.press('Enter');
   await page.getByRole('menuitem', { name: 'About DeltaGlider Proxy' }).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('alertdialog', { name: 'DeltaGlider Proxy' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'DeltaGlider Proxy' })).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expectFocused(mainMenu, 'About');
@@ -607,7 +607,7 @@ test('Objects screen: every key the shortcuts dialog lists works', async ({ page
 
   // ? opens the list; it names exactly the keys this test presses below.
   await page.keyboard.press('Shift+?');
-  const dialog = page.getByRole('alertdialog', { name: 'Keyboard Shortcuts' });
+  const dialog = page.getByRole('dialog', { name: 'Keyboard Shortcuts' });
   await expect(dialog).toBeVisible();
   expect(await dialog.locator('.kit-row__label').allTextContents()).toEqual([
     'Open Settings',
@@ -1637,7 +1637,7 @@ test.describe('Users', () => {
     await remove.click();
     await expect(remove).toHaveCount(0);
     await page.keyboard.press('Shift+?');
-    const keys = page.getByRole('alertdialog', { name: 'Keyboard Shortcuts' });
+    const keys = page.getByRole('dialog', { name: 'Keyboard Shortcuts' });
     await expect(keys).toBeVisible({ timeout: 10_000 });
     expect(await keys.locator('.kit-row__label').allTextContents()).toEqual(['Open Settings', 'Open Help', 'Show Keyboard Shortcuts', 'Undo the Last Removal']);
     await page.keyboard.press('Escape');

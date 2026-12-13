@@ -174,3 +174,12 @@ test('src/kit and src/next: a running action keeps its focus (isPending, not isD
   // Dialog's Cancel: focus is on the running action, never on Cancel.
   expect(off).toEqual(['kit/Dialog.tsx: isDisabled={busy']);
 });
+
+test('src/kit and src/next: only the kit Dialog picks alertdialog, and only for a confirmation', () => {
+  const hits = ['kit', 'next'].flatMap((dir) =>
+    readdirSync(join(__dirname, '..', dir))
+      .filter((f) => /\.tsx?$/.test(f))
+      .flatMap((f) => [...readFileSync(join(__dirname, '..', dir, f), 'utf8').matchAll(/role=(?:"alertdialog"|'alertdialog'|\{[^}\n]*alertdialog[^}\n]*\})/g)].map((m) => `${dir}/${f}: ${m[0]}`)),
+  );
+  expect(hits).toEqual(["kit/Dialog.tsx: role={actionLabel ? 'alertdialog' : 'dialog'}"]);
+});
