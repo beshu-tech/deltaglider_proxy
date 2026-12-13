@@ -16,6 +16,7 @@ use crate::iam::{
     self, normalize_permissions, validate_permissions, IamIndex, IamState, IamUser, Permission,
     SharedIamState,
 };
+use crate::session::AuthMethod;
 
 use super::{audit_log, trigger_config_sync, AdminError, AdminState};
 
@@ -536,6 +537,128 @@ struct KeyRotation {
     old_access_key_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetUsersEnabledRequest {
+    pub user_ids: Vec<i64>,
+    pub enabled: bool,
+}
+
+/// PATCH /api/admin/users — enable or disable many users at once: ONE
+/// transaction, ONE index rebuild, ONE sync push, one audit line per user
+/// that changed. 409 for the caller's own user and the last enabled admin.
+pub async fn set_users_enabled(
+    State(state): State<Arc<AdminState>>,
+    session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
+    headers: HeaderMap,
+    AdminJson(body): AdminJson<SetUsersEnabledRequest>,
+) -> Result<Json<serde_json::Value>, AdminError> {
+    let db = state
+        .config_db
+        .as_ref()
+        .ok_or_else(AdminError::no_config_db)?;
+    let db = db.lock().await;
+    let users = db.load_users()?;
+    let groups = db.load_groups()?;
+    let caller = match session.and_then(|s| s.auth_method()) {
+        Some(AuthMethod::IamLoginAs { access_key_id }) => users
+            .iter()
+            .find(|u| u.access_key_id == access_key_id)
+            .map(|u| u.id),
+        Some(AuthMethod::External { user_id, .. }) => Some(user_id),
+        _ => None,
+    };
+    let changed = plan_bulk_enable(&users, &groups, &body.user_ids, body.enabled, caller)?;
+    if changed.is_empty() {
+        return Ok(Json(serde_json::json!({ "changed": changed })));
+    }
+    db.set_users_enabled(&changed, body.enabled)?;
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
+    rebuild_result?;
+    trigger_config_sync(&state);
+    let action = if body.enabled {
+        "enable_user"
+    } else {
+        "disable_user"
+    };
+    for user in users.iter().filter(|u| changed.contains(&u.id)) {
+        audit_log(action, "admin", &user.name, &headers);
+    }
+    tracing::info!("IAM users {:?} set enabled={}", changed, body.enabled);
+    Ok(Json(serde_json::json!({ "changed": changed })))
+}
+
+/// Why a batch enable/disable is refused; nothing is applied.
+#[derive(Debug, PartialEq, Eq)]
+enum BulkEnableRefusal {
+    Empty,
+    Unknown(i64),
+    OwnIdentity(String),
+    LastAdmin,
+}
+
+impl From<BulkEnableRefusal> for AdminError {
+    fn from(r: BulkEnableRefusal) -> Self {
+        match r {
+            BulkEnableRefusal::Empty => AdminError::invalid("user_ids cannot be empty"),
+            BulkEnableRefusal::Unknown(id) => AdminError::not_found(format!("User {id} not found")),
+            BulkEnableRefusal::OwnIdentity(name) => AdminError::coded(
+                "own_identity",
+                StatusCode::CONFLICT,
+                format!("You cannot disable {name}: you are signed in as this user"),
+            ),
+            BulkEnableRefusal::LastAdmin => AdminError::coded(
+                "last_admin",
+                StatusCode::CONFLICT,
+                "You cannot disable the last enabled admin: nobody could then administer the proxy",
+            ),
+        }
+    }
+}
+
+/// Pure: the ids, sorted and once each, whose `enabled` state the batch
+/// changes. Disabling refuses the caller's own user and the last enabled
+/// user with an admin rule (own or from a group, any IP condition).
+fn plan_bulk_enable(
+    users: &[IamUser],
+    groups: &[iam::Group],
+    ids: &[i64],
+    enabled: bool,
+    caller: Option<i64>,
+) -> Result<Vec<i64>, BulkEnableRefusal> {
+    if ids.is_empty() {
+        return Err(BulkEnableRefusal::Empty);
+    }
+    let find = |id: i64| users.iter().find(|u| u.id == id);
+    let mut changed = Vec::new();
+    for &id in ids {
+        let user = find(id).ok_or(BulkEnableRefusal::Unknown(id))?;
+        if user.enabled != enabled && !changed.contains(&id) {
+            changed.push(id);
+        }
+    }
+    changed.sort_unstable();
+    if enabled {
+        return Ok(changed);
+    }
+    if let Some(me) = caller.filter(|me| changed.contains(me)).and_then(find) {
+        return Err(BulkEnableRefusal::OwnIdentity(me.name.clone()));
+    }
+    let is_admin = |u: &IamUser| {
+        let from_groups = groups
+            .iter()
+            .filter(|g| u.group_ids.contains(&g.id))
+            .flat_map(|g| g.permissions.iter());
+        iam::permissions::has_admin_rule(u.permissions.iter().chain(from_groups))
+    };
+    let admins = || users.iter().filter(|u| u.enabled && is_admin(u));
+    if admins().count() > 0 && admins().all(|u| changed.contains(&u.id)) {
+        return Err(BulkEnableRefusal::LastAdmin);
+    }
+    Ok(changed)
+}
+
 /// Pure but for the random secret: does this edit rotate the keys, and to
 /// what? It does when a secret is given, or an access key id that differs
 /// from the current one. A missing secret is generated, as `rotate-keys`
@@ -803,6 +926,116 @@ mod tests {
         for bad in ["", "HAS SPACE", "AKé"] {
             assert!(plan(Some(bad), Some("s")).is_err(), "{bad:?}");
         }
+    }
+
+    fn perm(effect: &str, actions: &[&str], resources: &[&str], ip: Option<&str>) -> Permission {
+        Permission {
+            id: 0,
+            effect: effect.into(),
+            actions: actions.iter().map(|s| s.to_string()).collect(),
+            resources: resources.iter().map(|s| s.to_string()).collect(),
+            conditions: ip.map(|ip| serde_json::json!({ "IpAddress": { "aws:SourceIp": ip } })),
+        }
+    }
+
+    fn user(id: i64, enabled: bool, permissions: Vec<Permission>, group_ids: Vec<i64>) -> IamUser {
+        IamUser {
+            id,
+            name: format!("u{id}"),
+            access_key_id: format!("AK{id}"),
+            secret_access_key: String::new(),
+            enabled,
+            created_at: String::new(),
+            permissions,
+            group_ids,
+            auth_source: "local".into(),
+            iam_policies: Vec::new(),
+        }
+    }
+
+    /// The batch enable/disable decision (#213): which users change, and the
+    /// two refusals that keep someone able to administer the proxy.
+    #[test]
+    fn bulk_enable_truth_table() {
+        let admin = || vec![perm("Allow", &["*"], &["*"], None)];
+        let reader = || vec![perm("Allow", &["read"], &["b/*"], None)];
+        let admins_group = crate::iam::Group {
+            id: 9,
+            name: "admins".into(),
+            description: String::new(),
+            permissions: admin(),
+            member_ids: vec![4],
+            created_at: String::new(),
+        };
+        let users = vec![
+            user(1, true, admin(), vec![]),
+            user(2, true, reader(), vec![]),
+            user(3, false, reader(), vec![]),
+            user(4, true, vec![], vec![9]),
+        ];
+        let groups = vec![admins_group];
+        let plan = |ids: &[i64], enabled: bool, caller: Option<i64>| {
+            plan_bulk_enable(&users, &groups, ids, enabled, caller)
+        };
+
+        // Only the users whose state changes, sorted, once each.
+        assert_eq!(plan(&[3, 2, 2], false, None), Ok(vec![2]));
+        assert_eq!(plan(&[3, 2], true, None), Ok(vec![3]));
+        assert_eq!(plan(&[2], true, None), Ok(vec![]));
+        // One admin left (the group admin): disabling the other is fine.
+        assert_eq!(plan(&[1, 2], false, None), Ok(vec![1, 2]));
+        // The caller's own identity, and the last enabled admin: 409.
+        assert_eq!(
+            plan(&[2, 1], false, Some(1)),
+            Err(BulkEnableRefusal::OwnIdentity("u1".into()))
+        );
+        assert_eq!(
+            plan(&[1, 4], false, None),
+            Err(BulkEnableRefusal::LastAdmin)
+        );
+        // Enabling is never refused, also for the caller.
+        assert_eq!(plan(&[1], true, Some(1)), Ok(vec![]));
+        // An empty list and an unknown id: 400 and 404.
+        assert_eq!(plan(&[], false, None), Err(BulkEnableRefusal::Empty));
+        assert_eq!(
+            plan(&[2, 77], false, None),
+            Err(BulkEnableRefusal::Unknown(77))
+        );
+
+        // An admin rule with an IP condition is still an admin rule.
+        let ip_admin = vec![
+            user(
+                1,
+                true,
+                vec![perm("Allow", &["*"], &["*"], Some("10.0.0.0/8"))],
+                vec![],
+            ),
+            user(2, true, reader(), vec![]),
+        ];
+        assert_eq!(
+            plan_bulk_enable(&ip_admin, &[], &[1], false, None),
+            Err(BulkEnableRefusal::LastAdmin)
+        );
+        // An admin-shaped Deny takes the admin away.
+        let denied = vec![
+            user(1, true, admin(), vec![]),
+            user(
+                2,
+                true,
+                vec![
+                    perm("Allow", &["*"], &["*"], None),
+                    perm("Deny", &["admin"], &["*"], None),
+                ],
+                vec![],
+            ),
+        ];
+        assert_eq!(
+            plan_bulk_enable(&denied, &[], &[1], false, None),
+            Err(BulkEnableRefusal::LastAdmin)
+        );
+        // With no admin at all (bootstrap password only), nothing is the last admin.
+        let none = vec![user(2, true, reader(), vec![])];
+        assert_eq!(plan_bulk_enable(&none, &[], &[2], false, None), Ok(vec![2]));
     }
 
     #[test]

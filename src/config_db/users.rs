@@ -216,6 +216,23 @@ impl ConfigDb {
         self.get_user_by_id(user_id)
     }
 
+    /// Set `enabled` on every user in `user_ids` in ONE transaction: an id
+    /// that does not exist refuses the whole change.
+    pub fn set_users_enabled(&self, user_ids: &[i64], enabled: bool) -> Result<(), ConfigDbError> {
+        let tx = self.conn.unchecked_transaction()?;
+        for id in user_ids {
+            let rows = tx.execute(
+                "UPDATE users SET enabled = ?1 WHERE id = ?2",
+                params![enabled as i32, id],
+            )?;
+            if rows == 0 {
+                return Err(ConfigDbError::NotFound(format!("User ID {}", id)));
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Delete a user by ID. Permissions are cascade-deleted.
     pub fn delete_user(&self, user_id: i64) -> Result<(), ConfigDbError> {
         let rows = self
@@ -293,5 +310,28 @@ mod unique_name_tests {
         // An admin create or rename to a taken name is refused by the index.
         assert!(db.create_user("dana", "AKOTHER", "s", true, &[]).is_err());
         assert!(db.update_user(first.id, Some("dana"), None, None).is_err());
+    }
+
+    /// The batch enable/disable (#213) is one transaction: an id that does
+    /// not exist refuses the whole change, and no user changes.
+    #[test]
+    fn set_users_enabled_is_all_or_nothing() {
+        let db = ConfigDb::in_memory("testpass").unwrap();
+        let a = db.create_user("a", "AKA", "s", true, &[]).unwrap();
+        let b = db.create_user("b", "AKB", "s", true, &[]).unwrap();
+        let enabled = |db: &ConfigDb| {
+            db.load_users()
+                .unwrap()
+                .into_iter()
+                .map(|u| (u.name, u.enabled))
+                .collect::<Vec<_>>()
+        };
+        assert!(matches!(
+            db.set_users_enabled(&[a.id, b.id, 9_999], false),
+            Err(ConfigDbError::NotFound(_))
+        ));
+        assert_eq!(enabled(&db), [("a".into(), true), ("b".into(), true)]);
+        db.set_users_enabled(&[a.id, b.id], false).unwrap();
+        assert_eq!(enabled(&db), [("a".into(), false), ("b".into(), false)]);
     }
 }

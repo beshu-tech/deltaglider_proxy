@@ -150,6 +150,26 @@ async fn test_declarative_mode_returns_403_on_user_create() {
     );
 }
 
+/// The batch enable/disable (#213) is an IAM mutation like the others.
+#[tokio::test]
+async fn test_declarative_mode_refuses_batch_enable() {
+    let server = TestServer::builder()
+        .auth("IAMMK10", "IAMMS10")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    set_iam_mode(&admin, &server.endpoint(), "declarative").await;
+    let resp = admin
+        .patch(format!("{}/_/api/admin/users", server.endpoint()))
+        .json(&json!({ "user_ids": [1], "enabled": false }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body["error"], "iam_declarative");
+}
+
 /// In declarative mode the YAML config owns IAM. The full-IAM YAML import
 /// (`declarative-iam-apply`) reconciles the DB from an uploaded file, so it
 /// must refuse like every other IAM mutation: else the DB drifts from the

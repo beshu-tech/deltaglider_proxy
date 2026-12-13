@@ -48,7 +48,9 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         // IAM user management — POST/PUT/DELETE are gated.
         .route(
             "/_/api/admin/users",
-            get(admin::list_users).post(admin::create_user),
+            get(admin::list_users)
+                .post(admin::create_user)
+                .patch(admin::set_users_enabled),
         )
         .route(
             "/_/api/admin/users/{id}",

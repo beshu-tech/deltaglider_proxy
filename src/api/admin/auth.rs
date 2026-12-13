@@ -43,6 +43,13 @@ impl AdminSessionCheck {
     pub fn still_admin(&self) -> bool {
         admin_gui_session_ok(&self.state, &self.token, self.client_ip)
     }
+
+    /// How the session's principal signed in; `None` when the session lapsed.
+    pub fn auth_method(&self) -> Option<AuthMethod> {
+        self.state
+            .sessions
+            .admin_gui_auth_method(&self.token, self.client_ip)
+    }
 }
 
 /// How often a streaming admin response re-checks its session.

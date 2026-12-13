@@ -1300,9 +1300,6 @@ pub fn may_attempt_batch_delete(
 /// resources contain "*", and whose conditions hold for that request.
 /// An admin-shaped Deny removes admin whatever its conditions (fail closed).
 pub(crate) fn is_admin(permissions: &[Permission], client_ip: Option<std::net::IpAddr>) -> bool {
-    let admin_shaped = |p: &Permission| {
-        p.actions.iter().any(|a| a == "*" || a == "admin") && p.resources.iter().any(|r| r == "*")
-    };
     if permissions
         .iter()
         .any(|p| p.effect == "Deny" && admin_shaped(p))
@@ -1312,6 +1309,23 @@ pub(crate) fn is_admin(permissions: &[Permission], client_ip: Option<std::net::I
     permissions
         .iter()
         .any(|p| p.effect == "Allow" && admin_shaped(p) && admin_conditions_hold(p, client_ip))
+}
+
+/// Whether a permission set holds an admin rule from SOME client IP: as
+/// [`is_admin`], but an Allow's conditions do not count.
+pub(crate) fn has_admin_rule<'a>(
+    permissions: impl Iterator<Item = &'a Permission> + Clone,
+) -> bool {
+    !permissions
+        .clone()
+        .any(|p| p.effect == "Deny" && admin_shaped(p))
+        && permissions
+            .into_iter()
+            .any(|p| p.effect == "Allow" && admin_shaped(p))
+}
+
+fn admin_shaped(p: &Permission) -> bool {
+    p.actions.iter().any(|a| a == "*" || a == "admin") && p.resources.iter().any(|r| r == "*")
 }
 
 /// Whether an admin-shaped Allow's conditions hold for an admin request.

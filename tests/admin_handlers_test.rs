@@ -2897,3 +2897,128 @@ async fn backup_restore_of_another_password_ends_the_other_sessions() {
     // The acting session stays: it chose the restore.
     assert!(session_valid(&admin, &ep).await);
 }
+
+async fn set_enabled(
+    client: &reqwest::Client,
+    ep: &str,
+    ids: &[i64],
+    enabled: bool,
+) -> (StatusCode, Value) {
+    json_of(
+        client
+            .patch(format!("{ep}/_/api/admin/users"))
+            .json(&json!({ "user_ids": ids, "enabled": enabled }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await
+}
+
+async fn enabled_of(admin: &reqwest::Client, ep: &str) -> Vec<(String, bool)> {
+    let v: Value = admin
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut out: Vec<(String, bool)> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| {
+            (
+                u["name"].as_str().unwrap().to_string(),
+                u["enabled"] == true,
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The batch enable/disable (#213): one transaction, one index rebuild, an
+/// audit line per user; a refusal (unknown id, own identity, last admin)
+/// applies none of the batch.
+#[tokio::test]
+async fn users_batch_enable_disable_is_atomic_and_guarded() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let reader = json!([{ "actions": ["read", "list"], "resources": ["*"] }]);
+    let r1 = create_user(&admin, &ep, "batch-r1", reader.clone()).await;
+    let r2 = create_user(&admin, &ep, "batch-r2", reader).await;
+    let a1 = create_user(&admin, &ep, "batch-a1", admin_perms()).await;
+    let id = |u: &Value| u["id"].as_i64().unwrap();
+    let (ak1, sk1) = (
+        r1["access_key_id"].as_str().unwrap().to_string(),
+        r1["secret_access_key"].as_str().unwrap().to_string(),
+    );
+    assert_eq!(s3_status(&server, &ak1, &sk1).await, 200);
+
+    // Two users in one request: ONE index rebuild, both audited.
+    let v0 = common::get_iam_version(&admin, &ep).await;
+    let (code, v) = set_enabled(&admin, &ep, &[id(&r2), id(&r1)], false).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["changed"], json!([id(&r1), id(&r2)]));
+    assert_eq!(common::get_iam_version(&admin, &ep).await, v0 + 1);
+    assert_eq!(s3_status(&server, &ak1, &sk1).await, 403);
+    assert_audited(&admin, &ep, "disable_user", "batch-r1").await;
+    assert_audited(&admin, &ep, "disable_user", "batch-r2").await;
+    let after_disable = enabled_of(&admin, &ep).await;
+
+    // Refusals apply nothing: an unknown id, the last enabled admin, an empty list.
+    let (code, v) = set_enabled(&admin, &ep, &[id(&a1), 999_999], false).await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "{v}");
+    // Every enabled user at once (the seeded admin included): the last admin goes.
+    let users: Value = admin
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let all: Vec<i64> = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|u| u["enabled"] == true)
+        .map(id)
+        .collect();
+    assert!(all.contains(&id(&a1)), "{users}");
+    let (code, v) = set_enabled(&admin, &ep, &all, false).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"], "last_admin");
+    let (code, v) = set_enabled(&admin, &ep, &[], false).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(enabled_of(&admin, &ep).await, after_disable);
+
+    // The caller's own identity: 409, also when another admin stays.
+    let a2 = create_user(&admin, &ep, "batch-a2", admin_perms()).await;
+    let me = cookie_client();
+    let r = me
+        .post(format!("{ep}/_/api/admin/login-as"))
+        .json(&json!({ "access_key_id": a1["access_key_id"], "secret_access_key": a1["secret_access_key"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let before = enabled_of(&admin, &ep).await;
+    let (code, v) = set_enabled(&me, &ep, &[id(&a2), id(&a1)], false).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"], "own_identity");
+    assert!(v["message"].as_str().unwrap().contains("batch-a1"), "{v}");
+    assert_eq!(enabled_of(&admin, &ep).await, before);
+
+    // Enabling again: only the users that change, one rebuild.
+    let v1 = common::get_iam_version(&admin, &ep).await;
+    let (code, v) = set_enabled(&admin, &ep, &[id(&r1), id(&r2), id(&a1)], true).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["changed"], json!([id(&r1), id(&r2)]));
+    assert_eq!(common::get_iam_version(&admin, &ep).await, v1 + 1);
+    assert_audited(&admin, &ep, "enable_user", "batch-r2").await;
+    assert_eq!(s3_status(&server, &ak1, &sk1).await, 200);
+}
