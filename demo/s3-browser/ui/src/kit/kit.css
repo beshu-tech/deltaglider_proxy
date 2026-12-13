@@ -685,6 +685,102 @@
   opacity: 1;
 }
 
+/* ── Palette (Go To…): near the top, so the list grows down ── */
+.kit-scrim--palette {
+  place-items: start center;
+  padding-block-start: 32px;
+}
+.kit-palette {
+  width: min(560px, 100%);
+  max-height: min(480px, 100%);
+  display: flex;
+  overflow: hidden;
+}
+.kit-palette__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  outline: none;
+}
+.kit-palette__field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-block-end: 1px solid var(--kit-border);
+  color: var(--kit-text-secondary);
+}
+.kit-palette__input {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--kit-text);
+  font: inherit;
+  font-size: 16px;
+  outline: none;
+}
+.kit-palette__input::placeholder {
+  color: var(--kit-placeholder);
+  opacity: 1;
+}
+.kit-palette__field:has(.kit-palette__input:focus-visible) {
+  outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
+  outline-offset: -2px;
+}
+.kit-palette__list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px;
+  outline: none;
+}
+.kit-palette__header {
+  padding: 8px 12px 4px;
+  color: var(--kit-text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+.kit-palette__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: var(--kit-radius);
+  color: var(--kit-text);
+  font-size: 14px;
+  cursor: pointer;
+  outline: none;
+  text-decoration: none;
+}
+.kit-palette__item[data-hovered] {
+  background: var(--kit-hover);
+}
+/* The active row (Enter opens it): the selection tint, so it differs from a hovered one. */
+.kit-palette__item[data-focused] {
+  background: var(--kit-selected);
+}
+.kit-palette__label {
+  flex: 1;
+}
+.kit-palette__detail {
+  flex: none;
+  color: var(--kit-text-secondary);
+  font-size: 12px;
+}
+.kit-palette__empty {
+  margin: 0;
+  padding: 24px 16px;
+  color: var(--kit-text-secondary);
+  font-size: 14px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 /* ── Utility pane ── */
 .kit-pane {
   display: flex;
@@ -1264,6 +1360,8 @@
 /* ── Touch: every kit control is a 44 px target (after the base rules, so it wins) ── */
 @media (pointer: coarse) {
   .kit-menu__item,
+  .kit-palette__item,
+  .kit-palette__field,
   .kit-sort {
     min-height: 44px;
   }

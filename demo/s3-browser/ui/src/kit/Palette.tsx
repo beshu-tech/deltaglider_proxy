@@ -1,0 +1,81 @@
+import { Autocomplete, Dialog as RacDialog, Header, Input, ListBox, ListBoxItem, ListBoxSection, Modal, ModalOverlay, TextField } from 'react-aria-components';
+import { ReturnFocus } from './focus';
+import { Icon, LeaveMark, type IconName } from './Icon';
+
+export interface PaletteItem {
+  /** Unique in the list. */
+  key: string;
+  label: string;
+  /** Muted text after the label (the group of a page). */
+  detail?: string;
+  href: string;
+  /** A link out of this interface: the note of its leave mark. */
+  leaves?: string;
+  icon: IconName;
+}
+
+export interface PaletteSection {
+  id: string;
+  title: string;
+  items: PaletteItem[];
+}
+
+/**
+ * A search field over a list of places (Go To…): a combobox and its listbox. Arrows move,
+ * Enter opens, Esc closes, focus returns to the opener. The caller filters; `status` is read aloud.
+ */
+export function Palette({ label, placeholder, query, onQueryChange, sections, status, empty, onOpen, onClose }: {
+  /** The name of the dialog and of its field. */
+  label: string;
+  placeholder: string;
+  query: string;
+  onQueryChange: (q: string) => void;
+  sections: PaletteSection[];
+  /** "3 results": a live region reads it when it changes. */
+  status: string;
+  /** What the list says when it is empty. */
+  empty: string;
+  /** Called with the item that opens (before the link opens). */
+  onOpen: (item: PaletteItem) => void;
+  onClose: () => void;
+}) {
+  return (
+    <ModalOverlay isOpen isDismissable onOpenChange={(open) => !open && onClose()} className="kit-scrim kit-scrim--palette kit-overlay">
+      <Modal className="kit-dialog kit-palette">
+        <RacDialog aria-label={label} className="kit-palette__body">
+          <ReturnFocus />
+          <Autocomplete inputValue={query} onInputChange={onQueryChange}>
+            <TextField aria-label={label} className="kit-palette__field" autoFocus>
+              <Icon name="search" />
+              {/* react-aria names the list and the active row; the role and the state are the combobox pattern's. */}
+              <Input aria-label={label} className="kit-palette__input" data-focus-ring="parent" placeholder={placeholder} role="combobox" aria-expanded />
+            </TextField>
+            <ListBox
+              aria-label={label}
+              className="kit-palette__list"
+              items={sections}
+              renderEmptyState={() => <p className="kit-palette__empty">{empty}</p>}
+            >
+              {(section) => (
+                <ListBoxSection id={section.id} className="kit-palette__section">
+                  <Header className="kit-palette__header">{section.title}</Header>
+                  {section.items.map((item) => (
+                    <ListBoxItem key={item.key} id={item.key} href={item.href} textValue={item.label} onAction={() => onOpen(item)} className="kit-palette__item">
+                      <Icon name={item.icon} />
+                      <span className="kit-truncate kit-palette__label">{item.label}</span>
+                      {item.detail && <span className="kit-palette__detail">{item.detail}</span>}
+                      {item.leaves && <LeaveMark note={item.leaves} />}
+                    </ListBoxItem>
+                  ))}
+                </ListBoxSection>
+              )}
+            </ListBox>
+          </Autocomplete>
+          <p role="status" className="kit-sr-only">
+            {status}
+          </p>
+        </RacDialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}

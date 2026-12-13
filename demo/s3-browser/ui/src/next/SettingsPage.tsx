@@ -18,6 +18,7 @@ import { TopBar, ViewSwitcher } from '../kit/Shell';
 import { SidebarTree } from '../kit/SidebarTree';
 import { BackendDetail, BackendsList } from './BackendsPage';
 import { UserDetail, UsersList } from './UsersPage';
+import { useOpenGoTo } from './frameContext';
 import { classicPage, settingsGroups, settingsHref, switcherViews } from './settingsNav';
 
 export interface SettingsPageProps {
@@ -67,8 +68,10 @@ export default function SettingsPage({ route, search = '', version, navigate, on
   const groups = useMemo(() => settingsGroups(), []);
   const sidebar = <SidebarTree label="Settings sections" groups={groups} current={settingsLeaf(route)} />;
   const views = switcherViews(toObjectsUrl(buildBrowserUrl({})), settingsHref(route));
+  const openGoTo = useOpenGoTo();
   const mainMenu: MenuEntry[][] = [
     [
+      { id: 'goto', label: 'Go To…', onAction: openGoTo },
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
       { id: 'help', label: 'Help', href: buildViewUrl('docs') },
       {

@@ -48,7 +48,7 @@ import RenameDialog from './RenameDialog';
 import { useBucketList } from './useBucketList';
 import { UploadList } from './UploadList';
 import { useUploadFlow } from './useUploadFlow';
-import { useUploadsArrived } from './frameContext';
+import { useOpenGoTo, useUploadsArrived } from './frameContext';
 import type { NextUploads } from './useNextUploads';
 import { useUploadLimits } from '../queries/uploadLimits';
 import { useAllUsage } from '../queries/bucketScans';
@@ -673,9 +673,11 @@ export default function ObjectsPage({
   const switcher = views.length > 1;
   // With no view switcher the title names the bucket: at its root the path bar would only repeat it.
   const titleIsBucket = phone || !switcher;
+  const openGoTo = useOpenGoTo();
   const mainMenu: MenuEntry[][] = [
     [
       ...(caps.canAdmin ? [{ id: 'settings', label: 'Settings', href: SETTINGS_HOME }] : []),
+      { id: 'goto', label: 'Go To…', onAction: openGoTo },
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
       { id: 'help', label: 'Help', href: buildViewUrl('docs') },
       {

@@ -69,12 +69,12 @@ test('src/next builds a classic admin URL only in settingsNav.ts, and every user
   expect(unmarked).toEqual([]);
 });
 
-// One focus ring per field: an input inside a drawn field (an entry row, a filter) leaves its ring to that field.
+// One focus ring per field: an input (HTML or react-aria) inside a drawn field leaves its ring to that field.
 test('every text input of src/kit and src/next is a field control or marks its ring as the parent one', () => {
   const off: string[] = [];
   for (const dir of [NEXT, join(__dirname, '..', 'kit')]) {
     for (const f of readdirSync(dir).filter((n) => n.endsWith('.tsx'))) {
-      for (const m of readFileSync(join(dir, f), 'utf8').matchAll(/<input\b[^>]*>/g)) {
+      for (const m of readFileSync(join(dir, f), 'utf8').matchAll(/<[iI]nput\b[^>]*>/g)) {
         if (!/data-focus-ring="parent"|kit-field__control|type="(checkbox|radio)"/.test(m[0])) off.push(`${f}: ${m[0].replace(/\s+/g, ' ').slice(0, 80)}`);
       }
     }

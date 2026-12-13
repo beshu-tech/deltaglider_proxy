@@ -11,6 +11,7 @@ export function shortcutGroups(screen: 'objects' | 'settings', mod: string): Sho
   const general: ShortcutGroup = {
     title: 'General',
     rows: [
+      { keys: [mod, 'K'], what: 'Go To…' },
       { keys: [mod, ','], what: 'Open Settings' },
       { keys: [mod, '/'], what: 'Open Help' },
       { keys: ['?'], what: 'Show Keyboard Shortcuts' },
@@ -32,4 +33,11 @@ export function shortcutGroups(screen: 'objects' | 'settings', mod: string): Sho
       ],
     },
   ];
+}
+
+/** Go To…: ⌘K on Apple, Ctrl+K elsewhere; on Apple Ctrl+K also works, but not in a text field (it deletes to the line end there). */
+export function isGoToKey(e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>, apple: boolean, inText: boolean): boolean {
+  if (e.key.toLowerCase() !== 'k' || e.shiftKey || e.altKey || (e.metaKey && e.ctrlKey)) return false;
+  if (e.metaKey) return apple;
+  return e.ctrlKey && !(apple && inText);
 }

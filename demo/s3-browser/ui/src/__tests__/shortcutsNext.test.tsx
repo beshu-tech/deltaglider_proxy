@@ -12,7 +12,7 @@ test('each screen lists the general keys and its own', () => {
 
 test('the list uses the words of the new interface, never the classic terms', () => {
   const words = JSON.stringify(shortcutGroups('objects', 'Ctrl'));
-  for (const classic of ['inspector', 'palette', 'dirty', 'Docs', '"K"', '"S"']) expect(words).not.toContain(classic);
+  for (const classic of ['inspector', 'palette', 'dirty', 'Docs', '"S"']) expect(words).not.toContain(classic);
 });
 
 test('the dialog is a kit dialog titled Keyboard Shortcuts, with each key in a kbd', () => {

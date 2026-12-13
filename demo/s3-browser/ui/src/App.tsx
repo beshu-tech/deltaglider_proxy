@@ -478,7 +478,7 @@ export default function App() {
   if (nextScreen) {
     return (
       <NavigationContext.Provider value={navValue}>
-        <NextFrameScreen uploads={nextUploads} navigate={navigate}>
+        <NextFrameScreen uploads={nextUploads} navigate={navigate} canAdmin={canAdmin} includeOrigins={sessionCaps.canLoadBucketOrigins}>
           {nextScreen === 'objects' || !migratedSettings ? (
             <ObjectsScreen
               bucket={browser.bucket}

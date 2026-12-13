@@ -1,36 +1,63 @@
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { RouterProvider } from 'react-aria-components';
 import '../kit/kit.css';
 import './next.css';
 import { ToastProvider } from '../kit/Toast';
 import { useToast } from '../kit/toastContext';
 import { parseSort, toObjectsUrl } from '../objectsUrl';
 import { buildBrowserUrl } from '../urlState';
+import { anyOverlayOpen } from '../keyboard';
+import { isApplePlatform } from '../platform';
+import { isTextEntry } from '../kit/focus';
+import { isGoToKey } from './shortcuts';
 import { uploadBatchToast } from './uploadsView';
 import { FrameContext } from './frameContext';
+import GoToPalette from './GoToPalette';
 import type { NextUploads } from './useNextUploads';
 
 /**
- * What every screen of the new interface shares, mounted once around them:
- * the toast region, so a result that ends on any screen shows once.
+ * What every screen of the new interface shares, mounted once around them: the toast
+ * region, so a result that ends on any screen shows once, and Go To… with its keys.
  */
-export default function NextFrame({ uploads, navigate, children }: {
+export default function NextFrame({ uploads, navigate, canAdmin = false, includeOrigins = false, children }: {
   /** The upload queue App owns. */
   uploads?: NextUploads;
   /** The app router's navigate (full URLs). */
   navigate: (url: string, opts?: { replace?: boolean }) => void;
+  /** Go To… lists the settings pages. */
+  canAdmin?: boolean;
+  /** The bucket listing asks for origins (the same request as the sidebar's). */
+  includeOrigins?: boolean;
   children: ReactNode;
 }) {
+  const [goTo, setGoTo] = useState(false);
+  const openGoTo = useCallback(() => setGoTo(true), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isGoToKey(e, isApplePlatform(), isTextEntry(e.target))) return;
+      // The browser's own Ctrl+K (Firefox: its search bar) never runs here.
+      e.preventDefault();
+      if (!anyOverlayOpen()) setGoTo(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const listeners = useRef(new Set<(b: string, p: string) => void>());
   const onArrived = useCallback((l: (b: string, p: string) => void) => {
     listeners.current.add(l);
     return () => void listeners.current.delete(l);
   }, []);
-  const frame = useMemo(() => ({ onArrived }), [onArrived]);
+  const frame = useMemo(() => ({ onArrived, openGoTo }), [onArrived, openGoTo]);
   const arrived = useCallback((b: string, p: string) => listeners.current.forEach((l) => l(b, p)), []);
   return (
     <ToastProvider>
       <BatchToasts uploads={uploads} navigate={navigate} arrived={arrived} />
       <FrameContext.Provider value={frame}>{children}</FrameContext.Provider>
+      {goTo && (
+        <RouterProvider navigate={(to: string) => navigate(to)}>
+          <GoToPalette canAdmin={canAdmin} includeOrigins={includeOrigins} onClose={() => setGoTo(false)} />
+        </RouterProvider>
+      )}
     </ToastProvider>
   );
 }

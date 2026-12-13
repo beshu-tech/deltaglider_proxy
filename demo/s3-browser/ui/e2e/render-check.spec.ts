@@ -606,6 +606,7 @@ test('Objects screen: every key the shortcuts dialog lists works', async ({ page
   const dialog = page.getByRole('dialog', { name: 'Keyboard Shortcuts' });
   await expect(dialog).toBeVisible();
   expect(await dialog.locator('.kit-row__label').allTextContents()).toEqual([
+    'Go To…',
     'Open Settings',
     'Open Help',
     'Show Keyboard Shortcuts',
@@ -661,6 +662,13 @@ test('Objects screen: every key the shortcuts dialog lists works', async ({ page
   await expect(page.getByText(`${keys.length} Selected`)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByText(`${keys.length} Selected`)).toBeHidden();
+  // Ctrl+K opens Go To; Esc closes it.
+  await page.locator('#objects-main').focus();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog', { name: 'Go To' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Go To' })).toBeHidden();
+  await expect(page.locator('#objects-main')).toBeFocused();
   // Ctrl+/ opens Help; Ctrl+, opens Settings.
   await page.locator('#objects-main').focus();
   await page.keyboard.press('Control+/');
@@ -761,7 +769,7 @@ test('Objects screen: a refused, a doubled and a slow write', async ({ page, bas
 async function smallTouchTargets(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const out: string[] = [];
-    for (const el of document.querySelectorAll('button, a[href], [role="menuitem"], input:not([type="hidden"]), select')) {
+    for (const el of document.querySelectorAll('button, a[href], [role="menuitem"], [role="option"], input:not([type="hidden"]), select')) {
       if (el.closest('[aria-hidden="true"], [inert], .kit-sr-only') || (el.tagName === 'A' && el.closest('p, .kit-group__caption'))) continue;
       const target = el.matches('input[type="checkbox"], input[type="radio"]') ? (el.closest('label, .kit-row') ?? el) : el.matches('input, select') ? (el.closest('.kit-row, label') ?? el) : el;
       const r = target.getBoundingClientRect();
@@ -2222,5 +2230,68 @@ test.describe('Savings and backend health', () => {
     expect(admin).toEqual([]);
     await expect(page.getByText(/^With subfolders/)).toHaveCount(0);
     await expect(page.locator('.kit-tree__meta').getByText(/saved/)).toHaveCount(0);
+  });
+});
+
+test.describe('Go To', () => {
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Go To renders cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+        await expect(page.getByRole('main').getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+        await page.locator('#objects-main').focus();
+        await page.keyboard.press('Control+k');
+        const dialog = page.getByRole('dialog', { name: 'Go To' });
+        const field = dialog.getByRole('combobox', { name: 'Go To' });
+        await expect(field).toBeFocused();
+        await expect(dialog.getByRole('option', { name: BUCKET, exact: true })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `goto-${tag}`);
+        await field.fill(BUCKET);
+        await expect(dialog.getByRole('status')).toHaveText(/^\d+ results?$/);
+        await expect(dialog.getByRole('option').first()).toHaveText(BUCKET);
+        await check(page, testInfo, `goto-query-${tag}`);
+        await field.fill('zzzz-nothing');
+        await expect(dialog.getByRole('status')).toHaveText('No results');
+        await check(page, testInfo, `goto-none-${tag}`);
+        // Esc closes it; focus is back where Ctrl+K was pressed.
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+        await expect(page.locator('#objects-main')).toBeFocused();
+
+        // An administrator also goes to settings pages; Enter opens the active one.
+        await adminAt(page, `/_/browse/${BUCKET}/?ui=next`);
+        await expect(page.getByRole('main').getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+        await page.locator('#objects-main').focus();
+        await page.keyboard.press('Control+k');
+        await expect(dialog.getByRole('group', { name: 'Settings' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `goto-admin-${tag}`);
+        await page.keyboard.type('backends');
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
+        // The place is the first recent one now.
+        await page.locator('#settings-main').focus();
+        await page.keyboard.press('Control+k');
+        await expect(dialog.getByRole('group', { name: 'Recent' }).getByRole('option').first()).toHaveText('BackendsStorage');
+        await page.keyboard.press('Escape');
+      });
+    }
+  }
+
+  test('with a touch screen every row and the field have a 44 px target', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+    await expect(page.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Main Menu' }).click();
+    await page.getByRole('menuitem', { name: 'Go To…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Go To' });
+    await expect(dialog.getByRole('option').first()).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'go to').toEqual([]);
+    const field = await dialog.locator('.kit-palette__field').boundingBox();
+    expect(field?.height).toBeGreaterThanOrEqual(44);
+    await ctx.close();
   });
 });
