@@ -10,8 +10,9 @@ export interface Crumb {
 }
 
 
-/** The location of the view: every crumb is a link, the last one is the current place. No crumbs: the caption alone. */
-export function PathBar({ crumbs, max = 4, caption }: { crumbs: Crumb[]; max?: number; caption?: ReactNode }) {
+/** The location of the view: every crumb is a link, the last one is the current place. No crumbs: the captions alone. */
+export function PathBar({ crumbs, max = 4, caption }: { crumbs: Crumb[]; max?: number; caption?: ReactNode | ReactNode[] }) {
+  const captions = (Array.isArray(caption) ? caption : [caption]).filter((c) => c !== undefined && c !== null && c !== false);
   const { head, hidden, tail } = collapseCrumbs(crumbs, max);
   const last = crumbs[crumbs.length - 1];
   const item = (c: Crumb) => (
@@ -54,7 +55,11 @@ export function PathBar({ crumbs, max = 4, caption }: { crumbs: Crumb[]; max?: n
           </ol>
         </nav>
       )}
-      {caption !== undefined && <p className="kit-path__caption">{caption}</p>}
+      {captions.map((c, i) => (
+        <p key={i} className="kit-path__caption">
+          {c}
+        </p>
+      ))}
     </div>
   );
 }

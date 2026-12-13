@@ -81,6 +81,7 @@ function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Bro
       bucket="releases"
       search="?ui=next"
       includeBucketOrigins
+      adminSession={false}
       writesBlocked={writesBlocked}
       runningJobs={0}
       navigate={vi.fn()}

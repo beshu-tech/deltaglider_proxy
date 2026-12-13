@@ -80,6 +80,7 @@ function objectsProps(identity: WhoamiResponse, { s3 = {}, writesBlocked = false
     bucket: 'releases',
     search: '?ui=next',
     includeBucketOrigins: true,
+    adminSession: false,
     writesBlocked,
     runningJobs: 0,
     navigate: vi.fn(),

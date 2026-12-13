@@ -9,7 +9,7 @@ import type { BrowserRow, SortColumn } from '../browserNav';
 import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState';
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { rememberInterface } from '../nextUi';
-import { classicPage, SETTINGS_HOME, switcherViews } from './settingsNav';
+import { classicPage, SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
 import { deleteObject, getCredentials } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
@@ -51,8 +51,14 @@ import { useUploadFlow } from './useUploadFlow';
 import { useUploadsArrived } from './frameContext';
 import type { NextUploads } from './useNextUploads';
 import { useUploadLimits } from '../queries/uploadLimits';
+import { useAllUsage } from '../queries/bucketScans';
+import { useBackends } from '../queries/backends';
+import { useStorageStatus } from '../queries/storageStatus';
+import { indexUsage, isAdminStatus } from '../adminApi';
+import { storageBannerCopy } from '../storageStatusView';
+import { isGating } from './backendsView';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
-import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
+import { bucketSavingsText, bulkDeleteDialog, listingCaption, objectDeleteDialog, objectsBanner, orderedRows, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -62,6 +68,8 @@ declare module 'react-aria-components' {
 }
 
 const bucketSettings = classicPage('storage/buckets');
+const storageSettings = classicPage('system');
+const BACKENDS = settingsHref({ page: 'backends' });
 
 export interface ObjectsPageProps {
   s3: S3Browser;
@@ -72,6 +80,8 @@ export interface ObjectsPageProps {
   /** The query string of the URL (the sort lives there). */
   search: string;
   includeBucketOrigins: boolean;
+  /** An administrator sign-in: only then the admin-only savings and backend health are read. */
+  adminSession: boolean;
   writesBlocked: boolean;
   runningJobs: number;
   /** The app router's navigate (full URLs). */
@@ -102,7 +112,7 @@ type Ask = {
 
 /** The Objects screen: buckets, the folder listing, selection mode and the details pane. NextFrame is around it. */
 export default function ObjectsPage({
-  s3, caps, identity, bucket, search, includeBucketOrigins, writesBlocked, runningJobs,
+  s3, caps, identity, bucket, search, includeBucketOrigins, adminSession, writesBlocked, runningJobs,
   navigate, uploads, checkUploadLimits = false, onLogout, onShowShortcuts, onSessionExpired, onSignIn,
 }: ObjectsPageProps) {
   const toast = useToast();
@@ -150,6 +160,11 @@ export default function ObjectsPage({
     navigate(href({ bucket: first.name }), { replace: true });
   }, [bucket, buckets, href, navigate]);
   const bucketMissing = Boolean(bucket) && buckets !== null && !buckets.some((b) => b.name === bucket);
+  // Admin endpoints: a session that is not an administrator sends none of these.
+  const usage = useAllUsage(adminSession);
+  const counters = useMemo(() => indexUsage(usage.data).counters, [usage.data]);
+  const backends = useBackends({ enabled: adminSession });
+  const storageStatus = useStorageStatus(adminSession);
   // Upload, Filter and the Folder Menu act on a folder: none without a sign-in or a bucket.
   const folderActions = !signInNeeded && !bucketMissing;
   // Uploads go into the folder on screen: only with write access there.
@@ -161,20 +176,13 @@ export default function ObjectsPage({
         id: b.name,
         label: b.name,
         href: href({ bucket: b.name }),
-        meta: b.unavailable ? (
-          'Unavailable'
-        ) : b.backend?.encryptedAtRest ? (
-          <>
-            <Icon name="lock" />
-            <span className="kit-sr-only">Encrypted</span>
-          </>
-        ) : undefined,
+        meta: b.unavailable ? 'Unavailable' : bucketMeta(bucketSavingsText(counters[b.name]), Boolean(b.backend?.encryptedAtRest)),
       }));
     const byBackend = groupBucketsByBackend(shown);
     return byBackend
       ? byBackend.map((g) => ({ parent: g.backend ?? 'Other', rows: toRows(g.buckets) }))
       : [{ parent: null, rows: toRows(shown) }];
-  }, [buckets, bucketFilter, href]);
+  }, [buckets, bucketFilter, href, counters]);
 
   // ── Rows ──
   // A folder's own marker (New Folder) is not a row.
@@ -719,6 +727,18 @@ export default function ObjectsPage({
     />
   );
 
+  // One banner slot: the state that matters most.
+  const openBackend = buckets?.find((b) => b.name === bucket)?.backend?.backendName;
+  const health = backends.data?.backends.find((b) => b.name === openBackend)?.health;
+  const storageCopy = storageStatus.data && isAdminStatus(storageStatus.data) ? storageBannerCopy(storageStatus.data) : null;
+  const banner = objectsBanner({
+    backendDown: openBackend && health && isGating(health) ? { backend: openBackend, status: health.status === 'unreachable' ? 'unreachable' : 'auth-rejected' } : null,
+    storage: storageCopy && { text: storageCopy.text, paused: storageCopy.tone === 'ACCENT_RED' },
+    writesBlocked,
+    runningJobs,
+  });
+  const savings = signInNeeded || s3.error ? null : savingsCaption(s3.deltaSummary ?? null);
+
   const progress = s3.bulkProgress && s3.bulkProgress.phase !== 'confirming' ? s3.bulkProgress : null;
   const percent = progress ? bulkProgressPercent(progress) : null;
   const bulkAllowed = caps.bulk.zip || caps.bulk.copy || caps.bulk.move || caps.bulk.delete;
@@ -763,8 +783,22 @@ export default function ObjectsPage({
             }
           />
         )}
-        {writesBlocked && <Banner>Uploads and deletes in this bucket wait until its job ends</Banner>}
-        {!writesBlocked && runningJobs > 0 && <Banner>A bulk job is changing this bucket</Banner>}
+        {banner && (
+          <Banner
+            action={
+              banner.action === 'backends' ? (
+                <Link className="kit-btn kit-btn--flat" href={BACKENDS}>Open Backends</Link>
+              ) : banner.action === 'storage' ? (
+                <Link className="kit-btn kit-btn--flat" href={storageSettings.href}>
+                  Open Storage Settings
+                  <LeaveMark note={storageSettings.leaves} />
+                </Link>
+              ) : undefined
+            }
+          >
+            {banner.text}
+          </Banner>
+        )}
         <div className="next-body" ref={bodyRef}>
           {!narrowShell && <div className="next-side">{sidebar}</div>}
           {narrowShell && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
@@ -793,7 +827,11 @@ export default function ObjectsPage({
               </div>
             )}
             {crumbs.length > 0 && !bucketMissing && (
-              <PathBar crumbs={titleIsBucket && !prefix ? [] : crumbs} max={phone ? 3 : 5} caption={(s3.loading && rows.length === 0) || s3.error || signInNeeded ? undefined : listingCaption(s3.folders.length, objects, s3.isTruncated)} />
+              <PathBar
+                crumbs={titleIsBucket && !prefix ? [] : crumbs}
+                max={phone ? 3 : 5}
+                caption={[(s3.loading && rows.length === 0) || s3.error || signInNeeded ? null : listingCaption(s3.folders.length, objects, s3.isTruncated), savings]}
+              />
             )}
             {uploads && <UploadList uploads={uploads} onRetry={uploadFlow.retry} />}
             {uploadHere && (
@@ -933,5 +971,21 @@ export default function ObjectsPage({
         <p>S3-compatible storage with delta compression</p>
       </Dialog>
     </RouterProvider>
+  );
+}
+
+/** The quiet end of a bucket row: its saving and a padlock when it encrypts. */
+function bucketMeta(saving: string | null, encrypted: boolean) {
+  if (!saving && !encrypted) return undefined;
+  return (
+    <>
+      {saving}
+      {encrypted && (
+        <>
+          <Icon name="lock" />
+          <span className="kit-sr-only">Encrypted</span>
+        </>
+      )}
+    </>
   );
 }

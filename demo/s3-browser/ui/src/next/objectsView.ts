@@ -11,6 +11,9 @@ import { parseRowKey, type RowKey } from '../rowKey';
 import type { S3Object } from '../types';
 import { bulkTransferOutcomeMessage, type BulkTransferOutcome } from '../bulkTransfer';
 import type { ToastMessage } from '../kit/logic';
+import type { DeltaSummary } from '../deltaSummary';
+import { summarizeScopeSavings } from '../savings';
+import { relativeTime } from '../utils';
 
 /**
  * Bytes the proxy keeps for an object: a whole object (passthrough, reference) its size; a delta its
@@ -127,5 +130,57 @@ export function folderNameError(name: string, prefix: string, folders: string[])
   if (name.includes('\0')) return 'A folder name cannot hold a NUL character';
   if (new TextEncoder().encode(`${prefix}${name}/`).length > MAX_KEY_BYTES) return 'The name is too long: a full path holds 1,024 bytes at most';
   if (folders.includes(`${prefix}${name}/`)) return `A folder named “${name}” already exists here`;
+  return null;
+}
+
+/**
+ * The savings of the folder from its newest scan (`GET /usage/{bucket}?prefix`): original size, size on
+ * disk, saving. An estimate says ≈ and the age of the scan. No snapshot or an empty one: null. Pure.
+ */
+export function savingsCaption(summary: DeltaSummary | null, now = Date.now()): string | null {
+  if (!summary) return null;
+  const view = summarizeScopeSavings(summary.originalBytes, summary.storedBytes);
+  if (view.empty) return null;
+  const about = summary.estimated ? '≈ ' : '';
+  const parts = [`With subfolders: ${about}${formatBytes(summary.originalBytes)}`, `${formatBytes(summary.storedBytes)} on disk`, `${about}${view.pct}% saved`];
+  if (summary.estimated) parts.push(`scanned ${relativeTime(summary.scannedAt, { now })}`);
+  return parts.join(' · ');
+}
+
+/** The saving of a bucket from its running counter (`GET /usage`), or null when it saves nothing. Pure. */
+export function bucketSavingsText(counter: { logical_bytes: number; stored_bytes: number } | undefined): string | null {
+  if (!counter) return null;
+  const view = summarizeScopeSavings(counter.logical_bytes, counter.stored_bytes);
+  return view.empty || view.pct <= 0 ? null : `${view.pct}% saved`;
+}
+
+/** What the one banner of the Objects screen can say. */
+export interface BannerInputs {
+  /** The open bucket's backend gates requests (admin sessions only). */
+  backendDown: { backend: string; status: 'unreachable' | 'auth-rejected' } | null;
+  /** The disk-capacity line (#204, admin sessions only); `paused` when uploads are refused. */
+  storage: { text: string; paused: boolean } | null;
+  writesBlocked: boolean;
+  runningJobs: number;
+}
+
+export interface ObjectsBanner {
+  kind: 'backend-down' | 'storage' | 'writes-blocked' | 'bulk-job';
+  text: string;
+  /** Where its button goes. */
+  action?: 'backends' | 'storage';
+}
+
+/** The one banner: backend down, uploads paused, writes wait for a job, disk filling up, a bulk job. Pure. */
+export function objectsBanner(s: BannerInputs): ObjectsBanner | null {
+  const storage = s.storage && { kind: 'storage' as const, text: s.storage.text.replace(/\.$/, ''), action: 'storage' as const };
+  if (s.backendDown) {
+    const what = s.backendDown.status === 'unreachable' ? 'cannot be reached' : 'refuses the proxy’s credentials';
+    return { kind: 'backend-down', text: `The backend of this bucket, “${s.backendDown.backend}”, ${what}`, action: 'backends' };
+  }
+  if (storage && s.storage?.paused) return storage;
+  if (s.writesBlocked) return { kind: 'writes-blocked', text: 'Uploads and deletes in this bucket wait until its job ends' };
+  if (storage) return storage;
+  if (s.runningJobs > 0) return { kind: 'bulk-job', text: 'A bulk job is changing this bucket' };
   return null;
 }

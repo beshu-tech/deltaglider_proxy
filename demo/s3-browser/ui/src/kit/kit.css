@@ -71,6 +71,7 @@
   font-size: 14px;
   font-weight: 700;
   white-space: nowrap;
+  text-decoration: none;
   cursor: pointer;
 }
 .kit-btn[data-hovered] {
@@ -230,7 +231,8 @@
 
 /* ── Banner ── */
 .kit-banner {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content) auto;
   align-items: center;
   justify-content: center;
   gap: 12px;
@@ -243,6 +245,18 @@
 }
 .kit-banner__text {
   min-width: 0;
+}
+/* A phone puts the banner's button under its text, never cut. */
+@media (max-width: 599px) {
+  .kit-banner {
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-content: start;
+  }
+  .kit-banner > .kit-btn {
+    grid-column: 2;
+    justify-self: start;
+    margin-inline-start: -12px;
+  }
 }
 
 /* ── Sidebar tree ── */
@@ -298,7 +312,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--kit-text-muted);
+  /* Secondary, not muted: it sits on the hover and current tints too (3:1 is not enough for text). */
+  color: var(--kit-text-secondary);
   font-size: 12px;
   font-weight: 400;
 }
@@ -362,7 +377,10 @@
   margin: 0;
   color: var(--kit-text-muted);
   font-size: 12px;
-  white-space: nowrap;
+}
+/* A second caption (the folder's savings) is its own line, on the view's start edge. */
+.kit-path__caption + .kit-path__caption {
+  flex-basis: 100%;
 }
 
 /* ── Table ── */

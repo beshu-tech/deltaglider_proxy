@@ -1,0 +1,92 @@
+// #212: the savings words and the one banner slot of the Objects screen. Pure.
+import { describe, expect, test } from 'vitest';
+import type { DeltaSummary } from '../deltaSummary';
+import { isGating } from '../next/backendsView';
+import { bucketSavingsText, objectsBanner, savingsCaption, type BannerInputs } from '../next/objectsView';
+
+const NOW = Date.parse('2026-12-13T12:00:00Z');
+const summary = (over: Partial<DeltaSummary> = {}): DeltaSummary => ({
+  deltaCount: 3,
+  referenceCount: 1,
+  totalCount: 4,
+  originalBytes: 10 * 1024 * 1024,
+  storedBytes: 2 * 1024 * 1024,
+  referenceBytes: 1024 * 1024,
+  savingsPct: 80,
+  scannedAt: '2026-12-13T09:00:00Z',
+  estimated: false,
+  loading: false,
+  ...over,
+});
+
+describe('savings caption of a folder', () => {
+  test('a snapshot shows the original size, the size on disk and the saving', () => {
+    expect(savingsCaption(summary(), NOW)).toBe('With subfolders: 10.0 MiB · 2.0 MiB on disk · 80% saved');
+  });
+  test('an estimated snapshot says ≈ and how old the scan is', () => {
+    expect(savingsCaption(summary({ estimated: true }), NOW)).toBe('With subfolders: ≈ 10.0 MiB · 2.0 MiB on disk · ≈ 80% saved · scanned 3h ago');
+  });
+  test('no snapshot, or an empty one: no caption', () => {
+    expect(savingsCaption(null, NOW)).toBeNull();
+    expect(savingsCaption(summary({ originalBytes: 0, storedBytes: 0 }), NOW)).toBeNull();
+  });
+  // The cases of savings.ts: never 100, never negative.
+  test.each([
+    [1000, 1, '99% saved'],
+    [1000, 0, '100% saved'],
+    [1000, 1500, '0% saved'],
+    [1000, 1000, '0% saved'],
+    [1000, 995, '0% saved'],
+  ])('original %i, stored %i: %s', (original, stored, words) => {
+    const text = savingsCaption(summary({ originalBytes: original, storedBytes: stored }), NOW)!;
+    expect(text.endsWith(words)).toBe(true);
+    if (stored > 0) expect(text).not.toMatch(/100%|-\d/);
+  });
+});
+
+describe('savings of a bucket in the sidebar', () => {
+  test('from the counter; nothing when nothing is saved or nothing is counted', () => {
+    expect(bucketSavingsText({ logical_bytes: 1000, stored_bytes: 200 })).toBe('80% saved');
+    expect(bucketSavingsText({ logical_bytes: 1000, stored_bytes: 1 })).toBe('99% saved');
+    expect(bucketSavingsText({ logical_bytes: 1000, stored_bytes: 1200 })).toBeNull();
+    expect(bucketSavingsText({ logical_bytes: 0, stored_bytes: 0 })).toBeNull();
+    expect(bucketSavingsText(undefined)).toBeNull();
+  });
+});
+
+describe('the gating verdict (the server: HealthVerdict::is_gating)', () => {
+  test('only unreachable and rejected credentials gate; erroring and no probe do not', () => {
+    expect(isGating({ status: 'unreachable', detail: 'x', probed_at: 1 })).toBe(true);
+    expect(isGating({ status: 'auth-rejected', detail: 'x', probed_at: 1 })).toBe(true);
+    expect(isGating({ status: 'erroring', detail: 'x', probed_at: 1 })).toBe(false);
+    expect(isGating({ status: 'healthy', probed_at: 1 })).toBe(false);
+    expect(isGating(undefined)).toBe(false);
+  });
+});
+
+describe('one banner slot, fixed precedence', () => {
+  const none: BannerInputs = { backendDown: null, storage: null, writesBlocked: false, runningJobs: 0 };
+  const down = { backend: 'hetzner-fsn1', status: 'unreachable' as const };
+  const paused = { text: 'Uploads are paused: the disk is full.', paused: true };
+  const filling = { text: 'The disk is filling up. Uploads will pause when it is full.', paused: false };
+
+  test('nothing wrong: no banner', () => {
+    expect(objectsBanner(none)).toBeNull();
+  });
+  test('backend down > storage paused > writes wait for a job > disk filling up > bulk job', () => {
+    const all = { backendDown: down, storage: paused, writesBlocked: true, runningJobs: 2 };
+    expect(objectsBanner(all)?.kind).toBe('backend-down');
+    expect(objectsBanner({ ...all, backendDown: null })?.kind).toBe('storage');
+    expect(objectsBanner({ ...all, backendDown: null, storage: filling })?.kind).toBe('writes-blocked');
+    expect(objectsBanner({ ...none, storage: filling, runningJobs: 1 })?.kind).toBe('storage');
+    expect(objectsBanner({ ...none, runningJobs: 1 })?.kind).toBe('bulk-job');
+  });
+  test('words: the backend by name and what fails; no final period', () => {
+    expect(objectsBanner({ ...none, backendDown: down })).toMatchObject({ text: 'The backend of this bucket, “hetzner-fsn1”, cannot be reached', action: 'backends' });
+    expect(objectsBanner({ ...none, backendDown: { backend: 'aws-dr', status: 'auth-rejected' } })?.text).toBe('The backend of this bucket, “aws-dr”, refuses the proxy’s credentials');
+    expect(objectsBanner({ ...none, storage: paused })).toMatchObject({ text: 'Uploads are paused: the disk is full', action: 'storage' });
+    expect(objectsBanner({ ...none, storage: filling })?.text).toBe('The disk is filling up. Uploads will pause when it is full');
+    expect(objectsBanner({ ...none, writesBlocked: true })?.text).toBe('Uploads and deletes in this bucket wait until its job ends');
+    expect(objectsBanner({ ...none, runningJobs: 1 })?.text).toBe('A bulk job is changing this bucket');
+  });
+});

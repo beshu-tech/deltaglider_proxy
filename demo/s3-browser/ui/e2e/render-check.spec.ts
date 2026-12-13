@@ -2079,3 +2079,123 @@ test.describe('First user', () => {
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(url);
   });
 });
+
+// #212: what an administrator sees of savings and backend health on the Objects screen.
+const SV = `${BUCKET}-sv`;
+const SV_BASE = Buffer.from(Array.from({ length: 300_000 }, (_, i) => (i * 131) % 251));
+
+/** Sign in as the administrator through the Settings gate, then open `url`. */
+async function adminAt(page: Page, url: string) {
+  await signIn(page, '/_/admin/storage/backends?ui=next');
+  await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
+  await page.goto(url);
+}
+
+/** Answer GET /backends with the real list, the backend `default` probed as unreachable (or healthy). */
+async function backendHealth(page: Page, status: () => 'unreachable' | 'healthy') {
+  await page.route('**/_/api/admin/backends', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    for (const b of body.backends) if (b.name === 'default') b.health = status() === 'healthy' ? { status: 'healthy', probed_at: 1 } : { status: 'unreachable', detail: 'connect refused', probed_at: 1 };
+    await route.fulfill({ response: res, json: body });
+  });
+}
+
+test.describe('Savings and backend health', () => {
+  test.beforeAll(async ({ playwright, baseURL }) => {
+    const api = await playwright.request.newContext({ baseURL });
+    expect((await api.put(`/${SV}`)).ok()).toBe(true);
+    const v2 = Buffer.from(SV_BASE);
+    v2[10] = 1;
+    for (const [key, body] of [['app/v1.bin', SV_BASE], ['app/v2.bin', v2], ['notes.txt', Buffer.from('notes')]] as const) expect((await api.put(`/${SV}/${key}`, { data: body })).ok()).toBe(true);
+    await api.dispose();
+    // A snapshot of app/: the caption reads it, and no navigation starts one.
+    const ctx = await admin(baseURL);
+    expect((await ctx.post('/_/api/admin/jobs', { data: { kind: 'scan', params: { bucket: SV, prefix: 'app/' } } })).ok()).toBe(true);
+    await expect.poll(async () => (await (await ctx.get(`/_/api/admin/usage/${SV}?prefix=app/`)).json()).scan !== null, { timeout: 30_000 }).toBe(true);
+    await ctx.dispose();
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Savings and the backend banner render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        const main = page.getByRole('main');
+        const jobs: string[] = [];
+        page.on('request', (r) => {
+          if (r.method() === 'POST' && new URL(r.url()).pathname === '/_/api/admin/jobs') jobs.push(r.url());
+        });
+
+        // A folder with a snapshot: original size, size on disk and the saving.
+        await adminAt(page, `/_/browse/${SV}/app/?ui=next`);
+        await expect(main.getByText(/^With subfolders: .+ on disk · \d+% saved$/)).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `savings-${tag}`);
+        // The bucket root has no snapshot: no caption.
+        await page.goto(`/_/browse/${SV}/?ui=next`);
+        await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+        await expect(main.getByText(/^With subfolders/)).toHaveCount(0);
+        expect(jobs, 'no scan starts on navigation').toEqual([]);
+
+        // The sidebar names each bucket's saving (a drawer on a narrow page).
+        const drawer = page.getByRole('button', { name: 'Buckets', exact: true });
+        if (await drawer.isVisible()) await drawer.click();
+        await expect(page.getByRole('navigation', { name: 'Buckets' }).getByRole('link', { name: new RegExp(`^${SV}.*\\d+% saved`) })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `sidebar-savings-${tag}`);
+        if (await drawer.isVisible()) await page.keyboard.press('Escape');
+
+        // A delta object: the pane says what it is stored against.
+        await page.goto(`/_/browse/${SV}/app/?object=app/v2.bin&ui=next`);
+        const pane = page.getByRole('complementary', { name: 'v2.bin' });
+        await expect(pane.getByText('Stored as a delta against this folder’s baseline')).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `details-delta-${tag}`);
+
+        // The bucket's backend gates: one banner, its button on the keyboard path.
+        await backendHealth(page, () => 'unreachable');
+        await page.goto(`/_/browse/${SV}/app/?ui=next`);
+        const banner = page.locator('.kit-banner');
+        await expect(banner).toHaveText(/The backend of this bucket, “default”, cannot be reached/, { timeout: 30_000 });
+        await expect(banner).toHaveCount(1);
+        await check(page, testInfo, `backend-down-${tag}`);
+        await page.locator('#objects-main').focus();
+        await page.keyboard.press('Shift+Tab');
+        expect.soft(await keyboardDefects(page, 60, 'Shift+Tab'), `${tag}: banner tab stops`).toEqual([]);
+        await banner.getByRole('link', { name: 'Open Backends' }).click();
+        await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
+      });
+    }
+  }
+
+  test('the banner clears within 15 s of recovery; its button has a 44 px target on a touch screen', async ({ browser, baseURL }) => {
+    test.setTimeout(120_000);
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    let status: 'unreachable' | 'healthy' = 'unreachable';
+    await backendHealth(page, () => status);
+    await adminAt(page, `/_/browse/${SV}/?ui=next`);
+    const banner = page.locator('.kit-banner');
+    await expect(banner).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'banner').toEqual([]);
+    status = 'healthy';
+    const recovered = Date.now();
+    await expect(banner).toHaveCount(0, { timeout: 16_000 });
+    expect(Date.now() - recovered).toBeLessThanOrEqual(16_000);
+    await ctx.close();
+  });
+
+  test('a session that is not an administrator sends no /usage and no /backends request', async ({ page }) => {
+    const admin: string[] = [];
+    page.on('request', (r) => {
+      if (/^\/_\/api\/admin\/(usage|backends)\b/.test(new URL(r.url()).pathname)) admin.push(r.url());
+    });
+    await page.goto(`/_/browse/${SV}/app/?ui=next`);
+    await expect(page.getByRole('main').getByRole('link', { name: 'v1.bin' })).toBeVisible({ timeout: 30_000 });
+    await page.goto(`/_/browse/${SV}/app/?object=app/v2.bin&ui=next`);
+    await expect(page.getByRole('complementary', { name: 'v2.bin' })).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(1_000);
+    expect(admin).toEqual([]);
+    await expect(page.getByText(/^With subfolders/)).toHaveCount(0);
+    await expect(page.locator('.kit-tree__meta').getByText(/saved/)).toHaveCount(0);
+  });
+});

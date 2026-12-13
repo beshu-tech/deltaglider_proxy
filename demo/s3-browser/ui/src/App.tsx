@@ -487,6 +487,7 @@ export default function App() {
               caps={caps}
               identity={identity}
               includeBucketOrigins={sessionCaps.canLoadBucketOrigins}
+              adminSession={hasAdminSession}
               writesBlocked={bucketBusy}
               runningJobs={runningBulk.length}
               navigate={navigate}

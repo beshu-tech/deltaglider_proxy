@@ -81,7 +81,7 @@ export default function DetailsPane({ object, mode, onClose, canRead, onShare }:
 
       <BoxedGroup
         title="Storage"
-        caption={baseline ? 'Later versions in this folder are stored as deltas against this file' : undefined}
+        caption={baseline ? 'Later versions in this folder are stored as deltas against this file' : storageType === 'delta' ? 'Stored as a delta against this folder’s baseline' : undefined}
       >
         <PropertyRow label="Stored As" value={chip.label} />
         <PropertyRow label="Size" value={formatBytes(original)} />
