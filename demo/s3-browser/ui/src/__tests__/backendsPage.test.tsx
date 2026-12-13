@@ -116,7 +116,7 @@ test('Edit Connection: the PUT keeps the stored secret, and a refusal shows in t
   const region = within(dialog).getByRole('textbox', { name: 'Region' });
   await user.clear(region);
   await user.type(region, 'eu-central-1');
-  await user.click(within(dialog).getByRole('button', { name: 'Save Connection' }));
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('credentials rejected');
 
   const put = http.calls.find((c) => c.method === 'PUT');
@@ -126,4 +126,62 @@ test('Edit Connection: the PUT keeps the stored secret, and a refusal shows in t
   expect(target).toMatchObject({ region: 'eu-central-1', access_key_id: 'aws-dr-key' });
   expect(target).not.toHaveProperty('secret_access_key');
   expect(body.backends.find((b) => b.name === 'main')).toEqual(STORAGE.backends[0]);
+});
+
+test('Add Backend: the form-dialog style; Add Backend waits for a valid form; an error shows only after a field is touched', async () => {
+  const user = userEvent.setup();
+  http.on('POST', '/_/api/admin/backends', json({ success: true }));
+  screenOf(<BackendsList navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Add Backend…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Add Backend' });
+  const add = within(dialog).getByRole('button', { name: 'Add Backend' });
+  const name = within(dialog).getByRole('textbox', { name: 'Name' });
+  expect(name).toHaveFocus();
+  expect(name).toBeRequired();
+  expect(add).toBeDisabled();
+  expect(name).not.toHaveAttribute('aria-invalid');
+
+  await user.type(name, 'main');
+  expect(name).toHaveAttribute('aria-invalid', 'true');
+  expect(name).toHaveAccessibleDescription('A backend named “main” exists');
+  await user.clear(name);
+  await user.type(name, 'local-disk');
+  const path = within(dialog).getByRole('textbox', { name: 'Data directory' });
+  expect(path).not.toHaveAttribute('aria-invalid');
+  await user.type(path, 'data');
+  expect(path).toHaveAttribute('aria-invalid', 'true');
+  expect(add).toBeDisabled();
+  await user.clear(path);
+  await user.type(path, '/srv/data');
+  expect(add).toBeEnabled();
+
+  // The default is a switch row in its own group, like every other row of the dialog.
+  const makeDefault = within(dialog).getByRole('switch', { name: /Default Backend/ });
+  expect(makeDefault.closest('.kit-row')).not.toBeNull();
+  expect(makeDefault).not.toBeChecked();
+
+  // S3: the keys are needed, and nothing says so before the user types them.
+  await user.click(within(dialog).getByRole('radio', { name: /S3-compatible/ }));
+  expect(add).toBeDisabled();
+  const keyId = within(dialog).getByRole('textbox', { name: 'Access key ID' });
+  expect(keyId).not.toHaveAttribute('aria-invalid');
+  await user.type(keyId, 'AKNEW');
+  await user.type(within(dialog).getByLabelText('Secret access key'), 'new-secret');
+  expect(add).toBeEnabled();
+  await user.click(add);
+  await waitFor(() => expect(http.calls.some((c) => c.method === 'POST')).toBe(true));
+  expect(http.calls.find((c) => c.method === 'POST')?.body).toMatchObject({ name: 'local-disk', type: 's3', access_key_id: 'AKNEW', secret_access_key: 'new-secret', set_default: false });
+});
+
+test('Edit Connection: focus starts on the first field, and Save waits for a valid connection', async () => {
+  const user = userEvent.setup();
+  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Edit Connection…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Edit Connection of aws-dr' });
+  expect(within(dialog).getByRole('textbox', { name: 'Endpoint' })).toHaveFocus();
+  const save = within(dialog).getByRole('button', { name: 'Save' });
+  expect(save).toBeEnabled();
+  await user.clear(within(dialog).getByRole('textbox', { name: 'Region' }));
+  expect(save).toBeDisabled();
+  expect(within(dialog).getByRole('textbox', { name: 'Region' })).toHaveAccessibleDescription('Enter a region');
 });

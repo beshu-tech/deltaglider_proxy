@@ -6,6 +6,7 @@ import { buildRows, sortRows, type BrowserRow, type SortState } from '../browser
 import { count } from '../bulkBatches';
 import type { DeletePlanSummary } from '../bulkDelete';
 import { getFileName, formatBytes, noun } from '../utils';
+import { parseRowKey, type RowKey } from '../rowKey';
 import type { S3Object } from '../types';
 
 /** The table rows: folders first, then objects, each in the sort order. */
@@ -61,8 +62,23 @@ export function objectDeleteDialog(key: string): { title: string; body: string; 
   };
 }
 
-/** The affirmative verb of a copy or move dialog. */
-export function transferActionLabel(action: 'copy' | 'move', rows: number): string {
+/** What a selection holds: folders and objects (a folder is never called an object). */
+export interface SelectionCount {
+  folders: number;
+  objects: number;
+}
+
+/** The affirmative verb of a copy or move dialog: "Copy 2 Objects", "Move 1 Folder and 3 Objects". */
+export function transferActionLabel(action: 'copy' | 'move', s: SelectionCount): string {
   const verb = action === 'copy' ? 'Copy' : 'Move';
-  return `${verb} ${rows === 1 ? '1 Item' : `${count(rows)} Items`}`;
+  const folders = s.folders > 0 ? `${count(s.folders)} ${s.folders === 1 ? 'Folder' : 'Folders'}` : '';
+  const objects = s.objects > 0 || s.folders === 0 ? objectsLabel(s.objects) : '';
+  return `${verb} ${[folders, objects].filter(Boolean).join(' and ')}`;
+}
+
+/** The folders and objects of a selection of rows. Pure. */
+export function selectionCount(keys: Iterable<RowKey>): SelectionCount {
+  const out = { folders: 0, objects: 0 };
+  for (const k of keys) out[parseRowKey(k).kind === 'folder' ? 'folders' : 'objects'] += 1;
+  return out;
 }

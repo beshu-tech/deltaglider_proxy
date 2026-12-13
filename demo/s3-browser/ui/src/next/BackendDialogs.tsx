@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { createBackend, getSectionVersioned, type BackendInfo, type CreateBackendRequest } from '../adminApi';
 import { applySection, persistFailureText } from '../applySection';
@@ -6,44 +6,60 @@ import { isSessionExpired } from '../errorHandling';
 import { plainError } from '../plainError';
 import { qk } from '../queries/keys';
 import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from '../utils';
-import { Checkbox } from '../kit/Checkbox';
-import { Dialog } from '../kit/Dialog';
-import { RadioGroup, TextField } from '../kit/Field';
+import { ActionDialog } from '../kit/ActionDialog';
+import { BoxedGroup, EntryRow, RadioRows, SwitchRow } from '../kit/BoxedList';
+import { StatusText } from '../kit/Status';
+import { useTouched } from '../kit/useTouched';
 import { backendNameError, connectionErrors, connectionOf, connectionSectionBody, type S3Connection } from './backendsView';
+import { Callout, DialogStatus } from './DialogParts';
 
-/** The busy line and the error of a form dialog: one place each, announced. */
-function FormStatus({ busy, busyText, error }: { busy: boolean; busyText: string; error: string | null }) {
-  if (busy) return <p role="status">{busyText}</p>;
-  return error ? <p className="kit-dialog__error" role="alert">{error}</p> : null;
+type ConnField = keyof S3Connection;
+type Shown = (k: ConnField, error: string | undefined) => string | undefined;
+
+/** A group caption: the first error the user may see, else the help text. */
+function caption(error: string | undefined, help: string | undefined) {
+  return error ? <StatusText tone="bad">{error}</StatusText> : help;
 }
 
-/** The S3 fields that are valid only together. */
-function S3Fields({ value, onChange, errors, secretHelp }: {
+/** The S3 rows that are valid only together: the connection, then the keys. */
+function S3Rows({ value, onChange, errors, shown, touch, secretHelp, secretRequired, autoFocus }: {
   value: S3Connection;
   onChange: (next: S3Connection) => void;
-  errors: Partial<Record<keyof S3Connection, string>>;
-  secretHelp?: string;
+  errors: Partial<Record<ConnField, string>>;
+  shown: Shown;
+  touch: (k: ConnField) => void;
+  secretHelp: string;
+  secretRequired: boolean;
+  autoFocus?: boolean;
 }) {
-  const set = <K extends keyof S3Connection>(k: K) => (v: S3Connection[K]) => onChange({ ...value, [k]: v });
+  const connNote = useId();
+  const keyNote = useId();
+  const set = <K extends ConnField>(k: K) => (v: S3Connection[K]) => {
+    onChange({ ...value, [k]: v });
+    touch(k);
+  };
+  const err = (k: ConnField) => shown(k, errors[k]);
   return (
     <>
-      <TextField label="Endpoint" mono type="url" value={value.endpoint} onChange={set('endpoint')} errorMessage={errors.endpoint} description="Empty for Amazon S3" />
-      <TextField label="Region" mono value={value.region} onChange={set('region')} errorMessage={errors.region} />
-      <Checkbox isSelected={value.forcePathStyle} onChange={set('forcePathStyle')}>
-        Use path-style URLs
-      </Checkbox>
-      <p className="kit-field__help">On for MinIO, Ceph and Hetzner; off for Amazon S3</p>
-      <TextField label="Access Key ID" mono value={value.accessKeyId} onChange={set('accessKeyId')} errorMessage={errors.accessKeyId} />
-      <TextField
-        label="Secret Access Key"
-        mono
-        type="password"
-        autoComplete="new-password"
-        value={value.secretAccessKey}
-        onChange={set('secretAccessKey')}
-        errorMessage={errors.secretAccessKey}
-        description={secretHelp}
-      />
+      <BoxedGroup title="Connection" captionId={connNote} caption={caption(err('endpoint') ?? err('region'), 'An empty endpoint is Amazon S3')}>
+        <EntryRow label="Endpoint" mono autoFocus={autoFocus} placeholder="https://s3.example.com" value={value.endpoint} onChange={set('endpoint')} onBlur={() => touch('endpoint')} describedBy={connNote} isInvalid={Boolean(err('endpoint'))} />
+        <EntryRow label="Region" mono isRequired value={value.region} onChange={set('region')} onBlur={() => touch('region')} describedBy={connNote} isInvalid={Boolean(err('region'))} />
+        <SwitchRow title="Path-Style URLs" subtitle="On for MinIO, Ceph and Hetzner; off for Amazon S3" isSelected={value.forcePathStyle} onChange={set('forcePathStyle')} />
+      </BoxedGroup>
+      <BoxedGroup title="Credentials" captionId={keyNote} caption={caption(err('accessKeyId') ?? err('secretAccessKey'), secretHelp)}>
+        <EntryRow label="Access key ID" mono isRequired value={value.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(err('accessKeyId'))} />
+        <EntryRow
+          label="Secret access key"
+          mono
+          isRequired={secretRequired}
+          password={{ showLabel: 'Show Secret Key', hideLabel: 'Hide Secret Key' }}
+          value={value.secretAccessKey}
+          onChange={set('secretAccessKey')}
+          onBlur={() => touch('secretAccessKey')}
+          describedBy={keyNote}
+          isInvalid={Boolean(err('secretAccessKey'))}
+        />
+      </BoxedGroup>
     </>
   );
 }
@@ -62,14 +78,14 @@ export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpi
 }) {
   const qc = useQueryClient();
   const [conn, setConn] = useState(() => connectionOf(backend));
-  const [tried, setTried] = useState(false);
+  const { touch, shown } = useTouched<ConnField>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const errors = connectionErrors(conn, backend.access_key_id ?? '');
+  const valid = Object.keys(errors).length === 0;
 
   const save = async () => {
-    setTried(true);
-    if (Object.keys(errors).length > 0) return;
+    if (!valid || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -90,23 +106,38 @@ export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpi
   };
 
   return (
-    <Dialog
-      isOpen
-      role="dialog"
+    <ActionDialog
       title={`Edit Connection of ${backend.name}`}
-      actionLabel="Save Connection"
-      isActionDisabled={busy}
-      onCancel={onCancel}
-      onAction={() => void save()}
+      onEscape={onCancel}
+      cancel={{ label: 'Cancel', onPress: onCancel }}
+      action={{ label: 'Save', onPress: () => void save(), isDisabled: !valid || busy }}
     >
-      <p>The proxy tests the new connection and saves it only when the test passes</p>
-      <S3Fields value={conn} onChange={setConn} errors={tried ? errors : {}} secretHelp="Empty keeps the stored secret of this access key ID" />
-      <FormStatus busy={busy} busyText="Testing the connection…" error={error} />
-    </Dialog>
+      <p className="next-dialog-note">The proxy tests the new connection and saves it only when the test passes</p>
+      <S3Rows
+        value={conn}
+        onChange={(next) => {
+          setConn(next);
+          setError(null);
+        }}
+        errors={errors}
+        shown={shown}
+        touch={touch}
+        autoFocus
+        secretRequired={conn.accessKeyId.trim() !== (backend.access_key_id ?? '')}
+        secretHelp="Empty keeps the stored secret of this access key ID"
+      />
+      <DialogStatus busy={busy} busyText="Testing the connection…" error={error} />
+    </ActionDialog>
   );
 }
 
 type Kind = 'filesystem' | 's3';
+type AddField = 'name' | 'path' | ConnField;
+
+const KIND_CHOICES = [
+  { value: 'filesystem', label: 'Local filesystem', subtitle: 'A directory on the proxy host' },
+  { value: 's3', label: 'S3-compatible', subtitle: 'Amazon S3, MinIO, Ceph, Hetzner and others' },
+] as const;
 
 /** Add Backend: a new filesystem or S3 backend in one create request. */
 export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, onSessionExpired }: {
@@ -117,26 +148,32 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
   onSessionExpired: () => void;
 }) {
   const qc = useQueryClient();
+  const nameNote = useId();
+  const pathNote = useId();
   const [name, setName] = useState('');
   const [kind, setKind] = useState<Kind>('filesystem');
   const [path, setPath] = useState('');
   const [conn, setConn] = useState<S3Connection>({ endpoint: '', region: 'us-east-1', forcePathStyle: true, accessKeyId: '', secretAccessKey: '' });
   const [makeDefault, setMakeDefault] = useState(false);
-  const [tried, setTried] = useState(false);
+  const { touch, shown } = useTouched<AddField>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const nameError = backendNameError(name, existing);
-  const pathError = kind === 'filesystem' && !isAbsolutePath(path) ? ABSOLUTE_PATH_ERROR.replace(/\.$/, '') : undefined;
+  const pathError = kind === 'filesystem' && !isAbsolutePath(path) ? (path.trim() ? ABSOLUTE_PATH_ERROR.replace(/\.$/, '') : 'Enter the data directory') : undefined;
   const s3Errors = kind === 's3' ? connectionErrors(conn, '') : {};
   if (kind === 's3' && !conn.secretAccessKey) s3Errors.secretAccessKey = 'Enter the secret access key';
   const valid = !nameError && !pathError && Object.keys(s3Errors).length === 0;
   // A new backend starts plaintext: as the default it changes where unrouted buckets write.
   const downgrade = makeDefault && currentDefault !== undefined && currentDefault.encryption.mode !== 'none';
+  const edited = <T,>(set: (v: T) => void, field: AddField) => (v: T) => {
+    set(v);
+    touch(field);
+    setError(null);
+  };
 
   const add = async () => {
-    setTried(true);
-    if (!valid) return;
+    if (!valid || busy) return;
     setBusy(true);
     setError(null);
     const req: CreateBackendRequest = { name: name.trim(), type: kind, set_default: makeDefault };
@@ -164,39 +201,60 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
     }
   };
 
+  const nameShown = shown('name', nameError);
+  const pathShown = shown('path', pathError);
   return (
-    <Dialog isOpen role="dialog" title="Add Backend" actionLabel="Add Backend" isActionDisabled={busy} onCancel={onCancel} onAction={() => void add()}>
-      <TextField label="Name" mono autoFocus value={name} onChange={setName} errorMessage={tried ? nameError : undefined} />
-      <RadioGroup
-        label="Type"
-        value={kind}
-        onChange={setKind}
-        options={[
-          { value: 'filesystem', label: 'Local filesystem' },
-          { value: 's3', label: 'S3-compatible' },
-        ]}
-      />
+    <ActionDialog
+      title="Add Backend"
+      onEscape={onCancel}
+      cancel={{ label: 'Cancel', onPress: onCancel }}
+      action={{ label: 'Add Backend', onPress: () => void add(), isDisabled: !valid || busy }}
+    >
+      <BoxedGroup captionId={nameNote} caption={caption(nameShown, 'Letters, digits, dots, hyphens and underscores')}>
+        <EntryRow label="Name" mono autoFocus isRequired value={name} onChange={edited(setName, 'name')} onBlur={() => touch('name')} describedBy={nameNote} isInvalid={Boolean(nameShown)} />
+      </BoxedGroup>
+      <section className="kit-group">
+        <h3 className="kit-group__title">Type</h3>
+        <RadioRows label="Type" value={kind} onChange={(k) => {
+          setKind(k);
+          setError(null);
+        }} options={[...KIND_CHOICES]} />
+      </section>
       {kind === 'filesystem' ? (
-        <TextField
-          label="Data Directory"
-          mono
-          value={path}
-          onChange={setPath}
-          placeholder="/var/lib/deltaglider/data"
-          errorMessage={tried || path.trim() ? pathError : undefined}
-          description="An absolute path on the proxy host"
-        />
+        <BoxedGroup captionId={pathNote} caption={caption(pathShown, 'An absolute path on the proxy host')}>
+          <EntryRow
+            label="Data directory"
+            mono
+            isRequired
+            placeholder="/var/lib/deltaglider/data"
+            value={path}
+            onChange={edited(setPath, 'path')}
+            onBlur={() => touch('path')}
+            describedBy={pathNote}
+            isInvalid={Boolean(pathShown)}
+          />
+        </BoxedGroup>
       ) : (
-        <S3Fields value={conn} onChange={setConn} errors={tried ? s3Errors : {}} />
+        <S3Rows
+          value={conn}
+          onChange={(next) => {
+            setConn(next);
+            setError(null);
+          }}
+          errors={s3Errors}
+          shown={shown}
+          touch={touch}
+          secretRequired
+          secretHelp="The proxy tests the connection before it adds the backend"
+        />
       )}
-      <Checkbox isSelected={makeDefault} onChange={setMakeDefault}>
-        Make it the default backend
-      </Checkbox>
+      <BoxedGroup title="Routing">
+        <SwitchRow title="Default Backend" subtitle="New buckets are created here" isSelected={makeDefault} onChange={setMakeDefault} />
+      </BoxedGroup>
       {downgrade && (
-        <p>{`The default backend ${currentDefault.name} encrypts. This backend starts without encryption, so new writes to buckets without a backend of their own are stored as plaintext`}</p>
+        <Callout>{`The default backend ${currentDefault.name} encrypts. This backend starts without encryption, so new writes to buckets without a backend of their own are stored as plaintext`}</Callout>
       )}
-      {kind === 's3' && <p>The proxy tests the connection before it adds the backend</p>}
-      <FormStatus busy={busy} busyText="Adding the backend…" error={error} />
-    </Dialog>
+      <DialogStatus busy={busy} busyText="Adding the backend…" error={error} />
+    </ActionDialog>
   );
 }

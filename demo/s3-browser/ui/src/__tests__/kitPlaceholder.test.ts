@@ -29,7 +29,7 @@ for (const { name, colors: c } of ALL_THEMES) {
 }
 
 test('every kit text field draws its placeholder with --kit-placeholder', () => {
-  for (const field of ['.kit-erow__input', '.kit-field__control', '.next-filter input']) {
+  for (const field of ['.kit-erow__input', '.next-filter input']) {
     expect(KIT, field).toMatch(new RegExp(`${field.replace('.', '\\.')}::placeholder[^{]*\\{[^}]*color: var\\(--kit-placeholder\\)`));
   }
 });

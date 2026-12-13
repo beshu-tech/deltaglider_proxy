@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, transferActionLabel } from '../next/objectsView';
+import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, transferActionLabel } from '../next/objectsView';
+import { folderRowKey, objectRowKey } from '../rowKey';
 import type { S3Object } from '../types';
 
 const obj = (key: string, size: number, lastModified = '2026-01-01T00:00:00Z'): S3Object => ({ key, size, lastModified }) as S3Object;
@@ -19,8 +20,11 @@ describe('objectsView', () => {
 
   test('selection title and the transfer verb', () => {
     expect(selectedTitle(2)).toBe('2 Selected');
-    expect(transferActionLabel('copy', 1)).toBe('Copy 1 Item');
-    expect(transferActionLabel('move', 3)).toBe('Move 3 Items');
+    // One word for an object everywhere ("Items" was a second one); a folder is named as a folder.
+    expect(transferActionLabel('copy', { folders: 0, objects: 1 })).toBe('Copy 1 Object');
+    expect(transferActionLabel('move', { folders: 0, objects: 3 })).toBe('Move 3 Objects');
+    expect(transferActionLabel('move', { folders: 1, objects: 2 })).toBe('Move 1 Folder and 2 Objects');
+    expect(transferActionLabel('copy', { folders: 2, objects: 0 })).toBe('Copy 2 Folders');
   });
 
   test('delete dialogs name the count, the verb, and that there is no undo', () => {
@@ -32,5 +36,9 @@ describe('objectsView', () => {
     const withFolder = bulkDeleteDialog({ objects: 5, folders: 1, files: 0 });
     expect(withFolder.body).toBe('The folder and everything inside it, 5 objects in all, are deleted from the server. This cannot be undone.');
     expect(objectDeleteDialog('a/b/notes.txt')).toMatchObject({ title: 'Delete “notes.txt”?', actionLabel: 'Delete Object' });
+  });
+
+  test('a selection counts its folders and objects apart', () => {
+    expect(selectionCount([folderRowKey('a/'), objectRowKey('a'), objectRowKey('b/c')])).toEqual({ folders: 1, objects: 2 });
   });
 });

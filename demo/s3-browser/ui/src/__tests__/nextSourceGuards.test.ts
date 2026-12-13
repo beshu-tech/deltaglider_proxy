@@ -81,3 +81,35 @@ test('every text input of src/kit and src/next is a field control or marks its r
   }
   expect(off).toEqual([]);
 });
+
+// One form-dialog style and one validation model (N1, N3): fields live in an ActionDialog with boxed rows,
+// its action is off until the form is valid, and an error shows only after the user touched the field.
+const FIELD = /<(EntryRow|SelectRow|RadioRows|CheckRows|SwitchRow|S3Rows|Checkbox|SegmentedControl|input|select|textarea)\b/;
+function formDialogDefects(file: string, src: string): string[] {
+  const off: string[] = [];
+  for (const m of src.matchAll(/<Dialog\b[\s\S]*?(?:<\/Dialog>|\/>)/g)) {
+    if (FIELD.test(m[0])) off.push(`${file}: a Dialog holds a field (use ActionDialog)`);
+    if (/\brole=/.test(m[0].split('>')[0])) off.push(`${file}: a Dialog sets its role`);
+  }
+  for (const m of src.matchAll(/<ActionDialog\b[\s\S]*?<\/ActionDialog>/g)) {
+    const action = /action=\{\{[\s\S]*?\}\}\s*\n?\s*>/.exec(m[0])?.[0] ?? '';
+    if (FIELD.test(m[0]) && action && !/isDisabled:/.test(action)) off.push(`${file}: a form ActionDialog never disables its action`);
+  }
+  if (/\bsetTried\(|\btried\b/.test(src)) off.push(`${file}: validates on submit (use useTouched)`);
+  return off;
+}
+
+test('the form-dialog guard catches a field in a Dialog, an action that never turns off, and submit-time errors', () => {
+  expect(formDialogDefects('x', '<Dialog isOpen title="T"><EntryRow label="A" /></Dialog>')).toEqual(['x: a Dialog holds a field (use ActionDialog)']);
+  expect(formDialogDefects('x', '<Dialog isOpen role="dialog" title="T"><p>Sure?</p></Dialog>')).toEqual(['x: a Dialog sets its role']);
+  expect(formDialogDefects('x', "<ActionDialog title=\"T\" action={{ label: 'Add', onPress: add }}>\n<EntryRow label=\"A\" /></ActionDialog>")).toEqual(['x: a form ActionDialog never disables its action']);
+  expect(formDialogDefects('x', 'const [tried, setTried] = useState(false);')).toEqual(['x: validates on submit (use useTouched)']);
+  expect(formDialogDefects('x', "<ActionDialog title=\"T\" action={{ label: 'Add', onPress: add, isDisabled: !valid }}>\n<EntryRow label=\"A\" /></ActionDialog>")).toEqual([]);
+});
+
+test('src/next: every dialog with fields is an ActionDialog whose action waits for a valid form', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => f.endsWith('.tsx'))
+    .flatMap((f) => formDialogDefects(f, readFileSync(join(NEXT, f), 'utf8')));
+  expect(off).toEqual([]);
+});

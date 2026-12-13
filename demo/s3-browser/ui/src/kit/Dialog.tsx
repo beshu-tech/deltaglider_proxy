@@ -14,28 +14,26 @@ export interface DialogProps {
   isActionDisabled?: boolean;
   /** A destructive action: red, and Enter does not run it. */
   destructive?: boolean;
-  /** An alert (a question) or a form with fields. */
-  role?: 'alertdialog' | 'dialog';
   /** A third button between Cancel and the action (an alternative answer). */
   extra?: { label: string; onAction: () => void };
 }
 
 /**
- * A modal dialog that a user action opened: heading, Cancel first, then the
+ * A confirmation or a message (an alert): heading, Cancel first, then the
  * affirmative verb. Esc cancels; focus returns to the trigger on close.
  */
-export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, isActionDisabled, destructive, role = 'alertdialog', extra }: DialogProps) {
+export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, isActionDisabled, destructive, extra }: DialogProps) {
   return (
     <ModalOverlay
       isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open) onCancel();
       }}
-      isDismissable={role === 'alertdialog'}
+      isDismissable
       className="kit-scrim kit-overlay"
     >
       <Modal className="kit-dialog">
-        <RacDialog role={role} className="kit-dialog__body">
+        <RacDialog role="alertdialog" className="kit-dialog__body">
           <form
             className="kit-dialog__form"
             onSubmit={(e) => {

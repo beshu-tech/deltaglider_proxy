@@ -27,13 +27,13 @@ import {
   SwitchRow,
 } from '../kit/BoxedList';
 import { IconButton } from '../kit/Button';
-import { Dialog } from '../kit/Dialog';
-import { RadioGroup, SegmentedControl } from '../kit/Field';
-import { Icon } from '../kit/Icon';
+import { SegmentedControl } from '../kit/Field';
 import { StatusText } from '../kit/Status';
+import { useTouched } from '../kit/useTouched';
 import {
   createUserRequest,
   fieldSentence,
+  groupSubtitle,
   keysEnvText,
   keysFile,
   newUserErrors,
@@ -43,22 +43,7 @@ import {
   type NewUserForm,
 } from './usersView';
 import { useCopy } from './useObjectActions';
-
-/** The busy line or the error of a dialog, announced. */
-function DialogStatus({ busy, busyText, error }: { busy: boolean; busyText: string; error: string | null }) {
-  if (busy) return <p role="status" className="next-dialog-note">{busyText}</p>;
-  return error ? <p role="alert" className="next-dialog-note kit-dialog__error">{error}</p> : null;
-}
-
-/** A warning in a dialog: an icon and one or two sentences. */
-function Callout({ id, children }: { id?: string; children: string }) {
-  return (
-    <p id={id} className="next-callout">
-      <Icon name="warning" />
-      <span>{children}</span>
-    </p>
-  );
-}
+import { Callout, DialogStatus } from './DialogParts';
 
 export interface CreatedKeys {
   user: string;
@@ -223,13 +208,13 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
   const nameNote = useId();
   const keyNote = useId();
   const [form, setForm] = useState<NewUserForm>({ name: '', keys: 'generate', accessKeyId: '', secretKey: '', groupId: '', preset: presets.some((p) => p.name === DEFAULT_PRESET) ? DEFAULT_PRESET : '' });
-  const [touched, setTouched] = useState<Partial<Record<keyof NewUserForm, boolean>>>({});
+  const { touch, shown } = useTouched<keyof NewUserForm>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedKeys | null>(null);
   const set = <K extends keyof NewUserForm>(k: K) => (v: NewUserForm[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
-    setTouched((t) => ({ ...t, [k]: true }));
+    touch(k);
     setError(null);
   };
   const errors = newUserErrors(form, users);
@@ -252,8 +237,8 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
     }
   };
 
-  const nameShown = touched.name && form.name !== '';
-  const keyError = errors.accessKeyId ?? errors.secretKey;
+  const nameError = shown('name', errors.name);
+  const keyError = shown('accessKeyId', errors.accessKeyId) ?? shown('secretKey', errors.secretKey);
   return (
     <ActionDialog
       title="New User"
@@ -264,16 +249,16 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
       <BoxedGroup
         captionId={nameNote}
         caption={
-          nameShown && errors.name ? (
-            <StatusText tone="bad">{errors.name}</StatusText>
-          ) : nameShown ? (
+          nameError ? (
+            <StatusText tone="bad">{nameError}</StatusText>
+          ) : shown('name', 'touched') ? (
             <StatusText tone="ok">Name is available</StatusText>
           ) : (
             fieldSentence(IAM_NAME_HELP)
           )
         }
       >
-        <EntryRow label="Name" mono autoFocus value={form.name} onChange={set('name')} describedBy={nameNote} isInvalid={Boolean(nameShown && errors.name)} />
+        <EntryRow label="Name" mono autoFocus isRequired value={form.name} onChange={set('name')} onBlur={() => touch('name')} describedBy={nameNote} isInvalid={Boolean(nameError)} />
       </BoxedGroup>
 
       <section className="kit-group">
@@ -283,9 +268,9 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
       {form.keys === 'existing' && (
         <BoxedGroup
           captionId={keyNote}
-          caption={(touched.accessKeyId || touched.secretKey) && keyError ? <StatusText tone="bad">{keyError}</StatusText> : 'The keys the client already uses'}
+          caption={keyError ? <StatusText tone="bad">{keyError}</StatusText> : 'The keys the client already uses'}
         >
-          <EntryRow label="Access key ID" mono value={form.accessKeyId} onChange={set('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(touched.accessKeyId && errors.accessKeyId)} />
+          <EntryRow label="Access key ID" mono isRequired value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
           <EntryRow
             label="Secret access key"
             mono
@@ -293,7 +278,9 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
             value={form.secretKey}
             onChange={set('secretKey')}
             describedBy={keyNote}
-            isInvalid={Boolean(touched.secretKey && errors.secretKey)}
+            isRequired
+            onBlur={() => touch('secretKey')}
+            isInvalid={Boolean(shown('secretKey', errors.secretKey))}
           />
         </BoxedGroup>
       )}
@@ -548,19 +535,23 @@ export function AddToGroupDialog({ user, groups, onAdd, onCancel }: {
   const [choice, setChoice] = useState(String(groups[0]?.id ?? ''));
   const group = groups.find((g) => String(g.id) === choice);
   return (
-    <Dialog
-      isOpen
-      role="dialog"
+    <ActionDialog
       title={`Add ${user} to a Group`}
-      actionLabel="Add to Group"
-      isActionDisabled={!group}
-      onCancel={onCancel}
-      onAction={() => {
-        if (group) onAdd(group);
+      onEscape={onCancel}
+      cancel={{ label: 'Cancel', onPress: onCancel }}
+      action={{
+        label: 'Add to Group',
+        isDisabled: !group,
+        onPress: () => {
+          if (group) onAdd(group);
+        },
       }}
     >
-      <RadioGroup label="Group" value={choice} onChange={setChoice} options={groups.map((g) => ({ value: String(g.id), label: g.name }))} />
-      <p>The user gets the rules of the group at once</p>
-    </Dialog>
+      <section className="kit-group">
+        <h3 className="kit-group__title">Group</h3>
+        <RadioRows label="Group" value={choice} onChange={setChoice} autoFocus options={groups.map((g) => ({ value: String(g.id), label: g.name, subtitle: groupSubtitle(g) }))} />
+        <p className="kit-group__caption">The user gets the rules of the group at once</p>
+      </section>
+    </ActionDialog>
   );
 }

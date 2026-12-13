@@ -620,32 +620,9 @@
 .kit-dialog__buttons .kit-btn {
   white-space: normal;
 }
-.kit-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: var(--kit-text);
-  font-size: 14px;
-  font-weight: 700;
-}
-.kit-field__control {
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 1px solid var(--kit-border);
-  border-radius: var(--kit-radius);
-  background: var(--kit-bg);
-  color: var(--kit-text);
-  font: inherit;
-  font-weight: 400;
-}
-.kit-field__control::placeholder,
 .kit-erow__input::placeholder {
   color: var(--kit-placeholder);
   opacity: 1;
-}
-.kit-field__control:focus-visible {
-  outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
-  outline-offset: 0;
 }
 
 /* ── Utility pane ── */
@@ -975,39 +952,6 @@
   color: var(--kit-destructive);
 }
 
-/* ── Form fields ── */
-.kit-field__label {
-  color: var(--kit-text);
-}
-.kit-field__help {
-  color: var(--kit-text-secondary);
-  font-size: 12px;
-  font-weight: 400;
-}
-.kit-field__error {
-  color: var(--kit-destructive);
-  font-size: 12px;
-  font-weight: 400;
-}
-.kit-field__control[aria-invalid='true'] {
-  border-color: var(--kit-destructive);
-}
-.kit-field__control[data-disabled] {
-  opacity: 0.5;
-}
-.kit-radios {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-}
-.kit-radio {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  font-weight: 400;
-  cursor: pointer;
-}
 .kit-radio__dot {
   width: 16px;
   height: 16px;
@@ -1016,14 +960,9 @@
   border-radius: var(--kit-radius-round);
 }
 /* Selected: the same box and border width (no jump), an accent fill with a dot in the ink on accent. */
-.kit-radio[data-selected] .kit-radio__dot,
 .kit-row--choice[data-selected] .kit-radio__dot {
   border-color: var(--kit-accent);
   background: radial-gradient(circle, var(--kit-on-accent) 0 3px, var(--kit-accent) 3.5px);
-}
-.kit-radio[data-focus-visible] .kit-radio__dot {
-  outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
-  outline-offset: var(--kit-focus-offset);
 }
 .kit-dialog__error {
   margin: 0;

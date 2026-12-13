@@ -43,7 +43,7 @@ import DetailsPane from './DetailsPane';
 import { useCopy, useDownload } from './useObjectActions';
 import TransferDialog from './TransferDialog';
 import { useBucketList } from './useBucketList';
-import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle } from './objectsView';
+import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount } from './objectsView';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -693,7 +693,7 @@ function ObjectsScreen({
       {transfer && (
         <TransferDialog
           action={transfer}
-          rows={s3.selectedKeys.size}
+          selection={selectionCount(s3.selectedKeys)}
           buckets={(buckets ?? []).map((b) => b.name)}
           bucket={bucket}
           prefix={prefix}
