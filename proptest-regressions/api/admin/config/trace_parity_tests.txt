@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 992aee7b8334c51691e60b363ca94267e68db000913dc3bb849247aac4c6c726 # shrinks to own = [], from_group = [], in_group = false, enabled = false, (method, path, query) = (HEAD, "/b1", ""), from = "192.168.1.5"
+cc 99cd04fd125de48c16a42ee72f6f5d48093a208d49595b02b6f2898fc8606cb1 # shrinks to own = [], from_group = [Permission { id: 0, effect: "Allow", actions: ["*"], resources: ["*"], conditions: Some(Object {"IpAddress": Object {"aws:SourceIp": String("10.0.0.0/8")}}) }], in_group = true, enabled = true, (method, path, query) = (GET, "/b1/a/x", ""), from = "10.1.2.3"
