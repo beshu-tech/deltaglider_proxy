@@ -1053,9 +1053,59 @@ test.describe('Objects workflow', () => {
         await page.keyboard.press('Escape');
         await expect(share).toBeHidden();
         await expectFocused(rowMenu, 'Share Link');
+
+        // New Folder from the Folder Menu: empty, then a name it refuses; Esc gives focus back.
+        const folderMenu = page.getByRole('button', { name: 'Folder Menu', exact: true });
+        await folderMenu.click();
+        await page.getByRole('menuitem', { name: 'New Folder…' }).click();
+        const newFolder = page.getByRole('dialog', { name: 'New Folder' });
+        await expect(newFolder.getByRole('textbox', { name: 'Name' })).toBeFocused();
+        await check(page, testInfo, `objects-new-folder-${tag}`);
+        await page.keyboard.type('a/b');
+        await expect(newFolder.getByText('A folder name cannot hold “/”')).toBeVisible();
+        await check(page, testInfo, `objects-new-folder-error-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(newFolder).toBeHidden();
+        await expectFocused(folderMenu, 'New Folder');
       });
     }
   }
+
+  test('New Folder: a real marker; the empty folder lists with no nameless row; a refused, a doubled and a slow write', async ({ page, baseURL }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/_/browse/${WF}/?ui=next`);
+    const main = page.getByRole('main');
+    await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Folder Menu', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'New Folder…' }).click();
+    await page.keyboard.type('fresh folder');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`/_/browse/${WF}/fresh%20folder/\\?ui=next$`));
+    await expect(page.getByText('Folder “fresh folder” created')).toBeVisible();
+    await expect(main.getByText('Empty Folder')).toBeVisible({ timeout: 30_000 });
+    await expect(main.getByRole('table')).toHaveCount(0);
+    const api = await request.newContext({ baseURL });
+    const listing = await (await api.get(`/${WF}?list-type=2&prefix=${encodeURIComponent('fresh folder/')}&delimiter=/`)).text();
+    expect(listing, 'the marker is a real object').toContain('<Key>fresh folder/</Key>');
+    await page.goBack();
+    await expect(main.getByRole('link', { name: 'fresh folder' })).toBeVisible({ timeout: 30_000 });
+
+    await writeChecks(page, {
+      name: 'New Folder',
+      path: new RegExp(`^/${WF}/w-`),
+      open: async (p, run) => {
+        await p.goto(`/_/browse/${WF}/?ui=next`);
+        await p.getByRole('button', { name: 'Folder Menu', exact: true }).click({ timeout: 30_000 });
+        await p.getByRole('menuitem', { name: 'New Folder…' }).click();
+        const dialog = p.getByRole('dialog', { name: 'New Folder' });
+        const field = dialog.getByRole('textbox', { name: 'Name' });
+        await field.fill(`w-${run}-${Date.now().toString(36)}`);
+        return { dialog, press: dialog.getByRole('button', { name: 'Create Folder' }), field };
+      },
+    });
+    await api.dispose();
+  });
 
   test('Share: the pane offers the row menu lifetimes; the toast names the expiry and the link works', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);

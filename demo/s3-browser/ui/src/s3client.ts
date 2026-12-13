@@ -5,6 +5,7 @@ import {
   HeadObjectCommand,
   type HeadObjectCommandOutput,
   DeleteObjectCommand,
+  PutObjectCommand,
   GetObjectCommand,
   type GetObjectCommandOutput,
   ListBucketsCommand,
@@ -670,6 +671,17 @@ export async function deleteObject(key: string): Promise<void> {
   await sendCommand(
     new DeleteObjectCommand({ Bucket: activeBucket, Key: key }),
     `Delete object ${key}`,
+  );
+}
+
+/**
+ * Create a folder: an empty marker object `key` (ends with `/`), only when
+ * none is there (`If-None-Match: *`). The proxy stores it as a real marker.
+ */
+export async function createFolderMarker(key: string): Promise<void> {
+  await sendCommand(
+    new PutObjectCommand({ Bucket: activeBucket, Key: key, Body: '', ContentLength: 0, IfNoneMatch: '*' }),
+    `Create folder ${key}`,
   );
 }
 

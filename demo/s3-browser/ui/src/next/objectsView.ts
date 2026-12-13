@@ -110,3 +110,22 @@ export function transferToast(outcome: BulkTransferOutcome, openDestination: () 
   const title = bulkTransferOutcomeMessage(outcome).text;
   return outcome.succeeded > 0 ? { title, action: { label: 'Open Folder', onAction: openDestination } } : { title };
 }
+
+/** The objects of a folder listing without the folder's own marker (key = the prefix): it is not a row. Pure. */
+export function withoutMarker(objects: S3Object[], prefix: string): S3Object[] {
+  return prefix && objects.some((o) => o.key === prefix) ? objects.filter((o) => o.key !== prefix) : objects;
+}
+
+/** S3 caps a key at 1,024 bytes of UTF-8. */
+const MAX_KEY_BYTES = 1024;
+
+/** Why `name` cannot be a new folder in `prefix`, or null. `folders`: the folder prefixes listed there. Pure. */
+export function folderNameError(name: string, prefix: string, folders: string[]): string | null {
+  if (name.trim() === '') return 'Type a name for the folder';
+  if (name.includes('/')) return 'A folder name cannot hold “/”';
+  if (name === '.' || name === '..') return 'A folder name cannot be “.” or “..”';
+  if (name.includes('\0')) return 'A folder name cannot hold a NUL character';
+  if (new TextEncoder().encode(`${prefix}${name}/`).length > MAX_KEY_BYTES) return 'The name is too long: a full path holds 1,024 bytes at most';
+  if (folders.includes(`${prefix}${name}/`)) return `A folder named “${name}” already exists here`;
+  return null;
+}

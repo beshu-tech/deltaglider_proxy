@@ -44,8 +44,9 @@ import DetailsPane from './DetailsPane';
 import { useCopy, useDownload } from './useObjectActions';
 import TransferDialog from './TransferDialog';
 import ShareDialog from './ShareDialog';
+import NewFolderDialog from './NewFolderDialog';
 import { useBucketList } from './useBucketList';
-import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferToast } from './objectsView';
+import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -173,7 +174,9 @@ function ObjectsScreen({
   }, [buckets, bucketFilter, href]);
 
   // ── Rows ──
-  const rows = useMemo(() => orderedRows(s3.folders, s3.objects, prefix, sort), [s3.folders, s3.objects, prefix, sort]);
+  // A folder's own marker (New Folder) is not a row.
+  const objects = useMemo(() => withoutMarker(s3.objects, prefix), [s3.objects, prefix]);
+  const rows = useMemo(() => orderedRows(s3.folders, objects, prefix, sort), [s3.folders, objects, prefix, sort]);
   const selectionMode = s3.selectedKeys.size > 0 || s3.bulkRunning;
   const allSelected = rows.length > 0 && rows.every((r) => s3.selectedKeys.has(r.rowKey));
 
@@ -190,12 +193,13 @@ function ObjectsScreen({
   const [queued, setQueued] = useState<{ action: 'copy' | 'move'; bucket: string; prefix: string; done: (message: string | null) => void } | null>(null);
   const [about, setAbout] = useState(false);
   const [share, setShare] = useState<string | null>(null);
+  const [newFolder, setNewFolder] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [filterOpen, setFilterOpen] = useState(false);
   const filterInput = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
-  const dialogOpen = ask !== null || transfer !== null || about || share !== null;
+  const dialogOpen = ask !== null || transfer !== null || about || share !== null || newFolder;
 
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
@@ -292,7 +296,7 @@ function ObjectsScreen({
   // ── Keyboard: arrows move a cursor (the classic browser's keys), Esc leaves one layer ──
   const nav = useBrowserKeyboardNav({
     folders: s3.folders,
-    objects: s3.objects,
+    objects,
     prefix,
     navigate: s3.navigate,
     openInspector: s3.openInspector,
@@ -605,6 +609,7 @@ function ObjectsScreen({
   ];
   const folderMenu: MenuEntry[][] = [
     [
+      { id: 'new-folder', label: 'New Folder…', isDisabled: !caps.canWriteFolder, onAction: () => setNewFolder(true) },
       { id: 'refresh', label: 'Refresh', onAction: () => s3.mutate() },
       { id: 'path', label: 'Copy Folder Path', isDisabled: !bucket, onAction: () => void copy(`${bucket}/${prefix}`, 'Path copied') },
     ],
@@ -716,7 +721,7 @@ function ObjectsScreen({
               </div>
             )}
             {crumbs.length > 0 && !bucketMissing && (
-              <PathBar crumbs={titleIsBucket && !prefix ? [] : crumbs} max={phone ? 3 : 5} caption={(s3.loading && rows.length === 0) || s3.error || signInNeeded ? undefined : listingCaption(s3.folders.length, s3.objects, s3.isTruncated)} />
+              <PathBar crumbs={titleIsBucket && !prefix ? [] : crumbs} max={phone ? 3 : 5} caption={(s3.loading && rows.length === 0) || s3.error || signInNeeded ? undefined : listingCaption(s3.folders.length, objects, s3.isTruncated)} />
             )}
             {content}
           </main>
@@ -787,6 +792,26 @@ function ObjectsScreen({
           onCopied={(expiry) => {
             setShare(null);
             toast({ title: `Link copied, it works until ${expiry}` });
+          }}
+        />
+      )}
+      {newFolder && (
+        <NewFolderDialog
+          bucket={bucket}
+          prefix={prefix}
+          folders={s3.folders}
+          onClose={() => setNewFolder(false)}
+          onFailure={(e) => {
+            if (!isSessionExpired(e) && !needsSignIn(e)) return false;
+            setNewFolder(false);
+            failed(e, 'The proxy did not create the folder');
+            return true;
+          }}
+          onCreated={(folder, name) => {
+            setNewFolder(false);
+            s3.mutate();
+            navigate(href({ bucket, prefix: folder }));
+            toast({ title: `Folder “${name}” created` });
           }}
         />
       )}
