@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { checkSession, whoami, loginAs, isNotAdminDenial, type ExternalProviderInfo, type LoginAsResult } from '../../adminApi';
 import { getCredentials } from '../../s3client';
 import { plainError } from '../../plainError';
@@ -14,10 +14,22 @@ export interface AdminGate {
   setAuthed: (v: boolean) => void;
 }
 
+type GateSide = 'classic' | 'next';
+
+// A switch between a classic and a new Settings page remounts the gate: the next one starts from this answer.
+let handoff: { from: GateSide; at: string } | null = null;
+const here = () => window.location.pathname + window.location.search;
+
 /** The admin GUI session check: every Settings screen, classic or new, renders behind it. */
-export function useAdminGate(): AdminGate {
-  const [authed, setAuthed] = useState(false);
-  const [checkingSession, setCheckingSession] = useState(true);
+export function useAdminGate(side: GateSide): AdminGate {
+  // Only a gate of the other interface, mounted by the same navigation, takes the answer over.
+  const [trusted] = useState(() => {
+    const ok = handoff !== null && handoff.from !== side && handoff.at === here();
+    handoff = null;
+    return ok;
+  });
+  const [authed, setAuthed] = useState(trusted);
+  const [checkingSession, setCheckingSession] = useState(!trusted);
   const [externalProviders, setExternalProviders] = useState<ExternalProviderInfo[]>([]);
   const [accessDenied, setAccessDenied] = useState(false);
   const [s3BrowserSessionOnly, setS3BrowserSessionOnly] = useState(false);
@@ -26,7 +38,8 @@ export function useAdminGate(): AdminGate {
   // Check existing session on mount, or auto-login for IAM admins
   useEffect(() => {
     let cancelled = false;
-    setCheckingSession(true);
+    // A trusted start checks again quietly: no gate screen unless the answer changed.
+    if (!trusted) setCheckingSession(true);
     setAccessDenied(false);
     setS3BrowserSessionOnly(false);
 
@@ -44,6 +57,7 @@ export function useAdminGate(): AdminGate {
           if (info.user?.is_admin) {
             setAuthed(true);
           } else {
+            setAuthed(false);
             setAccessDenied(true);
           }
           setCheckingSession(false);
@@ -52,17 +66,20 @@ export function useAdminGate(): AdminGate {
         // An IAM user who is not an admin: the bootstrap password is not
         // theirs to know, so say what is true instead of asking for it.
         if (info.mode === 'iam' && info.user && !info.user.is_admin) {
+          setAuthed(false);
           setAccessDenied(true);
           setCheckingSession(false);
           return;
         }
         // Valid browser S3 session but no admin GUI cookie yet — still allow bootstrap / OAuth
         // login here (open-access and access-key connects both land here).
+        setAuthed(false);
         setS3BrowserSessionOnly(true);
         setCheckingSession(false);
         return;
       }
 
+      setAuthed(false);
       // In IAM mode, attempt auto-login with the current S3 credentials.
       // loginAs will succeed if the user is an IAM admin, or return 403 otherwise.
       if (info.mode === 'iam') {
@@ -77,8 +94,10 @@ export function useAdminGate(): AdminGate {
           if (result.ok) {
             setAuthed(true);
           } else if (isNotAdminDenial(result)) {
+            setAuthed(false);
             setAccessDenied(true);
           } else {
+            setAuthed(false);
             // Rate limit / server error: not an answer about the user. Show it
             // on the login gate instead of claiming "not an admin".
             setLoginError(result.error);
@@ -91,7 +110,14 @@ export function useAdminGate(): AdminGate {
     })();
 
     return () => { cancelled = true; };
-  }, []);
+  }, [trusted]);
+
+  // Leaving while signed in: a gate of the other interface at the new URL starts signed in.
+  const authedNow = useRef(authed);
+  authedNow.current = authed;
+  useEffect(() => () => {
+    handoff = authedNow.current ? { from: side, at: here() } : null;
+  }, [side]);
 
   return { authed, checkingSession, accessDenied, s3BrowserSessionOnly, externalProviders, loginError, setAuthed };
 }

@@ -129,7 +129,7 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
     }
   }, [rawSubPath, adminPath, navigate, search, unknownPath]);
 
-  const gate = useAdminGate();
+  const gate = useAdminGate('classic');
   const { authed } = gate;
   const [pendingGroupId, setPendingGroupId] = useState<number | null>(null);
   // YAML import/export modal state. Mode flips between 'import'

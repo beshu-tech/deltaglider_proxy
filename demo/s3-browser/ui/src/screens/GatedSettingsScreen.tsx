@@ -8,7 +8,7 @@ type Props = ComponentProps<typeof SettingsPage> & { onBack: () => void };
 
 /** The new Settings screen behind the classic admin sign-in. */
 export default function GatedSettingsScreen({ onBack, ...props }: Props) {
-  const gate = useAdminGate();
+  const gate = useAdminGate('next');
   const colors = useColors();
   if (!gate.authed || gate.checkingSession) {
     return (
