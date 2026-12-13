@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 
 /**
  * Where focus goes back to when a layer that opens now (a mode, a pane)
@@ -9,6 +9,24 @@ export function focusOpener(): HTMLElement | null {
   if (!(active instanceof HTMLElement) || active === document.body) return null;
   if (active.closest('.kit-popover')) return document.querySelector<HTMLElement>('button[aria-expanded="true"]');
   return active;
+}
+
+/**
+ * Mount inside a dialog: when it closes and focus is left on <body>, focus goes
+ * back to its opener. React may lift the page's `inert` after react-aria tries.
+ */
+export function ReturnFocus() {
+  const [opener] = useState(focusOpener);
+  useEffect(
+    () => () => {
+      queueMicrotask(() => {
+        const active = document.activeElement;
+        if ((active === null || active === document.body) && opener?.isConnected) opener.focus();
+      });
+    },
+    [opener],
+  );
+  return null;
 }
 
 /** Give focus back to `opener` when it is still in the page, else to `fallback`. */

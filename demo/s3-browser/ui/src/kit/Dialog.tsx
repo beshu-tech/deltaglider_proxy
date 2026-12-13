@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { Button } from './Button';
+import { ReturnFocus } from './focus';
 
 export interface DialogProps {
   isOpen: boolean;
@@ -63,6 +64,7 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
       <Modal className="kit-dialog">
         {/* A confirmation interrupts (alertdialog); a message or a reference does not. */}
         <RacDialog role={actionLabel ? 'alertdialog' : 'dialog'} className="kit-dialog__body">
+          <ReturnFocus />
           <form
             aria-busy={busy || undefined}
             className="kit-dialog__form"

@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { expect, onTestFinished, test, vi } from 'vitest';
-import { useFocusKeeper } from '../kit/focus';
+import { ReturnFocus, useFocusKeeper } from '../kit/focus';
 
 /** A list whose rows each have a link and a Delete button; the delete lands later, as a refetch does. */
 function List({ initial }: { initial: string[] }) {
@@ -137,4 +137,40 @@ test('a place the user left for another control is not taken back later', async 
   act(() => document.body.appendChild(document.createElement('div')));
   await settle();
   expect(document.body).toHaveFocus();
+});
+
+/** A layer that takes focus, then closes from a later task (as after a request). */
+function Layer({ after }: { after?: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>Opener</button>
+      <button type="button">Elsewhere</button>
+      {open && (
+        <div>
+          <ReturnFocus />
+          <button type="button" autoFocus onClick={() => window.setTimeout(() => { setOpen(false); after?.(); }, 10)}>Done</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+test('a closed layer gives focus back to its opener even when nothing else does', async () => {
+  const user = userEvent.setup();
+  render(<Layer />);
+  await user.click(screen.getByRole('button', { name: 'Opener' }));
+  await user.click(screen.getByRole('button', { name: 'Done' }));
+  await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Done' })).toBeNull());
+  await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Opener' })).toHaveFocus());
+});
+
+test('a closed layer leaves focus alone when the page already moved it', async () => {
+  const user = userEvent.setup();
+  render(<Layer after={() => screen.getByRole('button', { name: 'Elsewhere' }).focus()} />);
+  await user.click(screen.getByRole('button', { name: 'Opener' }));
+  await user.click(screen.getByRole('button', { name: 'Done' }));
+  await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Done' })).toBeNull());
+  await new Promise((r) => window.setTimeout(r, 30));
+  expect(screen.getByRole('button', { name: 'Elsewhere' })).toHaveFocus();
 });

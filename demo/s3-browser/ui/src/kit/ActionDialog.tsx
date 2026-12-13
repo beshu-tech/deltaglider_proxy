@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { Button } from './Button';
+import { ReturnFocus } from './focus';
 
 interface HeaderButton {
   label: string;
@@ -42,6 +43,7 @@ export function ActionDialog({ title, onEscape, cancel, action, describedBy, chi
     >
       <Modal className="kit-adialog">
         <RacDialog role="dialog" aria-describedby={describedBy} className="kit-dialog__body kit-adialog__body">
+          <ReturnFocus />
           <form
             className="kit-adialog__form"
             onSubmit={(e) => {

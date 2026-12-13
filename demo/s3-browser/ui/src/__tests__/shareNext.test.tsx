@@ -57,6 +57,17 @@ test('Copy Link signs for the chosen lifetime and the toast names the exact expi
   await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Share Link' })).toBeNull());
 });
 
+test('a copied link gives focus back to the Share… that opened the dialog', async () => {
+  const user = userEvent.setup();
+  showObjects(DELETER, { s3: { objects: [OBJ], inspectorObject: OBJ } });
+  const share = within(await screen.findByRole('complementary', { name: 'a.txt' })).getByRole('button', { name: 'Share…' });
+  await user.click(share);
+  const dialog = await screen.findByRole('dialog', { name: 'Share Link' });
+  await user.click(within(dialog).getByRole('button', { name: 'Copy Link' }));
+  await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Share Link' })).toBeNull());
+  await vi.waitFor(() => expect(share).toHaveFocus());
+});
+
 test('Custom refuses more than 7 days, and accepts 1 second', async () => {
   const user = userEvent.setup();
   showObjects(DELETER, { s3: { objects: [OBJ] } });
