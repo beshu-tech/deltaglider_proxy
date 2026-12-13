@@ -2,9 +2,8 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';
-import { ActionRow, BoxedGroup, LinkRow, SwitchRow } from '../kit/BoxedList';
+import { ActionRow, BoxedGroup, EntryRow, LinkRow, RadioRows, SwitchRow } from '../kit/BoxedList';
 import { Drawer } from '../kit/Drawer';
-import { RadioGroup, TextField } from '../kit/Field';
 import { SidebarTree } from '../kit/SidebarTree';
 import { StatusText } from '../kit/Status';
 
@@ -56,33 +55,39 @@ describe('boxed-list rows', () => {
 });
 
 describe('fields', () => {
-  test('a text field with an error is invalid and says why', async () => {
+  test('an entry row that is required and invalid says so, and its message is its description', async () => {
     const user = userEvent.setup();
     function Field() {
       const [v, setV] = useState('');
-      return <TextField label="Region" value={v} onChange={setV} description="The S3 region" errorMessage={v ? undefined : 'Enter a region'} />;
+      return (
+        <BoxedGroup captionId="region-note" caption={v ? 'The S3 region' : 'Enter a region'}>
+          <EntryRow label="Region" isRequired value={v} onChange={setV} describedBy="region-note" isInvalid={!v} />
+        </BoxedGroup>
+      );
     }
     render(<Field />);
     const box = screen.getByRole('textbox', { name: 'Region' });
+    expect(box).toBeRequired();
     expect(box).toHaveAttribute('aria-invalid', 'true');
-    expect(box).toHaveAccessibleDescription(/Enter a region/);
+    expect(box).toHaveAccessibleDescription('Enter a region');
     await user.type(box, 'fsn1');
     expect(box).not.toHaveAttribute('aria-invalid');
     expect(box).toHaveAccessibleDescription('The S3 region');
   });
 
-  test('radio options: one selected, arrow keys move the choice', async () => {
+  test('radio rows: one selected, it takes focus when asked, arrow keys move the choice', async () => {
     const user = userEvent.setup();
     function Kind() {
-      const [v, setV] = useState<'fs' | 's3'>('fs');
-      return <RadioGroup label="Type" value={v} onChange={setV} options={[{ value: 'fs', label: 'Local filesystem' }, { value: 's3', label: 'S3-compatible' }]} />;
+      const [v, setV] = useState<'fs' | 's3'>('s3');
+      return <RadioRows label="Type" autoFocus value={v} onChange={setV} options={[{ value: 'fs', label: 'Local filesystem' }, { value: 's3', label: 'S3-compatible' }]} />;
     }
     render(<Kind />);
     const group = screen.getByRole('radiogroup', { name: 'Type' });
+    const s3 = within(group).getByRole('radio', { name: 'S3-compatible' });
+    expect(s3).toBeChecked();
+    expect(s3).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
     expect(within(group).getByRole('radio', { name: 'Local filesystem' })).toBeChecked();
-    within(group).getByRole('radio', { name: 'Local filesystem' }).focus();
-    await user.keyboard('{ArrowDown}');
-    expect(within(group).getByRole('radio', { name: 'S3-compatible' })).toBeChecked();
   });
 });
 

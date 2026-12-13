@@ -162,13 +162,17 @@ export function ButtonRow({ leading, title, subtitle, onPress, isDisabled }: {
  * the box (validation, help) names its id in `describedBy`. `reveal` gives a
  * password field a Show button.
  */
-export function EntryRow({ label, value, onChange, mono, describedBy, isInvalid, autoFocus, password, isDisabled, placeholder, end }: {
+export function EntryRow({ label, value, onChange, onBlur, mono, describedBy, isInvalid, isRequired, autoFocus, password, isDisabled, placeholder, end }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  /** The user left the field (it counts as touched). */
+  onBlur?: () => void;
   mono?: boolean;
   describedBy?: string;
   isInvalid?: boolean;
+  /** The form cannot be sent while it is empty. */
+  isRequired?: boolean;
   autoFocus?: boolean;
   /** A secret: masked, with a Show button. */
   password?: { showLabel: string; hideLabel: string };
@@ -190,8 +194,10 @@ export function EntryRow({ label, value, onChange, mono, describedBy, isInvalid,
           type={password && !shown ? 'password' : 'text'}
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onBlur={onBlur}
           aria-describedby={describedBy}
           aria-invalid={isInvalid || undefined}
+          aria-required={isRequired || undefined}
           autoComplete={password ? 'new-password' : 'off'}
           spellCheck={false}
           autoFocus={autoFocus}
@@ -213,13 +219,14 @@ export function EntryRow({ label, value, onChange, mono, describedBy, isInvalid,
 }
 
 /** One of 3 or more options as a row: title and subtitle, a native dropdown at the end. */
-export function SelectRow<V extends string>({ title, subtitle, value, onChange, options, isDisabled }: {
+export function SelectRow<V extends string>({ title, subtitle, value, onChange, options, isDisabled, autoFocus }: {
   title: string;
   subtitle?: ReactNode;
   value: V;
   onChange: (value: V) => void;
   options: Array<{ value: V; label: string }>;
   isDisabled?: boolean;
+  autoFocus?: boolean;
 }) {
   const id = useId();
   return (
@@ -228,7 +235,7 @@ export function SelectRow<V extends string>({ title, subtitle, value, onChange, 
         <label htmlFor={id} className="kit-row__label">{title}</label>
         {subtitle !== undefined && <span className="kit-row__sub">{subtitle}</span>}
       </span>
-      <select id={id} className="kit-select" value={value} onChange={(e) => onChange(e.target.value as V)} disabled={isDisabled}>
+      <select id={id} className="kit-select" value={value} onChange={(e) => onChange(e.target.value as V)} disabled={isDisabled} autoFocus={autoFocus}>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
@@ -240,16 +247,18 @@ export function SelectRow<V extends string>({ title, subtitle, value, onChange, 
 }
 
 /** A few options as rows of a box (sentence capitalization); arrow keys move between them. */
-export function RadioRows<V extends string>({ label, value, onChange, options }: {
+export function RadioRows<V extends string>({ label, value, onChange, options, autoFocus }: {
   label: string;
   value: V;
   onChange: (value: V) => void;
   options: Array<{ value: V; label: string; subtitle?: string }>;
+  /** The selected option takes focus when the dialog opens. */
+  autoFocus?: boolean;
 }) {
   return (
     <RadioGroup aria-label={label} value={value} onChange={(v) => onChange(v as V)} className="kit-box">
       {options.map((o) => (
-        <Radio key={o.value} value={o.value} className="kit-row kit-row--choice">
+        <Radio key={o.value} value={o.value} autoFocus={autoFocus && o.value === value} className="kit-row kit-row--choice">
           <span className="kit-radio__dot" aria-hidden="true" />
           <RowText title={o.label} subtitle={o.subtitle} />
         </Radio>
