@@ -42,6 +42,12 @@ export default function SettingsPage(props: SettingsPageProps) {
   );
 }
 
+/** Only on the Users page, so other pages do not load the IAM mode; none while the YAML owns users. */
+function NewUserButton({ textHidden, onPress }: { textHidden: boolean; onPress: () => void }) {
+  const { readOnly } = useIamMode();
+  return readOnly ? null : <IconButton label="New User" icon="add" text="New User…" textHidden={textHidden} onPress={onPress} />;
+}
+
 function SettingsScreen({ route, search = '', version, navigate, onLogout, onShowShortcuts, onSessionExpired }: SettingsPageProps) {
   const narrow = useIsNarrow(BREAKPOINT.shell);
   const phone = useIsNarrow(BREAKPOINT.phone);
@@ -49,7 +55,6 @@ function SettingsScreen({ route, search = '', version, navigate, onLogout, onSho
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [about, setAbout] = useState(false);
   const [creatingUser, setCreatingUser] = useState(false);
-  const usersReadOnly = useIamMode().readOnly;
   const mainRef = useRef<HTMLElement>(null);
 
   // A new page: the drawer closes and focus goes to the view's heading.
@@ -94,9 +99,7 @@ function SettingsScreen({ route, search = '', version, navigate, onLogout, onSho
           start={
             <>
               {narrow && <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} />}
-              {route.page === 'users' && !usersReadOnly && (
-                <IconButton label="New User" icon="add" text="New User…" textHidden={phone} onPress={() => setCreatingUser(true)} />
-              )}
+              {route.page === 'users' && <NewUserButton textHidden={phone} onPress={() => setCreatingUser(true)} />}
             </>
           }
           center={phone ? <span className="kit-topbar__title">Settings</span> : <ViewSwitcher views={views} current="settings" />}

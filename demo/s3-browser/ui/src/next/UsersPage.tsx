@@ -477,7 +477,6 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           return (
             <ButtonRow
               key={`${i}-${where}`}
-              label={`${deny ? 'Deny' : 'Allow'} ${where}: ${ruleActionsText(p)}`}
               leading={<Badge tone={deny ? 'bad' : 'ok'}>{deny ? 'Deny' : 'Allow'}</Badge>}
               title={<span className="kit-mono">{where}</span>}
               subtitle={ruleActionsText(p)}
@@ -496,7 +495,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         caption={
           readOnly || others.length > 0 ? undefined : groupList.length === 0 ? (
             <>
-              No group exists yet. Create one on the <Link href={CLASSIC_GROUPS}>Groups page</Link>
+              There are no groups. Create one on the <Link href={CLASSIC_GROUPS}>Groups page</Link>
             </>
           ) : (
             'The user is in every group'

@@ -1,7 +1,8 @@
 /**
  * Render check of the opt-in screens (src/next/, `?ui=next`): each state of
  * Objects (listing, selection mode, details pane) and Settings (Backends list,
- * backend detail, Edit Connection dialog, narrow sidebar) at 390, 730 and 1280 px,
+ * backend detail, Edit Connection dialog, narrow sidebar; Users list, user
+ * detail, New User dialog and its secret step, Add Permission Rule dialog) at 390, 730 and 1280 px,
  * in the light and the dark theme. A state fails on horizontal page overflow,
  * a clipped cell, row or button (unless it is marked `data-truncate`),
  * overlapping siblings in a bar or row, a visible `hidden` element, a row menu
@@ -191,17 +192,24 @@ test('Objects screen: the URL holds the view, Back works, and the choice is reme
   await expect(page.locator('.next-app')).toHaveCount(0);
 });
 
+const PASSWORD = 'testpass';
+
+async function admin(baseURL: string | undefined) {
+  const ctx = await request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL ?? '' } });
+  expect((await ctx.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
+  return ctx;
+}
+
+async function signIn(page: Page, url: string) {
+  await page.goto(url);
+  await page.getByRole('textbox', { name: 'Admin password' }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+}
+
 test.describe('Settings', () => {
-  const PASSWORD = 'testpass';
   // Never contacted: probes are off in e2e, and an unresolvable host is not an SSRF refusal.
   const S3 = 'rc-s3';
   const LIST = '/_/admin/storage/backends?ui=next';
-
-  async function admin(baseURL: string | undefined) {
-    const ctx = await request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL ?? '' } });
-    expect((await ctx.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
-    return ctx;
-  }
 
   test.beforeAll(async ({ baseURL }) => {
     const ctx = await admin(baseURL);
@@ -217,12 +225,6 @@ test.describe('Settings', () => {
     await ctx.delete(`/_/api/admin/backends/${S3}`);
     await ctx.dispose();
   });
-
-  async function signIn(page: Page, url: string) {
-    await page.goto(url);
-    await page.getByRole('textbox', { name: 'Admin password' }).fill(PASSWORD);
-    await page.getByRole('button', { name: 'Sign In' }).click();
-  }
 
   for (const theme of THEMES) {
     for (const width of WIDTHS) {
@@ -296,5 +298,135 @@ test.describe('Settings', () => {
     await page.goto('/_/admin/storage/backends');
     await expect(page).not.toHaveURL(/ui=next/);
     await expect(page.locator('.next-app')).toHaveCount(0);
+  });
+});
+
+// Last in the file: an IAM user turns the open proxy into an IAM proxy until the last user is deleted.
+test.describe('Users', () => {
+  test.describe.configure({ mode: 'serial' });
+  const GROUP = 'rc-engineering';
+  const CI = 'rc-ci-uploader';
+  const LIST = '/_/admin/access/users?ui=next';
+  // Fixed test keys of a throwaway admin user: once a user exists, sign-in asks for keys.
+  const ADMIN_KEY = 'RCADMINKEY0001';
+  const ADMIN_SECRET = 'rc-admin-secret-0123456789abcdef';
+
+  async function signInWithKeys(page: Page, url: string) {
+    await page.goto(url);
+    await page.getByLabel('Access key ID', { exact: true }).fill(ADMIN_KEY);
+    await page.getByLabel('Secret access key', { exact: true }).fill(ADMIN_SECRET);
+    await page.getByRole('button', { name: /^Sign in$/i }).click();
+  }
+
+  test.beforeAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    const group = await ctx.post('/_/api/admin/groups', { data: { name: GROUP, description: '', permissions: [{ id: 0, effect: 'Allow', actions: ['read', 'list'], resources: ['*'] }] } });
+    expect(group.ok(), await group.text()).toBe(true);
+    const users = [
+      { name: CI, enabled: true, permissions: [{ id: 0, effect: 'Allow', actions: ['read', 'write', 'list'], resources: ['releases/firmware/*'] }, { id: 0, effect: 'Deny', actions: ['delete'], resources: ['releases/*'] }] },
+      { name: 'rc-backup-reader', enabled: false, permissions: [] },
+      { name: 'rc-a-very-long-user-name-that-has-to-truncate-in-the-table', enabled: true, permissions: [{ id: 0, effect: 'Allow', actions: ['read', 'list'], resources: ['*'] }] },
+      { name: 'rc-admin', enabled: true, access_key_id: ADMIN_KEY, secret_access_key: ADMIN_SECRET, permissions: [{ id: 0, effect: 'Allow', actions: ['*'], resources: ['*'] }] },
+    ];
+    for (const u of users) {
+      const res = await ctx.post('/_/api/admin/users', { data: u });
+      expect(res.ok(), await res.text()).toBe(true);
+      if (u.name === CI) {
+        const add = await ctx.post(`/_/api/admin/groups/${(await group.json()).id}/members`, { data: { user_id: (await res.json()).id } });
+        expect(add.ok(), await add.text()).toBe(true);
+      }
+    }
+    await ctx.dispose();
+  });
+
+  test.afterAll(async ({ baseURL }) => {
+    // Every user, also the ones the dialog created: no user returns the proxy to open access.
+    const ctx = await admin(baseURL);
+    for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await ctx.delete(`/_/api/admin/users/${u.id}`);
+    for (const g of (await (await ctx.get('/_/api/admin/groups')).json()) as Array<{ id: number; name: string }>) {
+      if (g.name === GROUP) await ctx.delete(`/_/api/admin/groups/${g.id}`);
+    }
+    await ctx.dispose();
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Users screens render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+
+        // 1. The list.
+        await signInWithKeys(page, LIST);
+        await expect(page.getByRole('heading', { level: 1, name: 'Users' })).toBeVisible({ timeout: 30_000 });
+        const table = page.getByRole('table', { name: 'Users' });
+        await expect(table.getByRole('link', { name: CI })).toBeVisible();
+        await expect(table.getByRole('row').filter({ hasText: 'rc-backup-reader' })).toContainText('Disabled');
+        await check(page, testInfo, `users-${tag}`);
+
+        // 2. The New User dialog, then its secret step in the same dialog.
+        await page.getByRole('button', { name: 'New User' }).click();
+        const dialog = page.getByRole('dialog', { name: 'New User' });
+        const create = dialog.getByRole('button', { name: 'Create User' });
+        await expect(create).toBeDisabled();
+        const name = `rc-new-${tag}`;
+        await dialog.getByRole('textbox', { name: 'Name' }).fill(name);
+        await dialog.getByRole('combobox', { name: 'Group' }).selectOption(GROUP);
+        await expect(dialog.getByText('Name is available')).toBeVisible();
+        await check(page, testInfo, `new-user-${tag}`);
+        await create.click();
+        const secret = page.getByRole('dialog', { name: 'User Created' });
+        await expect(secret.getByRole('button', { name: 'Show Secret Key' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('dialog')).toHaveCount(1);
+        await check(page, testInfo, `secret-step-${tag}`);
+        // Close asks once, in place; the second Close leaves.
+        await secret.getByRole('button', { name: 'Close' }).click();
+        const ask = page.getByRole('dialog', { name: 'Close Without the Secret Key?' });
+        await expect(ask).toBeVisible();
+        await ask.getByRole('button', { name: 'Close Without Saving' }).click();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(table.getByRole('link', { name })).toBeVisible();
+
+        // 3. The detail.
+        await table.getByRole('link', { name: CI }).click();
+        await expect(page).toHaveURL(new RegExp(`/_/admin/access/users/${CI}\\?ui=next$`));
+        await expect(page.getByRole('heading', { level: 1, name: CI })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 2, name: 'Permissions' })).toBeVisible();
+        await check(page, testInfo, `user-${tag}`);
+
+        // 4. The Add Permission Rule dialog, with its sentence.
+        await page.getByRole('button', { name: 'Add Permission Rule…' }).click();
+        const rule = page.getByRole('dialog', { name: 'Add Permission Rule' });
+        await rule.getByRole('textbox', { name: 'Bucket and prefix' }).fill('releases/firmware/widget-3000/*');
+        await rule.getByRole('checkbox', { name: /^Read/ }).focus();
+        await page.keyboard.press('Space');
+        await expect(rule).toContainText(`${CI} can read under releases/firmware/widget-3000/`);
+        await check(page, testInfo, `add-rule-${tag}`);
+        await rule.getByRole('button', { name: 'Cancel' }).click();
+        await expect(rule).toBeHidden();
+      });
+    }
+  }
+
+  test('Users: the URL holds the view, and Back works', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signInWithKeys(page, `${LIST}&q=ci-up`);
+    const table = page.getByRole('table', { name: 'Users' });
+    await expect(table.getByRole('link', { name: CI })).toBeVisible({ timeout: 30_000 });
+    await expect(table.getByRole('link', { name: 'rc-backup-reader' })).toHaveCount(0);
+    await expect(page.getByRole('searchbox', { name: 'Filter users' })).toHaveValue('ci-up');
+
+    await table.getByRole('link', { name: CI }).click();
+    await expect(page.getByRole('heading', { level: 1, name: CI })).toBeVisible();
+    await page.getByRole('navigation', { name: 'Location' }).getByRole('link', { name: 'Users' }).click();
+    await expect(page).toHaveURL(/\/_\/admin\/access\/users\?ui=next$/);
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1, name: CI })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('searchbox', { name: 'Filter users' })).toHaveValue('ci-up');
+
+    // A user the server does not know is a page, not a crash.
+    await page.goto('/_/admin/access/users/no-such-user?ui=next');
+    await expect(page.getByText('No User Named “no-such-user”')).toBeVisible({ timeout: 30_000 });
   });
 });

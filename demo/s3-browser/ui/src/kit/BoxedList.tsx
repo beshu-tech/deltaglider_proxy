@@ -139,10 +139,9 @@ export function PropertyRow({ label, value, below, mono, action }: {
 
 /**
  * A row that opens a dialog for its item (a rule): a leading badge, a title
- * and a quiet subtitle, and a chevron. `label` is its accessible name.
+ * and a quiet subtitle, and a chevron. Its visible text is its accessible name.
  */
-export function ButtonRow({ label, leading, title, subtitle, onPress, isDisabled }: {
-  label: string;
+export function ButtonRow({ leading, title, subtitle, onPress, isDisabled }: {
   leading?: ReactNode;
   title: ReactNode;
   subtitle?: ReactNode;
@@ -150,7 +149,7 @@ export function ButtonRow({ label, leading, title, subtitle, onPress, isDisabled
   isDisabled?: boolean;
 }) {
   return (
-    <RacButton className="kit-row kit-row--button" aria-label={label} onPress={onPress} isDisabled={isDisabled}>
+    <RacButton className="kit-row kit-row--button" onPress={onPress} isDisabled={isDisabled}>
       {leading}
       <RowText title={title} subtitle={subtitle} />
       <span className="kit-row__chevron">

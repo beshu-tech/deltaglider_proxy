@@ -448,10 +448,11 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
           }}
           options={ACTION_CHOICES.map((c) => ({ ...c, isDisabled: c.value === 'admin' && scoped }))}
         />
+        {scoped && <p className="kit-group__caption">Admin needs a whole bucket: it creates and deletes buckets</p>}
         <p className="kit-group__caption">{valid ? <StatusText tone="ok">{sentence}</StatusText> : sentence}</p>
       </section>
 
-      <BoxedGroup caption={scoped ? 'Admin needs a whole bucket: it creates and deletes buckets' : undefined}>
+      <BoxedGroup>
         <ExpanderRow title="Conditions" value={conditionCount === 0 ? 'None' : String(conditionCount)}>
           <EntryRow
             label="Source addresses"
