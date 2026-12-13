@@ -1235,3 +1235,19 @@
 .kit-badge[data-tone='bad'] {
   background: var(--kit-destructive-soft);
 }
+
+/* ── Touch: every kit control is a 44 px target (after the base rules, so it wins) ── */
+@media (pointer: coarse) {
+  .kit-menu__item,
+  .kit-sort {
+    min-height: 44px;
+  }
+  .kit-table__cell--control {
+    padding-inline: 0;
+  }
+  .kit-table__cell--control > .kit-checkbox {
+    width: 100%;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
