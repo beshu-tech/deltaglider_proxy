@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The delayed delete of the new interface (#216): a delete job that waits
+//! `delay_secs` before it runs, so that Undo (a cancel of the job) can stop
+//! it. Each key may carry the ETag the browser saw: an object written again
+//! during the delay is kept and reported as changed. S3 client deletes stay
+//! immediate.
+
+use crate::common;
+
+use common::{admin_http_client, TestServer};
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+
+async fn put(http: &common::S3Http, ep: &str, bucket: &str, key: &str, body: Vec<u8>) -> String {
+    let r = http
+        .put(format!("{ep}/{bucket}/{key}"))
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "PUT {key}: {}", r.status());
+    etag_of(http, ep, bucket, key)
+        .await
+        .expect("the object exists")
+}
+
+/// The object's ETag, `None` when it does not exist.
+async fn etag_of(http: &common::S3Http, ep: &str, bucket: &str, key: &str) -> Option<String> {
+    let r = http
+        .head(format!("{ep}/{bucket}/{key}"))
+        .send()
+        .await
+        .unwrap();
+    match r.status().as_u16() {
+        404 => None,
+        200 => Some(r.headers()["etag"].to_str().unwrap().to_string()),
+        s => panic!("HEAD {key}: {s}"),
+    }
+}
+
+/// Start a delayed delete of `keys` as `client`: the start answer.
+async fn start_delayed(client: &reqwest::Client, ep: &str, params: Value) -> (u16, Value) {
+    let resp = common::start_job(client, ep, "delete", params).await;
+    let status = resp.status().as_u16();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    (status, body)
+}
+
+async fn start_delayed_ok(client: &reqwest::Client, ep: &str, params: Value) -> (i64, i64) {
+    let (status, body) = start_delayed(client, ep, params).await;
+    assert_eq!(status, 202, "{body}");
+    (
+        body["job_id"].as_i64().expect("job_id"),
+        body["not_before"].as_i64().expect("not_before"),
+    )
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+/// Wait until `key` is gone; panics after `secs`.
+async fn wait_gone(http: &common::S3Http, ep: &str, bucket: &str, key: &str, secs: u64) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while etag_of(http, ep, bucket, key).await.is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "{key} was not deleted in {secs}s"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn deleted_events(outbox: &Value, key: &str) -> usize {
+    outbox["rows"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter(|e| e["kind"] == "ObjectDeleted" && e["key"] == key)
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// The start validates the delay: a delay above the limit is refused, and a
+/// delay answers the time before which the job does not run.
+#[tokio::test]
+async fn a_delayed_delete_answers_its_not_before_and_refuses_a_long_delay() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    put(&http, &ep, bucket, "a.txt", b"x".to_vec()).await;
+    let (status, body) = start_delayed(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["a.txt"], "delay_secs": 100_000 }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = start_delayed(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["a.txt"], "etags": { "other.txt": "\"x\"" } }),
+    )
+    .await;
+    assert_eq!(status, 400, "an ETag of a key that is not selected: {body}");
+    let before = unix_now();
+    let (id, not_before) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["a.txt"], "delay_secs": 30 }),
+    )
+    .await;
+    assert!(
+        (before + 30..=unix_now() + 30).contains(&not_before),
+        "{not_before}"
+    );
+    let job: Value = admin
+        .get(format!("{ep}/_/api/admin/objects/jobs/{id}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(job["job"]["status"], "queued", "{job}");
+    assert_eq!(job["job"]["not_before"], not_before, "{job}");
+}
+
+/// Acceptance 1: Undo inside the delay. The object keeps its ETag and no
+/// `ObjectDeleted` event is recorded, also after the delay has passed.
+#[tokio::test]
+async fn undo_inside_the_delay_keeps_the_object_and_records_no_event() {
+    let server = TestServer::builder()
+        .extra_yaml_section("advanced", common::OUTBOX_READER_YAML)
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    let etag = put(&http, &ep, bucket, "keep/a.txt", b"payload".to_vec()).await;
+    let (id, not_before) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["keep/a.txt"], "etags": { "keep/a.txt": etag }, "delay_secs": 2, "expected": 1 }),
+    )
+    .await;
+    let undo = admin
+        .post(format!("{ep}/_/api/admin/objects/jobs/{id}/cancel"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(undo.status().as_u16(), 200);
+    let undo: Value = undo.json().await.unwrap();
+    assert_eq!(undo["status"], "cancelled", "{undo}");
+
+    // A control delete that starts after the delay and ends: the worker ran
+    // past `not_before` and did not run the cancelled job.
+    put(&http, &ep, bucket, "control.txt", b"c".to_vec()).await;
+    while unix_now() <= not_before + 1 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let control = common::start_job_ok(
+        &admin,
+        &ep,
+        "delete",
+        json!({ "bucket": bucket, "keys": ["control.txt"] }),
+    )
+    .await;
+    common::wait_for_bulk_job(&admin, &ep, control).await;
+    let outbox = common::wait_for_outbox(&admin, &ep, |rows| {
+        rows.iter()
+            .any(|e| e["kind"] == "ObjectDeleted" && e["key"] == "control.txt")
+    })
+    .await;
+
+    assert_eq!(etag_of(&http, &ep, bucket, "keep/a.txt").await, Some(etag));
+    assert_eq!(deleted_events(&outbox, "keep/a.txt"), 0, "{outbox}");
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    assert_eq!(job["job"]["status"], "cancelled", "{job}");
+    assert_eq!(job["job"]["started_at"], Value::Null, "{job}");
+}
+
+/// Acceptance 2: no Undo. The object exists during the delay; after it the
+/// object is gone, and the folder's `reference.bin` is reclaimed with its
+/// last delta.
+#[tokio::test]
+async fn without_undo_the_delete_runs_after_the_delay_and_reclaims_the_reference() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    let base = common::generate_binary(64 * 1024, 7);
+    let mut keys = Vec::new();
+    let mut etags = serde_json::Map::new();
+    for i in 0..3 {
+        let key = format!("rel/v{i}.zip");
+        let body = common::mutate_binary(&base, 0.01 * (i + 1) as f64);
+        let etag = put(&http, &ep, bucket, &key, body).await;
+        etags.insert(key.clone(), json!(etag));
+        keys.push(key);
+    }
+    let data = server.data_dir().expect("filesystem backend").to_path_buf();
+    let references = || {
+        walk(&data)
+            .into_iter()
+            .filter(|p| p.ends_with("reference.bin") && p.to_string_lossy().contains("/rel/"))
+            .count()
+    };
+    assert_eq!(references(), 1, "the deltas share one reference");
+
+    let (id, not_before) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": keys, "etags": etags, "delay_secs": 2, "expected": 3 }),
+    )
+    .await;
+    for key in &keys {
+        assert!(
+            etag_of(&http, &ep, bucket, key).await.is_some(),
+            "{key} is deleted only after the delay"
+        );
+    }
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    assert_eq!(job["job"]["status"], "completed", "{job}");
+    assert_eq!(job["job"]["objects_done"], 3, "{job}");
+    assert!(
+        job["job"]["started_at"].as_i64().unwrap() >= not_before,
+        "the job started before not_before: {job}"
+    );
+    for key in &keys {
+        assert_eq!(etag_of(&http, &ep, bucket, key).await, None, "{key}");
+    }
+    assert_eq!(
+        references(),
+        0,
+        "the empty folder's reference.bin is reclaimed"
+    );
+}
+
+fn walk(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Acceptance 3: the client that started the delete goes away during the
+/// delay (a closed tab). The delete still runs on the server.
+#[tokio::test]
+async fn the_delete_runs_when_the_client_is_gone() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let etag = put(&http, &ep, bucket, "gone.txt", b"x".to_vec()).await;
+    {
+        let tab = admin_http_client(&ep).await;
+        start_delayed_ok(
+            &tab,
+            &ep,
+            json!({ "bucket": bucket, "keys": ["gone.txt"], "etags": { "gone.txt": etag }, "delay_secs": 1 }),
+        )
+        .await;
+        // The client and its connections end here.
+    }
+    wait_gone(&http, &ep, bucket, "gone.txt", 30).await;
+}
+
+/// Acceptance 4: the proxy restarts during the delay. The job is kept: it
+/// does not run before `not_before`, and it runs once.
+#[tokio::test]
+async fn a_restart_during_the_delay_keeps_the_job_and_runs_it_once() {
+    let mut server = TestServer::builder()
+        .extra_yaml_section("advanced", common::OUTBOX_READER_YAML)
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let http = server.http();
+    let etag = put(&http, &ep, &bucket, "r/a.txt", b"x".to_vec()).await;
+    let admin = admin_http_client(&ep).await;
+    let (id, not_before) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["r/a.txt"], "etags": { "r/a.txt": etag }, "delay_secs": 6, "expected": 1 }),
+    )
+    .await;
+    server.respawn_with_env(&[]).await;
+    let http = server.http();
+    if unix_now() < not_before {
+        assert!(
+            etag_of(&http, &ep, &bucket, "r/a.txt").await.is_some(),
+            "the delete ran before not_before"
+        );
+    }
+    wait_gone(&http, &ep, &bucket, "r/a.txt", 30).await;
+    let admin = admin_http_client(&ep).await;
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    assert_eq!(job["job"]["status"], "completed", "{job}");
+    assert_eq!(job["job"]["objects_done"], 1, "{job}");
+    assert!(
+        job["job"]["started_at"].as_i64().unwrap() >= not_before,
+        "{job}"
+    );
+    let outbox = common::wait_for_outbox(&admin, &ep, |rows| {
+        rows.iter()
+            .any(|e| e["kind"] == "ObjectDeleted" && e["key"] == "r/a.txt")
+    })
+    .await;
+    assert_eq!(deleted_events(&outbox, "r/a.txt"), 1, "ran once: {outbox}");
+}
+
+/// Acceptance 5: the key is written again during the delay. The new object
+/// survives, and the job reports the key as changed.
+#[tokio::test]
+async fn an_overwrite_during_the_delay_survives_and_is_reported_as_changed() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    let old = put(&http, &ep, bucket, "w/a.txt", b"old".to_vec()).await;
+    let other = put(&http, &ep, bucket, "w/b.txt", b"b".to_vec()).await;
+    let (id, _) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["w/a.txt", "w/b.txt"], "etags": { "w/a.txt": old, "w/b.txt": other }, "delay_secs": 2, "expected": 2 }),
+    )
+    .await;
+    let new = put(&http, &ep, bucket, "w/a.txt", b"new bytes".to_vec()).await;
+    assert_ne!(new, old);
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    assert_eq!(etag_of(&http, &ep, bucket, "w/a.txt").await, Some(new));
+    assert_eq!(etag_of(&http, &ep, bucket, "w/b.txt").await, None);
+    assert_eq!(job["job"]["objects_done"], 1, "{job}");
+    assert_eq!(job["job"]["objects_skipped_changed"], 1, "{job}");
+    let failures = job["failures"].as_array().unwrap();
+    assert!(
+        failures
+            .iter()
+            .any(|f| f["key"] == "w/a.txt" && f["error"].as_str().unwrap().contains("changed")),
+        "{job}"
+    );
+}
+
+/// Acceptance 6: the user loses the delete permission during the delay. No
+/// key is deleted.
+#[tokio::test]
+async fn a_lost_delete_permission_during_the_delay_deletes_nothing() {
+    let server = TestServer::builder().build().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    let resp = admin
+        .post(format!("{ep}/_/api/admin/users"))
+        .json(&json!({
+            "name": "dana",
+            "permissions": [{
+                "actions": ["read", "write", "delete", "list"],
+                "resources": [format!("{bucket}/dana/*")]
+            }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 201);
+    let user: Value = resp.json().await.unwrap();
+    let dana = reqwest::Client::builder()
+        .cookie_store(true)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let resp = dana
+        .post(format!("{ep}/_/api/admin/session/browser-connect"))
+        .json(&json!({
+            "access_key_id": user["access_key_id"],
+            "secret_access_key": user["secret_access_key"],
+            "endpoint": ep,
+            "bucket": "",
+            "region": "us-east-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let keys = ["dana/a.txt", "dana/b.txt"];
+    let mut etags = serde_json::Map::new();
+    for key in keys {
+        etags.insert(
+            key.into(),
+            json!(put(&http, &ep, bucket, key, b"x".to_vec()).await),
+        );
+    }
+    let (id, _) = start_delayed_ok(
+        &dana,
+        &ep,
+        json!({ "bucket": bucket, "keys": keys, "etags": etags, "delay_secs": 3, "expected": 2 }),
+    )
+    .await;
+    let before = common::get_iam_version(&admin, &ep).await;
+    let resp = admin
+        .put(format!("{ep}/_/api/admin/users/{}", user["id"]))
+        .json(&json!({ "permissions": [{
+            "actions": ["read", "list"],
+            "resources": [format!("{bucket}/dana/*")]
+        }] }))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success(), "{}", resp.status());
+    common::wait_for_iam_rebuild(&admin, &ep, before).await;
+
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    for key in keys {
+        assert!(
+            etag_of(&http, &ep, bucket, key).await.is_some(),
+            "{key} was deleted: {job}"
+        );
+    }
+    assert_eq!(job["job"]["objects_done"], 0, "{job}");
+}
+
+/// Acceptance 7: at disk level critical the delayed delete still runs (a
+/// delete frees space).
+#[tokio::test]
+async fn at_disk_level_critical_the_delayed_delete_runs() {
+    common::expect_server_errors("level critical refuses the write that this test tries");
+    let spool = tempfile::TempDir::new().unwrap();
+    let mut server = TestServer::builder()
+        .env("DGP_SPOOL_DIR", &spool.path().display().to_string())
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let etag = put(&server.http(), &ep, &bucket, "full/a.txt", b"data".to_vec()).await;
+    server
+        .respawn_with_env(&[("DGP_TEST_DISK_MONITOR_FREE_PERCENT", "3")])
+        .await;
+    let http = server.http();
+    let refused = http
+        .put(format!("{ep}/{bucket}/full/new.jpg"))
+        .body(vec![0u8; 100])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status().as_u16(), 503, "the disk is critical");
+    let admin = admin_http_client(&ep).await;
+    let (id, _) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["full/a.txt"], "etags": { "full/a.txt": etag }, "delay_secs": 1, "expected": 1 }),
+    )
+    .await;
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    assert_eq!(job["job"]["status"], "completed", "{job}");
+    assert_eq!(etag_of(&http, &ep, &bucket, "full/a.txt").await, None);
+}
+
+/// Acceptance 8: S3 client deletes stay immediate and final: the object is
+/// gone when the response comes, and no job is queued.
+#[tokio::test]
+async fn s3_client_deletes_stay_immediate() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    put(&http, &ep, bucket, "s3/a.txt", b"x".to_vec()).await;
+    put(&http, &ep, bucket, "s3/b.txt", b"x".to_vec()).await;
+    let del = http
+        .delete(format!("{ep}/{bucket}/s3/a.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status().as_u16(), 204);
+    assert_eq!(etag_of(&http, &ep, bucket, "s3/a.txt").await, None);
+    let s3 = server.s3_client().await;
+    let out = s3
+        .delete_objects()
+        .bucket(bucket)
+        .delete(
+            aws_sdk_s3::types::Delete::builder()
+                .objects(
+                    aws_sdk_s3::types::ObjectIdentifier::builder()
+                        .key("s3/b.txt")
+                        .build()
+                        .unwrap(),
+                )
+                .build()
+                .unwrap(),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(out.deleted().len(), 1);
+    assert_eq!(etag_of(&http, &ep, bucket, "s3/b.txt").await, None);
+    let status: Value = admin
+        .get(format!("{ep}/_/api/admin/jobs/bucket/{bucket}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["bulk"], json!([]), "no job: {status}");
+}

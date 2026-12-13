@@ -16,6 +16,12 @@
 //! the admin API (per-key permission check, events, reference reclaim).
 //! The principal is checked again on every page: a user who is disabled
 //! or loses the permission stops the job.
+//!
+//! A delayed delete (#216, the Undo of the new interface) is the same job,
+//! queued with a `not_before` time: no worker claims it before then, and a
+//! cancel in the meantime (Undo) settles it before any key goes. Its keys
+//! may carry the ETag the browser saw: an object written again during the
+//! wait is kept and counted as changed.
 
 use std::sync::Arc;
 
@@ -42,6 +48,11 @@ const PAGE_KEYS: usize = 1000;
 pub const MAX_KEYS: usize = 10_000;
 /// The most folders one job may name.
 pub const MAX_PREFIXES: usize = 1_000;
+/// The longest wait of a delayed delete, in seconds.
+pub const MAX_DELAY_SECS: u64 = 60;
+/// The failure entry of a key kept because its object changed.
+pub const CHANGED_ERROR: &str =
+    "changed: the object was written again after the delete was requested, so it was kept";
 
 /// The job row's params.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +66,20 @@ pub struct DeleteParams {
     /// has counted more.
     #[serde(default)]
     pub expected: u64,
+    /// The ETag the browser saw, for some of `keys`: such a key goes only
+    /// while the object still has it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub etags: std::collections::BTreeMap<String, String>,
+}
+
+/// Pure: whether a stored ETag is the one the browser saw. Quotes and a
+/// weak `W/` mark do not count.
+pub fn same_etag(stored: &str, seen: &str) -> bool {
+    fn bare(etag: &str) -> &str {
+        let etag = etag.trim();
+        etag.strip_prefix("W/").unwrap_or(etag).trim_matches('"')
+    }
+    !bare(seen).is_empty() && bare(stored) == bare(seen)
 }
 
 /// Parse the job row's params JSON.
@@ -355,7 +380,8 @@ impl WalkStep for DeleteStep<'_> {
         let actor = self.actor.as_ref().expect("begin_page built the actor");
         let bucket = &self.job.bucket;
         let permit = self.permit.as_ref().expect("begin_page admitted the page");
-        run_bulk_delete(self.state, permit, bucket, paths, actor, &|_| {}).await
+        let etags = &self.params.etags;
+        run_bulk_delete(self.state, permit, bucket, paths, etags, actor, &|_| {}).await
     }
 
     async fn settle(&mut self, _paths: &Self::Item, answer: Self::Done) -> Result<(), Stop> {
@@ -369,8 +395,21 @@ impl WalkStep for DeleteStep<'_> {
         }
         self.c.done += answer.deleted as i64;
         self.c.failed += answer.failed as i64;
+        self.c.skipped += answer.changed.len() as i64;
         for f in &answer.failures {
             record_failure(self.db, self.job.id, &f.key, &f.error).await?;
+        }
+        for key in &answer.changed {
+            if let Err(e) = self
+                .db
+                .lock()
+                .await
+                .jobs()
+                .oneoff_count_changed(self.job.id)
+            {
+                tracing::warn!("delete job #{}: changed count failed: {e}", self.job.id);
+            }
+            record_failure(self.db, self.job.id, key, CHANGED_ERROR).await?;
         }
         Ok(())
     }
@@ -430,6 +469,7 @@ mod tests {
                 keys: vec!["b.txt".into()],
                 principal,
                 expected: 3,
+                etags: [("b.txt".to_string(), "\"abc\"".to_string())].into(),
             };
             assert_eq!(
                 parse_params(&serde_json::to_string(&p).unwrap()).unwrap(),
@@ -448,6 +488,27 @@ mod tests {
             skip: 0,
         };
         assert_eq!(Cursor::parse(Some(&c.token())), c);
+    }
+
+    #[test]
+    fn an_etag_matches_with_or_without_quotes_and_never_when_empty() {
+        for (stored, seen, same) in [
+            ("\"abc\"", "\"abc\"", true),
+            ("\"abc\"", "abc", true),
+            ("\"abc-3\"", "W/\"abc-3\"", true),
+            ("\"abc\"", "\"abd\"", false),
+            ("\"abc\"", "", false),
+            ("\"\"", "\"\"", false),
+        ] {
+            assert_eq!(same_etag(stored, seen), same, "{stored} vs {seen}");
+        }
+    }
+
+    /// A row written before `etags` existed still parses (no ETag checks).
+    #[test]
+    fn a_row_without_etags_parses() {
+        let row = r#"{"prefixes":[],"keys":["a"],"principal":{"type":"open"}}"#;
+        assert!(parse_params(row).unwrap().etags.is_empty());
     }
 
     #[test]

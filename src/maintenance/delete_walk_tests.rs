@@ -71,6 +71,7 @@ impl Env {
             keys: keys.to_vec(),
             principal: Principal::Open,
             expected: 0,
+            etags: Default::default(),
         };
         let db = self.db.lock().await;
         let id = db

@@ -378,6 +378,7 @@ jobs:
             filters: >-
               admin_bulk_objects_test::
               admin_object_search_test::
+              delayed_delete_test::
               admission_test::
               atomic_writes_gate_test::
               backend_capability_gate_test::

@@ -107,6 +107,45 @@ impl JobStore<'_> {
         }
     }
 
+    /// [`JobStore::oneoff_create`] of a job that no worker claims before
+    /// `not_before` (a delayed delete, #216): the lease columns hold the
+    /// wait, as for a deferral ([`JobStore::oneoff_defer`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn oneoff_create_not_before(
+        &self,
+        kind: &str,
+        bucket: &str,
+        initial_phase: &str,
+        params_json: Option<&str>,
+        origin: &str,
+        now: i64,
+        not_before: i64,
+    ) -> Result<Option<i64>, ConfigDbError> {
+        use crate::config_db::{classify_sqlite_error, SqliteErrorClass};
+        let scope = serde_json::json!({ "bucket": bucket }).to_string();
+        match self.conn().execute(
+            "INSERT INTO job_runs
+                (kind, origin, scope, params, status, phase, created_at, updated_at,
+                 lease_owner, lease_expires_at)
+             VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
+            params![
+                kind,
+                origin,
+                scope,
+                params_json,
+                initial_phase,
+                now,
+                now,
+                super::DEFERRED_OWNER,
+                not_before
+            ],
+        ) {
+            Ok(_) => Ok(Some(self.conn().last_insert_rowid())),
+            Err(e) if classify_sqlite_error(&e) == SqliteErrorClass::Conflict => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Every active one-off, plus the newest `limit`, newest first.
     pub fn oneoff_list(&self, limit: usize) -> Result<Vec<JobRun>, ConfigDbError> {
         let mut stmt = self.conn().prepare(&format!(
@@ -519,13 +558,20 @@ impl JobStore<'_> {
         let n = self.conn().execute(
             &format!(
                 "UPDATE job_runs
-                    SET status = {}, lease_owner = 'deferred', lease_expires_at = ?1,
+                    SET status = {}, lease_owner = ?6, lease_expires_at = ?1,
                         note = ?2, updated_at = ?3
                   WHERE id = ?4 AND {ONEOFF} AND status IN {} AND lease_owner = ?5",
                 case_sql(RunEvent::HandBack),
                 from_sql(RunEvent::HandBack)
             ),
-            params![not_before, why, current_unix_seconds(), id, owner],
+            params![
+                not_before,
+                why,
+                current_unix_seconds(),
+                id,
+                owner,
+                super::DEFERRED_OWNER
+            ],
         )?;
         Ok(n > 0)
     }

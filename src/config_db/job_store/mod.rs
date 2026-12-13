@@ -148,6 +148,22 @@ pub struct JobRun {
     pub note: Option<String>,
 }
 
+/// The lease owner of a queued one-off that waits for a time: no worker
+/// claims it before its `lease_expires_at`.
+pub(crate) const DEFERRED_OWNER: &str = "deferred";
+
+impl JobRun {
+    /// The time before which no worker claims this queued one-off (a
+    /// deferral, or a delayed delete); `None` when it waits for nothing.
+    pub fn not_before(&self) -> Option<i64> {
+        (self.rule.is_none()
+            && self.status == RunStatus::Queued
+            && self.lease_owner.as_deref() == Some(DEFERRED_OWNER))
+        .then_some(self.lease_expires_at)
+        .flatten()
+    }
+}
+
 #[cfg(test)]
 impl JobRun {
     /// A one-off row for a pure test (no DB).

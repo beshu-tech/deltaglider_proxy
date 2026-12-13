@@ -76,6 +76,8 @@ mod conversion_marker_test;
 mod coordination_bucket_reserved_test;
 #[path = "coordination_lease_test.rs"]
 mod coordination_lease_test;
+#[path = "delayed_delete_test.rs"]
+mod delayed_delete_test;
 #[path = "delta_passthrough_test.rs"]
 mod delta_passthrough_test;
 #[path = "delta_test.rs"]

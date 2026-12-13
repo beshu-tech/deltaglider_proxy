@@ -78,6 +78,10 @@ pub struct DeleteResponse {
     pub deleted: usize,
     pub failed: usize,
     pub failures: Vec<DeleteFailure>,
+    /// Keys kept because the object is not the one the caller saw (its
+    /// ETag changed): neither deleted nor failed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -477,6 +481,14 @@ pub struct DeleteJobRequest {
     /// The browser's count of the objects to delete (shown as the total).
     #[serde(default)]
     pub expected: u64,
+    /// Wait this many seconds before the job runs, so that a cancel (Undo)
+    /// can stop it; 0 runs it at once.
+    #[serde(default)]
+    pub delay_secs: u64,
+    /// The ETag the browser saw for some of `keys`: such a key is deleted
+    /// only while the object still has it.
+    #[serde(default)]
+    pub etags: std::collections::BTreeMap<String, String>,
 }
 
 /// The answer of a job start: the run id, and its id in the jobs API.
@@ -484,12 +496,26 @@ pub struct DeleteJobRequest {
 pub struct JobStarted {
     pub job_id: i64,
     pub id: String,
+    /// A delayed job does not run before this time (unix seconds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_before: Option<i64>,
 }
 
 impl JobStarted {
     pub(crate) fn accepted(job_id: i64) -> (StatusCode, Json<Self>) {
+        Self::accepted_not_before(job_id, None)
+    }
+
+    fn accepted_not_before(job_id: i64, not_before: Option<i64>) -> (StatusCode, Json<Self>) {
         let id = format!("maintenance:{job_id}");
-        (StatusCode::ACCEPTED, Json(Self { job_id, id }))
+        (
+            StatusCode::ACCEPTED,
+            Json(Self {
+                job_id,
+                id,
+                not_before,
+            }),
+        )
     }
 }
 
@@ -515,6 +541,22 @@ pub(crate) async fn start_delete_job(
             job::MAX_PREFIXES
         )));
     }
+    if req.delay_secs > job::MAX_DELAY_SECS {
+        return Err(AdminError::invalid(format!(
+            "delay_secs is {}; the most is {}",
+            req.delay_secs,
+            job::MAX_DELAY_SECS
+        )));
+    }
+    if let Some(stray) = req
+        .etags
+        .keys()
+        .find(|k| !req.keys.iter().any(|key| key.as_str() == k.as_str()))
+    {
+        return Err(AdminError::invalid(format!(
+            "etags names '{stray}', which is not in keys"
+        )));
+    }
     let actor = BulkActor::for_session(state, session)?;
     for prefix in &req.prefixes {
         // Never the whole bucket, and only a folder.
@@ -538,13 +580,26 @@ pub(crate) async fn start_delete_job(
         keys: req.keys.iter().map(|k| k.to_string()).collect(),
         principal: session.principal(),
         expected: req.expected,
+        etags: req.etags,
     };
-    let job_id = create_bulk_job(state, job::KIND, &bucket, job::PHASE, &params, &actor).await?;
+    let not_before = (req.delay_secs > 0)
+        .then(|| crate::config_db::job_store::current_unix_seconds() + req.delay_secs as i64);
+    let job_id = create_bulk_job(
+        state,
+        job::KIND,
+        &bucket,
+        job::PHASE,
+        &params,
+        &actor,
+        not_before,
+    )
+    .await?;
     info!(
-        "bulk delete job #{job_id} on '{}': {} folders, {} objects, by {}",
+        "bulk delete job #{job_id} on '{}': {} folders, {} objects, delay {} s, by {}",
         &*bucket,
         req.prefixes.len(),
         req.keys.len(),
+        req.delay_secs,
         actor.label()
     );
     super::audit_log(
@@ -553,7 +608,7 @@ pub(crate) async fn start_delete_job(
         &format!("job:{job_id}"),
         headers,
     );
-    Ok(JobStarted::accepted(job_id))
+    Ok(JobStarted::accepted_not_before(job_id, not_before))
 }
 
 /// Kind `copy` / `move`: a selection of one bucket into a destination
@@ -615,7 +670,7 @@ pub(crate) async fn start_transfer_job(
         }
     }
     let kind = if moving { job::MOVE } else { job::COPY };
-    let job_id = create_bulk_job(state, kind, &source, job::PHASE, &params, &actor).await?;
+    let job_id = create_bulk_job(state, kind, &source, job::PHASE, &params, &actor, None).await?;
     let what = format!(
         "{} -> {}/{} items={}",
         &*source,
@@ -634,7 +689,8 @@ pub(crate) async fn start_transfer_job(
 }
 
 /// Queue a browser job on `bucket` (it holds no bucket: never refused by
-/// the one-active-job index) and wake the workers.
+/// the one-active-job index) and wake the workers. With `not_before`, no
+/// worker claims it before that time.
 async fn create_bulk_job(
     state: &Arc<crate::api::admin::AdminState>,
     kind: &str,
@@ -642,17 +698,30 @@ async fn create_bulk_job(
     phase: &str,
     params: &impl Serialize,
     actor: &BulkActor,
+    not_before: Option<i64>,
 ) -> Result<i64, AdminError> {
     let params = serde_json::to_string(params).expect("params serialize");
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
-    let created = db.lock().await.jobs().oneoff_create(
-        kind,
-        &bucket.to_ascii_lowercase(),
-        phase,
-        Some(&params),
-        actor.label(),
+    let (bucket, now) = (
+        bucket.to_ascii_lowercase(),
         crate::config_db::job_store::current_unix_seconds(),
-    )?;
+    );
+    let db = db.lock().await;
+    let created = match not_before {
+        Some(at) => db.jobs().oneoff_create_not_before(
+            kind,
+            &bucket,
+            phase,
+            Some(&params),
+            actor.label(),
+            now,
+            at,
+        ),
+        None => db
+            .jobs()
+            .oneoff_create(kind, &bucket, phase, Some(&params), actor.label(), now),
+    }?;
+    drop(db);
     let job_id =
         created.ok_or_else(|| AdminError::conflict(format!("the {kind} job was refused")))?;
     crate::maintenance::wake_workers(&state.s3_state.maintenance_notify);
@@ -747,6 +816,8 @@ enum KeyOutcome {
     Failed(String),
     /// Not tried: a maintenance job armed on the bucket first.
     Skipped,
+    /// Kept: the object's ETag is not the one the caller saw.
+    Changed,
 }
 
 /// Whether the response counts a key with this outcome as deleted (a key
@@ -768,11 +839,15 @@ fn counts_as_deleted(outcome: &crate::deltaglider::DeleteOutcome) -> bool {
 /// totals are the counts of the response.
 ///
 /// [`DynEngine::delete_batch`]: crate::deltaglider::DynEngine::delete_batch
+/// A key named in `etags` is deleted only while the stored object has that
+/// ETag (read under the object's write lock); otherwise it is kept and
+/// reported in [`DeleteResponse::changed`].
 pub(crate) async fn run_bulk_delete(
     s3: &Arc<AppState>,
     permit: &crate::maintenance::gate::Admitted,
     bucket: &str,
     keys: &[AdminObjectPath],
+    etags: &std::collections::BTreeMap<String, String>,
     actor: &BulkActor,
     on_progress: &(dyn Fn(DeleteProgress) + Send + Sync),
 ) -> DeleteResponse {
@@ -824,7 +899,15 @@ pub(crate) async fn run_bulk_delete(
             bucket,
             batch
                 .iter()
-                .map(|&i| DeleteItem::new(keys[i].as_str()))
+                .map(|&i| match etags.get(keys[i].as_str()) {
+                    Some(seen) => {
+                        let seen = seen.clone();
+                        DeleteItem::only_if(keys[i].as_str(), move |stored| {
+                            crate::maintenance::delete::same_etag(&stored.etag(), &seen)
+                        })
+                    }
+                    None => DeleteItem::new(keys[i].as_str()),
+                })
                 .collect(),
             DeleteHooks {
                 proceed: Some(&proceed),
@@ -846,8 +929,7 @@ pub(crate) async fn run_bulk_delete(
                 DeleteOutcome::Failed(e) => {
                     KeyOutcome::Failed(crate::api::S3Error::from(e).to_string())
                 }
-                // No condition: never refused.
-                DeleteOutcome::Changed => KeyOutcome::Failed("the key changed".to_string()),
+                DeleteOutcome::Changed => KeyOutcome::Changed,
             },
         ));
     }
@@ -870,6 +952,7 @@ fn delete_response(
         deleted: 0,
         failed: 0,
         failures: Vec::new(),
+        changed: Vec::new(),
     };
     let mut skip_reported = false;
     for (i, outcome) in outcomes {
@@ -879,6 +962,10 @@ fn delete_response(
                 continue;
             }
             KeyOutcome::Failed(error) => error,
+            KeyOutcome::Changed => {
+                res.changed.push(keys[i].to_string());
+                continue;
+            }
             KeyOutcome::Skipped if skip_reported => {
                 res.failed += 1;
                 continue;
@@ -2018,6 +2105,7 @@ mod tests {
                 crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
+                &Default::default(),
                 &BulkActor::Unrestricted,
                 &|_| {},
             )
@@ -2071,6 +2159,7 @@ mod tests {
                 crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
+                &Default::default(),
                 &BulkActor::Unrestricted,
                 &|_| {},
             )
@@ -2102,6 +2191,7 @@ mod tests {
                 crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
+                &Default::default(),
                 &BulkActor::Unrestricted,
                 &|_| {},
             )
@@ -2163,6 +2253,7 @@ mod tests {
                 crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
+                &Default::default(),
                 &BulkActor::Unrestricted,
                 &|_| {},
             )

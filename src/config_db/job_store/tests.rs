@@ -1369,6 +1369,48 @@ fn a_cancel_of_a_job_with_nothing_to_unwind_settles_at_once() {
     assert_eq!(job(&db, reencrypt).status, RunStatus::Cancelled);
 }
 
+/// A delayed one-off (#216) is queued, shows its `not_before`, is not
+/// claimed before it, comes due at it, and cancels at once while it waits.
+#[test]
+fn a_delayed_oneoff_waits_for_its_not_before() {
+    let db = db();
+    let now = 1_000;
+    let id = db
+        .jobs()
+        .oneoff_create_not_before("delete", "b", "deleting", None, "dana", now, now + 10)
+        .unwrap()
+        .unwrap();
+    let row = job(&db, id);
+    assert_eq!(row.status, RunStatus::Queued);
+    assert_eq!(row.not_before(), Some(now + 10));
+    assert!(claim(&db, "w", now).is_none());
+    assert!(claim(&db, "w", now + 10).is_none(), "not before not_before");
+    assert_eq!(db.jobs().oneoff_next_due_at(now).unwrap(), Some(now + 10));
+    assert_eq!(db.jobs().oneoff_requeue_abandoned().unwrap(), 0);
+    let claimed = claim(&db, "w", now + 11).expect("due after not_before");
+    assert_eq!((claimed.id, claimed.status), (id, RunStatus::Running));
+    assert_eq!(
+        claimed.not_before(),
+        None,
+        "a running job waits for nothing"
+    );
+
+    let undo = db
+        .jobs()
+        .oneoff_create_not_before("delete", "b", "deleting", None, "dana", now, now + 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        db.jobs().oneoff_request_cancel(undo).unwrap(),
+        CancelOutcome::CancelledImmediately
+    );
+    assert_eq!(job(&db, undo).status, RunStatus::Cancelled);
+    assert!(
+        claim(&db, "w", now + 60).is_none(),
+        "a cancelled job never runs"
+    );
+}
+
 #[test]
 fn finish_is_terminal_and_immutable() {
     let db = db();

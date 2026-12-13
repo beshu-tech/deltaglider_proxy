@@ -70,6 +70,10 @@ pub struct MaintenanceJobView {
     // error strings. The busy banner needs status/phase/counts only;
     // admins read errors via the admin-tier jobs API.
     pub triggered_by: Option<String>,
+    /// A queued job waits until this time (unix seconds): a delayed delete
+    /// waits for Undo, a deferred job for its gate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_before: Option<i64>,
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
@@ -78,6 +82,7 @@ pub struct MaintenanceJobView {
 impl From<JobRun> for MaintenanceJobView {
     fn from(j: JobRun) -> Self {
         let percent = display_percent(&j);
+        let not_before = j.not_before();
         Self {
             id: j.id,
             kind: j.kind,
@@ -96,6 +101,7 @@ impl From<JobRun> for MaintenanceJobView {
             writes_blocked: None,
             may_cancel: None,
             triggered_by: Some(j.origin),
+            not_before,
             created_at: j.created_at,
             started_at: j.started_at,
             finished_at: j.finished_at,
@@ -842,6 +848,7 @@ mod delete_view_tests {
                 keys: vec![],
                 principal: owner,
                 expected: 0,
+                etags: Default::default(),
             })
             .unwrap(),
         );
