@@ -514,7 +514,8 @@ function ObjectsScreen({
           onSort={onSort}
           rowProps={(r) => ({
             'data-row-key': r.rowKey,
-            'data-selected': s3.selectedKeys.has(r.rowKey) || (!r._isFolder && r.key === openKey) || undefined,
+            'data-selected': s3.selectedKeys.has(r.rowKey) || undefined,
+            'data-current': (!r._isFolder && r.key === openKey) || undefined,
             'data-cursor': cursorKey === r.rowKey || undefined,
             onClick: selectionMode
               ? (e) => {

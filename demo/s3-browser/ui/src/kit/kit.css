@@ -416,6 +416,9 @@
 .kit-sort {
   display: inline-flex;
   align-items: center;
+.kit-table__row[data-current] {
+  background: var(--kit-active);
+}
   gap: 4px;
   padding: 4px 8px;
   margin-inline: -8px;

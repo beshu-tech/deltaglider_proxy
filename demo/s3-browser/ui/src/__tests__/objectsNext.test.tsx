@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { IamPermission, WhoamiResponse } from '../adminApi';
 import { deriveBrowserCapabilities } from '../browserCapabilities';
 import ObjectsPage from '../next/ObjectsPage';
+import { objectRowKey } from '../rowKey';
 import { invalidateListBucketsCache } from '../s3client';
 import { deriveSessionCapabilities } from '../sessionCapabilities';
 import { mockBucketList } from '../test/buckets';
@@ -154,4 +155,21 @@ test('a bucket that does not exist offers no folder action, also not by the / ke
   expect(screen.queryByRole('button', { name: 'Folder Menu' })).toBeNull();
   await userEvent.setup().keyboard('/');
   expect(screen.queryByRole('searchbox')).toBeNull();
+});
+
+test('the row open in the details pane and a checked row have two looks', async () => {
+  show(DELETER, false, {
+    objects: [
+      { key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' },
+      { key: 'b.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' },
+    ],
+    inspectorObject: { key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' },
+    selectedKeys: new Set([objectRowKey('b.txt')]),
+  });
+  const open = (await screen.findByRole('checkbox', { name: 'Select a.txt' })).closest('tr')!;
+  const checked = screen.getByRole('checkbox', { name: 'Select b.txt' }).closest('tr')!;
+  expect(open).toHaveAttribute('data-current');
+  expect(open).not.toHaveAttribute('data-selected');
+  expect(checked).toHaveAttribute('data-selected');
+  expect(checked).not.toHaveAttribute('data-current');
 });

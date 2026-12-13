@@ -26,7 +26,8 @@ export interface DataTableProps<R, C extends string> {
   rowKey: (row: R) => string;
   sort: TableSort<C>;
   onSort: (next: TableSort<C>) => void;
-  rowProps?: (row: R) => HTMLAttributes<HTMLTableRowElement> & { 'data-selected'?: boolean; 'data-cursor'?: boolean };
+  /** `data-selected`: a checked row (accent tint); `data-current`: the row open in a pane (neutral fill). */
+  rowProps?: (row: R) => HTMLAttributes<HTMLTableRowElement> & { 'data-selected'?: boolean; 'data-current'?: boolean; 'data-cursor'?: boolean };
 }
 
 /** A sortable `<table>`: `aria-sort` on the sorted header, a `<button>` in each sortable header. */
