@@ -22,7 +22,8 @@ async function sources(dir: string): Promise<string[]> {
 test('only the bulk runner in browser/useBulkActions.ts starts bulk copy, move and delete jobs', async () => {
   const root = new URL('../', import.meta.url).pathname;
   const BULK_REQUEST = /\b(startTransferJob|startDeleteJob)\b/;
-  const ALLOWED = ['src/adminApi/bulkObjects.ts', 'src/browser/useBulkActions.ts', 'src/browser/transferJobs.ts'];
+  // The delete with Undo starts one small delayed job of listed objects: no folder to expand, no batches (#216).
+  const ALLOWED = ['src/adminApi/bulkObjects.ts', 'src/browser/useBulkActions.ts', 'src/browser/transferJobs.ts', 'src/next/useDelayedDelete.ts'];
   const hits: string[] = [];
   for (const f of await sources(root)) {
     const rel = f.replace(root, 'src/');
@@ -40,4 +41,7 @@ test('only the bulk runner in browser/useBulkActions.ts starts bulk copy, move a
   expect(await readFile(join(root, 'browser/transferJobs.ts'), 'utf8')).toMatch(/start: startTransferJob/);
   expect(hook).toMatch(/runTransferJob\(\s*action,[\s\S]{0,200}transferJobs,/);
   expect(hook).toMatch(/runBulk<BulkTransferOutcome>\(action[\s\S]{0,2500}runTransferJob\(/);
+  // The Undo hook starts only delayed jobs of objects, never of folders.
+  const undo = await readFile(join(root, 'next/useDelayedDelete.ts'), 'utf8');
+  expect(undo).toMatch(/startDeleteJob\(\{[\s\S]{0,200}prefixes: \[\],[\s\S]{0,200}delay_secs: UNDO_DELAY_SECS,/);
 });

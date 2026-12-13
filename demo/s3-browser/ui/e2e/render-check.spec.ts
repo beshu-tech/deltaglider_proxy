@@ -205,6 +205,25 @@ async function writeChecks(page: Page, site: WriteSite) {
   await slow.stop();
 }
 
+/** Answer delete-job starts with a job that does not exist, and its cancel with `cancelled`. Counts the cancels. */
+async function stubDeleteJob(page: Page) {
+  let cancels = 0;
+  const handler = async (route: Route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const reply = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (req.method() === 'POST' && path === '/_/api/admin/jobs') return reply({ job_id: 999_999, id: 'maintenance:999999', not_before: Math.floor(Date.now() / 1000) + 10 }, 202);
+    if (req.method() === 'POST' && path === '/_/api/admin/objects/jobs/999999/cancel') {
+      cancels += 1;
+      return reply({ status: 'cancelled' });
+    }
+    if (path === '/_/api/admin/objects/jobs/999999') return reply({ job: { id: 999_999, status: 'cancelled', objects_done: 0, objects_failed: 0 }, failures: [] });
+    return route.fallback();
+  };
+  await page.route('**/_/api/admin/**', handler);
+  return { cancels: () => cancels, stop: () => page.unroute('**/_/api/admin/**', handler) };
+}
+
 /**
  * Tab through the page (at most `max` stops, until focus comes back): every stop has a visible ring
  * (on itself, an ancestor or its kit box) with 3:1 against the background, and focus never sits on <body>.
@@ -784,15 +803,6 @@ test('Objects screen: a refused, a doubled and a slow write', async ({ page, bas
     await p.getByRole('menuitem', { name: item }).click();
     return key;
   };
-  await writeChecks(page, {
-    name: 'Delete Object',
-    path: new RegExp(`^/${BUCKET}/w-`),
-    open: async (p, run) => {
-      const key = await rowMenu(p, run, 'Delete…');
-      const dialog = p.getByRole('alertdialog', { name: `Delete “${key}”?` });
-      return { dialog, press: dialog.getByRole('button', { name: 'Delete Object' }) };
-    },
-  });
   for (const [item, verb] of [['Copy To…', 'Copy'], ['Move To…', 'Move']] as const)
     await writeChecks(page, {
       name: item,
@@ -1028,11 +1038,42 @@ test.describe('Objects states', () => {
           await page.keyboard.press('Escape');
           await expect(dialog).toBeHidden();
         }
+        // A selection with a folder asks first; objects alone go with Undo.
+        await page.getByRole('checkbox', { name: 'Select docs' }).focus();
+        await page.keyboard.press('Space');
         await page.getByRole('toolbar', { name: 'Actions for Selection' }).getByRole('button', { name: 'Delete…' }).click();
         await expect(page.getByRole('alertdialog')).toBeVisible();
         await check(page, testInfo, `objects-bulk-delete-${tag}`);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('alertdialog')).toHaveCount(0);
+        await page.keyboard.press('Escape');
+
+        // Delete with Undo: the row goes, the toast is announced, Ctrl+Z brings the row back.
+        // The job answers are stubbed here, so a slow check never lets a real delete run.
+        const fakeJob = await stubDeleteJob(page);
+        const status = page.getByRole('status').filter({ hasText: /deleted|undone/ });
+        await page.getByRole('button', { name: 'notes.txt Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+        await expect(page.getByRole('status').getByText('1 object deleted')).toBeVisible({ timeout: 10_000 });
+        await expect(main.getByRole('link', { name: 'notes.txt' })).toHaveCount(0);
+        await expect.poll(() => page.evaluate(() => document.activeElement?.closest('tr') !== null), { message: 'focus on a row' }).toBe(true);
+        await check(page, testInfo, `objects-delete-undo-${tag}`);
+        await page.keyboard.press('ControlOrMeta+z');
+        await expect(status.getByText('Delete undone')).toBeVisible({ timeout: 10_000 });
+        await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible();
+        expect(fakeJob.cancels(), 'one cancel').toBe(1);
+        await fakeJob.stop();
+
+        // A delete that did not start says so with Retry, and the row stays.
+        const refuse = await holdWrites(page, /^\/_\/api\/admin\/jobs$/, 'refuse');
+        await page.getByRole('button', { name: 'notes.txt Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+        await expect(page.getByRole('status').getByText(/^Nothing was deleted\. /)).toBeVisible({ timeout: 10_000 });
+        await expect(page.getByRole('status').getByRole('button', { name: 'Retry' })).toBeVisible();
+        await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible();
+        await check(page, testInfo, `objects-delete-not-sent-${tag}`);
+        await refuse.stop();
+        expect(refuse.count(), 'one refused start').toBe(1);
       });
     }
   }
@@ -1105,16 +1146,30 @@ test.describe('Objects states', () => {
     await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/copies/\\?ui=next$`));
     await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toBeVisible({ timeout: 30_000 });
 
-    // Delete from a row menu: focus goes to a row of the list, never to the page body.
+    // Delete, then Undo by keyboard: the server keeps the object past the wait.
     await page.goto(`/_/browse/${BUCKET}/docs/?ui=next`);
+    const head = () => s3.head(`/${BUCKET}/docs/${encodeURIComponent('überblick 概要.txt')}`).then((r) => r.status());
+    await page.getByRole('button', { name: 'überblick 概要.txt Menu' }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    await expect(page.getByRole('status').getByText('1 object deleted')).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(page.getByRole('status').getByText('Delete undone')).toBeVisible({ timeout: 10_000 });
+    await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toBeVisible();
+    await page.waitForTimeout(12_000);
+    expect(await head(), 'an undone delete never runs').toBe(200);
+
+    // Delete from a row menu: focus goes to a row of the list, never to the page body.
     const rowMenu = page.getByRole('button', { name: 'überblick 概要.txt Menu' });
     await rowMenu.focus();
     await page.keyboard.press('Enter');
-    await page.getByRole('menuitem', { name: 'Delete…' }).focus();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).focus();
     await page.keyboard.press('Enter');
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete Object' }).click();
     await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toHaveCount(0, { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => document.activeElement?.closest('tr') !== null)).toBe(true);
+    // No Undo: the server deletes the object after the wait, and the row stays away.
+    expect(await head(), 'kept during the wait').toBe(200);
+    await expect.poll(head, { timeout: 30_000, message: 'deleted after the wait' }).toBe(404);
+    await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toHaveCount(0);
     await s3.delete(`/${BUCKET}/copies/${encodeURIComponent('überblick 概要.txt')}`);
     await s3.dispose();
   });

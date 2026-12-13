@@ -1,20 +1,18 @@
 // The Objects screen offers only what the sign-in may do: row Delete and the Settings views.
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { IamPermission, WhoamiResponse } from '../adminApi';
 import { deriveBrowserCapabilities } from '../browserCapabilities';
-import { objectRowKey } from '../rowKey';
+import { folderRowKey, objectRowKey } from '../rowKey';
 import { invalidateListBucketsCache } from '../s3client';
 import { deriveSessionCapabilities } from '../sessionCapabilities';
 import { mockBucketList } from '../test/buckets';
-import { json, mockFetch } from '../test/fetchMock';
+import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
 import { Framed, WithUploads } from '../test/objectsPage';
 import { renderWithQuery } from '../test/render';
 import type { S3Browser } from '../useS3Browser';
 
-const { deleteObject } = vi.hoisted(() => ({ deleteObject: vi.fn() }));
-vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), deleteObject }));
 
 const iam = (rules: Omit<IamPermission, 'id'>[]): WhoamiResponse => ({
   mode: 'iam',
@@ -24,9 +22,10 @@ const READER = iam([{ effect: 'Allow', actions: ['read', 'list'], resources: ['r
 const DELETER = iam([{ effect: 'Allow', actions: ['read', 'list', 'write', 'delete'], resources: ['releases/*'] }]);
 const BOOTSTRAP: WhoamiResponse = { mode: 'bootstrap', user: { name: 'admin', access_key_id: 'AK', is_admin: true } };
 
+let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   invalidateListBucketsCache();
-  const http = mockFetch();
+  http = mockFetch();
   mockBucketList(http, ['releases']);
   http.on('GET', '/_/api/admin/storage/status', json({ state: 'healthy', largest_file: 1000 }));
 });
@@ -35,7 +34,10 @@ afterEach(() => vi.unstubAllGlobals());
 /** The fields of the browser hook the screen reads, for one object at the bucket root. */
 function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
   return {
-    objects: [{ key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' }],
+    objects: [
+      { key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: '"e-a"' },
+      { key: 'b.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: '"e-b"' },
+    ],
     folders: [],
     prefix: '',
     loading: false,
@@ -70,7 +72,7 @@ function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Bro
     prefix: '',
     bucketBusy: writesBlocked,
     writablePrefixes: [],
-    selectedKeys: [],
+    selectedKeys: [...(s3.selectedKeys ?? [])],
     inspectedKey: null,
   });
   return renderWithQuery(
@@ -96,14 +98,14 @@ function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Bro
 async function deleteItem() {
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'a.txt Menu' }));
-  return screen.findByRole('menuitem', { name: 'Delete…' });
+  return screen.findByRole('menuitem', { name: 'Delete' });
 }
 
 test.each([
   ['a reader', READER, false, true],
   ['a deleter', DELETER, false, false],
   ['a deleter while a job holds the bucket', DELETER, true, true],
-])('row menu Delete… for %s', async (_name, identity, blocked, disabled) => {
+])('row menu Delete for %s', async (_name, identity, blocked, disabled) => {
   show(identity, blocked);
   const item = await deleteItem();
   if (disabled) expect(item).toHaveAttribute('aria-disabled', 'true');
@@ -215,20 +217,95 @@ test('Esc on a checked row box leaves selection mode (a box is not a text field)
   expect(clearSelection).toHaveBeenCalled();
 });
 
-test.each([
-  ['a delete that works removes the row once the dialog closes', null, false, 1],
-  ['a refused delete keeps the dialog and the row', 'AccessDenied', true, 0],
-  ['a delete that needs a sign-in closes the dialog and keeps the row', 'InvalidAccessKeyId', false, 0],
-])('%s', async (_name, code, stays, removed) => {
-  deleteObject.mockImplementationOnce(async () => {
-    if (code) throw Object.assign(new Error('no'), { name: code, $metadata: { httpStatusCode: 403 } });
+const started = (body: Partial<{ not_before: number }> = { not_before: 2_000_000_000 }) => json({ job_id: 7, id: 'maintenance:7', ...body }, 202);
+const deleteStarts = () => http.calls.filter((c: RecordedRequest) => c.method === 'POST' && c.path === '/_/api/admin/jobs');
+const cancels = () => http.calls.filter((c: RecordedRequest) => c.path === '/_/api/admin/objects/jobs/7/cancel');
+const row = (name: string) => screen.queryByRole('button', { name: `${name} Menu` });
+
+test('a row delete starts a delayed job with the ETag; the row goes at once and Undo by keyboard brings it back', async () => {
+  http.on('POST', '/_/api/admin/jobs', started());
+  http.on('POST', '/_/api/admin/objects/jobs/7/cancel', json({ status: 'cancelled' }));
+  show(DELETER);
+  const user = userEvent.setup();
+  await user.click(await deleteItem());
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  await vi.waitFor(() => expect(deleteStarts()).toHaveLength(1));
+  expect(deleteStarts()[0].body).toEqual({
+    kind: 'delete',
+    params: { bucket: 'releases', prefixes: [], keys: ['a.txt'], expected: 1, delay_secs: 10, etags: { 'a.txt': '"e-a"' } },
   });
-  const removeObject = vi.fn();
-  show(DELETER, false, { removeObject });
+  expect(row('a.txt')).toBeNull();
+  const status = screen.getByRole('status');
+  await vi.waitFor(() => expect(status).toHaveTextContent('1 object deleted'));
+  expect(within(status).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+
+  await user.keyboard('{Control>}z{/Control}');
+  await vi.waitFor(() => expect(cancels()).toHaveLength(1));
+  expect(await screen.findByRole('button', { name: 'a.txt Menu' })).toBeInTheDocument();
+  await vi.waitFor(() => expect(status).toHaveTextContent('Delete undone'));
+});
+
+test('Undo after the session expired says that the delete was not undone and when it runs', async () => {
+  http.on('POST', '/_/api/admin/jobs', started());
+  http.on('POST', '/_/api/admin/objects/jobs/7/cancel', json({ error: 'unauthorized', message: 'session expired' }, 401));
+  show(DELETER);
+  const user = userEvent.setup();
+  await user.click(await deleteItem());
+  const status = screen.getByRole('status');
+  await user.click(await within(status).findByRole('button', { name: 'Undo' }));
+  await vi.waitFor(() => expect(status).toHaveTextContent(/^Undo failed because your session expired; the objects will be deleted at /));
+  expect(within(status).getByRole('button', { name: 'Sign In…' })).toBeInTheDocument();
+  expect(row('a.txt')).toBeNull();
+});
+
+test('Undo after the job ran says so', async () => {
+  http.on('POST', '/_/api/admin/jobs', started());
+  http.on('POST', '/_/api/admin/objects/jobs/7/cancel', json({ error: 'conflict', message: 'the job is not active' }, 409));
+  show(DELETER);
+  const user = userEvent.setup();
+  await user.click(await deleteItem());
+  const status = screen.getByRole('status');
+  await user.click(await within(status).findByRole('button', { name: 'Undo' }));
+  await vi.waitFor(() => expect(status).toHaveTextContent('Undo came too late: the delete already ran'));
+});
+
+test.each([
+  ['a refused start', () => json({ error: 'conflict', message: 'a maintenance job holds the bucket' }, 409), true, /^Nothing was deleted\. /, 'Retry'],
+  ['an expired session', () => json({ error: 'unauthorized' }, 401), true, 'Nothing was deleted because your session expired; sign in, then delete again', 'Sign In…'],
+  ['no network', () => {
+    throw new TypeError('Failed to fetch');
+  }, false, 'Nothing was deleted because you are offline', 'Retry'],
+])('a delete that did not start (%s) says so, brings the row back and offers the next step', async (_name, reply, online, words, button) => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+  http.on('POST', '/_/api/admin/jobs', reply);
+  show(DELETER);
   await userEvent.setup().click(await deleteItem());
+  const status = screen.getByRole('status');
+  await vi.waitFor(() => expect(status).toHaveTextContent(words));
+  expect(within(status).getByRole('button', { name: button })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'a.txt Menu' })).toBeInTheDocument();
+});
+
+test('a selection of objects goes with Undo and no question; one with a folder asks first', async () => {
+  http.on('POST', '/_/api/admin/jobs', started());
+  const clearSelection = vi.fn();
+  const view = show(DELETER, false, { selectedKeys: new Set([objectRowKey('a.txt'), objectRowKey('b.txt')]), clearSelection });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Delete' }));
+  await vi.waitFor(() => expect(deleteStarts()).toHaveLength(1));
+  expect((deleteStarts()[0].body as { params: { keys: string[] } }).params.keys).toEqual(['a.txt', 'b.txt']);
+  expect(clearSelection).toHaveBeenCalled();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  await vi.waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('2 objects deleted'));
+  view.unmount();
+
+  const bulkDelete = vi.fn(async (confirm: (p: { objects: number; folders: number; files: number }) => Promise<boolean>) => {
+    await confirm({ objects: 3, folders: 1, files: 1 });
+    return { total: 0, cancelled: true, failed: 0 };
+  });
+  show(DELETER, false, { selectedKeys: new Set([folderRowKey('logs/'), objectRowKey('a.txt')]), bulkDelete } as Partial<S3Browser>);
+  await user.click(await screen.findByRole('button', { name: 'Delete…' }));
   const dialog = await screen.findByRole('alertdialog');
-  await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Delete Object' }));
-  if (stays) expect(await within(dialog).findByRole('alert')).toHaveTextContent(/permission/i);
-  else await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-  expect(removeObject).toHaveBeenCalledTimes(removed);
+  await act(async () => user.click(within(dialog).getByRole('button', { name: 'Cancel' })));
+  expect(bulkDelete).toHaveBeenCalledOnce();
 });

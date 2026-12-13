@@ -20,6 +20,8 @@ export interface MaintenanceJobView {
   objects_done: number;
   objects_skipped: number;
   objects_failed: number;
+  /** Objects kept because a client wrote them after the job read them (a delayed delete: an ETag changed). */
+  objects_skipped_changed?: number;
   /** Move: the sources removed. */
   objects_deleted?: number;
   /** Move: items already at their destination. */
@@ -41,6 +43,8 @@ export interface MaintenanceJobView {
   // No last_error: this projection is readable by non-admin browser
   // sessions; error detail is admin-tier only (the jobs API).
   triggered_by: string | null;
+  /** A queued job waits until this time, unix seconds (a delayed delete waits for Undo). */
+  not_before?: number;
   created_at: number;
   started_at: number | null;
   finished_at: number | null;

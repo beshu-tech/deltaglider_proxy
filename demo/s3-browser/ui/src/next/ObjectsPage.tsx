@@ -10,7 +10,7 @@ import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { rememberInterface } from '../nextUi';
 import { classicPage, SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
-import { deleteObject, getCredentials } from '../s3client';
+import { getCredentials } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
@@ -28,7 +28,7 @@ import { Button, IconButton } from '../kit/Button';
 import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
 import { NO_VALUE, paneMode, type MenuEntry, type TableSort } from '../kit/logic';
-import { objectRowKey, type RowKey } from '../rowKey';
+import { objectRowKey, splitRowKeys, type RowKey } from '../rowKey';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { focusOpener, isTextEntry, returnFocus, useFocusKeeper } from '../kit/focus';
@@ -60,7 +60,9 @@ import { indexUsage, isAdminStatus } from '../adminApi';
 import { storageBannerCopy } from '../storageStatusView';
 import { isGating } from './backendsView';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
-import { bucketSavingsText, bulkDeleteDialog, filterByName, filterNote, listingCaption, objectDeleteDialog, objectsBanner, orderedRows, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
+import { bucketSavingsText, bulkDeleteDialog, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
+import { undoable } from './delayedDelete';
+import { useDelayedDelete } from './useDelayedDelete';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -189,9 +191,17 @@ export default function ObjectsPage({
   }, [buckets, bucketFilter, href, counters]);
 
   // ── Rows ──
+  // A delete with Undo takes its rows out of the list at once; Undo brings them back.
+  const delayed = useDelayedDelete({ toast, refresh: s3.mutate, onSignIn });
+  const { isHidden, listingChanged } = delayed;
+  useEffect(() => listingChanged(), [s3.objects, listingChanged]);
   // A folder's own marker (New Folder) is not a row.
   // The hook filters by full key (classic); the name filter keeps only names that hold the query.
-  const named = useMemo(() => filterByName(s3.folders, withoutMarker(s3.objects, prefix), prefix, q), [s3.folders, s3.objects, prefix, q]);
+  // Rows of a delete that waits for its Undo leave the list at once.
+  const named = useMemo(
+    () => filterByName(s3.folders, withoutMarker(s3.objects, prefix).filter((o) => !isHidden(bucket, o.key)), prefix, q),
+    [s3.folders, s3.objects, prefix, q, isHidden, bucket],
+  );
   const objects = named.objects;
   const rows = useMemo(() => orderedRows(named.folders, objects, prefix, sort), [named.folders, objects, prefix, sort]);
   const note = filterNote({ q, truncated: s3.isTruncated, shown: rows.length });
@@ -283,7 +293,18 @@ export default function ObjectsPage({
     };
   }, [uploadHere, startUpload, toast]);
 
+  // Objects of one page go with Undo and no question; a folder or a larger delete asks first.
+  const selected = splitRowKeys(s3.selectedKeys);
+  const deleteWithUndo = undoable(selected.prefixes.length, selected.keys.length);
+  const etagOf = (key: string) => s3.objects.find((o) => o.key === key)?.etag || undefined;
   const runDelete = async () => {
+    if (deleteWithUndo) {
+      const targets = selected.keys.map((key) => ({ key, etag: etagOf(key) }));
+      if (openKey !== null && selected.keys.includes(openKey)) s3.closeInspector();
+      s3.clearSelection();
+      await delayed.start(bucket, targets);
+      return;
+    }
     try {
       const outcome = await s3.bulkDelete(async (plan) => {
         const d = bulkDeleteDialog(plan);
@@ -341,33 +362,9 @@ export default function ObjectsPage({
       failed(e, 'The download failed');
     }
   };
-  const deleteOne = async (key: string) => {
-    const d = objectDeleteDialog(key);
-    let deleted = false;
-    const answer = await question({
-      title: d.title,
-      body: [d.body],
-      actionLabel: d.actionLabel,
-      busyLabel: 'Deleting…',
-      destructive: true,
-      work: async () => {
-        try {
-          await deleteObject(key);
-          deleted = true;
-          return null;
-        } catch (e) {
-          // An expiry or a sign-in need goes to its own way out; any other failure stays in the dialog.
-          if (!isSessionExpired(e) && !needsSignIn(e)) return failureText(e, 'The object cannot be deleted');
-          failed(e, 'The object cannot be deleted');
-          return null;
-        }
-      },
-    });
-    // The row goes after the dialog closes, so the table hands focus to the next row.
-    if (answer !== 'action' || !deleted) return;
+  const deleteOne = (key: string) => {
     if (openKey === key) s3.closeInspector();
-    s3.removeObject(key);
-    toast({ title: `${d.title.slice('Delete '.length, -1)} deleted` });
+    void delayed.start(bucket, [{ key, etag: etagOf(key) }]);
   };
 
   // ── Keyboard: arrows move a cursor (the classic browser's keys), Esc leaves one layer ──
@@ -489,7 +486,7 @@ export default function ObjectsPage({
             { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
           ],
           [{ id: 'rename', label: 'Rename…', isDisabled: !caps.transferOne(r.rowKey).move, onAction: () => setRename(r.key) }, ...transferEntries(r.rowKey)],
-          [{ id: 'delete', label: 'Delete…', isDisabled: !caps.canDeleteObject(r.key), onAction: () => void deleteOne(r.key) }],
+          [{ id: 'delete', label: 'Delete', isDisabled: !caps.canDeleteObject(r.key), onAction: () => deleteOne(r.key) }],
         ];
 
   const columns: Column<BrowserRow, SortColumn | 'select' | 'stored' | 'menu'>[] = [
@@ -906,7 +903,7 @@ export default function ObjectsPage({
                 <Button isDisabled={!caps.bulk.zip} onPress={() => void runZip()}>Download</Button>
                 <Button isDisabled={!caps.bulk.copy} onPress={() => setTransfer({ action: 'copy' })}>Copy To…</Button>
                 <Button isDisabled={!caps.bulk.move} onPress={() => setTransfer({ action: 'move' })}>Move To…</Button>
-                <Button variant="destructive" isDisabled={!caps.bulk.delete} onPress={() => void runDelete()}>Delete…</Button>
+                <Button variant="destructive" isDisabled={!caps.bulk.delete} onPress={() => void runDelete()}>{deleteWithUndo ? 'Delete' : 'Delete…'}</Button>
               </>
             )}
           </ActionBar>

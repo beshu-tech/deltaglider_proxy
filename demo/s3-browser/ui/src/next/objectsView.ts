@@ -5,7 +5,7 @@
 import { buildRows, sortRows, type BrowserRow, type SortState } from '../browserNav';
 import { count } from '../bulkBatches';
 import type { DeletePlanSummary } from '../bulkDelete';
-import { getFileName, formatBytes, noun } from '../utils';
+import { formatBytes, noun } from '../utils';
 import { failureText } from './errorText';
 import { parseRowKey, type RowKey } from '../rowKey';
 import type { S3Object } from '../types';
@@ -67,15 +67,6 @@ export function bulkDeleteDialog(plan: DeletePlanSummary): { title: string; body
     title: `Delete ${what}?`,
     body: inside ? `${inside}This cannot be undone.` : 'This cannot be undone',
     actionLabel: `Delete ${what}`,
-  };
-}
-
-/** The confirmation of one object's delete. */
-export function objectDeleteDialog(key: string): { title: string; body: string; actionLabel: string } {
-  return {
-    title: `Delete “${getFileName(key)}”?`,
-    body: 'The object is deleted from the server. This cannot be undone.',
-    actionLabel: 'Delete Object',
   };
 }
 

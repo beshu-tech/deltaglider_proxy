@@ -33,6 +33,8 @@ export interface JobStarted {
   job_id: number;
   /** The id of the job in the jobs API (`maintenance:<job_id>`). */
   id: string;
+  /** A delayed job (delete with `delay_secs`) does not run before this time, unix seconds. */
+  not_before?: number;
 }
 
 /** THE start request of every job kind. */
@@ -97,6 +99,10 @@ interface DeleteJobRequest {
   keys: string[];
   /** The browser's count of the objects to delete: the job's total until it has done more. */
   expected: number;
+  /** Wait this long (at most 60 s) before the job runs, so that a cancel can undo it. */
+  delay_secs?: number;
+  /** The ETag seen for some of `keys`: such a key goes only while its object still has it. */
+  etags?: Record<string, string>;
 }
 
 /**

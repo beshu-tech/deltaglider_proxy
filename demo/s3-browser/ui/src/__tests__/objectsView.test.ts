@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { bulkDeleteDialog, bytesOnDisk, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferActionLabel, transferToast } from '../next/objectsView';
+import { bulkDeleteDialog, bytesOnDisk, listingCaption, orderedRows, selectedTitle, selectionCount, signInText, transferActionLabel, transferToast } from '../next/objectsView';
 import { folderRowKey, objectRowKey } from '../rowKey';
 import type { S3Object } from '../types';
 
@@ -35,7 +35,6 @@ describe('objectsView', () => {
     });
     const withFolder = bulkDeleteDialog({ objects: 5, folders: 1, files: 0 });
     expect(withFolder.body).toBe('The folder and everything inside it, 5 objects in all, are deleted from the server. This cannot be undone.');
-    expect(objectDeleteDialog('a/b/notes.txt')).toMatchObject({ title: 'Delete “notes.txt”?', actionLabel: 'Delete Object' });
   });
 
   test('a selection counts its folders and objects apart', () => {
