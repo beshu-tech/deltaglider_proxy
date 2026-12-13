@@ -437,3 +437,8 @@ test('Delete User from the row menu: focus goes to the next row, not to the page
   await waitFor(() => expect(screen.queryByRole('link', { name: 'ci-uploader' })).toBeNull());
   await waitFor(() => expect(screen.getByRole('button', { name: 'dana Menu' })).toHaveFocus());
 });
+
+test('a user the server does not know: the not-found state is the page h1', async () => {
+  screenOf(<UserDetail name="gone" navigate={navigate} onSessionExpired={vi.fn()} />);
+  expect(await screen.findByRole('heading', { level: 1, name: 'No User Named “gone”' })).toBeInTheDocument();
+});

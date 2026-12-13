@@ -59,9 +59,10 @@ function useBackendData(onSessionExpired: () => void) {
   return { backends, origins, buckets };
 }
 
-function LoadFailed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => void; level?: 1 | 2 }) {
   return (
     <Placeholder
+      level={level}
       icon="warning"
       title="Backends Cannot Be Loaded"
       description={failureText(error, 'The proxy did not answer')}
@@ -160,13 +161,14 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     else toast({ title: failureText(e, fallback) });
   };
 
-  if (backends.isLoading) return <LoadingState label="Loading the backend" />;
-  if (!backends.data) return <LoadFailed error={backends.error} onRetry={() => void backends.refetch()} />;
+  if (backends.isLoading) return <LoadingState label="Loading the backend" heading={name} />;
+  if (!backends.data) return <LoadFailed level={1} error={backends.error} onRetry={() => void backends.refetch()} />;
   const all = backends.data.backends;
   const b: BackendInfo | undefined = all.find((x) => x.name === name);
   if (!b) {
     return (
       <Placeholder
+        level={1}
         icon="warning"
         title={`No Backend Named “${name}”`}
         description="It does not exist, or it was removed"

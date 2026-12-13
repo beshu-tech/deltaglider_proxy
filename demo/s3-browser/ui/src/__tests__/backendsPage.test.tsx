@@ -185,3 +185,12 @@ test('Edit Connection: focus starts on the first field, and Save waits for a val
   expect(save).toBeDisabled();
   expect(within(dialog).getByRole('textbox', { name: 'Region' })).toHaveAccessibleDescription('Enter a region');
 });
+
+test('a page state that stands for the whole page has the one h1: not found, and a failed load', async () => {
+  const { unmount } = screenOf(<BackendDetail name="gone" navigate={navigate} onSessionExpired={vi.fn()} />);
+  expect(await screen.findByRole('heading', { level: 1, name: 'No Backend Named “gone”' })).toBeInTheDocument();
+  unmount();
+  http.on('GET', '/_/api/admin/backends', json({ error: 'boom' }, 500));
+  screenOf(<BackendDetail name="main" navigate={navigate} onSessionExpired={vi.fn()} />);
+  expect(await screen.findByRole('heading', { level: 1, name: 'Backends Cannot Be Loaded' }, { timeout: 5000 })).toBeInTheDocument();
+});

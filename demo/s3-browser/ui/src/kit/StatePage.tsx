@@ -25,11 +25,12 @@ function Spinner({ label }: { label: string }) {
   );
 }
 
-/** A region that is loading: busy at once, a spinner after the delay. */
-export function LoadingState({ label, delayMs = SPINNER_DELAY_MS }: { label: string; delayMs?: number }) {
+/** A region that is loading: busy at once, a spinner after the delay. `heading`: the page's h1 when the state is the whole page. */
+export function LoadingState({ label, heading, delayMs = SPINNER_DELAY_MS }: { label: string; heading?: string; delayMs?: number }) {
   const due = useAfter(delayMs);
   return (
     <div className="kit-state" aria-busy="true">
+      {heading !== undefined && <h1 className="kit-sr-only" tabIndex={-1}>{heading}</h1>}
       {due && <Spinner label={label} />}
     </div>
   );
@@ -39,16 +40,19 @@ export function LoadingState({ label, delayMs = SPINNER_DELAY_MS }: { label: str
  * A placeholder page for an empty space: icon, heading that states the
  * condition, one line that says what to do, and at most one button.
  */
-export function Placeholder({ icon, title, description, action }: {
+export function Placeholder({ icon, title, description, action, level = 2 }: {
   icon: IconName;
   title: string;
   description?: ReactNode;
   action?: ReactNode;
+  /** 1 when the placeholder is the whole page (its title is the page's h1). */
+  level?: 1 | 2;
 }) {
+  const Title = level === 1 ? 'h1' : 'h2';
   return (
     <div className="kit-state">
       <Icon name={icon} size="lg" />
-      <h2 className="kit-state__title">{title}</h2>
+      <Title className="kit-state__title" tabIndex={level === 1 ? -1 : undefined}>{title}</Title>
       {description !== undefined && <p className="kit-state__text">{description}</p>}
       {action}
     </div>

@@ -62,9 +62,10 @@ const CLASSIC_GROUPS = classicPage('access/groups');
 const userHref = (name: string) => settingsHref({ page: 'user', name });
 
 /** The page states that are not the content: loading, a failed load. */
-function LoadFailed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => void; level?: 1 | 2 }) {
   return (
     <Placeholder
+      level={level}
       icon="warning"
       title="Users Cannot Be Loaded"
       description={fieldSentence(failureText(error, 'The proxy did not answer'))}
@@ -323,12 +324,13 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     return () => window.clearTimeout(t);
   }, [switchState]);
 
-  if (users.isLoading) return <LoadingState label="Loading the user" />;
-  if (!users.data) return <LoadFailed error={users.error} onRetry={() => void users.refetch()} />;
+  if (users.isLoading) return <LoadingState label="Loading the user" heading={name} />;
+  if (!users.data) return <LoadFailed level={1} error={users.error} onRetry={() => void users.refetch()} />;
   const user = users.data.find((u) => u.name === name);
   if (!user) {
     return (
       <Placeholder
+        level={1}
         icon="warning"
         title={`No User Named “${name}”`}
         description="It does not exist, or it was deleted"
