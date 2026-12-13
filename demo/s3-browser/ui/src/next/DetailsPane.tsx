@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getPresignedUrl, headObject } from '../s3client';
 import { formatBytes, getFileName, relativeTime } from '../utils';
-import { plainError } from '../plainError';
+import { failureText } from './errorText';
 import { storageChip } from '../deltaSummary';
 import { isBaselineObject, summarizeObjectSavings } from '../savings';
 import type { S3Object } from '../types';
@@ -53,7 +53,7 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
     headObject(key, undefined, ctl.signal)
       .then((h) => setHead(h))
       .catch((e: unknown) => {
-        if (!ctl.signal.aborted) setHeadError(plainError(e, 'The details cannot be read.').text);
+        if (!ctl.signal.aborted) setHeadError(failureText(e, 'The details cannot be read.'));
       });
     return () => ctl.abort();
   }, [key]);
@@ -76,7 +76,7 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
     try {
       await copy(await getPresignedUrl(key, seconds), `Link copied, it works for ${words}`);
     } catch (e) {
-      toast({ title: plainError(e, 'The proxy cannot sign a link').text });
+      toast({ title: failureText(e, 'The proxy cannot sign a link') });
     }
   };
 

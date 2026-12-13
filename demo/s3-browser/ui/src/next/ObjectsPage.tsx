@@ -16,7 +16,8 @@ import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
 import { storageChip } from '../deltaSummary';
 import { isSessionExpired } from '../errorHandling';
-import { needsSignIn, plainError } from '../plainError';
+import { needsSignIn } from '../plainError';
+import { failureText } from './errorText';
 import { formatBytes, prefixSegments, relativeTime } from '../utils';
 import { isCommandCombo, isTypingTarget } from '../keyboard';
 import { useBrowserKeyboardNav } from '../useBrowserKeyboardNav';
@@ -187,7 +188,7 @@ function ObjectsScreen({
 
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
-    else toast({ title: plainError(e, fallback).text, action: needsSignIn(e) ? { label: 'Sign In…', onAction: onSignIn } : undefined });
+    else toast({ title: failureText(e, fallback), action: needsSignIn(e) ? { label: 'Sign In…', onAction: onSignIn } : undefined });
   };
 
   const runDelete = async () => {
@@ -469,7 +470,7 @@ function ObjectsScreen({
       <Placeholder
         icon="warning"
         title="Objects Cannot Be Listed"
-        description={plainError(s3.error, 'The listing failed.').text}
+        description={failureText(s3.error, 'The listing failed.')}
         action={<Button variant="pill" onPress={() => s3.mutate()}>Retry</Button>}
       />
     );

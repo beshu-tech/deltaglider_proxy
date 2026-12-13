@@ -132,3 +132,10 @@ test('src/kit and src/next: every truncated text shows in full on hover', () => 
   );
   expect(off).toEqual([]);
 });
+
+test('src/next turns a failure into words only through failureText (it says what to do next)', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => /\.tsx?$/.test(f) && f !== 'errorText.ts')
+    .filter((f) => /\bplainError\(/.test(readFileSync(join(NEXT, f), 'utf8')));
+  expect(off).toEqual([]);
+});

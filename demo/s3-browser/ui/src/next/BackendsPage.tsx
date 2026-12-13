@@ -15,7 +15,7 @@ import { backendBucketCountText, backendBucketCounts } from '../bucketEncryption
 import { envOverrideHelp, findEnvOverride } from '../envOverrides';
 import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
-import { plainError } from '../plainError';
+import { failureText } from './errorText';
 import { useAdminConfig } from '../queries/config';
 import { useBackends, useBucketOrigins } from '../queries/backends';
 import { qk } from '../queries/keys';
@@ -64,7 +64,7 @@ function LoadFailed({ error, onRetry }: { error: unknown; onRetry: () => void })
     <Placeholder
       icon="warning"
       title="Backends Cannot Be Loaded"
-      description={plainError(error, 'The proxy did not answer').text}
+      description={failureText(error, 'The proxy did not answer')}
       action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
     />
   );
@@ -157,7 +157,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     ]);
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
-    else toast({ title: plainError(e, fallback).text });
+    else toast({ title: failureText(e, fallback) });
   };
 
   if (backends.isLoading) return <LoadingState label="Loading the backend" />;

@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createBackend, getSectionVersioned, type BackendInfo, type CreateBackendRequest } from '../adminApi';
 import { applySection, persistFailureText } from '../applySection';
 import { isSessionExpired } from '../errorHandling';
-import { plainError } from '../plainError';
+import { failureText } from './errorText';
 import { qk } from '../queries/keys';
 import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from '../utils';
 import { ActionDialog } from '../kit/ActionDialog';
@@ -92,14 +92,14 @@ export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpi
       const { body: storage, version } = await getSectionVersioned<{ backends?: Array<Record<string, unknown>> }>('storage');
       const res = await applySection(qc, 'storage', connectionSectionBody(backend.name, storage, conn), version);
       if (!res.ok) {
-        setError(plainError(res.error ?? '', 'The proxy did not save the connection').text);
+        setError(failureText(res.error ?? '', 'The proxy did not save the connection'));
         return;
       }
       await qc.invalidateQueries({ queryKey: qk.backends.list() });
       onSaved(persistFailureText(res));
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(plainError(e, 'The proxy did not save the connection').text);
+      else setError(failureText(e, 'The proxy did not save the connection'));
     } finally {
       setBusy(false);
     }
@@ -188,14 +188,14 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
     try {
       const res = await createBackend(req, downgrade ? { routeDefault: true } : undefined);
       if (!res.success) {
-        setError(plainError(res.error ?? '', 'The proxy did not add the backend').text);
+        setError(failureText(res.error ?? '', 'The proxy did not add the backend'));
         return;
       }
       await Promise.all([qc.invalidateQueries({ queryKey: qk.backends.list() }), qc.invalidateQueries({ queryKey: qk.config() })]);
       onAdded(req.name);
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(plainError(e, 'The proxy did not add the backend').text);
+      else setError(failureText(e, 'The proxy did not add the backend'));
     } finally {
       setBusy(false);
     }

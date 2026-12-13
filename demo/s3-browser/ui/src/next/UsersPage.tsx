@@ -7,7 +7,7 @@ import { generateSecret } from '../credentialGeneration';
 import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
-import { plainError } from '../plainError';
+import { failureText } from './errorText';
 import { useCannedPolicies } from '../queries/cannedPolicies';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useGroups } from '../queries/groups';
@@ -67,7 +67,7 @@ function LoadFailed({ error, onRetry }: { error: unknown; onRetry: () => void })
     <Placeholder
       icon="warning"
       title="Users Cannot Be Loaded"
-      description={fieldSentence(plainError(error, 'The proxy did not answer').text)}
+      description={fieldSentence(failureText(error, 'The proxy did not answer'))}
       action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
     />
   );
@@ -85,7 +85,7 @@ function useFailed(onSessionExpired: () => void) {
   const toast = useToast();
   return (e: unknown, fallback: string, retry?: () => void) => {
     if (isSessionExpired(e)) onSessionExpired();
-    else toast({ title: fieldSentence(plainError(e, fallback).text), action: retry ? { label: 'Retry', onAction: retry } : undefined });
+    else toast({ title: fieldSentence(failureText(e, fallback)), action: retry ? { label: 'Retry', onAction: retry } : undefined });
   };
 }
 
@@ -162,7 +162,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       try {
         await addGroupMember(group.id, user.id);
       } catch (e) {
-        notes.push(`The user is not in ${group.name}: ${fieldSentence(plainError(e, 'the proxy did not add it').text)}. Add it on the user page`);
+        notes.push(`The user is not in ${group.name}: ${fieldSentence(failureText(e, 'the proxy did not add it', 'Add it on the user page'))}`);
       }
       invalidate();
     }

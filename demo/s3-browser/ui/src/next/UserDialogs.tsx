@@ -7,7 +7,7 @@ import { unknownBucketWarnings } from '../components/permissionWarnings';
 import { isSessionExpired } from '../errorHandling';
 import { useLeaveGuard } from '../leaveGuard';
 import { firstUserSwitchText } from '../firstUser';
-import { plainError } from '../plainError';
+import { failureText } from './errorText';
 import { useBucketNames } from '../queries/backends';
 import { downloadText } from '../useCopyToClipboard';
 import { IAM_NAME_HELP } from '../userName';
@@ -233,7 +233,7 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
       setCreated(await create(createUserRequest(form, presets), group));
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(fieldSentence(plainError(e, 'The proxy did not create the user').text));
+      else setError(fieldSentence(failureText(e, 'The proxy did not create the user')));
     } finally {
       setBusy(false);
     }
@@ -383,7 +383,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
       await save(rule);
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else setError(fieldSentence(plainError(e, 'The proxy did not save the rule').text));
+      else setError(fieldSentence(failureText(e, 'The proxy did not save the rule')));
       setBusy(false);
     }
   };

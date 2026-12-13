@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invalidateListBucketsCache, listBuckets } from '../s3client';
-import { needsSignIn, plainError } from '../plainError';
+import { needsSignIn } from '../plainError';
+import { failureText } from './errorText';
 import type { BucketInfo } from '../types';
 
 /** The buckets of the sidebar: null until the first listing, the error of a failed one, and whether only a new sign-in cures it. */
@@ -23,7 +24,7 @@ export function useBucketList(includeOrigins: boolean) {
       .catch((e: unknown) => {
         // A failed listing keeps the last list: an empty one would hide an outage.
         if (cancelled) return;
-        setError(plainError(e, 'The buckets cannot be listed.').text);
+        setError(failureText(e, 'The buckets cannot be listed.'));
         setSignIn(needsSignIn(e));
       });
     return () => {
