@@ -28,6 +28,7 @@ import { Button, IconButton } from '../kit/Button';
 import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
 import { NO_VALUE, paneMode, type MenuEntry, type TableSort } from '../kit/logic';
+import type { RowKey } from '../rowKey';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { focusOpener, returnFocus, useFocusKeeper } from '../kit/focus';
@@ -179,7 +180,9 @@ function ObjectsScreen({
     ask?.resolve(choice);
     setAsk(null);
   };
-  const [transfer, setTransfer] = useState<'copy' | 'move' | null>(null);
+  // A transfer of the selection, or of one row (its row menu): that row is the selection only once it runs.
+  const [transfer, setTransfer] = useState<{ action: 'copy' | 'move'; row?: RowKey } | null>(null);
+  const [queued, setQueued] = useState<{ action: 'copy' | 'move'; bucket: string; prefix: string } | null>(null);
   const [about, setAbout] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
@@ -218,6 +221,20 @@ function ObjectsScreen({
     } catch (e) {
       failed(e, `The ${action} failed`);
     }
+  };
+  useEffect(() => {
+    if (!queued) return;
+    setQueued(null);
+    void runTransfer(queued.action, queued.bucket, queued.prefix);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per queued transfer, with this render's selection
+  }, [queued]);
+  const confirmTransfer = (destBucket: string, destPrefix: string) => {
+    if (!transfer) return;
+    if (transfer.row === undefined) return void runTransfer(transfer.action, destBucket, destPrefix);
+    setTransfer(null);
+    s3.clearSelection();
+    s3.toggleKey(transfer.row);
+    setQueued({ action: transfer.action, bucket: destBucket, prefix: destPrefix });
   };
   const runZip = async () => {
     try {
@@ -316,6 +333,13 @@ function ObjectsScreen({
 
   // ── Table ──
   const nameOf = (r: BrowserRow) => (r._isFolder ? r.name.replace(/\/$/, '') : r.name);
+  const transferEntries = (row: RowKey): MenuEntry[] => {
+    const can = caps.transferOne(row);
+    return [
+      { id: 'copy-to', label: 'Copy To…', isDisabled: !can.copy, onAction: () => setTransfer({ action: 'copy', row }) },
+      { id: 'move-to', label: 'Move To…', isDisabled: !can.move, onAction: () => setTransfer({ action: 'move', row }) },
+    ];
+  };
   const rowMenu = (r: BrowserRow): MenuEntry[][] =>
     r._isFolder
       ? [
@@ -324,6 +348,7 @@ function ObjectsScreen({
             { id: 'path', label: 'Copy Path', onAction: () => void copy(r.prefix, 'Path copied') },
             { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
           ],
+          transferEntries(r.rowKey),
         ]
       : [
           [
@@ -341,6 +366,7 @@ function ObjectsScreen({
             { id: 'path', label: 'Copy Path', onAction: () => void copy(r.key, 'Path copied') },
             { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
           ],
+          transferEntries(r.rowKey),
           [{ id: 'delete', label: 'Delete…', isDisabled: !caps.canDeleteObject(r.key), onAction: () => void deleteOne(r.key) }],
         ];
 
@@ -684,8 +710,8 @@ function ObjectsScreen({
             ) : (
               <>
                 <Button isDisabled={!caps.bulk.zip} onPress={() => void runZip()}>Download</Button>
-                <Button isDisabled={!caps.bulk.copy} onPress={() => setTransfer('copy')}>Copy To…</Button>
-                <Button isDisabled={!caps.bulk.move} onPress={() => setTransfer('move')}>Move To…</Button>
+                <Button isDisabled={!caps.bulk.copy} onPress={() => setTransfer({ action: 'copy' })}>Copy To…</Button>
+                <Button isDisabled={!caps.bulk.move} onPress={() => setTransfer({ action: 'move' })}>Move To…</Button>
                 <Button variant="destructive" isDisabled={!caps.bulk.delete} onPress={() => void runDelete()}>Delete…</Button>
               </>
             )}
@@ -710,13 +736,13 @@ function ObjectsScreen({
       )}
       {transfer && (
         <TransferDialog
-          action={transfer}
-          selection={selectionCount(s3.selectedKeys)}
+          action={transfer.action}
+          selection={selectionCount(transfer.row === undefined ? s3.selectedKeys : [transfer.row])}
           buckets={(buckets ?? []).map((b) => b.name)}
           bucket={bucket}
           prefix={prefix}
           onCancel={() => setTransfer(null)}
-          onConfirm={(b, p) => void runTransfer(transfer, b, p)}
+          onConfirm={confirmTransfer}
         />
       )}
       <Dialog isOpen={about} onCancel={() => setAbout(false)} title="DeltaGlider Proxy">

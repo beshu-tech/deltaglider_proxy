@@ -42,6 +42,8 @@ export interface BrowserCapabilities {
   canDeleteObject: (key: string) => boolean;
   /** Bulk-bar actions: the permission AND a session that allows bulk requests. */
   bulk: { delete: boolean; copy: boolean; move: boolean; zip: boolean };
+  /** Copy To and Move To of one row (its row menu): the bulk rules for that row alone. */
+  transferOne: (rowKey: RowKey) => { copy: boolean; move: boolean };
 }
 
 /** A checked row as a permission key: a folder row → its prefix, an object row → its key. */
@@ -84,6 +86,11 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
       copy: canCopySelected && bulkOk,
       move: canMoveSelected && bulkOk,
       zip: canReadSelected && bulkOk,
+    },
+    transferOne: (rowKey) => {
+      const key = permissionKey(rowKey);
+      const copy = hasBucket && canUse(identity, 'read', bucket, key) && canWriteFolder && bulkOk;
+      return { copy, move: copy && !bucketBusy && canUse(identity, 'delete', bucket, key) };
     },
   };
 }

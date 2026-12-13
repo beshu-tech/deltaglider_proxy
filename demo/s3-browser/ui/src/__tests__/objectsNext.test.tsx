@@ -171,3 +171,27 @@ test('the row open in the details pane and a checked row have two looks', async 
   expect(checked).toHaveAttribute('data-selected');
   expect(checked).not.toHaveAttribute('data-current');
 });
+
+test.each([
+  ['a reader', READER, true],
+  ['a deleter', DELETER, false],
+])('the row menu of an object offers Copy To… and Move To… to %s', async (_name, identity, disabled) => {
+  show(identity);
+  await deleteItem();
+  for (const name of ['Copy To…', 'Move To…']) {
+    const item = screen.getByRole('menuitem', { name });
+    if (disabled) expect(item).toHaveAttribute('aria-disabled', 'true');
+    else expect(item).not.toHaveAttribute('aria-disabled');
+  }
+});
+
+test('Copy To… of a row opens the dialog for that one object', async () => {
+  const toggleKey = vi.fn();
+  const clearSelection = vi.fn();
+  show(DELETER, false, { toggleKey, clearSelection });
+  await userEvent.setup().click(await deleteItem().then(() => screen.getByRole('menuitem', { name: 'Copy To…' })));
+  const dialog = await screen.findByRole('dialog', { name: 'Copy To' });
+  expect(within(dialog).getByRole('button', { name: 'Copy 1 Object' })).toBeInTheDocument();
+  await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(toggleKey).not.toHaveBeenCalled();
+});
