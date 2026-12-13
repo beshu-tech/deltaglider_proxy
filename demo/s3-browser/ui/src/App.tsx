@@ -13,7 +13,7 @@ import ConnectPage, { type ConnectOutcome } from './components/ConnectPage';
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
 import ShortcutsHelp from './components/ShortcutsHelp';
-import { AdminScreen, DocsScreen, ObjectsScreen, SettingsScreen, ShortcutsDialog } from './screens/LazyScreens';
+import { AdminScreen, DocsScreen, NextFrameScreen, ObjectsScreen, SettingsScreen, ShortcutsDialog } from './screens/LazyScreens';
 import UploadScreen from './screens/UploadScreen';
 import BrowserScreen from './screens/BrowserScreen';
 import MissingBucketScreen from './screens/MissingBucketScreen';
@@ -473,48 +473,46 @@ export default function App() {
     );
   }
 
-  if (objectsView) {
+  // The new interface: one frame around both of its screens, so a switch keeps its toast region.
+  const nextScreen = objectsView ? 'objects' : migratedSettings && nextFlag && canAdmin ? 'settings' : null;
+  if (nextScreen) {
     return (
       <NavigationContext.Provider value={navValue}>
-        <ObjectsScreen
-          bucket={browser.bucket}
-          search={search}
-          s3={s3}
-          caps={caps}
-          identity={identity}
-          includeBucketOrigins={sessionCaps.canLoadBucketOrigins}
-          writesBlocked={bucketBusy}
-          runningJobs={runningBulk.length}
-          navigate={navigate}
-          uploads={canUpload ? nextUploads : undefined}
-          checkUploadLimits={sessionCaps.canFetchFullAdminConfig}
-          onLogout={hasSessionToEnd(identity?.mode, hasAdminSession) ? handleLogout : undefined}
-          onShowShortcuts={showShortcuts}
-          onSessionExpired={handleSessionExpired}
-          onSignIn={signInAgain}
-        />
+        <NextFrameScreen uploads={nextUploads} navigate={navigate}>
+          {nextScreen === 'objects' || !migratedSettings ? (
+            <ObjectsScreen
+              bucket={browser.bucket}
+              search={search}
+              s3={s3}
+              caps={caps}
+              identity={identity}
+              includeBucketOrigins={sessionCaps.canLoadBucketOrigins}
+              writesBlocked={bucketBusy}
+              runningJobs={runningBulk.length}
+              navigate={navigate}
+              uploads={canUpload ? nextUploads : undefined}
+              checkUploadLimits={sessionCaps.canFetchFullAdminConfig}
+              onLogout={hasSessionToEnd(identity?.mode, hasAdminSession) ? handleLogout : undefined}
+              onShowShortcuts={showShortcuts}
+              onSessionExpired={handleSessionExpired}
+              onSignIn={signInAgain}
+            />
+          ) : (
+            // Settings on the new interface: the admin sign-in gate is the classic one.
+            <SettingsScreen
+              route={migratedSettings}
+              search={search}
+              version={identity?.version}
+              navigate={navigate}
+              onLogout={handleLogout}
+              onShowShortcuts={showShortcuts}
+              onSessionExpired={handleSessionExpired}
+              onBack={navigateToBrowse}
+            />
+          )}
+        </NextFrameScreen>
         {hasAdminSession && <ReloginModal />}
-        {shortcutsOpen && <ShortcutsDialog screen="objects" onClose={() => setShortcutsOpen(false)} />}
-      </NavigationContext.Provider>
-    );
-  }
-
-  // Settings on the new interface: the admin sign-in gate is the classic one.
-  if (migratedSettings && nextFlag && canAdmin) {
-    return (
-      <NavigationContext.Provider value={navValue}>
-        <SettingsScreen
-          route={migratedSettings}
-          search={search}
-          version={identity?.version}
-          navigate={navigate}
-          onLogout={handleLogout}
-          onShowShortcuts={showShortcuts}
-          onSessionExpired={handleSessionExpired}
-          onBack={navigateToBrowse}
-        />
-        {hasAdminSession && <ReloginModal />}
-        {shortcutsOpen && <ShortcutsDialog screen="settings" onClose={() => setShortcutsOpen(false)} />}
+        {shortcutsOpen && <ShortcutsDialog screen={nextScreen} onClose={() => setShortcutsOpen(false)} />}
       </NavigationContext.Provider>
     );
   }

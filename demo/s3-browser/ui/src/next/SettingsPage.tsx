@@ -16,7 +16,6 @@ import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { TopBar, ViewSwitcher } from '../kit/Shell';
 import { SidebarTree } from '../kit/SidebarTree';
-import { ToastProvider } from '../kit/Toast';
 import { BackendDetail, BackendsList } from './BackendsPage';
 import { UserDetail, UsersList } from './UsersPage';
 import { classicPage, settingsGroups, settingsHref, switcherViews } from './settingsNav';
@@ -34,14 +33,6 @@ export interface SettingsPageProps {
   onSessionExpired: () => void;
 }
 
-/** Settings on the new interface: the admin IA as a sidebar, a migrated page in the content. */
-export default function SettingsPage(props: SettingsPageProps) {
-  return (
-    <ToastProvider>
-      <SettingsScreen {...props} />
-    </ToastProvider>
-  );
-}
 
 /** Only on the Users page, so other pages do not load the IAM mode; none while the YAML owns users. */
 function NewUserButton({ textHidden, onPress }: { textHidden: boolean; onPress: () => void }) {
@@ -49,7 +40,8 @@ function NewUserButton({ textHidden, onPress }: { textHidden: boolean; onPress: 
   return readOnly ? null : <IconButton label="New User" icon="add" text="New User…" textHidden={textHidden} onPress={onPress} />;
 }
 
-function SettingsScreen({ route, search = '', version, navigate, onLogout, onShowShortcuts, onSessionExpired }: SettingsPageProps) {
+/** Settings on the new interface: the admin IA as a sidebar, a migrated page in the content. NextFrame is around it. */
+export default function SettingsPage({ route, search = '', version, navigate, onLogout, onShowShortcuts, onSessionExpired }: SettingsPageProps) {
   const narrow = useIsNarrow(BREAKPOINT.shell);
   const phone = useIsNarrow(BREAKPOINT.phone);
   const [drawerOpen, setDrawerOpen] = useState(false);

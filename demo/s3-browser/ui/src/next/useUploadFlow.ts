@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef } from 'react';
-import type { ToastMessage } from '../kit/logic';
+import { useCallback } from 'react';
 import { precheckUpload, type UploadLimits } from '../uploadPrecheck';
 import { objectExists } from './objectExists';
-import { uploadBatchToast, uploadQuestion } from './uploadsView';
+import { uploadQuestion } from './uploadsView';
 import type { NextUploads } from './useNextUploads';
 
 type Answer = 'cancel' | 'extra' | 'action';
@@ -31,42 +30,17 @@ async function existingKeys(keys: string[], bucket: string, limit = 4): Promise<
 /**
  * Uploads into the folder on screen: the pre-check refuses what the server
  * would, an existing key asks Skip or Replace, and the rest go out with
- * `If-None-Match: *` unless the user chose Replace. One toast per batch.
+ * `If-None-Match: *` unless the user chose Replace. NextFrame shows one toast per batch.
  */
-export function useUploadFlow({ uploads, bucket, prefix, limits, question, toast, failed, openFolder, arrived }: {
+export function useUploadFlow({ uploads, bucket, prefix, limits, question, failed }: {
   uploads: NextUploads | undefined;
   bucket: string;
   /** The folder on screen: '' or ends with '/'. */
   prefix: string;
   limits: UploadLimits;
   question: Question;
-  toast: (t: ToastMessage) => void;
   failed: (e: unknown, fallback: string) => void;
-  openFolder: (bucket: string, prefix: string) => void;
-  /** Objects arrived in that folder: refresh it when it is on screen. */
-  arrived: (bucket: string, prefix: string) => void;
 }) {
-  const batches = useRef<{ ids: string[]; bucket: string; prefix: string }[]>([]);
-  const latest = useRef({ toast, openFolder, arrived });
-  useEffect(() => {
-    latest.current = { toast, openFolder, arrived };
-  });
-  const queue = uploads?.queue;
-
-  useEffect(() => {
-    if (!queue) return;
-    const byId = new Map(queue.map((i) => [i.id, i]));
-    batches.current = batches.current.filter((b) => {
-      const items = b.ids.flatMap((id) => byId.get(id) ?? []);
-      if (items.some((i) => i.status === 'queued' || i.status === 'uploading' || i.status === 'completing')) return true;
-      const { toast: show, openFolder: open, arrived: refresh } = latest.current;
-      const t = uploadBatchToast(items, () => open(b.bucket, b.prefix));
-      if (t) show(t);
-      if (items.some((i) => i.status === 'success')) refresh(b.bucket, b.prefix);
-      return false;
-    });
-  }, [queue]);
-
   const start = useCallback(async (files: File[]) => {
     if (!uploads || files.length === 0) return;
     const { accepted, refused } = precheckUpload(files, limits);
@@ -91,14 +65,14 @@ export function useUploadFlow({ uploads, bucket, prefix, limits, question, toast
     }
     if (send.length === 0) return;
     const ids = uploads.addFiles(send, { bucket, destination: prefix, ifNoneMatch: (key) => !replace.has(key) });
-    batches.current.push({ ids, bucket, prefix });
+    uploads.track({ ids, bucket, prefix });
   }, [uploads, limits, prefix, bucket, question, failed]);
 
   const retry = useCallback((id: string) => {
     const item = uploads?.queue.find((i) => i.id === id);
     if (!uploads || !item) return;
     uploads.retryUpload(id);
-    batches.current.push({ ids: [id], bucket: item.bucket, prefix: item.destination ? `${item.destination}/` : '' });
+    uploads.track({ ids: [id], bucket: item.bucket, prefix: item.destination ? `${item.destination}/` : '' });
   }, [uploads]);
 
   return { start, retry };

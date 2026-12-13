@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useUploadQueue from '../useUploadQueue';
 
 /** A file the pre-check refused: it never went out. */
@@ -7,6 +7,14 @@ export interface RefusedUpload {
   /** The path under the destination folder. */
   path: string;
   reason: string;
+}
+
+/** Files sent together into one folder: one toast when all of them end. */
+export interface UploadBatch {
+  ids: string[];
+  bucket: string;
+  /** '' or ends with '/'. */
+  prefix: string;
 }
 
 /**
@@ -26,6 +34,12 @@ export function useNextUploads() {
     return () => window.removeEventListener('beforeunload', ask);
   }, [pendingCount]);
 
+  // Read and pruned by NextFrame, which shows the toast on any screen of the new interface.
+  const batches = useRef<UploadBatch[]>([]);
+  const track = useCallback((b: UploadBatch) => {
+    batches.current.push(b);
+  }, []);
+
   const refuse = useCallback((rows: RefusedUpload[]) => setRefused((r) => [...r, ...rows]), []);
   const removeRefused = useCallback((id: string) => setRefused((r) => r.filter((x) => x.id !== id)), []);
   const clearFinished = useCallback(() => {
@@ -33,7 +47,7 @@ export function useNextUploads() {
     setRefused([]);
   }, [clearCompleted]);
 
-  return useMemo(() => ({ ...queue, refused, refuse, removeRefused, clearFinished }), [queue, refused, refuse, removeRefused, clearFinished]);
+  return useMemo(() => ({ ...queue, refused, refuse, removeRefused, clearFinished, batches, track }), [queue, refused, refuse, removeRefused, clearFinished, track]);
 }
 
 export type NextUploads = ReturnType<typeof useNextUploads>;

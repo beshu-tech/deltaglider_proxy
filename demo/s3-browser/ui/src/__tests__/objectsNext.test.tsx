@@ -4,13 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { IamPermission, WhoamiResponse } from '../adminApi';
 import { deriveBrowserCapabilities } from '../browserCapabilities';
-import ObjectsPage from '../next/ObjectsPage';
 import { objectRowKey } from '../rowKey';
 import { invalidateListBucketsCache } from '../s3client';
 import { deriveSessionCapabilities } from '../sessionCapabilities';
 import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
-import { WithUploads } from '../test/objectsPage';
+import { Framed, WithUploads } from '../test/objectsPage';
 import { renderWithQuery } from '../test/render';
 import type { S3Browser } from '../useS3Browser';
 
@@ -63,7 +62,7 @@ function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
 }
 
 function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Browser> = {}, onSignIn = vi.fn(), canUpload = false) {
-  const Screen = canUpload ? WithUploads : ObjectsPage;
+  const Screen = canUpload ? WithUploads : Framed;
   const caps = deriveBrowserCapabilities({
     identity,
     session: deriveSessionCapabilities({ valid: true, admin_gui: identity.user?.is_admin === true }),

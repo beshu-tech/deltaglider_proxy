@@ -9,6 +9,7 @@ const DocsPage = lazy(() => import('../components/DocsPage'));
 const ObjectsPage = lazy(() => import('../next/ObjectsPage'));
 const GatedSettingsScreen = lazy(() => import('./GatedSettingsScreen'));
 const ShortcutsDialogPage = lazy(() => import('../next/ShortcutsDialog'));
+const NextFrame = lazy(() => import('../next/NextFrame'));
 
 // Shared Suspense fallback for the lazy page chunks. Module-scope so it is
 // not reallocated on every render.
@@ -46,6 +47,15 @@ export function SettingsScreen(props: ComponentProps<typeof GatedSettingsScreen>
   return (
     <Suspense fallback={LAZY_FALLBACK}>
       <GatedSettingsScreen {...props} />
+    </Suspense>
+  );
+}
+
+/** What the screens of the new interface share (the toast region); one instance around both. */
+export function NextFrameScreen(props: ComponentProps<typeof NextFrame>) {
+  return (
+    <Suspense fallback={LAZY_FALLBACK}>
+      <NextFrame {...props} />
     </Suspense>
   );
 }

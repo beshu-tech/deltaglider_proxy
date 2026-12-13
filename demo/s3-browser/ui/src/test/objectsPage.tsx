@@ -2,6 +2,7 @@
 import { vi } from 'vitest';
 import type { IamPermission, WhoamiResponse } from '../adminApi';
 import { deriveBrowserCapabilities } from '../browserCapabilities';
+import NextFrame from '../next/NextFrame';
 import ObjectsPage, { type ObjectsPageProps } from '../next/ObjectsPage';
 import { useNextUploads } from '../next/useNextUploads';
 import { deriveSessionCapabilities } from '../sessionCapabilities';
@@ -44,14 +45,24 @@ function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
   } as unknown as S3Browser;
 }
 
-/** The screen with an upload queue of its own, as App gives it. */
-export function WithUploads(props: ObjectsPageProps) {
-  return <ObjectsPage {...props} uploads={useNextUploads()} />;
+/** The screen in its frame, as App shows it. */
+export function Framed(props: ObjectsPageProps) {
+  return (
+    <NextFrame uploads={props.uploads} navigate={props.navigate}>
+      <ObjectsPage {...props} />
+    </NextFrame>
+  );
 }
 
-/** The Objects screen at bucket `releases` for `identity`; `props` overrides any other prop. */
-export function showObjects(identity: WhoamiResponse, { s3 = {}, writesBlocked = false, props = {}, uploads = false }: { s3?: Partial<S3Browser>; writesBlocked?: boolean; props?: Partial<ObjectsPageProps>; uploads?: boolean } = {}) {
-  const Screen = uploads ? WithUploads : ObjectsPage;
+/** The screen with an upload queue of its own, as App gives it. */
+export function WithUploads(props: ObjectsPageProps) {
+  return <Framed {...props} uploads={useNextUploads()} />;
+}
+
+type ShowOptions = { s3?: Partial<S3Browser>; writesBlocked?: boolean; props?: Partial<ObjectsPageProps>; uploads?: boolean };
+
+/** The props of the Objects screen at bucket `releases` for `identity`; `props` overrides any other prop. */
+function objectsProps(identity: WhoamiResponse, { s3 = {}, writesBlocked = false, props = {} }: ShowOptions): ObjectsPageProps {
   const caps = deriveBrowserCapabilities({
     identity,
     session: deriveSessionCapabilities({ valid: true, admin_gui: identity.user?.is_admin === true }),
@@ -62,22 +73,31 @@ export function showObjects(identity: WhoamiResponse, { s3 = {}, writesBlocked =
     selectedKeys: [],
     inspectedKey: s3.inspectorObject?.key ?? null,
   });
-  return renderWithQuery(
-    <Screen
-      s3={fakeS3(s3)}
-      caps={caps}
-      identity={identity}
-      bucket="releases"
-      search="?ui=next"
-      includeBucketOrigins
-      writesBlocked={writesBlocked}
-      runningJobs={0}
-      navigate={vi.fn()}
-      onLogout={vi.fn()}
-      onShowShortcuts={vi.fn()}
-      onSessionExpired={vi.fn()}
-      onSignIn={vi.fn()}
-      {...props}
-    />,
-  );
+  return {
+    s3: fakeS3(s3),
+    caps,
+    identity,
+    bucket: 'releases',
+    search: '?ui=next',
+    includeBucketOrigins: true,
+    writesBlocked,
+    runningJobs: 0,
+    navigate: vi.fn(),
+    onLogout: vi.fn(),
+    onShowShortcuts: vi.fn(),
+    onSessionExpired: vi.fn(),
+    onSignIn: vi.fn(),
+    ...props,
+  };
+}
+
+/** The Objects screen alone (no frame), for a test that mounts its own frame. */
+export function showObjectsElement(identity: WhoamiResponse, opts: ShowOptions = {}) {
+  return <ObjectsPage {...objectsProps(identity, opts)} />;
+}
+
+/** The Objects screen at bucket `releases` for `identity` in its frame; `props` overrides any other prop. */
+export function showObjects(identity: WhoamiResponse, opts: ShowOptions = {}) {
+  const Screen = opts.uploads ? WithUploads : Framed;
+  return renderWithQuery(<Screen {...objectsProps(identity, opts)} />);
 }

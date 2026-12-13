@@ -1349,7 +1349,10 @@ test.describe('Objects workflow', () => {
     }), 'the leave guard while an upload runs').toBe(true);
     await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: /^Settings/ }).click();
     await expect(page).not.toHaveURL(/\/_\/browse\//, { timeout: 30_000 });
-    await expect(page.getByText('slow.txt')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Uploads' })).toHaveCount(0);
+    // The batch ends on Settings: its toast shows there, in the one region.
+    await expect(page.locator('.kit-toast')).toHaveText(/“slow\.txt” uploaded/, { timeout: 30_000 });
+    await expect(page.locator('.kit-toast-region')).toHaveCount(1);
     await page.goBack();
     await expect(page.getByRole('heading', { name: 'Uploads' })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText('slow.txt').first()).toBeVisible();

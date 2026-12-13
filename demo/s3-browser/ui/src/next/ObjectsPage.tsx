@@ -38,7 +38,6 @@ import { PathBar } from '../kit/PathBar';
 import { ActionBar, Banner, TopBar, ViewSwitcher, type SwitcherView } from '../kit/Shell';
 import { SidebarTree, type TreeGroup } from '../kit/SidebarTree';
 import { LoadingState, Placeholder } from '../kit/StatePage';
-import { ToastProvider } from '../kit/Toast';
 import { useToast } from '../kit/toastContext';
 import DetailsPane from './DetailsPane';
 import { useCopy, useDownload } from './useObjectActions';
@@ -49,6 +48,7 @@ import RenameDialog from './RenameDialog';
 import { useBucketList } from './useBucketList';
 import { UploadList } from './UploadList';
 import { useUploadFlow } from './useUploadFlow';
+import { useUploadsArrived } from './frameContext';
 import type { NextUploads } from './useNextUploads';
 import { useUploadLimits } from '../queries/uploadLimits';
 import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
@@ -100,16 +100,8 @@ type Ask = {
   resolve: (answer: 'cancel' | 'extra' | 'action') => void;
 };
 
-/** The Objects screen: buckets, the folder listing, selection mode and the details pane. */
-export default function ObjectsPage(props: ObjectsPageProps) {
-  return (
-    <ToastProvider>
-      <ObjectsScreen {...props} />
-    </ToastProvider>
-  );
-}
-
-function ObjectsScreen({
+/** The Objects screen: buckets, the folder listing, selection mode and the details pane. NextFrame is around it. */
+export default function ObjectsPage({
   s3, caps, identity, bucket, search, includeBucketOrigins, writesBlocked, runningJobs,
   navigate, uploads, checkUploadLimits = false, onLogout, onShowShortcuts, onSessionExpired, onSignIn,
 }: ObjectsPageProps) {
@@ -227,12 +219,10 @@ function ObjectsScreen({
     prefix,
     limits: uploadLimits,
     question,
-    toast,
     failed,
-    openFolder: (b, p) => navigate(href({ bucket: b, prefix: p })),
-    arrived: (b, p) => {
-      if (b === bucket && p === prefix) s3.mutate();
-    },
+  });
+  useUploadsArrived((b, p) => {
+    if (b === bucket && p === prefix) s3.mutate();
   });
   const picker = useRef<HTMLInputElement>(null);
   const pickFiles = () => picker.current?.click();
