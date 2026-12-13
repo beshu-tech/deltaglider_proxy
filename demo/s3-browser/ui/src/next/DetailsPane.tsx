@@ -99,7 +99,7 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
         title="Storage"
         caption={baseline ? 'Later versions in this folder are stored as deltas against this file' : undefined}
       >
-        <PropertyRow label="Stored as" value={baseline ? 'Whole · reference' : chip.label} />
+        <PropertyRow label="Stored as" value={chip.label} />
         <PropertyRow label="Size" value={formatBytes(original)} />
         <PropertyRow
           label="On disk"

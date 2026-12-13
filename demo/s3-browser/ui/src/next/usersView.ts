@@ -7,6 +7,7 @@ import { invalidPatternWarnings } from '../components/permissionWarnings';
 import type { TableSort } from '../kit/logic';
 import { filterItems } from '../masterDetailFilter';
 import { iamNameError } from '../userName';
+import { FULL_ACCESS_PRESET } from '../userPresets';
 
 type Conditions = NonNullable<IamPermission['conditions']>;
 
@@ -38,7 +39,7 @@ export function accessSummary(user: Pick<IamUser, 'permissions' | 'group_ids' | 
     if ((user.group_ids?.length ?? 0) > 0) return 'Group rules only';
     return user.auth_source === 'external' ? 'Set at sign-in' : 'No access';
   }
-  if (grantsFullAdmin(user.permissions)) return 'Full admin';
+  if (grantsFullAdmin(user.permissions)) return FULL_ACCESS_PRESET;
   return plural(user.permissions.length, 'rule');
 }
 

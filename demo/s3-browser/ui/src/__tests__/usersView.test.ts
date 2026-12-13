@@ -154,7 +154,7 @@ describe('the list', () => {
     expect(accessSummary(user('a'))).toBe('No access');
     expect(accessSummary(user('a', { group_ids: [1] }))).toBe('Group rules only');
     expect(accessSummary(user('a', { auth_source: 'external' }))).toBe('Set at sign-in');
-    expect(accessSummary(user('a', { permissions: [{ id: 1, actions: ['*'], resources: ['*'] }] }))).toBe('Full admin');
+    expect(accessSummary(user('a', { permissions: [{ id: 1, actions: ['*'], resources: ['*'] }] }))).toBe('Full access (admin)');
     expect(accessSummary(user('a', { permissions: [{ id: 1, effect: 'Deny', actions: ['*'], resources: ['*'] }] }))).toBe('1 rule');
     expect(groupsOf(user('ci-uploader'), [engineering]).map((g) => g.name)).toEqual([]);
     expect(groupsOf(user('ana'), [engineering]).map((g) => g.name)).toEqual(['Engineering']);
