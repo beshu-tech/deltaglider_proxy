@@ -56,3 +56,29 @@ test('a selected-state rule never changes a size, a border width or a padding', 
   }
   expect(off).toEqual([]);
 });
+
+/** Selectors of rules that open inside another style rule (only at-rules may hold rules here). */
+export function nestedRules(css: string): string[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const stack: string[] = [];
+  const nested: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '{') {
+      const head = text.slice(start, i).split(';').pop()!.trim();
+      if (stack.length > 0 && !stack[stack.length - 1].startsWith('@')) nested.push(head);
+      stack.push(head);
+      start = i + 1;
+    } else if (text[i] === '}') {
+      stack.pop();
+      start = i + 1;
+    }
+  }
+  return nested;
+}
+
+test('no kit rule opens inside another rule (an insert in the middle of a rule breaks both)', () => {
+  expect(nestedRules('.a { color: red; .b { color: blue; } }')).toEqual(['.b']);
+  expect(nestedRules('@media (pointer: coarse) { .a { color: red; } }')).toEqual([]);
+  for (const [rel, css] of SHEETS) expect(nestedRules(css), rel).toEqual([]);
+});
