@@ -803,6 +803,9 @@ test('Objects screen: a refused, a doubled and a slow write', async ({ page, bas
     await p.getByRole('menuitem', { name: item }).click();
     return key;
   };
+  // Start the session first: the refusal below matches its POST too.
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  await expect(page.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
   for (const [item, verb] of [['Copy To…', 'Copy'], ['Move To…', 'Move']] as const)
     await writeChecks(page, {
       name: item,
