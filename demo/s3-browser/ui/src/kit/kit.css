@@ -1108,6 +1108,10 @@
 .kit-status[data-tone='bad'] {
   color: var(--kit-destructive);
 }
+/* A tone on the tint of a selected row fails contrast: the text takes the row ink, the icon keeps the state. */
+.kit-table__row[data-selected] .kit-status {
+  color: var(--kit-text);
+}
 
 .kit-radio__dot {
   width: 16px;
