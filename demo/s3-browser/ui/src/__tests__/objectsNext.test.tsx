@@ -8,7 +8,7 @@ import ObjectsPage from '../next/ObjectsPage';
 import { invalidateListBucketsCache } from '../s3client';
 import { deriveSessionCapabilities } from '../sessionCapabilities';
 import { mockBucketList } from '../test/buckets';
-import { mockFetch } from '../test/fetchMock';
+import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import type { S3Browser } from '../useS3Browser';
 
@@ -55,7 +55,7 @@ function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
   } as unknown as S3Browser;
 }
 
-function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Browser> = {}, onSignIn = vi.fn()) {
+function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Browser> = {}, onSignIn = vi.fn(), onUpload?: () => void) {
   const caps = deriveBrowserCapabilities({
     identity,
     session: deriveSessionCapabilities({ valid: true, admin_gui: identity.user?.is_admin === true }),
@@ -81,6 +81,7 @@ function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Bro
       onShowShortcuts={vi.fn()}
       onSessionExpired={vi.fn()}
       onSignIn={onSignIn}
+      onUpload={onUpload}
     />,
   );
 }
@@ -124,4 +125,16 @@ test('keys that stopped working lead to Sign In, with no count of a failed listi
   expect(screen.queryByText(/\d+ objects?$/)).toBeNull();
   await userEvent.setup().click(signIn);
   expect(onSignIn).toHaveBeenCalledOnce();
+});
+
+test('a refused bucket list shows its message once and hides the actions that need keys', async () => {
+  const http = mockFetch();
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+  http.on('GET', /^\/(\?|$)/, () => new Response('<Error><Code>InvalidAccessKeyId</Code><Message>x</Message></Error>', { status: 403, headers: { 'content-type': 'application/xml' } }));
+  show(BOOTSTRAP, false, { objects: [] }, vi.fn(), vi.fn());
+  await screen.findByRole('button', { name: 'Sign In…' });
+  expect(screen.getAllByText(/secret key is wrong/)).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: /Upload/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Filter Objects' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Folder Menu' })).toBeNull();
 });

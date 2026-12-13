@@ -10,7 +10,7 @@ import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { rememberInterface } from '../nextUi';
 import { classicPage, SETTINGS_HOME, switcherViews } from './settingsNav';
-import { deleteObject, getPresignedUrl } from '../s3client';
+import { deleteObject, getCredentials, getPresignedUrl } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
@@ -42,7 +42,7 @@ import DetailsPane from './DetailsPane';
 import { useCopy, useDownload } from './useObjectActions';
 import TransferDialog from './TransferDialog';
 import { useBucketList } from './useBucketList';
-import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, transferToast } from './objectsView';
+import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferToast } from './objectsView';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -430,7 +430,7 @@ function ObjectsScreen({
       <Placeholder
         icon="lock"
         title="Sign In to See Objects"
-        description={plainError(s3.error ?? bucketsError, 'The access key or the secret key is wrong.').text}
+        description={signInText(s3.error ?? bucketsError, getCredentials().accessKeyId)}
         action={signInButton}
       />
     );
@@ -570,11 +570,10 @@ function ObjectsScreen({
         ) : undefined
       }
       after={
-        bucketsError ? (
+        bucketsError && !signInNeeded ? (
           <div className="next-side-error" role="alert">
             <span>{bucketsError}</span>
-            {/* A sign-in failure: the view's own page has the Sign In button. */}
-            {!bucketsSignIn && <Button variant="flat" onPress={reloadBuckets}>Retry</Button>}
+            <Button variant="flat" onPress={reloadBuckets}>Retry</Button>
           </div>
         ) : undefined
       }
@@ -605,17 +604,21 @@ function ObjectsScreen({
             start={
               <>
                 {narrowShell && <IconButton label="Buckets" icon="side" onPress={() => setDrawerOpen(true)} />}
-                {onUpload && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
+                {onUpload && !signInNeeded && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
               </>
             }
             center={titleIsBucket ? <span className="kit-topbar__title kit-truncate" data-truncate="">{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
             end={
               <>
-                <IconButton label="Filter Objects" icon="search" shortcut="/" onPress={() => {
-                  setFilterOpen((o) => !o);
-                  window.setTimeout(() => filterInput.current?.focus(), 0);
-                }} />
-                <MenuButton label="Folder Menu" icon="more" sections={folderMenu} />
+                {!signInNeeded && (
+                  <>
+                    <IconButton label="Filter Objects" icon="search" shortcut="/" onPress={() => {
+                      setFilterOpen((o) => !o);
+                      window.setTimeout(() => filterInput.current?.focus(), 0);
+                    }} />
+                    <MenuButton label="Folder Menu" icon="more" sections={folderMenu} />
+                  </>
+                )}
                 <MenuButton label="Main Menu" icon="menu" sections={mainMenu} />
               </>
             }

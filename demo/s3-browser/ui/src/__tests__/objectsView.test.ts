@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, transferActionLabel, transferToast } from '../next/objectsView';
+import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferActionLabel, transferToast } from '../next/objectsView';
 import { folderRowKey, objectRowKey } from '../rowKey';
 import type { S3Object } from '../types';
 
@@ -41,6 +41,13 @@ describe('objectsView', () => {
   test('a selection counts its folders and objects apart', () => {
     expect(selectionCount([folderRowKey('a/'), objectRowKey('a'), objectRowKey('b/c')])).toEqual({ folders: 1, objects: 2 });
   });
+
+  test('sign-in: an open-access session hears that the proxy now asks for keys; a refused key hears that it is wrong', () => {
+    const refused = { name: 'InvalidAccessKeyId', $metadata: { httpStatusCode: 403 }, message: 'x' };
+    expect(signInText(refused, 'anonymous')).toBe('This proxy now asks for an access key. Sign in with one to see the objects');
+    expect(signInText(refused, 'AKCIUPLOADER01')).toMatch(/^The access key or the secret key is wrong/);
+  });
+
   test('the toast after a copy or move opens the destination only when objects arrived', () => {
     const base = { action: 'copy' as const, total: 2, succeeded: 2, failed: 0, deleted: 0, failures: [], cancelled: false };
     const open = () => {};

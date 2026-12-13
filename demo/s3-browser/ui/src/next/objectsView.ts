@@ -6,6 +6,7 @@ import { buildRows, sortRows, type BrowserRow, type SortState } from '../browser
 import { count } from '../bulkBatches';
 import type { DeletePlanSummary } from '../bulkDelete';
 import { getFileName, formatBytes, noun } from '../utils';
+import { plainError } from '../plainError';
 import { parseRowKey, type RowKey } from '../rowKey';
 import type { S3Object } from '../types';
 import { bulkTransferOutcomeMessage, type BulkTransferOutcome } from '../bulkTransfer';
@@ -83,6 +84,15 @@ export function selectionCount(keys: Iterable<RowKey>): SelectionCount {
   const out = { folders: 0, objects: 0 };
   for (const k of keys) out[parseRowKey(k).kind === 'folder' ? 'folders' : 'objects'] += 1;
   return out;
+}
+
+/** The access key ID of an open-access session (server: `S3SessionCredentials::ANONYMOUS_KEY`). */
+const OPEN_ACCESS_KEY_ID = 'anonymous';
+
+/** Why the Objects screen asks to sign in: an open-access session met a proxy that now asks for keys, or a key was refused. Pure. */
+export function signInText(error: unknown, signedWith: string): string {
+  if (signedWith === OPEN_ACCESS_KEY_ID) return 'This proxy now asks for an access key. Sign in with one to see the objects';
+  return plainError(error, 'The access key or the secret key is wrong.').text;
 }
 
 /** The toast after a copy or move: it opens the destination when something arrived. */
