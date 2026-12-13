@@ -94,12 +94,40 @@ impl JobStore<'_> {
         origin: &str,
         now: i64,
     ) -> Result<Option<i64>, ConfigDbError> {
+        self.insert_oneoff(kind, scope, initial_phase, params_json, origin, now, None)
+    }
+
+    /// The one INSERT of a one-off; `not_before` fills the lease columns
+    /// with the wait of [`JobStore::oneoff_create_not_before`].
+    #[allow(clippy::too_many_arguments)]
+    fn insert_oneoff(
+        &self,
+        kind: &str,
+        scope: &str,
+        initial_phase: &str,
+        params_json: Option<&str>,
+        origin: &str,
+        now: i64,
+        not_before: Option<i64>,
+    ) -> Result<Option<i64>, ConfigDbError> {
         use crate::config_db::{classify_sqlite_error, SqliteErrorClass};
+        let owner = not_before.map(|_| super::DEFERRED_OWNER);
         match self.conn().execute(
             "INSERT INTO job_runs
-                (kind, origin, scope, params, status, phase, created_at, updated_at)
-             VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)",
-            params![kind, origin, scope, params_json, initial_phase, now, now],
+                (kind, origin, scope, params, status, phase, created_at, updated_at,
+                 lease_owner, lease_expires_at)
+             VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
+            params![
+                kind,
+                origin,
+                scope,
+                params_json,
+                initial_phase,
+                now,
+                now,
+                owner,
+                not_before
+            ],
         ) {
             Ok(_) => Ok(Some(self.conn().last_insert_rowid())),
             Err(e) if classify_sqlite_error(&e) == SqliteErrorClass::Conflict => Ok(None),
@@ -121,29 +149,16 @@ impl JobStore<'_> {
         now: i64,
         not_before: i64,
     ) -> Result<Option<i64>, ConfigDbError> {
-        use crate::config_db::{classify_sqlite_error, SqliteErrorClass};
         let scope = serde_json::json!({ "bucket": bucket }).to_string();
-        match self.conn().execute(
-            "INSERT INTO job_runs
-                (kind, origin, scope, params, status, phase, created_at, updated_at,
-                 lease_owner, lease_expires_at)
-             VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
-            params![
-                kind,
-                origin,
-                scope,
-                params_json,
-                initial_phase,
-                now,
-                now,
-                super::DEFERRED_OWNER,
-                not_before
-            ],
-        ) {
-            Ok(_) => Ok(Some(self.conn().last_insert_rowid())),
-            Err(e) if classify_sqlite_error(&e) == SqliteErrorClass::Conflict => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        self.insert_oneoff(
+            kind,
+            &scope,
+            initial_phase,
+            params_json,
+            origin,
+            now,
+            Some(not_before),
+        )
     }
 
     /// Every active one-off, plus the newest `limit`, newest first.
