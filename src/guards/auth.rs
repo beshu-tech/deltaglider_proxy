@@ -650,9 +650,19 @@ const ADMISSION_CHECKS: [(&str, &[&str]); 5] = [
 /// (file, function, why it need not ask the rules in its own body).
 const NO_ADMISSION_CHECK: &[(&str, &str, &str)] = &[
     (
-        "src/iam/middleware.rs",
-        "authorization_middleware",
-        "the key of the request line: the admission middleware ran the chain on it first",
+        "src/iam/decision.rs",
+        "authorize",
+        "the key of the request line: the admission middleware (and the trace) ran the chain on it first",
+    ),
+    (
+        "src/iam/decision.rs",
+        "list_decision",
+        "the LIST of the request line, from `authorize`; the list filter adds the rules per key",
+    ),
+    (
+        "src/iam/decision.rs",
+        "deciding_rules",
+        "explains a decision of `authorize` for the trace; it decides nothing",
     ),
     (
         "src/iam/permissions.rs",
@@ -964,4 +974,112 @@ fn the_admitted_guard_sees_a_second_constructor() {
         n("#[cfg(test)] fn c() { let x = Admitted { buckets, guards }; }"),
         0
     );
+}
+
+/// The calls that make the IAM decision of a request line (#213).
+const DECISION_CALLS: [&str; 4] = [
+    "is_explicitly_denied",
+    "has_unrestricted_allow_for_bucket_prefix",
+    "may_attempt_batch_delete",
+    "list_decision",
+];
+
+/// (file, function, why it may make such a call outside `src/iam/decision.rs`).
+const OTHER_DECISION_CALLERS: &[(&str, &str, &str)] = &[(
+    "src/api/admin/objects.rs",
+    "may_list",
+    "the folder gate of an admin bulk job (prefix as the key); each key is checked on its own after",
+)];
+
+/// The callers of [`DECISION_CALLS`] in `src`, as `file::function`.
+fn decision_callers(src: &crate::source_scan::ast::Source) -> Vec<String> {
+    let mut out: Vec<String> = DECISION_CALLS
+        .iter()
+        .flat_map(|name| src.prod.calls_named(name).map(|c| c.func))
+        .map(|func| format!("{}::{}", src.rel, src.fn_name(func)))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// ONE IAM decision path (#213): the live authorization middleware and the
+/// admin trace both call `iam::decision::authorize`, neither asks IAM
+/// itself, and no other code decides a request line.
+#[test]
+fn one_iam_decision_path() {
+    let home = [
+        "src/iam/decision.rs",
+        "src/iam/permissions.rs",
+        "src/iam/types.rs",
+    ];
+    let mut bad = Vec::new();
+    let mut authorize_callers = Vec::new();
+    let mut seen = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        if !home.contains(&src.rel.as_str()) {
+            for caller in decision_callers(src) {
+                let known = OTHER_DECISION_CALLERS
+                    .iter()
+                    .any(|(file, f, _)| caller == format!("{file}::{f}"));
+                if known {
+                    seen.push(caller);
+                } else {
+                    bad.push(caller);
+                }
+            }
+        }
+        for call in src.prod.calls_named("authorize") {
+            authorize_callers.push(format!("{}::{}", src.rel, src.fn_name(call.func)));
+        }
+        if matches!(
+            src.rel.as_str(),
+            "src/iam/middleware.rs" | "src/api/admin/config/trace.rs"
+        ) {
+            for name in IAM_CHECKS.iter().chain(["can_see_bucket"].iter()) {
+                for call in src.prod.calls_named(name) {
+                    bad.push(format!(
+                        "{}::{} asks `{name}`",
+                        src.rel,
+                        src.fn_name(call.func)
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "a second IAM decision path; call `iam::decision::authorize`:\n{}",
+        bad.join("\n")
+    );
+    for (file, f, _) in OTHER_DECISION_CALLERS {
+        assert!(
+            seen.contains(&format!("{file}::{f}")),
+            "`{f}` no longer decides: remove it from the list"
+        );
+    }
+    authorize_callers.sort();
+    assert_eq!(
+        authorize_callers,
+        [
+            "src/api/admin/config/trace.rs::trace_iam",
+            "src/iam/middleware.rs::authorization_middleware",
+        ],
+        "the live path and the trace call the one decision"
+    );
+}
+
+/// The decision-path guard sees a second LIST decision.
+#[test]
+fn the_decision_path_guard_sees_a_second_list_decision() {
+    let n = |code: &str| {
+        let src = crate::source_scan::ast::parse("src/api/x.rs", code);
+        decision_callers(&src).len()
+    };
+    assert_eq!(n("fn f(u: &U) { u.is_explicitly_denied(a, b, c, d); }"), 1);
+    assert_eq!(
+        n("fn f() { permissions::may_attempt_batch_delete(u, b, c); }"),
+        1
+    );
+    assert_eq!(n("fn f(u: &U) { u.can_see_bucket(b); }"), 0);
 }

@@ -42,6 +42,10 @@ pub struct TraceRequest {
     /// string parseable as an `IpAddr` (`"203.0.113.5"`, `"2001:db8::1"`).
     #[serde(default)]
     pub source_ip: Option<std::net::IpAddr>,
+    /// Trace the request as signed by this IAM user: `authenticated` is
+    /// then true, and the response carries the `iam` decision.
+    #[serde(default)]
+    pub user_id: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -66,6 +70,115 @@ pub struct TraceResponse {
     /// (keys that a `deny` / `reject` refuses are dropped; an anonymous
     /// LIST shows only the keys an `allow-anonymous` block admits).
     pub listing_filtered: bool,
+    /// With a `user_id`: what IAM decides for that user, by the function
+    /// the live authorization middleware calls.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iam: Option<IamTrace>,
+}
+
+/// The IAM part of a trace.
+#[derive(Serialize, Debug)]
+pub struct IamTrace {
+    pub user: String,
+    pub allowed: bool,
+    /// Where the request was decided: `admission` (a block refused it),
+    /// `identity` (the user is disabled) or `policy` (the user's rules).
+    pub stage: &'static str,
+    /// The admission block name, `user_disabled`, `invalid_path`, or the
+    /// policy reason (`allow_matched`, `explicit_deny`, `no_allow`, ...).
+    pub reason: String,
+    /// The S3 action the policy checked (`read`, `write`, `delete`, `list`, `admin`).
+    pub action: Option<&'static str>,
+    /// For an allowed LIST: `unrestricted`, or `filtered` (every key is
+    /// checked on its own).
+    pub list_scope: Option<&'static str>,
+    /// The rules that decided, each with its source (own or a group).
+    pub rules: Vec<TraceRule>,
+}
+
+/// One rule of a trace and where it comes from.
+#[derive(Serialize, Debug)]
+pub struct TraceRule {
+    #[serde(flatten)]
+    pub rule: crate::iam::Permission,
+    pub source: crate::iam::RuleSource,
+}
+
+/// Pure: the IAM decision of a request signed by `user_id`, after the
+/// admission `decision`. The same calls as the live path: the admission
+/// short-circuit, [`crate::iam::IamIndex::resolve`] (SigV4), then
+/// [`crate::iam::decision::authorize`] (the authorization middleware).
+/// `None` for a user id that is not in the index.
+pub(crate) fn trace_iam(
+    admission: &crate::admission::Decision,
+    index: &crate::iam::IamIndex,
+    user_id: i64,
+    method: &axum::http::Method,
+    path: &str,
+    query: Option<&str>,
+    source_ip: Option<std::net::IpAddr>,
+) -> Option<IamTrace> {
+    use crate::iam::decision::{authorize, deciding_rules, Verdict};
+    let user = index.get_by_id(user_id)?;
+    let refused = |stage, reason: String| IamTrace {
+        user: user.name.clone(),
+        allowed: false,
+        stage,
+        reason,
+        action: None,
+        list_scope: None,
+        rules: Vec::new(),
+    };
+    match admission {
+        crate::admission::Decision::Deny { matched }
+        | crate::admission::Decision::Reject { matched, .. } => {
+            return Some(refused("admission", matched.to_string()));
+        }
+        _ => {}
+    }
+    let principal = match index.resolve(&user.access_key_id) {
+        crate::iam::PrincipalLookup::Enabled(p) => p,
+        _ => return Some(refused("identity", "user_disabled".into())),
+    };
+    let query = query.map(|q| q.strip_prefix('?').unwrap_or(q));
+    let Ok(target) = crate::api::request_target::RequestTarget::parse(path, query) else {
+        return Some(refused("policy", "invalid_path".into()));
+    };
+    let decision = authorize(principal, method, &target, source_ip);
+    let sources = index.rule_sources(&user.access_key_id);
+    let rules = deciding_rules(principal, &decision)
+        .into_iter()
+        .map(|i| TraceRule {
+            rule: principal.permissions()[i].clone(),
+            source: sources
+                .get(i)
+                .cloned()
+                .unwrap_or(crate::iam::RuleSource::Own),
+        })
+        .collect();
+    let (allowed, list_scope) = match &decision.verdict {
+        Verdict::PassOn => (true, None),
+        Verdict::Allowed(scope) => (
+            true,
+            scope.as_ref().map(|s| match s {
+                crate::iam::ListScope::Unrestricted => "unrestricted",
+                crate::iam::ListScope::Filtered { .. } => "filtered",
+            }),
+        ),
+        Verdict::Denied => (false, None),
+    };
+    Some(IamTrace {
+        user: user.name.clone(),
+        allowed,
+        stage: "policy",
+        reason: serde_json::to_value(decision.reason)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default(),
+        action: Some(decision.target.action.as_str()),
+        list_scope,
+        rules,
+    })
 }
 
 #[derive(Serialize)]
@@ -87,9 +200,11 @@ pub struct TraceResolved {
 /// that a green trace means the real path would produce the same decision.
 pub async fn trace_config(
     State(state): State<Arc<AdminState>>,
-    AdminJson(body): AdminJson<TraceRequest>,
-) -> impl IntoResponse {
+    AdminJson(mut body): AdminJson<TraceRequest>,
+) -> Result<impl IntoResponse, super::super::AdminError> {
     let chain = state.admission_chain.load_full();
+    // A request signed by a user: the live path sees a signed request.
+    body.authenticated |= body.user_id.is_some();
 
     // Route through the same parser the live middleware uses so trace
     // output tracks real traffic exactly. `from_raw` handles path
@@ -131,6 +246,34 @@ pub async fn trace_config(
             .as_ref()
             .is_some_and(|r| r.affects_bucket(&owned.bucket));
 
+    let iam = match body.user_id {
+        None => None,
+        Some(id) => {
+            let method =
+                axum::http::Method::from_bytes(body.method.to_ascii_uppercase().as_bytes())
+                    .map_err(|_| {
+                        super::super::AdminError::invalid("method is not an HTTP method")
+                    })?;
+            let iam_state = state.iam_state.load();
+            let crate::iam::IamState::Iam(index) = &**iam_state else {
+                return Err(super::super::AdminError::invalid(
+                    "user_id needs IAM users: the proxy has none",
+                ));
+            };
+            let trace = trace_iam(
+                &decision,
+                index,
+                id,
+                &method,
+                &body.path,
+                body.query.as_deref(),
+                body.source_ip,
+            )
+            .ok_or_else(|| super::super::AdminError::not_found(format!("User {id} not found")))?;
+            Some(trace)
+        }
+    };
+
     // `TraceResolved` echoes the parsed inputs back so operators can
     // verify the parser agreed with their mental model.
     let OwnedRequestInfoView {
@@ -141,7 +284,7 @@ pub async fn trace_config(
         ..
     } = OwnedRequestInfoView::from(owned);
 
-    (
+    Ok((
         StatusCode::OK,
         Json(TraceResponse {
             resolved: TraceResolved {
@@ -155,8 +298,9 @@ pub async fn trace_config(
             anonymous_grant,
             per_resource_rules,
             listing_filtered,
+            iam,
         }),
-    )
+    ))
 }
 
 /// Local view over `OwnedRequestInfo` that collapses the empty-string
@@ -203,6 +347,8 @@ pub struct TraceQuery {
     authenticated: bool,
     #[serde(default)]
     source_ip: Option<std::net::IpAddr>,
+    #[serde(default)]
+    user_id: Option<i64>,
 }
 
 fn default_method() -> String {
@@ -232,6 +378,7 @@ pub async fn trace_config_get(
         query: query.query,
         authenticated: query.authenticated,
         source_ip: query.source_ip,
+        user_id: query.user_id,
     };
     trace_config(State(state), AdminJson(body))
         .await

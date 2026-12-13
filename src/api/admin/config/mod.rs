@@ -30,6 +30,8 @@ pub mod document_level;
 pub mod password;
 pub mod section_level;
 pub mod trace;
+#[cfg(test)]
+mod trace_parity_tests;
 mod transition;
 mod version;
 mod write;

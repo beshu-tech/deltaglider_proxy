@@ -64,7 +64,26 @@ storage:
 
 The prefix is the same and the outcomes are opposite. For each outcome, the trace names the rule that decided it, or it shows that no rule matched.
 
-## 4. Turn on debug headers
+## 4. Check what one IAM user may do
+
+The request rules are only the first step. To see what the IAM policy decides for one user, open the user in **Access → Users** and use **Effective Access**. Pick an action, a bucket and an optional prefix or key, and the page shows whether the user is allowed, and which rule decided: one of the user's own rules, or a rule of a named group.
+
+The page calls the trace endpoint with a `user_id`. The proxy then traces the request as if that user signed it, so `authenticated` is `true`. The answer gets an `iam` section, which the live authorization step and the trace compute with the same function:
+
+```bash
+curl -b cookies -X POST https://s3.acme.example/_/api/admin/config/trace \
+  -H 'content-type: application/json' \
+  -d '{"method": "GET", "path": "/releases/v1.zip", "user_id": 12, "source_ip": "203.0.113.5"}'
+```
+
+- `allowed` is the decision. `stage` says where the request was decided: `admission` when a request rule refused it first (then `reason` names the rule), `identity` when the user is disabled, and `policy` when the user's rules decided.
+- `reason` is the policy reason: `allow_matched`, `explicit_deny` (a Deny rule matched, and Deny always wins), `no_allow` (no rule allows the action), `list_allow_narrow` and `list_bucket_visible` (a LIST is allowed, but the proxy shows only the keys the user may see), `list_buckets_filtered` (the bucket list shows only the buckets the user has a rule on), or `batch_delete_admitted` (each key of the delete is checked on its own).
+- `list_scope` is `unrestricted` or `filtered` for an allowed LIST.
+- `rules` lists the rules that decided, each with its `source`: `{"kind": "own"}` or `{"kind": "group", "id": .., "name": ..}`.
+
+Give `source_ip` when a rule has an IP condition. Without it, a condition on `aws:SourceIp` does not hold. An unknown `user_id` answers `404`, and a proxy without IAM users answers `400`.
+
+## 5. Turn on debug headers
 
 For per-request visibility on real traffic, set `DGP_DEBUG_HEADERS=true` and read the response headers. The variable exists only in the environment; the YAML file and the admin UI cannot set it:
 

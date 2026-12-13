@@ -1204,8 +1204,8 @@ pub async fn sigv4_auth_middleware(
             {
                 return Err(iam_unconfirmed_response());
             }
-            match index.get(&params.access_key) {
-                None => {
+            match index.resolve(&params.access_key) {
+                crate::iam::PrincipalLookup::Unknown => {
                     debug!(
                         "SigV4: {}",
                         crate::security::unknown_access_key_label(&params.access_key)
@@ -1213,13 +1213,13 @@ pub async fn sigv4_auth_middleware(
                     unresolved = Some("invalid_access_key");
                     None
                 }
-                Some(user) if !user.enabled => {
+                crate::iam::PrincipalLookup::Disabled(user) => {
                     debug!("SigV4: user '{}' is disabled", user.name);
                     unresolved = Some("user_disabled");
                     None
                 }
                 // The index's shared principal: an `Arc` clone, no copy.
-                Some(_) => index.principal(&params.access_key).cloned(),
+                crate::iam::PrincipalLookup::Enabled(principal) => Some(principal.clone()),
             }
         }
     };

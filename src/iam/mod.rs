@@ -15,6 +15,7 @@
 //! - `index` — `IamIndex` for O(1) user lookup and `IamState` enum
 
 pub(crate) mod compiled;
+pub mod decision;
 pub mod declarative;
 pub mod external_auth;
 pub mod keygen;
@@ -259,12 +260,31 @@ impl IamState {
 /// Thread-safe, hot-swappable IAM state.
 pub type SharedIamState = Arc<ArcSwap<IamState>>;
 
+/// Where one effective rule of a user comes from.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RuleSource {
+    /// The user's own rule.
+    Own,
+    /// A rule of a group the user is in.
+    Group { id: i64, name: String },
+}
+
+/// What an access key resolves to: THE lookup of SigV4 and the trace.
+pub enum PrincipalLookup<'a> {
+    Unknown,
+    Disabled(&'a IamUser),
+    Enabled(&'a Arc<AuthenticatedUser>),
+}
+
 /// One user of the index and the request principal built from it.
 #[derive(Clone)]
 struct IndexedUser {
     user: IamUser,
     /// Built once per index build; every request of this user shares it.
     principal: Arc<AuthenticatedUser>,
+    /// The source of each rule of `principal.permissions()`, in order.
+    sources: Vec<RuleSource>,
 }
 
 /// Fast O(1) user lookup index, rebuilt from the database on load/sync.
@@ -306,11 +326,19 @@ impl IamIndex {
             }
         }
 
+        let group_names: HashMap<i64, &str> =
+            groups.iter().map(|g| (g.id, g.name.as_str())).collect();
         let mut map = HashMap::with_capacity(users.len());
         for mut user in users {
+            let mut sources = vec![RuleSource::Own; user.permissions.len()];
             for gid in &user.group_ids {
                 if let Some(perms) = group_perms.get(gid) {
                     user.permissions.extend(perms.iter().cloned());
+                    let source = RuleSource::Group {
+                        id: *gid,
+                        name: group_names[gid].to_string(),
+                    };
+                    sources.extend(std::iter::repeat_n(source, perms.len()));
                 }
             }
 
@@ -325,6 +353,7 @@ impl IamIndex {
                         "IAM user '{}' ({}) has invalid permission templates: {} — denying all permissions",
                         user.name, user.access_key_id, e
                     );
+                    sources.clear();
                     Vec::new()
                 }
             };
@@ -343,7 +372,14 @@ impl IamIndex {
                 );
             }
             let principal = Arc::new(AuthenticatedUser::from(&user));
-            map.insert(user.access_key_id.clone(), IndexedUser { user, principal });
+            map.insert(
+                user.access_key_id.clone(),
+                IndexedUser {
+                    user,
+                    principal,
+                    sources,
+                },
+            );
         }
         Self {
             users: map,
@@ -365,6 +401,24 @@ impl IamIndex {
             .get(access_key_id)
             .filter(|e| e.user.enabled)
             .map(|e| &e.principal)
+    }
+
+    /// What `access_key_id` signs as: unknown, a disabled user, or the
+    /// principal of an enabled one.
+    pub fn resolve(&self, access_key_id: &str) -> PrincipalLookup<'_> {
+        match self.users.get(access_key_id) {
+            None => PrincipalLookup::Unknown,
+            Some(e) if !e.user.enabled => PrincipalLookup::Disabled(&e.user),
+            Some(e) => PrincipalLookup::Enabled(&e.principal),
+        }
+    }
+
+    /// The source of each effective rule of a user, in the order of its
+    /// principal's `permissions()`.
+    pub fn rule_sources(&self, access_key_id: &str) -> &[RuleSource] {
+        self.users
+            .get(access_key_id)
+            .map_or(&[], |e| e.sources.as_slice())
     }
 
     /// Look up a user by database id. O(n); for per-request checks on the

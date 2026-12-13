@@ -6,10 +6,9 @@ use axum::body::Body;
 use axum::http::Request;
 use axum::middleware::Next;
 use axum::response::Response;
-use iam_rs::Context;
 use tracing::debug;
 
-use super::types::{ListScope, S3Action};
+use super::types::S3Action;
 
 /// Map an HTTP method + DECODED path to an S3 action. Bucket-level vs
 /// object-level comes from `RequestTarget::bucket_and_key`, the same split
@@ -100,9 +99,9 @@ pub fn authz_target<'a>(
 /// Axum middleware that checks IAM permissions after SigV4 authentication.
 ///
 /// If an `AuthenticatedUser` is present in request extensions (inserted by
-/// the SigV4 middleware in IAM mode), evaluates their permissions against
-/// the requested action and resource. A denial is recorded as `AuthzDenied`
-/// and answered by the s3s access hook after the signature is verified.
+/// the SigV4 middleware in IAM mode), [`super::decision::authorize`] decides
+/// the request. A denial is recorded as `AuthzDenied` and answered by the
+/// s3s access hook after the signature is verified.
 ///
 /// It runs before s3s verifies the signature, so it NEVER answers a request
 /// itself (guard `the_middleware_never_answers_a_request_itself`).
@@ -110,11 +109,6 @@ pub fn authz_target<'a>(
 /// In legacy mode or open access, no `AuthenticatedUser` is present and
 /// the request passes through unchecked.
 pub async fn authorization_middleware(mut request: Request<Body>, next: Next) -> Response {
-    // OPTIONS (CORS preflight) always passes through without auth
-    if request.method() == axum::http::Method::OPTIONS {
-        return next.run(request).await;
-    }
-
     // Only enforce if an AuthenticatedUser was inserted by SigV4 middleware
     let user = match super::request_principal(request.extensions()) {
         // An `Arc` clone: the principal is shared, never copied.
@@ -127,6 +121,7 @@ pub async fn authorization_middleware(mut request: Request<Body>, next: Next) ->
     // undecodable path is recorded as a denial: s3s refuses it too.
     let target = match crate::api::request_target::RequestTarget::from_uri(request.uri()) {
         Ok(target) => target,
+        Err(_) if method == axum::http::Method::OPTIONS => return next.run(request).await,
         Err(_) => {
             let action = classify_action(&method, request.uri().path());
             request.extensions_mut().insert(AuthzDenied {
@@ -138,176 +133,51 @@ pub async fn authorization_middleware(mut request: Request<Body>, next: Next) ->
             return next.run(request).await;
         }
     };
-    let path = target.path.as_str();
-    let AuthzTarget {
-        action,
-        bucket,
-        key,
-        batch_delete: is_batch_delete,
-    } = authz_target(&method, &target);
-
-    // ListBuckets (GET /) is filtered at the handler level, not denied outright.
-    // This lets IAM users see only the buckets they have permissions on. Only
-    // the real service root: `//x` has an empty bucket too, but it is not
-    // ListBuckets and must not skip IAM.
-    if path == "/" && action == S3Action::List {
-        return next.run(request).await;
-    }
-
-    // Build IAM evaluation context from request. `base_context` holds the
-    // request-wide keys; the per-key LIST filter uses it as is, because the
-    // LIST keys below (`s3:prefix`, ...) describe the request, not each key.
-    let mut base_context = Context::new();
     // aws:SourceIp — the TCP peer, or the XFF client when the peer is in
     // `DGP_TRUSTED_PROXY_CIDRS` (`extract_client_ip_with_peer`). Without a CIDR
     // list the XFF header is client-written, and a forged one would satisfy
-    // an IP condition. Always set (peer fallback): an absent key makes a
-    // positive IP condition false and a negated one true.
+    // an IP condition.
     let peer_ip = request
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|ci| ci.0.ip());
-    super::permissions::insert_source_ip(
-        &mut base_context,
-        crate::rate_limiter::extract_client_ip_with_peer(request.headers(), peer_ip),
-    );
-    let mut context = base_context.clone();
+    let client_ip = crate::rate_limiter::extract_client_ip_with_peer(request.headers(), peer_ip);
+    let decision = super::decision::authorize(&user, &method, &target, client_ip);
+    let AuthzTarget {
+        action,
+        bucket,
+        key,
+        ..
+    } = decision.target;
 
-    // s3:prefix — from query parameter on LIST requests
-    if action == S3Action::List {
-        // AWS IAM evaluates root bucket LIST as `s3:prefix == ""` even when
-        // the client omits the `prefix` query parameter. Without this default,
-        // a condition like `StringLike: { "s3:prefix": "" }` can never match
-        // the common `GET /bucket?list-type=2&delimiter=/` root listing.
-        context.insert(
-            "s3:prefix".to_string(),
-            iam_rs::ContextValue::String(String::new()),
-        );
-        if let Some(prefix) = target.query_value("prefix") {
-            context.insert(
-                "s3:prefix".to_string(),
-                iam_rs::ContextValue::String(prefix.to_string()),
+    match decision.verdict {
+        super::decision::Verdict::PassOn => {}
+        super::decision::Verdict::Denied => {
+            // Not answered here: an unverified caller must not learn a verdict.
+            // The s3s access hook refuses once s3s verified the signature.
+            debug!(
+                "IAM denied: user='{}' action={:?} bucket='{}' key='{}'",
+                user.name, action, bucket, key
             );
-        }
-        if let Some(delimiter) = target.query_value("delimiter") {
-            context.insert(
-                "s3:delimiter".to_string(),
-                iam_rs::ContextValue::String(delimiter.to_string()),
-            );
-        }
-        if let Some(n) = target
-            .query_value("max-keys")
-            .and_then(|v| v.parse::<f64>().ok())
-        {
-            context.insert("s3:max-keys".to_string(), iam_rs::ContextValue::Number(n));
-        }
-    }
-
-    // ListObjects (GET /bucket) — four-way evaluation with post-auth scope marker:
-    //
-    // 1. If an Allow covers the full requested bucket/prefix AND policies grant
-    //    unrestricted Read/List on that space, the request is allowed AND
-    //    marked `ListScope::Unrestricted` — no per-key filtering needed.
-    //
-    // 2. If an explicit Deny matches (including condition-based Deny like
-    //    `s3:prefix ".*"`), the request is blocked immediately — Deny always wins.
-    //
-    // 3. If no Allow covers the prefix outright but the user has *any*
-    //    permission referencing this bucket (e.g. `bucket/alice/*`), the
-    //    request is ADMITTED but marked `ListScope::Filtered`. The handler
-    //    MUST then filter returned keys by per-key permission. This closes
-    //    the C1 IAM LIST bypass (previously unfiltered list leaked every key).
-    //
-    // 4. Anonymous users get no fallback: only public-prefix policies apply,
-    //    so if iam-rs didn't match Allow at step 1, they're denied.
-    //
-    // The "any permission on bucket" fallback is preserved because it matches
-    // AWS: a user with s3:GetObject on bucket/* can still ListBucket even
-    // without an explicit s3:ListBucket statement. What's NEW in this fix is
-    // that the handler must FILTER, not return everything wholesale.
-    let (allowed, list_scope) = if action == S3Action::List && key.is_empty() {
-        // Extract the requested prefix (may be empty).
-        let requested_prefix = target.query_value("prefix").unwrap_or_default().to_string();
-
-        if user.can_with_context(action, bucket, key, &context) {
-            // Policies matched with the prefix-aware context. Decide whether
-            // the coverage is unrestricted (user can see every key in the
-            // prefix space) or prefix-scoped (handler must filter).
-            let unrestricted = super::permissions::has_unrestricted_allow_for_bucket_prefix(
-                user.permissions(),
-                bucket,
-                &requested_prefix,
-            );
-            let scope = if unrestricted {
-                Some(ListScope::Unrestricted)
-            } else {
-                // iam-rs said yes but the policy is narrower than the
-                // requested prefix (e.g. condition-based) → filter anyway.
-                // Defence in depth: if we can't prove coverage is
-                // unrestricted, assume it isn't.
-                Some(ListScope::Filtered {
-                    user: user.clone(),
-                    context: Box::new(base_context.clone()),
-                })
+            let denied = AuthzDenied {
+                user: user.name.clone(),
+                action,
+                bucket: bucket.to_string(),
+                key: key.to_string(),
             };
-            (true, scope)
-        } else if user.is_explicitly_denied(action, bucket, key, &context) {
-            // An explicit Deny matched (possibly via condition) — blocked
-            (false, None)
-        } else if user.is_anonymous() {
-            // Anonymous users must NOT use the can_see_bucket fallback —
-            // it would allow unscoped LIST, leaking keys outside public prefixes.
-            (false, None)
-        } else if user.can_see_bucket(bucket) {
-            // No explicit Allow on the prefix, but the user has SOME
-            // permission on this bucket. Admit with filtering enforced.
-            (
-                true,
-                Some(ListScope::Filtered {
-                    user: user.clone(),
-                    context: Box::new(base_context.clone()),
-                }),
-            )
-        } else {
-            (false, None)
+            request.extensions_mut().insert(denied);
         }
-    } else if is_batch_delete {
-        (
-            super::permissions::may_attempt_batch_delete(&user, bucket, &context),
-            None,
-        )
-    } else {
-        (user.can_with_context(action, bucket, key, &context), None)
-    };
-
-    if !allowed {
-        // Not answered here: an unverified caller must not learn a verdict.
-        // The s3s access hook refuses once s3s verified the signature.
-        debug!(
-            "IAM denied: user='{}' action={:?} bucket='{}' key='{}'",
-            user.name, action, bucket, key
-        );
-        request.extensions_mut().insert(AuthzDenied {
-            user: user.name.clone(),
-            action,
-            bucket: bucket.to_string(),
-            key: key.to_string(),
-        });
-        return next.run(request).await;
+        super::decision::Verdict::Allowed(list_scope) => {
+            debug!(
+                "IAM allowed: user='{}' action={:?} bucket='{}' key='{}'",
+                user.name, action, bucket, key
+            );
+            // The LIST handler reads the scope to know whether to filter keys.
+            if let Some(scope) = list_scope {
+                request.extensions_mut().insert(scope);
+            }
+        }
     }
-
-    debug!(
-        "IAM allowed: user='{}' action={:?} bucket='{}' key='{}'",
-        user.name, action, bucket, key
-    );
-
-    // Hand the ListScope marker to the LIST handler so it knows whether to
-    // filter keys. Only inserted for LIST bucket-level; other actions read
-    // the AuthenticatedUser directly and don't need this marker.
-    if let Some(scope) = list_scope {
-        request.extensions_mut().insert(scope);
-    }
-
     next.run(request).await
 }
 

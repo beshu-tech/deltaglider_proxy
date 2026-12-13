@@ -3022,3 +3022,122 @@ async fn users_batch_enable_disable_is_atomic_and_guarded() {
     assert_audited(&admin, &ep, "enable_user", "batch-r2").await;
     assert_eq!(s3_status(&server, &ak1, &sk1).await, 200);
 }
+
+async fn trace_as(admin: &reqwest::Client, ep: &str, body: Value) -> (StatusCode, Value) {
+    json_of(
+        admin
+            .post(format!("{ep}/_/api/admin/config/trace"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await
+}
+
+/// Effective access (#213): the trace with a `user_id` gives the decision
+/// of the live path and the rule that made it, with its source.
+#[tokio::test]
+async fn trace_with_a_user_names_the_deciding_rule_and_its_source() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let b = server.bucket();
+    let admin = admin_http_client(&ep).await;
+    let u = create_user(
+        &admin,
+        &ep,
+        "trace-dana",
+        json!([{ "effect": "Deny", "actions": ["read"], "resources": [format!("{b}/secret/*")] }]),
+    )
+    .await;
+    let id = u["id"].as_i64().unwrap();
+    let (code, g) = json_of(
+        admin
+            .post(format!("{ep}/_/api/admin/groups"))
+            .json(&json!({ "name": "trace-readers", "permissions": [{ "actions": ["read", "list"], "resources": [format!("{b}/*")] }] }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CREATED, "{g}");
+    let gid = g["id"].as_i64().unwrap();
+    let (code, v) = json_of(
+        admin
+            .put(format!("{ep}/_/api/admin/groups/{gid}"))
+            .json(&json!({ "add_member_ids": [id] }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+
+    // Allowed by the group's rule.
+    let (code, t) = trace_as(&admin, &ep, json!({ "method": "GET", "path": format!("/{b}/docs/a.txt"), "user_id": id, "source_ip": "127.0.0.1" })).await;
+    assert_eq!(code, StatusCode::OK, "{t}");
+    assert_eq!(t["resolved"]["authenticated"], true);
+    assert_eq!(t["iam"]["allowed"], true, "{t}");
+    assert_eq!(t["iam"]["reason"], "allow_matched");
+    assert_eq!(t["iam"]["action"], "read");
+    assert_eq!(
+        t["iam"]["rules"][0]["source"],
+        json!({ "kind": "group", "id": gid, "name": "trace-readers" })
+    );
+
+    // Denied by the user's own Deny.
+    let (_, t) = trace_as(
+        &admin,
+        &ep,
+        json!({ "method": "GET", "path": format!("/{b}/secret/k"), "user_id": id }),
+    )
+    .await;
+    assert_eq!(t["iam"]["allowed"], false, "{t}");
+    assert_eq!(t["iam"]["reason"], "explicit_deny");
+    assert_eq!(t["iam"]["rules"][0]["effect"], "Deny");
+    assert_eq!(t["iam"]["rules"][0]["source"], json!({ "kind": "own" }));
+
+    // A LIST of the bucket: allowed, every key filtered.
+    let (_, t) = trace_as(
+        &admin,
+        &ep,
+        json!({ "method": "GET", "path": format!("/{b}"), "query": "list-type=2", "user_id": id }),
+    )
+    .await;
+    assert_eq!(t["iam"]["allowed"], true, "{t}");
+    assert_eq!(t["iam"]["list_scope"], "filtered");
+
+    // Disabled: refused at the identity step, as SigV4 refuses it.
+    let (code, v) = json_of(
+        admin
+            .put(format!("{ep}/_/api/admin/users/{id}"))
+            .json(&json!({ "enabled": false }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let (_, t) = trace_as(
+        &admin,
+        &ep,
+        json!({ "method": "GET", "path": format!("/{b}/docs/a.txt"), "user_id": id }),
+    )
+    .await;
+    assert_eq!(
+        (t["iam"]["allowed"].clone(), t["iam"]["stage"].clone()),
+        (json!(false), json!("identity")),
+        "{t}"
+    );
+
+    // An unknown user: 404. No user_id: no `iam` section.
+    let (code, _) = trace_as(
+        &admin,
+        &ep,
+        json!({ "method": "GET", "path": "/x", "user_id": 999_999 }),
+    )
+    .await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    let (_, t) = trace_as(&admin, &ep, json!({ "method": "GET", "path": "/x" })).await;
+    assert!(t.get("iam").is_none(), "{t}");
+}
