@@ -293,6 +293,8 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
           firstUser={isFirstUser ? { bootstrapAccessKey } : undefined}
           create={create}
           onClose={(created) => {
+            // The create result holds the secret: it leaves the mutation cache with the dialog.
+            createUser.reset();
             onCreatingChange(false);
             if (created) setFocusUser(created);
           }}

@@ -174,6 +174,27 @@ test('After a copy, Esc closes at once; the secret step cannot come back', async
   expect(document.body).not.toHaveTextContent('AKRELEASEBOT7Q2X');
 });
 
+test('after a create, the secret leaves the page and the mutation cache while the list stays', async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  // The same list element before and after: a remount would drop the mutation observer and hide a leak.
+  const view = screenOf(<UsersList search="" navigate={navigate} onSessionExpired={vi.fn()} creating onCreatingChange={onClose} />);
+  const secretStep = await createReleaseBot(user);
+  await user.click(within(secretStep).getByRole('button', { name: 'Copy Both Keys' }));
+  await user.keyboard('{Escape}');
+  view.rerender(
+    <RouterProvider navigate={navigate}>
+      <ToastProvider>
+        <UsersList search="" navigate={navigate} onSessionExpired={vi.fn()} creating={false} onCreatingChange={onClose} />
+      </ToastProvider>
+    </RouterProvider>,
+  );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const places = () =>
+    `${document.body.innerHTML}${JSON.stringify(view.client.getQueryCache().getAll().map((q) => q.state.data))}${JSON.stringify(view.client.getMutationCache().getAll().map((m) => [m.state.data, m.state.variables]))}`;
+  await waitFor(() => expect(places()).not.toContain(SECRET));
+});
+
 test('Add Permission Rule: a live sentence, Add Rule off until complete, then one PUT with the rule appended', async () => {
   const user = userEvent.setup();
   http.on('PUT', '/_/api/admin/users/3', json(CI));
