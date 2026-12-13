@@ -2,7 +2,7 @@
 
 export type ClientId = 'aws' | 'rclone' | 'boto3';
 
-export interface SnippetFile {
+interface SnippetFile {
   /** Where the client reads it. */
   path: string;
   text: string;
