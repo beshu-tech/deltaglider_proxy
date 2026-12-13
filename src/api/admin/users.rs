@@ -361,11 +361,14 @@ pub async fn create_user(
             tracing::warn!("Failed to create user '{}': {}", body.name, e);
         })?;
 
-    rebuild_iam_index(&db, &state.iam_state)?;
-    trigger_config_sync(&state);
-
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
     tracing::info!("IAM user '{}' created ({})", user.name, user.access_key_id);
-    audit_log("create_user", "admin", &user.name, &headers);
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("create_user", "admin", &user.name, &headers),
+    )?;
     // Return full user including secret (shown only once)
     Ok((StatusCode::CREATED, Json(user)))
 }
@@ -420,21 +423,26 @@ pub async fn clone_user(
             tracing::warn!("Failed to clone user {} as '{}': {}", user_id, name, e);
         })?;
 
-    rebuild_iam_index(&db, &state.iam_state)?;
-    trigger_config_sync(&state);
-
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
     tracing::info!(
         "IAM user '{}' cloned to '{}' ({})",
         source.name,
         user.name,
         user.access_key_id
     );
-    audit_log(
-        "clone_user",
-        "admin",
-        &format!("{} -> {}", source.name, user.name),
-        &headers,
-    );
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || {
+            audit_log(
+                "clone_user",
+                "admin",
+                &format!("{} -> {}", source.name, user.name),
+                &headers,
+            )
+        },
+    )?;
     Ok((StatusCode::CREATED, Json(user)))
 }
 
@@ -511,9 +519,11 @@ pub async fn update_user(
     drop(db);
     tracing::info!("IAM user '{}' updated", user.name);
     let Some(rotation) = rotation else {
-        rebuild_result?;
-        trigger_config_sync(&state);
-        audit_log("update_user", "admin", &user.name, &headers);
+        after_iam_write(
+            rebuild_result,
+            || trigger_config_sync(&state),
+            || audit_log("update_user", "admin", &user.name, &headers),
+        )?;
         return Ok(Json(mask_user(&user)));
     };
     finish_key_rotation(&state, rebuild_result, &rotation.old_access_key_id).await?;
@@ -521,6 +531,19 @@ pub async fn update_user(
     audit_log("rotate_keys", "admin", &user.name, &headers);
     // The full user with the new secret: shown once.
     Ok(Json(user))
+}
+
+/// THE tail of an IAM write that is already committed: the sync push and
+/// the audit lines run whatever the index rebuild gave, then its error
+/// comes back (a rebuild failure must not hide a durable change).
+fn after_iam_write(
+    rebuild_result: Result<(), AdminError>,
+    sync: impl FnOnce(),
+    audit: impl FnOnce(),
+) -> Result<(), AdminError> {
+    sync();
+    audit();
+    rebuild_result
 }
 
 /// THE tail of every key rotation (the edit and `rotate-keys` share it): the
@@ -576,16 +599,20 @@ pub async fn set_users_enabled(
     db.set_users_enabled(&changed, body.enabled)?;
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
-    rebuild_result?;
-    trigger_config_sync(&state);
     let action = if body.enabled {
         "enable_user"
     } else {
         "disable_user"
     };
-    for user in users.iter().filter(|u| changed.contains(&u.id)) {
-        audit_log(action, "admin", &user.name, &headers);
-    }
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || {
+            for user in users.iter().filter(|u| changed.contains(&u.id)) {
+                audit_log(action, "admin", &user.name, &headers);
+            }
+        },
+    )?;
     tracing::info!("IAM users {:?} set enabled={}", changed, body.enabled);
     Ok(Json(serde_json::json!({ "changed": changed })))
 }
@@ -968,6 +995,23 @@ mod tests {
             auth_source: "local".into(),
             iam_policies: Vec::new(),
         }
+    }
+
+    /// A committed IAM write is synced and audited also when the index
+    /// rebuild fails; the error comes back after (#213).
+    #[test]
+    fn a_failed_rebuild_still_syncs_and_audits_the_committed_write() {
+        let (mut synced, mut audited) = (false, false);
+        let r = after_iam_write(
+            Err(AdminError::internal("rebuild failed")),
+            || synced = true,
+            || audited = true,
+        );
+        assert!(r.is_err());
+        assert!(synced && audited);
+        let (mut synced, mut audited) = (false, false);
+        assert!(after_iam_write(Ok(()), || synced = true, || audited = true).is_ok());
+        assert!(synced && audited);
     }
 
     /// The batch enable/disable decision (#213): which users change, and the
