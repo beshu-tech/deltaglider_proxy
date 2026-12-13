@@ -83,6 +83,9 @@ type Ask = {
   actionLabel: string;
   destructive?: boolean;
   extraLabel?: string;
+  /** The action's work, run with the dialog open: null when done, else what went wrong. */
+  work?: () => Promise<string | null>;
+  busyLabel?: string;
   resolve: (answer: 'cancel' | 'extra' | 'action') => void;
 };
 
@@ -246,15 +249,27 @@ function ObjectsScreen({
   };
   const deleteOne = async (key: string) => {
     const d = objectDeleteDialog(key);
-    if ((await question({ title: d.title, body: [d.body], actionLabel: d.actionLabel, destructive: true })) !== 'action') return;
-    try {
-      await deleteObject(key);
-      if (openKey === key) s3.closeInspector();
-      s3.removeObject(key);
-      toast({ title: `${d.title.slice('Delete '.length, -1)} deleted` });
-    } catch (e) {
-      failed(e, 'The object cannot be deleted');
-    }
+    await question({
+      title: d.title,
+      body: [d.body],
+      actionLabel: d.actionLabel,
+      busyLabel: 'Deleting…',
+      destructive: true,
+      work: async () => {
+        try {
+          await deleteObject(key);
+          if (openKey === key) s3.closeInspector();
+          s3.removeObject(key);
+          toast({ title: `${d.title.slice('Delete '.length, -1)} deleted` });
+          return null;
+        } catch (e) {
+          // An expiry or a sign-in need goes to its own way out; any other failure stays in the dialog.
+          if (!isSessionExpired(e) && !needsSignIn(e)) return failureText(e, 'The object cannot be deleted');
+          failed(e, 'The object cannot be deleted');
+          return null;
+        }
+      },
+    });
   };
 
   // ── Keyboard: arrows move a cursor (the classic browser's keys), Esc leaves one layer ──
@@ -730,7 +745,15 @@ function ObjectsScreen({
           destructive={ask.destructive}
           extra={ask.extraLabel ? { label: ask.extraLabel, onAction: () => answer('extra') } : undefined}
           onCancel={() => answer('cancel')}
-          onAction={() => answer('action')}
+          busyLabel={ask.busyLabel}
+          onAction={() => {
+            const work = ask.work;
+            if (!work) return answer('action');
+            return work().then((message) => {
+              if (!message) answer('action');
+              return message;
+            });
+          }}
         >
           {ask.body.map((p) => <p key={p}>{p}</p>)}
         </Dialog>

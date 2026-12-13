@@ -82,6 +82,15 @@ function ReadOnlyBanner({ declarative, loadError }: { declarative: boolean; load
 }
 
 /** A write that failed: a toast with the reason, and Retry. */
+/** For a dialog's work: what went wrong as a sentence, or null after a session expiry (the app signs in again). */
+function failedTextOf(onSessionExpired: () => void) {
+  return (e: unknown, fallback: string): string | null => {
+    if (!isSessionExpired(e)) return fieldSentence(failureText(e, fallback));
+    onSessionExpired();
+    return null;
+  };
+}
+
 function useFailed(onSessionExpired: () => void) {
   const toast = useToast();
   return (e: unknown, fallback: string, retry?: () => void) => {
@@ -106,6 +115,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const toast = useToast();
   const copy = useCopy();
   const failed = useFailed(onSessionExpired);
+  const failedText = failedTextOf(onSessionExpired);
   const users = useUsers();
   const groups = useGroups();
   const canned = useCannedPolicies();
@@ -143,13 +153,14 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
     }
   };
 
-  const remove = async (u: IamUser) => {
-    setDeleting(null);
+  const remove = async (u: IamUser): Promise<string | null> => {
     try {
       await deleteUser.mutateAsync(u.id);
+      setDeleting(null);
       toast({ title: `User ${u.name} deleted` });
+      return null;
     } catch (e) {
-      failed(e, 'The proxy did not delete the user');
+      return failedText(e, 'The proxy did not delete the user');
     }
   };
 
@@ -292,11 +303,10 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         isOpen={deleting !== null}
         title={`Delete User ${deleting?.name ?? ''}?`}
         actionLabel="Delete User"
+        busyLabel="Deleting…"
         destructive
         onCancel={() => setDeleting(null)}
-        onAction={() => {
-          if (deleting) void remove(deleting);
-        }}
+        onAction={() => (deleting ? remove(deleting) : undefined)}
       >
         <p>Its access keys stop working at once. This cannot be undone</p>
       </Dialog>
@@ -314,6 +324,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const copy = useCopy();
   const qc = useQueryClient();
   const failed = useFailed(onSessionExpired);
+  const failedText = failedTextOf(onSessionExpired);
   const users = useUsers();
   const groups = useGroups();
   const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
@@ -325,7 +336,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const [hiddenGroups, setHiddenGroups] = useState<Set<number>>(() => new Set());
   const [ruleEdit, setRuleEdit] = useState<RuleEdit>(null);
   const [adding, setAdding] = useState(false);
-  const [rotating, setRotating] = useState<'confirm' | 'busy' | CreatedKeys | null>(null);
+  const [rotating, setRotating] = useState<'confirm' | CreatedKeys | null>(null);
   const [deleting, setDeleting] = useState(false);
   const groupNote = useId();
 
@@ -408,14 +419,18 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     }
   };
 
-  const addToGroup = async (g: IamGroup) => {
-    setAdding(false);
+  // From the dialog (it stays open with a refusal) and from an Undo (a refusal is a notice).
+  const addToGroup = async (g: IamGroup, inDialog = false): Promise<string | null> => {
     try {
       await addGroupMember(g.id, user.id);
+      setAdding(false);
       invalidate();
       toast({ title: `${user.name} added to ${g.name}` });
+      return null;
     } catch (e) {
+      if (inDialog) return failedText(e, 'The proxy did not add the user to the group');
       failed(e, 'The proxy did not add the user to the group', () => void addToGroup(g));
+      return null;
     }
   };
 
@@ -439,29 +454,29 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     }
   };
 
-  const rotate = async () => {
-    setRotating('busy');
+  const rotate = async (): Promise<string | null> => {
     try {
       const rotated = await updateUser(user.id, { secret_access_key: generateSecret() });
       // The key this browser signs with: sign with the new secret (as the classic form does).
       if (rotated.secret_access_key && getCredentials().accessKeyId === user.access_key_id) setCredentials(rotated.access_key_id, rotated.secret_access_key);
       await refresh();
       setRotating(keysOf(rotated, { notes: ['The old secret key no longer works'] }));
+      return null;
     } catch (e) {
-      setRotating(null);
-      failed(e, 'The proxy did not rotate the secret key');
+      return failedText(e, 'The proxy did not rotate the secret key');
     }
   };
 
-  const remove = async () => {
-    setDeleting(false);
+  const remove = async (): Promise<string | null> => {
     try {
       await deleteUser.mutateAsync(user.id);
+      setDeleting(false);
       // Back must not land on the page of a deleted user.
       navigate(LIST_HREF, { replace: true });
       toast({ title: `User ${user.name} deleted` });
+      return null;
     } catch (e) {
-      failed(e, 'The proxy did not delete the user');
+      return failedText(e, 'The proxy did not delete the user');
     }
   };
 
@@ -571,15 +586,15 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           }}
         />
       )}
-      {adding && <AddToGroupDialog user={user.name} groups={others} onCancel={() => setAdding(false)} onAdd={(g) => void addToGroup(g)} />}
+      {adding && <AddToGroupDialog user={user.name} groups={others} onCancel={() => setAdding(false)} onAdd={(g) => addToGroup(g, true)} />}
       <Dialog
-        isOpen={rotating === 'confirm' || rotating === 'busy'}
+        isOpen={rotating === 'confirm'}
         title={`Rotate Secret Key of ${user.name}?`}
-        actionLabel={rotating === 'busy' ? 'Rotating…' : 'Rotate Secret Key'}
-        isActionDisabled={rotating === 'busy'}
+        actionLabel="Rotate Secret Key"
+        busyLabel="Rotating…"
         destructive
         onCancel={() => setRotating(null)}
-        onAction={() => void rotate()}
+        onAction={rotate}
       >
         <p>The current secret key stops working at once. Clients that use it need the new one, which shows one time</p>
       </Dialog>
@@ -590,9 +605,10 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         isOpen={deleting}
         title={`Delete User ${user.name}?`}
         actionLabel="Delete User"
+        busyLabel="Deleting…"
         destructive
         onCancel={() => setDeleting(false)}
-        onAction={() => void remove()}
+        onAction={remove}
       >
         <p>Its access keys stop working at once. This cannot be undone</p>
       </Dialog>

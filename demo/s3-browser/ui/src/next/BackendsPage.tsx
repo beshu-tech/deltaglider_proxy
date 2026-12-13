@@ -232,17 +232,21 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     }
   };
 
-  const remove = async () => {
-    setRemoving(false);
+  /** The Remove dialog's work: null when done, else what went wrong (the dialog stays open with it). */
+  const remove = async (): Promise<string | null> => {
     try {
       const res = await deleteBackend(b.name);
       if (!res.success) throw new Error(res.error ?? 'The proxy did not remove the backend');
+      setRemoving(false);
       // Back must not land on the page of a removed backend.
       navigate(LIST_HREF, { replace: true });
       toast({ title: `Backend ${b.name} removed` });
       await refresh();
+      return null;
     } catch (e) {
-      failed(e, 'The proxy did not remove the backend');
+      if (!isSessionExpired(e)) return failureText(e, 'The proxy did not remove the backend');
+      onSessionExpired();
+      return null;
     }
   };
 
@@ -370,9 +374,10 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         isOpen={removing}
         title={`Remove Backend ${b.name}?`}
         actionLabel="Remove Backend"
+        busyLabel="Removing…"
         destructive
         onCancel={() => setRemoving(false)}
-        onAction={() => void remove()}
+        onAction={remove}
       >
         <p>The proxy forgets this backend and its credentials. The data stored there is not deleted</p>
       </Dialog>

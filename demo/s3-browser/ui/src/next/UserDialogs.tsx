@@ -531,29 +531,35 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
 export function AddToGroupDialog({ user, groups, onAdd, onCancel }: {
   user: string;
   groups: IamGroup[];
-  onAdd: (group: IamGroup) => void;
+  /** Adds; resolves to null when done (the caller closes the dialog), else to what went wrong. */
+  onAdd: (group: IamGroup) => Promise<string | null>;
   onCancel: () => void;
 }) {
   const [choice, setChoice] = useState(String(groups[0]?.id ?? ''));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const group = groups.find((g) => String(g.id) === choice);
+  const add = async () => {
+    if (!group || busy) return;
+    setBusy(true);
+    setError(null);
+    const message = await onAdd(group);
+    setBusy(false);
+    setError(message);
+  };
   return (
     <ActionDialog
       title={`Add ${user} to a Group`}
       onEscape={onCancel}
       cancel={{ label: 'Cancel', onPress: onCancel }}
-      action={{
-        label: 'Add to Group',
-        isDisabled: !group,
-        onPress: () => {
-          if (group) onAdd(group);
-        },
-      }}
+      action={{ label: 'Add to Group', isDisabled: !group || busy, onPress: () => void add() }}
     >
       <section className="kit-group">
         <h3 className="kit-group__title">Group</h3>
         <RadioRows label="Group" value={choice} onChange={setChoice} autoFocus options={groups.map((g) => ({ value: String(g.id), label: g.name, subtitle: groupSubtitle(g) }))} />
         <p className="kit-group__caption">The user gets the rules of the group at once</p>
       </section>
+      <DialogStatus busy={busy} busyText="Adding to the group…" error={error} />
     </ActionDialog>
   );
 }
