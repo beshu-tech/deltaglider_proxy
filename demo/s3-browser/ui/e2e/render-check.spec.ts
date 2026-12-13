@@ -1976,6 +1976,19 @@ test.describe('Users', () => {
           await page.keyboard.press('Escape');
           await expect(page.getByRole('alertdialog')).toHaveCount(0);
         }
+
+        // Effective Access: the proxy's answer, with the rules that decided and their source.
+        await page.goto(`/_/admin/access/users/${CI}?ui=next`);
+        await expect(page.getByRole('heading', { level: 2, name: 'Effective Access' })).toBeVisible({ timeout: 30_000 });
+        const bucketEntry = page.getByRole('textbox', { name: 'Bucket' });
+        if (await bucketEntry.count()) await bucketEntry.fill('releases');
+        await page.getByRole('textbox', { name: 'Key' }).fill('firmware/v1.bin');
+        const answer = page.getByRole('status', { name: 'Effective access answer' });
+        await expect(answer).toContainText('Allowed');
+        await expect(answer).toContainText(`From the group ${GROUP}`);
+        await answer.scrollIntoViewIfNeeded();
+        await check(page, testInfo, `effective-access-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: effective access tab stops`).toEqual([]);
       });
     }
   }

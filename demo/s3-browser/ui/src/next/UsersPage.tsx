@@ -33,6 +33,7 @@ import { Badge, StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { selectedTitle } from './objectsView';
 import { classicPage, leafCaption, settingsHref } from './settingsNav';
+import { EffectiveAccess } from './EffectiveAccess';
 import { AddToGroupDialog, NewUserDialog, PermissionRuleDialog, SecretDialog, type CreatedKeys } from './UserDialogs';
 import { useCopy } from './useObjectActions';
 import {
@@ -740,6 +741,8 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           <ActionRow icon="add" label="Add to Group…" onPress={() => setAdding(true)} isDisabled={others.length === 0} describedBy={others.length === 0 ? groupNote : undefined} />
         )}
       </BoxedGroup>
+
+      <EffectiveAccess user={user} groups={groupList} onSessionExpired={onSessionExpired} />
 
       {!readOnly && (
         <BoxedGroup level={2}>

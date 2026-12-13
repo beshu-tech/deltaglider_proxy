@@ -31,6 +31,8 @@ export const qk = {
   groups: {
     list: () => ['groups'] as const,
   },
+  /** The trace of one request of one user; `stamp` changes with the user's rules. */
+  effectiveAccess: (request: string, stamp: string) => ['effective-access', request, stamp] as const,
   authProviders: {
     list: () => ['auth-providers'] as const,
   },
