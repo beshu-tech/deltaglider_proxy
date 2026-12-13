@@ -335,6 +335,25 @@ These endpoints accept an admin GUI session and also the browser session of a us
 
 Each folder must end with `/`. A request may name at most 1,000 folders and 10,000 objects, and a folder may hold any number of objects. `expected` is optional: it is the number of objects that the browser counted, and the job shows it as its total until it has deleted more than that.
 
+#### Delayed delete (Undo)
+
+A delete job can wait before it runs, so that the user can undo it. The new file browser uses this for the delete of one object or of a selection on one folder page: it starts the job with a delay of 10 seconds and shows an Undo button for the same time.
+
+```json
+{ "kind": "delete", "params": { "bucket": "releases", "keys": ["builds/v1/app.zip"], "etags": { "builds/v1/app.zip": "\"9b2cf535f27731c974343645a3985328\"" }, "delay_secs": 10, "expected": 1 } }
+```
+
+- `delay_secs` is the number of seconds that the job waits before it runs. It is optional and defaults to `0`, which runs the job at once. The largest value is `60`; a larger value is refused with `400`. The proxy computes the start time from its own clock, so the clock of the browser does not matter. The answer carries this time as `not_before` (unix seconds) next to `job_id` and `id`, and `GET /_/api/admin/objects/jobs/:id` shows it as `job.not_before` while the job waits.
+- `etags` is optional. It gives, for some of the selected `keys`, the ETag that the browser saw when it listed the object. The proxy deletes such a key only while the stored object still has that ETag. It reads the object under the write lock of that key, so a write that lands during the delay cannot be lost. When the ETag differs, the proxy keeps the object, counts it in `objects_skipped_changed`, and lists the key among the failures of the job with an error that starts with `changed:`. An `etags` entry for a key that is not in `keys` is refused with `400`.
+- The job waits in the jobs database of the proxy, not in the browser. Closing the browser tab does not stop it, and a restart of the proxy keeps it: the job runs once, and never before `not_before`.
+- To undo the delete, send `POST /_/api/admin/objects/jobs/:id/cancel` before `not_before`. The answer is `{"status": "cancelled"}`, and no object is deleted, so no `ObjectDeleted` event is recorded. When the job has already started, the answer is `{"status": "cancelling"}`: the job stops before its next page, and the objects of the pages that ran are deleted; read the job to see how many. When the job has already ended, the answer is `409`.
+- The job checks its user again when it runs. A user who lost the `delete` permission during the delay deletes nothing.
+- A delete frees space, so a delayed delete also runs when the disk is at the critical level.
+
+S3 `DeleteObject` and `DeleteObjects` requests from clients do not change: they delete at once, and there is no Undo for them.
+
+Undo works only on the proxy node that holds the job, because the jobs database is local to each node. Behind a load balancer, the cancel request must reach the same node as the start request: use sticky sessions, which the admin GUI needs anyway because its sessions live in the memory of one node (see [the trade-offs of a scaled-out proxy](../how-to/scale-out-with-the-kubernetes-operator.md#know-the-trade-offs)).
+
 The kinds `copy` and `move` name the source bucket, the destination, and the items:
 
 ```json
