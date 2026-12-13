@@ -10,6 +10,7 @@ import { invalidateListBucketsCache } from '../s3client';
 import { deriveSessionCapabilities } from '../sessionCapabilities';
 import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
+import { WithUploads } from '../test/objectsPage';
 import { renderWithQuery } from '../test/render';
 import type { S3Browser } from '../useS3Browser';
 
@@ -26,7 +27,9 @@ const BOOTSTRAP: WhoamiResponse = { mode: 'bootstrap', user: { name: 'admin', ac
 
 beforeEach(() => {
   invalidateListBucketsCache();
-  mockBucketList(mockFetch(), ['releases']);
+  const http = mockFetch();
+  mockBucketList(http, ['releases']);
+  http.on('GET', '/_/api/admin/storage/status', json({ state: 'healthy', largest_file: 1000 }));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -59,7 +62,8 @@ function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
   } as unknown as S3Browser;
 }
 
-function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Browser> = {}, onSignIn = vi.fn(), onUpload?: () => void) {
+function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Browser> = {}, onSignIn = vi.fn(), canUpload = false) {
+  const Screen = canUpload ? WithUploads : ObjectsPage;
   const caps = deriveBrowserCapabilities({
     identity,
     session: deriveSessionCapabilities({ valid: true, admin_gui: identity.user?.is_admin === true }),
@@ -71,7 +75,7 @@ function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Bro
     inspectedKey: null,
   });
   return renderWithQuery(
-    <ObjectsPage
+    <Screen
       s3={fakeS3(s3)}
       caps={caps}
       identity={identity}
@@ -85,7 +89,6 @@ function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Bro
       onShowShortcuts={vi.fn()}
       onSessionExpired={vi.fn()}
       onSignIn={onSignIn}
-      onUpload={onUpload}
     />,
   );
 }
@@ -135,7 +138,7 @@ test('a refused bucket list shows its message once and hides the actions that ne
   const http = mockFetch();
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
   http.on('GET', /^\/(\?|$)/, () => new Response('<Error><Code>InvalidAccessKeyId</Code><Message>x</Message></Error>', { status: 403, headers: { 'content-type': 'application/xml' } }));
-  show(BOOTSTRAP, false, { objects: [] }, vi.fn(), vi.fn());
+  show(BOOTSTRAP, false, { objects: [] }, vi.fn(), true);
   await screen.findByRole('button', { name: 'Sign In…' });
   expect(screen.getAllByText(/secret key is wrong/)).toHaveLength(1);
   expect(screen.queryByRole('button', { name: /Upload/ })).toBeNull();
@@ -143,15 +146,19 @@ test('a refused bucket list shows its message once and hides the actions that ne
   expect(screen.queryByRole('button', { name: 'Folder Menu' })).toBeNull();
 });
 
-test('Upload opens the classic Upload view, and both its buttons say so', async () => {
-  show(DELETER, false, { objects: [] }, vi.fn(), vi.fn());
-  expect(await screen.findByRole('button', { name: /^Upload… ?\(opens the classic interface\)$/ })).toBeInTheDocument();
-  expect(await screen.findByRole('button', { name: /^Upload Files… ?\(opens the classic interface\)$/ })).toBeInTheDocument();
+test('Upload… and Upload Files… upload here: no leave mark, they open the file picker', async () => {
+  show(DELETER, false, { objects: [] }, vi.fn(), true);
+  const click = vi.spyOn(HTMLInputElement.prototype, 'click');
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Upload…' }));
+  await user.click(await screen.findByRole('button', { name: 'Upload Files…' }));
+  expect(click).toHaveBeenCalledTimes(2);
+  expect(click.mock.contexts.every((input) => (input as HTMLInputElement).type === 'file')).toBe(true);
 });
 
 test('a bucket that does not exist offers no folder action, also not by the / key', async () => {
   mockBucketList(mockFetch(), ['other']);
-  show(DELETER, false, { objects: [] }, vi.fn(), vi.fn());
+  show(DELETER, false, { objects: [] }, vi.fn(), true);
   await screen.findByText('No Bucket Named “releases”');
   expect(screen.queryByRole('button', { name: /^Upload/ })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Filter Objects' })).toBeNull();

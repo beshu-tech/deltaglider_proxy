@@ -3,6 +3,7 @@ import { vi } from 'vitest';
 import type { IamPermission, WhoamiResponse } from '../adminApi';
 import { deriveBrowserCapabilities } from '../browserCapabilities';
 import ObjectsPage, { type ObjectsPageProps } from '../next/ObjectsPage';
+import { useNextUploads } from '../next/useNextUploads';
 import { deriveSessionCapabilities } from '../sessionCapabilities';
 import type { S3Browser } from '../useS3Browser';
 import { renderWithQuery } from './render';
@@ -44,8 +45,14 @@ export function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
   } as unknown as S3Browser;
 }
 
+/** The screen with an upload queue of its own, as App gives it. */
+export function WithUploads(props: ObjectsPageProps) {
+  return <ObjectsPage {...props} uploads={useNextUploads()} />;
+}
+
 /** The Objects screen at bucket `releases` for `identity`; `props` overrides any other prop. */
-export function showObjects(identity: WhoamiResponse, { s3 = {}, writesBlocked = false, props = {} }: { s3?: Partial<S3Browser>; writesBlocked?: boolean; props?: Partial<ObjectsPageProps> } = {}) {
+export function showObjects(identity: WhoamiResponse, { s3 = {}, writesBlocked = false, props = {}, uploads = false }: { s3?: Partial<S3Browser>; writesBlocked?: boolean; props?: Partial<ObjectsPageProps>; uploads?: boolean } = {}) {
+  const Screen = uploads ? WithUploads : ObjectsPage;
   const caps = deriveBrowserCapabilities({
     identity,
     session: deriveSessionCapabilities({ valid: true, admin_gui: identity.user?.is_admin === true }),
@@ -57,7 +64,7 @@ export function showObjects(identity: WhoamiResponse, { s3 = {}, writesBlocked =
     inspectedKey: s3.inspectorObject?.key ?? null,
   });
   return renderWithQuery(
-    <ObjectsPage
+    <Screen
       s3={fakeS3(s3)}
       caps={caps}
       identity={identity}

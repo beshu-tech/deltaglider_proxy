@@ -5,24 +5,12 @@ import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, EntryRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
-import { ApiError } from '../errorHandling';
-import { headObject } from '../s3client';
 import { getFileName } from '../utils';
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
+import { objectExists } from './objectExists';
 import { caseOnlyRename, folderOf, renameNameError, renameResult, stemEnd } from './rename';
 import { fieldSentence } from './usersView';
-
-/** True when the object is there; false on 404; any other failure throws. */
-async function exists(key: string, bucket: string): Promise<boolean> {
-  try {
-    await headObject(key, bucket);
-    return true;
-  } catch (e) {
-    if (e instanceof ApiError ? e.status === 404 : (e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 404) return false;
-    throw e;
-  }
-}
 
 /**
  * Rename of one object in its folder: a one-item move job with
@@ -59,7 +47,7 @@ export default function RenameDialog({ bucket, objectKey, onClose, onRenamed, on
     setBusy(true);
     setError(null);
     try {
-      if (!replace && (await exists(newKey, bucket))) {
+      if (!replace && (await objectExists(newKey, bucket))) {
         setBusy(false);
         // On a case-insensitive storage the "other" object is this one: a replace would delete it.
         if (caseOnlyRename(objectKey, newKey)) setError(`“${name}” already exists, or this storage does not tell names apart by case. Rename the object to another name first`);

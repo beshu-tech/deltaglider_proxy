@@ -43,6 +43,16 @@ export interface UploadQueueItem {
   error?: unknown;
   /** What to offer after a failure (see `uploadRetryAdvice`). */
   retry?: UploadRetryAdvice;
+  /** Send `If-None-Match: *`: the write fails rather than replace an object. */
+  ifNoneMatch?: boolean;
+}
+
+/** Where `addFiles` puts a batch, instead of the hook's destination and the active bucket. */
+export interface UploadTarget {
+  bucket: string;
+  destination: string;
+  /** Whether the file at `key` must not replace an object. */
+  ifNoneMatch?: (key: string) => boolean;
 }
 
 /** Merge one progress event into its queue item (pure). */
@@ -163,6 +173,7 @@ export default function useUploadQueue(destination: string) {
     uploadObject(item.key, item.file, {
       bucket: item.bucket,
       signal: controller.signal,
+      ifNoneMatch: item.ifNoneMatch,
       onTelemetry: (telemetry) => patch(item.id, (entry) => withTelemetry(entry, telemetry)),
     })
       .then((facts = {}) => {
@@ -225,14 +236,15 @@ export default function useUploadQueue(destination: string) {
     startRef.current = startUpload;
   }, [startUpload]);
 
-  const addFiles = useCallback((files: FileList | File[]) => {
-    const cleanDest = destination.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\/{2,}/g, '/');
+  const addFiles = useCallback((files: FileList | File[], target?: UploadTarget): string[] => {
+    const cleanDest = (target?.destination ?? destination).replace(/^\/+/, '').replace(/\/+$/, '').replace(/\/{2,}/g, '/');
     const items: UploadQueueItem[] = Array.from(files).map((file) => ({
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       file,
-      bucket: getBucket(),
+      bucket: target?.bucket ?? getBucket(),
       destination: cleanDest,
       key: toKey(cleanDest, file),
+      ifNoneMatch: target?.ifNoneMatch?.(toKey(cleanDest, file)),
       status: 'queued',
       originalSize: file.size,
       transferredBytes: 0,
@@ -252,6 +264,7 @@ export default function useUploadQueue(destination: string) {
     store.add(items);
     scheduleFlush();
     pump();
+    return items.map((i) => i.id);
   }, [destination, toKey, store, scheduleFlush, pump]);
 
   const clearCompleted = useCallback(() => {

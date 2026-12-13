@@ -11,11 +11,11 @@ import { useStorageStatus } from './storageStatus';
  * session reads it from the storage status), the bucket quota and its used
  * bytes (admin sessions only: those reads are admin API; `enabled: false`
  * leaves them unknown). The server still enforces. A paused upload is never
- * a limit here: only a real refusal says so.
+ * a limit here: only a real refusal says so. `statusEnabled: false`: no read at all.
  */
-export function useUploadLimits(bucket: string, enabled: boolean): UploadLimits {
+export function useUploadLimits(bucket: string, enabled: boolean, statusEnabled = true): UploadLimits {
   const { data: config } = useAdminConfig({ enabled });
-  const { data: status } = useStorageStatus();
+  const { data: status } = useStorageStatus(statusEnabled);
   const quota = enabled ? bucketPolicyFor(config, bucket)?.quota_bytes ?? null : null;
   const { data: usage } = useQuery({
     queryKey: qk.bucketUsage(bucket),

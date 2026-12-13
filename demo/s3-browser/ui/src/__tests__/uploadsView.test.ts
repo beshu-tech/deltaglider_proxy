@@ -1,0 +1,48 @@
+// The words of native uploads on the Objects screen: the question for existing keys, the rows and the result toast.
+import { expect, test, vi } from 'vitest';
+import { ApiError } from '../errorHandling';
+import { uploadBatchToast, uploadQuestion, uploadRowStatus, uploadsSummary } from '../next/uploadsView';
+
+const item = (status: string, over: Record<string, unknown> = {}) => ({ key: `docs/${status}.txt`, status, percent: 0, transferredBytes: 0, totalBytes: 2048, ...over }) as never;
+
+test('the question names the existing keys and what each answer does', () => {
+  expect(uploadQuestion(['docs/a.txt'], 'releases', 'docs/', 3)).toEqual({
+    title: '“a.txt” already exists here',
+    body: ['In releases/docs/.', 'Skip existing: “a.txt” is not uploaded; the other 2 files are.', 'Replace existing: the object is replaced and cannot be restored.'],
+  });
+  const many = uploadQuestion(['a', 'b', 'c', 'd', 'e'], 'releases', '', 5);
+  expect(many.title).toBe('5 objects already exist here');
+  expect(many.body[0]).toBe('In releases/: a, b, c and 2 more.');
+  expect(many.body[1]).toBe('Skip existing: these 5 files are not uploaded.');
+});
+
+test('a row says where its upload is, and why it failed in plain words', () => {
+  expect(uploadRowStatus(item('queued'))).toBe('Waiting');
+  expect(uploadRowStatus(item('uploading', { percent: 50, transferredBytes: 1024 }))).toBe('50% · 1.0 KiB of 2.0 KiB');
+  expect(uploadRowStatus(item('completing'))).toBe('Finishing…');
+  expect(uploadRowStatus(item('success'))).toBe('Uploaded');
+  expect(uploadRowStatus(item('cancelled'))).toBe('Cancelled');
+  expect(uploadRowStatus(item('error', { error: new ApiError('Precondition Failed', 412, 'PreconditionFailed') }))).toBe('An object with this name appeared during the upload, so this file was not uploaded');
+  expect(uploadRowStatus(item('error', { error: new Error('boom') }))).toMatch(/\S/);
+});
+
+test('the summary counts the batch for the live region', () => {
+  expect(uploadsSummary([item('success'), item('uploading'), item('queued')], 0)).toBe('1 of 3 files uploaded');
+  expect(uploadsSummary([item('success'), item('success')], 0)).toBe('2 files uploaded');
+  expect(uploadsSummary([item('success'), item('error')], 1)).toBe('1 of 2 files uploaded, 1 failed, 1 refused');
+  expect(uploadsSummary([], 1)).toBe('1 file refused');
+});
+
+test('the toast after a batch opens the folder when something arrived', () => {
+  const open = vi.fn();
+  const one = uploadBatchToast([item('success', { key: 'docs/a.txt' })], open)!;
+  expect(one.title).toBe('“a.txt” uploaded');
+  one.action!.onAction();
+  expect(open).toHaveBeenCalled();
+  expect(uploadBatchToast([item('success'), item('success'), item('success')], open)!.title).toBe('3 files uploaded');
+  const partial = uploadBatchToast([item('success'), item('error')], open)!;
+  expect(partial.title).toBe('1 of 2 files uploaded, 1 failed');
+  expect(partial.action?.label).toBe('Open Folder');
+  expect(uploadBatchToast([item('error'), item('error')], open)).toEqual({ title: 'No files were uploaded, 2 failed' });
+  expect(uploadBatchToast([item('cancelled')], open)).toBeNull();
+});

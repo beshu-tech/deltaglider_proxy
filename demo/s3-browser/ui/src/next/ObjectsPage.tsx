@@ -9,7 +9,7 @@ import type { BrowserRow, SortColumn } from '../browserNav';
 import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState';
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { rememberInterface } from '../nextUi';
-import { CLASSIC_NOTE, classicPage, SETTINGS_HOME, switcherViews } from './settingsNav';
+import { classicPage, SETTINGS_HOME, switcherViews } from './settingsNav';
 import { deleteObject, getCredentials } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
@@ -47,6 +47,10 @@ import ShareDialog from './ShareDialog';
 import NewFolderDialog from './NewFolderDialog';
 import RenameDialog from './RenameDialog';
 import { useBucketList } from './useBucketList';
+import { UploadList } from './UploadList';
+import { useUploadFlow } from './useUploadFlow';
+import type { NextUploads } from './useNextUploads';
+import { useUploadLimits } from '../queries/uploadLimits';
 import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 
 declare module 'react-aria-components' {
@@ -71,7 +75,10 @@ export interface ObjectsPageProps {
   runningJobs: number;
   /** The app router's navigate (full URLs). */
   navigate: (url: string, opts?: { replace?: boolean }) => void;
-  onUpload?: () => void;
+  /** The upload queue App owns; undefined when this session cannot upload. */
+  uploads?: NextUploads;
+  /** The session may read the bucket quota (admin API) for the upload pre-check. */
+  checkUploadLimits?: boolean;
   /** Undefined when no session can end (open access): no Sign Out. */
   onLogout?: () => void;
   onShowShortcuts: () => void;
@@ -103,7 +110,7 @@ export default function ObjectsPage(props: ObjectsPageProps) {
 
 function ObjectsScreen({
   s3, caps, identity, bucket, search, includeBucketOrigins, writesBlocked, runningJobs,
-  navigate, onUpload, onLogout, onShowShortcuts, onSessionExpired, onSignIn,
+  navigate, uploads, checkUploadLimits = false, onLogout, onShowShortcuts, onSessionExpired, onSignIn,
 }: ObjectsPageProps) {
   const toast = useToast();
   const copy = useCopy();
@@ -152,6 +159,8 @@ function ObjectsScreen({
   const bucketMissing = Boolean(bucket) && buckets !== null && !buckets.some((b) => b.name === bucket);
   // Upload, Filter and the Folder Menu act on a folder: none without a sign-in or a bucket.
   const folderActions = !signInNeeded && !bucketMissing;
+  // Uploads go into the folder on screen: only with write access there.
+  const uploadHere = folderActions && buckets !== null && caps.canWriteFolder && uploads !== undefined;
   const groups: TreeGroup[] = useMemo(() => {
     const shown = filterBuckets(buckets ?? [], bucketFilter);
     const toRows = (list: typeof shown) =>
@@ -207,6 +216,24 @@ function ObjectsScreen({
     if (isSessionExpired(e)) onSessionExpired();
     else toast({ title: failureText(e, fallback), action: needsSignIn(e) ? { label: 'Sign In…', onAction: onSignIn } : undefined });
   };
+
+  // ── Uploads into the folder on screen ──
+  const uploadLimits = useUploadLimits(bucket, checkUploadLimits && uploadHere, uploadHere);
+  const uploadFlow = useUploadFlow({
+    uploads,
+    bucket,
+    prefix,
+    limits: uploadLimits,
+    question,
+    toast,
+    failed,
+    openFolder: (b, p) => navigate(href({ bucket: b, prefix: p })),
+    arrived: (b, p) => {
+      if (b === bucket && p === prefix) s3.mutate();
+    },
+  });
+  const picker = useRef<HTMLInputElement>(null);
+  const pickFiles = () => picker.current?.click();
 
   const runDelete = async () => {
     try {
@@ -559,12 +586,11 @@ function ObjectsScreen({
       <Placeholder
         icon="folder"
         title="Empty Folder"
-        description={onUpload ? 'Upload files to add them here' : undefined}
+        description={uploadHere ? 'Upload files to add them here' : undefined}
         action={
-          onUpload ? (
-            <Button variant="pill" onPress={onUpload}>
+          uploadHere ? (
+            <Button variant="pill" onPress={pickFiles}>
               Upload Files…
-              <LeaveMark note={CLASSIC_NOTE} />
             </Button>
           ) : undefined
         }
@@ -684,7 +710,7 @@ function ObjectsScreen({
             start={
               <>
                 {narrowShell && <IconButton label="Buckets" icon="side" onPress={() => setDrawerOpen(true)} />}
-                {onUpload && folderActions && <IconButton label="Upload Files to This Folder" leaves={CLASSIC_NOTE} icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
+                {uploadHere && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={pickFiles} />}
               </>
             }
             center={titleIsBucket ? <span className="kit-topbar__title kit-truncate" data-truncate="" title={bucket || 'Objects'}>{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
@@ -735,6 +761,21 @@ function ObjectsScreen({
             )}
             {crumbs.length > 0 && !bucketMissing && (
               <PathBar crumbs={titleIsBucket && !prefix ? [] : crumbs} max={phone ? 3 : 5} caption={(s3.loading && rows.length === 0) || s3.error || signInNeeded ? undefined : listingCaption(s3.folders.length, objects, s3.isTruncated)} />
+            )}
+            {uploads && <UploadList uploads={uploads} onRetry={uploadFlow.retry} />}
+            {uploadHere && (
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                data-focus-ring="parent"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  void uploadFlow.start(files);
+                }}
+              />
             )}
             {content}
           </main>

@@ -38,6 +38,7 @@ import { writeStorage } from './safeStorage';
 import { pageTitle } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
 import { identitySummary } from './identitySummary';
+import { useNextUploads } from './next/useNextUploads';
 
 const { useBreakpoint } = Grid;
 
@@ -98,6 +99,8 @@ export default function App() {
   // icon, and the admin command palette). Owned here so a single instance
   // serves every view.
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // The new interface's uploads live here: a switch to Settings and back keeps them.
+  const nextUploads = useNextUploads();
   const showShortcuts = useCallback(() => setShortcutsOpen(true), []);
 
   /** Any valid session cookie (administrator sign-in or access-key file browser). */
@@ -483,7 +486,8 @@ export default function App() {
           writesBlocked={bucketBusy}
           runningJobs={runningBulk.length}
           navigate={navigate}
-          onUpload={canUpload ? openUpload : undefined}
+          uploads={canUpload ? nextUploads : undefined}
+          checkUploadLimits={sessionCaps.canFetchFullAdminConfig}
           onLogout={hasSessionToEnd(identity?.mode, hasAdminSession) ? handleLogout : undefined}
           onShowShortcuts={showShortcuts}
           onSessionExpired={handleSessionExpired}

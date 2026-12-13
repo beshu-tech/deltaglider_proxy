@@ -227,3 +227,37 @@
   max-height: 320px;
   object-fit: contain;
 }
+/* ── Uploads: the list above the folder ── */
+.next-uploads {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.next-uploads__end {
+  display: flex;
+  justify-content: flex-end;
+}
+.next-upload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.next-upload-bar {
+  appearance: none;
+  inline-size: 96px;
+  block-size: 6px;
+  border: 0;
+  border-radius: var(--kit-radius-pill);
+  background: var(--kit-track);
+  overflow: hidden;
+}
+.next-upload-bar::-webkit-progress-bar {
+  background: var(--kit-track);
+}
+.next-upload-bar::-webkit-progress-value {
+  background: var(--kit-accent);
+}
+.next-upload-bar::-moz-progress-bar {
+  background: var(--kit-accent);
+}

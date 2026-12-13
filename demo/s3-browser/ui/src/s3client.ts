@@ -511,6 +511,8 @@ interface UploadObjectOptions {
   signal?: AbortSignal;
   partSize?: number;
   queueSize?: number;
+  /** Refuse to replace an object that exists (`If-None-Match: *` on the write). */
+  ifNoneMatch?: boolean;
 }
 
 function emitTelemetry(
@@ -578,6 +580,7 @@ export async function uploadObject(
         Key: key,
         Body: body,
         ContentType: contentType,
+        ...(options.ifNoneMatch ? { IfNoneMatch: '*' } : {}),
       },
       partSize,
       queueSize,

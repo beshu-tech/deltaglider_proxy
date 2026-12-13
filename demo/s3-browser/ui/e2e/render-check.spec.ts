@@ -802,6 +802,28 @@ test('Objects screen: with a touch screen every control has a 44 px target', asy
   await page.getByRole('checkbox', { name: 'Select notes.txt' }).check({ force: true });
   await expect(page.getByText('1 Selected')).toBeVisible();
   expect.soft(await smallTouchTargets(page), 'selection mode').toEqual([]);
+
+  // The dialogs and the upload list of #211.
+  const dialogs: [string, string, string][] = [
+    ['notes.txt Menu', 'Share…', 'Share Link'],
+    ['Folder Menu', 'New Folder…', 'New Folder'],
+    ['notes.txt Menu', 'Rename…', 'Rename'],
+  ];
+  for (const [menu, item, title] of dialogs) {
+    await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+    await page.getByRole('button', { name: menu, exact: true }).click({ timeout: 30_000 });
+    await page.getByRole('menuitem', { name: item }).click();
+    await expect(page.getByRole('dialog', { name: title })).toBeVisible();
+    expect.soft(await smallTouchTargets(page), title).toEqual([]);
+  }
+  // Its own bucket: the upload changes no listing another test reads.
+  expect([200, 409]).toContain((await page.request.put(`/${BUCKET}-touch`)).status());
+  await page.goto(`/_/browse/${BUCKET}-touch/?ui=next`);
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /^Upload/ }).first().click({ timeout: 30_000 });
+  await (await chooser).setFiles({ name: 'touch-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('t') });
+  await expect(page.getByRole('button', { name: 'Remove touch-upload.txt' })).toBeVisible({ timeout: 30_000 });
+  expect.soft(await smallTouchTargets(page), 'upload list').toEqual([]);
   await ctx.close();
 });
 
@@ -972,13 +994,15 @@ test.describe('Objects states', () => {
     await page.goto(`/_/browse/${BUCKET}/docs/?ui=next`);
     await expect(main.getByRole('link', { name: 'readme.md' })).toBeVisible({ timeout: 30_000 });
 
-    // Upload… opens the classic Upload view (the button says so); the object then comes in through S3.
-    await page.getByRole('button', { name: /^Upload… ?\(opens the classic interface\)$/ }).click();
-    await expect(page).toHaveURL(/\/_\/upload/);
-    const s3 = await request.newContext({ baseURL: new URL(page.url()).origin });
-    expect((await s3.put(`/${BUCKET}/docs/${encodeURIComponent('überblick 概要.txt')}`, { data: 'hello' })).ok()).toBe(true);
-    await page.goto(`/_/browse/${BUCKET}/docs/?ui=next`);
+    // Upload… uploads here: the file picker, then the row in the listing.
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Upload…', exact: true }).click();
+    await (await chooser).setFiles({ name: 'überblick 概要.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    await expect(page.getByText('“überblick 概要.txt” uploaded')).toBeVisible({ timeout: 30_000 });
     await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Clear Finished' }).click();
+    const s3 = await request.newContext({ baseURL: new URL(page.url()).origin });
+    expect(await (await s3.get(`/${BUCKET}/docs/${encodeURIComponent('überblick 概要.txt')}`)).text()).toBe('hello');
 
     // Download from the row menu.
     await page.getByRole('button', { name: 'readme.md Menu' }).click();
@@ -1119,6 +1143,30 @@ test.describe('Objects workflow', () => {
         await expect(pane.getByText('Too Large to Preview')).toBeVisible({ timeout: 30_000 });
         await expect(pane.getByRole('button', { name: 'Download' })).toBeVisible();
         await check(page, testInfo, `objects-preview-too-large-${tag}`);
+
+        // Upload: an existing key asks first; a file over the limit is refused; the list.
+        await page.route('**/_/api/admin/storage/status', (r) => r.fulfill({ json: { state: 'healthy', largest_file: 1000 } }));
+        await page.goto(`/_/browse/${WF}/?ui=next`);
+        const chooser = page.waitForEvent('filechooser');
+        await page.getByRole('button', { name: /^Upload/ }).first().click({ timeout: 30_000 });
+        await (await chooser).setFiles([
+          { name: `up-${tag}-1.txt`, mimeType: 'text/plain', buffer: Buffer.from('one') },
+          { name: `up-${tag}-2.txt`, mimeType: 'text/plain', buffer: Buffer.from('two') },
+          { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not this') },
+          { name: `up-${tag}-big.bin`, mimeType: 'application/octet-stream', buffer: Buffer.alloc(2000) },
+        ]);
+        const ask = page.getByRole('alertdialog', { name: '“notes.txt” already exists here' });
+        await expect(ask).toBeVisible();
+        await check(page, testInfo, `objects-upload-ask-${tag}`);
+        expect.soft(await keyboardDefects(page, 10), `${tag}: upload question tab stops`).toEqual([]);
+        await ask.getByRole('button', { name: 'Skip Existing' }).click();
+        const list = page.getByRole('heading', { name: 'Uploads' }).locator('xpath=..');
+        await expect(list.getByRole('status')).toHaveText('2 files uploaded, 1 refused', { timeout: 30_000 });
+        await expect(list.getByText(/This file is too large\. The limit is/)).toBeVisible();
+        await check(page, testInfo, `objects-upload-list-${tag}`);
+        await page.getByRole('button', { name: 'Clear Finished' }).click();
+        await expect(page.getByRole('heading', { name: 'Uploads' })).toHaveCount(0);
+        expect(await (await page.request.get(`/${WF}/notes.txt`)).text(), 'Skip Existing kept the object').toBe(WF_KEYS['notes.txt']);
       });
     }
   }
@@ -1234,6 +1282,62 @@ test.describe('Objects workflow', () => {
       else await expect.poll(() => pane.getByRole('img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
       expect(await page.evaluate(() => (window as unknown as { __previewRan?: boolean }).__previewRan), `${key}: no script ran`).toBeUndefined();
     }
+  });
+
+  test('Upload: the keyboard path, Replace Existing, the leave guard, and a switch to Settings keeps the uploads', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/_/browse/${WF}/?ui=next`);
+    const main = page.getByRole('main');
+    await expect(main.getByRole('link', { name: 'other.txt' })).toBeVisible({ timeout: 30_000 });
+
+    // Keyboard only: Upload… by Enter, the question by Tab and Enter, the row by Tab.
+    const upload = page.getByRole('button', { name: 'Upload…', exact: true });
+    await upload.focus();
+    const chooser = page.waitForEvent('filechooser');
+    await page.keyboard.press('Enter');
+    await (await chooser).setFiles([
+      { name: 'other.txt', mimeType: 'text/plain', buffer: Buffer.from('replaced by upload') },
+      { name: 'kb-new.txt', mimeType: 'text/plain', buffer: Buffer.from('new') },
+    ]);
+    const ask = page.getByRole('alertdialog', { name: '“other.txt” already exists here' });
+    await expect(ask).toBeVisible();
+    for (let i = 0; i < 5 && !(await ask.getByRole('button', { name: 'Replace Existing' }).evaluate((b) => b === document.activeElement)); i++) await page.keyboard.press('Tab');
+    await expect(ask.getByRole('button', { name: 'Replace Existing' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('2 files uploaded', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    expect(await (await page.request.get(`/${WF}/other.txt`)).text()).toBe('replaced by upload');
+    expect(await (await page.request.get(`/${WF}/kb-new.txt`)).text()).toBe('new');
+    const remove = page.getByRole('button', { name: 'Remove kb-new.txt' });
+    await remove.focus();
+    await page.keyboard.press('Enter');
+    await expect(remove).toHaveCount(0);
+
+    // A slow upload: the page asks before it closes; Settings and back keeps the row.
+    const slow = await holdWrites(page, new RegExp(`^/${WF}/slow\\.txt$`), 'slow');
+    const chooser2 = page.waitForEvent('filechooser');
+    await upload.click();
+    await (await chooser2).setFiles({ name: 'slow.txt', mimeType: 'text/plain', buffer: Buffer.from('slow') });
+    await expect(page.getByRole('button', { name: 'Cancel slow.txt' })).toBeVisible({ timeout: 30_000 });
+    expect(await page.evaluate(() => {
+      const e = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    }), 'the leave guard while an upload runs').toBe(true);
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: /^Settings/ }).click();
+    await expect(page).not.toHaveURL(/\/_\/browse\//, { timeout: 30_000 });
+    await expect(page.getByText('slow.txt')).toHaveCount(0);
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Uploads' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('slow.txt').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove slow.txt' })).toBeVisible({ timeout: 30_000 });
+    expect(await (await page.request.get(`/${WF}/slow.txt`)).text()).toBe('slow');
+    expect(await page.evaluate(() => {
+      const e = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    }), 'no leave guard after').toBe(false);
+    await slow.stop();
   });
 
   test('Share: the pane offers the row menu lifetimes; the toast names the expiry and the link works', async ({ page, context }) => {

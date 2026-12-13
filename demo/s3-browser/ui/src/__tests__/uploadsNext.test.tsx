@@ -1,0 +1,143 @@
+// Native uploads on the Objects screen: picked files queue as rows, an existing key asks first, over-limit files never go out.
+import { act, renderHook, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { ApiError } from '../errorHandling';
+import { useNextUploads } from '../next/useNextUploads';
+import { invalidateListBucketsCache } from '../s3client';
+import { mockBucketList } from '../test/buckets';
+import { json, mockFetch } from '../test/fetchMock';
+import { DELETER, READER, showObjects } from '../test/objectsPage';
+
+type Upload = { key: string; options: { bucket?: string; signal?: AbortSignal; ifNoneMatch?: boolean }; resolve: () => void; reject: (e: unknown) => void };
+const { uploads, uploadObject, headObject } = vi.hoisted(() => {
+  const uploads: Upload[] = [];
+  return {
+    uploads,
+    uploadObject: vi.fn((key: string, _file: Blob, options: Upload['options']) =>
+      new Promise<Record<string, string>>((resolve, reject) => {
+        options.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        uploads.push({ key, options, resolve: () => resolve({}), reject });
+      })),
+    headObject: vi.fn(async (key: string): Promise<{ headers: Record<string, string> }> => {
+      throw new ApiError(`Not Found ${key}`, 404, 'NotFound');
+    }),
+  };
+});
+vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), uploadObject, headObject }));
+
+let http: ReturnType<typeof mockFetch>;
+beforeEach(() => {
+  uploads.length = 0;
+  invalidateListBucketsCache();
+  http = mockFetch();
+  mockBucketList(http, ['releases']);
+  http.on('GET', '/_/api/admin/storage/status', json({ state: 'healthy', largest_file: 1000 }));
+});
+
+const file = (name: string, size = 10) => new File(['x'.repeat(size)], name, { type: 'text/plain' });
+const picker = () => document.querySelector<HTMLInputElement>('input[type=file]')!;
+const uploadsGroup = () => screen.getByRole('heading', { name: 'Uploads' }).closest('section')!;
+const row = (path: string) => within(uploadsGroup()).getByText(path).closest('.kit-row') as HTMLElement;
+/** The row once the queue shows it (the queue reaches React in batches). */
+async function findRow(path: string) {
+  await vi.waitFor(() => expect(screen.getByRole('heading', { name: 'Uploads' })).toBeInTheDocument());
+  return vi.waitFor(() => row(path));
+}
+
+async function pick(...files: File[]) {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Upload…' }));
+  await user.upload(picker(), files);
+  return user;
+}
+
+test('a reader has no Upload…', async () => {
+  showObjects(READER, { uploads: true });
+  await screen.findByRole('link', { name: 'a.txt' });
+  expect(screen.queryByRole('button', { name: /^Upload/ })).toBeNull();
+});
+
+test('three picked files show a row each with Cancel; they upload one by one with If-None-Match', async () => {
+  showObjects(DELETER, { uploads: true, s3: { prefix: 'docs/' } });
+  const click = vi.spyOn(HTMLInputElement.prototype, 'click');
+  const user = await pick(file('one.txt'), file('two.txt'), file('three.txt'));
+  expect(click).toHaveBeenCalled();
+  for (const name of ['one.txt', 'two.txt', 'three.txt']) expect(within(await findRow(name)).getByRole('button', { name: `Cancel ${name}` })).toBeInTheDocument();
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  expect(uploads[0]).toMatchObject({ key: 'docs/one.txt', options: { bucket: 'releases', ifNoneMatch: true } });
+  await user.click(within(row('two.txt')).getByRole('button', { name: 'Cancel two.txt' }));
+  expect(await within(row('two.txt')).findByText('Cancelled')).toBeInTheDocument();
+  expect(within(row('two.txt')).getByRole('button', { name: 'Retry two.txt' })).toBeInTheDocument();
+  act(() => uploads[0].resolve());
+  await vi.waitFor(() => expect(uploads).toHaveLength(2));
+  expect(uploads[1].key).toBe('docs/three.txt');
+  expect(await within(row('one.txt')).findByText('Uploaded')).toBeInTheDocument();
+});
+
+test('a failed upload says why and Retry sends it again; the result toast opens the folder', async () => {
+  const navigate = vi.fn();
+  const mutate = vi.fn();
+  showObjects(DELETER, { uploads: true, s3: { prefix: 'docs/', mutate }, props: { navigate } });
+  const user = await pick(file('one.txt'));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  act(() => uploads[0].reject(new ApiError('Internal Error', 500, 'InternalError')));
+  const retry = await within(await findRow('one.txt')).findByRole('button', { name: 'Retry one.txt' });
+  expect(await screen.findByText('No files were uploaded, 1 failed')).toBeInTheDocument();
+  await user.click(retry);
+  await vi.waitFor(() => expect(uploads).toHaveLength(2));
+  act(() => uploads[1].resolve());
+  const toast = (await screen.findByText('“one.txt” uploaded')).closest('[role=status], [role=alert], .kit-toast') as HTMLElement;
+  expect(mutate).toHaveBeenCalled();
+  await user.click(within(toast).getByRole('button', { name: 'Open Folder' }));
+  expect(navigate).toHaveBeenCalledWith(expect.stringMatching(/^\/_\/browse\/releases\/docs\/\?/));
+});
+
+test('an existing key asks first: Skip Existing leaves it, Replace Existing sends it without If-None-Match', async () => {
+  headObject.mockImplementation(async (key: string) => {
+    if (key === 'taken.txt') return { headers: {} };
+    throw new ApiError('Not Found', 404, 'NotFound');
+  });
+  showObjects(DELETER, { uploads: true });
+  const user = await pick(file('taken.txt'), file('new.txt'));
+  const ask = await screen.findByRole('alertdialog', { name: '“taken.txt” already exists here' });
+  await user.click(within(ask).getByRole('button', { name: 'Skip Existing' }));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  expect(uploads[0].key).toBe('new.txt');
+  await findRow('new.txt');
+  expect(within(uploadsGroup()).queryByText('taken.txt')).toBeNull();
+  act(() => uploads[0].resolve());
+
+  await user.click(screen.getByRole('button', { name: 'Upload…' }));
+  await user.upload(picker(), [file('taken.txt')]);
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Replace Existing' }));
+  await vi.waitFor(() => expect(uploads.map((u) => u.key)).toContain('taken.txt'));
+  expect(uploads.find((u) => u.key === 'taken.txt')!.options.ifNoneMatch).toBe(false);
+});
+
+test('a file over the limit is refused before any byte goes out, and says why', async () => {
+  showObjects(DELETER, { uploads: true });
+  await screen.findByRole('button', { name: 'Upload…' });
+  await vi.waitFor(() => expect(http.calls.some((c) => c.path === '/_/api/admin/storage/status')).toBe(true));
+  await pick(file('huge.bin', 2000), file('small.txt'));
+  expect(await within(await findRow('huge.bin')).findByText(/This file is too large\. The limit is/)).toBeInTheDocument();
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  expect(uploads[0].key).toBe('small.txt');
+  expect(headObject).not.toHaveBeenCalledWith('huge.bin', expect.anything());
+});
+
+test('the page asks before it closes while an upload runs, and not after', async () => {
+  const { result } = renderHook(() => useNextUploads());
+  const leave = () => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  expect(leave()).toBe(false);
+  act(() => void result.current.addFiles([file('a.txt')], { bucket: 'releases', destination: '', ifNoneMatch: () => true }));
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  await vi.waitFor(() => expect(leave()).toBe(true));
+  act(() => uploads[0].resolve());
+  await vi.waitFor(() => expect(leave()).toBe(false));
+});
+
