@@ -176,7 +176,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       grow: true,
       render: (u) => (
         <Link href={userHref(u.name)} className="next-name">
-          <span className="kit-mono kit-truncate" data-truncate="">{u.name}</span>
+          <span className="kit-mono kit-truncate" data-truncate="" title={u.name}>{u.name}</span>
         </Link>
       ),
     },

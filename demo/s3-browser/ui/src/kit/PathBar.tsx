@@ -16,8 +16,8 @@ export function PathBar({ crumbs, max = 4, caption }: { crumbs: Crumb[]; max?: n
   const last = crumbs[crumbs.length - 1];
   const item = (c: Crumb) => (
     <li className="kit-path__item">
-      <Link href={c.href} className="kit-path__link kit-truncate" data-truncate="" aria-current={c === last ? 'page' : undefined}>
-        {c.label}
+      <Link href={c.href} className="kit-path__link" aria-current={c === last ? 'page' : undefined}>
+        <span className="kit-truncate" data-truncate="" title={c.label}>{c.label}</span>
       </Link>
     </li>
   );

@@ -37,12 +37,12 @@ export function BoxedGroup({ title, caption, captionId, level = 3, children }: {
   );
 }
 
-/** The title and the quiet subtitle of a row: they differ in size and colour. */
+/** The title and the quiet subtitle of a row: they differ in size and colour, and wrap, never truncate. */
 function RowText({ title, subtitle }: { title: ReactNode; subtitle?: ReactNode }) {
   return (
     <span className="kit-row__text">
-      <span className="kit-row__label kit-truncate" data-truncate="">{title}</span>
-      {subtitle !== undefined && <span className="kit-row__sub kit-truncate" data-truncate="">{subtitle}</span>}
+      <span className="kit-row__label">{title}</span>
+      {subtitle !== undefined && <span className="kit-row__sub">{subtitle}</span>}
     </span>
   );
 }

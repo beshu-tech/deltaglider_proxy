@@ -55,7 +55,7 @@ export function ActionDialog({ title, onEscape, cancel, action, describedBy, chi
                   </Button>
                 )}
               </span>
-              <Heading slot="title" className="kit-adialog__title kit-truncate" data-truncate="">
+              <Heading slot="title" className="kit-adialog__title kit-truncate" data-truncate="" title={title}>
                 {title}
               </Heading>
               <span className="kit-adialog__end">

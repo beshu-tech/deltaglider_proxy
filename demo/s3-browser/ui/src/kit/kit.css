@@ -326,6 +326,8 @@
   color: var(--kit-text-muted);
 }
 .kit-path__link {
+  display: flex;
+  min-width: 0;
   padding: 4px 8px;
   margin-inline: -8px;
   border-radius: var(--kit-radius);
@@ -746,6 +748,7 @@
 }
 .kit-row__label {
   color: var(--kit-text);
+  overflow-wrap: anywhere;
 }
 .kit-row__below {
   color: var(--kit-text-muted);
@@ -829,10 +832,7 @@
 .kit-row__sub {
   color: var(--kit-text-secondary);
   font-size: 12px;
-}
-.kit-row__label.kit-truncate,
-.kit-row__sub.kit-truncate {
-  display: block;
+  overflow-wrap: anywhere;
 }
 .kit-row--link {
   color: inherit;

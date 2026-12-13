@@ -44,7 +44,7 @@ export function SidebarTree({ label, groups, current, before, after }: {
             {g.parent !== null ? (
               <h2 id={headingId} className="kit-tree__parent">
                 <Icon name="server" />
-                <span className="kit-truncate" data-truncate="">{g.parent}</span>
+                <span className="kit-truncate" data-truncate="" title={g.parent}>{g.parent}</span>
               </h2>
             ) : (
               g.category !== undefined && (
@@ -61,7 +61,7 @@ export function SidebarTree({ label, groups, current, before, after }: {
                     className={g.parent !== null ? 'kit-tree__row kit-tree__row--child' : 'kit-tree__row'}
                     aria-current={r.id === current ? 'page' : undefined}
                   >
-                    <span className="kit-tree__name kit-truncate" data-truncate="">{r.label}</span>
+                    <span className="kit-tree__name kit-truncate" data-truncate="" title={r.label}>{r.label}</span>
                     {r.meta !== undefined && <span className="kit-tree__meta">{r.meta}</span>}
                     {r.leaves !== undefined && (
                       <span className="kit-tree__meta">

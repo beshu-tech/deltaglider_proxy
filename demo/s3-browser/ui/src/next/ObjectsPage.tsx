@@ -607,7 +607,7 @@ function ObjectsScreen({
                 {onUpload && !signInNeeded && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
               </>
             }
-            center={titleIsBucket ? <span className="kit-topbar__title kit-truncate" data-truncate="">{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
+            center={titleIsBucket ? <span className="kit-topbar__title kit-truncate" data-truncate="" title={bucket || 'Objects'}>{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
             end={
               <>
                 {!signInNeeded && (

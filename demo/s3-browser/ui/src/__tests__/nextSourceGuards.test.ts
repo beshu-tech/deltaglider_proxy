@@ -113,3 +113,22 @@ test('src/next: every dialog with fields is an ActionDialog whose action waits f
     .flatMap((f) => formDialogDefects(f, readFileSync(join(NEXT, f), 'utf8')));
   expect(off).toEqual([]);
 });
+
+/** Tags that truncate their text (`data-truncate`) with no `title` that shows the full text on hover. */
+function truncationsWithoutTitle(src: string): string[] {
+  return [...src.matchAll(/<[A-Za-z][^<>]*?data-truncate[^<>]*>/g)].map((m) => m[0]).filter((tag) => !/\btitle=/.test(tag));
+}
+
+test('the truncation guard catches a cut text with no title', () => {
+  expect(truncationsWithoutTitle('<span className="kit-truncate" data-truncate="">{name}</span>')).toHaveLength(1);
+  expect(truncationsWithoutTitle('<span className="kit-truncate" data-truncate="" title={name}>{name}</span>')).toEqual([]);
+});
+
+test('src/kit and src/next: every truncated text shows in full on hover', () => {
+  const off = ['kit', 'next'].flatMap((dir) =>
+    readdirSync(join(__dirname, '..', dir))
+      .filter((f) => f.endsWith('.tsx'))
+      .flatMap((f) => truncationsWithoutTitle(readFileSync(join(__dirname, '..', dir, f), 'utf8')).map((t) => `${dir}/${f}: ${t}`)),
+  );
+  expect(off).toEqual([]);
+});
