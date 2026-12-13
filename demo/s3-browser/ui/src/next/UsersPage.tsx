@@ -181,7 +181,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         </Link>
       ),
     },
-    { id: 'access', label: 'Access', render: (u) => <span className="next-quiet next-wrap">{accessSummary(u)}</span> },
+    { id: 'access', label: 'Access', render: (u) => <span className="next-quiet">{accessSummary(u)}</span> },
     ...(phone
       ? []
       : [{ id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{groupsOf(u, groupList).map((g) => g.name).join(', ') || '–'}</span> }]),

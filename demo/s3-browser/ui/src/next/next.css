@@ -95,10 +95,6 @@
 .next-quiet {
   color: var(--kit-text-secondary);
 }
-/* A cell of a few words that may wrap on a narrow screen, so the name column keeps its room. */
-.next-wrap {
-  white-space: normal;
-}
 /* Secondary text loses contrast on the selection tint (dark theme): use the primary colour there. */
 .kit-table__row[data-selected] .next-quiet {
   color: var(--kit-text);
