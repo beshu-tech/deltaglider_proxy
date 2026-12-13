@@ -24,7 +24,7 @@ import { getBucket, hasCredentials, disconnect, initFromSession, getCredentials 
 import { clearSessionCredentials } from './sessionApi';
 import { adminLogout, whoami, checkSession, resolveIamIdentity } from './adminApi';
 import type { WhoamiResponse } from './adminApi';
-import { deriveSessionCapabilities } from './sessionCapabilities';
+import { deriveSessionCapabilities, hasSessionToEnd } from './sessionCapabilities';
 import { deriveBrowserCapabilities } from './browserCapabilities';
 import { useColors } from './ThemeContext';
 import useComputeSize from './useComputeSize';
@@ -484,7 +484,7 @@ export default function App() {
           runningJobs={runningBulk.length}
           navigate={navigate}
           onUpload={canUpload ? openUpload : undefined}
-          onLogout={handleLogout}
+          onLogout={hasSessionToEnd(identity?.mode, hasAdminSession) ? handleLogout : undefined}
           onShowShortcuts={showShortcuts}
           onSessionExpired={handleSessionExpired}
           onSignIn={signInAgain}

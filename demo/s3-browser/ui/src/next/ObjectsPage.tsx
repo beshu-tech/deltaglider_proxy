@@ -69,7 +69,8 @@ export interface ObjectsPageProps {
   /** The app router's navigate (full URLs). */
   navigate: (url: string, opts?: { replace?: boolean }) => void;
   onUpload?: () => void;
-  onLogout: () => void;
+  /** Undefined when no session can end (open access): no Sign Out. */
+  onLogout?: () => void;
   onShowShortcuts: () => void;
   onSessionExpired: () => void;
   /** The keys stopped working: end the session and sign in again at this URL. */
@@ -576,7 +577,7 @@ function ObjectsScreen({
       },
       { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },
     ],
-    [{ id: 'signout', label: 'Sign Out', onAction: onLogout }],
+    onLogout ? [{ id: 'signout', label: 'Sign Out', onAction: onLogout }] : [],
   ];
   const folderMenu: MenuEntry[][] = [
     [

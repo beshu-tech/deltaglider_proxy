@@ -42,3 +42,8 @@ export function deriveSessionCapabilities(s: SessionCheck): SessionCapabilities 
     canUseBulkActions: true,
   };
 }
+
+/** A session that Sign Out can end: open access has none, unless an admin signed in to Settings. */
+export function hasSessionToEnd(mode: string | undefined, adminGui: boolean): boolean {
+  return mode !== 'open' || adminGui;
+}

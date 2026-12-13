@@ -3,7 +3,7 @@
  * bulk actions; the server authorizes each key with the user's permissions.
  */
 import { describe, expect, test } from 'vitest';
-import { deriveSessionCapabilities } from '../sessionCapabilities';
+import { deriveSessionCapabilities, hasSessionToEnd } from '../sessionCapabilities';
 
 describe('deriveSessionCapabilities', () => {
   test('bulk actions for admin and files-only sessions, not signed-out', () => {
@@ -13,4 +13,12 @@ describe('deriveSessionCapabilities', () => {
     expect(filesOnly.canFetchFullAdminConfig).toBe(false);
     expect(deriveSessionCapabilities({ valid: false, admin_gui: false }).canUseBulkActions).toBe(false);
   });
+});
+
+test('Sign Out is there only when a session can end: not in open access with no admin sign-in', () => {
+  expect(hasSessionToEnd('open', false)).toBe(false);
+  expect(hasSessionToEnd('open', true)).toBe(true);
+  expect(hasSessionToEnd('iam', false)).toBe(true);
+  expect(hasSessionToEnd('bootstrap', false)).toBe(true);
+  expect(hasSessionToEnd(undefined, false)).toBe(true);
 });
