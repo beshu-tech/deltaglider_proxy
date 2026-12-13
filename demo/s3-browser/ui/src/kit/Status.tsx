@@ -14,3 +14,12 @@ export function StatusText({ tone, children }: { tone: StatusTone; children: Rea
     </span>
   );
 }
+
+/** A short leading label of one fixed width (Allow, Deny), so the names after it line up. */
+export function Badge({ tone, children }: { tone: 'ok' | 'bad'; children: ReactNode }) {
+  return (
+    <span className="kit-badge" data-tone={tone}>
+      {children}
+    </span>
+  );
+}

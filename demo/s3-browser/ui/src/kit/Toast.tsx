@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, IconButton } from './Button';
-import { toastTimeout, type ToastMessage } from './logic';
+import { isUndoKey, toastTimeout, type ToastMessage } from './logic';
 import { ToastContext } from './toastContext';
 
 
@@ -25,6 +25,22 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const timer = window.setTimeout(close, toastTimeout(toast));
     return () => window.clearTimeout(timer);
   }, [toast, paused, close]);
+
+  // A toast is hard to reach with the keyboard: its Undo also runs on Ctrl/Cmd+Z.
+  useEffect(() => {
+    const action = toast?.action;
+    if (!action?.undo) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target instanceof HTMLElement ? e.target : null;
+      const inText = Boolean(el?.closest('input, textarea, select, [contenteditable="true"]'));
+      if (!isUndoKey(e, inText) || document.querySelector('.kit-scrim') !== null) return;
+      e.preventDefault();
+      action.onAction();
+      close();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [toast, close]);
 
   const value = useMemo(() => show, [show]);
   return (

@@ -54,6 +54,8 @@ export function paneMode(viewportWidth: number, wide: number, phone: number): Pa
 interface ToastAction {
   label: string;
   onAction: () => void;
+  /** An Undo: Ctrl/Cmd+Z runs it too, while no text field and no dialog has focus. */
+  undo?: boolean;
 }
 
 export interface ToastMessage {
@@ -66,4 +68,9 @@ export interface ToastMessage {
 /** How long a toast stays: long enough to read, longer with a button. */
 export function toastTimeout(t: ToastMessage): number {
   return t.action ? 10_000 : 5_000;
+}
+
+/** True for Ctrl+Z (Cmd+Z on a Mac) with no other modifier, typed outside a text field. Pure. */
+export function isUndoKey(e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }, inTextField: boolean): boolean {
+  return !inTextField && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
 }

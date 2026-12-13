@@ -1006,3 +1006,208 @@
   background: color-mix(in srgb, var(--dg-bg-base) 50%, transparent);
   z-index: 10;
 }
+
+/* ── Action dialog: a header bar with Cancel, the title and the verb; a bottom sheet on a phone ── */
+.kit-adialog {
+  display: flex;
+  flex-direction: column;
+  width: min(496px, 100%);
+  max-height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--dg-border);
+  border-radius: var(--kit-radius-lg);
+  background: var(--dg-bg-base);
+  box-shadow: var(--dg-float-shadow);
+}
+.kit-adialog__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.kit-adialog__form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.kit-adialog__head {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 1px solid var(--dg-border);
+  background: var(--dg-bg-card);
+}
+.kit-adialog__start {
+  justify-self: start;
+}
+.kit-adialog__end {
+  justify-self: end;
+}
+.kit-adialog__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+}
+.kit-adialog__content {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 12px 12px 24px;
+  overflow: auto;
+  color: var(--dg-text-primary);
+  font-size: 14px;
+}
+@media (max-width: 599px) {
+  .kit-scrim--sheet {
+    place-items: end stretch;
+    padding: 32px 0 0;
+  }
+  .kit-scrim--sheet .kit-adialog {
+    width: 100%;
+    border-radius: var(--kit-radius-lg) var(--kit-radius-lg) 0 0;
+  }
+}
+
+/* ── Entry, select and choice rows ── */
+.kit-erow {
+  cursor: text;
+}
+.kit-erow:focus-within {
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+.kit-erow__field {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.kit-erow__label {
+  color: var(--dg-text-secondary);
+  font-size: 12px;
+}
+.kit-erow__input {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dg-text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+.kit-erow__input:focus-visible {
+  outline: none;
+}
+.kit-erow:has([aria-invalid='true']) {
+  box-shadow: inset 2px 0 0 var(--dg-accent-red);
+}
+.kit-select {
+  flex: none;
+  max-width: 50%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--dg-border);
+  border-radius: var(--kit-radius);
+  background: var(--dg-bg-base);
+  color: var(--dg-text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+.kit-select:focus-visible {
+  outline: var(--focus-ring-width) var(--focus-ring-style) var(--focus-ring);
+  outline-offset: 0;
+}
+.kit-row--choice {
+  cursor: pointer;
+}
+.kit-row--choice[data-hovered] {
+  background: var(--kit-hover);
+}
+.kit-row--choice[data-disabled] {
+  cursor: default;
+  opacity: 0.5;
+}
+.kit-row--choice[data-focus-visible] {
+  outline: var(--focus-ring-width) var(--focus-ring-style) var(--focus-ring);
+  outline-offset: -2px;
+}
+.kit-row--choice[data-selected] .kit-radio__dot {
+  border: 4px solid var(--dg-accent-blue);
+}
+.kit-row--choice[data-selected] .kit-checkbox__box {
+  background: var(--dg-accent-blue);
+  border-color: var(--dg-accent-blue);
+}
+.kit-checks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.kit-checks > .kit-row:nth-child(odd) {
+  border-inline-end: 1px solid var(--dg-border);
+}
+.kit-checks > .kit-row:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+@media (max-width: 599px) {
+  .kit-checks {
+    grid-template-columns: 1fr;
+  }
+  .kit-checks > .kit-row:nth-child(odd) {
+    border-inline-end: 0;
+  }
+  .kit-checks > .kit-row:nth-last-child(2) {
+    border-bottom: 1px solid var(--dg-border);
+  }
+}
+
+/* ── Segmented control ── */
+.kit-seg {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--kit-radius);
+  background: var(--kit-active);
+}
+.kit-seg__item {
+  min-width: 64px;
+  padding: 4px 12px;
+  border-radius: var(--kit-radius);
+  color: var(--dg-text-secondary);
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+.kit-seg__item[data-selected] {
+  background: var(--dg-bg-card);
+  color: var(--dg-text-primary);
+  box-shadow: var(--dg-float-shadow);
+}
+.kit-seg__item[data-focus-visible] {
+  outline: var(--focus-ring-width) var(--focus-ring-style) var(--focus-ring);
+}
+@media (forced-colors: active) {
+  .kit-seg__item[data-selected] {
+    border: 1px solid ButtonText;
+  }
+}
+
+/* ── Badge: one width, so the names after it line up ── */
+.kit-badge {
+  display: inline-block;
+  flex: none;
+  width: 56px;
+  padding: 4px 0;
+  border-radius: 999px;
+  background: var(--kit-active);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.kit-badge[data-tone='ok'] {
+  color: var(--dg-accent-green);
+}
+.kit-badge[data-tone='bad'] {
+  color: var(--dg-accent-red);
+}

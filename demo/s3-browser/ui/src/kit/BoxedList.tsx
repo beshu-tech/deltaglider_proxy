@@ -1,5 +1,17 @@
-import type { ReactNode } from 'react';
-import { Button as RacButton, Disclosure, DisclosurePanel, Heading, Link, Switch as RacSwitch } from 'react-aria-components';
+import { useId, useState, type ReactNode } from 'react';
+import {
+  Button as RacButton,
+  Checkbox as RacCheckbox,
+  CheckboxGroup,
+  Disclosure,
+  DisclosurePanel,
+  Heading,
+  Link,
+  Radio,
+  RadioGroup,
+  Switch as RacSwitch,
+} from 'react-aria-components';
+import { IconButton } from './Button';
 import { Icon, type IconName } from './Icon';
 
 /**
@@ -122,6 +134,154 @@ export function PropertyRow({ label, value, below, mono, action }: {
       {value !== undefined && <span className={mono ? 'kit-row__value kit-mono' : 'kit-row__value'}>{value}</span>}
       {action}
     </div>
+  );
+}
+
+/**
+ * A row that opens a dialog for its item (a rule): a leading badge, a title
+ * and a quiet subtitle, and a chevron. `label` is its accessible name.
+ */
+export function ButtonRow({ label, leading, title, subtitle, onPress, isDisabled }: {
+  label: string;
+  leading?: ReactNode;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  onPress: () => void;
+  isDisabled?: boolean;
+}) {
+  return (
+    <RacButton className="kit-row kit-row--button" aria-label={label} onPress={onPress} isDisabled={isDisabled}>
+      {leading}
+      <RowText title={title} subtitle={subtitle} />
+      <span className="kit-row__chevron">
+        <Icon name="next" />
+      </span>
+    </RacButton>
+  );
+}
+
+/**
+ * A text field as a row: a small label above the value. The message below
+ * the box (validation, help) names its id in `describedBy`. `reveal` gives a
+ * password field a Show button.
+ */
+export function EntryRow({ label, value, onChange, mono, describedBy, isInvalid, autoFocus, password, isDisabled, placeholder, end }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  mono?: boolean;
+  describedBy?: string;
+  isInvalid?: boolean;
+  autoFocus?: boolean;
+  /** A secret: masked, with a Show button. */
+  password?: { showLabel: string; hideLabel: string };
+  isDisabled?: boolean;
+  placeholder?: string;
+  /** A control at the end of the row (a Remove button). */
+  end?: ReactNode;
+}) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="kit-row kit-erow">
+      <span className="kit-erow__field">
+        <label htmlFor={id} className="kit-erow__label">{label}</label>
+        <input
+          id={id}
+          className={mono ? 'kit-erow__input kit-mono' : 'kit-erow__input'}
+          type={password && !shown ? 'password' : 'text'}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-describedby={describedBy}
+          aria-invalid={isInvalid || undefined}
+          autoComplete={password ? 'new-password' : 'off'}
+          spellCheck={false}
+          autoFocus={autoFocus}
+          disabled={isDisabled}
+          placeholder={placeholder}
+        />
+      </span>
+      {password && (
+        <IconButton
+          label={shown ? password.hideLabel : password.showLabel}
+          icon={shown ? 'eyeOff' : 'eye'}
+          aria-pressed={shown}
+          onPress={() => setShown((v) => !v)}
+        />
+      )}
+      {end}
+    </div>
+  );
+}
+
+/** One of 3 or more options as a row: title and subtitle, a native dropdown at the end. */
+export function SelectRow<V extends string>({ title, subtitle, value, onChange, options, isDisabled }: {
+  title: string;
+  subtitle?: ReactNode;
+  value: V;
+  onChange: (value: V) => void;
+  options: Array<{ value: V; label: string }>;
+  isDisabled?: boolean;
+}) {
+  const id = useId();
+  return (
+    <div className="kit-row">
+      <span className="kit-row__text">
+        <label htmlFor={id} className="kit-row__label">{title}</label>
+        {subtitle !== undefined && <span className="kit-row__sub">{subtitle}</span>}
+      </span>
+      <select id={id} className="kit-select" value={value} onChange={(e) => onChange(e.target.value as V)} disabled={isDisabled}>
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/** A few options as rows of a box (sentence capitalization); arrow keys move between them. */
+export function RadioRows<V extends string>({ label, value, onChange, options }: {
+  label: string;
+  value: V;
+  onChange: (value: V) => void;
+  options: Array<{ value: V; label: string; subtitle?: string }>;
+}) {
+  return (
+    <RadioGroup aria-label={label} value={value} onChange={(v) => onChange(v as V)} className="kit-box">
+      {options.map((o) => (
+        <Radio key={o.value} value={o.value} className="kit-row kit-row--choice">
+          <span className="kit-radio__dot" aria-hidden="true" />
+          <RowText title={o.label} subtitle={o.subtitle} />
+        </Radio>
+      ))}
+    </RadioGroup>
+  );
+}
+
+/** Several on/off options as a grid of rows (two columns, one on a phone). */
+export function CheckRows<V extends string>({ labelledBy, value, onChange, options }: {
+  labelledBy: string;
+  value: V[];
+  onChange: (value: V[]) => void;
+  options: Array<{ value: V; label: string; subtitle?: string; isDisabled?: boolean }>;
+}) {
+  return (
+    <CheckboxGroup aria-labelledby={labelledBy} value={value} onChange={(v) => onChange(v as V[])} className="kit-box kit-checks">
+      {options.map((o) => (
+        <RacCheckbox key={o.value} value={o.value} isDisabled={o.isDisabled} className="kit-row kit-row--choice">
+          {({ isSelected }) => (
+            <>
+              <span className="kit-checkbox__box" aria-hidden="true">
+                {isSelected && <Icon name="check" />}
+              </span>
+              <RowText title={o.label} subtitle={o.subtitle} />
+            </>
+          )}
+        </RacCheckbox>
+      ))}
+    </CheckboxGroup>
   );
 }
 
