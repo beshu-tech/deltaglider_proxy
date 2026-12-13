@@ -144,3 +144,14 @@ test('Upload opens the classic Upload view, and both its buttons say so', async 
   expect(await screen.findByRole('button', { name: /^Upload… ?\(opens the classic interface\)$/ })).toBeInTheDocument();
   expect(await screen.findByRole('button', { name: /^Upload Files… ?\(opens the classic interface\)$/ })).toBeInTheDocument();
 });
+
+test('a bucket that does not exist offers no folder action, also not by the / key', async () => {
+  mockBucketList(mockFetch(), ['other']);
+  show(DELETER, false, { objects: [] }, vi.fn(), vi.fn());
+  await screen.findByText('No Bucket Named “releases”');
+  expect(screen.queryByRole('button', { name: /^Upload/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Filter Objects' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Folder Menu' })).toBeNull();
+  await userEvent.setup().keyboard('/');
+  expect(screen.queryByRole('searchbox')).toBeNull();
+});

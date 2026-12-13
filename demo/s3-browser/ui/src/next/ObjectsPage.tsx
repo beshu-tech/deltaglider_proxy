@@ -142,6 +142,8 @@ function ObjectsScreen({
     navigate(href({ bucket: first.name }), { replace: true });
   }, [bucket, buckets, href, navigate]);
   const bucketMissing = Boolean(bucket) && buckets !== null && !buckets.some((b) => b.name === bucket);
+  // Upload, Filter and the Folder Menu act on a folder: none without a sign-in or a bucket.
+  const folderActions = !signInNeeded && !bucketMissing;
   const groups: TreeGroup[] = useMemo(() => {
     const shown = filterBuckets(buckets ?? [], bucketFilter);
     const toRows = (list: typeof shown) =>
@@ -259,7 +261,7 @@ function ObjectsScreen({
       if (isTypingTarget(e.target)) return;
       // A menu, a dialog or an AntD layer handles its own Esc.
       if (document.querySelector('.kit-popover, .kit-scrim, .ant-modal-root .ant-modal') !== null) return;
-      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === '/' && folderActions && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         setFilterOpen(true);
         window.setTimeout(() => filterInput.current?.focus(), 0);
@@ -278,7 +280,7 @@ function ObjectsScreen({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [selectionMode, drawerOpen, openKey, clearSelection, closeInspector]);
+  }, [selectionMode, drawerOpen, openKey, clearSelection, closeInspector, folderActions]);
 
   // A new folder or bucket: the drawer closes and focus goes to the view.
   const place = `${bucket}\u0000${prefix}`;
@@ -612,13 +614,13 @@ function ObjectsScreen({
             start={
               <>
                 {narrowShell && <IconButton label="Buckets" icon="side" onPress={() => setDrawerOpen(true)} />}
-                {onUpload && !signInNeeded && <IconButton label="Upload Files to This Folder" leaves={CLASSIC_NOTE} icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
+                {onUpload && folderActions && <IconButton label="Upload Files to This Folder" leaves={CLASSIC_NOTE} icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
               </>
             }
             center={titleIsBucket ? <span className="kit-topbar__title kit-truncate" data-truncate="" title={bucket || 'Objects'}>{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
             end={
               <>
-                {!signInNeeded && (
+                {folderActions && (
                   <>
                     <IconButton label="Filter Objects" icon="search" shortcut="/" onPress={() => {
                       setFilterOpen((o) => !o);
