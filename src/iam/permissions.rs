@@ -1311,17 +1311,35 @@ pub(crate) fn is_admin(permissions: &[Permission], client_ip: Option<std::net::I
         .any(|p| p.effect == "Allow" && admin_shaped(p) && admin_conditions_hold(p, client_ip))
 }
 
-/// Whether a permission set holds an admin rule from SOME client IP: as
-/// [`is_admin`], but an Allow's conditions do not count.
-pub(crate) fn has_admin_rule<'a>(
-    permissions: impl Iterator<Item = &'a Permission> + Clone,
-) -> bool {
-    !permissions
-        .clone()
-        .any(|p| p.effect == "Deny" && admin_shaped(p))
-        && permissions
-            .into_iter()
-            .any(|p| p.effect == "Allow" && admin_shaped(p))
+/// Whether `permissions` (effective, templates expanded) make an admin for
+/// SOME request: [`is_admin`] for no client IP, a few fixed addresses, and
+/// the first and last address of every network the rules' conditions name.
+/// A condition that holds for none of them counts as never holding.
+pub(crate) fn may_be_admin(permissions: &[Permission]) -> bool {
+    fn ips(v: &serde_json::Value, out: &mut Vec<std::net::IpAddr>) {
+        match v {
+            serde_json::Value::String(s) => {
+                if let Ok(net) = s.parse::<ipnet::IpNet>() {
+                    out.extend([net.network(), net.broadcast()]);
+                } else if let Ok(ip) = s.parse() {
+                    out.push(ip);
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| ips(x, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|x| ips(x, out)),
+            _ => {}
+        }
+    }
+    let mut probes: Vec<std::net::IpAddr> = ["127.0.0.1", "203.0.113.1", "::1", "2001:db8::1"]
+        .iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+    for p in permissions {
+        if let Some(c) = &p.conditions {
+            ips(c, &mut probes);
+        }
+    }
+    is_admin(permissions, None) || probes.into_iter().any(|ip| is_admin(permissions, Some(ip)))
 }
 
 fn admin_shaped(p: &Permission) -> bool {

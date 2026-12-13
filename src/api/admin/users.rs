@@ -619,7 +619,7 @@ impl From<BulkEnableRefusal> for AdminError {
 
 /// Pure: the ids, sorted and once each, whose `enabled` state the batch
 /// changes. Disabling refuses the caller's own user and the last enabled
-/// user with an admin rule (own or from a group, any IP condition).
+/// user who can be an admin for some request (own or group rules).
 fn plan_bulk_enable(
     users: &[IamUser],
     groups: &[iam::Group],
@@ -645,12 +645,13 @@ fn plan_bulk_enable(
     if let Some(me) = caller.filter(|me| changed.contains(me)).and_then(find) {
         return Err(BulkEnableRefusal::OwnIdentity(me.name.clone()));
     }
+    // The effective rules as the live index builds them (groups merged,
+    // templates expanded; an invalid template leaves no rule).
+    let index = IamIndex::from_users_and_groups(users.to_vec(), groups.to_vec());
     let is_admin = |u: &IamUser| {
-        let from_groups = groups
-            .iter()
-            .filter(|g| u.group_ids.contains(&g.id))
-            .flat_map(|g| g.permissions.iter());
-        iam::permissions::has_admin_rule(u.permissions.iter().chain(from_groups))
+        index
+            .get(&u.access_key_id)
+            .is_some_and(|e| iam::permissions::may_be_admin(&e.permissions))
     };
     let admins = || users.iter().filter(|u| u.enabled && is_admin(u));
     if admins().count() > 0 && admins().all(|u| changed.contains(&u.id)) {
@@ -1032,6 +1033,48 @@ mod tests {
         assert_eq!(
             plan_bulk_enable(&denied, &[], &[1], false, None),
             Err(BulkEnableRefusal::LastAdmin)
+        );
+        // An admin rule whose condition never holds (a key the request has not)
+        // makes no admin; nor does any rule of a user whose templates are invalid.
+        let never = Permission {
+            conditions: Some(serde_json::json!({ "StringEquals": { "aws:username": "x" } })),
+            ..perm("Allow", &["*"], &["*"], None)
+        };
+        let dead = vec![
+            user(1, true, admin(), vec![]),
+            user(2, true, vec![never], vec![]),
+            user(
+                3,
+                true,
+                vec![
+                    perm("Allow", &["*"], &["*"], None),
+                    perm("Allow", &["read"], &["b/${bogus}"], None),
+                ],
+                vec![],
+            ),
+        ];
+        assert_eq!(
+            plan_bulk_enable(&dead, &[], &[1], false, None),
+            Err(BulkEnableRefusal::LastAdmin)
+        );
+        // A NotIpAddress admin rule holds for some address: an admin.
+        let not_ip = vec![
+            user(1, true, admin(), vec![]),
+            user(
+                2,
+                true,
+                vec![Permission {
+                    conditions: Some(
+                        serde_json::json!({ "NotIpAddress": { "aws:SourceIp": "10.0.0.0/8" } }),
+                    ),
+                    ..perm("Allow", &["*"], &["*"], None)
+                }],
+                vec![],
+            ),
+        ];
+        assert_eq!(
+            plan_bulk_enable(&not_ip, &[], &[1], false, None),
+            Ok(vec![1])
         );
         // With no admin at all (bootstrap password only), nothing is the last admin.
         let none = vec![user(2, true, reader(), vec![])];
