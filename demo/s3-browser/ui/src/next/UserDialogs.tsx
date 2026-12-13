@@ -53,6 +53,8 @@ export interface CreatedKeys {
   access?: string;
   /** One more fact of this create (the switch of sign-in, a failed group add). */
   notes: string[];
+  /** The user typed the secret: it is not shown one time only, so nothing asks before close. */
+  typed?: boolean;
 }
 
 const MASK = '••••••••••••••••';
@@ -71,7 +73,7 @@ function SecretKeys({ keys, onSaved }: { keys: CreatedKeys; onSaved: () => void 
   };
   return (
     <>
-      <BoxedGroup title={`Keys for ${keys.user}`} caption="A lost secret key cannot be shown again. Rotate it on the user page to get a new one">
+      <BoxedGroup title={`Keys for ${keys.user}`} caption={keys.typed ? undefined : 'A lost secret key cannot be shown again. Rotate it on the user page to get a new one'}>
         <PropertyRow
           label="Access key ID"
           mono
@@ -125,7 +127,7 @@ function SecretKeys({ keys, onSaved }: { keys: CreatedKeys; onSaved: () => void 
  */
 export function SecretDialog({ title, keys, onClose }: { title: string; keys: CreatedKeys; onClose: () => void }) {
   const warnId = useId();
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(Boolean(keys.typed));
   const [asking, setAsking] = useState(false);
   const [asked, setAsked] = useState(false);
   // A route change while the secret is unsaved waits for this question's answer.
@@ -175,8 +177,8 @@ export function SecretDialog({ title, keys, onClose }: { title: string; keys: Cr
     );
   }
   return (
-    <ActionDialog title={title} describedBy={warnId} onEscape={requestClose} action={{ label: 'Close', variant: 'normal', onPress: requestClose }}>
-      <Callout id={warnId}>The secret key shows only now. Store it before you close</Callout>
+    <ActionDialog title={title} describedBy={keys.typed ? undefined : warnId} onEscape={requestClose} action={{ label: 'Close', variant: 'normal', onPress: requestClose }}>
+      {!keys.typed && <Callout id={warnId}>The secret key shows only now. Store it before you close</Callout>}
       {keys.notes.map((n) => (
         <p key={n} className="next-dialog-note">{n}</p>
       ))}

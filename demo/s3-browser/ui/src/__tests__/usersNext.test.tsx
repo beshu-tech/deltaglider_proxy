@@ -390,3 +390,22 @@ test('Undo of a rule removal writes nothing when the rules changed since the rem
   expect(await screen.findByText('The rules changed since the removal, so nothing was restored')).toBeInTheDocument();
   expect(http.callsTo('PUT', '/_/api/admin/users/3')).toHaveLength(1);
 });
+
+test('Enter existing keys: the secret step has no one-time warning and closes at once', async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  http.on('POST', '/_/api/admin/users', json({ id: 8, name: 'given-bot', access_key_id: 'AKGIVEN', secret_access_key: 'given-secret', enabled: true, created_at: '', permissions: [] }, 201));
+  screenOf(<NewUser onClose={onClose} />);
+  const dialog = await screen.findByRole('dialog', { name: 'New User' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'given-bot');
+  await user.click(within(dialog).getByRole('radio', { name: /Enter existing keys/ }));
+  await user.type(within(dialog).getByRole('textbox', { name: 'Access key ID' }), 'AKGIVEN');
+  await user.type(within(dialog).getByLabelText('Secret access key'), 'given-secret');
+  await user.click(within(dialog).getByRole('button', { name: 'Create User' }));
+  const secretStep = await screen.findByRole('dialog', { name: 'User Created' });
+  expect(secretStep).not.toHaveTextContent('shows only now');
+  expect(secretStep).not.toHaveTextContent('cannot be shown again');
+  await user.click(within(secretStep).getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog', { name: 'Close Without the Secret Key?' })).toBeNull();
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

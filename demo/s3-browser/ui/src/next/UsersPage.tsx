@@ -166,7 +166,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       }
       invalidate();
     }
-    return keysOf(user, { access: startingAccessText(group, presetLabel(req.permissions)), notes });
+    return keysOf(user, { access: startingAccessText(group, presetLabel(req.permissions)), notes, typed: req.secret_access_key !== undefined });
   };
   const columns: Column<IamUser, UserColumn | 'access' | 'groups' | 'menu'>[] = [
     {
