@@ -397,6 +397,15 @@
   width: 100%;
   max-width: 0;
 }
+/* A link in a cell takes the whole cell as its target, not only its line of text. */
+.kit-table tbody .kit-table__cell {
+  position: relative;
+}
+.kit-table tbody .kit-table__cell a[href]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
 .kit-table__cell--control {
   width: 32px;
   padding-inline: 8px;
