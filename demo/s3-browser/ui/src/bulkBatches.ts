@@ -108,6 +108,9 @@ export class BulkActionFailed extends Error {
   readonly cause: unknown;
   /** The raw text of the cause (status, code, request id), for a "Details" disclosure. */
   readonly details?: string;
+  readonly action: BulkAction;
+  readonly done: number;
+  readonly total: number;
 
   constructor(action: BulkAction, cause: unknown, done: number, total: number) {
     const tail =
@@ -120,5 +123,8 @@ export class BulkActionFailed extends Error {
     this.name = 'BulkActionFailed';
     this.cause = cause;
     this.details = plain.details;
+    this.action = action;
+    this.done = done;
+    this.total = total;
   }
 }
