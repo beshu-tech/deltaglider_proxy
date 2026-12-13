@@ -175,6 +175,27 @@ describe('Toast', () => {
     expect(region).not.toHaveTextContent('Path copied');
   });
 
+  test('a toast with a deadline goes at it, also while hover pauses it', () => {
+    vi.useFakeTimers();
+    function Deadline() {
+      const toast = useToast();
+      return <button onClick={() => toast({ title: '1 object deleted', action: { label: 'Undo', onAction: () => {}, undo: true }, until: Date.now() + 3_000 })}>show</button>;
+    }
+    render(
+      <ToastProvider>
+        <Deadline />
+      </ToastProvider>,
+    );
+    const region = screen.getByRole('status');
+    fireEvent.click(screen.getByText('show'));
+    fireEvent.mouseEnter(region.querySelector('.kit-toast')!);
+    act(() => vi.advanceTimersByTime(2_999));
+    expect(region).toHaveTextContent('1 object deleted');
+    act(() => vi.advanceTimersByTime(1));
+    expect(region).not.toHaveTextContent('1 object deleted');
+    vi.useRealTimers();
+  });
+
   test('the action button runs and closes the toast', async () => {
     const user = userEvent.setup();
     const retry = vi.fn();

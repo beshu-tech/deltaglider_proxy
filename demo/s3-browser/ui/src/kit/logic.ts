@@ -63,11 +63,14 @@ export interface ToastMessage {
   title: string;
   /** A directly relevant button (Undo, Retry). */
   action?: ToastAction;
+  /** Epoch ms when the toast must go, also while hover or focus pauses it (an Undo that ends). */
+  until?: number;
 }
 
-/** How long a toast stays: long enough to read, longer with a button. */
-export function toastTimeout(t: ToastMessage): number {
-  return t.action ? 10_000 : 5_000;
+/** How long a toast stays: long enough to read, longer with a button, never past `until`. Pure. */
+export function toastTimeout(t: ToastMessage, now = Date.now()): number {
+  const usual = t.action ? 10_000 : 5_000;
+  return t.until === undefined ? usual : Math.max(0, Math.min(usual, t.until - now));
 }
 
 /** True for Ctrl+Z (Cmd+Z on a Mac) with no other modifier, typed outside a text field. Pure. */

@@ -21,7 +21,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const close = useCallback(() => setToast(null), []);
 
   useEffect(() => {
-    if (!toast || paused) return;
+    // A deadline holds through a pause: its action stops working then.
+    if (!toast || (paused && toast.until === undefined)) return;
     const timer = window.setTimeout(close, toastTimeout(toast));
     return () => window.clearTimeout(timer);
   }, [toast, paused, close]);
