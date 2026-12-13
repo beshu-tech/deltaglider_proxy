@@ -1,0 +1,114 @@
+// The Objects screen offers only what the sign-in may do: row Delete and the Settings views.
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { IamPermission, WhoamiResponse } from '../adminApi';
+import { deriveBrowserCapabilities } from '../browserCapabilities';
+import ObjectsPage from '../next/ObjectsPage';
+import { invalidateListBucketsCache } from '../s3client';
+import { deriveSessionCapabilities } from '../sessionCapabilities';
+import { mockBucketList } from '../test/buckets';
+import { mockFetch } from '../test/fetchMock';
+import { renderWithQuery } from '../test/render';
+import type { S3Browser } from '../useS3Browser';
+
+const iam = (rules: Omit<IamPermission, 'id'>[]): WhoamiResponse => ({
+  mode: 'iam',
+  user: { name: 'dana', access_key_id: 'AK', is_admin: false, permissions: rules.map((r, id) => ({ id, ...r })) },
+});
+const READER = iam([{ effect: 'Allow', actions: ['read', 'list'], resources: ['releases/*'] }]);
+const DELETER = iam([{ effect: 'Allow', actions: ['read', 'list', 'write', 'delete'], resources: ['releases/*'] }]);
+const BOOTSTRAP: WhoamiResponse = { mode: 'bootstrap', user: { name: 'admin', access_key_id: 'AK', is_admin: true } };
+
+beforeEach(() => {
+  invalidateListBucketsCache();
+  mockBucketList(mockFetch(), ['releases']);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+/** The fields of the browser hook the screen reads, for one object at the bucket root. */
+function fakeS3(): S3Browser {
+  return {
+    objects: [{ key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' }],
+    folders: [],
+    prefix: '',
+    loading: false,
+    isTruncated: false,
+    error: null,
+    selectedKeys: new Set(),
+    bulkRunning: false,
+    bulkProgress: null,
+    inspectorObject: null,
+    searchQuery: '',
+    showHidden: false,
+    toggleKey: vi.fn(),
+    toggleAll: vi.fn(),
+    clearSelection: vi.fn(),
+    openInspector: vi.fn(),
+    closeInspector: vi.fn(),
+    navigate: vi.fn(),
+    mutate: vi.fn(),
+    removeObject: vi.fn(),
+    setSearchQuery: vi.fn(),
+    setShowHidden: vi.fn(),
+  } as unknown as S3Browser;
+}
+
+function show(identity: WhoamiResponse, writesBlocked = false) {
+  const caps = deriveBrowserCapabilities({
+    identity,
+    session: deriveSessionCapabilities({ valid: true, admin_gui: identity.user?.is_admin === true }),
+    bucket: 'releases',
+    prefix: '',
+    bucketBusy: writesBlocked,
+    writablePrefixes: [],
+    selectedKeys: [],
+    inspectedKey: null,
+  });
+  return renderWithQuery(
+    <ObjectsPage
+      s3={fakeS3()}
+      caps={caps}
+      identity={identity}
+      bucket="releases"
+      search="?ui=next"
+      includeBucketOrigins
+      writesBlocked={writesBlocked}
+      runningJobs={0}
+      navigate={vi.fn()}
+      onLogout={vi.fn()}
+      onShowShortcuts={vi.fn()}
+      onSessionExpired={vi.fn()}
+    />,
+  );
+}
+
+async function deleteItem() {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'a.txt Menu' }));
+  return screen.findByRole('menuitem', { name: 'Delete…' });
+}
+
+test.each([
+  ['a reader', READER, false, true],
+  ['a deleter', DELETER, false, false],
+  ['a deleter while a job holds the bucket', DELETER, true, true],
+])('row menu Delete… for %s', async (_name, identity, blocked, disabled) => {
+  show(identity, blocked);
+  const item = await deleteItem();
+  if (disabled) expect(item).toHaveAttribute('aria-disabled', 'true');
+  else expect(item).not.toHaveAttribute('aria-disabled');
+});
+
+test('the view switcher shows Settings and Dashboard to an admin only', async () => {
+  show(BOOTSTRAP);
+  const views = await screen.findByRole('navigation', { name: 'Views' });
+  expect(within(views).getAllByRole('link').map((l) => l.textContent)).toEqual(['Objects', 'Dashboard', 'Settings']);
+});
+
+test('a sign-in that is not an admin sees no Settings or Dashboard view', async () => {
+  show(READER);
+  await screen.findByRole('button', { name: 'a.txt Menu' });
+  expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Dashboard' })).toBeNull();
+});

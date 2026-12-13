@@ -38,6 +38,8 @@ export interface BrowserCapabilities {
   /** The inspector's download and delete. */
   canReadInspected: boolean;
   canDeleteInspected: boolean;
+  /** One object's own Delete (a row menu): the permission, and no job holds the bucket. */
+  canDeleteObject: (key: string) => boolean;
   /** Bulk-bar actions: the permission AND a session that allows bulk requests. */
   bulk: { delete: boolean; copy: boolean; move: boolean; zip: boolean };
 }
@@ -76,6 +78,7 @@ export function deriveBrowserCapabilities(input: BrowserCapabilityInput): Browse
     canUpload,
     canReadInspected: inspected && canUse(identity, 'read', bucket, inspectedKey ?? ''),
     canDeleteInspected: inspected && canUse(identity, 'delete', bucket, inspectedKey ?? ''),
+    canDeleteObject: (key) => hasBucket && !bucketBusy && canUse(identity, 'delete', bucket, key),
     bulk: {
       delete: canDeleteSelected && bulkOk,
       copy: canCopySelected && bulkOk,

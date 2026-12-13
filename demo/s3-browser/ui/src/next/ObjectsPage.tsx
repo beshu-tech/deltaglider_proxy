@@ -316,7 +316,7 @@ function ObjectsScreen({
             { id: 'path', label: 'Copy Path', onAction: () => void copy(r.key, 'Path copied') },
             { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
           ],
-          [{ id: 'delete', label: 'Delete…', onAction: () => void deleteOne(r.key) }],
+          [{ id: 'delete', label: 'Delete…', isDisabled: !caps.canDeleteObject(r.key), onAction: () => void deleteOne(r.key) }],
         ];
 
   const columns: Column<BrowserRow, SortColumn | 'select' | 'stored' | 'menu'>[] = [
@@ -469,11 +469,15 @@ function ObjectsScreen({
     );
 
   const crumbs = bucket ? [{ label: bucket, href: folderHref('') }, ...prefixSegments(prefix).map((s) => ({ label: s.label, href: folderHref(s.prefix) }))] : [];
-  const views: SwitcherView[] = [
-    { id: 'objects', label: 'Objects', icon: 'objects', href: href({ bucket, prefix }) },
-    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: buildViewUrl('admin', 'dashboard') },
-    { id: 'settings', label: 'Settings', icon: 'settings', href: SETTINGS_HOME },
-  ];
+  // Dashboard and Settings are admin screens, as in the main menu.
+  const adminViews: SwitcherView[] = caps.canAdmin
+    ? [
+        { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: buildViewUrl('admin', 'dashboard') },
+        { id: 'settings', label: 'Settings', icon: 'settings', href: SETTINGS_HOME },
+      ]
+    : [];
+  const views: SwitcherView[] = [{ id: 'objects', label: 'Objects', icon: 'objects', href: href({ bucket, prefix }) }, ...adminViews];
+  const switcher = views.length > 1;
   const mainMenu: MenuEntry[][] = [
     [
       ...(caps.canAdmin ? [{ id: 'settings', label: 'Settings', href: SETTINGS_HOME }] : []),
@@ -556,7 +560,7 @@ function ObjectsScreen({
                 {onUpload && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
               </>
             }
-            center={phone ? <span className="kit-topbar__title kit-truncate" data-truncate="">{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
+            center={phone || !switcher ? <span className="kit-topbar__title kit-truncate" data-truncate="">{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
             end={
               <>
                 <IconButton label="Filter Objects" icon="search" shortcut="/" onPress={() => {
@@ -625,7 +629,7 @@ function ObjectsScreen({
           </ActionBar>
         )}
         {selectionMode && !bulkAllowed && <p className="next-caption next-caption--bar">This sign-in cannot change the selected objects</p>}
-        {phone && !selectionMode && <ViewSwitcher views={views} current="objects" placement="bottom" />}
+        {phone && switcher && !selectionMode && <ViewSwitcher views={views} current="objects" placement="bottom" />}
       </div>
 
       {ask && (
