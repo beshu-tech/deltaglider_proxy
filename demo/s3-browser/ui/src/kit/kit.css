@@ -422,6 +422,9 @@
 .kit-table__row:hover {
   background: var(--kit-hover);
 }
+.kit-table__row[data-current] {
+  background: var(--kit-active);
+}
 .kit-table__row[data-selected] {
   background: var(--kit-selected);
 }
@@ -434,9 +437,6 @@
   gap: 4px;
   padding: 4px 8px;
   margin-inline: -8px;
-.kit-table__row[data-current] {
-  background: var(--kit-active);
-}
   border: 0;
   border-radius: var(--kit-radius);
   background: none;
@@ -1124,6 +1124,7 @@
 .kit-erow:has(.kit-erow__input:focus-visible[aria-invalid='true']) {
   outline-color: var(--kit-destructive);
 }
+/* A dropdown row is drawn as an entry row: no box of its own, the ring on the row. */
 .kit-select {
   flex: none;
   max-width: 50%;
@@ -1134,14 +1135,14 @@
   color: var(--kit-text);
   font: inherit;
   font-size: 14px;
-}
   text-align: end;
   cursor: pointer;
+}
 .kit-select:focus-visible {
-  outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
   outline: none;
 }
 .kit-srow:has(.kit-select:focus-visible) {
+  outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
   outline-offset: -2px;
 }
 .kit-row--choice {
