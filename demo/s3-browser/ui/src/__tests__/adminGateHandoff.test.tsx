@@ -32,6 +32,16 @@ test('a switch from a new to a classic Settings page keeps the sign-in: no gate 
   await waitFor(() => expect(classic.result.current.authed).toBe(true));
 });
 
+test('the classic gate renders before the new one unmounts (one commit swaps them): no gate screen either', async () => {
+  window.history.replaceState(null, '', '/_/admin/access/users?ui=next');
+  const next = await signedIn('next');
+  window.history.pushState(null, '', '/_/admin/access/groups');
+  const classic = renderHook(() => useAdminGate('classic'));
+  next.unmount();
+  expect(classic.result.current.checkingSession).toBe(false);
+  expect(classic.result.current.authed).toBe(true);
+});
+
 test('a classic Settings page that mounts again (from the browser) still checks first, as before', async () => {
   window.history.replaceState(null, '', '/_/admin/access/groups');
   const first = await signedIn('classic');

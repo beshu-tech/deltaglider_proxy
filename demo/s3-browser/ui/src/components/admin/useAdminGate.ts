@@ -18,13 +18,15 @@ type GateSide = 'classic' | 'next';
 
 // A switch between a classic and a new Settings page remounts the gate: the next one starts from this answer.
 let handoff: { from: GateSide; at: string } | null = null;
+// The side whose gate is mounted and signed in: in a one-commit swap it is still here when the next gate renders.
+let signedInSide: GateSide | null = null;
 const here = () => window.location.pathname + window.location.search;
 
 /** The admin GUI session check: every Settings screen, classic or new, renders behind it. */
 export function useAdminGate(side: GateSide): AdminGate {
   // Only a gate of the other interface, mounted by the same navigation, takes the answer over.
   const [trusted] = useState(() => {
-    const ok = handoff !== null && handoff.from !== side && handoff.at === here();
+    const ok = (handoff !== null && handoff.from !== side && handoff.at === here()) || (signedInSide !== null && signedInSide !== side);
     handoff = null;
     return ok;
   });
@@ -115,8 +117,13 @@ export function useAdminGate(side: GateSide): AdminGate {
   // Leaving while signed in: a gate of the other interface at the new URL starts signed in.
   const authedNow = useRef(authed);
   authedNow.current = authed;
+  useEffect(() => {
+    if (authed) signedInSide = side;
+    else if (signedInSide === side) signedInSide = null;
+  }, [authed, side]);
   useEffect(() => () => {
     handoff = authedNow.current ? { from: side, at: here() } : null;
+    if (signedInSide === side) signedInSide = null;
   }, [side]);
 
   return { authed, checkingSession, accessDenied, s3BrowserSessionOnly, externalProviders, loginError, setAuthed };
