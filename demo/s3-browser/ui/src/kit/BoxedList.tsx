@@ -186,6 +186,7 @@ export function EntryRow({ label, value, onChange, mono, describedBy, isInvalid,
       <span className="kit-erow__field">
         <label htmlFor={id} className="kit-erow__label">{label}</label>
         <input
+          data-focus-ring="parent"
           id={id}
           className={mono ? 'kit-erow__input kit-mono' : 'kit-erow__input'}
           type={password && !shown ? 'password' : 'text'}

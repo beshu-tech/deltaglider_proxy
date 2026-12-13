@@ -182,6 +182,10 @@
   font-weight: 700;
   text-decoration: none;
 }
+.kit-leave {
+  display: inline-flex;
+  color: var(--kit-text-muted);
+}
 .kit-switcher__link[data-hovered] {
   background: var(--kit-hover);
 }
@@ -381,6 +385,15 @@
 .kit-table__cell--control {
   width: 32px;
   padding-inline: 8px;
+}
+/* One row height in every mode: a 32 px control (44 px on touch) + 2 × 8 px padding + the 1 px rule. */
+.kit-table tbody .kit-table__row {
+  height: 49px;
+}
+@media (pointer: coarse) {
+  .kit-table tbody .kit-table__row {
+    height: 61px;
+  }
 }
 .kit-table__row:hover {
   background: var(--kit-hover);
@@ -618,6 +631,11 @@
   font: inherit;
   font-weight: 400;
 }
+.kit-field__control::placeholder,
+.kit-erow__input::placeholder {
+  color: var(--kit-placeholder);
+  opacity: 1;
+}
 .kit-field__control:focus-visible {
   outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
   outline-offset: 0;
@@ -724,8 +742,14 @@
   background: none;
   color: inherit;
   font: inherit;
+  font-size: 14px;
   text-align: start;
   cursor: pointer;
+}
+/* A button does not inherit word spacing (UA style): kit buttons keep the type of the text around them. */
+.kit-btn,
+.kit-row--button {
+  word-spacing: inherit;
 }
 .kit-row--button[data-hovered] {
   background: var(--kit-hover);
@@ -984,8 +1008,11 @@
   border: 2px solid var(--kit-text-muted);
   border-radius: var(--kit-radius-round);
 }
-.kit-radio[data-selected] .kit-radio__dot {
-  border: 4px solid var(--kit-accent);
+/* Selected: the same box and border width (no jump), an accent fill with a dot in the ink on accent. */
+.kit-radio[data-selected] .kit-radio__dot,
+.kit-row--choice[data-selected] .kit-radio__dot {
+  border-color: var(--kit-accent);
+  background: radial-gradient(circle, var(--kit-on-accent) 0 3px, var(--kit-accent) 3.5px);
 }
 .kit-radio[data-focus-visible] .kit-radio__dot {
   outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
@@ -1100,8 +1127,19 @@
   font: inherit;
   font-size: 14px;
 }
+/* The row shows focus (inset, so the box does not clip it); its input ([data-focus-ring='parent']) has no ring. */
+.kit-erow__input:focus-visible {
+  outline: none;
+}
+.kit-erow:has(.kit-erow__input:focus-visible) {
+  outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
+  outline-offset: -2px;
+}
 .kit-erow:has([aria-invalid='true']) {
   box-shadow: inset 2px 0 0 var(--kit-destructive);
+}
+.kit-erow:has(.kit-erow__input:focus-visible[aria-invalid='true']) {
+  outline-color: var(--kit-destructive);
 }
 .kit-select {
   flex: none;
@@ -1132,9 +1170,6 @@
 .kit-row--choice[data-focus-visible] {
   outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
   outline-offset: -2px;
-}
-.kit-row--choice[data-selected] .kit-radio__dot {
-  border: 4px solid var(--kit-accent);
 }
 .kit-row--choice[data-selected] .kit-checkbox__box {
   background: var(--kit-accent);
@@ -1174,6 +1209,7 @@
 .kit-seg__item {
   min-width: 64px;
   padding: 4px 12px;
+  border: 1px solid transparent;
   border-radius: var(--kit-radius);
   color: var(--kit-text-secondary);
   font-weight: 700;
@@ -1190,7 +1226,7 @@
 }
 @media (forced-colors: active) {
   .kit-seg__item[data-selected] {
-    border: 1px solid ButtonText;
+    border-color: ButtonText;
   }
 }
 

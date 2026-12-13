@@ -506,7 +506,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
               key={row.id}
               label={i === 0 ? 'List prefix' : `List prefix ${i + 1}`}
               mono
-              placeholder="releases/*"
+              placeholder="releases/"
               value={row.text}
               onChange={(v) => setPrefixState(prefixes.rows.map((r) => (r.id === row.id ? { ...r, text: v } : r)), prefixes.includeRoot)}
               end={

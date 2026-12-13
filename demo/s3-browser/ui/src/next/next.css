@@ -47,8 +47,10 @@
   background: var(--kit-surface);
   color: var(--kit-text-secondary);
 }
-.next-filter:focus-within {
-  border-color: var(--kit-accent);
+/* One ring, on the field: its input ([data-focus-ring='parent']) has none. */
+.next-filter:has(input:focus-visible) {
+  outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
+  outline-offset: -1px;
 }
 .next-filter input {
   flex: 1;
@@ -59,6 +61,10 @@
   color: var(--kit-text);
   font: inherit;
   font-size: 14px;
+}
+.next-filter input::placeholder {
+  color: var(--kit-placeholder);
+  opacity: 1;
 }
 .next-filter input:focus-visible {
   outline: none;
@@ -88,6 +94,10 @@
 }
 .next-quiet {
   color: var(--kit-text-secondary);
+}
+/* A cell of a few words that may wrap on a narrow screen, so the name column keeps its room. */
+.next-wrap {
+  white-space: normal;
 }
 /* Secondary text loses contrast on the selection tint (dark theme): use the primary colour there. */
 .kit-table__row[data-selected] .next-quiet {
@@ -120,8 +130,10 @@
   flex: none;
   color: var(--kit-warning);
 }
+/* A note under the dialog's groups starts where their captions start. */
 .next-dialog-note {
   margin: 0;
+  padding-inline: 12px;
   color: var(--kit-text-secondary);
 }
 .next-caption--bar {

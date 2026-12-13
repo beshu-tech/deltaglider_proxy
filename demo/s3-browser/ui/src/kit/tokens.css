@@ -57,6 +57,8 @@
   --kit-track: color-mix(in srgb, var(--kit-text) 24%, transparent);
   --kit-selected: color-mix(in srgb, var(--kit-accent) 16%, transparent);
   --kit-focus-ring: var(--kit-accent);
+  /* A hint, not a value: weaker than text, 4.5:1 on a field in every theme (kitPlaceholder.test.ts). */
+  --kit-placeholder: color-mix(in srgb, var(--kit-text) 63%, var(--kit-surface));
   --kit-warning-soft: color-mix(in srgb, var(--kit-warning) 14%, var(--kit-surface));
   --kit-success-soft: color-mix(in srgb, var(--kit-success) 22%, var(--kit-surface));
   --kit-destructive-soft: color-mix(in srgb, var(--kit-destructive) 22%, var(--kit-surface));

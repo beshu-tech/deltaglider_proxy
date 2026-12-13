@@ -420,7 +420,8 @@ code, kbd, pre, samp, .ant-typography code,
    with a higher specificity; a second focus-visible rule elsewhere is a
    regression. Text fields get the same ring through their AntD wrapper
    (see "Text fields" below), and [tabindex='-1'] elements are focused by
-   script (the main region, a dialog body), not by Tab.
+   script (the main region, a dialog body), not by Tab. An input marked
+   [data-focus-ring='parent'] (a kit entry row) has its ring on its row.
    The ring never animates: a transition on `outline` showed a grey ring
    that turned teal only later on a fast Tab (D3). */
 :root {
@@ -440,7 +441,7 @@ code, kbd, pre, samp, .ant-typography code,
 .ant-input-number-focused,
 .ant-select-focused:not(.ant-select-disabled),
 .ant-picker-focused,
-:is(input, textarea, select):focus-visible:not([class*="ant-"], [type='checkbox'], [type='radio'], [tabindex='-1']) {
+:is(input, textarea, select):focus-visible:not([class*="ant-"], [type='checkbox'], [type='radio'], [tabindex='-1'], [data-focus-ring='parent']) {
   outline: var(--focus-ring-width) var(--focus-ring-style) var(--focus-ring) !important;
   outline-offset: 1px !important;
 }

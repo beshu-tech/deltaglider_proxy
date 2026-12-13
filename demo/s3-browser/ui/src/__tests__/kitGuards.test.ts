@@ -42,3 +42,17 @@ test('every kit z-index is a Z value', () => {
   }
   expect(off).toEqual([]);
 });
+
+// A selected or checked control keeps its box: a thicker border or another size moves its label.
+test('a selected-state rule never changes a size, a border width or a padding', () => {
+  const off: string[] = [];
+  for (const [rel, css] of SHEETS) {
+    for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*\[data-(?:selected|indeterminate)\][^{}]*)\{([^}]*)\}/g)) {
+      for (const d of m[2].matchAll(/(?:^|;)\s*((?:border(?:-[a-z]+)?|width|height|padding[a-z-]*|margin[a-z-]*)\s*:[^;]+)/g)) {
+        if (/^border(-[a-z]+)?-color\s*:/.test(d[1]) || /^border-color/.test(d[1])) continue;
+        if (/^border(?:-[a-z]+)?\s*:/.test(d[1]) || /^(width|height|padding|margin)/.test(d[1])) off.push(`${rel}: ${m[1].trim().replace(/\s+/g, ' ')} { ${d[1].trim()} }`);
+      }
+    }
+  }
+  expect(off).toEqual([]);
+});
