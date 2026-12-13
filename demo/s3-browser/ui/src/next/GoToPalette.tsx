@@ -1,17 +1,36 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { Palette } from '../kit/Palette';
 import { useBackends } from '../queries/backends';
 import { useUsers } from '../queries/users';
 import { parseSort, toObjectsUrl } from '../objectsUrl';
+import { listCommonPrefixes } from '../s3client';
 import { buildBrowserUrl } from '../urlState';
-import { goToCount, goToItems, goToRecents, goToSections } from './goTo';
+import { failureText } from './errorText';
+import { goToCount, goToItems, goToRecents, goToSections, parsePathQuery, pathFolders, pathItem } from './goTo';
 import { useBucketList } from './useBucketList';
 
 // An ended session or a refused admin route: only a sign-in cures it.
 const refused = (e: unknown) => isSessionExpired(e) || (e instanceof ApiError && e.status === 403);
 
-/** Go To…: buckets, settings pages, users, backends and recent places by name. Mounted only while open. */
+/** The child folders of `bucket/prefix`, listed once per path; a late answer for an older path is dropped. */
+function useChildFolders(bucket: string | null, prefix: string) {
+  const [listed, setListed] = useState<{ where: string; children?: string[]; error?: string } | null>(null);
+  const latest = useRef(0);
+  const where = bucket === null ? null : `${bucket}/${prefix}`;
+  useEffect(() => {
+    if (bucket === null) return;
+    const run = ++latest.current;
+    const at = `${bucket}/${prefix}`;
+    listCommonPrefixes(bucket, prefix).then(
+      (children) => run === latest.current && setListed({ where: at, children }),
+      (e: unknown) => run === latest.current && setListed({ where: at, error: failureText(e, 'The folders cannot be listed.') }),
+    );
+  }, [bucket, prefix]);
+  return listed && listed.where === where ? listed : null;
+}
+
+/** Go To…: buckets, folder paths, settings pages, users, backends and recent places by name. Mounted only while open. */
 export default function GoToPalette({ canAdmin, adminSession, includeOrigins, onClose }: {
   canAdmin: boolean;
   /** Users and backends are asked for only with an admin session. */
@@ -34,13 +53,25 @@ export default function GoToPalette({ canAdmin, adminSession, includeOrigins, on
     () => goToItems({ buckets: buckets ?? [], canAdmin, users: users.data, backends: backends.data?.backends, adminSignIn, objectsHref }),
     [buckets, canAdmin, users.data, backends.data, adminSignIn, objectsHref],
   );
-  const sections = goToSections(query, items, recentIds);
+  const names = useMemo(() => (buckets ?? []).map((b) => b.name), [buckets]);
+  const path = parsePathQuery(query, names);
+  const listed = useChildFolders(path?.bucket ?? null, path?.prefix ?? '');
+  const folders = path ? pathFolders(path, listed?.children ?? [], objectsHref) : [];
+  const recentPaths = recentIds.flatMap((id) => pathItem(id, objectsHref) ?? []);
+  const sections = goToSections(query, [...items, ...recentPaths], recentIds, folders);
   const q = query.trim();
-  const empty = buckets === null && !error ? 'Loading…' : q ? `No bucket or page has “${q}” in its name` : (error ?? 'No places to go to');
+  const where = path && `${path.bucket}/${path.prefix}`;
+  const empty = path
+    ? (listed?.error ?? (listed ? `No folder in “${where}” has a name that starts with “${path.partial}”` : `Listing “${where}”…`))
+    : buckets === null && !error
+      ? 'Loading…'
+      : q
+        ? `No bucket or page has “${q}” in its name`
+        : (error ?? 'No places to go to');
   return (
     <Palette
       label="Go To"
-      placeholder={admin ? 'Bucket, page, user or backend…' : 'Bucket or page…'}
+      placeholder={admin ? 'Bucket, path, page, user, backend…' : 'Bucket, folder path or page…'}
       query={query}
       onQueryChange={setQuery}
       sections={sections}

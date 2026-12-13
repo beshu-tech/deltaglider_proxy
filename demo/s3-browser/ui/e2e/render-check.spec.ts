@@ -2256,7 +2256,20 @@ test.describe('Go To', () => {
         await field.fill('zzzz-nothing');
         await expect(dialog.getByRole('status')).toHaveText('No results');
         await check(page, testInfo, `goto-none-${tag}`);
+        // A path completes its child folders; Enter opens the active one.
+        await field.fill(`${BUCKET}/`);
+        const folders = dialog.getByRole('group', { name: 'Folders' });
+        await expect(folders.getByRole('option', { name: `${BUCKET}/app/` })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `goto-path-${tag}`);
+        await page.keyboard.type('ap');
+        await expect(folders.getByRole('option')).toHaveText([`${BUCKET}/app/`]);
+        await page.keyboard.press('Enter');
+        await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/app/\\?ui=next$`));
+        await expect(dialog).toBeHidden();
         // Esc closes it; focus is back where Ctrl+K was pressed.
+        await page.locator('#objects-main').focus();
+        await page.keyboard.press('Control+k');
+        await expect(dialog.getByRole('group', { name: 'Recent' }).getByRole('option', { name: `${BUCKET}/app/` })).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
         await expect(page.locator('#objects-main')).toBeFocused();

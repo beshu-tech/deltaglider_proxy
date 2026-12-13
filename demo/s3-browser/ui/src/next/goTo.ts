@@ -55,6 +55,37 @@ export function goToItems(src: GoToSources): GoToItem[] {
   return out;
 }
 
+/** "bucket/folder/par": a known bucket, the folder to list and the start of a child name; else null. */
+export function parsePathQuery(query: string, bucketNames: readonly string[]): { bucket: string; prefix: string; partial: string } | null {
+  const path = query.trim().replace(/^\/+/, '');
+  const slash = path.indexOf('/');
+  if (slash < 1) return null;
+  const bucket = path.slice(0, slash);
+  if (!bucketNames.includes(bucket)) return null;
+  const rest = path.slice(slash + 1);
+  const cut = rest.lastIndexOf('/') + 1;
+  return { bucket, prefix: rest.slice(0, cut), partial: rest.slice(cut) };
+}
+
+/** The folder of an id "path:bucket/prefix" as an item; null for any other id. */
+export function pathItem(id: string, objectsHref: GoToSources['objectsHref']): GoToItem | null {
+  if (!id.startsWith('path:')) return null;
+  const path = id.slice('path:'.length);
+  const slash = path.indexOf('/');
+  if (slash < 1) return null;
+  const bucket = path.slice(0, slash);
+  const prefix = path.slice(slash + 1);
+  return item(id, { label: path, href: objectsHref(bucket, prefix), icon: 'folder' });
+}
+
+/** The folder of a path query (with no partial name) and its children that start with the partial name. */
+export function pathFolders(path: { bucket: string; prefix: string; partial: string }, children: readonly string[], objectsHref: GoToSources['objectsHref']): GoToItem[] {
+  const start = path.partial.toLowerCase();
+  const below = children.filter((p) => p.slice(path.prefix.length).toLowerCase().startsWith(start)).slice(0, PER_SECTION);
+  const ids = [...(path.partial ? [] : [path.prefix]), ...below].map((p) => `path:${path.bucket}/${p}`);
+  return ids.flatMap((id) => pathItem(id, objectsHref) ?? []);
+}
+
 const SECTIONS: Array<{ id: string; title: string; prefix: string }> = [
   { id: 'buckets', title: 'Buckets', prefix: 'bucket:' },
   { id: 'settings', title: 'Settings', prefix: 'settings:' },
@@ -63,9 +94,10 @@ const SECTIONS: Array<{ id: string; title: string; prefix: string }> = [
 ];
 
 /** The sections a query shows: Recent and the pages with no query; else the best matches of each kind. */
-export function goToSections(query: string, items: GoToItem[], recentIds: readonly string[]): GoToSection[] {
+export function goToSections(query: string, items: GoToItem[], recentIds: readonly string[], folders: GoToItem[] = []): GoToSection[] {
   const q = query.trim();
   const out: GoToSection[] = [];
+  if (folders.length > 0) out.push({ id: 'folders', title: 'Folders', items: folders });
   if (!q) {
     const byId = new Map(items.map((i) => [i.id, i]));
     const recent = recentIds.flatMap((id) => {

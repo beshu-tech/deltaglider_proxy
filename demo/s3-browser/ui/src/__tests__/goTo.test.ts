@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { goToCount, goToItems, goToSections, type GoToSources } from '../next/goTo';
+import { goToCount, goToItems, goToSections, parsePathQuery, pathFolders, pathItem, type GoToSources } from '../next/goTo';
 import { isGoToKey } from '../next/shortcuts';
 import { CLASSIC_NOTE } from '../next/settingsNav';
 
@@ -95,5 +95,34 @@ describe('isGoToKey', () => {
       expect(isGoToKey(k({}), apple, false)).toBe(false);
       expect(isGoToKey(k({ key: 'j', ctrlKey: true, metaKey: apple }), apple, false)).toBe(false);
     }
+  });
+});
+
+describe('path go-to', () => {
+  const names = ['photos', 'releases'];
+  test('a known bucket, a folder and the start of a child name', () => {
+    expect(parsePathQuery('photos/2024/ma', names)).toEqual({ bucket: 'photos', prefix: '2024/', partial: 'ma' });
+    expect(parsePathQuery('/photos/', names)).toEqual({ bucket: 'photos', prefix: '', partial: '' });
+    expect(parsePathQuery('releases/v1', names)).toEqual({ bucket: 'releases', prefix: '', partial: 'v1' });
+  });
+  test('no slash or an unknown bucket is not a path', () => {
+    expect(parsePathQuery('photos', names)).toBeNull();
+    expect(parsePathQuery('nope/x', names)).toBeNull();
+    expect(parsePathQuery('', names)).toBeNull();
+  });
+  test('the folder itself, then the children that start with the partial name (any case)', () => {
+    const kids = ['2024/jan/', '2024/Mar/', '2024/may/'];
+    expect(pathFolders({ bucket: 'photos', prefix: '2024/', partial: '' }, kids, objectsHref).map((i) => i.label)).toEqual(['photos/2024/', 'photos/2024/jan/', 'photos/2024/Mar/', 'photos/2024/may/']);
+    const ma = pathFolders({ bucket: 'photos', prefix: '2024/', partial: 'ma' }, kids, objectsHref);
+    expect(ma.map((i) => i.label)).toEqual(['photos/2024/Mar/', 'photos/2024/may/']);
+    expect(ma[0]).toMatchObject({ id: 'path:photos/2024/Mar/', href: '/_/browse/photos/2024/Mar/?ui=next', icon: 'folder' });
+  });
+  test('the folders come first; a recent folder resolves from its id alone', () => {
+    const items = [...goToItems(src()), pathItem('path:photos/2024/', objectsHref)!];
+    const s = goToSections('photos/', items, [], [pathItem('path:photos/', objectsHref)!]);
+    expect(s[0]).toMatchObject({ title: 'Folders', items: [expect.objectContaining({ label: 'photos/' })] });
+    const r = goToSections('', items, ['path:photos/2024/']);
+    expect(r[0]).toMatchObject({ title: 'Recent', items: [expect.objectContaining({ label: 'photos/2024/', key: 'recent:path:photos/2024/' })] });
+    expect(pathItem('bucket:photos', objectsHref)).toBeNull();
   });
 });

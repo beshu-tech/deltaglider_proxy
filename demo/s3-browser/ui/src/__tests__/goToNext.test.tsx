@@ -180,3 +180,65 @@ test('a refused users listing (403) shows Sign In to Settings, which opens the s
   await user.click(option);
   expect(navigate).toHaveBeenCalledWith('/_/admin/storage/backends?ui=next');
 });
+
+/** S3 ListObjectsV2 with a delimiter: the child folders of each prefix, after `delay` ms. */
+function folders(bucket: string, tree: Record<string, string[]>, delay = 0) {
+  http.on('GET', new RegExp(`^/${bucket}/?\\?`), (req) => {
+    const prefix = new URLSearchParams(req.path.split('?')[1]).get('prefix') ?? '';
+    const cps = (tree[prefix] ?? []).map((p) => `<CommonPrefixes><Prefix>${p}</Prefix></CommonPrefixes>`).join('');
+    const body = `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>${bucket}</Name><Prefix>${prefix}</Prefix><IsTruncated>false</IsTruncated>${cps}</ListBucketResult>`;
+    return () => new Promise<Response>((r) => setTimeout(() => r(new Response(body, { status: 200, headers: { 'content-type': 'application/xml' } })), delay));
+  });
+}
+
+test('a path completes its folders; Enter opens one, and it is recent next time', async () => {
+  folders('releases', { '': ['docs/', 'dist/'], 'docs/': ['docs/v1/'] });
+  const navigate = vi.fn();
+  showObjects(DELETER, { props: { navigate } });
+  const user = userEvent.setup();
+  await screen.findByRole('table');
+  await user.keyboard('{Control>}k{/Control}');
+  await within(palette()).findByRole('option', { name: 'photos' });
+  await user.keyboard('releases/');
+  const group = await within(palette()).findByRole('group', { name: 'Folders' });
+  await waitFor(() => expect(within(group).getAllByRole('option').map((o) => o.textContent)).toEqual(['releases/', 'releases/docs/', 'releases/dist/']));
+  await user.keyboard('do');
+  await waitFor(() => expect(within(group).getAllByRole('option').map((o) => o.textContent)).toEqual(['releases/docs/']));
+  await user.keyboard('cs/');
+  await waitFor(() => expect(within(palette()).getAllByRole('option').map((o) => o.textContent)).toEqual(['releases/docs/', 'releases/docs/v1/']));
+  await user.keyboard('{ArrowDown}{Enter}');
+  expect(navigate).toHaveBeenCalledWith('/_/browse/releases/docs/v1/?ui=next');
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Go To' })).toBeNull());
+  await user.keyboard('{Control>}k{/Control}');
+  const recent = within(palette()).getByRole('group', { name: 'Recent' });
+  expect(within(recent).getByRole('option', { name: 'releases/docs/v1/' })).toBeInTheDocument();
+});
+
+test('a late listing of an older path never shows under a newer one', async () => {
+  folders('releases', { '': ['slow-a/'] }, 300);
+  folders('photos', { '': ['fast-b/'] });
+  showObjects(DELETER);
+  const user = userEvent.setup();
+  await screen.findByRole('table');
+  await user.keyboard('{Control>}k{/Control}');
+  await within(palette()).findByRole('option', { name: 'photos' });
+  await user.keyboard('releases/');
+  await user.clear(within(palette()).getByRole('combobox', { name: 'Go To' }));
+  await user.keyboard('photos/');
+  await within(palette()).findByRole('option', { name: 'photos/fast-b/' });
+  await new Promise((r) => setTimeout(r, 400));
+  expect(within(palette()).queryByRole('option', { name: 'releases/slow-a/' })).toBeNull();
+  expect(within(palette()).getAllByRole('option').map((o) => o.textContent)).toEqual(['photos/', 'photos/fast-b/']);
+});
+
+test('a path with no such child says so', async () => {
+  folders('releases', { '': ['docs/'] });
+  showObjects(DELETER);
+  const user = userEvent.setup();
+  await screen.findByRole('table');
+  await user.keyboard('{Control>}k{/Control}');
+  await within(palette()).findByRole('option', { name: 'photos' });
+  await user.keyboard('releases/zz');
+  expect(await within(palette()).findByText('No folder in “releases/” has a name that starts with “zz”')).toBeInTheDocument();
+  expect(within(palette()).getByRole('status')).toHaveTextContent('No results');
+});
