@@ -249,7 +249,8 @@ function ObjectsScreen({
   };
   const deleteOne = async (key: string) => {
     const d = objectDeleteDialog(key);
-    await question({
+    let deleted = false;
+    const answer = await question({
       title: d.title,
       body: [d.body],
       actionLabel: d.actionLabel,
@@ -258,9 +259,7 @@ function ObjectsScreen({
       work: async () => {
         try {
           await deleteObject(key);
-          if (openKey === key) s3.closeInspector();
-          s3.removeObject(key);
-          toast({ title: `${d.title.slice('Delete '.length, -1)} deleted` });
+          deleted = true;
           return null;
         } catch (e) {
           // An expiry or a sign-in need goes to its own way out; any other failure stays in the dialog.
@@ -270,6 +269,11 @@ function ObjectsScreen({
         }
       },
     });
+    // The row goes after the dialog closes, so the table hands focus to the next row.
+    if (answer !== 'action' || !deleted) return;
+    if (openKey === key) s3.closeInspector();
+    s3.removeObject(key);
+    toast({ title: `${d.title.slice('Delete '.length, -1)} deleted` });
   };
 
   // ── Keyboard: arrows move a cursor (the classic browser's keys), Esc leaves one layer ──

@@ -13,6 +13,9 @@ import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import type { S3Browser } from '../useS3Browser';
 
+const { deleteObject } = vi.hoisted(() => ({ deleteObject: vi.fn() }));
+vi.mock('../s3client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../s3client')>()), deleteObject }));
+
 const iam = (rules: Omit<IamPermission, 'id'>[]): WhoamiResponse => ({
   mode: 'iam',
   user: { name: 'dana', access_key_id: 'AK', is_admin: false, permissions: rules.map((r, id) => ({ id, ...r })) },
@@ -203,4 +206,22 @@ test('Esc on a checked row box leaves selection mode (a box is not a text field)
   box.focus();
   await userEvent.setup().keyboard('{Escape}');
   expect(clearSelection).toHaveBeenCalled();
+});
+
+test.each([
+  ['a delete that works removes the row once the dialog closes', null, false, 1],
+  ['a refused delete keeps the dialog and the row', 'AccessDenied', true, 0],
+  ['a delete that needs a sign-in closes the dialog and keeps the row', 'InvalidAccessKeyId', false, 0],
+])('%s', async (_name, code, stays, removed) => {
+  deleteObject.mockImplementationOnce(async () => {
+    if (code) throw Object.assign(new Error('no'), { name: code, $metadata: { httpStatusCode: 403 } });
+  });
+  const removeObject = vi.fn();
+  show(DELETER, false, { removeObject });
+  await userEvent.setup().click(await deleteItem());
+  const dialog = await screen.findByRole('alertdialog');
+  await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Delete Object' }));
+  if (stays) expect(await within(dialog).findByRole('alert')).toHaveTextContent(/permission/i);
+  else await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(removeObject).toHaveBeenCalledTimes(removed);
 });
