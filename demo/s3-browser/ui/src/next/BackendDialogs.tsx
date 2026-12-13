@@ -110,7 +110,7 @@ export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpi
       title={`Edit Connection of ${backend.name}`}
       onEscape={onCancel}
       cancel={{ label: 'Cancel', onPress: onCancel }}
-      action={{ label: 'Save', onPress: () => void save(), isDisabled: !valid || busy }}
+      action={{ label: 'Save', onPress: () => void save(), isDisabled: !valid, isPending: busy }}
     >
       <p className="next-dialog-note">The proxy tests the new connection and saves it only when the test passes</p>
       <S3Rows
@@ -208,7 +208,7 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
       title="Add Backend"
       onEscape={onCancel}
       cancel={{ label: 'Cancel', onPress: onCancel }}
-      action={{ label: 'Add Backend', onPress: () => void add(), isDisabled: !valid || busy }}
+      action={{ label: 'Add Backend', onPress: () => void add(), isDisabled: !valid, isPending: busy }}
     >
       <BoxedGroup captionId={nameNote} caption={caption(nameShown, 'Letters, digits, dots, hyphens and underscores')}>
         <EntryRow label="Name" mono autoFocus isRequired value={name} onChange={edited(setName, 'name')} onBlur={() => touch('name')} describedBy={nameNote} isInvalid={Boolean(nameShown)} />

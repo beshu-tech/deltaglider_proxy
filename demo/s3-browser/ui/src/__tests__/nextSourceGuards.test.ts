@@ -155,3 +155,22 @@ test('src/next writes "no value" only as NO_VALUE', () => {
     .flatMap((f) => noValueOffences(readFileSync(join(NEXT, f), 'utf8')).map((hit) => `${f}: ${hit}`));
   expect(off).toEqual([]);
 });
+
+/** A running action that is disabled: the button drops focus to the page (isPending keeps it). */
+function busyDisables(source: string): string[] {
+  return [...source.matchAll(/isDisabled(?:=\{|: )[^,}\n]*\b(busy|saving|pending|running)\b/g)].map((m) => m[0]);
+}
+test('the busy guard catches a button disabled while its work runs', () => {
+  expect(busyDisables('action={{ label: "Add", isDisabled: !valid || busy }}')).toHaveLength(1);
+  expect(busyDisables('<Button isDisabled={busy}>')).toHaveLength(1);
+  expect(busyDisables('action={{ label: "Add", isDisabled: !valid, isPending: busy }}')).toEqual([]);
+});
+test('src/kit and src/next: a running action keeps its focus (isPending, not isDisabled)', () => {
+  const off = ['kit', 'next'].flatMap((dir) =>
+    readdirSync(join(__dirname, '..', dir))
+      .filter((f) => /\.tsx$/.test(f))
+      .flatMap((f) => busyDisables(readFileSync(join(__dirname, '..', dir, f), 'utf8')).map((hit) => `${dir}/${f}: ${hit}`)),
+  );
+  // Dialog's Cancel: focus is on the running action, never on Cancel.
+  expect(off).toEqual(['kit/Dialog.tsx: isDisabled={busy']);
+});

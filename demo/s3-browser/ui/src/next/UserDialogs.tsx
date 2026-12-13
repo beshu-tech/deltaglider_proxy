@@ -246,7 +246,7 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
       title="New User"
       onEscape={() => onClose()}
       cancel={{ label: 'Cancel', onPress: () => onClose() }}
-      action={{ label: 'Create User', onPress: () => void submit(), isDisabled: !valid || busy }}
+      action={{ label: 'Create User', onPress: () => void submit(), isDisabled: !valid, isPending: busy }}
     >
       <BoxedGroup
         captionId={nameNote}
@@ -394,7 +394,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
       title={initial ? 'Edit Permission Rule' : 'Add Permission Rule'}
       onEscape={onCancel}
       cancel={{ label: 'Cancel', onPress: onCancel }}
-      action={{ label: initial ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid || busy }}
+      action={{ label: initial ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid, isPending: busy }}
     >
       <BoxedGroup caption={effect === 'Deny' ? 'A deny rule wins over an allow rule' : undefined}>
         <div className="kit-row">
@@ -552,7 +552,7 @@ export function AddToGroupDialog({ user, groups, onAdd, onCancel }: {
       title={`Add ${user} to a Group`}
       onEscape={onCancel}
       cancel={{ label: 'Cancel', onPress: onCancel }}
-      action={{ label: 'Add to Group', isDisabled: !group || busy, onPress: () => void add() }}
+      action={{ label: 'Add to Group', isDisabled: !group, isPending: busy, onPress: () => void add() }}
     >
       <section className="kit-group">
         <h3 className="kit-group__title">Group</h3>

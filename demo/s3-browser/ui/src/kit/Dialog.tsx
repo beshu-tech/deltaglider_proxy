@@ -104,7 +104,8 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
                 variant={destructive ? 'destructive' : 'suggested'}
                 type={destructive ? 'button' : 'submit'}
                 onPress={destructive ? run : undefined}
-                isDisabled={isActionDisabled || busy}
+                isDisabled={isActionDisabled}
+                isPending={busy}
               >
                 {busy ? (busyLabel ?? actionLabel) : actionLabel}
               </Button>

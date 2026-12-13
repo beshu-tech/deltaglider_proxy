@@ -93,16 +93,18 @@ export function ActionRow({ label, icon, onPress, isDisabled, describedBy, destr
  * press anywhere on it toggles. `status` is a quiet state before the switch
  * (Saving, Saved).
  */
-export function SwitchRow({ title, subtitle, isSelected, onChange, isDisabled, status }: {
+export function SwitchRow({ title, subtitle, isSelected, onChange, isDisabled, isPending, status }: {
   title: string;
   subtitle?: ReactNode;
   isSelected: boolean;
   onChange: (on: boolean) => void;
   isDisabled?: boolean;
+  /** A change saves: the switch keeps focus but does not move (a disabled one drops focus). */
+  isPending?: boolean;
   status?: ReactNode;
 }) {
   return (
-    <RacSwitch className="kit-row kit-row--switch" isSelected={isSelected} onChange={onChange} isDisabled={isDisabled}>
+    <RacSwitch className="kit-row kit-row--switch" isSelected={isSelected} onChange={onChange} isDisabled={isDisabled} isReadOnly={isPending} aria-busy={isPending || undefined}>
       <RowText title={title} subtitle={subtitle} />
       {status !== undefined && <span className="kit-row__status">{status}</span>}
       <span className="kit-switch" aria-hidden="true">

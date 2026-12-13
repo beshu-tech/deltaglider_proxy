@@ -500,7 +500,8 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           title="Enabled"
           subtitle="A disabled user keeps its keys, and all its requests are denied"
           isSelected={enabled}
-          isDisabled={readOnly || switchState === 'saving'}
+          isDisabled={readOnly}
+          isPending={switchState === 'saving'}
           onChange={(on) => void setEnabled(on)}
           status={switchState === 'saving' ? 'Saving…' : switchState === 'saved' ? <StatusText tone="ok">Saved</StatusText> : undefined}
         />

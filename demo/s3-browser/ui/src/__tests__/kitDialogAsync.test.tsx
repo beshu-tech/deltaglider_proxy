@@ -16,11 +16,14 @@ test('an action that returns a promise keeps the dialog open and busy, and runs 
   render(<Dialog isOpen onCancel={vi.fn()} title="Delete User x?" actionLabel="Delete User" busyLabel="Deleting…" destructive onAction={onAction} />);
   await user.click(screen.getByRole('button', { name: 'Delete User' }));
   const busy = screen.getByRole('button', { name: 'Deleting…' });
-  expect(busy).toBeDisabled();
+  // A pending button keeps focus: a disabled one drops it to the page, and the dialog cannot hand it back.
+  expect(busy).toHaveFocus();
+  expect(busy).toHaveAttribute('aria-disabled', 'true');
   // The dialog's form says it is busy (react-aria's dialog element takes no aria-busy).
   expect(screen.getByRole('alertdialog').querySelector('form')).toHaveAttribute('aria-busy', 'true');
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   await user.click(busy);
+  await user.keyboard('{Enter}');
   expect(onAction).toHaveBeenCalledTimes(1);
   await act(async () => work.resolve('You do not have permission to do this. Ask an administrator for access.'));
   expect(screen.getByRole('alert')).toHaveTextContent('You do not have permission');

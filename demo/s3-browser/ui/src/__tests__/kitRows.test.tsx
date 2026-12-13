@@ -138,3 +138,14 @@ describe('navigation', () => {
     expect(screen.getByText('Not checked')).toBeInTheDocument();
   });
 });
+
+test('a switch whose change saves keeps focus and does not move', async () => {
+  const onChange = vi.fn();
+  const { rerender } = render(<SwitchRow title="Enabled" isSelected onChange={onChange} />);
+  const sw = screen.getByRole('switch', { name: 'Enabled' });
+  sw.focus();
+  rerender(<SwitchRow title="Enabled" isSelected onChange={onChange} isPending />);
+  expect(sw).toHaveFocus();
+  await userEvent.setup().keyboard(' ');
+  expect(onChange).not.toHaveBeenCalled();
+});

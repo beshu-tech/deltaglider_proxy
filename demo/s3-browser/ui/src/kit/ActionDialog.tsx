@@ -6,6 +6,8 @@ interface HeaderButton {
   label: string;
   onPress: () => void;
   isDisabled?: boolean;
+  /** The action runs: the button keeps focus and ignores presses (a disabled one drops focus). */
+  isPending?: boolean;
 }
 
 export interface ActionDialogProps {
@@ -44,7 +46,7 @@ export function ActionDialog({ title, onEscape, cancel, action, describedBy, chi
             className="kit-adialog__form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (action && variant !== 'destructive' && !action.isDisabled) action.onPress();
+              if (action && variant !== 'destructive' && !action.isDisabled && !action.isPending) action.onPress();
             }}
           >
             <div className="kit-adialog__head">
@@ -65,6 +67,7 @@ export function ActionDialog({ title, onEscape, cancel, action, describedBy, chi
                     type={variant === 'destructive' ? 'button' : 'submit'}
                     onPress={variant === 'destructive' ? action.onPress : undefined}
                     isDisabled={action.isDisabled}
+                    isPending={action.isPending}
                   >
                     {action.label}
                   </Button>

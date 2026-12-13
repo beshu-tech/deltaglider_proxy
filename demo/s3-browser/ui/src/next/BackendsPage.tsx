@@ -325,7 +325,8 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
           title="Default backend"
           subtitle="New buckets are created here"
           isSelected={switchOn}
-          isDisabled={isDefault || switchState.kind === 'saving'}
+          isDisabled={isDefault}
+          isPending={switchState.kind === 'saving'}
           onChange={(on) => {
             if (on) void makeDefault();
           }}
