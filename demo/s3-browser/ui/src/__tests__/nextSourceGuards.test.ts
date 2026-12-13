@@ -1,7 +1,4 @@
-/**
- * Source guard: the new interface edits `s3:prefix` only through the classic
- * row model (conditionPrefixRows.ts), which keeps "" (list from the bucket root).
- */
+// Source guards of src/next: one source of truth with the classic interface.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -27,5 +24,12 @@ test('src/next writes s3:prefix only through serializeRowsArray', () => {
   const off = readdirSync(NEXT)
     .filter((f) => /\.tsx?$/.test(f))
     .flatMap((f) => prefixWritesOutsideRowModel(readFileSync(join(NEXT, f), 'utf8')).map((hit) => `${f}: ${hit}`));
+  expect(off).toEqual([]);
+});
+
+test('src/next names a user preset only through userPresets.ts', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => /\.tsx?$/.test(f))
+    .filter((f) => /['"]Read only['"]/.test(readFileSync(join(NEXT, f), 'utf8')));
   expect(off).toEqual([]);
 });

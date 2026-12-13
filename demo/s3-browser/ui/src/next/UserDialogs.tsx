@@ -11,6 +11,7 @@ import { plainError } from '../plainError';
 import { useBucketNames } from '../queries/backends';
 import { downloadText } from '../useCopyToClipboard';
 import { IAM_NAME_HELP } from '../userName';
+import { DEFAULT_PRESET } from '../userPresets';
 import { detectDefaultEndpoint } from '../utils';
 import { ActionDialog } from '../kit/ActionDialog';
 import {
@@ -220,7 +221,7 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
 }) {
   const nameNote = useId();
   const keyNote = useId();
-  const [form, setForm] = useState<NewUserForm>({ name: '', keys: 'generate', accessKeyId: '', secretKey: '', groupId: '', preset: presets.some((p) => p.name === 'Read only') ? 'Read only' : '' });
+  const [form, setForm] = useState<NewUserForm>({ name: '', keys: 'generate', accessKeyId: '', secretKey: '', groupId: '', preset: presets.some((p) => p.name === DEFAULT_PRESET) ? DEFAULT_PRESET : '' });
   const [touched, setTouched] = useState<Partial<Record<keyof NewUserForm, boolean>>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
