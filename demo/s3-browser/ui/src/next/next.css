@@ -95,6 +95,12 @@
 .next-quiet {
   color: var(--kit-text-secondary);
 }
+/* A name with one line under it, both cut to the cell. */
+.next-lines {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 /* Secondary text loses contrast on the selection tint (dark theme): use the primary colour there. */
 .kit-table__row[data-selected] .next-quiet {
   color: var(--kit-text);

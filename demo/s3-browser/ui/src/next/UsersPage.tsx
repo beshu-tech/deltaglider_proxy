@@ -175,16 +175,27 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       label: 'Name',
       sortable: true,
       grow: true,
-      render: (u) => (
-        <Link href={userHref(u.name)} className="next-name">
-          <span className="kit-mono kit-truncate" data-truncate="" title={u.name}>{u.name}</span>
-        </Link>
-      ),
+      render: (u) => {
+        const name = (
+          <Link href={userHref(u.name)} className="next-name">
+            <span className="kit-mono kit-truncate" data-truncate="" title={u.name}>{u.name}</span>
+          </Link>
+        );
+        // On a phone the access goes under the name: as a column it left the name no room.
+        return phone ? (
+          <span className="next-lines">
+            {name}
+            <span className="next-quiet kit-truncate" data-truncate="" title={accessSummary(u)}>{accessSummary(u)}</span>
+          </span>
+        ) : name;
+      },
     },
-    { id: 'access', label: 'Access', render: (u) => <span className="next-quiet">{accessSummary(u)}</span> },
     ...(phone
       ? []
-      : [{ id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{groupsOf(u, groupList).map((g) => g.name).join(', ') || '–'}</span> }]),
+      : [
+          { id: 'access' as const, label: 'Access', render: (u: IamUser) => <span className="next-quiet">{accessSummary(u)}</span> },
+          { id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{groupsOf(u, groupList).map((g) => g.name).join(', ') || '–'}</span> },
+        ]),
     {
       id: 'status',
       label: 'Status',
