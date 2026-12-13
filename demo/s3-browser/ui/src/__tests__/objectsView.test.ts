@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferActionLabel, transferToast } from '../next/objectsView';
+import { bulkDeleteDialog, bytesOnDisk, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferActionLabel, transferToast } from '../next/objectsView';
 import { folderRowKey, objectRowKey } from '../rowKey';
 import type { S3Object } from '../types';
 
@@ -53,5 +53,14 @@ describe('objectsView', () => {
     const open = () => {};
     expect(transferToast(base, open)).toEqual({ title: '2 objects copied', action: { label: 'Open Folder', onAction: open } });
     expect(transferToast({ ...base, succeeded: 0, failed: 2 }, open).action).toBeUndefined();
+  });
+
+  test('bytes on disk: a whole object is its size; a delta needs its stored size; unknown is null', () => {
+    expect(bytesOnDisk('passthrough', 40_000, undefined, false)).toBe(40_000);
+    expect(bytesOnDisk('reference', 40_000, undefined, false)).toBe(40_000);
+    expect(bytesOnDisk('delta', 40_000, 43, false)).toBe(43);
+    expect(bytesOnDisk('delta', 40_000, 43, true)).toBe(40_043);
+    expect(bytesOnDisk('delta', 40_000, undefined, false)).toBeNull();
+    expect(bytesOnDisk(undefined, 40_000, undefined, false)).toBeNull();
   });
 });

@@ -9,7 +9,8 @@ import { Button, IconButton } from '../kit/Button';
 import { MenuButton } from '../kit/Menu';
 import { BoxedGroup, ExpanderRow, PropertyRow, Breakable } from '../kit/BoxedList';
 import { UtilityPane } from '../kit/UtilityPane';
-import type { PaneMode } from '../kit/logic';
+import { NO_VALUE, type PaneMode } from '../kit/logic';
+import { bytesOnDisk } from './objectsView';
 import { useToast } from '../kit/toastContext';
 import { useCopy, useDownload } from './useObjectActions';
 import { LoadingState } from '../kit/StatePage';
@@ -63,7 +64,7 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
   const baseline = storageType === 'delta' && (head ? isBaselineObject(headers) : Boolean(object.isBaseline));
   const original = headers['x-amz-meta-dg-file-size'] ? Number(headers['x-amz-meta-dg-file-size']) : object.size;
   const stored = head?.storedSize ?? object.storedSize;
-  const onDisk = baseline && stored != null ? stored + original : stored;
+  const onDisk = bytesOnDisk(storageType, original, stored, baseline);
   const chip = storageChip(storageType, baseline);
   const savings = summarizeObjectSavings(original, onDisk);
   const userMeta = metaPairs(headers, false);
@@ -103,7 +104,7 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
         <PropertyRow label="Size" value={formatBytes(original)} />
         <PropertyRow
           label="On disk"
-          value={onDisk == null ? '—' : savings.empty || baseline ? formatBytes(onDisk) : `${formatBytes(onDisk)} · ${savings.pct.toFixed(1)}% saved`}
+          value={onDisk == null ? NO_VALUE : savings.empty || baseline || savings.savedBytes === 0 ? formatBytes(onDisk) : `${formatBytes(onDisk)} · ${savings.pct.toFixed(1)}% saved`}
         />
       </BoxedGroup>
 
@@ -114,8 +115,8 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
           mono
           action={<IconButton label="Copy Key" icon="copy" onPress={() => void copy(key, 'Key copied')} />}
         />
-        <PropertyRow label="Modified" below={modified ? relativeTime(modified) : undefined} value={modified ? new Date(modified).toLocaleString() : '—'} />
-        <PropertyRow label="Content type" below={headers['content-type'] ?? (head ? '—' : '…')} mono />
+        <PropertyRow label="Modified" below={modified ? relativeTime(modified) : undefined} value={modified ? new Date(modified).toLocaleString() : NO_VALUE} />
+        <PropertyRow label="Content type" below={headers['content-type'] ?? (head ? NO_VALUE : '…')} mono />
       </BoxedGroup>
 
       <BoxedGroup title="Metadata" caption={headError ?? undefined}>

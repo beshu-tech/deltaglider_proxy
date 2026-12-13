@@ -22,7 +22,7 @@ import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
 import { Dialog } from '../kit/Dialog';
 import { Icon, LeaveMark } from '../kit/Icon';
-import type { MenuEntry } from '../kit/logic';
+import { NO_VALUE, type MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
 import { Banner } from '../kit/Shell';
@@ -194,7 +194,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       ? []
       : [
           { id: 'access' as const, label: 'Access', render: (u: IamUser) => <span className="next-quiet">{accessSummary(u)}</span> },
-          { id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{groupsOf(u, groupList).map((g) => g.name).join(', ') || '–'}</span> },
+          { id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{groupsOf(u, groupList).map((g) => g.name).join(', ') || NO_VALUE}</span> },
         ]),
     {
       id: 'status',

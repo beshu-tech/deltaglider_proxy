@@ -139,3 +139,19 @@ test('src/next turns a failure into words only through failureText (it says what
     .filter((f) => /\bplainError\(/.test(readFileSync(join(NEXT, f), 'utf8')));
   expect(off).toEqual([]);
 });
+
+// "No value" is one mark, NO_VALUE ("—"), in every table and pane: no other dash, no empty cell.
+function noValueOffences(source: string): string[] {
+  return [...source.matchAll(/['"`](—|–)['"`]|render: \([^)]*\) => [^\n]*\? ''/g)].map((m) => m[0]);
+}
+test('the no-value guard catches a dash literal and an empty cell', () => {
+  expect(noValueOffences("render: (r) => (r._isFolder ? '' : x)")).toHaveLength(1);
+  expect(noValueOffences("join(', ') || '–'")).toHaveLength(1);
+  expect(noValueOffences("r._isFolder ? NO_VALUE : x")).toEqual([]);
+});
+test('src/next writes "no value" only as NO_VALUE', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => /\.tsx?$/.test(f))
+    .flatMap((f) => noValueOffences(readFileSync(join(NEXT, f), 'utf8')).map((hit) => `${f}: ${hit}`));
+  expect(off).toEqual([]);
+});

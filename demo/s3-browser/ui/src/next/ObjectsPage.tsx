@@ -27,7 +27,7 @@ import { BUCKET_FILTER_MIN, filterBuckets, groupBucketsByBackend } from '../side
 import { Button, IconButton } from '../kit/Button';
 import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
-import { paneMode, type MenuEntry, type TableSort } from '../kit/logic';
+import { NO_VALUE, paneMode, type MenuEntry, type TableSort } from '../kit/logic';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { focusOpener, returnFocus, useFocusKeeper } from '../kit/focus';
@@ -390,7 +390,7 @@ function ObjectsScreen({
       label: 'Size',
       sortable: true,
       align: 'end',
-      render: (r) => (r._isFolder ? '—' : formatBytes(r.size)),
+      render: (r) => (r._isFolder ? NO_VALUE : formatBytes(r.size)),
     },
     ...(phone
       ? []
@@ -400,12 +400,12 @@ function ObjectsScreen({
             label: 'Modified',
             sortable: true,
             render: (r: BrowserRow) =>
-              r._isFolder || !r.lastModified ? '—' : <span title={new Date(r.lastModified).toLocaleString()}>{relativeTime(r.lastModified)}</span>,
+              r._isFolder || !r.lastModified ? NO_VALUE : <span title={new Date(r.lastModified).toLocaleString()}>{relativeTime(r.lastModified)}</span>,
           },
           {
             id: 'stored' as const,
             label: 'Stored As',
-            render: (r: BrowserRow) => (r._isFolder ? '' : <span className="next-quiet">{storageChip(r.storageType, Boolean(r.isBaseline)).label}</span>),
+            render: (r: BrowserRow) => (r._isFolder ? NO_VALUE : <span className="next-quiet">{storageChip(r.storageType, Boolean(r.isBaseline)).label}</span>),
           },
         ]),
     ...(selectionMode

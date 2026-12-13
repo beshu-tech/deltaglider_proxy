@@ -74,3 +74,6 @@ export function toastTimeout(t: ToastMessage): number {
 export function isUndoKey(e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }, inTextField: boolean): boolean {
   return !inTextField && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
 }
+
+/** The one mark for "no value" in a table cell or a property row. */
+export const NO_VALUE = '—';

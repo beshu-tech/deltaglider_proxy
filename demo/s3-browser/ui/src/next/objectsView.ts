@@ -12,6 +12,16 @@ import type { S3Object } from '../types';
 import { bulkTransferOutcomeMessage, type BulkTransferOutcome } from '../bulkTransfer';
 import type { ToastMessage } from '../kit/logic';
 
+/**
+ * Bytes the proxy keeps for an object: a whole object (passthrough, reference) its size; a delta its
+ * stored size, and a baseline also the reference. Null when not known.
+ */
+export function bytesOnDisk(storageType: string | undefined, size: number, stored: number | null | undefined, baseline: boolean): number | null {
+  if (storageType === 'passthrough' || storageType === 'reference') return size;
+  if (storageType !== 'delta' || stored == null) return null;
+  return baseline ? stored + size : stored;
+}
+
 /** The table rows: folders first, then objects, each in the sort order. */
 export function orderedRows(folders: string[], objects: S3Object[], prefix: string, sort: SortState): BrowserRow[] {
   const rows = buildRows(folders, objects, prefix);
