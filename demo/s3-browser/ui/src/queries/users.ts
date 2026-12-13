@@ -50,11 +50,15 @@ export function useInvalidateIamLists() {
   };
 }
 
+/** A result that can hold a secret key leaves the MutationCache as soon as its screen unmounts. */
+const SECRET_RESULT = { gcTime: 0 } as const;
+
 export function useCreateUser() {
   const invalidate = useInvalidateUsers();
   return useMutation<IamUser, Error, CreateUserRequest>({
     mutationFn: createUser,
     onSuccess: invalidate,
+    ...SECRET_RESULT,
   });
 }
 
@@ -68,6 +72,7 @@ export function useUpdateUser() {
   return useMutation<IamUser, Error, UpdateUserVars>({
     mutationFn: ({ id, patch }) => updateUser(id, patch),
     onSuccess: invalidate,
+    ...SECRET_RESULT,
   });
 }
 
@@ -91,5 +96,6 @@ export function useCloneUser() {
     mutationFn: ({ id, name, copyGroupMemberships }) =>
       cloneUser(id, { name, copy_group_memberships: copyGroupMemberships }),
     onSuccess: invalidate,
+    ...SECRET_RESULT,
   });
 }
