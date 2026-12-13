@@ -29,8 +29,7 @@ import {
 } from '@ant-design/icons';
 import type { ReactNode } from 'react';
 import { useColors } from '../ThemeContext';
-import { ADMIN_IA } from './adminNavigation';
-import { readStorage, writeStorage } from '../safeStorage';
+import { buildNavCommands, recentsStore, scoreMatch } from '../paletteCommands';
 import { tint } from '../themeVars';
 
 const { Text } = Typography;
@@ -57,85 +56,7 @@ interface Props {
   extraActions?: CommandAction[];
 }
 
-/** Flatten ADMIN_IA into a flat list of nav commands. */
-function buildNavCommands(
-  onNavigateAdmin: (path: string) => void
-): CommandAction[] {
-  const out: CommandAction[] = [];
-  for (const group of ADMIN_IA) {
-    for (const entry of group.entries) {
-      out.push({
-        id: `nav:${entry.path}`,
-        label: entry.label,
-        hint: `Go to ${group.group} → ${entry.label}`,
-        keywords: `${group.group} ${entry.label} ${entry.path}`,
-        icon: entry.icon,
-        onRun: () => onNavigateAdmin(entry.path),
-      });
-      if (entry.children) {
-        for (const child of entry.children) {
-          out.push({
-            id: `nav:${child.path}`,
-            label: `${entry.label} → ${child.label}`,
-            hint: `Go to ${group.group} → ${entry.label} → ${child.label}`,
-            keywords: `${group.group} ${entry.label} ${child.label} ${child.path}`,
-            icon: child.icon,
-            onRun: () => onNavigateAdmin(child.path),
-          });
-        }
-      }
-    }
-  }
-  return out;
-}
-
-/** Case-insensitive subsequence match + letter-start bonus. Small
- *  hand-rolled filter — no dependency needed for <50 entries. */
-function scoreMatch(needle: string, haystack: string): number {
-  if (!needle) return 1;
-  const n = needle.toLowerCase();
-  const h = haystack.toLowerCase();
-  if (h.includes(n)) {
-    // Exact substring: very high score, boosted if prefix.
-    return h.startsWith(n) ? 1000 : 500 + (100 - h.length);
-  }
-  // Subsequence match (every char of n appears in h in order).
-  let i = 0;
-  for (const ch of h) {
-    if (ch === n[i]) i += 1;
-    if (i === n.length) break;
-  }
-  return i === n.length ? 100 + (50 - h.length) : 0;
-}
-
-// ─── Recent-items store ────────────────────────────────────────
-//
-// MRU list of command IDs, persisted in localStorage. Shown as a
-// "Recent" section at the top of the palette when the query is
-// empty. Bounded at MAX_RECENTS so the list can't grow without
-// limit. Every palette run pushes to the front.
-const RECENTS_KEY = 'dgp.admin.palette.recents';
-const MAX_RECENTS = 5;
-
-function loadRecents(): string[] {
-  const raw = readStorage(RECENTS_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((x): x is string => typeof x === 'string').slice(0, MAX_RECENTS)
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function pushRecent(id: string): string[] {
-  const prev = loadRecents();
-  const next = [id, ...prev.filter((x) => x !== id)].slice(0, MAX_RECENTS);
-  writeStorage(RECENTS_KEY, JSON.stringify(next));
-  return next;
-}
+const recents = recentsStore('dgp.admin.palette.recents');
 
 export default function CommandPalette({
   open,
@@ -150,14 +71,14 @@ export default function CommandPalette({
   const [cursor, setCursor] = useState(0);
   // Enter with no match: say so, instead of doing nothing visible.
   const [nothingToRun, setNothingToRun] = useState(false);
-  const [recentIds, setRecentIds] = useState<string[]>(() => loadRecents());
+  const [recentIds, setRecentIds] = useState<string[]>(() => recents.load());
   const inputRef = useRef<import('antd').InputRef>(null);
 
   // Nav and action commands kept separate so the empty-query view
   // can render them under their own headings ("Navigate" / "Actions").
   // Flat filtered mode (non-empty query) merges them.
   const navCommands = useMemo(
-    () => buildNavCommands(onNavigateAdmin),
+    () => buildNavCommands().map((c): CommandAction => ({ ...c, onRun: () => onNavigateAdmin(c.path) })),
     [onNavigateAdmin]
   );
   const actionCommands = useMemo(() => extraActions ?? [], [extraActions]);
@@ -259,7 +180,7 @@ export default function CommandPalette({
    * contributes to the MRU list.
    */
   const runAndRemember = (command: CommandAction) => {
-    const next = pushRecent(command.id);
+    const next = recents.push(command.id);
     setRecentIds(next);
     command.onRun();
     onClose();
