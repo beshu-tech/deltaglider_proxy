@@ -81,7 +81,7 @@ curl -b cookies -X POST https://s3.acme.example/_/api/admin/config/trace \
 - `list_scope` is `unrestricted` or `filtered` for an allowed LIST.
 - `rules` lists the rules that decided, each with its `source`: `{"kind": "own"}` or `{"kind": "group", "id": .., "name": ..}`.
 
-Give `source_ip` when a rule has an IP condition. Without it, a condition on `aws:SourceIp` does not hold. An unknown `user_id` answers `404`, and a proxy without IAM users answers `400`.
+Give `source_ip` when a rule has an IP condition. Without it, a condition on `aws:SourceIp` does not hold. An unknown `user_id` answers `404`, and a proxy without IAM users answers `400`. While the proxy has not yet confirmed its IAM database (in a cluster, before the first sync), it refuses every IAM user, and the trace with a `user_id` answers `503` for the same reason.
 
 ## 5. Turn on debug headers
 

@@ -255,7 +255,13 @@ pub async fn trace_config(
                         super::super::AdminError::invalid("method is not an HTTP method")
                     })?;
             let iam_state = state.iam_state.load();
-            let crate::iam::IamState::Iam(index) = &**iam_state else {
+            // The live path refuses IAM users while the database is unconfirmed; so does the trace.
+            let iam_view = state.credential_view(&iam_state).map_err(|_| {
+                super::super::AdminError::unavailable(
+                    "the IAM database is not confirmed yet: the proxy refuses every IAM user until it is",
+                )
+            })?;
+            let crate::iam::IamState::Iam(index) = iam_view else {
                 return Err(super::super::AdminError::invalid(
                     "user_id needs IAM users: the proxy has none",
                 ));
