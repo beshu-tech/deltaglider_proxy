@@ -322,7 +322,9 @@ export default function App() {
     }
   }, [s3.loading, s3.connected, firstLoadDone, sessionValid]);
 
-  const handleLogout = async () => {
+  // THE end of a session: the sign-in screen next. Sign Out goes home; a sign-in that
+  // stopped working (keys refused) stays at the URL, so the new sign-in returns there.
+  const endSession = async (after: 'sign-out' | 'sign-in-again') => {
     try {
       await clearSessionCredentials();
       await adminLogout();
@@ -330,14 +332,16 @@ export default function App() {
       /* still leave the app shell */
     }
     disconnect();
-    writeStorage('dg-session-user-signed-out', '1', 'session');
+    if (after === 'sign-out') writeStorage('dg-session-user-signed-out', '1', 'session');
     setFirstLoadDone(false);
     setNeedsConnect(true);
     setIdentity(null);
     setSessionValid(false);
     setSessionCaps(deriveSessionCapabilities({ valid: false, admin_gui: false }));
-    navigate(buildViewUrl('browser'));
+    if (after === 'sign-out') navigate(buildViewUrl('browser'));
   };
+  const handleLogout = () => endSession('sign-out');
+  const signInAgain = () => void endSession('sign-in-again');
 
   // An admin request answered 401 (or "admin session required"): the session
   // is gone on the server, so go back to the sign-in screen and say why.
@@ -483,6 +487,7 @@ export default function App() {
           onLogout={handleLogout}
           onShowShortcuts={showShortcuts}
           onSessionExpired={handleSessionExpired}
+          onSignIn={signInAgain}
         />
         {hasAdminSession && <ReloginModal />}
         {shortcutsOpen && <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />}

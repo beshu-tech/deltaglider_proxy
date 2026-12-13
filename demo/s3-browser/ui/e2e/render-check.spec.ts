@@ -79,8 +79,54 @@ async function layoutDefects(page: Page): Promise<string[]> {
     for (const el of document.querySelectorAll('[hidden]')) {
       if (shown(el) && el.checkVisibility()) out.push(`hidden but shown: ${name(el)}`);
     }
+
+    // Every row text has one type style (size and spacing); names and keys in mono are their own style.
+    const styles = new Map<string, string>();
+    for (const el of document.querySelectorAll('.kit-row__label, .kit-row__value')) {
+      if (!shown(el) || el.closest('.kit-mono') || el.querySelector('.kit-mono')) continue;
+      const s = getComputedStyle(el);
+      const style = `${s.fontSize} word-spacing ${s.wordSpacing} letter-spacing ${s.letterSpacing}`;
+      if (!styles.has(style)) styles.set(style, name(el));
+    }
+    if (styles.size > 1) out.push(`row text styles differ: ${[...styles].map(([s, n]) => `${n}: ${s}`).join(' / ')}`);
     return out;
   });
+}
+
+/** The visible focus rings around the focused element: itself and every ancestor with an outline. */
+async function focusRings(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    for (let el = document.activeElement; el && el !== document.body; el = el.parentElement) {
+      const s = getComputedStyle(el);
+      if (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) out.push(String(el.className));
+    }
+    return out;
+  });
+}
+
+/** The heights of the table rows, rounded to the pixel. */
+async function rowHeights(page: Page): Promise<number[]> {
+  return page.locator('tbody .kit-table__row').evaluateAll((rows) => rows.map((r) => Math.round(r.getBoundingClientRect().height)));
+}
+
+/** WCAG contrast of two computed colours, `rgb()` or `color(srgb …)` (alpha ignored). */
+function contrast(a: string, b: string): number {
+  const lum = (c: string) => {
+    const scale = c.startsWith('color(srgb') ? 1 : 255;
+    const [r, g, bl] = (c.replace('color(srgb', '').match(/[\d.]+/g) ?? []).slice(0, 3).map((v) => {
+      const s = Number(v) / scale;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Focus lands on `target`, by real keyboard events only. */
+async function expectFocused(target: import('@playwright/test').Locator, what: string) {
+  await expect(target, `${what}: focus returns`).toBeFocused({ timeout: 5_000 });
 }
 
 async function axeViolations(page: Page): Promise<string[]> {
@@ -119,6 +165,13 @@ for (const theme of THEMES) {
       const table = page.getByRole('table', { name: `Objects in ${BUCKET}` });
       await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
       await check(page, testInfo, `objects-${tag}`);
+      // The bucket name shows once: in the title or in the path bar, never both.
+      const named = await page.locator('.kit-topbar, .kit-path').evaluateAll(
+        (els, b) => els.flatMap((el) => [...el.querySelectorAll('*')]).filter((n) => n.children.length === 0 && n.textContent?.trim() === b && n.getBoundingClientRect().width > 1).length,
+        BUCKET,
+      );
+      expect.soft(named, `${tag}: the bucket name shows once at the bucket root`).toBe(1);
+      const heights = await rowHeights(page);
 
       // The last row's menu opens inside the viewport.
       await page.getByRole('button', { name: 'notes.txt Menu' }).click();
@@ -139,6 +192,9 @@ for (const theme of THEMES) {
       await expect(page.getByText('2 Selected')).toBeVisible();
       await expect(page.getByRole('toolbar', { name: 'Actions for Selection' })).toBeVisible();
       await check(page, testInfo, `selection-${tag}`);
+      // Rows keep one height: in selection mode, selected or not.
+      const selHeights = await rowHeights(page);
+      expect.soft(new Set([...heights, ...selHeights]).size, `${tag}: row heights ${heights} / selection ${selHeights}`).toBe(1);
       await page.getByRole('button', { name: 'Cancel' }).click();
       await expect(page.getByText('2 Selected')).toBeHidden();
 
@@ -272,6 +328,70 @@ test('Objects screen: one key is one navigation, and selection mode keeps the fo
   await expect(select).toBeChecked();
 });
 
+test('Objects screen: a closed dialog, menu, pane or selection mode gives focus back', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  const table = page.getByRole('table', { name: `Objects in ${BUCKET}` });
+  await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+
+  // A confirmation opened from a row menu: Esc, then Cancel.
+  const rowMenu = page.getByRole('button', { name: 'notes.txt Menu' });
+  for (const close of ['Escape', 'Cancel'] as const) {
+    await rowMenu.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    const ask = page.getByRole('alertdialog', { name: 'Delete “notes.txt”?' });
+    await expect(ask).toBeVisible();
+    if (close === 'Escape') await page.keyboard.press('Escape');
+    else {
+      await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await page.keyboard.press('Enter');
+    }
+    await expect(ask).toBeHidden();
+    await expectFocused(rowMenu, `delete confirmation, ${close}`);
+  }
+
+  // About, from the main menu.
+  const mainMenu = page.getByRole('button', { name: 'Main Menu' });
+  await mainMenu.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem', { name: 'About DeltaGlider Proxy' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alertdialog', { name: 'DeltaGlider Proxy' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expectFocused(mainMenu, 'About');
+
+  // The details pane: its Close button returns to the row that opened it.
+  const link = table.getByRole('link', { name: 'notes.txt' });
+  await link.focus();
+  await page.keyboard.press('Enter');
+  const pane = page.getByRole('complementary', { name: 'notes.txt' });
+  await expect(pane).toBeVisible();
+  await pane.getByRole('button', { name: 'Close Details' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(pane).toBeHidden();
+  await expectFocused(link, 'details pane');
+
+  // Selection mode: Copy To… comes back to its button; Cancel to the box that started the mode.
+  const box = page.getByRole('checkbox', { name: 'Select notes.txt' });
+  await box.focus();
+  await page.keyboard.press('Space');
+  const copyTo = page.getByRole('button', { name: 'Copy To…' });
+  await copyTo.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expectFocused(copyTo, 'Copy To');
+  await page.getByRole('button', { name: 'Cancel' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('1 Selected')).toBeHidden();
+  await expectFocused(box, 'selection mode Cancel');
+});
+
 const PASSWORD = 'testpass';
 
 async function admin(baseURL: string | undefined) {
@@ -319,6 +439,14 @@ test.describe('Settings', () => {
         const row = page.getByRole('link', { name: new RegExp(`^${S3}`) });
         await expect(row).toContainText('S3-compatible');
         await check(page, testInfo, `backends-${tag}`);
+        // A view switcher entry that opens a classic page says so; Dashboard is a view, not a section.
+        await expect(page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: /^Dashboard.*opens the classic interface/ })).toBeVisible();
+        if (width >= 900) {
+          const sections = page.getByRole('navigation', { name: 'Settings sections' });
+          await expect(sections.getByRole('link', { name: /^Dashboard/ })).toHaveCount(0);
+          await expect(sections.getByRole('link', { name: /^Buckets.*opens the classic interface/ })).toBeVisible();
+          await expect(sections.getByRole('link', { name: 'Backends', exact: true })).toBeVisible();
+        }
 
         // 2. The narrow sidebar is a drawer; Esc closes it.
         if (width < 900) {
@@ -378,6 +506,19 @@ test.describe('Settings', () => {
     await page.goto('/_/admin/storage/backends');
     await expect(page).not.toHaveURL(/ui=next/);
     await expect(page.locator('.next-app')).toHaveCount(0);
+  });
+
+  test('Backends: a closed dialog gives focus back to its button', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, `/_/admin/storage/backends/${S3}?ui=next`);
+    const edit = page.getByRole('button', { name: 'Edit Connection…' });
+    await expect(edit).toBeVisible({ timeout: 30_000 });
+    await edit.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog', { name: `Edit Connection of ${S3}` })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expectFocused(edit, 'Edit Connection');
   });
 });
 
@@ -444,6 +585,8 @@ test.describe('Users', () => {
         await expect(table.getByRole('link', { name: CI })).toBeVisible();
         await expect(table.getByRole('row').filter({ hasText: 'rc-backup-reader' })).toContainText('Disabled');
         await check(page, testInfo, `users-${tag}`);
+        await page.getByRole('searchbox', { name: 'Filter users' }).focus();
+        expect.soft(await focusRings(page), `${tag}: the filter's focus rings`).toEqual(['next-filter']);
 
         // 2. The New User dialog, then its secret step in the same dialog.
         await page.getByRole('button', { name: 'New User' }).click();
@@ -454,6 +597,17 @@ test.describe('Users', () => {
         await dialog.getByRole('textbox', { name: 'Name' }).fill(name);
         await dialog.getByRole('combobox', { name: 'Group' }).selectOption(GROUP);
         await expect(dialog.getByText('Name is available')).toBeVisible();
+        // An entry row shows focus as one ring on the row, not on its input.
+        await dialog.getByRole('textbox', { name: 'Name' }).focus();
+        expect.soft(await focusRings(page), `${tag}: the Name row's focus rings`).toEqual(['kit-row kit-erow']);
+        // A selected radio has the box and the label position of an unselected one.
+        const radios = await dialog.locator('.kit-row--choice').evaluateAll((rows) =>
+          rows.map((r) => {
+            const dot = r.querySelector('.kit-radio__dot')!.getBoundingClientRect();
+            return `${dot.width}x${dot.height} label at ${r.querySelector('.kit-row__label')!.getBoundingClientRect().x}`;
+          }),
+        );
+        expect.soft(new Set(radios).size, `${tag}: radios ${radios.join(' / ')}`).toBe(1);
         await check(page, testInfo, `new-user-${tag}`);
         await create.click();
         const secret = page.getByRole('dialog', { name: 'User Created' });
@@ -483,6 +637,20 @@ test.describe('Users', () => {
         await page.keyboard.press('Space');
         await expect(rule).toContainText(`${CI} can read under releases/firmware/widget-3000/`);
         await check(page, testInfo, `add-rule-${tag}`);
+        // A checked box has the size of an unchecked one.
+        const boxes = await rule.locator('.kit-row--choice .kit-checkbox__box').evaluateAll((els) => els.map((b) => `${b.getBoundingClientRect().width}x${b.getBoundingClientRect().height}`));
+        expect.soft(new Set(boxes).size, `${tag}: check boxes ${boxes.join(' / ')}`).toBe(1);
+        // A placeholder is weaker than entered text and still readable (4.5:1 on the row).
+        await rule.getByRole('button', { name: /^Conditions/ }).click();
+        const listPrefix = rule.getByRole('textbox', { name: 'List prefix', exact: true });
+        await expect(listPrefix).toHaveAttribute('placeholder', 'releases/');
+        const ink = await listPrefix.evaluate((el) => ({
+          placeholder: getComputedStyle(el, '::placeholder').color,
+          text: getComputedStyle(el).color,
+          bg: getComputedStyle(el.closest('.kit-box')!).backgroundColor,
+        }));
+        expect.soft(contrast(ink.placeholder, ink.bg), `${tag}: placeholder ${ink.placeholder} on ${ink.bg}`).toBeGreaterThanOrEqual(4.5);
+        expect.soft(contrast(ink.placeholder, ink.text), `${tag}: placeholder ${ink.placeholder} against text ${ink.text}`).toBeGreaterThanOrEqual(2);
         await rule.getByRole('button', { name: 'Cancel' }).click();
         await expect(rule).toBeHidden();
       });
@@ -509,5 +677,109 @@ test.describe('Users', () => {
     // A user the server does not know is a page, not a crash.
     await page.goto('/_/admin/access/users/no-such-user?ui=next');
     await expect(page.getByText('No User Named “no-such-user”')).toBeVisible({ timeout: 30_000 });
+  });
+
+  test('Users: a closed dialog gives focus back, or to the user it created', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signInWithKeys(page, LIST);
+    const table = page.getByRole('table', { name: 'Users' });
+    await expect(table.getByRole('link', { name: CI })).toBeVisible({ timeout: 30_000 });
+
+    // New User: Esc returns to its button.
+    const newUser = page.getByRole('button', { name: 'New User' });
+    await newUser.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'New User' });
+    await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expectFocused(newUser, 'New User, Esc');
+
+    // A created user: after the secret step, focus is on the new user's row.
+    await newUser.focus();
+    await page.keyboard.press('Enter');
+    const name = 'rc-focus-user';
+    await page.keyboard.type(name);
+    await expect(dialog.getByText('Name is available')).toBeVisible();
+    await page.keyboard.press('Enter');
+    const secret = page.getByRole('dialog', { name: 'User Created' });
+    await expect(secret.getByRole('button', { name: 'Show Secret Key' })).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Close Without the Secret Key?' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close Without Saving' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expectFocused(table.getByRole('link', { name }), 'secret step');
+
+    // A confirmation from a row menu returns to that menu's button.
+    const rowMenu = page.getByRole('button', { name: `${name} Menu` });
+    await rowMenu.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Delete User…' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('alertdialog', { name: `Delete User ${name}?` })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    await expectFocused(rowMenu, 'Delete User confirmation');
+
+    // The rule dialog returns to Add Permission Rule….
+    await page.goto(`/_/admin/access/users/${CI}?ui=next`);
+    const add = page.getByRole('button', { name: 'Add Permission Rule…' });
+    await expect(add).toBeVisible({ timeout: 30_000 });
+    await add.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Add Permission Rule' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expectFocused(add, 'rule dialog');
+  });
+});
+
+// After the Users tests: the proxy is open again, and this test makes the first user in the New User dialog.
+test.describe('First user', () => {
+  const KEY = 'RCFIRSTKEY0001';
+  const SECRET = 'rc-first-secret-0123456789abcdef';
+
+  test.afterAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await ctx.delete(`/_/api/admin/users/${u.id}`);
+    await ctx.dispose();
+  });
+
+  test('the first user from New User: the Objects screen then leads to Sign In, and back to the same place', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const url = `/_/browse/${BUCKET}/docs/?ui=next`;
+    await page.goto(url);
+    await expect(page.getByRole('link', { name: 'readme.md' })).toBeVisible({ timeout: 30_000 });
+
+    // Settings with the admin password; the first user switches sign-in to access keys.
+    await signIn(page, '/_/admin/access/users?ui=next');
+    await page.getByRole('main').getByRole('button', { name: 'New User…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New User' });
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('rc-first');
+    await dialog.getByText('Enter existing keys').click();
+    await dialog.getByRole('textbox', { name: 'Access key ID' }).fill(KEY);
+    await dialog.getByRole('textbox', { name: 'Secret access key' }).fill(SECRET);
+    await dialog.getByRole('combobox', { name: 'Own rules' }).selectOption({ label: 'Full access (admin)' });
+    await dialog.getByRole('button', { name: 'Create User' }).click();
+    const secret = page.getByRole('dialog', { name: 'User Created' });
+    await expect(secret.getByText('You now sign in with an access key')).toBeVisible({ timeout: 30_000 });
+    // A note in the dialog starts where the group captions start.
+    const textStart = (sel: string) => secret.locator(sel).first().evaluate((el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft));
+    expect.soft(await textStart('.next-dialog-note'), 'note inset').toBe(await textStart('.kit-group__caption'));
+    await secret.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Close Without Saving' }).click();
+
+    // This page's sign-in no longer lists: Sign In, no count of a failed listing.
+    await page.goto(url);
+    const signInButton = page.getByRole('button', { name: 'Sign In…' });
+    await expect(signInButton).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.kit-path__caption')).toHaveCount(0);
+    await signInButton.click();
+    await page.getByLabel('Access key ID', { exact: true }).fill(KEY);
+    await page.getByLabel('Secret access key', { exact: true }).fill(SECRET);
+    await page.getByRole('button', { name: /^Sign in$/i }).click();
+    await expect(page.getByRole('link', { name: 'readme.md' })).toBeVisible({ timeout: 30_000 });
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(url);
   });
 });

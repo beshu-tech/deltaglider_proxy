@@ -9,7 +9,7 @@ import type { BrowserRow, SortColumn } from '../browserNav';
 import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState';
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { rememberInterface } from '../nextUi';
-import { SETTINGS_HOME } from './settingsNav';
+import { classicPage, SETTINGS_HOME, switcherViews } from './settingsNav';
 import { deleteObject, getPresignedUrl } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkTransferOutcomeMessage } from '../bulkTransfer';
@@ -17,7 +17,7 @@ import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
 import { storageChip } from '../deltaSummary';
 import { isSessionExpired } from '../errorHandling';
-import { plainError } from '../plainError';
+import { needsSignIn, plainError } from '../plainError';
 import { formatBytes, prefixSegments, relativeTime } from '../utils';
 import { isCommandCombo, isTypingTarget } from '../keyboard';
 import { useBrowserKeyboardNav } from '../useBrowserKeyboardNav';
@@ -30,7 +30,8 @@ import { DataTable, type Column } from '../kit/DataTable';
 import { paneMode, type MenuEntry, type TableSort } from '../kit/logic';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
-import { Icon } from '../kit/Icon';
+import { focusOpener, returnFocus } from '../kit/focus';
+import { Icon, LeaveMark } from '../kit/Icon';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
 import { ActionBar, Banner, TopBar, ViewSwitcher, type SwitcherView } from '../kit/Shell';
@@ -51,6 +52,8 @@ declare module 'react-aria-components' {
   }
 }
 
+const bucketSettings = classicPage('storage/buckets');
+
 export interface ObjectsPageProps {
   s3: S3Browser;
   caps: BrowserCapabilities;
@@ -68,6 +71,8 @@ export interface ObjectsPageProps {
   onLogout: () => void;
   onShowShortcuts: () => void;
   onSessionExpired: () => void;
+  /** The keys stopped working: end the session and sign in again at this URL. */
+  onSignIn: () => void;
 }
 
 type Ask = {
@@ -90,7 +95,7 @@ export default function ObjectsPage(props: ObjectsPageProps) {
 
 function ObjectsScreen({
   s3, caps, identity, bucket, search, includeBucketOrigins, writesBlocked, runningJobs,
-  navigate, onUpload, onLogout, onShowShortcuts, onSessionExpired,
+  navigate, onUpload, onLogout, onShowShortcuts, onSessionExpired, onSignIn,
 }: ObjectsPageProps) {
   const toast = useToast();
   const copy = useCopy();
@@ -126,7 +131,10 @@ function ObjectsScreen({
   );
 
   // ── Buckets ──
-  const { buckets, error: bucketsError, reload: reloadBuckets } = useBucketList(includeBucketOrigins);
+  const { buckets, error: bucketsError, signIn: bucketsSignIn, reload: reloadBuckets } = useBucketList(includeBucketOrigins);
+  // Only a new sign-in cures this: every state that shows it offers Sign In.
+  const signInNeeded = bucketsSignIn || needsSignIn(s3.error);
+  const signInButton = <Button variant="pill" onPress={onSignIn}>Sign In…</Button>;
   const [bucketFilter, setBucketFilter] = useState('');
   useEffect(() => {
     if (bucket || !buckets || buckets.length === 0) return;
@@ -180,7 +188,7 @@ function ObjectsScreen({
 
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
-    else toast({ title: plainError(e, fallback).text });
+    else toast({ title: plainError(e, fallback).text, action: needsSignIn(e) ? { label: 'Sign In…', onAction: onSignIn } : undefined });
   };
 
   const runDelete = async () => {
@@ -281,6 +289,16 @@ function ObjectsScreen({
     setDrawerOpen(false);
     mainRef.current?.focus();
   }, [place]);
+
+  // Selection mode gives focus back to what started it (a box, a row menu) when it ends.
+  const selectionOpener = useRef<HTMLElement | null>(null);
+  const wasSelecting = useRef(false);
+  useEffect(() => {
+    if (selectionMode === wasSelecting.current) return;
+    wasSelecting.current = selectionMode;
+    if (selectionMode) selectionOpener.current = focusOpener();
+    else returnFocus(selectionOpener.current, mainRef.current);
+  }, [selectionMode]);
 
   const onTableKeyDown = (e: ReactKeyboardEvent) => {
     if (isCommandCombo(e) && e.key.toLowerCase() === 'a' && !isTypingTarget(e.target)) {
@@ -403,18 +421,45 @@ function ObjectsScreen({
 
   // ── Content of the main view ──
   let content;
-  if (buckets === null && !bucketsError) content = <LoadingState label="Listing buckets" />;
+  if (signInNeeded)
+    content = (
+      <Placeholder
+        icon="lock"
+        title="Sign In to See Objects"
+        description={plainError(s3.error ?? bucketsError, 'The access key or the secret key is wrong.').text}
+        action={signInButton}
+      />
+    );
+  else if (buckets === null && bucketsError && !bucket)
+    content = (
+      <Placeholder icon="warning" title="Buckets Cannot Be Listed" description={bucketsError} action={<Button variant="pill" onPress={reloadBuckets}>Retry</Button>} />
+    );
+  else if (buckets === null && !bucketsError) content = <LoadingState label="Listing buckets" />;
   else if (buckets !== null && buckets.length === 0)
     content = (
       <Placeholder
         icon="empty"
         title="No Buckets"
         description={caps.canCreateBucket ? 'Create a bucket in Settings to store objects' : 'This account cannot see any bucket'}
-        action={caps.canCreateBucket ? <Link className="kit-btn kit-btn--pill" href={buildViewUrl('admin', 'storage/buckets')}>Open Bucket Settings</Link> : undefined}
+        action={
+          caps.canCreateBucket ? (
+            <Link className="kit-btn kit-btn--pill" href={bucketSettings.href}>
+              Open Bucket Settings
+              <LeaveMark note={bucketSettings.leaves} />
+            </Link>
+          ) : undefined
+        }
       />
     );
   else if (bucketMissing)
-    content = <Placeholder icon="warning" title={`No Bucket Named “${bucket}”`} description="It does not exist, or this account cannot see it" />;
+    content = (
+      <Placeholder
+        icon="warning"
+        title={`No Bucket Named “${bucket}”`}
+        description={narrowShell ? 'It does not exist, or this account cannot see it' : 'It does not exist, or this account cannot see it. The sidebar lists the buckets'}
+        action={narrowShell ? <Button variant="pill" onPress={() => setDrawerOpen(true)}>Show Buckets</Button> : undefined}
+      />
+    );
   else if (s3.error && !s3.loading)
     content = (
       <Placeholder
@@ -470,14 +515,11 @@ function ObjectsScreen({
 
   const crumbs = bucket ? [{ label: bucket, href: folderHref('') }, ...prefixSegments(prefix).map((s) => ({ label: s.label, href: folderHref(s.prefix) }))] : [];
   // Dashboard and Settings are admin screens, as in the main menu.
-  const adminViews: SwitcherView[] = caps.canAdmin
-    ? [
-        { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: buildViewUrl('admin', 'dashboard') },
-        { id: 'settings', label: 'Settings', icon: 'settings', href: SETTINGS_HOME },
-      ]
-    : [];
-  const views: SwitcherView[] = [{ id: 'objects', label: 'Objects', icon: 'objects', href: href({ bucket, prefix }) }, ...adminViews];
+  const objectsView = href({ bucket, prefix });
+  const views: SwitcherView[] = caps.canAdmin ? switcherViews(objectsView, SETTINGS_HOME) : [{ id: 'objects', label: 'Objects', icon: 'objects', href: objectsView }];
   const switcher = views.length > 1;
+  // With no view switcher the title names the bucket: at its root the path bar would only repeat it.
+  const titleIsBucket = phone || !switcher;
   const mainMenu: MenuEntry[][] = [
     [
       ...(caps.canAdmin ? [{ id: 'settings', label: 'Settings', href: SETTINGS_HOME }] : []),
@@ -514,6 +556,7 @@ function ObjectsScreen({
             <Icon name="search" />
             <input
               type="search"
+              data-focus-ring="parent"
               aria-label="Filter buckets"
               placeholder="Filter buckets…"
               value={bucketFilter}
@@ -526,7 +569,8 @@ function ObjectsScreen({
         bucketsError ? (
           <div className="next-side-error" role="alert">
             <span>{bucketsError}</span>
-            <Button variant="flat" onPress={reloadBuckets}>Retry</Button>
+            {/* A sign-in failure: the view's own page has the Sign In button. */}
+            {!bucketsSignIn && <Button variant="flat" onPress={reloadBuckets}>Retry</Button>}
           </div>
         ) : undefined
       }
@@ -560,7 +604,7 @@ function ObjectsScreen({
                 {onUpload && <IconButton label="Upload Files to This Folder" icon="upload" text="Upload…" textHidden={phone} onPress={onUpload} />}
               </>
             }
-            center={phone || !switcher ? <span className="kit-topbar__title kit-truncate" data-truncate="">{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
+            center={titleIsBucket ? <span className="kit-topbar__title kit-truncate" data-truncate="">{bucket || 'Objects'}</span> : <ViewSwitcher views={views} current="objects" />}
             end={
               <>
                 <IconButton label="Filter Objects" icon="search" shortcut="/" onPress={() => {
@@ -586,6 +630,7 @@ function ObjectsScreen({
                 <input
                   ref={filterInput}
                   type="search"
+                  data-focus-ring="parent"
                   aria-label="Filter objects in this folder"
                   placeholder="Filter this folder…"
                   value={q}
@@ -602,7 +647,7 @@ function ObjectsScreen({
               </div>
             )}
             {crumbs.length > 0 && !bucketMissing && (
-              <PathBar crumbs={crumbs} max={phone ? 3 : 5} caption={s3.loading && rows.length === 0 ? undefined : listingCaption(s3.folders.length, s3.objects, s3.isTruncated)} />
+              <PathBar crumbs={titleIsBucket && !prefix ? [] : crumbs} max={phone ? 3 : 5} caption={(s3.loading && rows.length === 0) || s3.error || signInNeeded ? undefined : listingCaption(s3.folders.length, s3.objects, s3.isTruncated)} />
             )}
             {content}
           </main>

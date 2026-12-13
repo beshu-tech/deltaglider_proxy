@@ -44,3 +44,40 @@ test('the classic browser keys are off while the Objects screen runs its own', (
     .filter((f) => readFileSync(join(__dirname, '..', f), 'utf8').includes('useBrowserKeyboardNav('));
   expect(callers.sort()).toEqual(['App.tsx', join('next', 'ObjectsPage.tsx')]);
 });
+
+// One name per concept, from one function or constant: the table and the dialog must not disagree.
+const ONE_NAME = [
+  { concept: 'the folder baseline (storageChip)', banned: /Whole · reference|['"`]Reference['"`]/ },
+  { concept: 'the all-access preset (FULL_ACCESS_PRESET)', banned: /Full admin|['"`]Full access/ },
+];
+test('src/next names a stored baseline and the all-access preset only through their shared source', () => {
+  const off = readdirSync(NEXT)
+    .filter((f) => /\.tsx?$/.test(f))
+    .flatMap((f) => ONE_NAME.filter((n) => n.banned.test(readFileSync(join(NEXT, f), 'utf8'))).map((n) => `${f}: ${n.concept}`));
+  expect(off).toEqual([]);
+});
+
+// A link to a classic page is marked (an icon and "opens the classic interface"): it is built in settingsNav.ts only.
+test('src/next builds a classic admin URL only in settingsNav.ts, and every user of classicPage renders the mark', () => {
+  const files = readdirSync(NEXT).filter((f) => /\.tsx?$/.test(f));
+  expect(files.filter((f) => f !== 'settingsNav.ts' && readFileSync(join(NEXT, f), 'utf8').includes("buildViewUrl('admin'"))).toEqual([]);
+  const unmarked = files.filter((f) => {
+    const src = readFileSync(join(NEXT, f), 'utf8');
+    // The mark: LeaveMark, a `leaves` prop, a spread of the page ({...CLASSIC_X}), or the menu item that names the classic interface.
+    return f !== 'settingsNav.ts' && src.includes('classicPage(') && !/leaves=|LeaveMark|\{\.\.\.CLASSIC_[A-Z_]+\}|label: 'Use Classic Interface'/.test(src);
+  });
+  expect(unmarked).toEqual([]);
+});
+
+// One focus ring per field: an input inside a drawn field (an entry row, a filter) leaves its ring to that field.
+test('every text input of src/kit and src/next is a field control or marks its ring as the parent one', () => {
+  const off: string[] = [];
+  for (const dir of [NEXT, join(__dirname, '..', 'kit')]) {
+    for (const f of readdirSync(dir).filter((n) => n.endsWith('.tsx'))) {
+      for (const m of readFileSync(join(dir, f), 'utf8').matchAll(/<input\b[^>]*>/g)) {
+        if (!/data-focus-ring="parent"|kit-field__control|type="(checkbox|radio)"/.test(m[0])) off.push(`${f}: ${m[0].replace(/\s+/g, ' ').slice(0, 80)}`);
+      }
+    }
+  }
+  expect(off).toEqual([]);
+});

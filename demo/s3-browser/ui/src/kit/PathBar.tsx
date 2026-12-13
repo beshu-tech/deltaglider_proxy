@@ -10,7 +10,7 @@ export interface Crumb {
 }
 
 
-/** The location of the view: every crumb is a link, the last one is the current place. */
+/** The location of the view: every crumb is a link, the last one is the current place. No crumbs: the caption alone. */
 export function PathBar({ crumbs, max = 4, caption }: { crumbs: Crumb[]; max?: number; caption?: ReactNode }) {
   const { head, hidden, tail } = collapseCrumbs(crumbs, max);
   const last = crumbs[crumbs.length - 1];
@@ -24,34 +24,36 @@ export function PathBar({ crumbs, max = 4, caption }: { crumbs: Crumb[]; max?: n
   const sep = <li className="kit-path__sep" aria-hidden="true"><Icon name="next" /></li>;
   return (
     <div className="kit-path">
-      <nav aria-label="Location" className="kit-path__nav">
-        <ol className="kit-path__list">
-          {head.map((c, i) => (
-            <Fragment key={c.href}>
-              {i > 0 && sep}
-              {item(c)}
-            </Fragment>
-          ))}
-          {hidden.length > 0 && (
-            <>
-              {sep}
-              <li className="kit-path__item">
-                <MenuButton
-                  label={hidden.length === 1 ? 'Show 1 Hidden Folder' : `Show ${hidden.length} Hidden Folders`}
-                  icon="more"
-                  sections={[hidden.map((c) => ({ id: c.href, label: c.label, href: c.href }))]}
-                />
-              </li>
-            </>
-          )}
-          {tail.map((c) => (
-            <Fragment key={c.href}>
-              {sep}
-              {item(c)}
-            </Fragment>
-          ))}
-        </ol>
-      </nav>
+      {crumbs.length > 0 && (
+        <nav aria-label="Location" className="kit-path__nav">
+          <ol className="kit-path__list">
+            {head.map((c, i) => (
+              <Fragment key={c.href}>
+                {i > 0 && sep}
+                {item(c)}
+              </Fragment>
+            ))}
+            {hidden.length > 0 && (
+              <>
+                {sep}
+                <li className="kit-path__item">
+                  <MenuButton
+                    label={hidden.length === 1 ? 'Show 1 Hidden Folder' : `Show ${hidden.length} Hidden Folders`}
+                    icon="more"
+                    sections={[hidden.map((c) => ({ id: c.href, label: c.label, href: c.href }))]}
+                  />
+                </li>
+              </>
+            )}
+            {tail.map((c) => (
+              <Fragment key={c.href}>
+                {sep}
+                {item(c)}
+              </Fragment>
+            ))}
+          </ol>
+        </nav>
+      )}
       {caption !== undefined && <p className="kit-path__caption">{caption}</p>}
     </div>
   );

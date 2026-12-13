@@ -216,7 +216,8 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
   /** Set when no user exists: this create switches sign-in to IAM users. */
   firstUser?: { bootstrapAccessKey?: string };
   create: (req: ReturnType<typeof createUserRequest>, group: IamGroup | undefined) => Promise<CreatedKeys>;
-  onClose: () => void;
+  /** `created`: the name of the user this dialog made (focus goes to its row). */
+  onClose: (created?: string) => void;
   onSessionExpired: () => void;
 }) {
   const nameNote = useId();
@@ -235,7 +236,7 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
   const valid = Object.keys(errors).length === 0;
   const group = groups.find((g) => String(g.id) === form.groupId);
 
-  if (created) return <SecretDialog title="User Created" keys={created} onClose={onClose} />;
+  if (created) return <SecretDialog title="User Created" keys={created} onClose={() => onClose(created.user)} />;
 
   const submit = async () => {
     if (!valid || busy) return;
@@ -256,8 +257,8 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
   return (
     <ActionDialog
       title="New User"
-      onEscape={onClose}
-      cancel={{ label: 'Cancel', onPress: onClose }}
+      onEscape={() => onClose()}
+      cancel={{ label: 'Cancel', onPress: () => onClose() }}
       action={{ label: 'Create User', onPress: () => void submit(), isDisabled: !valid || busy }}
     >
       <BoxedGroup

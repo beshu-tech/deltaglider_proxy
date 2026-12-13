@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invalidateListBucketsCache, listBuckets } from '../s3client';
-import { plainError } from '../plainError';
+import { needsSignIn, plainError } from '../plainError';
 import type { BucketInfo } from '../types';
 
-/** The buckets of the sidebar: null until the first listing, the error of a failed one. */
+/** The buckets of the sidebar: null until the first listing, the error of a failed one, and whether only a new sign-in cures it. */
 export function useBucketList(includeOrigins: boolean) {
   const [buckets, setBuckets] = useState<BucketInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [signIn, setSignIn] = useState(false);
   const [reloads, setReloads] = useState(0);
 
   useEffect(() => {
@@ -16,11 +17,14 @@ export function useBucketList(includeOrigins: boolean) {
       .then((list) => {
         if (cancelled) return;
         setError(null);
+        setSignIn(false);
         setBuckets(list);
       })
       .catch((e: unknown) => {
         // A failed listing keeps the last list: an empty one would hide an outage.
-        if (!cancelled) setError(plainError(e, 'The buckets cannot be listed.').text);
+        if (cancelled) return;
+        setError(plainError(e, 'The buckets cannot be listed.').text);
+        setSignIn(needsSignIn(e));
       });
     return () => {
       cancelled = true;
@@ -28,5 +32,5 @@ export function useBucketList(includeOrigins: boolean) {
   }, [includeOrigins, reloads]);
 
   const reload = useCallback(() => setReloads((n) => n + 1), []);
-  return { buckets, error, reload };
+  return { buckets, error, signIn, reload };
 }

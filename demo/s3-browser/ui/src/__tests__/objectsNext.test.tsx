@@ -27,7 +27,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 /** The fields of the browser hook the screen reads, for one object at the bucket root. */
-function fakeS3(): S3Browser {
+function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
   return {
     objects: [{ key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' }],
     folders: [],
@@ -51,10 +51,11 @@ function fakeS3(): S3Browser {
     removeObject: vi.fn(),
     setSearchQuery: vi.fn(),
     setShowHidden: vi.fn(),
+    ...over,
   } as unknown as S3Browser;
 }
 
-function show(identity: WhoamiResponse, writesBlocked = false) {
+function show(identity: WhoamiResponse, writesBlocked = false, s3: Partial<S3Browser> = {}, onSignIn = vi.fn()) {
   const caps = deriveBrowserCapabilities({
     identity,
     session: deriveSessionCapabilities({ valid: true, admin_gui: identity.user?.is_admin === true }),
@@ -67,7 +68,7 @@ function show(identity: WhoamiResponse, writesBlocked = false) {
   });
   return renderWithQuery(
     <ObjectsPage
-      s3={fakeS3()}
+      s3={fakeS3(s3)}
       caps={caps}
       identity={identity}
       bucket="releases"
@@ -79,6 +80,7 @@ function show(identity: WhoamiResponse, writesBlocked = false) {
       onLogout={vi.fn()}
       onShowShortcuts={vi.fn()}
       onSessionExpired={vi.fn()}
+      onSignIn={onSignIn}
     />,
   );
 }
@@ -103,7 +105,7 @@ test.each([
 test('the view switcher shows Settings and Dashboard to an admin only', async () => {
   show(BOOTSTRAP);
   const views = await screen.findByRole('navigation', { name: 'Views' });
-  expect(within(views).getAllByRole('link').map((l) => l.textContent)).toEqual(['Objects', 'Dashboard', 'Settings']);
+  expect(within(views).getAllByRole('link').map((l) => l.textContent)).toEqual(['Objects', 'Dashboard (opens the classic interface)', 'Settings']);
 });
 
 test('a sign-in that is not an admin sees no Settings or Dashboard view', async () => {
@@ -111,4 +113,15 @@ test('a sign-in that is not an admin sees no Settings or Dashboard view', async 
   await screen.findByRole('button', { name: 'a.txt Menu' });
   expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Dashboard' })).toBeNull();
+});
+
+test('keys that stopped working lead to Sign In, with no count of a failed listing', async () => {
+  const onSignIn = vi.fn();
+  const refused = Object.assign(new Error('x'), { name: 'InvalidAccessKeyId', $metadata: { httpStatusCode: 403 } });
+  show(BOOTSTRAP, false, { objects: [], error: refused }, onSignIn);
+  const signIn = await screen.findByRole('button', { name: 'Sign In…' });
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(screen.queryByText(/\d+ objects?$/)).toBeNull();
+  await userEvent.setup().click(signIn);
+  expect(onSignIn).toHaveBeenCalledOnce();
 });

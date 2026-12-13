@@ -160,6 +160,16 @@ const STATUS_SENTENCE: Record<number, string> = {
  *  sentence is specific, so the UI shows it instead of a generic one. */
 const NAMES_A_DOC = /https:\/\/(?:www\.)?deltaglider\.com\/docs\//;
 
+/** S3 codes that mean "these credentials do not sign in". */
+const SIGN_IN_CODES = new Set(['InvalidAccessKeyId', 'SignatureDoesNotMatch']);
+
+/** Pure: only a new sign-in cures this failure: the keys are wrong or stale. (An admin 401 is the relogin's.) */
+export function needsSignIn(err: unknown): boolean {
+  if (err == null) return false;
+  const { code } = errorFacts(err);
+  return code !== undefined && SIGN_IN_CODES.has(code);
+}
+
 /** Pure: the plain sentence for an S3 (or HTTP) failure, or null. */
 function knownRequestSentence({ status, code, detail, reason }: ErrorFacts): string | null {
   if (reason === 'uploads-paused') return "Uploads are paused. The server's disk is full. Try again later.";
@@ -169,10 +179,8 @@ function knownRequestSentence({ status, code, detail, reason }: ErrorFacts): str
     return `This bucket is full: ${quota[1]} is used of ${quota[3]}, and this file needs ${quota[2]}. Delete objects or ask an administrator to raise the quota.`;
   }
   if (status === 0) return 'The proxy does not answer. Check the network connection and try again.';
+  if (code !== undefined && SIGN_IN_CODES.has(code)) return 'The access key or the secret key is wrong. Sign in again with valid credentials.';
   switch (code) {
-    case 'SignatureDoesNotMatch':
-    case 'InvalidAccessKeyId':
-      return 'The access key or the secret key is wrong. Sign in again with valid credentials.';
     case 'AccessDenied':
       return 'You do not have permission to do this. Ask an administrator for access.';
     case 'EntityTooLarge': {

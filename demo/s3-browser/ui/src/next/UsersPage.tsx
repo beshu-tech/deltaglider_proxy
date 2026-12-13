@@ -16,13 +16,12 @@ import { useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '.
 import { getCredentials, setCredentials } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { userPresets } from '../userPresets';
-import { buildViewUrl } from '../urlState';
 import { relativeTime } from '../utils';
 import { ActionRow, BoxedGroup, ButtonRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
 import { Dialog } from '../kit/Dialog';
-import { Icon } from '../kit/Icon';
+import { Icon, LeaveMark } from '../kit/Icon';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
@@ -30,7 +29,7 @@ import { Banner } from '../kit/Shell';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { Badge, StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
-import { leafCaption, settingsHref } from './settingsNav';
+import { classicPage, leafCaption, settingsHref } from './settingsNav';
 import { AddToGroupDialog, NewUserDialog, PermissionRuleDialog, SecretDialog, type CreatedKeys } from './UserDialogs';
 import { useCopy } from './useObjectActions';
 import {
@@ -59,7 +58,7 @@ interface PageProps {
 }
 
 const LIST_HREF = settingsHref({ page: 'users' });
-const CLASSIC_GROUPS = buildViewUrl('admin', 'access/groups');
+const CLASSIC_GROUPS = classicPage('access/groups');
 const userHref = (name: string) => settingsHref({ page: 'user', name });
 
 /** The page states that are not the content: loading, a failed load. */
@@ -116,12 +115,19 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const invalidate = useInvalidateIamLists();
   const phone = useIsNarrow(BREAKPOINT.phone);
   const [deleting, setDeleting] = useState<IamUser | null>(null);
+  // A created user's row takes focus once it is in the table (the New User button stays the fallback).
+  const [focusUser, setFocusUser] = useState<string | null>(null);
   const { q, sort } = parseUsersQuery(search);
   const all = useMemo(() => users.data ?? [], [users.data]);
   const isFirstUser = users.data !== undefined && all.length === 0;
   const bootstrapAccessKey = useAdminConfig({ enabled: isFirstUser }).data?.access_key_id ?? undefined;
   const groupList = groups.data ?? [];
   const rows = useMemo(() => visibleUsers(all, q, sort), [all, q, sort]);
+  useEffect(() => {
+    if (!focusUser || !rows.some((u) => u.name === focusUser)) return;
+    document.querySelector<HTMLElement>(`a[href="${CSS.escape(userHref(focusUser))}"]`)?.focus();
+    setFocusUser(null);
+  }, [focusUser, rows]);
 
   const setQuery = (next: { q?: string; sort?: typeof sort }) =>
     navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: userSortValue(next.sort ?? sort) || null }), { replace: true });
@@ -174,7 +180,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         </Link>
       ),
     },
-    { id: 'access', label: 'Access', render: (u) => <span className="next-quiet">{accessSummary(u)}</span> },
+    { id: 'access', label: 'Access', render: (u) => <span className="next-quiet next-wrap">{accessSummary(u)}</span> },
     ...(phone
       ? []
       : [{ id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{groupsOf(u, groupList).map((g) => g.name).join(', ') || '–'}</span> }]),
@@ -221,7 +227,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       <>
         <div className="next-filter" role="search">
           <Icon name="search" />
-          <input type="search" aria-label="Filter users" placeholder="Filter users…" value={q} onChange={(e) => setQuery({ q: e.target.value })} />
+          <input type="search" data-focus-ring="parent" aria-label="Filter users" placeholder="Filter users…" value={q} onChange={(e) => setQuery({ q: e.target.value })} />
         </div>
         {rows.length === 0 ? (
           <Placeholder
@@ -263,7 +269,10 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
           presets={presets}
           firstUser={isFirstUser ? { bootstrapAccessKey } : undefined}
           create={create}
-          onClose={() => onCreatingChange(false)}
+          onClose={(created) => {
+            onCreatingChange(false);
+            if (created) setFocusUser(created);
+          }}
           onSessionExpired={onSessionExpired}
         />
       )}
@@ -502,7 +511,11 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         caption={
           readOnly || others.length > 0 ? undefined : groupList.length === 0 ? (
             <>
-              There are no groups. Create one on the <Link href={CLASSIC_GROUPS}>Groups page</Link>
+              There are no groups. Create one on the{' '}
+              <Link href={CLASSIC_GROUPS.href}>
+                Groups page
+                <LeaveMark note={CLASSIC_GROUPS.leaves} />
+              </Link>
             </>
           ) : (
             'The user is in every group'
