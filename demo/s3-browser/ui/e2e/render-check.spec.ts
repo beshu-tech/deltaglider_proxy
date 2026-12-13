@@ -1409,7 +1409,7 @@ test.describe('Objects workflow', () => {
     expect(await share.getByRole('radio').evaluateAll((rs) => rs.map((r) => r.closest('label')?.textContent))).toEqual(['1 hour', '24 hours', '7 days', 'Custom']);
     await share.locator('label').filter({ hasText: '1 hour' }).click();
     await share.getByRole('button', { name: 'Copy Link' }).click();
-    await expect(page.getByText(/^Link copied, it works until .+\d{2}:\d{2}:\d{2}/)).toBeVisible();
+    await expect(page.getByText(/^Link copied, it works until .+\b\d{1,2}:\d{2}:\d{2}/)).toBeVisible();
     await expectFocused(pane.getByRole('button', { name: 'Share…' }), 'Share Link from the pane');
     const url = await page.evaluate(() => navigator.clipboard.readText());
     expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('3600');
@@ -2039,9 +2039,13 @@ test.describe('Users', () => {
     await page.keyboard.press('Shift+?');
     const keys = page.getByRole('dialog', { name: 'Keyboard Shortcuts' });
     await expect(keys).toBeVisible({ timeout: 10_000 });
-    expect(await keys.locator('.kit-row__label').allTextContents()).toEqual(['Open Settings', 'Open Help', 'Show Keyboard Shortcuts', 'Undo the Last Removal']);
+    expect(await keys.locator('.kit-row__label').allTextContents()).toEqual(['Go To…', 'Open Settings', 'Open Help', 'Show Keyboard Shortcuts', 'Undo the Last Removal']);
     await page.keyboard.press('Escape');
     await expect(keys).toBeHidden();
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog', { name: 'Go To' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Go To' })).toBeHidden();
     await page.keyboard.press('Control+z');
     await expect(remove).toBeVisible({ timeout: 30_000 });
 
