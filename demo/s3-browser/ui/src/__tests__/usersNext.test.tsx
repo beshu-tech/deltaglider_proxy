@@ -259,3 +259,61 @@ test('Ctrl+Z runs the Undo of the last removal, outside text fields', async () =
   await user.keyboard('{Control>}z{/Control}');
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/groups/1/members')).toHaveLength(1));
 });
+
+// s3:prefix "" means "list from the bucket root"; the dialog must never drop it.
+const LISTER = (prefixes: string[]) => ({
+  ...CI,
+  permissions: [{ id: 9, effect: 'Allow', actions: ['list'], resources: ['releases'], conditions: { StringLike: { 's3:prefix': prefixes } } }],
+});
+
+async function editListPrefixes(prefixes: string[]) {
+  const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/users', json([LISTER(prefixes), DANA]));
+  http.on('PUT', '/_/api/admin/users/3', json(LISTER(prefixes)));
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: /releases/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Permission Rule' });
+  await user.click(within(dialog).getByRole('button', { name: /Conditions/ }));
+  return { user, dialog };
+}
+
+const sentRules = () => (http.calls.find((c) => c.method === 'PUT')?.body as { permissions: unknown[] }).permissions;
+
+test('rule dialog: the bucket-root list prefix shows as its own named item', async () => {
+  const { dialog } = await editListPrefixes(['', 'releases/']);
+  expect(within(dialog).getByRole('switch', { name: /List the bucket root/ })).toBeChecked();
+  expect(within(dialog).getAllByRole('textbox', { name: /^List prefix/ }).map((f) => (f as HTMLInputElement).value)).toEqual(['releases/']);
+});
+
+test('rule dialog: the bucket-root list prefix survives an edit of the other prefixes', async () => {
+  const { user, dialog } = await editListPrefixes(['', 'releases/']);
+  await user.type(within(dialog).getAllByRole('textbox', { name: /^List prefix/ })[0], 'x');
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
+  expect(sentRules()).toEqual([{ id: 0, effect: 'Allow', actions: ['list'], resources: ['releases'], conditions: { StringLike: { 's3:prefix': ['', 'releases/x'] } } }]);
+});
+
+test('rule dialog: a root-only list prefix survives typing a prefix and deleting it again', async () => {
+  const { user, dialog } = await editListPrefixes(['']);
+  const field = within(dialog).getAllByRole('textbox', { name: /^List prefix/ })[0];
+  await user.type(field, 'a');
+  await user.clear(field);
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
+  expect(sentRules()).toEqual([{ id: 0, effect: 'Allow', actions: ['list'], resources: ['releases'], conditions: { StringLike: { 's3:prefix': [''] } } }]);
+});
+
+test('rule dialog: Save of an untouched rule sends the same rule', async () => {
+  const rule = { id: 9, effect: 'Deny', actions: ['read', 'list'], resources: ['releases/*', 'downloads'], conditions: { StringLike: { 's3:prefix': ['', 'b/', 'a/'] }, IpAddress: { 'aws:SourceIp': ['10.0.0.0/8'] }, StringNotLike: { 's3:prefix': ['secret/*'] } } };
+  const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/users', json([{ ...CI, permissions: [rule] }, DANA]));
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases', creation_date: null, backend_name: 'main' }, { name: 'downloads', creation_date: null, backend_name: 'main' }] }));
+  http.on('PUT', '/_/api/admin/users/3', json(CI));
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: /releases/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Permission Rule' });
+  await user.click(within(dialog).getByRole('button', { name: /Conditions/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
+  expect(sentRules()).toEqual([{ ...rule, id: 0 }]);
+});

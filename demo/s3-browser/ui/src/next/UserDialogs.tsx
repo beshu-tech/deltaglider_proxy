@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import type { IamGroup, IamPermission, IamUser } from '../adminApi';
 import { effectiveActions, isPrefixScoped, reconcileActionsForScope } from '../components/permissionActions';
 import { getConditionArray, getConditionValue, otherConditions, setConditionArray, setConditionValue } from '../components/permissionConditions';
+import { freshRowId, parseRowsArray, serializeRowsArray, type PrefixRow } from '../conditionPrefixRows';
 import { unknownBucketWarnings } from '../components/permissionWarnings';
 import { isSessionExpired } from '../errorHandling';
 import { firstUserSwitchText } from '../firstUser';
@@ -21,6 +22,7 @@ import {
   PropertyRow,
   RadioRows,
   SelectRow,
+  SwitchRow,
 } from '../kit/BoxedList';
 import { IconButton } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
@@ -309,11 +311,6 @@ function actionsOf(checked: string[]): string[] {
   return next.length === ACTION_CHOICES.length ? ['*'] : next;
 }
 
-/** Conditions as one text field: values separated by commas. */
-function splitList(text: string): string[] {
-  return text.split(',').map((t) => t.trim()).filter(Boolean);
-}
-
 /**
  * Add or edit one permission rule: effect, resources, actions, a live
  * sentence of what it grants, and the conditions (collapsed). `save` writes
@@ -336,7 +333,8 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
   const [actions, setActions] = useState<string[]>(initial?.actions ?? []);
   const [conditions, setConditions] = useState(initial?.conditions);
   const [ipText, setIpText] = useState(() => getConditionValue(initial?.conditions, 'IpAddress', 'aws:SourceIp'));
-  const [prefixText, setPrefixText] = useState(() => getConditionArray(initial?.conditions, 'StringLike', 's3:prefix').join(', '));
+  // The classic editor's model: "" (list from the bucket root) is a switch, the other prefixes are rows.
+  const [prefixes, setPrefixes] = useState(() => parseRowsArray(getConditionArray(initial?.conditions, 'StringLike', 's3:prefix')));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -352,6 +350,11 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
     setResources(next);
     setActions((a) => reconcileActionsForScope(a, isPrefixScoped(next)));
     setError(null);
+  };
+
+  const setPrefixState = (rows: PrefixRow[], includeRoot: boolean) => {
+    setPrefixes({ rows, includeRoot });
+    setConditions((c) => setConditionArray(c, 'StringLike', 's3:prefix', serializeRowsArray(rows, includeRoot)));
   };
 
   const submit = async () => {
@@ -464,16 +467,32 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
               setConditions((c) => setConditionValue(c, 'IpAddress', 'aws:SourceIp', v));
             }}
           />
-          <EntryRow
-            label="List prefixes"
-            mono
-            placeholder="releases/*"
-            value={prefixText}
-            onChange={(v) => {
-              setPrefixText(v);
-              setConditions((c) => setConditionArray(c, 'StringLike', 's3:prefix', splitList(v)));
-            }}
+          <SwitchRow
+            title="List the bucket root"
+            subtitle="The empty prefix: listing starts at the top of the bucket"
+            isSelected={prefixes.includeRoot}
+            onChange={(on) => setPrefixState(prefixes.rows, on)}
           />
+          {prefixes.rows.map((row, i) => (
+            <EntryRow
+              key={row.id}
+              label={i === 0 ? 'List prefix' : `List prefix ${i + 1}`}
+              mono
+              placeholder="releases/*"
+              value={row.text}
+              onChange={(v) => setPrefixState(prefixes.rows.map((r) => (r.id === row.id ? { ...r, text: v } : r)), prefixes.includeRoot)}
+              end={
+                prefixes.rows.length > 1 ? (
+                  <IconButton
+                    label={`Remove List Prefix ${i + 1}`}
+                    icon="dash"
+                    onPress={() => setPrefixState(prefixes.rows.filter((r) => r.id !== row.id), prefixes.includeRoot)}
+                  />
+                ) : undefined
+              }
+            />
+          ))}
+          <ActionRow icon="add" label="Add List Prefix" onPress={() => setPrefixes((p) => ({ ...p, rows: [...p.rows, { id: freshRowId(), text: '' }] }))} />
           {otherConditions(conditions).map((c) => (
             <PropertyRow key={`${c.operator}:${c.key}`} label={`${c.operator} on ${c.key}`} mono below={c.values.join(', ')} />
           ))}
