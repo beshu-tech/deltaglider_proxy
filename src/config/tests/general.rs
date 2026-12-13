@@ -901,6 +901,51 @@ fn check_fatal_refuses_a_zero_count_in_advanced() {
     }
 }
 
+/// `advanced.public_url` goes into client config files and pins the OAuth
+/// callback (#213): only an absolute http(s) URL with no whitespace, quote,
+/// backslash or control character, and no query or fragment.
+#[test]
+fn check_fatal_refuses_a_public_url_that_is_not_a_plain_http_url() {
+    let fatal = |url: &str| {
+        let mut c = Config::from_yaml_str("advanced: {}\n").expect("parses");
+        c.public_url = Some(url.to_string());
+        c.check_fatal()
+    };
+    for ok in [
+        "https://s3.acme.example",
+        "https://s3.acme.example/",
+        "http://localhost:9000",
+        "https://s3.acme.example/proxy",
+        "http://[::1]:9000",
+    ] {
+        assert!(fatal(ok).is_empty(), "{ok}: {:?}", fatal(ok));
+    }
+    for bad in [
+        "s3.acme.example",
+        "ftp://s3.acme.example",
+        "https://",
+        "https://s3.acme.example\ncredential_process = /bin/sh",
+        "https://s3.acme.example\rx",
+        "https://s3.acme.example\"; import os",
+        "https://s3.acme.example'",
+        "https://s3.acme.example/a b",
+        "https://s3.acme.example\\x",
+        "https://s3.acme.example/?q=1",
+        "https://s3.acme.example/#f",
+        "https://s3.acme.example`id`",
+    ] {
+        let errors = fatal(bad);
+        assert!(
+            errors.iter().any(|e| e.contains("advanced.public_url")),
+            "{bad:?}: {errors:?}"
+        );
+    }
+    // A config that names a plain URL still loads and passes the fatal check.
+    let c = Config::from_yaml_str("advanced:\n  public_url: https://s3.acme.example\n")
+        .expect("parses");
+    assert!(c.check_fatal().is_empty());
+}
+
 #[test]
 fn check_fatal_refuses_a_client_facing_coordination_bucket() {
     let fatal = |buckets: &str| {

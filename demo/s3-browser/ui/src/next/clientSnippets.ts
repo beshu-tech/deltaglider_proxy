@@ -30,8 +30,20 @@ export function profileName(user: string): string {
 
 /** `advanced.public_url` when the proxy has one, else the page origin; no trailing slash. */
 export function clientEndpoint(publicUrl: string | null | undefined, origin: string): string {
-  const base = publicUrl?.trim() ? publicUrl.trim() : origin;
+  const base = publicUrl?.trim() && isPlainHttpUrl(publicUrl.trim()) ? publicUrl.trim() : origin;
   return base.replace(/\/+$/, '');
+}
+
+/** An absolute http(s) URL with a host, no query or fragment, and nothing that can break out of a config line or a string. */
+function isPlainHttpUrl(text: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  if (/[\s"'`\\\x00-\x1f\x7f]/.test(text)) return false;
+  try {
+    const u = new URL(text);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname !== '' && u.search === '' && u.hash === '' && !text.includes('?') && !text.includes('#');
+  } catch {
+    return false;
+  }
 }
 
 /** The text as the page shows it: every copy of the secret masked. Copy uses the full text. */

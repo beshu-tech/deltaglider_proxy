@@ -137,6 +137,8 @@ advanced:
 
 The public base URL of the proxy, as users and the identity provider reach it. When it is set, the proxy builds the OAuth callback URL as `<public_url>/_/api/admin/oauth/callback`, and it ignores the `Host`, `X-Forwarded-Host` and `X-Forwarded-Proto` headers of the request. When it is not set, the proxy builds the callback URL from the `Host` header, so a client can choose the host in that URL, and only the redirect registration at the identity provider limits it. For this reason, the proxy logs a warning at startup when an OAuth provider exists and `public_url` is not set.
 
+The value must be an absolute `http` or `https` URL with a host, for example `https://s3.example.com`. It cannot have a query or a fragment, and it cannot contain whitespace, quotes, a backslash or a control character, because the admin UI also writes it into the client configuration files that it shows after a user gets keys. The proxy refuses to start, and a config apply fails, when the value breaks these rules.
+
 | | |
 |---|---|
 | **Env var** | `DGP_PUBLIC_URL` |

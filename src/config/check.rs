@@ -517,6 +517,7 @@ impl Config {
         errors.extend(self.coordination_bucket_exposures());
         errors.extend(self.bucket_encryption_errors());
         errors.extend(self.kms_key_id_errors());
+        errors.extend(self.public_url.as_deref().and_then(public_url_error));
         errors
     }
 
@@ -1061,4 +1062,33 @@ mod log_filter_tests {
             assert!(with(bad).log_filter_refusal().is_some(), "{bad}");
         }
     }
+}
+
+/// Pure: why `advanced.public_url` is unusable, or `None`. It goes into
+/// client config files and pins the OAuth callback, so it must be an
+/// absolute http(s) URL with a host, no query or fragment, and no
+/// whitespace, quote, backslash or control character (#213).
+pub(crate) fn public_url_error(url: &str) -> Option<String> {
+    let bad_char = url
+        .chars()
+        .find(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '`' | '\\'));
+    let why = if let Some(c) = bad_char {
+        format!("it contains the character {c:?}")
+    } else {
+        match reqwest::Url::parse(url) {
+            Err(e) => format!("it is not an absolute URL ({e})"),
+            Ok(u) if !matches!(u.scheme(), "http" | "https") => {
+                format!("its scheme is {:?}, not http or https", u.scheme())
+            }
+            Ok(u) if u.host_str().is_none_or(str::is_empty) => "it has no host".to_string(),
+            Ok(u) if u.query().is_some() || u.fragment().is_some() => {
+                "it has a query or a fragment".to_string()
+            }
+            Ok(_) => return None,
+        }
+    };
+    Some(format!(
+        "advanced.public_url {url:?} is not usable: {why}. Give the absolute http(s) URL \
+         that clients use, for example https://s3.example.com"
+    ))
 }

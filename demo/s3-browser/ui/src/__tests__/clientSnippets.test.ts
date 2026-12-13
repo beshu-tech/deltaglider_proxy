@@ -67,3 +67,30 @@ test('the endpoint is the public URL when the proxy has one, else the page origi
   expect(clientEndpoint(undefined, 'http://localhost:9000')).toBe('http://localhost:9000');
   expect(clientEndpoint('  ', 'http://localhost:9000')).toBe('http://localhost:9000');
 });
+
+test('a hostile public URL never reaches a snippet: the origin stands in for it', () => {
+  const origin = 'http://localhost:9000';
+  const hostile = [
+    'https://s3.acme.example\ncredential_process = /bin/sh -c id',
+    'https://s3.acme.example\r\n[profile x]',
+    'https://s3.acme.example"; import os; os.system("id"); x="',
+    "https://s3.acme.example'",
+    'https://s3.acme.example/a b',
+    'https://s3.acme.example\\x',
+    'https://s3.acme.example`id`',
+    'javascript:alert(1)',
+    'ftp://s3.acme.example',
+    'not a url',
+    'https://s3.acme.example/?q=1',
+  ];
+  for (const url of hostile) {
+    const endpoint = clientEndpoint(url, origin);
+    expect(endpoint, url).toBe(origin);
+    for (const s of clientSnippets({ user: 'dana', accessKeyId: 'AKDANA', secret: 'S3CR3T', endpoint })) {
+      const text = s.files.map((f) => f.text).join('\n') + s.run;
+      expect(text, `${s.id}: ${url}`).not.toMatch(/credential_process|import os|\[profile x\]|`id`/);
+    }
+  }
+  expect(clientEndpoint('https://s3.acme.example/proxy/', origin)).toBe('https://s3.acme.example/proxy');
+  expect(clientEndpoint('http://[::1]:9000', origin)).toBe('http://[::1]:9000');
+});
