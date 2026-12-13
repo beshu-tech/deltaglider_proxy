@@ -228,10 +228,11 @@ export function createUserRequest(form: NewUserForm, presets: Array<{ name: stri
   };
 }
 
-/** What the new user gets, in a few words: "Engineering · 3 rules, and Read only". */
+/** What the new user gets, in plain words: "Group Engineering (3 rules) and Read only". */
 export function startingAccessText(group: IamGroup | undefined, preset: string): string {
-  const parts = [group ? `${group.name} · ${plural(group.permissions.length, 'rule')}` : null, preset || null].filter(Boolean);
-  return parts.length > 0 ? parts.join(', and ') : 'No access';
+  const rules = group && (group.permissions.length === 0 ? 'no rules' : plural(group.permissions.length, 'rule'));
+  const parts = [group ? `Group ${group.name} (${rules})` : null, preset || null].filter(Boolean);
+  return parts.length > 0 ? parts.join(' and ') : 'No access';
 }
 
 /**

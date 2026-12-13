@@ -21,6 +21,7 @@ import {
   sameRules,
   secretCloseStep,
   sqliteUtc,
+  startingAccessText,
   userSortValue,
   visibleUsers,
   withoutRule,
@@ -179,5 +180,13 @@ describe('the list', () => {
   test('a SQLite time is read as UTC', () => {
     expect(sqliteUtc('2026-12-01 10:00:00')).toBe('2026-12-01T10:00:00Z');
     expect(sqliteUtc('2026-12-01T10:00:00Z')).toBe('2026-12-01T10:00:00Z');
+  });
+
+  test('the starting access reads as plain words', () => {
+    const group = (n: number): IamGroup => ({ id: 1, name: 'rc-engineering', description: '', permissions: Array.from({ length: n }, (_, id) => ({ id, effect: 'Allow' as const, actions: ['read'], resources: ['*'] })), member_ids: [], created_at: '' });
+    expect(startingAccessText(group(1), 'Read only')).toBe('Group rc-engineering (1 rule) and Read only');
+    expect(startingAccessText(group(0), '')).toBe('Group rc-engineering (no rules)');
+    expect(startingAccessText(undefined, 'Read only')).toBe('Read only');
+    expect(startingAccessText(undefined, '')).toBe('No access');
   });
 });

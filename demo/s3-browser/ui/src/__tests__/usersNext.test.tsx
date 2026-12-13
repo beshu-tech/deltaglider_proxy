@@ -116,7 +116,7 @@ test('Create: one create request and the group add, then the SAME dialog shows t
   expect(http.calls.some((c) => c.method === 'POST' && c.path === '/_/api/admin/groups/1/members')).toBe(true);
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   expect(secretStep).toHaveTextContent('AKRELEASEBOT7Q2X');
-  expect(secretStep).toHaveTextContent('Engineering · 1 rule, and Read only');
+  expect(secretStep).toHaveTextContent('Group Engineering (1 rule) and Read only');
   // Masked: the secret is not in the page until Show.
   expect(secretStep).not.toHaveTextContent(SECRET);
   await user.click(within(secretStep).getByRole('button', { name: 'Show Secret Key' }));
