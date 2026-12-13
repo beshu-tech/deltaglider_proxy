@@ -12,7 +12,7 @@ import { useBucketNames } from '../queries/backends';
 import { downloadText } from '../useCopyToClipboard';
 import { IAM_NAME_HELP } from '../userName';
 import { DEFAULT_PRESET } from '../userPresets';
-import { detectDefaultEndpoint } from '../utils';
+import { useAdminConfig } from '../queries/config';
 import { ActionDialog } from '../kit/ActionDialog';
 import {
   ActionRow,
@@ -44,6 +44,7 @@ import {
 } from './usersView';
 import { useCopy } from './useObjectActions';
 import { Callout, DialogStatus } from './DialogParts';
+import { clientEndpoint, clientSnippets, maskedText, type ClientId } from './clientSnippets';
 
 export interface CreatedKeys {
   user: string;
@@ -67,7 +68,7 @@ const MASK = '••••••••••••••••';
 function SecretKeys({ keys, onSaved }: { keys: CreatedKeys; onSaved: () => void }) {
   const copy = useCopy();
   const [shown, setShown] = useState(false);
-  const endpoint = detectDefaultEndpoint();
+  const endpoint = clientEndpoint(useAdminConfig().data?.public_url, window.location.origin);
   const saved = (ok: boolean) => {
     if (ok) onSaved();
   };
@@ -116,7 +117,43 @@ function SecretKeys({ keys, onSaved }: { keys: CreatedKeys; onSaved: () => void 
         />
         {keys.access !== undefined && <PropertyRow label="Access" value={keys.access} />}
       </BoxedGroup>
+      <ClientSetup keys={keys} endpoint={endpoint} onSaved={onSaved} />
     </>
+  );
+}
+
+/**
+ * Config files for three S3 clients. The secret is masked in the page; Copy
+ * puts the full text on the clipboard and counts as saved.
+ */
+function ClientSetup({ keys, endpoint, onSaved }: { keys: CreatedKeys; endpoint: string; onSaved: () => void }) {
+  const copy = useCopy();
+  const titleId = useId();
+  const [client, setClient] = useState<ClientId>('aws');
+  const snippets = clientSnippets({ user: keys.user, accessKeyId: keys.accessKeyId, secret: keys.secret, endpoint });
+  const snippet = snippets.find((s) => s.id === client) ?? snippets[0];
+  const copyFile = (text: string, done: string) => void copy(text, done).then((ok) => ok && text.includes(keys.secret) && onSaved());
+  return (
+    <section className="kit-group" aria-labelledby={titleId}>
+      <h3 id={titleId} className="kit-group__title">Client Setup</h3>
+      <SegmentedControl labelledBy={titleId} value={client} onChange={setClient} options={snippets.map((s) => ({ value: s.id, label: s.label }))} />
+      <div className="kit-box">
+        {snippet.files.map((f) => (
+          <PropertyRow
+            key={f.path}
+            label={f.path}
+            below={<span className="next-snippet kit-mono">{maskedText(f.text, keys.secret)}</span>}
+            action={<IconButton label={`Copy ${f.path}`} icon="copy" onPress={() => copyFile(f.text, `${f.path} copied`)} />}
+          />
+        ))}
+        <PropertyRow
+          label="Command"
+          below={<span className="next-snippet kit-mono">{snippet.run}</span>}
+          action={<IconButton label="Copy Command" icon="copy" onPress={() => copyFile(snippet.run, 'Command copied')} />}
+        />
+      </div>
+      <p className="kit-group__caption">{`${snippet.note}. The secret key shows masked; Copy copies the full text`}</p>
+    </section>
   );
 }
 

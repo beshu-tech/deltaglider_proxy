@@ -617,6 +617,15 @@ jobs:
           # Browser only: the builder image carries Chromium's system
           # libraries (.github/builder/Dockerfile, PLAYWRIGHT_VERSION).
           npx playwright install chromium
+      # The client setup snippets run with the real clients (e2e/client-snippets.spec.ts).
+      - name: Install the S3 clients of the snippet test
+        run: |
+          curl -LsSf https://astral.sh/uv/0.13.14/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+          UV_TOOL_BIN_DIR=/usr/local/bin uv tool install awscli==1.46.1
+          uv venv /opt/s3-clients
+          uv pip install --python /opt/s3-clients/bin/python boto3==1.44.23
+          curl -sSfL -o /tmp/rclone.zip https://downloads.rclone.org/v1.76.1/rclone-v1.76.1-linux-amd64.zip
+          unzip -q -j /tmp/rclone.zip '*/rclone' -d /usr/local/bin
       - name: Smoke + full flow, open access
         env:
           DELTAGLIDER_PROXY_BIN: ${{ github.workspace }}/target/release/deltaglider_proxy
@@ -629,6 +638,8 @@ jobs:
         env:
           DELTAGLIDER_PROXY_BIN: ${{ github.workspace }}/target/release/deltaglider_proxy
           E2E_AUTH: bootstrap
+          CLIENT_SNIPPETS_REQUIRED: "1"
+          SNIPPET_PYTHON: /opt/s3-clients/bin/python
         run: ./scripts/e2e-smoke.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()

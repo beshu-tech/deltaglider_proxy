@@ -132,6 +132,13 @@
   flex: none;
   color: var(--kit-warning);
 }
+/* A config file or command: kept as typed, wrapped anywhere so it never widens the dialog. */
+.next-snippet {
+  display: block;
+  color: var(--kit-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* A note under the dialog's groups starts where their captions start. */
 .next-dialog-note {
   margin: 0;

@@ -243,6 +243,8 @@ export interface AdminConfig {
   config_file_writable?: boolean;
   /** The OAuth callback URL that `advanced.public_url` pins; null when unset. */
   oauth_callback_url?: string | null;
+  /** `advanced.public_url`, the endpoint clients use; null when unset. */
+  public_url?: string | null;
 }
 
 export type IamMode = 'gui' | 'declarative';

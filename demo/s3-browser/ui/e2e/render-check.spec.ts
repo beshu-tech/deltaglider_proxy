@@ -1775,6 +1775,12 @@ test.describe('Users', () => {
         await expect(secret.getByRole('button', { name: 'Show Secret Key' })).toBeVisible({ timeout: 30_000 });
         await expect(page.getByRole('dialog')).toHaveCount(1);
         await check(page, testInfo, `secret-step-${tag}`);
+        // The client setup of another client: a script and a command, no wider than the dialog.
+        const setup = secret.getByRole('region', { name: 'Client Setup' });
+        await setup.getByText('boto3', { exact: true }).click();
+        await expect(setup.getByText('deltaglider_client.py', { exact: true })).toBeVisible();
+        await setup.getByRole('button', { name: 'Copy Command' }).scrollIntoViewIfNeeded();
+        await check(page, testInfo, `client-setup-${tag}`);
         // Close asks once, in place; the second Close leaves.
         await secret.getByRole('button', { name: 'Close' }).click();
         const ask = page.getByRole('dialog', { name: 'Close Without the Secret Key?' });
