@@ -109,3 +109,10 @@ export function useFocusKeeper(root: RefObject<HTMLElement | null>): { rescue: (
   const api = useRef({ rescue: () => rescue.current() });
   return api.current;
 }
+
+/** A control where keys type text: a page key (Esc, /) leaves it alone. A check box or a radio is not one. */
+export function isTextEntry(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target instanceof HTMLInputElement) return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes(target.type);
+  return target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable;
+}

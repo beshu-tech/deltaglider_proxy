@@ -195,3 +195,12 @@ test('Copy To… of a row opens the dialog for that one object', async () => {
   await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Cancel' }));
   expect(toggleKey).not.toHaveBeenCalled();
 });
+
+test('Esc on a checked row box leaves selection mode (a box is not a text field)', async () => {
+  const clearSelection = vi.fn();
+  show(DELETER, false, { selectedKeys: new Set([objectRowKey('a.txt')]), clearSelection });
+  const box = await screen.findByRole('checkbox', { name: 'Select a.txt' });
+  box.focus();
+  await userEvent.setup().keyboard('{Escape}');
+  expect(clearSelection).toHaveBeenCalled();
+});

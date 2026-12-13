@@ -19,7 +19,7 @@ import { isSessionExpired } from '../errorHandling';
 import { needsSignIn } from '../plainError';
 import { failureText } from './errorText';
 import { formatBytes, prefixSegments, relativeTime } from '../utils';
-import { isCommandCombo, isTypingTarget } from '../keyboard';
+import { isCommandCombo } from '../keyboard';
 import { useBrowserKeyboardNav } from '../useBrowserKeyboardNav';
 import { useIsNarrow } from '../useIsNarrow';
 import { BREAKPOINT } from '../components/shared-styles';
@@ -31,7 +31,7 @@ import { NO_VALUE, paneMode, type MenuEntry, type TableSort } from '../kit/logic
 import type { RowKey } from '../rowKey';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
-import { focusOpener, returnFocus, useFocusKeeper } from '../kit/focus';
+import { focusOpener, isTextEntry, returnFocus, useFocusKeeper } from '../kit/focus';
 import { Icon, LeaveMark } from '../kit/Icon';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
@@ -276,7 +276,7 @@ function ObjectsScreen({
   const { clearSelection, closeInspector } = s3;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return;
+      if (isTextEntry(e.target)) return;
       // A menu, a dialog or an AntD layer handles its own Esc.
       if (document.querySelector('.kit-popover, .kit-scrim, .ant-modal-root .ant-modal') !== null) return;
       if (e.key === '/' && folderActions && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -326,7 +326,7 @@ function ObjectsScreen({
   }, [selectionMode, keeper]);
 
   const onTableKeyDown = (e: ReactKeyboardEvent) => {
-    if (isCommandCombo(e) && e.key.toLowerCase() === 'a' && !isTypingTarget(e.target)) {
+    if (isCommandCombo(e) && e.key.toLowerCase() === 'a' && !isTextEntry(e.target)) {
       e.preventDefault();
       if (!allSelected) s3.toggleAll();
     }
