@@ -81,6 +81,8 @@ pub struct ConfigResponse {
     // unset (the URI then follows the request's host). The SSO page shows
     // it so the operator registers the URI the proxy really sends.
     oauth_callback_url: Option<String>,
+    // `advanced.public_url`: the endpoint the client setup snippets name.
+    public_url: Option<String>,
 }
 
 /// Per-backend encryption status summary. Exposed in
@@ -364,6 +366,7 @@ pub async fn get_config(State(state): State<Arc<AdminState>>) -> impl IntoRespon
             oauth_callback_url: crate::api::admin::external_auth::pinned_callback_uri(
                 cfg.public_url.as_deref(),
             ),
+            public_url: cfg.public_url.clone(),
             // Encryption status is now per-backend. Each `BackendInfoResponse`
             // in `backends` carries an `encryption: BackendEncryptionSummary`
             // non-secret summary. The former top-level `encryption_enabled`

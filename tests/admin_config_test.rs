@@ -46,6 +46,43 @@ async fn test_config_get_returns_current_state() {
     assert_eq!(put.status(), StatusCode::METHOD_NOT_ALLOWED);
 }
 
+/// The client setup of the new UI points clients at `advanced.public_url`:
+/// the admin config reports it, and a caller with no admin session gets
+/// nothing (#213).
+#[tokio::test]
+async fn config_get_reports_the_public_url_to_admins_only() {
+    let server = TestServer::builder()
+        .auth("CFGKEY2", "CFGSECRET2")
+        .env("DGP_PUBLIC_URL", "https://s3.example.test")
+        .build()
+        .await;
+    let url = format!("{}/_/api/admin/config", server.endpoint());
+    let admin = admin_http_client(&server.endpoint()).await;
+    let cfg: serde_json::Value = admin.get(&url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(cfg["public_url"], "https://s3.example.test", "{cfg}");
+
+    let anonymous = reqwest::Client::new().get(&url).send().await.unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let body = anonymous.text().await.unwrap();
+    assert!(!body.contains("s3.example.test"), "{body}");
+
+    // Unset: null, and the UI uses the page origin.
+    let plain = TestServer::builder()
+        .auth("CFGKEY3", "CFGSECRET3")
+        .build()
+        .await;
+    let admin = admin_http_client(&plain.endpoint()).await;
+    let cfg: serde_json::Value = admin
+        .get(format!("{}/_/api/admin/config", plain.endpoint()))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(cfg["public_url"].is_null(), "{cfg}");
+}
+
 #[tokio::test]
 async fn test_config_update_bucket_policies_with_quota() {
     let server = TestServer::builder()
