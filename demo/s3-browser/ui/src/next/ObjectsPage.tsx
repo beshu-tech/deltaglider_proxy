@@ -10,7 +10,7 @@ import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { rememberInterface } from '../nextUi';
 import { CLASSIC_NOTE, classicPage, SETTINGS_HOME, switcherViews } from './settingsNav';
-import { deleteObject, getCredentials, getPresignedUrl } from '../s3client';
+import { deleteObject, getCredentials } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
 import { conflictConfirm, type ConflictResolver } from '../bulkConflicts';
@@ -43,6 +43,7 @@ import { useToast } from '../kit/toastContext';
 import DetailsPane from './DetailsPane';
 import { useCopy, useDownload } from './useObjectActions';
 import TransferDialog from './TransferDialog';
+import ShareDialog from './ShareDialog';
 import { useBucketList } from './useBucketList';
 import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferToast } from './objectsView';
 
@@ -188,12 +189,13 @@ function ObjectsScreen({
   const [transfer, setTransfer] = useState<{ action: 'copy' | 'move'; row?: RowKey } | null>(null);
   const [queued, setQueued] = useState<{ action: 'copy' | 'move'; bucket: string; prefix: string; done: (message: string | null) => void } | null>(null);
   const [about, setAbout] = useState(false);
+  const [share, setShare] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [filterOpen, setFilterOpen] = useState(false);
   const filterInput = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
-  const dialogOpen = ask !== null || transfer !== null || about;
+  const dialogOpen = ask !== null || transfer !== null || about || share !== null;
 
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
@@ -385,15 +387,7 @@ function ObjectsScreen({
           [
             { id: 'details', label: 'Show Details', href: objectHref(r.key) },
             { id: 'download', label: 'Download', isDisabled: !caps.canReadFolder, onAction: () => void download(r.key) },
-            {
-              id: 'link',
-              label: 'Copy 7-Day Link',
-              onAction: () =>
-                void getPresignedUrl(r.key).then(
-                  (url) => copy(url, 'Link copied, it works for 7 days'),
-                  (e: unknown) => failed(e, 'The proxy cannot sign a link'),
-                ),
-            },
+            { id: 'share', label: 'Share…', isDisabled: !caps.canReadFolder, onAction: () => setShare(r.key) },
             { id: 'path', label: 'Copy Path', onAction: () => void copy(r.key, 'Path copied') },
             { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
           ],
@@ -727,7 +721,7 @@ function ObjectsScreen({
             {content}
           </main>
           {s3.inspectorObject && !selectionMode && (
-            <DetailsPane key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} />
+            <DetailsPane key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} onShare={() => setShare(s3.inspectorObject!.key)} />
           )}
         </div>
         {selectionMode && (
@@ -784,6 +778,16 @@ function ObjectsScreen({
           onCancel={cancelTransfer}
           onStop={() => s3.cancelBulk()}
           onConfirm={confirmTransfer}
+        />
+      )}
+      {share !== null && (
+        <ShareDialog
+          objectKey={share}
+          onClose={() => setShare(null)}
+          onCopied={(expiry) => {
+            setShare(null);
+            toast({ title: `Link copied, it works until ${expiry}` });
+          }}
         />
       )}
       <Dialog isOpen={about} onCancel={() => setAbout(false)} title="DeltaGlider Proxy">

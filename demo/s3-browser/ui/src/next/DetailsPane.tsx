@@ -1,28 +1,19 @@
 import { useEffect, useState } from 'react';
-import { getPresignedUrl, headObject } from '../s3client';
+import { headObject } from '../s3client';
 import { formatBytes, getFileName, relativeTime } from '../utils';
 import { failureText } from './errorText';
 import { storageChip } from '../deltaSummary';
 import { isBaselineObject, summarizeObjectSavings } from '../savings';
 import type { S3Object } from '../types';
 import { Button, IconButton } from '../kit/Button';
-import { MenuButton } from '../kit/Menu';
 import { BoxedGroup, ExpanderRow, PropertyRow, Breakable } from '../kit/BoxedList';
 import { UtilityPane } from '../kit/UtilityPane';
 import { NO_VALUE, type PaneMode } from '../kit/logic';
 import { bytesOnDisk } from './objectsView';
-import { useToast } from '../kit/toastContext';
 import { useCopy, useDownload } from './useObjectActions';
 import { LoadingState } from '../kit/StatePage';
 
 type Head = Awaited<ReturnType<typeof headObject>>;
-
-/** Share links by how long they live (the presigned URL's expiry). */
-const SHARE_LINKS = [
-  { id: '1h', label: 'Copy 1-Hour Link', seconds: 3600, words: '1 hour' },
-  { id: '24h', label: 'Copy 24-Hour Link', seconds: 86400, words: '24 hours' },
-  { id: '7d', label: 'Copy 7-Day Link', seconds: 7 * 24 * 3600 - 1, words: '7 days' },
-];
 
 function metaPairs(headers: Record<string, string>, own: boolean): [string, string][] {
   return Object.entries(headers)
@@ -35,11 +26,13 @@ function metaPairs(headers: Record<string, string>, own: boolean): [string, stri
  * The details of one object (`?object=`): what the proxy stored, the key and
  * the metadata. One HEAD per opened object; the listing's facts show first.
  */
-export default function DetailsPane({ object, mode, onClose, canRead }: {
+export default function DetailsPane({ object, mode, onClose, canRead, onShare }: {
   object: S3Object;
   mode: PaneMode;
   onClose: () => void;
   canRead: boolean;
+  /** Opens Share Link for this object. */
+  onShare: () => void;
 }) {
   const [head, setHead] = useState<Head | null>(null);
   const [headError, setHeadError] = useState<string | null>(null);
@@ -72,27 +65,15 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
   const modified = object.lastModified || headers['last-modified'] || '';
   const name = getFileName(key);
 
-  const toast = useToast();
-  const share = async (seconds: number, words: string) => {
-    try {
-      await copy(await getPresignedUrl(key, seconds), `Link copied, it works for ${words}`);
-    } catch (e) {
-      toast({ title: failureText(e, 'The proxy cannot sign a link') });
-    }
-  };
-
   return (
     <UtilityPane title={<Breakable text={name} />} mode={mode} onClose={onClose} closeLabel="Close Details">
       <div className="next-pane-actions">
         <Button variant="suggested" isDisabled={!canRead} onPress={() => void download(key)}>
           Download
         </Button>
-        <MenuButton
-          label="Share"
-          text="Share"
-          icon="down"
-          sections={[SHARE_LINKS.map((l) => ({ id: l.id, label: l.label, isDisabled: !canRead, onAction: () => void share(l.seconds, l.words) }))]}
-        />
+        <Button isDisabled={!canRead} onPress={onShare}>
+          Share…
+        </Button>
       </div>
       {!canRead && <p className="next-pane-note">This account cannot read the object</p>}
 

@@ -1014,6 +1014,69 @@ test.describe('Objects states', () => {
   });
 });
 
+// The object workflow of the new screen (#211): share links, new folders, rename, preview, upload.
+const WF = `${BUCKET}-wf`;
+const WF_KEYS: Record<string, string | Buffer> = {
+  'notes.txt': 'hello from the workflow bucket\n',
+};
+
+test.describe('Objects workflow', () => {
+  test.beforeAll(async ({ playwright, baseURL }) => {
+    const api = await playwright.request.newContext({ baseURL });
+    expect((await api.put(`/${WF}`)).ok()).toBe(true);
+    for (const [key, data] of Object.entries(WF_KEYS)) expect((await api.put(`/${WF}/${key}`, { data })).ok()).toBe(true);
+    await api.dispose();
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Objects workflow states render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        await page.goto(`/_/browse/${WF}/?ui=next`);
+        await expect(page.getByRole('main').getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+
+        // Share Link from a row menu: the lifetimes, then a custom one that is too long; Esc gives focus back.
+        const rowMenu = page.getByRole('button', { name: 'notes.txt Menu' });
+        await rowMenu.click();
+        await page.getByRole('menuitem', { name: 'Share…' }).click();
+        const share = page.getByRole('dialog', { name: 'Share Link' });
+        await expect(share.getByRole('radio', { name: '24 hours' })).toBeFocused();
+        await check(page, testInfo, `objects-share-${tag}`);
+        expect.soft(await keyboardDefects(page, 20), `${tag}: Share Link tab stops`).toEqual([]);
+        await share.locator('label').filter({ hasText: 'Custom' }).click();
+        await share.getByRole('textbox', { name: 'Duration' }).fill('8');
+        await share.getByRole('combobox', { name: 'Unit' }).selectOption('days');
+        await expect(share.getByText('A link works for 7 days at most')).toBeVisible();
+        await check(page, testInfo, `objects-share-custom-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(share).toBeHidden();
+        await expectFocused(rowMenu, 'Share Link');
+      });
+    }
+  }
+
+  test('Share: the pane offers the row menu lifetimes; the toast names the expiry and the link works', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/_/browse/${WF}/?object=notes.txt&ui=next`);
+    const pane = page.getByRole('complementary', { name: 'notes.txt' });
+    await pane.getByRole('button', { name: 'Share…' }).click();
+    const share = page.getByRole('dialog', { name: 'Share Link' });
+    expect(await share.getByRole('radio').evaluateAll((rs) => rs.map((r) => r.closest('label')?.textContent))).toEqual(['1 hour', '24 hours', '7 days', 'Custom']);
+    await share.locator('label').filter({ hasText: '1 hour' }).click();
+    await share.getByRole('button', { name: 'Copy Link' }).click();
+    await expect(page.getByText(/^Link copied, it works until .+\d{2}:\d{2}:\d{2}/)).toBeVisible();
+    await expectFocused(pane.getByRole('button', { name: 'Share…' }), 'Share Link from the pane');
+    const url = await page.evaluate(() => navigator.clipboard.readText());
+    expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('3600');
+    const got = await page.request.get(url);
+    expect(got.ok()).toBe(true);
+    expect(await got.text()).toBe(WF_KEYS['notes.txt']);
+  });
+});
+
 const PASSWORD = 'testpass';
 
 async function admin(baseURL: string | undefined) {
