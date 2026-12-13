@@ -200,10 +200,17 @@
   border-top: 1px solid var(--kit-border);
 }
 .kit-switcher--bottom .kit-switcher__link {
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  justify-items: center;
   gap: 4px;
   padding: 4px 12px;
   font-size: 12px;
+}
+/* The icon sits above; the label and its leave mark share one line. */
+.kit-switcher--bottom .kit-switcher__link > :first-child {
+  grid-column: 1 / -1;
 }
 
 /* Crumbs and tree rows are stand-alone links in an <li>: beat theme.css's (0,3,1) running-text underline. */
