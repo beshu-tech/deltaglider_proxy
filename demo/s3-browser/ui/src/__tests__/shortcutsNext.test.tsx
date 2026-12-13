@@ -24,7 +24,8 @@ test('the dialog is a kit dialog titled Keyboard Shortcuts, with each key in a k
 
 test('the new screens open the kit shortcuts dialog, not the classic one', () => {
   const app = readFileSync(join(__dirname, '..', 'App.tsx'), 'utf8');
-  const next = app.slice(app.indexOf('if (objectsView) {'), app.indexOf('let content: ReactNode;'));
+  const next = app.slice(app.indexOf('if (nextScreen) {'), app.indexOf('let content: ReactNode;'));
+  expect(next).toContain('<NextFrameScreen');
   expect(next).not.toContain('<ShortcutsHelp');
-  expect(next.match(/<ShortcutsDialog/g)).toHaveLength(2);
+  expect(next.match(/<ShortcutsDialog screen=\{nextScreen\}/g)).toHaveLength(1);
 });
