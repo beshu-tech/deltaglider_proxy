@@ -11,11 +11,13 @@ import { mockBucketList } from '../test/buckets';
 import { json, mockFetch } from '../test/fetchMock';
 import { DELETER, showObjects } from '../test/objectsPage';
 import { renderWithQuery } from '../test/render';
+import { queryClient } from '../queries/client';
 
 const ADMIN: WhoamiResponse = { mode: 'iam', user: { ...DELETER.user!, is_admin: true } };
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   localStorage.clear();
+  queryClient.clear();
   invalidateListBucketsCache();
   http = mockFetch();
   mockBucketList(http, ['releases', 'photos']);
@@ -119,4 +121,62 @@ test('Settings: Ctrl+K and the main menu item open the same Go To', async () => 
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Go To' })).toBeNull());
   await user.keyboard('{Control>}k{/Control}');
   expect(palette()).toBeInTheDocument();
+});
+
+const USER = { id: 4, name: 'ann', access_key_id: 'AKANN', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [] };
+const BACKENDS = { backends: [{ name: 'hot-store', backend_type: 'filesystem', path: '/data' }], default_backend: 'hot-store' };
+const adminCalls = () => http.calls.filter((c) => /^\/_\/api\/admin\/(users|backends)$/.test(c.path.split('?')[0]));
+
+test('an admin session finds users and backends; they are asked for only when Go To opens', async () => {
+  http.on('GET', '/_/api/admin/users', json([USER]));
+  http.on('GET', '/_/api/admin/backends', json(BACKENDS));
+  http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
+  const navigate = vi.fn();
+  renderWithQuery(
+    <NextFrame navigate={navigate} canAdmin adminSession>
+      <p>Screen</p>
+    </NextFrame>,
+  );
+  const user = userEvent.setup();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(adminCalls()).toEqual([]);
+  await user.keyboard('{Control>}k{/Control}');
+  await user.keyboard('ann');
+  const users = await within(palette()).findByRole('group', { name: 'Users' });
+  expect(within(users).getByRole('option', { name: 'ann' })).toBeInTheDocument();
+  await user.keyboard('{Enter}');
+  expect(navigate).toHaveBeenCalledWith('/_/admin/access/users/ann?ui=next');
+  await user.keyboard('{Control>}k{/Control}');
+  await user.keyboard('hot');
+  await within(palette()).findByRole('group', { name: 'Backends' });
+  await user.keyboard('{Enter}');
+  expect(navigate).toHaveBeenCalledWith('/_/admin/storage/backends/hot-store?ui=next');
+});
+
+test('a session that is not an administrator sends no users or backends request, and lists none', async () => {
+  showObjects(DELETER);
+  const user = userEvent.setup();
+  await screen.findByRole('table');
+  await user.keyboard('{Control>}k{/Control}');
+  await within(palette()).findByRole('option', { name: 'photos' });
+  await user.keyboard('a');
+  await new Promise((r) => setTimeout(r, 50));
+  expect(adminCalls()).toEqual([]);
+  expect(within(palette()).queryByRole('group', { name: 'Users' })).toBeNull();
+});
+
+test('a refused users listing (403) shows Sign In to Settings, which opens the sign-in', async () => {
+  http.on('GET', '/_/api/admin/users', json({ error: 'forbidden' }, 403));
+  http.on('GET', '/_/api/admin/backends', json(BACKENDS));
+  const navigate = vi.fn();
+  renderWithQuery(
+    <NextFrame navigate={navigate} canAdmin adminSession>
+      <p>Screen</p>
+    </NextFrame>,
+  );
+  const user = userEvent.setup();
+  await user.keyboard('{Control>}k{/Control}');
+  const option = await within(palette()).findByRole('option', { name: 'Sign In to Settings' });
+  await user.click(option);
+  expect(navigate).toHaveBeenCalledWith('/_/admin/storage/backends?ui=next');
 });

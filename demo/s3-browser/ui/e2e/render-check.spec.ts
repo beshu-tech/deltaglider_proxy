@@ -2268,6 +2268,11 @@ test.describe('Go To', () => {
         await page.keyboard.press('Control+k');
         await expect(dialog.getByRole('group', { name: 'Settings' })).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `goto-admin-${tag}`);
+        // An admin session finds backends (and users) by name.
+        await page.keyboard.type('default');
+        await expect(dialog.getByRole('group', { name: 'Backends' }).getByRole('option', { name: 'default' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `goto-backends-${tag}`);
+        await dialog.getByRole('combobox', { name: 'Go To' }).fill('');
         await page.keyboard.type('backends');
         await page.keyboard.press('Enter');
         await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
@@ -2279,6 +2284,23 @@ test.describe('Go To', () => {
       });
     }
   }
+
+  test('a session that is not an administrator sends no users or backends request from Go To', async ({ page }) => {
+    const admin: string[] = [];
+    page.on('request', (r) => {
+      if (/^\/_\/api\/admin\/(users|backends)\b/.test(new URL(r.url()).pathname)) admin.push(r.url());
+    });
+    await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+    await expect(page.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+    await page.locator('#objects-main').focus();
+    await page.keyboard.press('Control+k');
+    const dialog = page.getByRole('dialog', { name: 'Go To' });
+    await expect(dialog.getByRole('option').first()).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.type('def');
+    await page.waitForTimeout(1_000);
+    expect(admin).toEqual([]);
+    await expect(dialog.getByRole('group', { name: 'Backends' })).toHaveCount(0);
+  });
 
   test('with a touch screen every row and the field have a 44 px target', async ({ browser, baseURL }) => {
     const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });

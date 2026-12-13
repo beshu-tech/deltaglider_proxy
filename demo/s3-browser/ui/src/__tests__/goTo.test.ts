@@ -37,6 +37,16 @@ describe('Go To items', () => {
 });
 
 describe('Go To sections', () => {
+  test('a refused admin listing shows Sign In to Settings under any query, never an empty list', () => {
+    const items = goToItems(src({ adminSignIn: true }));
+    expect(items.find((i) => i.id === 'signin:settings')).toMatchObject({ label: 'Sign In to Settings', href: '/_/admin/storage/backends?ui=next' });
+    for (const q of ['', 'ann', 'zzzz']) {
+      const s = goToSections(q, items, []);
+      expect(s[s.length - 1]).toMatchObject({ title: 'Users and Backends', items: [expect.objectContaining({ label: 'Sign In to Settings' })] });
+    }
+    expect(goToItems(src({ canAdmin: false, adminSignIn: true })).some((i) => i.id === 'signin:settings')).toBe(false);
+  });
+
   test('no query: Recent first (only ids that still resolve), then Buckets and Settings; never users or backends', () => {
     const items = goToItems(src({ users: [{ name: 'ann' }] }));
     const s = goToSections('', items, ['settings:access/users', 'bucket:gone', 'bucket:photos']);

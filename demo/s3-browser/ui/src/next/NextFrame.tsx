@@ -19,13 +19,15 @@ import type { NextUploads } from './useNextUploads';
  * What every screen of the new interface shares, mounted once around them: the toast
  * region, so a result that ends on any screen shows once, and Go To… with its keys.
  */
-export default function NextFrame({ uploads, navigate, canAdmin = false, includeOrigins = false, children }: {
+export default function NextFrame({ uploads, navigate, canAdmin = false, adminSession = false, includeOrigins = false, children }: {
   /** The upload queue App owns. */
   uploads?: NextUploads;
   /** The app router's navigate (full URLs). */
   navigate: (url: string, opts?: { replace?: boolean }) => void;
   /** Go To… lists the settings pages. */
   canAdmin?: boolean;
+  /** Go To… also lists users and backends (asked for only while it is open). */
+  adminSession?: boolean;
   /** The bucket listing asks for origins (the same request as the sidebar's). */
   includeOrigins?: boolean;
   children: ReactNode;
@@ -55,7 +57,7 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, include
       <FrameContext.Provider value={frame}>{children}</FrameContext.Provider>
       {goTo && (
         <RouterProvider navigate={(to: string) => navigate(to)}>
-          <GoToPalette canAdmin={canAdmin} includeOrigins={includeOrigins} onClose={() => setGoTo(false)} />
+          <GoToPalette canAdmin={canAdmin} adminSession={adminSession} includeOrigins={includeOrigins} onClose={() => setGoTo(false)} />
         </RouterProvider>
       )}
     </ToastProvider>

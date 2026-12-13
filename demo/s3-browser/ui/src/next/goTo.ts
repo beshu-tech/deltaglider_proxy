@@ -2,7 +2,7 @@
 import { ADMIN_IA } from '../components/adminNavigation';
 import type { IconName } from '../kit/Icon';
 import { recentsStore, scoreMatch } from '../paletteCommands';
-import { settingsGroups, settingsHref, switcherViews } from './settingsNav';
+import { SETTINGS_HOME, settingsGroups, settingsHref, switcherViews } from './settingsNav';
 
 export interface GoToItem {
   id: string;
@@ -29,6 +29,8 @@ export interface GoToSources {
   /** Admin session only; undefined until loaded. */
   users?: readonly { name: string }[];
   backends?: readonly { name: string }[];
+  /** The users or backends listing was refused (401 or 403): only a sign-in cures it. */
+  adminSignIn?: boolean;
   objectsHref: (bucket: string, prefix: string) => string;
 }
 
@@ -49,6 +51,7 @@ export function goToItems(src: GoToSources): GoToItem[] {
   }
   for (const u of src.users ?? []) out.push(item(`user:${u.name}`, { label: u.name, href: settingsHref({ page: 'user', name: u.name }), icon: 'settings' }));
   for (const b of src.backends ?? []) out.push(item(`backend:${b.name}`, { label: b.name, href: settingsHref({ page: 'backend', name: b.name }), icon: 'server' }));
+  if (src.adminSignIn) out.push(item('signin:settings', { label: 'Sign In to Settings', href: SETTINGS_HOME, icon: 'lock' }));
   return out;
 }
 
@@ -86,6 +89,9 @@ export function goToSections(query: string, items: GoToItem[], recentIds: readon
   }
   // With a query the section of the best match comes first, so Enter opens it.
   out.push(...matched.sort((a, b) => b.best - a.best).map((m) => m.section));
+  // A refused listing says so under any query: an empty list would read as "no users".
+  const signIn = items.filter((i) => i.id.startsWith('signin:'));
+  if (signIn.length > 0) out.push({ id: 'signin', title: 'Users and Backends', items: signIn });
   return out;
 }
 

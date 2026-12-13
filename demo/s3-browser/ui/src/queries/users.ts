@@ -22,10 +22,11 @@ import {
 } from '../adminApi';
 import { qk } from './keys';
 
-export function useUsers() {
+export function useUsers(opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: qk.users.list(),
     queryFn: getUsers,
+    enabled: opts?.enabled ?? true,
   });
 }
 
