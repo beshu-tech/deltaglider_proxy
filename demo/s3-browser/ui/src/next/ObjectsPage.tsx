@@ -186,7 +186,7 @@ function ObjectsScreen({
   };
   // A transfer of the selection, or of one row (its row menu): that row is the selection only once it runs.
   const [transfer, setTransfer] = useState<{ action: 'copy' | 'move'; row?: RowKey } | null>(null);
-  const [queued, setQueued] = useState<{ action: 'copy' | 'move'; bucket: string; prefix: string } | null>(null);
+  const [queued, setQueued] = useState<{ action: 'copy' | 'move'; bucket: string; prefix: string; done: (message: string | null) => void } | null>(null);
   const [about, setAbout] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
@@ -217,28 +217,39 @@ function ObjectsScreen({
     const choice = await question({ title: words.title, body: words.body, actionLabel: 'Replace Existing', destructive: true, extraLabel: 'Skip Existing' });
     return choice === 'action' ? 'overwrite' : choice === 'extra' ? 'skip' : 'cancel';
   };
-  const runTransfer = async (action: 'copy' | 'move', destBucket: string, destPrefix: string) => {
-    setTransfer(null);
+  // Null when the dialog can close; else the reason, which the dialog shows with the form kept.
+  const runTransfer = async (action: 'copy' | 'move', destBucket: string, destPrefix: string): Promise<string | null> => {
     try {
       const outcome = await (action === 'copy' ? s3.bulkCopy : s3.bulkMove)(destBucket, destPrefix, resolveConflicts);
+      setTransfer(null);
       toast(transferToast(outcome, () => navigate(href({ bucket: destBucket, prefix: destPrefix }))));
+      return null;
     } catch (e) {
+      if (!isSessionExpired(e) && !needsSignIn(e)) return failureText(e, `The ${action} failed`);
+      setTransfer(null);
       failed(e, `The ${action} failed`);
+      return null;
     }
   };
   useEffect(() => {
     if (!queued) return;
     setQueued(null);
-    void runTransfer(queued.action, queued.bucket, queued.prefix);
+    void runTransfer(queued.action, queued.bucket, queued.prefix).then(queued.done);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per queued transfer, with this render's selection
   }, [queued]);
-  const confirmTransfer = (destBucket: string, destPrefix: string) => {
-    if (!transfer) return;
-    if (transfer.row === undefined) return void runTransfer(transfer.action, destBucket, destPrefix);
-    setTransfer(null);
+  const confirmTransfer = (destBucket: string, destPrefix: string): Promise<string | null> => {
+    if (!transfer) return Promise.resolve(null);
+    if (transfer.row === undefined) return runTransfer(transfer.action, destBucket, destPrefix);
+    // The run reads the selection of the next render, so select the row first.
     s3.clearSelection();
     s3.toggleKey(transfer.row);
-    setQueued({ action: transfer.action, bucket: destBucket, prefix: destPrefix });
+    const { action } = transfer;
+    return new Promise((done) => setQueued({ action, bucket: destBucket, prefix: destPrefix, done }));
+  };
+  const cancelTransfer = () => {
+    // A row run that failed leaves its row selected; the user did not select it.
+    if (transfer?.row !== undefined && s3.selectedKeys.size === 1 && s3.selectedKeys.has(transfer.row)) s3.clearSelection();
+    setTransfer(null);
   };
   const runZip = async () => {
     try {
@@ -769,7 +780,9 @@ function ObjectsScreen({
           buckets={(buckets ?? []).map((b) => b.name)}
           bucket={bucket}
           prefix={prefix}
-          onCancel={() => setTransfer(null)}
+          progress={progress && progress.action === transfer.action ? bulkProgressText(progress) : undefined}
+          onCancel={cancelTransfer}
+          onStop={() => s3.cancelBulk()}
           onConfirm={confirmTransfer}
         />
       )}

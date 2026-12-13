@@ -150,8 +150,6 @@ interface WriteSite {
   name: string;
   path: RegExp;
   open: (page: Page, run: string) => Promise<{ dialog: Locator; press: Locator; field?: Locator }>;
-  /** A copy or a move: the dialog hands over to the selection bar, which shows the progress and the outcome. */
-  handsOver?: boolean;
 }
 
 /**
@@ -164,10 +162,8 @@ async function writeChecks(page: Page, site: WriteSite) {
   const typed = a.field ? await a.field.inputValue() : null;
   await a.press.click();
   await expect(page.getByText(DENIED).first(), `${site.name}: the refusal in words`).toBeVisible({ timeout: 10_000 });
-  if (!site.handsOver) {
-    await expect(a.dialog, `${site.name}: the dialog stays`).toBeVisible();
-    if (a.field) await expect(a.field, `${site.name}: the typed text stays`).toHaveValue(typed!);
-  }
+  await expect(a.dialog, `${site.name}: the dialog stays`).toBeVisible();
+  if (a.field) await expect(a.field, `${site.name}: the typed text stays`).toHaveValue(typed!);
   const notices = (await page.locator('.kit-toast').allTextContents()).filter((t) => !DENIED.test(t));
   expect.soft(notices, `${site.name}: no success notice`).not.toContainEqual(expect.stringMatching(SUCCESS));
   expect(refuse.count(), `${site.name}: one refused write`).toBe(1);
@@ -751,7 +747,6 @@ test('Objects screen: a refused, a doubled and a slow write', async ({ page, bas
     await writeChecks(page, {
       name: item,
       path: /^\/_\/api\//,
-      handsOver: true,
       open: async (p, run) => {
         await rowMenu(p, run, item);
         const dialog = p.getByRole('dialog', { name: item.replace('…', '') });
