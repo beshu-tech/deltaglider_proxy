@@ -1144,7 +1144,7 @@ test.describe('Objects workflow', () => {
         await expect(pane.getByRole('button', { name: 'Download' })).toBeVisible();
         await check(page, testInfo, `objects-preview-too-large-${tag}`);
 
-        // Upload: an existing key asks first; a file over the limit is refused; the list.
+        // Upload: an existing key asks first; a file over the limit is refused; the list; the drop target.
         await page.route('**/_/api/admin/storage/status', (r) => r.fulfill({ json: { state: 'healthy', largest_file: 1000 } }));
         await page.goto(`/_/browse/${WF}/?ui=next`);
         const chooser = page.waitForEvent('filechooser');
@@ -1164,6 +1164,17 @@ test.describe('Objects workflow', () => {
         await expect(list.getByRole('status')).toHaveText('2 files uploaded, 1 refused', { timeout: 30_000 });
         await expect(list.getByText(/This file is too large\. The limit is/)).toBeVisible();
         await check(page, testInfo, `objects-upload-list-${tag}`);
+        const main = page.getByRole('main');
+        const files = await page.evaluateHandle(() => {
+          const dt = new DataTransfer();
+          dt.items.add(new File(['x'], 'x.txt'));
+          return dt;
+        });
+        await main.dispatchEvent('dragenter', { dataTransfer: files });
+        await expect(page.locator('.next-drop')).toBeVisible();
+        await check(page, testInfo, `objects-upload-drop-${tag}`);
+        await main.dispatchEvent('dragleave', { dataTransfer: files });
+        await expect(page.locator('.next-drop')).toBeHidden();
         await page.getByRole('button', { name: 'Clear Finished' }).click();
         await expect(page.getByRole('heading', { name: 'Uploads' })).toHaveCount(0);
         expect(await (await page.request.get(`/${WF}/notes.txt`)).text(), 'Skip Existing kept the object').toBe(WF_KEYS['notes.txt']);
@@ -1284,7 +1295,7 @@ test.describe('Objects workflow', () => {
     }
   });
 
-  test('Upload: the keyboard path, Replace Existing, the leave guard, and a switch to Settings keeps the uploads', async ({ page }) => {
+  test('Upload: the keyboard path, Replace Existing, a stray drop, the leave guard, and a switch to Settings keeps the uploads', async ({ page }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`/_/browse/${WF}/?ui=next`);
@@ -1312,6 +1323,18 @@ test.describe('Objects workflow', () => {
     await remove.focus();
     await page.keyboard.press('Enter');
     await expect(remove).toHaveCount(0);
+
+    // A drop outside the folder list: prevented (the browser does not open the file) and nothing uploads.
+    const stray = await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['stray'], 'stray.txt'));
+      const ev = new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+      document.querySelector('header')!.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(stray, 'a stray drop never opens the file').toBe(true);
+    await page.waitForTimeout(500);
+    expect((await page.request.head(`/${WF}/stray.txt`)).status()).toBe(404);
 
     // A slow upload: the page asks before it closes; Settings and back keeps the row.
     const slow = await holdWrites(page, new RegExp(`^/${WF}/slow\\.txt$`), 'slow');

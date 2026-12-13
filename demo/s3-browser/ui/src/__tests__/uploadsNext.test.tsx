@@ -1,5 +1,5 @@
 // Native uploads on the Objects screen: picked files queue as rows, an existing key asks first, over-limit files never go out.
-import { act, renderHook, screen, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, renderHook, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { ApiError } from '../errorHandling';
@@ -141,3 +141,46 @@ test('the page asks before it closes while an upload runs, and not after', async
   await vi.waitFor(() => expect(leave()).toBe(false));
 });
 
+/** A dropped folder as the browser's entry API shows it: dir/ holds a.txt and sub/b.txt. */
+function folderDrop() {
+  const fileEntry = (f: File) => ({ isFile: true, isDirectory: false, name: f.name, file: (ok: (f: File) => void) => ok(f) });
+  const dirEntry = (name: string, children: unknown[]) => {
+    let read = false;
+    return { isFile: false, isDirectory: true, name, createReader: () => ({ readEntries: (ok: (e: unknown[]) => void) => {
+      const batch = read ? [] : children;
+      read = true;
+      ok(batch);
+    } }) };
+  };
+  const root = dirEntry('dir', [fileEntry(file('a.txt')), dirEntry('sub', [fileEntry(file('b.txt'))])]);
+  return { types: ['Files'], files: [], items: [{ webkitGetAsEntry: () => root }], dropEffect: 'none' };
+}
+
+test('a dropped folder keeps its relative paths under the folder on screen', async () => {
+  showObjects(DELETER, { uploads: true, s3: { prefix: 'docs/' } });
+  const main = await screen.findByRole('main');
+  await screen.findByRole('button', { name: 'Upload…' });
+  fireEvent.dragEnter(main, { dataTransfer: folderDrop() });
+  expect(await screen.findByText('Drop Files to Upload Them to docs')).toBeInTheDocument();
+  fireEvent.drop(main, { dataTransfer: folderDrop() });
+  await vi.waitFor(() => expect(uploads).toHaveLength(1));
+  act(() => uploads[0].resolve());
+  await vi.waitFor(() => expect(uploads).toHaveLength(2));
+  expect(uploads.map((u) => u.key)).toEqual(['docs/dir/a.txt', 'docs/dir/sub/b.txt']);
+  expect(screen.queryByText('Drop Files to Upload Them to docs')).toBeNull();
+});
+
+test('a drop outside the folder list, or with no write access, uploads nothing and never opens the file', async () => {
+  showObjects(READER, { uploads: true });
+  await screen.findByRole('link', { name: 'a.txt' });
+  const drop = (target: Element) => {
+    const e = createEvent.drop(target, { dataTransfer: folderDrop() });
+    fireEvent(target, e);
+    return e.defaultPrevented;
+  };
+  expect(drop(screen.getByRole('main'))).toBe(true);
+  expect(drop(screen.getByRole('banner'))).toBe(true);
+  await new Promise((r) => setTimeout(r, 50));
+  expect(uploads).toHaveLength(0);
+  expect(screen.queryByRole('heading', { name: 'Uploads' })).toBeNull();
+});

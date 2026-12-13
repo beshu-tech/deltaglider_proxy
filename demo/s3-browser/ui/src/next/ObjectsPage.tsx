@@ -51,6 +51,7 @@ import { UploadList } from './UploadList';
 import { useUploadFlow } from './useUploadFlow';
 import type { NextUploads } from './useNextUploads';
 import { useUploadLimits } from '../queries/uploadLimits';
+import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
 import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 
 declare module 'react-aria-components' {
@@ -210,6 +211,7 @@ function ObjectsScreen({
   const [filterOpen, setFilterOpen] = useState(false);
   const filterInput = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const dialogOpen = ask !== null || transfer !== null || about || share !== null || newFolder || rename !== null;
 
   const failed = (e: unknown, fallback: string) => {
@@ -234,6 +236,47 @@ function ObjectsScreen({
   });
   const picker = useRef<HTMLInputElement>(null);
   const pickFiles = () => picker.current?.click();
+  // Files dragged over the window: the content area takes the drop; anywhere else the browser must not open the file.
+  const [dragging, setDragging] = useState(false);
+  const startUpload = uploadFlow.start;
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false;
+    const onList = (t: EventTarget | null) => uploadHere && t instanceof Node && bodyRef.current?.contains(t) === true;
+    let depth = 0;
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth += 1;
+      if (uploadHere) setDragging(true);
+    };
+    const leave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragging(false);
+    };
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = onList(e.target) ? 'copy' : 'none';
+    };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDragging(false);
+      if (!onList(e.target) || !e.dataTransfer) return;
+      void collectDroppedFiles(e.dataTransfer, (paths) => toast({ title: skippedDropMessage(paths).replace(/\.$/, '') })).then(startUpload);
+    };
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('drop', drop);
+    };
+  }, [uploadHere, startUpload, toast]);
 
   const runDelete = async () => {
     try {
@@ -732,7 +775,7 @@ function ObjectsScreen({
         )}
         {writesBlocked && <Banner>Uploads and deletes in this bucket wait until its job ends</Banner>}
         {!writesBlocked && runningJobs > 0 && <Banner>A bulk job is changing this bucket</Banner>}
-        <div className="next-body">
+        <div className="next-body" ref={bodyRef}>
           {!narrowShell && <div className="next-side">{sidebar}</div>}
           {narrowShell && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
           <main id="objects-main" ref={mainRef} tabIndex={-1} className="next-main">
@@ -781,6 +824,12 @@ function ObjectsScreen({
           </main>
           {s3.inspectorObject && !selectionMode && (
             <DetailsPane key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} onShare={() => setShare(s3.inspectorObject!.key)} />
+          )}
+          {dragging && (
+            <div className="next-drop" aria-hidden="true">
+              <Icon name="upload" />
+              <span>{`Drop Files to Upload Them to ${prefix ? prefix.replace(/\/$/, '').split('/').pop() : bucket}`}</span>
+            </div>
           )}
         </div>
         {selectionMode && (

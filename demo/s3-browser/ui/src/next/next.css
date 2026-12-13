@@ -227,7 +227,7 @@
   max-height: 320px;
   object-fit: contain;
 }
-/* ── Uploads: the list above the folder ── */
+/* ── Uploads: the list above the folder, and the drop target over it ── */
 .next-uploads {
   display: flex;
   flex-direction: column;
@@ -260,4 +260,20 @@
 }
 .next-upload-bar::-moz-progress-bar {
   background: var(--kit-accent);
+}
+.next-drop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  outline: 2px dashed var(--kit-accent);
+  outline-offset: -14px;
+  background: var(--kit-bg);
+  color: var(--kit-text);
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
 }
