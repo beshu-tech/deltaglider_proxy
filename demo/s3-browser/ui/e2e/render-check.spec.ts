@@ -346,6 +346,7 @@ test.describe('Users', () => {
     for (const g of (await (await ctx.get('/_/api/admin/groups')).json()) as Array<{ id: number; name: string }>) {
       if (g.name === GROUP) await ctx.delete(`/_/api/admin/groups/${g.id}`);
     }
+    expect((await (await ctx.get('/_/api/whoami')).json()).mode).toBe('open');
     await ctx.dispose();
   });
 
