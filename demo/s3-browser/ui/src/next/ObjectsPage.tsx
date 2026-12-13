@@ -397,7 +397,7 @@ function ObjectsScreen({
       control: true,
       header: (
         <Checkbox
-          aria-label="Select All"
+          aria-label="Select all"
           isSelected={allSelected}
           isIndeterminate={s3.selectedKeys.size > 0 && !allSelected}
           isDisabled={rows.length === 0}

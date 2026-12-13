@@ -100,10 +100,10 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
         title="Storage"
         caption={baseline ? 'Later versions in this folder are stored as deltas against this file' : undefined}
       >
-        <PropertyRow label="Stored as" value={chip.label} />
+        <PropertyRow label="Stored As" value={chip.label} />
         <PropertyRow label="Size" value={formatBytes(original)} />
         <PropertyRow
-          label="On disk"
+          label="On Disk"
           value={onDisk == null ? NO_VALUE : savings.empty || baseline || savings.savedBytes === 0 ? formatBytes(onDisk) : `${formatBytes(onDisk)} · ${savings.pct.toFixed(1)}% saved`}
         />
       </BoxedGroup>
@@ -116,7 +116,7 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
           action={<IconButton label="Copy Key" icon="copy" onPress={() => void copy(key, 'Key copied')} />}
         />
         <PropertyRow label="Modified" below={modified ? relativeTime(modified) : undefined} value={modified ? new Date(modified).toLocaleString() : NO_VALUE} />
-        <PropertyRow label="Content type" below={headers['content-type'] ?? (head ? NO_VALUE : '…')} mono />
+        <PropertyRow label="Content Type" below={headers['content-type'] ?? (head ? NO_VALUE : '…')} mono />
       </BoxedGroup>
 
       <BoxedGroup title="Metadata" caption={headError ?? undefined}>
@@ -125,11 +125,11 @@ export default function DetailsPane({ object, mode, onClose, canRead }: {
         ) : (
           <>
             {userMeta.length === 0 ? (
-              <PropertyRow label="Custom metadata" value="None" />
+              <PropertyRow label="Custom Metadata" value="None" />
             ) : (
               userMeta.map(([k, v]) => <PropertyRow key={k} label={k} below={v} mono />)
             )}
-            <ExpanderRow title="DeltaGlider metadata" value={String(ownMeta.length)}>
+            <ExpanderRow title="DeltaGlider Metadata" value={String(ownMeta.length)}>
               {ownMeta.map(([k, v]) => (
                 <PropertyRow key={k} label={`dg-${k}`} below={<Breakable text={v} />} mono />
               ))}

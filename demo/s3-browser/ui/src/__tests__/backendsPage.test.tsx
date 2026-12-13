@@ -69,7 +69,7 @@ test('Default Backend: one validated write of default_backend, then Saved', asyn
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: true, warnings: [], requires_restart: false }));
   http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: true, warnings: [], requires_restart: false }));
   screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
-  const sw = await screen.findByRole('switch', { name: /Default backend/ });
+  const sw = await screen.findByRole('switch', { name: /Default Backend/ });
   expect(sw).not.toBeChecked();
   await user.click(sw);
   expect(await screen.findByText('Saved')).toBeInTheDocument();
@@ -83,7 +83,7 @@ test('Default Backend: a refused write puts the switch back and says why, with R
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: true, warnings: [], requires_restart: false }));
   http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: false, error: 'aws-dr failed its connection probe — connect timeout (nothing was changed)' }, 400));
   screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
-  const sw = await screen.findByRole('switch', { name: /Default backend/ });
+  const sw = await screen.findByRole('switch', { name: /Default Backend/ });
   await user.click(sw);
   const toast = await screen.findByText(/failed its connection probe/);
   expect(toast).toBeInTheDocument();
@@ -96,7 +96,7 @@ test('Default Backend: a change that makes writes plaintext asks first, then sen
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: false, error: 'confirm with X-DGP-Confirm-Encryption-Downgrade: route:default' }, 422));
   http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: true, warnings: [], requires_restart: false }));
   screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
-  await user.click(await screen.findByRole('switch', { name: /Default backend/ }));
+  await user.click(await screen.findByRole('switch', { name: /Default Backend/ }));
   const dialog = await screen.findByRole('alertdialog', { name: 'Make aws-dr the Default Backend?' });
   expect(dialog).toHaveTextContent('The default backend main encrypts');
   expect(http.calls.some((c) => c.method === 'PUT')).toBe(false);
@@ -146,7 +146,7 @@ test('Add Backend: the form-dialog style; Add Backend waits for a valid form; an
   expect(name).toHaveAccessibleDescription('A backend named “main” exists');
   await user.clear(name);
   await user.type(name, 'local-disk');
-  const path = within(dialog).getByRole('textbox', { name: 'Data directory' });
+  const path = within(dialog).getByRole('textbox', { name: 'Data Directory' });
   expect(path).not.toHaveAttribute('aria-invalid');
   await user.type(path, 'data');
   expect(path).toHaveAttribute('aria-invalid', 'true');
@@ -156,17 +156,17 @@ test('Add Backend: the form-dialog style; Add Backend waits for a valid form; an
   expect(add).toBeEnabled();
 
   // The default is a switch row in its own group, like every other row of the dialog.
-  const makeDefault = within(dialog).getByRole('switch', { name: /Default backend/ });
+  const makeDefault = within(dialog).getByRole('switch', { name: /Default Backend/ });
   expect(makeDefault.closest('.kit-row')).not.toBeNull();
   expect(makeDefault).not.toBeChecked();
 
   // S3: the keys are needed, and nothing says so before the user types them.
   await user.click(within(dialog).getByRole('radio', { name: /S3-compatible/ }));
   expect(add).toBeDisabled();
-  const keyId = within(dialog).getByRole('textbox', { name: 'Access key ID' });
+  const keyId = within(dialog).getByRole('textbox', { name: 'Access Key ID' });
   expect(keyId).not.toHaveAttribute('aria-invalid');
   await user.type(keyId, 'AKNEW');
-  await user.type(within(dialog).getByLabelText('Secret access key'), 'new-secret');
+  await user.type(within(dialog).getByLabelText('Secret Access Key'), 'new-secret');
   expect(add).toBeEnabled();
   await user.click(add);
   await waitFor(() => expect(http.calls.some((c) => c.method === 'POST')).toBe(true));

@@ -17,7 +17,7 @@ import { getCredentials, setCredentials } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { userPresets } from '../userPresets';
 import { relativeTime } from '../utils';
-import { ActionRow, BoxedGroup, ButtonRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
+import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
 import { Dialog } from '../kit/Dialog';
@@ -506,7 +506,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           status={switchState === 'saving' ? 'Saving…' : switchState === 'saved' ? <StatusText tone="ok">Saved</StatusText> : undefined}
         />
         <PropertyRow
-          label="Access key ID"
+          label="Access Key ID"
           mono
           value={user.access_key_id}
           action={<IconButton label="Copy Access Key ID" icon="copy" onPress={() => void copy(user.access_key_id, 'Access key ID copied')} />}
@@ -515,7 +515,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       </BoxedGroup>
 
       <BoxedGroup level={2} title="Permissions" caption={user.permissions.some((p) => p.effect === 'Deny') ? 'A deny rule wins over an allow rule' : undefined}>
-        {user.permissions.length === 0 && <PropertyRow label="No rules of its own" />}
+        {user.permissions.length === 0 && <EmptyRow>No rules of its own</EmptyRow>}
         {user.permissions.map((p, i) => {
           const deny = p.effect === 'Deny';
           const where = p.resources.join(', ');
@@ -551,7 +551,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           )
         }
       >
-        {member.length === 0 && <PropertyRow label="Not in a group" />}
+        {member.length === 0 && <EmptyRow>Not in a group</EmptyRow>}
         {member.map((g) => (
           <PropertyRow
             key={g.id}

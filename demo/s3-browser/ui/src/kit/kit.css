@@ -869,6 +869,9 @@
 }
 
 /* ── More boxed-list rows ── */
+.kit-row__empty {
+  color: var(--kit-text-secondary);
+}
 .kit-row__sub {
   color: var(--kit-text-secondary);
   font-size: 12px;

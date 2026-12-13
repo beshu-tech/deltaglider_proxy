@@ -44,12 +44,12 @@ function S3Rows({ value, onChange, errors, shown, touch, secretHelp, secretRequi
       <BoxedGroup title="Connection" captionId={connNote} caption={caption(err('endpoint') ?? err('region'), 'An empty endpoint is Amazon S3')}>
         <EntryRow label="Endpoint" mono autoFocus={autoFocus} placeholder="https://s3.example.com" value={value.endpoint} onChange={set('endpoint')} onBlur={() => touch('endpoint')} describedBy={connNote} isInvalid={Boolean(err('endpoint'))} />
         <EntryRow label="Region" mono isRequired value={value.region} onChange={set('region')} onBlur={() => touch('region')} describedBy={connNote} isInvalid={Boolean(err('region'))} />
-        <SwitchRow title="Path-style URLs" subtitle="On for MinIO, Ceph and Hetzner; off for Amazon S3" isSelected={value.forcePathStyle} onChange={set('forcePathStyle')} />
+        <SwitchRow title="Path-Style URLs" subtitle="On for MinIO, Ceph and Hetzner; off for Amazon S3" isSelected={value.forcePathStyle} onChange={set('forcePathStyle')} />
       </BoxedGroup>
       <BoxedGroup title="Credentials" captionId={keyNote} caption={caption(err('accessKeyId') ?? err('secretAccessKey'), secretHelp)}>
-        <EntryRow label="Access key ID" mono isRequired value={value.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(err('accessKeyId'))} />
+        <EntryRow label="Access Key ID" mono isRequired value={value.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(err('accessKeyId'))} />
         <EntryRow
-          label="Secret access key"
+          label="Secret Access Key"
           mono
           isRequired={secretRequired}
           password={{ showLabel: 'Show Secret Key', hideLabel: 'Hide Secret Key' }}
@@ -223,7 +223,7 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
       {kind === 'filesystem' ? (
         <BoxedGroup captionId={pathNote} caption={caption(pathShown, 'An absolute path on the proxy host')}>
           <EntryRow
-            label="Data directory"
+            label="Data Directory"
             mono
             isRequired
             placeholder="/var/lib/deltaglider/data"
@@ -249,7 +249,7 @@ export function AddBackendDialog({ existing, currentDefault, onCancel, onAdded, 
         />
       )}
       <BoxedGroup title="Routing">
-        <SwitchRow title="Default backend" subtitle="New buckets are created here" isSelected={makeDefault} onChange={setMakeDefault} />
+        <SwitchRow title="Default Backend" subtitle="New buckets are created here" isSelected={makeDefault} onChange={setMakeDefault} />
       </BoxedGroup>
       {downgrade && (
         <Callout>{`The default backend ${currentDefault.name} encrypts. This backend starts without encryption, so new writes to buckets without a backend of their own are stored as plaintext`}</Callout>

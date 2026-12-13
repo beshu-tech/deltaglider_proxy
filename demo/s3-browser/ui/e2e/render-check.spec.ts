@@ -398,7 +398,7 @@ for (const theme of THEMES) {
       await page.goto(`/_/browse/${BUCKET}/?object=notes.txt&ui=next`);
       const pane = page.getByRole('complementary', { name: 'notes.txt' });
       await expect(pane).toBeVisible({ timeout: 30_000 });
-      await expect(pane.getByText('Content type')).toBeVisible();
+      await expect(pane.getByText('Content Type')).toBeVisible();
       await check(page, testInfo, `details-${tag}`);
     });
   }
@@ -408,7 +408,7 @@ test('Objects screen: the kit handles restyle every kit surface', async ({ page 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/_/browse/${BUCKET}/?object=notes.txt&ui=next`);
   const pane = page.getByRole('complementary', { name: 'notes.txt' });
-  await expect(pane.getByText('Content type')).toBeVisible({ timeout: 30_000 });
+  await expect(pane.getByText('Content Type')).toBeVisible({ timeout: 30_000 });
   const accent = 'rebeccapurple';
   await page.addStyleTag({ content: kitThemeCss({ radius: '0', accent, font: 'serif' }) });
 
@@ -612,14 +612,14 @@ test('Objects screen: every key the shortcuts dialog lists works', async ({ page
   expect(await dialog.locator('.kit-row__label').allTextContents()).toEqual([
     'Open Settings',
     'Open Help',
-    'Show the keyboard shortcuts',
-    'Move between rows',
-    'Go to the first or the last row',
-    'Open a folder, or show the details of an object',
-    'Go up one folder',
-    'Filter this folder',
-    'Select all rows, from the table',
-    'Leave selection mode, or close the details; else go up one folder',
+    'Show Keyboard Shortcuts',
+    'Move Between Rows',
+    'Go to the First or Last Row',
+    'Open a Folder or Show Details',
+    'Go Up One Folder',
+    'Filter This Folder',
+    'Select All Rows',
+    'Leave Selection, Close Details, or Go Up',
   ]);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
@@ -909,7 +909,7 @@ test.describe('Objects states', () => {
         // The details pane: focus moves through it and never hides under it.
         await page.goto(`/_/browse/${BUCKET}/?object=notes.txt&ui=next`);
         const pane = page.getByRole('complementary', { name: 'notes.txt' });
-        await expect(pane.getByText('Content type')).toBeVisible({ timeout: 30_000 });
+        await expect(pane.getByText('Content Type')).toBeVisible({ timeout: 30_000 });
         for (const key of ['Tab', 'Shift+Tab'] as const) {
           await pane.getByRole('button', { name: 'Close Details' }).focus();
           expect.soft(await keyboardDefects(page, 60, key), `${tag}: details pane ${key} stops`).toEqual([]);
@@ -1196,7 +1196,7 @@ test.describe('Settings', () => {
         await check(page, testInfo, `remove-backend-${tag}`);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('alertdialog')).toHaveCount(0);
-        await expect(page.getByRole('switch', { name: /^Default backend/ })).not.toBeChecked();
+        await expect(page.getByRole('switch', { name: /^Default Backend/ })).not.toBeChecked();
       });
     }
   }
@@ -1231,7 +1231,7 @@ test.describe('Settings', () => {
       const dialog = p.getByRole('dialog', { name: 'Add Backend' });
       const field = dialog.getByRole('textbox', { name: 'Name' });
       await field.fill(`rc-w-${run}-${Date.now().toString(36)}`);
-      await dialog.getByRole('textbox', { name: 'Data directory' }).fill(mkdtempSync(join(tmpdir(), 'rc-fs-')));
+      await dialog.getByRole('textbox', { name: 'Data Directory' }).fill(mkdtempSync(join(tmpdir(), 'rc-fs-')));
       return { dialog, press: dialog.getByRole('button', { name: 'Add Backend' }), field };
     };
     await writeChecks(page, { name: 'Add Backend', path: /\/api\/admin\/backends$/, open: addFs });
@@ -1269,7 +1269,7 @@ test.describe('Settings', () => {
     await page.getByRole('button', { name: 'Add Backend…' }).click();
     const add = page.getByRole('dialog', { name: 'Add Backend' });
     await add.getByRole('textbox', { name: 'Name' }).fill(name);
-    await add.getByRole('textbox', { name: 'Data directory' }).fill(mkdtempSync(join(tmpdir(), 'rc-fs-')));
+    await add.getByRole('textbox', { name: 'Data Directory' }).fill(mkdtempSync(join(tmpdir(), 'rc-fs-')));
     await add.getByRole('button', { name: 'Add Backend' }).click();
     await expect(page.getByText(`Backend ${name} added`)).toBeVisible({ timeout: 30_000 });
     await page.goto(`/_/admin/storage/backends/${name}?ui=next`);
@@ -1393,7 +1393,7 @@ test.describe('Users', () => {
         // 4. The Add Permission Rule dialog, with its sentence.
         await page.getByRole('button', { name: 'Add Permission Rule…' }).click();
         const rule = page.getByRole('dialog', { name: 'Add Permission Rule' });
-        await rule.getByRole('textbox', { name: 'Bucket and prefix' }).fill('releases/firmware/widget-3000/*');
+        await rule.getByRole('textbox', { name: 'Bucket and Prefix' }).fill('releases/firmware/widget-3000/*');
         await rule.getByRole('checkbox', { name: /^Read/ }).focus();
         await page.keyboard.press('Space');
         await expect(rule).toContainText(`${CI} can read under releases/firmware/widget-3000/`);
@@ -1403,7 +1403,7 @@ test.describe('Users', () => {
         expect.soft(new Set(boxes).size, `${tag}: check boxes ${boxes.join(' / ')}`).toBe(1);
         // A placeholder is weaker than entered text and still readable (4.5:1 on the row).
         await rule.getByRole('button', { name: /^Conditions/ }).click();
-        const listPrefix = rule.getByRole('textbox', { name: 'List prefix', exact: true });
+        const listPrefix = rule.getByRole('textbox', { name: 'List Prefix', exact: true });
         await expect(listPrefix).toHaveAttribute('placeholder', 'releases/');
         const ink = await listPrefix.evaluate((el) => ({
           placeholder: getComputedStyle(el, '::placeholder').color,
@@ -1507,7 +1507,7 @@ test.describe('Users', () => {
         await page.getByRole('button', { name: 'New User' }).click();
         const dialog = page.getByRole('dialog', { name: 'New User' });
         await dialog.getByText('Enter existing keys', { exact: true }).click();
-        await expect(dialog.getByRole('textbox', { name: 'Access key ID' })).toBeVisible();
+        await expect(dialog.getByRole('textbox', { name: 'Access Key ID' })).toBeVisible();
         await check(page, testInfo, `new-user-keys-${tag}`);
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
@@ -1520,7 +1520,7 @@ test.describe('Users', () => {
         const rule = page.getByRole('dialog', { name: 'Add Permission Rule' });
         await rule.getByText('Deny', { exact: true }).click();
         await expect(rule.getByRole('radio', { name: 'Deny' })).toBeChecked();
-        await rule.getByRole('textbox', { name: 'Bucket and prefix' }).fill('releases/*');
+        await rule.getByRole('textbox', { name: 'Bucket and Prefix' }).fill('releases/*');
         await expect(rule).toContainText('A deny rule wins over an allow rule');
         await check(page, testInfo, `deny-rule-${tag}`);
         await page.keyboard.press('Escape');
@@ -1575,7 +1575,7 @@ test.describe('Users', () => {
           await throwaway(run);
           await p.getByRole('button', { name: 'Add Permission Rule…' }).click();
           const dialog = p.getByRole('dialog', { name: 'Add Permission Rule' });
-          const field = dialog.getByRole('textbox', { name: 'Bucket and prefix' });
+          const field = dialog.getByRole('textbox', { name: 'Bucket and Prefix' });
           await field.fill('releases/write-test/*');
           await dialog.getByRole('checkbox', { name: /^Read/ }).focus();
           await p.keyboard.press('Space');
@@ -1639,7 +1639,7 @@ test.describe('Users', () => {
     await page.keyboard.press('Shift+?');
     const keys = page.getByRole('alertdialog', { name: 'Keyboard Shortcuts' });
     await expect(keys).toBeVisible({ timeout: 10_000 });
-    expect(await keys.locator('.kit-row__label').allTextContents()).toEqual(['Open Settings', 'Open Help', 'Show the keyboard shortcuts', 'Undo a removal while its notice shows']);
+    expect(await keys.locator('.kit-row__label').allTextContents()).toEqual(['Open Settings', 'Open Help', 'Show Keyboard Shortcuts', 'Undo the Last Removal']);
     await page.keyboard.press('Escape');
     await expect(keys).toBeHidden();
     await page.keyboard.press('Control+z');
@@ -1685,8 +1685,8 @@ test.describe('First user', () => {
     const dialog = page.getByRole('dialog', { name: 'New User' });
     await dialog.getByRole('textbox', { name: 'Name' }).fill('rc-first');
     await dialog.getByText('Enter existing keys').click();
-    await dialog.getByRole('textbox', { name: 'Access key ID' }).fill(KEY);
-    await dialog.getByRole('textbox', { name: 'Secret access key' }).fill(SECRET);
+    await dialog.getByRole('textbox', { name: 'Access Key ID' }).fill(KEY);
+    await dialog.getByRole('textbox', { name: 'Secret Access Key' }).fill(SECRET);
     await dialog.getByRole('combobox', { name: 'Own rules' }).selectOption({ label: 'Full access (admin)' });
     await dialog.getByRole('button', { name: 'Create User' }).click();
     const secret = page.getByRole('dialog', { name: 'User Created' });

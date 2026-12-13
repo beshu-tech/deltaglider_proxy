@@ -137,6 +137,15 @@ export function PropertyRow({ label, value, below, mono, action }: {
   );
 }
 
+/** The one row of an empty list: a quiet sentence that says so. */
+export function EmptyRow({ children }: { children: string }) {
+  return (
+    <div className="kit-row">
+      <span className="kit-row__text kit-row__empty">{children}</span>
+    </div>
+  );
+}
+
 /**
  * A row that opens a dialog for its item (a rule): a leading badge, a title
  * and a quiet subtitle, and a chevron. Its visible text is its accessible name.

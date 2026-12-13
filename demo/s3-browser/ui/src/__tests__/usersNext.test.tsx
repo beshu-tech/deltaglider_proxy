@@ -90,11 +90,11 @@ test('New User: Create User is off until the form is valid; the name says why, w
   // Existing keys reveal two fields, and Create waits for them.
   await user.click(within(dialog).getByRole('radio', { name: /Enter existing keys/ }));
   expect(create).toBeDisabled();
-  await user.type(within(dialog).getByRole('textbox', { name: 'Access key ID' }), 'AKRELEASE');
-  await user.type(within(dialog).getByLabelText('Secret access key'), 'given-secret');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Access Key ID' }), 'AKRELEASE');
+  await user.type(within(dialog).getByLabelText('Secret Access Key'), 'given-secret');
   expect(create).toBeEnabled();
   await user.click(within(dialog).getByRole('radio', { name: /Generate keys/ }));
-  expect(within(dialog).queryByRole('textbox', { name: 'Access key ID' })).toBeNull();
+  expect(within(dialog).queryByRole('textbox', { name: 'Access Key ID' })).toBeNull();
 });
 
 async function createReleaseBot(user: ReturnType<typeof userEvent.setup>) {
@@ -184,7 +184,7 @@ test('Add Permission Rule: a live sentence, Add Rule off until complete, then on
   expect(add).toBeDisabled();
   expect(dialog).toHaveTextContent('Enter a bucket or prefix and select what the rule allows');
 
-  await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and prefix' }), 'releases/firmware/widget-3000/*');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' }), 'releases/firmware/widget-3000/*');
   expect(add).toBeDisabled();
   for (const a of ['List', 'Read', 'Write']) await user.click(within(dialog).getByRole('checkbox', { name: new RegExp(`^${a}`) }));
   expect(dialog).toHaveTextContent('ci-uploader can list, read and write under releases/firmware/widget-3000/');
@@ -209,10 +209,10 @@ test('a pattern the server refuses keeps Add Rule off and says why', async () =>
   screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
   await user.click(await screen.findByRole('button', { name: 'Add Permission Rule…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Add Permission Rule' });
-  await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and prefix' }), 'releases/*/x');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' }), 'releases/*/x');
   await user.click(within(dialog).getByRole('checkbox', { name: /^Read/ }));
   expect(within(dialog).getByRole('button', { name: 'Add Rule' })).toBeDisabled();
-  expect(within(dialog).getByRole('textbox', { name: 'Bucket and prefix' })).toHaveAccessibleDescription(/mid-pattern/);
+  expect(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' })).toHaveAccessibleDescription(/mid-pattern/);
 });
 
 test('Enabled applies at once; a refusal puts the switch back and offers Retry', async () => {
@@ -282,13 +282,13 @@ const sentRules = () => (http.calls.find((c) => c.method === 'PUT')?.body as { p
 
 test('rule dialog: the bucket-root list prefix shows as its own named item', async () => {
   const { dialog } = await editListPrefixes(['', 'releases/']);
-  expect(within(dialog).getByRole('switch', { name: /List the bucket root/ })).toBeChecked();
-  expect(within(dialog).getAllByRole('textbox', { name: /^List prefix/ }).map((f) => (f as HTMLInputElement).value)).toEqual(['releases/']);
+  expect(within(dialog).getByRole('switch', { name: /List the Bucket Root/ })).toBeChecked();
+  expect(within(dialog).getAllByRole('textbox', { name: /^List Prefix/ }).map((f) => (f as HTMLInputElement).value)).toEqual(['releases/']);
 });
 
 test('rule dialog: the bucket-root list prefix survives an edit of the other prefixes', async () => {
   const { user, dialog } = await editListPrefixes(['', 'releases/']);
-  await user.type(within(dialog).getAllByRole('textbox', { name: /^List prefix/ })[0], 'x');
+  await user.type(within(dialog).getAllByRole('textbox', { name: /^List Prefix/ })[0], 'x');
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
   expect(sentRules()).toEqual([{ id: 0, effect: 'Allow', actions: ['list'], resources: ['releases'], conditions: { StringLike: { 's3:prefix': ['', 'releases/x'] } } }]);
@@ -296,7 +296,7 @@ test('rule dialog: the bucket-root list prefix survives an edit of the other pre
 
 test('rule dialog: a root-only list prefix survives typing a prefix and deleting it again', async () => {
   const { user, dialog } = await editListPrefixes(['']);
-  const field = within(dialog).getAllByRole('textbox', { name: /^List prefix/ })[0];
+  const field = within(dialog).getAllByRole('textbox', { name: /^List Prefix/ })[0];
   await user.type(field, 'a');
   await user.clear(field);
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
@@ -400,8 +400,8 @@ test('Enter existing keys: the secret step has no one-time warning and closes at
   const dialog = await screen.findByRole('dialog', { name: 'New User' });
   await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'given-bot');
   await user.click(within(dialog).getByRole('radio', { name: /Enter existing keys/ }));
-  await user.type(within(dialog).getByRole('textbox', { name: 'Access key ID' }), 'AKGIVEN');
-  await user.type(within(dialog).getByLabelText('Secret access key'), 'given-secret');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Access Key ID' }), 'AKGIVEN');
+  await user.type(within(dialog).getByLabelText('Secret Access Key'), 'given-secret');
   await user.click(within(dialog).getByRole('button', { name: 'Create User' }));
   const secretStep = await screen.findByRole('dialog', { name: 'User Created' });
   expect(secretStep).not.toHaveTextContent('shows only now');

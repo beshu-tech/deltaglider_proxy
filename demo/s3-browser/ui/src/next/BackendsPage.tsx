@@ -271,17 +271,17 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
           value={<StatusText tone={state.tone}>{state.label}</StatusText>}
         />
         {health && (
-          <PropertyRow label="Last checked" value={<span title={new Date(health.probed_at * 1000).toLocaleString()}>{relativeTime(health.probed_at * 1000)}</span>} />
+          <PropertyRow label="Last Checked" value={<span title={new Date(health.probed_at * 1000).toLocaleString()}>{relativeTime(health.probed_at * 1000)}</span>} />
         )}
         {atomic && (
           <PropertyRow
-            label="Atomic writes"
+            label="Atomic Writes"
             below={b.capability?.verdict === 'cas-verified' ? undefined : (b.capability_words ?? undefined)}
             value={<StatusText tone={atomic.tone}>{atomic.label}</StatusText>}
           />
         )}
         {(b.read_only_buckets ?? []).length > 0 && (
-          <PropertyRow label="Read-only buckets" below={`${nameList(b.read_only_buckets ?? [])}: encrypted, and this backend has no atomic writes`} />
+          <PropertyRow label="Read-Only Buckets" below={`${nameList(b.read_only_buckets ?? [])}: encrypted, and this backend has no atomic writes`} />
         )}
       </BoxedGroup>
 
@@ -295,10 +295,10 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
           <>
             <PropertyRow label="Endpoint" mono={Boolean(b.endpoint)} value={b.endpoint || 'AWS default'} />
             {b.region && <PropertyRow label="Region" mono value={b.region} />}
-            <PropertyRow label="Path-style URLs" value={b.force_path_style === false ? 'Off' : 'On'} />
+            <PropertyRow label="Path-Style URLs" value={b.force_path_style === false ? 'Off' : 'On'} />
             {b.access_key_id && (
               <PropertyRow
-                label="Access key ID"
+                label="Access Key ID"
                 mono
                 value={b.access_key_id}
                 action={<IconButton label="Copy Access Key ID" icon="copy" onPress={() => void copy(b.access_key_id ?? '', 'Access key ID copied')} />}
@@ -322,7 +322,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         caption={isDefault ? 'To change the default, turn it on for a different backend' : undefined}
       >
         <SwitchRow
-          title="Default backend"
+          title="Default Backend"
           subtitle="New buckets are created here"
           isSelected={switchOn}
           isDisabled={isDefault}
@@ -343,9 +343,9 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
       </BoxedGroup>
 
       <BoxedGroup level={2} title="Encryption">
-        <PropertyRow label="New writes" below={backendBucketCountText(encryptionCounts) ?? undefined} value={encryptionWords(enc)} />
+        <PropertyRow label="New Writes" below={backendBucketCountText(encryptionCounts) ?? undefined} value={encryptionWords(enc)} />
         {enc.mode === 'aes256-gcm-proxy' && enc.key_id && <PropertyRow label="Key ID" mono value={enc.key_id} />}
-        {enc.mode === 'sse-kms' && enc.kms_key_id && <PropertyRow label="KMS key" mono below={enc.kms_key_id} />}
+        {enc.mode === 'sse-kms' && enc.kms_key_id && <PropertyRow label="KMS Key" mono below={enc.kms_key_id} />}
         <LinkRow {...CLASSIC_BACKENDS} title="Change Encryption" subtitle="On the classic Backends page, with a review of the objects it converts" />
       </BoxedGroup>
 

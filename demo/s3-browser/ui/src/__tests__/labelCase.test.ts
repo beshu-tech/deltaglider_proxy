@@ -1,5 +1,4 @@
-// HIG capitalization of src/next labels: header case for titles, buttons, menu items, column
-// headers and group headings; sentence case for row and field labels and dropdown and radio options.
+// HIG capitalization of src/next labels (gnome-hig-web writing-visual.md, "Capitalization"), by component type.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -7,24 +6,29 @@ import { expect, test } from 'vitest';
 const NEXT = join(__dirname, '..', 'next');
 const SMALL = new Set(['a', 'an', 'the', 'and', 'but', 'or', 'nor', 'for', 'to', 'of', 'in', 'on', 'at', 'by', 'as', 'via', 'per']);
 const PROPER = new Set(['DeltaGlider', 'Settings', 'Objects', 'Help', 'Ctrl', 'Home', 'End', 'Enter', 'Backspace', 'Esc', 'Undo']);
-const SENTENCE_PROPS: Record<string, string[]> = {
-  EntryRow: ['label'],
-  SelectRow: ['title'],
-  SwitchRow: ['title'],
-  PropertyRow: ['label'],
-  ExpanderRow: ['title'],
-  RadioRows: ['label'],
-};
-const HEADER_PROPS: Record<string, string[]> = {
-  ActionRow: ['label'],
-  ButtonRow: ['title'],
-  LinkRow: ['title'],
-  BoxedGroup: ['title'],
-  Dialog: ['title', 'actionLabel'],
-  ActionDialog: ['title'],
-  Placeholder: ['title'],
-  IconButton: ['label'],
-  MenuButton: ['label', 'text'],
+type Case = 'header' | 'sentence';
+/** Component → prop → case. The skill's table, per kind of control. */
+const RULES: Record<string, Record<string, Case>> = {
+  // Header: view and dialog titles, buttons, menu items, switch labels, text-field labels, tooltips.
+  Dialog: { title: 'header', actionLabel: 'header' },
+  ActionDialog: { title: 'header' },
+  Placeholder: { title: 'header' },
+  BoxedGroup: { title: 'header' },
+  ActionRow: { label: 'header' },
+  ButtonRow: { title: 'header' },
+  LinkRow: { title: 'header' },
+  IconButton: { label: 'header' },
+  MenuButton: { label: 'header', text: 'header' },
+  SwitchRow: { title: 'header' },
+  EntryRow: { label: 'header' },
+  // A read-only field reads as its editable twin; an expander row is one of them that opens.
+  PropertyRow: { label: 'header' },
+  ExpanderRow: { title: 'header' },
+  // The name of a radio group repeats its group heading.
+  RadioRows: { label: 'header' },
+  // Sentence: checkbox and radio labels, dropdown labels and items.
+  SelectRow: { title: 'sentence' },
+  Checkbox: { 'aria-label': 'sentence' },
 };
 
 /** Words of a label that may be checked: no code, no numbers, no placeholders. */
@@ -53,7 +57,7 @@ export function sentenceCaseError(text: string): string | null {
   const words = parts(text);
   for (const [i, w] of words.entries()) {
     for (const p of w.split('-').slice(i === 0 ? 1 : 0)) {
-      if (!/^[A-Z]/.test(p) || acronym(p) || PROPER.has(p) || /[A-Z]/.test(p.slice(1))) continue;
+      if (!/^[A-Z]/.test(p) || p === 'X' || acronym(p) || PROPER.has(p) || /[A-Z]/.test(p.slice(1))) continue;
       return `"${text}": "${p}" takes no capital (sentence case)`;
     }
   }
@@ -90,13 +94,34 @@ function topLevel(tag: string): string {
   return out;
 }
 
-/** Plain string values of the named props of every `<Component` in the source. */
+/** The texts an expression can give: its string literals; a `${…}` in a template reads as the word X. */
+function literals(expr: string): string[] {
+  if (/<[A-Za-z]/.test(expr)) return [];
+  const out: string[] = [];
+  for (const m of expr.matchAll(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|`([^`]*)`/g)) {
+    // A literal in a comparison is a value, not a text.
+    if (/(?:[=!]==?|case)$/.test(expr.slice(0, m.index).trimEnd())) continue;
+    const text = m[1] ?? m[2] ?? m[3].replace(/\$\{[^}]*\}/g, 'X');
+    if (/[A-Za-z]{2}/.test(text)) out.push(text);
+  }
+  return out;
+}
+
+/** The texts of the named props of every `<Component` in the source: plain strings and literals in `{…}`. */
 function propStrings(src: string, component: string, props: string[]): string[] {
   const out: string[] = [];
   for (const m of src.matchAll(new RegExp(`<${component}\\b`, 'g'))) {
-    const tag = topLevel(src.slice(m.index, tagEnd(src, m.index)));
+    const raw = src.slice(m.index, tagEnd(src, m.index));
+    const tag = topLevel(raw);
     for (const p of props)
-      for (const v of tag.matchAll(new RegExp(`\\b${p}=(?:"([^"]*)"|\\{'([^']*)'\\}|\\{"([^"]*)"\\})`, 'g'))) out.push(v[1] ?? v[2] ?? v[3]);
+      for (const v of tag.matchAll(new RegExp(`(?:^|[^\\w-])${p}=(?:"([^"]*)"|\\{)`, 'g'))) {
+        if (v[1] !== undefined) {
+          out.push(v[1]);
+          continue;
+        }
+        const open = v.index + v[0].length - 1;
+        out.push(...literals(raw.slice(open + 1, tag.indexOf('}', open))));
+      }
   }
   return out;
 }
@@ -112,7 +137,7 @@ function buttonTexts(src: string): string[] {
   return out;
 }
 
-/** `label: '…'` of object literals: a menu entry or a column (header), or an option (sentence). */
+/** `label: '…'` of object literals: a menu entry or a column (header), or a radio, check or dropdown option (sentence). */
 function objectLabels(src: string): Array<{ text: string; kind: 'header' | 'sentence' }> {
   const out: Array<{ text: string; kind: 'header' | 'sentence' }> = [];
   for (const m of src.matchAll(/\blabel: '([^']+)'/g)) {
@@ -125,10 +150,16 @@ function objectLabels(src: string): Array<{ text: string; kind: 'header' | 'sent
   return out;
 }
 
+/** `what: '…'` of a keyboard shortcut: the label of its row (header). */
+function shortcutLabels(src: string): string[] {
+  return [...src.matchAll(/\bwhat: '([^']+)'/g)].map((m) => m[1]);
+}
+
 function offences(src: string): string[] {
   const errors: Array<string | null> = [];
-  for (const [c, props] of Object.entries(SENTENCE_PROPS)) errors.push(...propStrings(src, c, props).map(sentenceCaseError));
-  for (const [c, props] of Object.entries(HEADER_PROPS)) errors.push(...propStrings(src, c, props).map(headerCaseError));
+  errors.push(...shortcutLabels(src).map(headerCaseError));
+  for (const [c, props] of Object.entries(RULES))
+    for (const [p, kind] of Object.entries(props)) errors.push(...propStrings(src, c, [p]).map(kind === 'header' ? headerCaseError : sentenceCaseError));
   errors.push(...buttonTexts(src).map(headerCaseError));
   errors.push(...objectLabels(src).map((l) => (l.kind === 'header' ? headerCaseError(l.text) : sentenceCaseError(l.text))));
   return errors.filter((e): e is string => e !== null);
@@ -139,24 +170,32 @@ test('the case rules', () => {
   expect(headerCaseError('Copy 7-Day Link')).toBeNull();
   expect(headerCaseError('Path-style URLs')).not.toBeNull();
   expect(headerCaseError('Keyboard shortcuts')).not.toBeNull();
-  expect(sentenceCaseError('Access key ID')).toBeNull();
-  expect(sentenceCaseError('DeltaGlider metadata')).toBeNull();
-  expect(sentenceCaseError('Path-Style URLs')).not.toBeNull();
-  expect(sentenceCaseError('Default Backend')).not.toBeNull();
+  expect(headerCaseError('Path-Style URLs')).toBeNull();
+  expect(headerCaseError('Access Key ID')).toBeNull();
+  expect(sentenceCaseError('Own rules')).toBeNull();
+  expect(sentenceCaseError('Generate Keys')).not.toBeNull();
 });
 
 test('the guard reads row labels, buttons, menu entries and options', () => {
-  expect(offences('<SwitchRow title="Default Backend" isSelected />')).toHaveLength(1);
-  expect(offences('<ExpanderRow title="DeltaGlider Metadata" value={x}>')).toHaveLength(1);
+  expect(offences('<SwitchRow title="Default backend" isSelected />')).toHaveLength(1);
+  expect(offences('<EntryRow label="Access key ID" value={v} />')).toHaveLength(1);
+  expect(offences('<PropertyRow label="Content type" value={v} />')).toHaveLength(1);
+  expect(offences('<SelectRow title="Own Rules" value={v} />')).toHaveLength(1);
+  expect(offences('<Checkbox aria-label="Select All" />')).toHaveLength(1);
+  expect(offences('<SwitchRow title="Default Backend" isSelected />')).toEqual([]);
+  expect(offences("<EntryRow label={i === 0 ? 'Bucket and prefix' : `Bucket and Prefix ${i + 1}`} />")).toHaveLength(1);
+  expect(offences('<BoxedGroup title={`Keys for ${user}`}>')).toEqual([]);
+  expect(offences("<ActionDialog title={action === 'copy' ? 'Copy To' : 'Move To'}>")).toEqual([]);
   expect(offences('<Button onPress={() => go()}>Show all</Button>')).toHaveLength(1);
   expect(offences("{ id: 'x', label: 'Copy path', onAction: () => 1 }")).toHaveLength(1);
   expect(offences("{ value: 'a', label: 'Generate Keys' }")).toHaveLength(1);
+  expect(offences("{ keys: ['/'], what: 'Filter this folder' }")).toHaveLength(1);
 });
 
 test('the guard reaches the labels of the real screens', () => {
   const read = (f: string) => readFileSync(join(NEXT, f), 'utf8');
   expect(propStrings(read('UsersPage.tsx'), 'ActionRow', ['label'])).toContain('Rotate Secret Key…');
-  expect(propStrings(read('DetailsPane.tsx'), 'PropertyRow', ['label'])).toContain('Content type');
+  expect(propStrings(read('DetailsPane.tsx'), 'PropertyRow', ['label'])).toContain('Content Type');
   expect(buttonTexts(read('ObjectsPage.tsx'))).toContain('Copy To…');
   expect(objectLabels(read('ObjectsPage.tsx'))).toContainEqual({ text: 'Copy Path', kind: 'header' });
   expect(objectLabels(read('UserDialogs.tsx'))).toContainEqual({ text: 'Generate keys', kind: 'sentence' });

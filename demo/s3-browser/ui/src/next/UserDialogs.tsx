@@ -75,13 +75,13 @@ function SecretKeys({ keys, onSaved }: { keys: CreatedKeys; onSaved: () => void 
     <>
       <BoxedGroup title={`Keys for ${keys.user}`} caption={keys.typed ? undefined : 'A lost secret key cannot be shown again. Rotate it on the user page to get a new one'}>
         <PropertyRow
-          label="Access key ID"
+          label="Access Key ID"
           mono
           below={<Breakable text={keys.accessKeyId} />}
           action={<IconButton label="Copy Access Key ID" icon="copy" onPress={() => void copy(keys.accessKeyId, 'Access key ID copied')} />}
         />
         <PropertyRow
-          label="Secret access key"
+          label="Secret Access Key"
           mono
           below={shown ? <Breakable text={keys.secret} /> : <><span aria-hidden="true">{MASK}</span><span className="kit-sr-only">Hidden</span></>}
           action={
@@ -265,16 +265,16 @@ export function NewUserDialog({ users, groups, presets, firstUser, create, onClo
 
       <section className="kit-group">
         <h3 className="kit-group__title">Access Keys</h3>
-        <RadioRows label="Access keys" value={form.keys} onChange={set('keys')} options={[...KEY_CHOICES]} />
+        <RadioRows label="Access Keys" value={form.keys} onChange={set('keys')} options={[...KEY_CHOICES]} />
       </section>
       {form.keys === 'existing' && (
         <BoxedGroup
           captionId={keyNote}
           caption={keyError ? <StatusText tone="bad">{keyError}</StatusText> : 'The keys the client already uses'}
         >
-          <EntryRow label="Access key ID" mono isRequired value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
+          <EntryRow label="Access Key ID" mono isRequired value={form.accessKeyId} onChange={set('accessKeyId')} onBlur={() => touch('accessKeyId')} describedBy={keyNote} isInvalid={Boolean(shown('accessKeyId', errors.accessKeyId))} />
           <EntryRow
-            label="Secret access key"
+            label="Secret Access Key"
             mono
             password={{ showLabel: 'Show Secret Key', hideLabel: 'Hide Secret Key' }}
             value={form.secretKey}
@@ -432,7 +432,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
         {resources.map((r, i) => (
           <EntryRow
             key={i}
-            label={i === 0 ? 'Bucket and prefix' : `Bucket and prefix ${i + 1}`}
+            label={i === 0 ? 'Bucket and Prefix' : `Bucket and Prefix ${i + 1}`}
             mono
             autoFocus={i === 0 && !initial}
             value={r}
@@ -476,7 +476,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
       <BoxedGroup>
         <ExpanderRow title="Conditions" value={conditionCount === 0 ? 'None' : String(conditionCount)}>
           <EntryRow
-            label="Source addresses"
+            label="Source Addresses"
             mono
             placeholder="10.0.0.0/8, 192.168.0.0/16"
             value={ipText}
@@ -486,7 +486,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
             }}
           />
           <SwitchRow
-            title="List the bucket root"
+            title="List the Bucket Root"
             subtitle="The empty prefix: listing starts at the top of the bucket"
             isSelected={prefixes.includeRoot}
             onChange={(on) => setPrefixState(prefixes.rows, on)}
@@ -494,7 +494,7 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
           {prefixes.rows.map((row, i) => (
             <EntryRow
               key={row.id}
-              label={i === 0 ? 'List prefix' : `List prefix ${i + 1}`}
+              label={i === 0 ? 'List Prefix' : `List Prefix ${i + 1}`}
               mono
               placeholder="releases/"
               value={row.text}
