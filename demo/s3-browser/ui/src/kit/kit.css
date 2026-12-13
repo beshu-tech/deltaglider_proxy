@@ -25,6 +25,12 @@
   white-space: nowrap;
   min-width: 0;
 }
+/* Keyboard focus shows a cut text in full, as the hover title does for the pointer. */
+:focus-visible .kit-truncate,
+.kit-truncate:focus-visible {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .kit-mono {
   font-family: var(--kit-font-mono);
   word-spacing: normal;
