@@ -1,3 +1,5 @@
+import { useEffect, useRef, type RefObject } from 'react';
+
 /**
  * Where focus goes back to when a layer that opens now (a mode, a pane)
  * closes: the focused element, or for a menu item the button of its menu.
@@ -10,6 +12,100 @@ export function focusOpener(): HTMLElement | null {
 }
 
 /** Give focus back to `opener` when it is still in the page, else to `fallback`. */
-export function returnFocus(opener: HTMLElement | null, fallback: HTMLElement | null) {
-  (opener?.isConnected ? opener : fallback)?.focus();
+export function returnFocus(opener: HTMLElement | null, fallback: HTMLElement | null | (() => boolean)) {
+  if (opener?.isConnected) opener.focus();
+  else if (typeof fallback === 'function') fallback();
+  else fallback?.focus();
+}
+
+/** A row of a list or a table: the unit that a delete removes. */
+const ROW = 'tr, .kit-row';
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function controlsOf(row: Element): HTMLElement[] {
+  if (row.matches(FOCUSABLE)) return [row as HTMLElement];
+  return [...row.querySelectorAll<HTMLElement>(FOCUSABLE)];
+}
+
+function rowsOf(parent: Element): Element[] {
+  return [...parent.children].filter((c) => c.matches(ROW));
+}
+
+/** Where the focused control was: its row, the row's place in its list, and the control's place in the row. */
+interface FocusPlace {
+  el: HTMLElement;
+  row: Element | null;
+  parent: Element | null;
+  pos: number;
+  index: number;
+}
+
+function placeOf(el: HTMLElement): FocusPlace {
+  const row = el.closest(ROW);
+  const parent = row?.parentElement ?? null;
+  return { el, row, parent, pos: parent && row ? rowsOf(parent).indexOf(row) : -1, index: row ? controlsOf(row).indexOf(el) : -1 };
+}
+
+function lost(): boolean {
+  const a = document.activeElement;
+  return a === null || a === document.body || !a.isConnected;
+}
+
+/** The control that takes focus after `place.el` left: the same control of its row, of the row now at its place, of the row before, else the first left in `root`. */
+function neighbourOf(place: FocusPlace, root: HTMLElement): HTMLElement | null {
+  const pick = (row: Element | undefined | null) => {
+    if (!row?.isConnected) return null;
+    const controls = controlsOf(row);
+    return controls[Math.min(Math.max(place.index, 0), controls.length - 1)] ?? null;
+  };
+  if (place.row?.isConnected) return pick(place.row);
+  if (place.parent?.isConnected && place.pos >= 0) {
+    const rows = rowsOf(place.parent);
+    const found = pick(rows[place.pos]) ?? pick(rows[place.pos - 1]);
+    if (found) return found;
+  }
+  return root.querySelector<HTMLElement>(FOCUSABLE) ?? root.querySelector<HTMLElement>('h1[tabindex="-1"]');
+}
+
+/** A control removed from `root` hands focus to a near neighbour, never to <body>.
+ *  `rescue()` does it on demand (selection mode ends after a delete) and says if it did. */
+export function useFocusKeeper(root: RefObject<HTMLElement | null>): { rescue: () => boolean } {
+  const last = useRef<FocusPlace | null>(null);
+  const rescue = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    const node = root.current;
+    if (!node) return;
+    rescue.current = () => {
+      const place = last.current;
+      if (!place || place.el.isConnected) return false;
+      const target = neighbourOf(place, node);
+      if (!target) return false;
+      last.current = null;
+      target.focus();
+      return document.activeElement === target;
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement && e.target !== node) last.current = placeOf(e.target);
+    };
+    // A blur to nowhere (a press on empty space) forgets the place: only a removal moves focus.
+    const onFocusOut = (e: FocusEvent) => {
+      const el = e.target;
+      queueMicrotask(() => {
+        if (el instanceof HTMLElement && el.isConnected && lost() && last.current?.el === el) last.current = null;
+      });
+    };
+    const watcher = new MutationObserver(() => {
+      if (lost()) rescue.current();
+    });
+    node.addEventListener('focusin', onFocusIn);
+    node.addEventListener('focusout', onFocusOut);
+    watcher.observe(node, { childList: true, subtree: true });
+    return () => {
+      node.removeEventListener('focusin', onFocusIn);
+      node.removeEventListener('focusout', onFocusOut);
+      watcher.disconnect();
+    };
+  }, [root]);
+  const api = useRef({ rescue: () => rescue.current() });
+  return api.current;
 }

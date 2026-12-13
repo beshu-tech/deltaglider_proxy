@@ -11,6 +11,7 @@ import { useIamMode } from '../queries/config';
 import { IconButton } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
+import { useFocusKeeper } from '../kit/focus';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { TopBar, ViewSwitcher } from '../kit/Shell';
@@ -56,6 +57,8 @@ function SettingsScreen({ route, search = '', version, navigate, onLogout, onSho
   const [about, setAbout] = useState(false);
   const [creatingUser, setCreatingUser] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
+  // A removed row (a user, a rule, a group) hands focus to its neighbour.
+  useFocusKeeper(mainRef);
 
   // A new page: the drawer and the dialogs close, and focus goes to the view's heading.
   const place = settingsPath(route);

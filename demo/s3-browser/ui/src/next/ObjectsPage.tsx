@@ -30,7 +30,7 @@ import { DataTable, type Column } from '../kit/DataTable';
 import { paneMode, type MenuEntry, type TableSort } from '../kit/logic';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
-import { focusOpener, returnFocus } from '../kit/focus';
+import { focusOpener, returnFocus, useFocusKeeper } from '../kit/focus';
 import { Icon, LeaveMark } from '../kit/Icon';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
@@ -290,15 +290,20 @@ function ObjectsScreen({
     mainRef.current?.focus();
   }, [place]);
 
-  // Selection mode gives focus back to what started it (a box, a row menu) when it ends.
+  // A deleted row hands focus to its neighbour; selection mode gives it back to what started it.
+  const keeper = useFocusKeeper(mainRef);
   const selectionOpener = useRef<HTMLElement | null>(null);
   const wasSelecting = useRef(false);
   useEffect(() => {
     if (selectionMode === wasSelecting.current) return;
     wasSelecting.current = selectionMode;
     if (selectionMode) selectionOpener.current = focusOpener();
-    else returnFocus(selectionOpener.current, mainRef.current);
-  }, [selectionMode]);
+    else
+      returnFocus(selectionOpener.current, () => {
+        if (!keeper.rescue()) mainRef.current?.focus();
+        return true;
+      });
+  }, [selectionMode, keeper]);
 
   const onTableKeyDown = (e: ReactKeyboardEvent) => {
     if (isCommandCombo(e) && e.key.toLowerCase() === 'a' && !isTypingTarget(e.target)) {

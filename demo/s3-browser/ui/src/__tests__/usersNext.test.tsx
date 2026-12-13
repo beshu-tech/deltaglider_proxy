@@ -1,8 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement } from 'react';
+import { useRef, type ReactElement, type ReactNode } from 'react';
 import { RouterProvider } from 'react-aria-components';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { useFocusKeeper } from '../kit/focus';
 import { ToastProvider } from '../kit/Toast';
 import { UserDetail, UsersList } from '../next/UsersPage';
 import { json, mockFetch } from '../test/fetchMock';
@@ -408,4 +409,31 @@ test('Enter existing keys: the secret step has no one-time warning and closes at
   await user.click(within(secretStep).getByRole('button', { name: 'Close' }));
   expect(screen.queryByRole('dialog', { name: 'Close Without the Secret Key?' })).toBeNull();
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+/** The Settings main region: it keeps focus off <body> when a row goes. */
+function Kept({ children }: { children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  useFocusKeeper(root);
+  return <div ref={root}>{children}</div>;
+}
+
+test('Delete User from the row menu: focus goes to the next row, not to the page body', async () => {
+  const user = userEvent.setup();
+  let deleted = false;
+  http.on('GET', '/_/api/admin/users', () => json(deleted ? [DANA] : [CI, DANA]));
+  http.on('DELETE', '/_/api/admin/users/3', () => {
+    deleted = true;
+    return new Response(null, { status: 204 });
+  });
+  screenOf(
+    <Kept>
+      <UsersList search="" navigate={navigate} onSessionExpired={vi.fn()} creating={false} onCreatingChange={vi.fn()} />
+    </Kept>,
+  );
+  await user.click(await screen.findByRole('button', { name: 'ci-uploader Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Delete User…' }));
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete User' }));
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'ci-uploader' })).toBeNull());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'dana Menu' })).toHaveFocus());
 });
