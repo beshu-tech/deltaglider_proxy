@@ -317,3 +317,76 @@ test('rule dialog: Save of an untouched rule sends the same rule', async () => {
   await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
   expect(sentRules()).toEqual([{ ...rule, id: 0 }]);
 });
+
+// The list can refetch while a rule dialog is open: the dialog acts on the rule it opened, found by content.
+const RULE_A = { id: 21, effect: 'Allow', actions: ['read'], resources: ['releases/*'] };
+const RULE_B = { id: 22, effect: 'Allow', actions: ['list'], resources: ['downloads'] };
+const RULE_X = { id: 23, effect: 'Deny', actions: ['delete'], resources: ['releases/*'] };
+
+async function openRuleB() {
+  const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/users', json([{ ...CI, permissions: [RULE_A, RULE_B] }, DANA]));
+  http.on('PUT', '/_/api/admin/users/3', json(CI));
+  const view = screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: /downloads/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Permission Rule' });
+  return { user, dialog, refetchWith: async (perms: unknown[]) => {
+    http.on('GET', '/_/api/admin/users', json([{ ...CI, permissions: perms }, DANA]));
+    await view.client.refetchQueries();
+  } };
+}
+
+test('rule dialog: Save after a refetch changes the rule it opened, not the one now at its index', async () => {
+  const { user, dialog, refetchWith } = await openRuleB();
+  await refetchWith([RULE_X, RULE_A, RULE_B]);
+  await user.click(within(dialog).getByRole('checkbox', { name: /^Read/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
+  expect(sentRules()).toEqual([
+    { ...RULE_X, id: 0 },
+    { ...RULE_A, id: 0 },
+    { ...RULE_B, id: 0, actions: ['list', 'read'] },
+  ]);
+});
+
+test('rule dialog: Remove after a refetch removes the rule it opened', async () => {
+  const { user, dialog, refetchWith } = await openRuleB();
+  await refetchWith([RULE_X, RULE_A, RULE_B]);
+  await user.click(within(dialog).getByRole('button', { name: 'Remove Rule' }));
+  await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
+  expect(sentRules()).toEqual([{ ...RULE_X, id: 0 }, { ...RULE_A, id: 0 }]);
+});
+
+test('rule dialog: when the opened rule is gone, Save refuses and says why', async () => {
+  const { user, dialog, refetchWith } = await openRuleB();
+  await refetchWith([RULE_A]);
+  await user.click(within(dialog).getByRole('checkbox', { name: /^Read/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('This rule changed or was removed since the dialog opened. Cancel, and open the rule again');
+  expect(http.calls.some((c) => c.method === 'PUT')).toBe(false);
+});
+
+test('Remove Rule applies at once; Undo writes the rules back while they are still the ones the removal left', async () => {
+  const { user, dialog } = await openRuleB();
+  http.on('PUT', '/_/api/admin/users/3', () => {
+    http.on('GET', '/_/api/admin/users', json([{ ...CI, permissions: [RULE_A] }, DANA]));
+    return json(CI);
+  });
+  await user.click(within(dialog).getByRole('button', { name: 'Remove Rule' }));
+  await user.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText('Permission rule restored')).toBeInTheDocument();
+  const puts = http.callsTo('PUT', '/_/api/admin/users/3').map((c) => c.body);
+  expect(puts).toEqual([{ permissions: [{ ...RULE_A, id: 0 }] }, { permissions: [{ ...RULE_A, id: 0 }, { ...RULE_B, id: 0 }] }]);
+});
+
+test('Undo of a rule removal writes nothing when the rules changed since the removal', async () => {
+  const { user, dialog } = await openRuleB();
+  http.on('PUT', '/_/api/admin/users/3', () => {
+    http.on('GET', '/_/api/admin/users', json([{ ...CI, permissions: [RULE_A, RULE_X] }, DANA]));
+    return json(CI);
+  });
+  await user.click(within(dialog).getByRole('button', { name: 'Remove Rule' }));
+  await user.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText('The rules changed since the removal, so nothing was restored')).toBeInTheDocument();
+  expect(http.callsTo('PUT', '/_/api/admin/users/3')).toHaveLength(1);
+});

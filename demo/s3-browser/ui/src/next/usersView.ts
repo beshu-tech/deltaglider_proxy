@@ -168,6 +168,13 @@ export function sameRules(a: IamPermission[], b: IamPermission[]): boolean {
   return key(a) === key(b);
 }
 
+/** Where a rule held since its dialog opened is now, found by content (the list can refetch); -1 when gone. */
+export function ruleIndex(perms: IamPermission[], held: IamPermission): number {
+  return perms.findIndex((p) => sameRules([p], [held]));
+}
+
+export const RULE_GONE = 'This rule changed or was removed since the dialog opened. Cancel, and open the rule again';
+
 /** The server's access-key-ID rule (`iam::keygen::access_key_id_is_valid`): ASCII, no spaces, not empty. */
 export function accessKeyIdError(id: string): string | null {
   if (id === '') return 'Enter the access key ID';

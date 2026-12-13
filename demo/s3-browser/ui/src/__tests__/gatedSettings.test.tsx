@@ -31,3 +31,18 @@ test('the new Settings screen asks for the admin password before it calls the ad
   await user.click(screen.getByRole('button', { name: 'Sign In' }));
   expect(await screen.findByRole('heading', { level: 1, name: 'Backends' })).toBeInTheDocument();
 });
+
+test.each([
+  ['a file-browser session', { valid: true, admin_gui: false }],
+  ['an admin-GUI session whose user lost admin', { valid: true, admin_gui: true }],
+])('an IAM user who is not an admin, with %s, gets Access Denied on the new Settings screen and no admin request', async (_name, session) => {
+  http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: { name: 'dana', access_key_id: 'AKDANA', is_admin: false, permissions: [] } }));
+  http.on('GET', '/_/api/admin/session', json(session));
+  renderWithQuery(
+    <GatedSettingsScreen route={{ page: 'users' }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
+  );
+  expect(await screen.findByText('Access Denied')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Admin password')).toBeNull();
+  expect(screen.queryByRole('heading', { level: 1, name: 'Users' })).toBeNull();
+  expect(http.calls.filter((c) => c.path.startsWith('/_/api/admin/') && c.path !== '/_/api/admin/session')).toEqual([]);
+});

@@ -40,7 +40,9 @@ import {
   groupSubtitle,
   normalizeRules,
   parseUsersQuery,
+  RULE_GONE,
   ruleActionsText,
+  ruleIndex,
   sameRules,
   sqliteUtc,
   startingAccessText,
@@ -282,7 +284,8 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 }
 
 type SwitchState = 'idle' | 'saving' | 'saved';
-type RuleEdit = { index: number | null } | null;
+// The rule as it was when its dialog opened (null: a new rule).
+type RuleEdit = { held: IamPermission | null } | null;
 
 /** Settings › Users › one user: Account, Permissions, Groups, Delete. */
 export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { name: string }) {
@@ -366,15 +369,20 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     }
   };
 
-  const removeRule = async (index: number) => {
+  const removeRule = async (held: IamPermission) => {
     setRuleEdit(null);
+    const index = ruleIndex(user.permissions, held);
+    if (index === -1) {
+      toast({ title: 'The rule changed or was removed since the dialog opened, so nothing was removed' });
+      return;
+    }
     const before = normalizeRules(user.permissions);
     const after = withoutRule(user.permissions, index);
     try {
       await saveRules(after);
       toast({ title: 'Permission rule removed', action: { label: 'Undo', undo: true, onAction: () => void restoreRules(before, after) } });
     } catch (e) {
-      failed(e, 'The proxy did not remove the rule', () => void removeRule(index));
+      failed(e, 'The proxy did not remove the rule', () => void removeRule(held));
     }
   };
 
@@ -436,7 +444,6 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   };
 
   const created = sqliteUtc(user.created_at);
-  const editing = ruleEdit ? (ruleEdit.index === null ? null : user.permissions[ruleEdit.index]) : undefined;
   return (
     <>
       <ReadOnlyBanner declarative={iamMode === 'declarative'} loadError={loadError} />
@@ -480,12 +487,12 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
               leading={<Badge tone={deny ? 'bad' : 'ok'}>{deny ? 'Deny' : 'Allow'}</Badge>}
               title={<span className="kit-mono">{where}</span>}
               subtitle={ruleActionsText(p)}
-              onPress={() => setRuleEdit({ index: i })}
+              onPress={() => setRuleEdit({ held: p })}
               isDisabled={readOnly}
             />
           );
         })}
-        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => setRuleEdit({ index: null })} />}
+        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => setRuleEdit({ held: null })} />}
       </BoxedGroup>
 
       <BoxedGroup
@@ -522,17 +529,19 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         </BoxedGroup>
       )}
 
-      {ruleEdit && editing !== undefined && (
+      {ruleEdit && (
         <PermissionRuleDialog
           subject={user.name}
-          initial={editing}
+          initial={ruleEdit.held}
           onCancel={() => setRuleEdit(null)}
           onSessionExpired={onSessionExpired}
-          onRemove={ruleEdit.index === null ? undefined : () => void removeRule(ruleEdit.index as number)}
+          onRemove={ruleEdit.held === null ? undefined : () => void removeRule(ruleEdit.held as IamPermission)}
           save={async (rule) => {
-            await saveRules(withRule(user.permissions, ruleEdit.index, rule));
+            const at = ruleEdit.held === null ? null : ruleIndex(user.permissions, ruleEdit.held);
+            if (at === -1) throw new Error(RULE_GONE);
+            await saveRules(withRule(user.permissions, at, rule));
             setRuleEdit(null);
-            toast({ title: ruleEdit.index === null ? 'Permission rule added' : 'Permission rule saved' });
+            toast({ title: at === null ? 'Permission rule added' : 'Permission rule saved' });
           }}
         />
       )}
