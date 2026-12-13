@@ -12,6 +12,7 @@ import { NO_VALUE, type PaneMode } from '../kit/logic';
 import { bytesOnDisk } from './objectsView';
 import { useCopy, useDownload } from './useObjectActions';
 import { LoadingState } from '../kit/StatePage';
+import { PreviewGroup } from './PreviewGroup';
 
 type Head = Awaited<ReturnType<typeof headObject>>;
 
@@ -76,6 +77,7 @@ export default function DetailsPane({ object, mode, onClose, canRead, onShare }:
         </Button>
       </div>
       {!canRead && <p className="next-pane-note">This account cannot read the object</p>}
+      {canRead && <PreviewGroup object={object} />}
 
       <BoxedGroup
         title="Storage"

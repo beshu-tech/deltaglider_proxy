@@ -201,3 +201,29 @@
   overflow-wrap: anywhere;
   outline: none;
 }
+/* ── Preview (details pane): user text as text, an image scaled into the box ── */
+.next-preview-text {
+  margin: 0;
+  padding: 12px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--kit-text);
+}
+.next-preview-text:focus-visible {
+  outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
+  outline-offset: -2px;
+}
+.next-preview-image {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+}
+.next-preview-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+}

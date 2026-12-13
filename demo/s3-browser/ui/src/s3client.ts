@@ -697,10 +697,11 @@ async function readStreamToBlob(stream: ReadableStream<Uint8Array>): Promise<Blo
   return new Blob(chunks);
 }
 
-export async function downloadObject(key: string): Promise<Blob> {
+export async function downloadObject(key: string, signal?: AbortSignal): Promise<Blob> {
   const resp = await sendCommand<GetObjectCommandOutput>(
     new GetObjectCommand({ Bucket: activeBucket, Key: key }),
     `Download object ${key}`,
+    signal,
   );
   if (!resp.Body) throw new Error('Empty response body');
   // resp.Body is a ReadableStream in the browser

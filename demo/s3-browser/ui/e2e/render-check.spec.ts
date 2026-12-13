@@ -1025,12 +1025,22 @@ const WF_KEYS: Record<string, string | Buffer> = {
   'deltas/app-1.0.tar': WF_BASE,
   'deltas/app-1.1.tar': Buffer.concat([WF_BASE.subarray(0, 150_000), Buffer.from('a change'), WF_BASE.subarray(150_008)]),
 };
+// Preview files, each with the content type the browser gets back. The script ones must never run.
+const WF_PREVIEW: Record<string, [string, string | Buffer]> = {
+  'preview/config.json': ['application/json', '{"name":"demo","replicas":3,"tags":["a","b"]}'],
+  'preview/script.txt': ['text/plain', '<script>window.__previewRan = true</script>\n<img src=x onerror="window.__previewRan = true">\n'],
+  'preview/script.svg': ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" onload="window.__previewRan = true"><script>window.__previewRan = true</script><rect width="120" height="80" fill="teal"/></svg>'],
+  'preview/dot.png': ['image/png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')],
+  'preview/big.txt': ['text/plain', 'x'.repeat(600 * 1024)],
+};
 
 test.describe('Objects workflow', () => {
   test.beforeAll(async ({ playwright, baseURL }) => {
     const api = await playwright.request.newContext({ baseURL });
     expect((await api.put(`/${WF}`)).ok()).toBe(true);
     for (const [key, data] of Object.entries(WF_KEYS)) expect((await api.put(`/${WF}/${key}`, { data })).ok()).toBe(true);
+    for (const [key, [type, data]] of Object.entries(WF_PREVIEW))
+      expect((await api.put(`/${WF}/${key}`, { data, headers: { 'Content-Type': type } })).ok()).toBe(true);
     await api.dispose();
   });
 
@@ -1088,6 +1098,27 @@ test.describe('Objects workflow', () => {
         await page.keyboard.press('Escape');
         await expect(rename).toBeHidden();
         await expectFocused(rowMenu, 'Rename');
+
+        // Preview in the pane: JSON on request, an image, and a file over the cap.
+        const showPreview = async (key: string) => {
+          await page.goto(`/_/browse/${WF}/preview/?object=${encodeURIComponent(key)}&ui=next`);
+          const pane = page.getByRole('complementary', { name: key.split('/').pop() });
+          await pane.getByRole('button', { name: 'Show Preview' }).click({ timeout: 30_000 });
+          return pane;
+        };
+        let pane = await showPreview('preview/config.json');
+        await expect(pane.getByRole('region', { name: 'Contents of config.json' })).toContainText('"replicas": 3');
+        await check(page, testInfo, `objects-preview-json-${tag}`);
+        expect.soft(await keyboardDefects(page, 30), `${tag}: preview tab stops`).toEqual([]);
+        pane = await showPreview('preview/script.svg');
+        await expect(pane.getByRole('img', { name: 'script.svg' })).toBeVisible();
+        await expect.poll(() => pane.getByRole('img', { name: 'script.svg' }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(120);
+        await check(page, testInfo, `objects-preview-image-${tag}`);
+        await page.goto(`/_/browse/${WF}/preview/?object=preview%2Fbig.txt&ui=next`);
+        pane = page.getByRole('complementary', { name: 'big.txt' });
+        await expect(pane.getByText('Too Large to Preview')).toBeVisible({ timeout: 30_000 });
+        await expect(pane.getByRole('button', { name: 'Download' })).toBeVisible();
+        await check(page, testInfo, `objects-preview-too-large-${tag}`);
       });
     }
   }
@@ -1191,6 +1222,18 @@ test.describe('Objects workflow', () => {
       },
     });
     await api.dispose();
+  });
+
+  test('Preview: a script in a .txt or an .svg does not run; the text shows as text', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    for (const key of ['preview/script.txt', 'preview/script.svg', 'preview/dot.png']) {
+      await page.goto(`/_/browse/${WF}/preview/?object=${encodeURIComponent(key)}&ui=next`);
+      const pane = page.getByRole('complementary', { name: key.split('/').pop() });
+      await pane.getByRole('button', { name: 'Show Preview' }).click({ timeout: 30_000 });
+      if (key.endsWith('.txt')) await expect(pane.getByRole('region', { name: 'Contents of script.txt' })).toContainText('<script>window.__previewRan = true</script>');
+      else await expect.poll(() => pane.getByRole('img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
+      expect(await page.evaluate(() => (window as unknown as { __previewRan?: boolean }).__previewRan), `${key}: no script ran`).toBeUndefined();
+    }
   });
 
   test('Share: the pane offers the row menu lifetimes; the toast names the expiry and the link works', async ({ page, context }) => {
