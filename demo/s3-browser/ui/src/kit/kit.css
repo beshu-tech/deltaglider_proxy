@@ -496,21 +496,6 @@
   cursor: default;
 }
 
-/* ── Menus and popovers ── */
-.kit-popover {
-  z-index: 1010;
-  min-width: 200px;
-  max-width: min(320px, calc(100vw - 16px));
-  padding: 4px;
-  border: 1px solid var(--kit-border);
-  border-radius: var(--kit-radius-lg);
-  background: var(--kit-elevated);
-  box-shadow: var(--kit-shadow);
-  overflow: auto;
-}
-.kit-menu {
-  outline: none;
-}
 /* ── Keys (a shortcuts list) ── */
 .kit-keys {
   display: inline-flex;
@@ -530,6 +515,21 @@
   text-align: center;
 }
 
+/* ── Menus and popovers ── */
+.kit-popover {
+  z-index: 1010;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 4px;
+  border: 1px solid var(--kit-border);
+  border-radius: var(--kit-radius-lg);
+  background: var(--kit-elevated);
+  box-shadow: var(--kit-shadow);
+  overflow: auto;
+}
+.kit-menu {
+  outline: none;
+}
 .kit-menu__item {
   display: flex;
   align-items: center;
@@ -1128,17 +1128,21 @@
   flex: none;
   max-width: 50%;
   min-height: 32px;
-  padding: 4px 8px;
-  border: 1px solid var(--kit-border);
-  border-radius: var(--kit-radius);
-  background: var(--kit-bg);
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
   color: var(--kit-text);
   font: inherit;
   font-size: 14px;
 }
+  text-align: end;
+  cursor: pointer;
 .kit-select:focus-visible {
   outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
-  outline-offset: 0;
+  outline: none;
+}
+.kit-srow:has(.kit-select:focus-visible) {
+  outline-offset: -2px;
 }
 .kit-row--choice {
   cursor: pointer;

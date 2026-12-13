@@ -230,12 +230,12 @@ export function SelectRow<V extends string>({ title, subtitle, value, onChange, 
 }) {
   const id = useId();
   return (
-    <div className="kit-row">
+    <div className="kit-row kit-srow">
       <span className="kit-row__text">
         <label htmlFor={id} className="kit-row__label">{title}</label>
         {subtitle !== undefined && <span className="kit-row__sub">{subtitle}</span>}
       </span>
-      <select id={id} className="kit-select" value={value} onChange={(e) => onChange(e.target.value as V)} disabled={isDisabled} autoFocus={autoFocus}>
+      <select id={id} className="kit-select" data-focus-ring="parent" value={value} onChange={(e) => onChange(e.target.value as V)} disabled={isDisabled} autoFocus={autoFocus}>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
