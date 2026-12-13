@@ -49,11 +49,11 @@ test('Copy Link signs for the chosen lifetime and the toast names the exact expi
   await user.click(screen.getByRole('menuitem', { name: 'Share…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Share Link' });
   await user.click(within(dialog).getByRole('radio', { name: '1 hour' }));
-  expect(within(dialog).getByText(/^Anyone with the link can download “a\.txt” until .*\d{2}:\d{2}:\d{2}/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/^Anyone with the link can download “a\.txt” until .*\b\d{1,2}:\d{2}:\d{2}/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Copy Link' }));
   expect(getPresignedUrl).toHaveBeenCalledWith('a.txt', 3600);
   expect(writeClipboard).toHaveBeenCalledWith('https://proxy/a.txt?X-Amz-Expires=3600');
-  expect(await screen.findByText(/^Link copied, it works until .*\d{2}:\d{2}:\d{2}/)).toBeInTheDocument();
+  expect(await screen.findByText(/^Link copied, it works until .*\b\d{1,2}:\d{2}:\d{2}/)).toBeInTheDocument();
   await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Share Link' })).toBeNull());
 });
 
