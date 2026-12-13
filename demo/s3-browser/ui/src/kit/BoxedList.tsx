@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   Button as RacButton,
   Checkbox as RacCheckbox,
@@ -173,7 +173,7 @@ export function ButtonRow({ leading, title, subtitle, onPress, isDisabled }: {
  * the box (validation, help) names its id in `describedBy`. `reveal` gives a
  * password field a Show button.
  */
-export function EntryRow({ label, value, onChange, onBlur, mono, describedBy, isInvalid, isRequired, autoFocus, password, isDisabled, placeholder, end }: {
+export function EntryRow({ label, value, onChange, onBlur, mono, describedBy, isInvalid, isRequired, autoFocus, initialSelection, password, isDisabled, placeholder, end }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -185,6 +185,8 @@ export function EntryRow({ label, value, onChange, onBlur, mono, describedBy, is
   /** The form cannot be sent while it is empty. */
   isRequired?: boolean;
   autoFocus?: boolean;
+  /** The text selected when the row mounts (a file name's stem, so typing keeps the extension). */
+  initialSelection?: [number, number];
   /** A secret: masked, with a Show button. */
   password?: { showLabel: string; hideLabel: string };
   isDisabled?: boolean;
@@ -194,11 +196,17 @@ export function EntryRow({ label, value, onChange, onBlur, mono, describedBy, is
 }) {
   const id = useId();
   const [shown, setShown] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const [start, end_] = initialSelection ?? [];
+  useEffect(() => {
+    if (start !== undefined && end_ !== undefined) input.current?.setSelectionRange(start, end_);
+  }, [start, end_]);
   return (
     <div className="kit-row kit-erow">
       <span className="kit-erow__field">
         <label htmlFor={id} className="kit-erow__label">{label}</label>
         <input
+          ref={input}
           id={id}
           className={mono ? 'kit-erow__input kit-mono' : 'kit-erow__input'}
           data-focus-ring="parent"

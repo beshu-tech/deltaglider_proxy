@@ -1016,8 +1016,14 @@ test.describe('Objects states', () => {
 
 // The object workflow of the new screen (#211): share links, new folders, rename, preview, upload.
 const WF = `${BUCKET}-wf`;
+const WF_BASE = Buffer.from(Array.from({ length: 300_000 }, (_, i) => (i * 7919) % 251));
 const WF_KEYS: Record<string, string | Buffer> = {
   'notes.txt': 'hello from the workflow bucket\n',
+  'other.txt': 'another object\n',
+  'Case.txt': 'a name in mixed case\n',
+  // Two near-equal archives: the second is stored as a delta of the first.
+  'deltas/app-1.0.tar': WF_BASE,
+  'deltas/app-1.1.tar': Buffer.concat([WF_BASE.subarray(0, 150_000), Buffer.from('a change'), WF_BASE.subarray(150_008)]),
 };
 
 test.describe('Objects workflow', () => {
@@ -1067,6 +1073,21 @@ test.describe('Objects workflow', () => {
         await page.keyboard.press('Escape');
         await expect(newFolder).toBeHidden();
         await expectFocused(folderMenu, 'New Folder');
+
+        // Rename from a row menu: the stem is selected; a taken name asks in the dialog; Esc gives focus back.
+        await rowMenu.click();
+        await page.getByRole('menuitem', { name: 'Rename…' }).click();
+        const rename = page.getByRole('dialog', { name: 'Rename' });
+        await expect(rename.getByRole('textbox', { name: 'Name' })).toBeFocused();
+        await check(page, testInfo, `objects-rename-${tag}`);
+        await page.keyboard.type('other');
+        await page.keyboard.press('Enter');
+        await expect(rename.getByText('An object named “other.txt” already exists here. Rename replaces it')).toBeVisible();
+        await expect(rename.getByRole('button', { name: 'Replace Object' })).toBeVisible();
+        await check(page, testInfo, `objects-rename-replace-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(rename).toBeHidden();
+        await expectFocused(rowMenu, 'Rename');
       });
     }
   }
@@ -1102,6 +1123,71 @@ test.describe('Objects workflow', () => {
         const field = dialog.getByRole('textbox', { name: 'Name' });
         await field.fill(`w-${run}-${Date.now().toString(36)}`);
         return { dialog, press: dialog.getByRole('button', { name: 'Create Folder' }), field };
+      },
+    });
+    await api.dispose();
+  });
+
+  test('Rename: a delta object keeps its bytes and ETag; a case-only rename works on the filesystem backend', async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const api = await request.newContext({ baseURL });
+    const before = await api.head(`/${WF}/deltas/app-1.1.tar`);
+    expect(before.headers()['x-amz-meta-dg-note'], 'the second archive is a delta').toBe('delta');
+    const renameRow = async (folder: string, from: string, to: string) => {
+      await page.goto(`/_/browse/${WF}/${folder}?ui=next`);
+      await page.getByRole('button', { name: `${from} Menu`, exact: true }).click({ timeout: 30_000 });
+      await page.getByRole('menuitem', { name: 'Rename…' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Rename' });
+      await dialog.getByRole('textbox', { name: 'Name' }).fill(to);
+      await page.keyboard.press('Enter');
+      await expect(page.getByText(`Renamed to “${to}”`)).toBeVisible({ timeout: 30_000 });
+      // Focus goes to the renamed row.
+      await expectFocused(page.getByRole('button', { name: `${to} Menu`, exact: true }), 'Rename');
+    };
+    await renameRow('deltas/', 'app-1.1.tar', 'app-1.1-final.tar');
+    const after = await api.head(`/${WF}/deltas/app-1.1-final.tar`);
+    expect(after.headers().etag).toBe(before.headers().etag);
+    expect(Buffer.compare(await (await api.get(`/${WF}/deltas/app-1.1-final.tar`)).body(), WF_KEYS['deltas/app-1.1.tar'] as Buffer)).toBe(0);
+    expect((await api.head(`/${WF}/deltas/app-1.1.tar`)).status()).toBe(404);
+
+    // Case only: on this (case-sensitive) filesystem the new name is a new key, and the old one is gone.
+    await renameRow('', 'Case.txt', 'case.txt');
+    expect(await (await api.get(`/${WF}/case.txt`)).text()).toBe(WF_KEYS['Case.txt']);
+    expect((await api.head(`/${WF}/Case.txt`)).status()).toBe(404);
+    await api.dispose();
+  });
+
+  test('Rename: Replace Object replaces the taken name; a refused, a doubled and a slow write keep the source', async ({ page, baseURL }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const api = await request.newContext({ baseURL });
+    expect((await api.put(`/${WF}/r-a.txt`, { data: 'a' })).ok()).toBe(true);
+    expect((await api.put(`/${WF}/r-b.txt`, { data: 'b' })).ok()).toBe(true);
+    await page.goto(`/_/browse/${WF}/?ui=next`);
+    await page.getByRole('button', { name: 'r-a.txt Menu', exact: true }).click({ timeout: 30_000 });
+    await page.getByRole('menuitem', { name: 'Rename…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Rename' });
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('r-b.txt');
+    await page.keyboard.press('Enter');
+    await dialog.getByRole('button', { name: 'Replace Object' }).click();
+    await expect(page.getByText('Renamed to “r-b.txt”')).toBeVisible({ timeout: 30_000 });
+    expect(await (await api.get(`/${WF}/r-b.txt`)).text()).toBe('a');
+    expect((await api.head(`/${WF}/r-a.txt`)).status()).toBe(404);
+
+    let source = '';
+    await writeChecks(page, {
+      name: 'Rename',
+      path: /^\/_\/api\/admin\/jobs$/,
+      open: async (p, run) => {
+        source = `w-${run}-${Date.now().toString(36)}.txt`;
+        expect((await api.put(`/${WF}/${source}`, { data: 'w' })).ok()).toBe(true);
+        await p.goto(`/_/browse/${WF}/?ui=next`);
+        await p.getByRole('button', { name: `${source} Menu`, exact: true }).click({ timeout: 30_000 });
+        await p.getByRole('menuitem', { name: 'Rename…' }).click();
+        const d = p.getByRole('dialog', { name: 'Rename' });
+        const field = d.getByRole('textbox', { name: 'Name' });
+        await field.fill(`renamed-${source}`);
+        return { dialog: d, press: d.getByRole('button', { name: 'Rename', exact: true }), field };
       },
     });
     await api.dispose();

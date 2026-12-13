@@ -28,7 +28,7 @@ import { Button, IconButton } from '../kit/Button';
 import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
 import { NO_VALUE, paneMode, type MenuEntry, type TableSort } from '../kit/logic';
-import type { RowKey } from '../rowKey';
+import { objectRowKey, type RowKey } from '../rowKey';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { focusOpener, isTextEntry, returnFocus, useFocusKeeper } from '../kit/focus';
@@ -45,6 +45,7 @@ import { useCopy, useDownload } from './useObjectActions';
 import TransferDialog from './TransferDialog';
 import ShareDialog from './ShareDialog';
 import NewFolderDialog from './NewFolderDialog';
+import RenameDialog from './RenameDialog';
 import { useBucketList } from './useBucketList';
 import { bulkDeleteDialog, listingCaption, objectDeleteDialog, orderedRows, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 
@@ -194,12 +195,13 @@ function ObjectsScreen({
   const [about, setAbout] = useState(false);
   const [share, setShare] = useState<string | null>(null);
   const [newFolder, setNewFolder] = useState(false);
+  const [rename, setRename] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [filterOpen, setFilterOpen] = useState(false);
   const filterInput = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
-  const dialogOpen = ask !== null || transfer !== null || about || share !== null || newFolder;
+  const dialogOpen = ask !== null || transfer !== null || about || share !== null || newFolder || rename !== null;
 
   const failed = (e: unknown, fallback: string) => {
     if (isSessionExpired(e)) onSessionExpired();
@@ -348,6 +350,17 @@ function ObjectsScreen({
 
   // A deleted row hands focus to its neighbour; selection mode gives it back to what started it.
   const keeper = useFocusKeeper(mainRef);
+  // A renamed object: once the listing shows it, focus goes to its row menu.
+  const renamedTo = useRef<string | null>(null);
+  useEffect(() => {
+    const key = renamedTo.current;
+    if (!key) return;
+    const menu = document.querySelector(`[data-row-key="${CSS.escape(objectRowKey(key))}"] .kit-btn--icon[aria-haspopup]`);
+    if (menu instanceof HTMLElement) {
+      renamedTo.current = null;
+      menu.focus();
+    }
+  }, [rows]);
   const selectionOpener = useRef<HTMLElement | null>(null);
   const wasSelecting = useRef(false);
   useEffect(() => {
@@ -395,7 +408,7 @@ function ObjectsScreen({
             { id: 'path', label: 'Copy Path', onAction: () => void copy(r.key, 'Path copied') },
             { id: 'select', label: 'Select', onAction: () => s3.toggleKey(r.rowKey) },
           ],
-          transferEntries(r.rowKey),
+          [{ id: 'rename', label: 'Rename…', isDisabled: !caps.transferOne(r.rowKey).move, onAction: () => setRename(r.key) }, ...transferEntries(r.rowKey)],
           [{ id: 'delete', label: 'Delete…', isDisabled: !caps.canDeleteObject(r.key), onAction: () => void deleteOne(r.key) }],
         ];
 
@@ -812,6 +825,26 @@ function ObjectsScreen({
             s3.mutate();
             navigate(href({ bucket, prefix: folder }));
             toast({ title: `Folder “${name}” created` });
+          }}
+        />
+      )}
+      {rename !== null && (
+        <RenameDialog
+          bucket={bucket}
+          objectKey={rename}
+          onClose={() => setRename(null)}
+          onFailure={(e) => {
+            if (!isSessionExpired(e) && !needsSignIn(e)) return false;
+            setRename(null);
+            failed(e, 'The object was not renamed');
+            return true;
+          }}
+          onRenamed={(newKey, name) => {
+            setRename(null);
+            if (openKey === rename) s3.closeInspector();
+            s3.mutate();
+            toast({ title: `Renamed to “${name}”` });
+            renamedTo.current = newKey;
           }}
         />
       )}
