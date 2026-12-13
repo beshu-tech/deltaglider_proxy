@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Dialog as RacDialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { Button } from './Button';
 
@@ -10,7 +10,13 @@ export interface DialogProps {
   children?: ReactNode;
   /** A specific verb ("Delete 2 Objects"), never OK or Yes. None: a message with one Close button. */
   actionLabel?: string;
-  onAction?: () => void;
+  /**
+   * A promise keeps the dialog open and busy until it settles (one run at a time). It resolves to
+   * a sentence that says what went wrong (shown in the dialog), or to nothing when the work is done.
+   */
+  onAction?: () => void | Promise<string | null | undefined | void>;
+  /** The action's label while it runs ("Deleting…"). */
+  busyLabel?: string;
   isActionDisabled?: boolean;
   /** A destructive action: red, and Enter does not run it. */
   destructive?: boolean;
@@ -22,30 +28,62 @@ export interface DialogProps {
  * A confirmation or a message (an alert): heading, Cancel first, then the
  * affirmative verb. Esc cancels; focus returns to the trigger on close.
  */
-export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, isActionDisabled, destructive, extra }: DialogProps) {
+export function Dialog({ isOpen, onCancel, title, children, actionLabel, onAction, busyLabel, isActionDisabled, destructive, extra }: DialogProps) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    setBusy(false);
+    setError(null);
+  }, [isOpen]);
+  const run = () => {
+    if (busy) return;
+    const work = onAction?.();
+    if (!(work instanceof Promise)) return;
+    setBusy(true);
+    setError(null);
+    void work.then(
+      (message) => {
+        setBusy(false);
+        if (message) setError(message);
+      },
+      () => setBusy(false),
+    );
+  };
   return (
     <ModalOverlay
       isOpen={isOpen}
       onOpenChange={(open) => {
-        if (!open) onCancel();
+        if (!open && !busy) onCancel();
       }}
-      isDismissable
+      isDismissable={!busy}
+      isKeyboardDismissDisabled={busy}
       className="kit-scrim kit-overlay"
     >
       <Modal className="kit-dialog">
         <RacDialog role="alertdialog" className="kit-dialog__body">
           <form
+            aria-busy={busy || undefined}
             className="kit-dialog__form"
             onSubmit={(e) => {
               e.preventDefault();
               if (!actionLabel) onCancel();
-              else if (!destructive && !isActionDisabled) onAction?.();
+              else if (!destructive && !isActionDisabled) run();
             }}
           >
             <Heading slot="title" className="kit-dialog__title">
               {title}
             </Heading>
-            {children !== undefined && <div className="kit-dialog__content">{children}</div>}
+            {(children !== undefined || error) && (
+              <div className="kit-dialog__content">
+                {children}
+                {error && (
+                  <p role="alert" className="kit-dialog__error">
+                    {error}
+                  </p>
+                )}
+              </div>
+            )}
             {!actionLabel ? (
               <div className="kit-dialog__buttons kit-dialog__buttons--1">
                 <Button variant="normal" type="submit" autoFocus>
@@ -54,7 +92,7 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
               </div>
             ) : (
             <div className={extra ? 'kit-dialog__buttons kit-dialog__buttons--3' : 'kit-dialog__buttons'}>
-              <Button variant="flat" onPress={onCancel} autoFocus={destructive}>
+              <Button variant="flat" onPress={onCancel} autoFocus={destructive} isDisabled={busy}>
                 Cancel
               </Button>
               {extra && (
@@ -65,10 +103,10 @@ export function Dialog({ isOpen, onCancel, title, children, actionLabel, onActio
               <Button
                 variant={destructive ? 'destructive' : 'suggested'}
                 type={destructive ? 'button' : 'submit'}
-                onPress={destructive ? onAction : undefined}
-                isDisabled={isActionDisabled}
+                onPress={destructive ? run : undefined}
+                isDisabled={isActionDisabled || busy}
               >
-                {actionLabel}
+                {busy ? (busyLabel ?? actionLabel) : actionLabel}
               </Button>
             </div>
             )}

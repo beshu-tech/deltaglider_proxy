@@ -1,0 +1,29 @@
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test, vi } from 'vitest';
+import { Dialog } from '../kit/Dialog';
+
+function deferred() {
+  let resolve!: (v: string | null) => void;
+  const promise = new Promise<string | null>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+test('an action that returns a promise keeps the dialog open and busy, and runs once', async () => {
+  const work = deferred();
+  const onAction = vi.fn(() => work.promise);
+  const user = userEvent.setup();
+  render(<Dialog isOpen onCancel={vi.fn()} title="Delete User x?" actionLabel="Delete User" busyLabel="Deleting…" destructive onAction={onAction} />);
+  await user.click(screen.getByRole('button', { name: 'Delete User' }));
+  const busy = screen.getByRole('button', { name: 'Deleting…' });
+  expect(busy).toBeDisabled();
+  // The dialog's form says it is busy (react-aria's dialog element takes no aria-busy).
+  expect(screen.getByRole('alertdialog').querySelector('form')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await user.click(busy);
+  expect(onAction).toHaveBeenCalledTimes(1);
+  await act(async () => work.resolve('You do not have permission to do this. Ask an administrator for access.'));
+  expect(screen.getByRole('alert')).toHaveTextContent('You do not have permission');
+  expect(screen.getByRole('alertdialog').querySelector('form')).not.toHaveAttribute('aria-busy');
+  expect(screen.getByRole('button', { name: 'Delete User' })).toBeEnabled();
+});
