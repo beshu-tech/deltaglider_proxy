@@ -1249,6 +1249,10 @@
   .kit-sort {
     min-height: 44px;
   }
+  /* The 44 px is the target: no padding on top, so a long row menu fits a phone. */
+  .kit-menu__item {
+    padding-block: 0;
+  }
   .kit-table__cell--control {
     padding-inline: 0;
   }
