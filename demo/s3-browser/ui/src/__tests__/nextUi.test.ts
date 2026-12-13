@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { classicAdminPath, isNextSearch, settingsPath, settingsRoute, withNextFlag, withoutNextFlag } from '../nextUi';
+import { classicAdminPath, isNextSearch, settingsItemName, settingsLeaf, settingsPath, settingsRoute, withNextFlag, withoutNextFlag } from '../nextUi';
 
 describe('nextUi', () => {
   test('the ui flag selects the new interface', () => {
@@ -15,6 +15,19 @@ describe('nextUi', () => {
     expect(withoutNextFlag('/_/browse/b/?q=x&ui=next&object=k')).toBe('/_/browse/b/?q=x&object=k');
   });
 
+  test('Settings routes: the Users list and one user', () => {
+    expect(settingsRoute('access/users')).toEqual({ page: 'users' });
+    expect(settingsRoute('/access/users/')).toEqual({ page: 'users' });
+    expect(settingsRoute('access/users/ci-uploader')).toEqual({ page: 'user', name: 'ci-uploader' });
+    expect(settingsRoute('access/users/ci%2Bbot%40x')).toEqual({ page: 'user', name: 'ci+bot@x' });
+    expect(settingsRoute('access/users/a/b')).toBeNull();
+    expect(settingsRoute('access/groups')).toBeNull();
+    expect(settingsLeaf({ page: 'user', name: 'dana' })).toBe('access/users');
+    expect(settingsItemName({ page: 'user', name: 'dana' })).toBe('dana');
+    expect(settingsItemName({ page: 'users' })).toBeNull();
+    expect(classicAdminPath('access/users/dana')).toBe('access/users');
+  });
+
   test('Settings routes: the Backends list and one backend; nothing else is migrated', () => {
     expect(settingsRoute('storage/backends')).toEqual({ page: 'backends' });
     expect(settingsRoute('storage/backends/')).toEqual({ page: 'backends' });
@@ -26,7 +39,7 @@ describe('nextUi', () => {
   });
 
   test('a route round-trips through its path; a backend has no classic page of its own', () => {
-    for (const r of [{ page: 'backends' } as const, { page: 'backend', name: 'a b/c' } as const]) {
+    for (const r of [{ page: 'backends' } as const, { page: 'backend', name: 'a b/c' } as const, { page: 'users' } as const, { page: 'user', name: 'ci+bot@x' } as const]) {
       expect(settingsRoute(settingsPath(r))).toEqual(r);
     }
     expect(classicAdminPath('storage/backends/aws-dr')).toBe('storage/backends');

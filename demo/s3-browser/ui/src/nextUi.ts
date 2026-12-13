@@ -42,8 +42,14 @@ export function withoutNextFlag(url: string): string {
   return withParams(url, { [UI_PARAM]: null });
 }
 
-/** The Settings pages of the new interface: `storage/backends` (the list) and one backend. */
-export type SettingsRoute = { page: 'backends' } | { page: 'backend'; name: string };
+/** The Settings pages of the new interface: a list and one item, for Backends and for Users. */
+export type SettingsRoute =
+  | { page: 'backends' }
+  | { page: 'backend'; name: string }
+  | { page: 'users' }
+  | { page: 'user'; name: string };
+
+const USERS_PATH = 'access/users';
 
 function safeDecode(segment: string): string {
   try {
@@ -53,23 +59,44 @@ function safeDecode(segment: string): string {
   }
 }
 
+/** The decoded item name of `path` below the list path `base`, or null. */
+function childName(path: string, base: string): string | null {
+  if (!path.startsWith(`${base}/`)) return null;
+  const rest = path.slice(base.length + 1);
+  return rest && !rest.includes('/') ? safeDecode(rest) : null;
+}
+
 /** The new-interface page of an admin sub-path (raw, as in the URL), or null when it has none. */
 export function settingsRoute(subPath: string): SettingsRoute | null {
   const path = subPath.replace(/^\/+|\/+$/g, '');
   if (path === BACKENDS_PATH) return { page: 'backends' };
-  if (!path.startsWith(`${BACKENDS_PATH}/`)) return null;
-  const rest = path.slice(BACKENDS_PATH.length + 1);
-  return rest && !rest.includes('/') ? { page: 'backend', name: safeDecode(rest) } : null;
+  if (path === USERS_PATH) return { page: 'users' };
+  const backend = childName(path, BACKENDS_PATH);
+  if (backend !== null) return { page: 'backend', name: backend };
+  const user = childName(path, USERS_PATH);
+  return user !== null ? { page: 'user', name: user } : null;
+}
+
+/** The admin IA leaf of a Settings page (its sidebar row and its list page). */
+export function settingsLeaf(route: SettingsRoute): string {
+  return route.page === 'backends' || route.page === 'backend' ? BACKENDS_PATH : USERS_PATH;
+}
+
+/** The name of the one item a Settings page shows, or null on a list page. */
+export function settingsItemName(route: SettingsRoute): string | null {
+  return route.page === 'backend' || route.page === 'user' ? route.name : null;
 }
 
 /** The admin sub-path of a Settings page (the name is encoded). */
 export function settingsPath(route: SettingsRoute): string {
-  return route.page === 'backends' ? BACKENDS_PATH : `${BACKENDS_PATH}/${encodeURIComponent(route.name)}`;
+  const name = settingsItemName(route);
+  return name === null ? settingsLeaf(route) : `${settingsLeaf(route)}/${encodeURIComponent(name)}`;
 }
 
-/** The classic admin page of a sub-path: the classic UI has no page for one backend. */
+/** The classic admin page of a sub-path: the classic UI has no page for one backend or one user. */
 export function classicAdminPath(subPath: string): string {
-  return settingsRoute(subPath) ? BACKENDS_PATH : subPath;
+  const route = settingsRoute(subPath);
+  return route ? settingsLeaf(route) : subPath;
 }
 
 /** The storage name of the remembered interface choice. */

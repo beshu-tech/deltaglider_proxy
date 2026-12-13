@@ -4,15 +4,17 @@ import { plainError } from '../plainError';
 import { writeClipboard } from '../useCopyToClipboard';
 import { useToast } from '../kit/toastContext';
 
-/** Copy a text and say so in a toast. */
+/** Copy a text and say so in a toast; true when the copy worked. */
 export function useCopy() {
   const toast = useToast();
-  return async (text: string, done: string) => {
+  return async (text: string, done: string): Promise<boolean> => {
     try {
       await writeClipboard(text);
       toast({ title: done });
+      return true;
     } catch (e) {
       toast({ title: plainError(e, 'The text cannot be copied').text });
+      return false;
     }
   };
 }

@@ -1,0 +1,261 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
+import { RouterProvider } from 'react-aria-components';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { ToastProvider } from '../kit/Toast';
+import { UserDetail, UsersList } from '../next/UsersPage';
+import { json, mockFetch } from '../test/fetchMock';
+import { renderWithQuery } from '../test/render';
+
+// A fixed test value, never a real key.
+const SECRET = 'TESTSECRETabcdefghijklmnopqrstuvwxyz0123';
+const ENGINEERING = { id: 1, name: 'Engineering', description: '', permissions: [{ id: 5, effect: 'Allow', actions: ['read'], resources: ['*'] }], member_ids: [3], created_at: '' };
+const OPS = { id: 2, name: 'Ops', description: '', permissions: [], member_ids: [], created_at: '' };
+const CI = {
+  id: 3,
+  name: 'ci-uploader',
+  access_key_id: 'AKCIUPLOADER01',
+  enabled: true,
+  created_at: '2026-12-01 10:00:00',
+  permissions: [{ id: 9, effect: 'Allow', actions: ['read', 'write', 'list'], resources: ['releases/firmware/*'] }],
+  group_ids: [1],
+};
+const DANA = { id: 4, name: 'dana', access_key_id: 'AKDANA', enabled: false, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [] };
+
+let http: ReturnType<typeof mockFetch>;
+const navigate = vi.fn();
+
+beforeEach(() => {
+  http = mockFetch();
+  navigate.mockReset();
+  // user-event puts its own clipboard stub on navigator; the copy uses it in a secure context.
+  vi.stubGlobal('isSecureContext', true);
+  http.on('GET', '/_/api/admin/users', json([CI, DANA]));
+  http.on('GET', '/_/api/admin/groups', json([ENGINEERING, OPS]));
+  http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [] }));
+  http.on('GET', '/_/api/admin/policies', json([]));
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases', creation_date: null, backend_name: 'main' }] }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const screenOf = (ui: ReactElement) =>
+  renderWithQuery(
+    <RouterProvider navigate={navigate}>
+      <ToastProvider>{ui}</ToastProvider>
+    </RouterProvider>,
+  );
+
+function NewUser({ onClose = vi.fn() }: { onClose?: () => void }) {
+  return <UsersList search="" navigate={navigate} onSessionExpired={vi.fn()} creating onCreatingChange={onClose} />;
+}
+
+test('the list: rows are links to the user, with access, groups and status in words', async () => {
+  screenOf(<UsersList search="?q=ci" navigate={navigate} onSessionExpired={vi.fn()} creating={false} onCreatingChange={vi.fn()} />);
+  const link = await screen.findByRole('link', { name: 'ci-uploader' });
+  expect(link).toHaveAttribute('href', '/_/admin/access/users/ci-uploader?ui=next');
+  const row = link.closest('tr') as HTMLElement;
+  expect(row).toHaveTextContent('1 rule');
+  expect(row).toHaveTextContent('Engineering');
+  expect(row).toHaveTextContent('Enabled');
+  // The filter is the URL's; dana does not match it.
+  expect(screen.queryByRole('link', { name: 'dana' })).toBeNull();
+  expect(screen.getByText('1 of 2 users')).toBeInTheDocument();
+});
+
+test('New User: Create User is off until the form is valid; the name says why, with the classic rule', async () => {
+  const user = userEvent.setup();
+  screenOf(<NewUser />);
+  const dialog = await screen.findByRole('dialog', { name: 'New User' });
+  const create = within(dialog).getByRole('button', { name: 'Create User' });
+  const name = within(dialog).getByRole('textbox', { name: 'Name' });
+  expect(name).toHaveFocus();
+  expect(create).toBeDisabled();
+
+  await user.type(name, 'ci bot');
+  expect(name).toHaveAttribute('aria-invalid', 'true');
+  expect(name).toHaveAccessibleDescription('Remove the spaces. Use letters, digits and + = , . @ _ - only');
+  expect(create).toBeDisabled();
+
+  await user.clear(name);
+  await user.type(name, 'ci-uploader');
+  expect(name).toHaveAccessibleDescription('A user with this name exists');
+
+  await user.clear(name);
+  await user.type(name, 'release-bot');
+  expect(name).toHaveAccessibleDescription('Name is available');
+  expect(create).toBeEnabled();
+
+  // Existing keys reveal two fields, and Create waits for them.
+  await user.click(within(dialog).getByRole('radio', { name: /Enter existing keys/ }));
+  expect(create).toBeDisabled();
+  await user.type(within(dialog).getByRole('textbox', { name: 'Access key ID' }), 'AKRELEASE');
+  await user.type(within(dialog).getByLabelText('Secret access key'), 'given-secret');
+  expect(create).toBeEnabled();
+  await user.click(within(dialog).getByRole('radio', { name: /Generate keys/ }));
+  expect(within(dialog).queryByRole('textbox', { name: 'Access key ID' })).toBeNull();
+});
+
+async function createReleaseBot(user: ReturnType<typeof userEvent.setup>) {
+  http.on('POST', '/_/api/admin/users', json({ id: 7, name: 'release-bot', access_key_id: 'AKRELEASEBOT7Q2X', secret_access_key: SECRET, enabled: true, created_at: '', permissions: [] }, 201));
+  http.on('POST', '/_/api/admin/groups/1/members', json({}));
+  const dialog = await screen.findByRole('dialog', { name: 'New User' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'release-bot');
+  await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Group' }), 'Engineering');
+  await user.click(within(dialog).getByRole('button', { name: 'Create User' }));
+  return screen.findByRole('dialog', { name: 'User Created' });
+}
+
+test('Create: one create request and the group add, then the SAME dialog shows the keys, the secret masked', async () => {
+  const user = userEvent.setup();
+  screenOf(<NewUser />);
+  const secretStep = await createReleaseBot(user);
+  const post = http.calls.find((c) => c.method === 'POST' && c.path === '/_/api/admin/users');
+  expect(post?.body).toEqual({ name: 'release-bot', enabled: true, permissions: [{ id: 0, effect: 'Allow', actions: ['read', 'list'], resources: ['*'] }] });
+  expect(http.calls.some((c) => c.method === 'POST' && c.path === '/_/api/admin/groups/1/members')).toBe(true);
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  expect(secretStep).toHaveTextContent('AKRELEASEBOT7Q2X');
+  expect(secretStep).toHaveTextContent('Engineering · 1 rule, and Read only');
+  // Masked: the secret is not in the page until Show.
+  expect(secretStep).not.toHaveTextContent(SECRET);
+  await user.click(within(secretStep).getByRole('button', { name: 'Show Secret Key' }));
+  expect(secretStep).toHaveTextContent(SECRET);
+  await user.click(within(secretStep).getByRole('button', { name: 'Hide Secret Key' }));
+  expect(secretStep).not.toHaveTextContent(SECRET);
+});
+
+test('Close with the secret not saved asks once, in place; Esc goes back; then Close closes for good', async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  screenOf(<NewUser onClose={onClose} />);
+  const secretStep = await createReleaseBot(user);
+
+  await user.click(within(secretStep).getByRole('button', { name: 'Close' }));
+  const ask = await screen.findByRole('dialog', { name: 'Close Without the Secret Key?' });
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  expect(onClose).not.toHaveBeenCalled();
+  // Esc is one layer: back to the keys, not out of the dialog.
+  await user.keyboard('{Escape}');
+  expect(await screen.findByRole('dialog', { name: 'User Created' })).toBe(ask);
+  expect(screen.queryByRole('dialog', { name: 'Close Without the Secret Key?' })).toBeNull();
+  // Asked once: the next Esc closes.
+  await user.keyboard('{Escape}');
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test('After a copy, Esc closes at once; the secret step cannot come back', async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  const view = screenOf(<NewUser onClose={onClose} />);
+  const secretStep = await createReleaseBot(user);
+  await user.click(within(secretStep).getByRole('button', { name: 'Copy Both Keys' }));
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(`AWS_ACCESS_KEY_ID=AKRELEASEBOT7Q2X\nAWS_SECRET_ACCESS_KEY=${SECRET}\n`));
+  await user.keyboard('{Escape}');
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  // The parent closes the dialog; opening New User again is a fresh form, never the keys.
+  view.rerender(
+    <RouterProvider navigate={navigate}>
+      <ToastProvider>
+        <UsersList search="" navigate={navigate} onSessionExpired={vi.fn()} creating={false} onCreatingChange={vi.fn()} />
+      </ToastProvider>
+    </RouterProvider>,
+  );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  view.rerender(
+    <RouterProvider navigate={navigate}>
+      <ToastProvider>
+        <NewUser />
+      </ToastProvider>
+    </RouterProvider>,
+  );
+  expect(await screen.findByRole('dialog', { name: 'New User' })).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent('AKRELEASEBOT7Q2X');
+});
+
+test('Add Permission Rule: a live sentence, Add Rule off until complete, then one PUT with the rule appended', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', '/_/api/admin/users/3', json(CI));
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Add Permission Rule…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Add Permission Rule' });
+  const add = within(dialog).getByRole('button', { name: 'Add Rule' });
+  expect(add).toBeDisabled();
+  expect(dialog).toHaveTextContent('Enter a bucket or prefix and select what the rule allows');
+
+  await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and prefix' }), 'releases/firmware/widget-3000/*');
+  expect(add).toBeDisabled();
+  for (const a of ['List', 'Read', 'Write']) await user.click(within(dialog).getByRole('checkbox', { name: new RegExp(`^${a}`) }));
+  expect(dialog).toHaveTextContent('ci-uploader can list, read and write under releases/firmware/widget-3000/');
+  // Admin needs a whole bucket.
+  expect(within(dialog).getByRole('checkbox', { name: /^Admin/ })).toBeDisabled();
+
+  await user.click(within(dialog).getByRole('radio', { name: 'Deny' }));
+  expect(dialog).toHaveTextContent('ci-uploader cannot list, read and write under releases/firmware/widget-3000/');
+  await user.click(add);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const put = http.calls.find((c) => c.method === 'PUT');
+  expect(put?.body).toEqual({
+    permissions: [
+      { id: 0, effect: 'Allow', actions: ['read', 'write', 'list'], resources: ['releases/firmware/*'] },
+      { id: 0, effect: 'Deny', actions: ['list', 'read', 'write'], resources: ['releases/firmware/widget-3000/*'] },
+    ],
+  });
+});
+
+test('a pattern the server refuses keeps Add Rule off and says why', async () => {
+  const user = userEvent.setup();
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Add Permission Rule…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Add Permission Rule' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and prefix' }), 'releases/*/x');
+  await user.click(within(dialog).getByRole('checkbox', { name: /^Read/ }));
+  expect(within(dialog).getByRole('button', { name: 'Add Rule' })).toBeDisabled();
+  expect(within(dialog).getByRole('textbox', { name: 'Bucket and prefix' })).toHaveAccessibleDescription(/mid-pattern/);
+});
+
+test('Enabled applies at once; a refusal puts the switch back and offers Retry', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', '/_/api/admin/users/3', json({ error: 'database is locked' }, 500));
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  const sw = await screen.findByRole('switch', { name: /Enabled/ });
+  expect(sw).toBeChecked();
+  await user.click(sw);
+  expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  expect(sw).toBeChecked();
+  expect(http.calls.find((c) => c.method === 'PUT')?.body).toEqual({ enabled: false });
+});
+
+test('Remove from a group applies at once; Undo adds the membership again', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', '/_/api/admin/groups/1', json(ENGINEERING));
+  http.on('POST', '/_/api/admin/groups/1/members', json({}));
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Remove From Engineering' }));
+  expect(await screen.findByText('ci-uploader removed from Engineering')).toBeInTheDocument();
+  expect(http.calls.find((c) => c.method === 'PUT')?.body).toEqual({ remove_member_ids: [3] });
+  await user.click(screen.getByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(http.calls.some((c) => c.method === 'POST' && c.path === '/_/api/admin/groups/1/members')).toBe(true));
+  expect(http.calls.find((c) => c.method === 'POST')?.body).toEqual({ user_id: 3 });
+});
+
+test('declarative IAM: read-only, with a banner and no write controls', async () => {
+  http.on('GET', '/_/api/admin/config', json({ iam_mode: 'declarative', env_overrides: [] }));
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  expect(await screen.findByText('Read-only: the YAML configuration owns users')).toBeInTheDocument();
+  expect(screen.getByRole('switch', { name: /Enabled/ })).toBeDisabled();
+  for (const name of ['Rotate Secret Key…', 'Add Permission Rule…', 'Add to Group…', 'Delete User…']) {
+    expect(screen.queryByRole('button', { name })).toBeNull();
+  }
+});
+
+test('Ctrl+Z runs the Undo of the last removal, outside text fields', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', '/_/api/admin/groups/1', json(ENGINEERING));
+  http.on('POST', '/_/api/admin/groups/1/members', json({}));
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Remove From Engineering' }));
+  await screen.findByText('ci-uploader removed from Engineering');
+  await user.keyboard('{Control>}z{/Control}');
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/groups/1/members')).toHaveLength(1));
+});

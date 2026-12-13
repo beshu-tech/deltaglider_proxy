@@ -1,0 +1,254 @@
+// Pure logic of Settings › Users on the new interface: no React, no I/O.
+import type { CreateUserRequest, IamGroup, IamPermission, IamUser } from '../adminApi';
+import { effectiveActions } from '../components/permissionActions';
+import { getConditionArray, getConditionValue, otherConditions } from '../components/permissionConditions';
+import { permissionsToRows, rowsToPermissions } from '../components/permissionRows';
+import { invalidPatternWarnings } from '../components/permissionWarnings';
+import type { TableSort } from '../kit/logic';
+import { filterItems } from '../masterDetailFilter';
+import { iamNameError } from '../userName';
+
+type Conditions = NonNullable<IamPermission['conditions']>;
+
+/** A single sentence as a field message: no final period (a trailing "..", as in ". or ..", stays). */
+export function fieldSentence(text: string): string {
+  return text.endsWith('..') ? text : text.replace(/\.$/, '');
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** "a", "a and b", "a, b and c". */
+function joinAnd(words: string[]): string {
+  if (words.length <= 1) return words.join('');
+  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+const isDeny = (p: Pick<IamPermission, 'effect'>) => (p.effect ?? 'Allow').toLowerCase() === 'deny';
+
+/** An Allow of every action on every resource: the user is an administrator. */
+function grantsFullAdmin(perms: IamPermission[]): boolean {
+  return perms.some((p) => !isDeny(p) && p.actions.includes('*') && p.resources.includes('*'));
+}
+
+/** The Access column: the user's own rules in a few words (group rules are in the Groups column). */
+export function accessSummary(user: Pick<IamUser, 'permissions' | 'group_ids' | 'auth_source'>): string {
+  if (user.permissions.length === 0) {
+    if ((user.group_ids?.length ?? 0) > 0) return 'Group rules only';
+    return user.auth_source === 'external' ? 'Set at sign-in' : 'No access';
+  }
+  if (grantsFullAdmin(user.permissions)) return 'Full admin';
+  return plural(user.permissions.length, 'rule');
+}
+
+/** The groups the user is a member of, by name. */
+export function groupsOf(user: Pick<IamUser, 'id' | 'group_ids'>, groups: IamGroup[]): IamGroup[] {
+  const ids = new Set(user.group_ids ?? []);
+  return groups.filter((g) => ids.has(g.id) || g.member_ids.includes(user.id)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** "3 rules · 2 members" under a group row. */
+export function groupSubtitle(group: IamGroup): string {
+  return `${plural(group.permissions.length, 'rule')} · ${plural(group.member_ids.length, 'member')}`;
+}
+
+export type UserColumn = 'name' | 'status';
+const DEFAULT_SORT: TableSort<UserColumn> = { column: 'name', order: 'ascend' };
+
+function params(search: string): URLSearchParams {
+  return new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+}
+
+/** The list state in a query string: the filter (`?q=`) and the sort (`?sort=status-desc`). */
+export function parseUsersQuery(search: string): { q: string; sort: TableSort<UserColumn> } {
+  const p = params(search);
+  const [column, dir] = (p.get('sort') ?? '').split('-');
+  const sort = column === 'name' || column === 'status' ? { column, order: dir === 'desc' ? 'descend' : 'ascend' } as const : DEFAULT_SORT;
+  return { q: p.get('q') ?? '', sort };
+}
+
+/** The `?sort=` value, or '' for the default (names A–Z). */
+export function userSortValue(sort: TableSort<UserColumn>): string {
+  if (sort.column === DEFAULT_SORT.column && sort.order === DEFAULT_SORT.order) return '';
+  return `${sort.column}-${sort.order === 'descend' ? 'desc' : 'asc'}`;
+}
+
+/** The rows to show: filtered by name or access key ID, then sorted (status: enabled first, then names). */
+export function visibleUsers(users: IamUser[], q: string, sort: TableSort<UserColumn>): IamUser[] {
+  const shown = filterItems(users, q.trim(), (u) => [u.name, u.access_key_id]);
+  const byName = (a: IamUser, b: IamUser) => a.name.localeCompare(b.name);
+  const cmp =
+    sort.column === 'status'
+      ? (a: IamUser, b: IamUser) => Number(b.enabled) - Number(a.enabled) || byName(a, b)
+      : byName;
+  const sorted = [...shown].sort(cmp);
+  return sort.order === 'descend' ? sorted.reverse() : sorted;
+}
+
+const ACTION_WORDS: Record<string, string> = { list: 'list', read: 'read', write: 'write', delete: 'delete', admin: 'manage buckets' };
+const ACTION_ORDER = ['list', 'read', 'write', 'delete', 'admin'];
+
+function actionWords(actions: string[]): string[] {
+  const held = effectiveActions(actions);
+  return ACTION_ORDER.filter((a) => held.has(a)).map((a) => ACTION_WORDS[a]);
+}
+
+/** The conditions of a rule in a few words each ("only from 10.0.0.0/8"). */
+function conditionWords(conditions: Conditions | undefined): string[] {
+  const out: string[] = [];
+  const ip = getConditionValue(conditions, 'IpAddress', 'aws:SourceIp');
+  if (ip) out.push(`only from ${ip}`);
+  const prefixes = getConditionArray(conditions, 'StringLike', 's3:prefix');
+  if (prefixes.length > 0) out.push(`lists only ${prefixes.map((p) => (p === '' ? 'the bucket root' : p)).join(', ')}`);
+  const other = otherConditions(conditions).length;
+  if (other > 0) out.push(plural(other, 'more condition'));
+  return out;
+}
+
+/** The subtitle of a rule row: its actions, then its conditions ("Delete · only from 10.0.0.0/8"). */
+export function ruleActionsText(rule: Pick<IamPermission, 'actions' | 'conditions'>): string {
+  const words = rule.actions.includes('*') ? ['all actions'] : actionWords(rule.actions);
+  const head = words.length === 0 ? 'No actions' : words.join(', ');
+  return [head.charAt(0).toUpperCase() + head.slice(1), ...conditionWords(rule.conditions)].join(' · ');
+}
+
+/** Where a resource pattern points, in words: "in every bucket", "under releases/fw/". */
+export function placeWords(pattern: string): string {
+  const raw = pattern.trim();
+  if (raw === '*') return 'in every bucket';
+  const wildcard = raw.endsWith('*');
+  const base = wildcard ? raw.slice(0, -1) : raw;
+  const bucketOnly = !base.replace(/\/$/, '').includes('/');
+  if (bucketOnly) return `in ${base.replace(/\/$/, '')}`;
+  if (!wildcard) return `on ${raw}`;
+  return base.endsWith('/') ? `under ${base}` : `on names that start with ${base}`;
+}
+
+/** The rule as one plain sentence, for the live summary of the rule dialog. */
+export function ruleSentence(subject: string, rule: Pick<IamPermission, 'effect' | 'actions' | 'resources' | 'conditions'>): string {
+  const resources = rule.resources.map((r) => r.trim()).filter(Boolean);
+  const verbs = actionWords(rule.actions);
+  if (verbs.length === 0 && resources.length === 0) return 'Enter a bucket or prefix and select what the rule allows';
+  if (resources.length === 0) return 'Enter a bucket or prefix';
+  if (verbs.length === 0) return 'Select at least one action';
+  const what = verbs.length === ACTION_ORDER.length ? 'do everything' : joinAnd(verbs);
+  const where = resources.length <= 2 ? resources.map(placeWords).join(' and ') : `in ${resources.length} places`;
+  const conds = conditionWords(rule.conditions);
+  const tail = conds.length > 0 ? `, ${joinAnd(conds)}` : '';
+  return `${subject} ${isDeny(rule) ? 'cannot' : 'can'} ${what} ${where}${tail}`;
+}
+
+/** What blocks saving a rule: the bad patterns (server rules), and a missing half. */
+export function ruleProblems(rule: Pick<IamPermission, 'actions' | 'resources'>): { patterns: string[]; complete: boolean } {
+  const patterns = invalidPatternWarnings(rule.resources).map(fieldSentence);
+  const complete = effectiveActions(rule.actions).size > 0 && rule.resources.some((r) => r.trim() !== '');
+  return { patterns, complete };
+}
+
+/** The rule list after an add (`index` null) or an edit, normalized as the classic editor saves it. */
+export function withRule(perms: IamPermission[], index: number | null, rule: IamPermission): IamPermission[] {
+  return normalizeRules(index === null ? [...perms, rule] : perms.map((p, i) => (i === index ? rule : p)));
+}
+
+/** A stored rule list as the editor saves it (ids dropped, patterns normalized). */
+export function normalizeRules(perms: IamPermission[]): IamPermission[] {
+  return rowsToPermissions(permissionsToRows(perms));
+}
+
+/** The rule list without rule `index`. */
+export function withoutRule(perms: IamPermission[], index: number): IamPermission[] {
+  return normalizeRules(perms.filter((_, i) => i !== index));
+}
+
+/** True when two rule lists grant the same (ids ignored). */
+export function sameRules(a: IamPermission[], b: IamPermission[]): boolean {
+  const key = (rules: IamPermission[]) =>
+    JSON.stringify(rules.map((r) => [r.effect ?? 'Allow', [...r.actions].sort(), [...r.resources].sort(), r.conditions ?? null]));
+  return key(a) === key(b);
+}
+
+/** The server's access-key-ID rule (`iam::keygen::access_key_id_is_valid`): ASCII, no spaces, not empty. */
+export function accessKeyIdError(id: string): string | null {
+  if (id === '') return 'Enter the access key ID';
+  if (!/^[\x21-\x7e]+$/.test(id)) return 'Use ASCII letters, digits and symbols only, with no spaces';
+  return null;
+}
+
+export interface NewUserForm {
+  name: string;
+  keys: 'generate' | 'existing';
+  accessKeyId: string;
+  secretKey: string;
+  /** A group id, or '' for none. */
+  groupId: string;
+  /** A preset name, or '' for no rules of its own. */
+  preset: string;
+}
+
+export type NewUserErrors = Partial<Record<'name' | 'accessKeyId' | 'secretKey', string>>;
+
+/**
+ * Why the form cannot be sent, per field. The name follows the classic form
+ * (`iamNameError`, the server's rule) and must be free; existing keys follow
+ * the server's key rules and must not belong to another user.
+ */
+export function newUserErrors(form: NewUserForm, users: Array<Pick<IamUser, 'name' | 'access_key_id'>>): NewUserErrors {
+  const out: NewUserErrors = {};
+  const name = form.name.trim();
+  const nameError = iamNameError(name);
+  if (nameError) out.name = fieldSentence(nameError);
+  else if (users.some((u) => u.name === name)) out.name = 'A user with this name exists';
+  if (form.keys === 'existing') {
+    const id = form.accessKeyId.trim();
+    const idError = accessKeyIdError(id);
+    if (idError) out.accessKeyId = idError;
+    else if (users.some((u) => u.access_key_id === id)) out.accessKeyId = 'Another user has this access key ID';
+    if (form.secretKey.trim() === '') out.secretKey = 'Enter the secret access key';
+  }
+  return out;
+}
+
+/** The create request of a valid form: generated keys are left to the server. */
+export function createUserRequest(form: NewUserForm, presets: Array<{ name: string; permissions: IamPermission[] }>): CreateUserRequest {
+  const preset = presets.find((p) => p.name === form.preset);
+  return {
+    name: form.name.trim(),
+    enabled: true,
+    permissions: preset ? normalizeRules(preset.permissions) : [],
+    ...(form.keys === 'existing' ? { access_key_id: form.accessKeyId.trim(), secret_access_key: form.secretKey.trim() } : {}),
+  };
+}
+
+/** What the new user gets, in a few words: "Engineering · 3 rules, and Read only". */
+export function startingAccessText(group: IamGroup | undefined, preset: string): string {
+  const parts = [group ? `${group.name} · ${plural(group.permissions.length, 'rule')}` : null, preset || null].filter(Boolean);
+  return parts.length > 0 ? parts.join(', and ') : 'No access';
+}
+
+/**
+ * The Close and Esc rule of the secret step: they always work. While the
+ * secret was not copied or downloaded, the first request asks in place, and
+ * a second request closes. Pure.
+ */
+export function secretCloseStep(state: { saved: boolean; asked: boolean }): 'close' | 'ask' {
+  return state.saved || state.asked ? 'close' : 'ask';
+}
+
+/** The two keys as environment variables, for "Copy Both Keys". */
+export function keysEnvText(accessKeyId: string, secret: string): string {
+  return `AWS_ACCESS_KEY_ID=${accessKeyId}\nAWS_SECRET_ACCESS_KEY=${secret}\n`;
+}
+
+/** The keys as a shared-credentials profile, for "Download Keys". */
+export function keysFile(user: string, accessKeyId: string, secret: string, endpoint: string): { name: string; text: string } {
+  return {
+    name: `${user}-credentials.ini`,
+    text: `[${user}]\naws_access_key_id = ${accessKeyId}\naws_secret_access_key = ${secret}\nendpoint_url = ${endpoint}\n`,
+  };
+}
+
+/** A SQLite `datetime('now')` text (UTC, no zone) as an ISO time; other text unchanged. */
+export function sqliteUtc(text: string): string {
+  return /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(text) ? `${text.replace(' ', 'T')}Z` : text;
+}

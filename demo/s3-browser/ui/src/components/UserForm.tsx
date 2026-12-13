@@ -29,18 +29,11 @@ import { ApiError } from '../errorHandling';
 import { IAM_DIRTY_KEYS, useDirtyFlag, useFormBaseline } from '../useDirtyFlag';
 import { IAM_NAME_HELP, iamNameError, serverNameErrorText } from '../userName';
 import { firstUserSwitchText } from '../firstUser';
+import { userPresets } from '../userPresets';
 import { useApplyHandler } from '../useDirtySection';
 import { tint } from '../themeVars';
 
 const { Text, Title } = Typography;
-
-// Fallback presets used if the API is unavailable
-const FALLBACK_PRESETS: Record<string, PermissionRow[]> = {
-  'Read only': [{ effect: 'Allow', actions: ['read', 'list'], resources: ['*'] }],
-  'Read/Write (no delete)': [{ effect: 'Allow', actions: ['read', 'write', 'list'], resources: ['*'] }],
-  'Read/Write/Delete': [{ effect: 'Allow', actions: ['read', 'write', 'delete', 'list'], resources: ['*'] }],
-  'Full access (admin)': [{ effect: 'Allow', actions: ['*'], resources: ['*'] }],
-};
 
 interface UserFormProps {
   user: IamUser | null; // null = create mode
@@ -198,11 +191,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
     }
   };
 
-  const presets = cannedPolicies.length > 0 ? cannedPolicies : Object.entries(FALLBACK_PRESETS).map(([name, perms]) => ({
-    name,
-    description: '',
-    permissions: perms.map(p => ({ id: 0, effect: p.effect, actions: p.actions, resources: p.resources.map(s => s.trim()).filter(Boolean) })),
-  }));
+  const presets = userPresets(cannedPolicies);
   // A preset asks before it replaces rules only when the rules hold work the
   // click would lose: not the default rule a new form starts with, and not
   // another preset (or no rules at all).

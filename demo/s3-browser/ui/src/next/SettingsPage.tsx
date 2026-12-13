@@ -6,7 +6,8 @@ import { BREAKPOINT } from '../components/shared-styles';
 import { useIsNarrow } from '../useIsNarrow';
 import { buildBrowserUrl, buildViewUrl } from '../urlState';
 import { toObjectsUrl } from '../objectsUrl';
-import { classicAdminPath, rememberInterface, settingsPath, withoutNextFlag, type SettingsRoute } from '../nextUi';
+import { classicAdminPath, rememberInterface, settingsLeaf, settingsPath, withoutNextFlag, type SettingsRoute } from '../nextUi';
+import { useIamMode } from '../queries/config';
 import { IconButton } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
@@ -16,13 +17,13 @@ import { TopBar, ViewSwitcher, type SwitcherView } from '../kit/Shell';
 import { SidebarTree } from '../kit/SidebarTree';
 import { ToastProvider } from '../kit/Toast';
 import { BackendDetail, BackendsList } from './BackendsPage';
+import { UserDetail, UsersList } from './UsersPage';
 import { settingsGroups, settingsHref } from './settingsNav';
-
-/** The sidebar row of the Backends pages (an ADMIN_IA leaf path). */
-const BACKENDS_LEAF = 'storage/backends';
 
 export interface SettingsPageProps {
   route: SettingsRoute;
+  /** The query string (the list filter and sort). */
+  search?: string;
   /** The proxy version for About. */
   version?: string;
   /** The app router's navigate (full URLs). */
@@ -41,12 +42,14 @@ export default function SettingsPage(props: SettingsPageProps) {
   );
 }
 
-function SettingsScreen({ route, version, navigate, onLogout, onShowShortcuts, onSessionExpired }: SettingsPageProps) {
+function SettingsScreen({ route, search = '', version, navigate, onLogout, onShowShortcuts, onSessionExpired }: SettingsPageProps) {
   const narrow = useIsNarrow(BREAKPOINT.shell);
   const phone = useIsNarrow(BREAKPOINT.phone);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [about, setAbout] = useState(false);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const usersReadOnly = useIamMode().readOnly;
   const mainRef = useRef<HTMLElement>(null);
 
   // A new page: the drawer closes and focus goes to the view's heading.
@@ -60,7 +63,7 @@ function SettingsScreen({ route, version, navigate, onLogout, onShowShortcuts, o
   }, [place]);
 
   const groups = useMemo(() => settingsGroups(), []);
-  const sidebar = <SidebarTree label="Settings sections" groups={groups} current={BACKENDS_LEAF} />;
+  const sidebar = <SidebarTree label="Settings sections" groups={groups} current={settingsLeaf(route)} />;
   const views: SwitcherView[] = [
     { id: 'objects', label: 'Objects', icon: 'objects', href: toObjectsUrl(buildBrowserUrl({})) },
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: buildViewUrl('admin', 'dashboard') },
@@ -88,7 +91,14 @@ function SettingsScreen({ route, version, navigate, onLogout, onShowShortcuts, o
       <div className="next-app">
         <a href="#settings-main" className="sr-only sr-only-focusable">Skip to Settings</a>
         <TopBar
-          start={narrow ? <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} /> : undefined}
+          start={
+            <>
+              {narrow && <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} />}
+              {route.page === 'users' && !usersReadOnly && (
+                <IconButton label="New User" icon="add" text="New User…" textHidden={phone} onPress={() => setCreatingUser(true)} />
+              )}
+            </>
+          }
           center={phone ? <span className="kit-topbar__title">Settings</span> : <ViewSwitcher views={views} current="settings" />}
           end={<MenuButton label="Main Menu" icon="menu" sections={mainMenu} />}
         />
@@ -97,11 +107,18 @@ function SettingsScreen({ route, version, navigate, onLogout, onShowShortcuts, o
           {narrow && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
           <main id="settings-main" ref={mainRef} tabIndex={-1} className="next-main">
             <div className="next-clamp">
-              {route.page === 'backends' ? (
-                <BackendsList navigate={navigate} onSessionExpired={onSessionExpired} />
-              ) : (
-                <BackendDetail name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />
+              {route.page === 'backends' && <BackendsList navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'backend' && <BackendDetail name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'users' && (
+                <UsersList
+                  search={search}
+                  navigate={navigate}
+                  onSessionExpired={onSessionExpired}
+                  creating={creatingUser}
+                  onCreatingChange={setCreatingUser}
+                />
               )}
+              {route.page === 'user' && <UserDetail name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
             </div>
           </main>
         </div>

@@ -13,13 +13,15 @@ describe('settingsNav', () => {
   test('a migrated leaf opens its new page; every other leaf its classic page', () => {
     const rows = settingsGroups().flatMap((g) => g.rows);
     expect(rows.find((r) => r.id === 'storage/backends')?.href).toBe('/_/admin/storage/backends?ui=next');
-    expect(rows.find((r) => r.id === 'access/users')?.href).toBe('/_/admin/access/users');
-    expect(rows.filter((r) => r.href.includes('ui=next')).map((r) => r.id)).toEqual(['storage/backends']);
+    expect(rows.find((r) => r.id === 'access/users')?.href).toBe('/_/admin/access/users?ui=next');
+    expect(rows.find((r) => r.id === 'access/groups')?.href).toBe('/_/admin/access/groups');
+    expect(rows.filter((r) => r.href.includes('ui=next')).map((r) => r.id).sort()).toEqual(['access/users', 'storage/backends']);
   });
 
   test('page URLs carry the flag; a backend name is encoded', () => {
     expect(SETTINGS_HOME).toBe('/_/admin/storage/backends?ui=next');
     expect(settingsHref({ page: 'backend', name: 'a b' })).toBe('/_/admin/storage/backends/a%20b?ui=next');
+    expect(settingsHref({ page: 'user', name: 'ci+bot@x' })).toBe('/_/admin/access/users/ci%2Bbot%40x?ui=next');
   });
 
   test('a leaf description becomes a caption with no final period', () => {

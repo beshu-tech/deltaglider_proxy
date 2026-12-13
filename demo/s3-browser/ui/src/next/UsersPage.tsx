@@ -1,0 +1,567 @@
+import { useEffect, useId, useMemo, useState } from 'react';
+import { Link } from 'react-aria-components';
+import { useQueryClient } from '@tanstack/react-query';
+import { addGroupMember, getUsers, updateGroup, updateUser, type IamGroup, type IamPermission, type IamUser } from '../adminApi';
+import { BREAKPOINT } from '../components/shared-styles';
+import { generateSecret } from '../credentialGeneration';
+import { isSessionExpired } from '../errorHandling';
+import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
+import { withParams } from '../nextUi';
+import { plainError } from '../plainError';
+import { useCannedPolicies } from '../queries/cannedPolicies';
+import { useAdminConfig, useIamMode } from '../queries/config';
+import { useGroups } from '../queries/groups';
+import { qk } from '../queries/keys';
+import { useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '../queries/users';
+import { getCredentials, setCredentials } from '../s3client';
+import { useIsNarrow } from '../useIsNarrow';
+import { userPresets } from '../userPresets';
+import { buildViewUrl } from '../urlState';
+import { relativeTime } from '../utils';
+import { ActionRow, BoxedGroup, ButtonRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
+import { Button, IconButton } from '../kit/Button';
+import { DataTable, type Column } from '../kit/DataTable';
+import { Dialog } from '../kit/Dialog';
+import { Icon } from '../kit/Icon';
+import type { MenuEntry } from '../kit/logic';
+import { MenuButton } from '../kit/Menu';
+import { PathBar } from '../kit/PathBar';
+import { Banner } from '../kit/Shell';
+import { LoadingState, Placeholder } from '../kit/StatePage';
+import { Badge, StatusText } from '../kit/Status';
+import { useToast } from '../kit/toastContext';
+import { leafCaption, settingsHref } from './settingsNav';
+import { AddToGroupDialog, NewUserDialog, PermissionRuleDialog, SecretDialog, type CreatedKeys } from './UserDialogs';
+import { useCopy } from './useObjectActions';
+import {
+  accessSummary,
+  fieldSentence,
+  groupsOf,
+  groupSubtitle,
+  normalizeRules,
+  parseUsersQuery,
+  ruleActionsText,
+  sameRules,
+  sqliteUtc,
+  startingAccessText,
+  userSortValue,
+  visibleUsers,
+  withoutRule,
+  withRule,
+  type UserColumn,
+} from './usersView';
+
+interface PageProps {
+  navigate: (url: string, opts?: { replace?: boolean }) => void;
+  onSessionExpired: () => void;
+}
+
+const LIST_HREF = settingsHref({ page: 'users' });
+const CLASSIC_GROUPS = buildViewUrl('admin', 'access/groups');
+const userHref = (name: string) => settingsHref({ page: 'user', name });
+
+/** The page states that are not the content: loading, a failed load. */
+function LoadFailed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <Placeholder
+      icon="warning"
+      title="Users Cannot Be Loaded"
+      description={fieldSentence(plainError(error, 'The proxy did not answer').text)}
+      action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
+    />
+  );
+}
+
+/** Read-only users: the YAML owns them, or the IAM mode did not load. */
+function ReadOnlyBanner({ declarative, loadError }: { declarative: boolean; loadError: string }) {
+  if (declarative) return <Banner>Read-only: the YAML configuration owns users</Banner>;
+  if (loadError) return <Banner>{`Read-only: the IAM mode did not load. ${fieldSentence(loadError)}`}</Banner>;
+  return null;
+}
+
+/** A write that failed: a toast with the reason, and Retry. */
+function useFailed(onSessionExpired: () => void) {
+  const toast = useToast();
+  return (e: unknown, fallback: string, retry?: () => void) => {
+    if (isSessionExpired(e)) onSessionExpired();
+    else toast({ title: fieldSentence(plainError(e, fallback).text), action: retry ? { label: 'Retry', onAction: retry } : undefined });
+  };
+}
+
+/** The keys a create or a rotation returned, to show one time. */
+function keysOf(user: IamUser, extra: Omit<CreatedKeys, 'user' | 'accessKeyId' | 'secret'>): CreatedKeys {
+  return { user: user.name, accessKeyId: user.access_key_id, secret: user.secret_access_key ?? '', ...extra };
+}
+
+const FIRST_USER_CREATED = 'You now sign in with an access key';
+
+/** Settings › Users: a filtered, sorted table of the users; New User… is in the top bar. */
+export function UsersList({ search, navigate, onSessionExpired, creating, onCreatingChange }: PageProps & {
+  search: string;
+  creating: boolean;
+  onCreatingChange: (open: boolean) => void;
+}) {
+  const toast = useToast();
+  const copy = useCopy();
+  const failed = useFailed(onSessionExpired);
+  const users = useUsers();
+  const groups = useGroups();
+  const canned = useCannedPolicies();
+  const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
+  useSessionExpiredOn(users.error, onSessionExpired);
+  const createUser = useCreateUser();
+  const deleteUser = useDeleteUser();
+  const invalidate = useInvalidateIamLists();
+  const phone = useIsNarrow(BREAKPOINT.phone);
+  const [deleting, setDeleting] = useState<IamUser | null>(null);
+  const { q, sort } = parseUsersQuery(search);
+  const all = useMemo(() => users.data ?? [], [users.data]);
+  const isFirstUser = users.data !== undefined && all.length === 0;
+  const bootstrapAccessKey = useAdminConfig({ enabled: isFirstUser }).data?.access_key_id ?? undefined;
+  const groupList = groups.data ?? [];
+  const rows = useMemo(() => visibleUsers(all, q, sort), [all, q, sort]);
+
+  const setQuery = (next: { q?: string; sort?: typeof sort }) =>
+    navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: userSortValue(next.sort ?? sort) || null }), { replace: true });
+
+  const setEnabled = async (u: IamUser, enabled: boolean) => {
+    try {
+      await updateUser(u.id, { enabled });
+      invalidate();
+      toast({ title: `User ${u.name} ${enabled ? 'enabled' : 'disabled'}` });
+    } catch (e) {
+      failed(e, 'The proxy did not change the user', () => void setEnabled(u, enabled));
+    }
+  };
+
+  const remove = async (u: IamUser) => {
+    setDeleting(null);
+    try {
+      await deleteUser.mutateAsync(u.id);
+      toast({ title: `User ${u.name} deleted` });
+    } catch (e) {
+      failed(e, 'The proxy did not delete the user');
+    }
+  };
+
+  const presets = userPresets(canned.data);
+  const presetLabel = (perms: IamPermission[]) => presets.find((p) => sameRules(normalizeRules(p.permissions), perms))?.name ?? '';
+
+  const create = async (req: Parameters<typeof createUser.mutateAsync>[0], group: IamGroup | undefined): Promise<CreatedKeys> => {
+    const user = await createUser.mutateAsync(req);
+    const notes = isFirstUser ? [FIRST_USER_CREATED] : [];
+    if (group) {
+      try {
+        await addGroupMember(group.id, user.id);
+      } catch (e) {
+        notes.push(`The user is not in ${group.name}: ${fieldSentence(plainError(e, 'the proxy did not add it').text)}. Add it on the user page`);
+      }
+      invalidate();
+    }
+    return keysOf(user, { access: startingAccessText(group, presetLabel(req.permissions)), notes });
+  };
+  const columns: Column<IamUser, UserColumn | 'access' | 'groups' | 'menu'>[] = [
+    {
+      id: 'name',
+      label: 'Name',
+      sortable: true,
+      grow: true,
+      render: (u) => (
+        <Link href={userHref(u.name)} className="next-name">
+          <span className="kit-mono kit-truncate" data-truncate="">{u.name}</span>
+        </Link>
+      ),
+    },
+    { id: 'access', label: 'Access', render: (u) => <span className="next-quiet">{accessSummary(u)}</span> },
+    ...(phone
+      ? []
+      : [{ id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{groupsOf(u, groupList).map((g) => g.name).join(', ') || '–'}</span> }]),
+    {
+      id: 'status',
+      label: 'Status',
+      sortable: true,
+      render: (u) => (u.enabled ? <StatusText tone="ok">Enabled</StatusText> : <StatusText tone="neutral">Disabled</StatusText>),
+    },
+    {
+      id: 'menu',
+      label: 'Actions',
+      labelHidden: true,
+      control: true,
+      render: (u) => {
+        const sections: MenuEntry[][] = [[{ id: 'copy', label: 'Copy Access Key ID', onAction: () => void copy(u.access_key_id, 'Access key ID copied') }]];
+        if (!readOnly)
+          sections.push([
+            { id: 'enable', label: u.enabled ? 'Disable' : 'Enable', onAction: () => void setEnabled(u, !u.enabled) },
+            { id: 'delete', label: 'Delete User…', onAction: () => setDeleting(u) },
+          ]);
+        return <MenuButton label={`${u.name} Menu`} icon="more" sections={sections} />;
+      },
+    },
+  ];
+
+  let content;
+  if (users.isLoading) content = <LoadingState label="Loading the users" />;
+  else if (!users.data) content = <LoadFailed error={users.error} onRetry={() => void users.refetch()} />;
+  else if (all.length === 0)
+    content =
+      iamMode === 'declarative' ? (
+        <Placeholder icon="empty" title="No Users Declared" description="Add them under access.iam_users in the YAML configuration, and apply it" />
+      ) : (
+        <Placeholder
+          icon="empty"
+          title="No Users"
+          description="A user has its own access keys and permissions. The first user switches sign-in from the admin password to access keys"
+          action={readOnly ? undefined : <Button variant="pill" onPress={() => onCreatingChange(true)}>New User…</Button>}
+        />
+      );
+  else
+    content = (
+      <>
+        <div className="next-filter" role="search">
+          <Icon name="search" />
+          <input type="search" aria-label="Filter users" placeholder="Filter users…" value={q} onChange={(e) => setQuery({ q: e.target.value })} />
+        </div>
+        {rows.length === 0 ? (
+          <Placeholder
+            icon="search"
+            title="No Users Match"
+            description={`No name or access key ID contains “${q}”`}
+            action={<Button onPress={() => setQuery({ q: '' })}>Clear Filter</Button>}
+          />
+        ) : (
+          <>
+            <DataTable
+              label="Users"
+              columns={columns}
+              rows={rows}
+              rowKey={(u) => String(u.id)}
+              sort={sort}
+              onSort={(next) => setQuery({ sort: next as typeof sort })}
+            />
+            <p className="next-caption next-caption--list">{rows.length === all.length ? `${all.length} ${all.length === 1 ? 'user' : 'users'}` : `${rows.length} of ${all.length} users`}</p>
+          </>
+        )}
+      </>
+    );
+
+  return (
+    <>
+      <ReadOnlyBanner declarative={iamMode === 'declarative'} loadError={loadError} />
+      <header className="next-pagehead">
+        <div className="next-viewhead">
+          <h1 className="next-title" tabIndex={-1}>Users</h1>
+        </div>
+        <p className="next-caption">{leafCaption('access/users')}</p>
+      </header>
+      <div className="next-stack">{content}</div>
+      {creating && !readOnly && users.data && (
+        <NewUserDialog
+          users={all}
+          groups={groupList}
+          presets={presets}
+          firstUser={isFirstUser ? { bootstrapAccessKey } : undefined}
+          create={create}
+          onClose={() => onCreatingChange(false)}
+          onSessionExpired={onSessionExpired}
+        />
+      )}
+      <Dialog
+        isOpen={deleting !== null}
+        title={`Delete User ${deleting?.name ?? ''}?`}
+        actionLabel="Delete User"
+        destructive
+        onCancel={() => setDeleting(null)}
+        onAction={() => {
+          if (deleting) void remove(deleting);
+        }}
+      >
+        <p>Its access keys stop working at once. This cannot be undone</p>
+      </Dialog>
+    </>
+  );
+}
+
+type SwitchState = 'idle' | 'saving' | 'saved';
+type RuleEdit = { index: number | null } | null;
+
+/** Settings › Users › one user: Account, Permissions, Groups, Delete. */
+export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { name: string }) {
+  const toast = useToast();
+  const copy = useCopy();
+  const qc = useQueryClient();
+  const failed = useFailed(onSessionExpired);
+  const users = useUsers();
+  const groups = useGroups();
+  const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
+  useSessionExpiredOn(users.error, onSessionExpired);
+  const deleteUser = useDeleteUser();
+  const invalidate = useInvalidateIamLists();
+  const [enabledShown, setEnabledShown] = useState<boolean | null>(null);
+  const [switchState, setSwitchState] = useState<SwitchState>('idle');
+  const [hiddenGroups, setHiddenGroups] = useState<Set<number>>(() => new Set());
+  const [ruleEdit, setRuleEdit] = useState<RuleEdit>(null);
+  const [adding, setAdding] = useState(false);
+  const [rotating, setRotating] = useState<'confirm' | 'busy' | CreatedKeys | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const groupNote = useId();
+
+  useEffect(() => {
+    if (switchState !== 'saved') return;
+    const t = window.setTimeout(() => setSwitchState('idle'), 4000);
+    return () => window.clearTimeout(t);
+  }, [switchState]);
+
+  if (users.isLoading) return <LoadingState label="Loading the user" />;
+  if (!users.data) return <LoadFailed error={users.error} onRetry={() => void users.refetch()} />;
+  const user = users.data.find((u) => u.name === name);
+  if (!user) {
+    return (
+      <Placeholder
+        icon="warning"
+        title={`No User Named “${name}”`}
+        description="It does not exist, or it was deleted"
+        action={<Link className="kit-btn kit-btn--pill" href={LIST_HREF}>Show All Users</Link>}
+      />
+    );
+  }
+  const groupList = groups.data ?? [];
+  const member = groupsOf(user, groupList).filter((g) => !hiddenGroups.has(g.id));
+  const others = groupList.filter((g) => !member.some((m) => m.id === g.id));
+  const enabled = enabledShown ?? user.enabled;
+  const refresh = () => qc.invalidateQueries({ queryKey: qk.users.list() });
+
+  // Applies at once; a refusal puts the switch back.
+  const setEnabled = async (on: boolean) => {
+    setEnabledShown(on);
+    setSwitchState('saving');
+    try {
+      await updateUser(user.id, { enabled: on });
+      await refresh();
+      setSwitchState('saved');
+    } catch (e) {
+      setSwitchState('idle');
+      failed(e, 'The proxy did not change the user', () => void setEnabled(on));
+    } finally {
+      setEnabledShown(null);
+    }
+  };
+
+  const saveRules = async (perms: IamPermission[]) => {
+    await updateUser(user.id, { permissions: perms });
+    await refresh();
+  };
+
+  // Undo is the inverse write, and only while the rules are still the ones the removal left.
+  const restoreRules = async (before: IamPermission[], after: IamPermission[]) => {
+    try {
+      const now = (await qc.fetchQuery({ queryKey: qk.users.list(), queryFn: getUsers })).find((u) => u.id === user.id);
+      if (!now || !sameRules(now.permissions, after)) {
+        toast({ title: 'The rules changed since the removal, so nothing was restored' });
+        return;
+      }
+      await saveRules(before);
+      toast({ title: 'Permission rule restored' });
+    } catch (e) {
+      failed(e, 'The proxy did not restore the rule');
+    }
+  };
+
+  const removeRule = async (index: number) => {
+    setRuleEdit(null);
+    const before = normalizeRules(user.permissions);
+    const after = withoutRule(user.permissions, index);
+    try {
+      await saveRules(after);
+      toast({ title: 'Permission rule removed', action: { label: 'Undo', undo: true, onAction: () => void restoreRules(before, after) } });
+    } catch (e) {
+      failed(e, 'The proxy did not remove the rule', () => void removeRule(index));
+    }
+  };
+
+  const addToGroup = async (g: IamGroup) => {
+    setAdding(false);
+    try {
+      await addGroupMember(g.id, user.id);
+      invalidate();
+      toast({ title: `${user.name} added to ${g.name}` });
+    } catch (e) {
+      failed(e, 'The proxy did not add the user to the group', () => void addToGroup(g));
+    }
+  };
+
+  // Applies at once (the row goes); a refusal brings the row back. Undo adds the membership again.
+  const removeFromGroup = async (g: IamGroup) => {
+    setHiddenGroups((s) => new Set(s).add(g.id));
+    const show = () =>
+      setHiddenGroups((s) => {
+        const next = new Set(s);
+        next.delete(g.id);
+        return next;
+      });
+    try {
+      await updateGroup(g.id, { remove_member_ids: [user.id] });
+      await Promise.all([refresh(), qc.invalidateQueries({ queryKey: qk.groups.list() })]);
+      show();
+      toast({ title: `${user.name} removed from ${g.name}`, action: { label: 'Undo', undo: true, onAction: () => void addToGroup(g) } });
+    } catch (e) {
+      show();
+      failed(e, 'The proxy did not remove the user from the group', () => void removeFromGroup(g));
+    }
+  };
+
+  const rotate = async () => {
+    setRotating('busy');
+    try {
+      const rotated = await updateUser(user.id, { secret_access_key: generateSecret() });
+      // The key this browser signs with: sign with the new secret (as the classic form does).
+      if (rotated.secret_access_key && getCredentials().accessKeyId === user.access_key_id) setCredentials(rotated.access_key_id, rotated.secret_access_key);
+      await refresh();
+      setRotating(keysOf(rotated, { notes: ['The old secret key no longer works'] }));
+    } catch (e) {
+      setRotating(null);
+      failed(e, 'The proxy did not rotate the secret key');
+    }
+  };
+
+  const remove = async () => {
+    setDeleting(false);
+    try {
+      await deleteUser.mutateAsync(user.id);
+      // Back must not land on the page of a deleted user.
+      navigate(LIST_HREF, { replace: true });
+      toast({ title: `User ${user.name} deleted` });
+    } catch (e) {
+      failed(e, 'The proxy did not delete the user');
+    }
+  };
+
+  const created = sqliteUtc(user.created_at);
+  const editing = ruleEdit ? (ruleEdit.index === null ? null : user.permissions[ruleEdit.index]) : undefined;
+  return (
+    <>
+      <ReadOnlyBanner declarative={iamMode === 'declarative'} loadError={loadError} />
+      <header className="next-pagehead">
+        <PathBar crumbs={[{ label: 'Users', href: LIST_HREF }, { label: user.name, href: userHref(user.name) }]} />
+        <div className="next-viewhead">
+          <h1 className="next-title kit-mono" tabIndex={-1}>{user.name}</h1>
+        </div>
+        <p className="next-caption">
+          <span title={new Date(created).toLocaleString()}>{`Created ${relativeTime(created)}`}</span>
+          {user.auth_source === 'external' ? ' · Signs in with an external provider' : ''}
+        </p>
+      </header>
+
+      <BoxedGroup level={2} title="Account">
+        <SwitchRow
+          title="Enabled"
+          subtitle="A disabled user keeps its keys, and all its requests are denied"
+          isSelected={enabled}
+          isDisabled={readOnly || switchState === 'saving'}
+          onChange={(on) => void setEnabled(on)}
+          status={switchState === 'saving' ? 'Saving…' : switchState === 'saved' ? <StatusText tone="ok">Saved</StatusText> : undefined}
+        />
+        <PropertyRow
+          label="Access key ID"
+          mono
+          value={user.access_key_id}
+          action={<IconButton label="Copy Access Key ID" icon="copy" onPress={() => void copy(user.access_key_id, 'Access key ID copied')} />}
+        />
+        {!readOnly && <ActionRow label="Rotate Secret Key…" onPress={() => setRotating('confirm')} />}
+      </BoxedGroup>
+
+      <BoxedGroup level={2} title="Permissions" caption={user.permissions.some((p) => p.effect === 'Deny') ? 'A deny rule wins over an allow rule' : undefined}>
+        {user.permissions.length === 0 && <PropertyRow label="No rules of its own" />}
+        {user.permissions.map((p, i) => {
+          const deny = p.effect === 'Deny';
+          const where = p.resources.join(', ');
+          return (
+            <ButtonRow
+              key={`${i}-${where}`}
+              label={`${deny ? 'Deny' : 'Allow'} ${where}: ${ruleActionsText(p)}`}
+              leading={<Badge tone={deny ? 'bad' : 'ok'}>{deny ? 'Deny' : 'Allow'}</Badge>}
+              title={<span className="kit-mono">{where}</span>}
+              subtitle={ruleActionsText(p)}
+              onPress={() => setRuleEdit({ index: i })}
+              isDisabled={readOnly}
+            />
+          );
+        })}
+        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => setRuleEdit({ index: null })} />}
+      </BoxedGroup>
+
+      <BoxedGroup
+        level={2}
+        title="Groups"
+        captionId={groupNote}
+        caption={
+          readOnly || others.length > 0 ? undefined : groupList.length === 0 ? (
+            <>
+              No group exists yet. Create one on the <Link href={CLASSIC_GROUPS}>Groups page</Link>
+            </>
+          ) : (
+            'The user is in every group'
+          )
+        }
+      >
+        {member.length === 0 && <PropertyRow label="Not in a group" />}
+        {member.map((g) => (
+          <PropertyRow
+            key={g.id}
+            label={g.name}
+            below={groupSubtitle(g)}
+            action={readOnly ? undefined : <IconButton label={`Remove From ${g.name}`} icon="dash" onPress={() => void removeFromGroup(g)} />}
+          />
+        ))}
+        {!readOnly && (
+          <ActionRow icon="add" label="Add to Group…" onPress={() => setAdding(true)} isDisabled={others.length === 0} describedBy={others.length === 0 ? groupNote : undefined} />
+        )}
+      </BoxedGroup>
+
+      {!readOnly && (
+        <BoxedGroup level={2}>
+          <ActionRow label="Delete User…" destructive onPress={() => setDeleting(true)} />
+        </BoxedGroup>
+      )}
+
+      {ruleEdit && editing !== undefined && (
+        <PermissionRuleDialog
+          subject={user.name}
+          initial={editing}
+          onCancel={() => setRuleEdit(null)}
+          onSessionExpired={onSessionExpired}
+          onRemove={ruleEdit.index === null ? undefined : () => void removeRule(ruleEdit.index as number)}
+          save={async (rule) => {
+            await saveRules(withRule(user.permissions, ruleEdit.index, rule));
+            setRuleEdit(null);
+            toast({ title: ruleEdit.index === null ? 'Permission rule added' : 'Permission rule saved' });
+          }}
+        />
+      )}
+      {adding && <AddToGroupDialog user={user.name} groups={others} onCancel={() => setAdding(false)} onAdd={(g) => void addToGroup(g)} />}
+      <Dialog
+        isOpen={rotating === 'confirm' || rotating === 'busy'}
+        title={`Rotate Secret Key of ${user.name}?`}
+        actionLabel={rotating === 'busy' ? 'Rotating…' : 'Rotate Secret Key'}
+        isActionDisabled={rotating === 'busy'}
+        destructive
+        onCancel={() => setRotating(null)}
+        onAction={() => void rotate()}
+      >
+        <p>The current secret key stops working at once. Clients that use it need the new one, which shows one time</p>
+      </Dialog>
+      {rotating !== null && typeof rotating === 'object' && (
+        <SecretDialog title="Secret Key Rotated" keys={rotating} onClose={() => setRotating(null)} />
+      )}
+      <Dialog
+        isOpen={deleting}
+        title={`Delete User ${user.name}?`}
+        actionLabel="Delete User"
+        destructive
+        onCancel={() => setDeleting(false)}
+        onAction={() => void remove()}
+      >
+        <p>Its access keys stop working at once. This cannot be undone</p>
+      </Dialog>
+    </>
+  );
+}

@@ -33,7 +33,7 @@ import { canRequestPrefixUsageScan, canUse, writablePrefixesForBucket } from './
 import { useUrlRouter } from './useUrlRouter';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
-import { isNextSearch, prefersNextUi, rememberInterface, settingsRoute, withNextFlag } from './nextUi';
+import { isNextSearch, prefersNextUi, rememberInterface, settingsItemName, settingsRoute, withNextFlag } from './nextUi';
 import { writeStorage } from './safeStorage';
 import { pageTitle } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
@@ -300,7 +300,7 @@ export default function App() {
   // unsaved-edits "● " marker that useDirtyGlobalIndicators owns.
   useEffect(() => {
     const route = view === 'admin' ? settingsRoute(subPath) : null;
-    const label = view === 'admin' ? (route?.page === 'backend' ? route.name : headerForPath(subPath)?.title) : undefined;
+    const label = view === 'admin' ? ((route && settingsItemName(route)) ?? headerForPath(subPath)?.title) : undefined;
     const marker = document.title.startsWith('● ') ? '● ' : '';
     document.title = marker + pageTitle(view, activeBucket, label);
   }, [view, activeBucket, subPath]);
@@ -496,6 +496,7 @@ export default function App() {
       <NavigationContext.Provider value={navValue}>
         <SettingsScreen
           route={migratedSettings}
+          search={search}
           version={identity?.version}
           navigate={navigate}
           onLogout={handleLogout}
