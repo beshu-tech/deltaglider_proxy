@@ -82,7 +82,10 @@ export function useFocusKeeper(root: RefObject<HTMLElement | null>): { rescue: (
       if (!target) return false;
       last.current = null;
       target.focus();
-      return document.activeElement === target;
+      if (document.activeElement === target) return true;
+      // An inert page (a modal still closing) refuses focus: keep the place for the next try.
+      last.current = place;
+      return false;
     };
     const onFocusIn = (e: FocusEvent) => {
       if (e.target instanceof HTMLElement && e.target !== node) last.current = placeOf(e.target);
@@ -99,7 +102,8 @@ export function useFocusKeeper(root: RefObject<HTMLElement | null>): { rescue: (
     });
     node.addEventListener('focusin', onFocusIn);
     node.addEventListener('focusout', onFocusOut);
-    watcher.observe(node, { childList: true, subtree: true });
+    // The whole page, and inert going off: a modal that closes with the row drops focus outside `node`.
+    watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] });
     return () => {
       node.removeEventListener('focusin', onFocusIn);
       node.removeEventListener('focusout', onFocusOut);

@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { useFocusKeeper } from '../kit/focus';
 
 /** A list whose rows each have a link and a Delete button; the delete lands later, as a refetch does. */
@@ -62,4 +62,59 @@ test('a press on empty space is not a removal: focus stays where the user put it
   (document.activeElement as HTMLElement).blur();
   await settle();
   expect(document.body).toHaveFocus();
+});
+
+/** A row delete confirmed in a modal outside the list: row and modal go together, the page stays inert a moment longer. */
+function ListWithLayer() {
+  const [items, setItems] = useState(['a', 'b', 'c']);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [inert, setInert] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useFocusKeeper(root);
+  return (
+    <>
+      {/* A modal makes the page behind it inert until it closes. */}
+      <div ref={root} inert={inert}>
+        {items.map((name) => (
+          <div className="kit-row" key={name}>
+            <button
+              type="button"
+              onClick={() => {
+                setAsking(name);
+                setInert(true);
+              }}
+            >{`Delete ${name}`}</button>
+          </div>
+        ))}
+      </div>
+      {asking && (
+        <button
+          type="button"
+          autoFocus
+          onClick={() => {
+            setItems((xs) => xs.filter((x) => x !== asking));
+            setAsking(null);
+            window.setTimeout(() => setInert(false), 10);
+          }}
+        >
+          Confirm
+        </button>
+      )}
+    </>
+  );
+}
+
+test('a row removed while a dialog has focus gets its neighbour focused when the dialog closes', async () => {
+  // jsdom does not keep focus out of an inert tree; a browser does.
+  const focus = HTMLElement.prototype.focus;
+  const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, o?: FocusOptions) {
+    if (!this.closest('[inert]')) focus.call(this, o);
+  });
+  onTestFinished(() => spy.mockRestore());
+  const user = userEvent.setup();
+  render(<ListWithLayer />);
+  await user.click(screen.getByRole('button', { name: 'Delete b' }));
+  await user.click(screen.getByRole('button', { name: 'Confirm' }));
+  await settle();
+  expect(screen.getByRole('button', { name: 'Delete c' })).toHaveFocus();
 });
