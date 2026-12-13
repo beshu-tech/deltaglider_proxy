@@ -7,9 +7,10 @@
   display: flex;
   flex-direction: column;
   height: 100dvh;
-  background: var(--dg-bg-base);
-  color: var(--dg-text-primary);
-  font-family: var(--font-ui);
+  background: var(--kit-bg);
+  color: var(--kit-text);
+  font-family: var(--kit-font);
+  word-spacing: var(--kit-font-spacing);
 }
 .next-body {
   position: relative;
@@ -21,8 +22,8 @@
   width: 264px;
   flex: none;
   overflow: auto;
-  background: var(--dg-bg-sidebar);
-  border-inline-end: 1px solid var(--dg-border);
+  background: var(--kit-sidebar);
+  border-inline-end: 1px solid var(--kit-border);
 }
 .next-main {
   display: flex;
@@ -41,13 +42,13 @@
   align-items: center;
   gap: 8px;
   padding: 4px 12px;
-  border: 1px solid var(--dg-border);
+  border: 1px solid var(--kit-border);
   border-radius: var(--kit-radius);
-  background: var(--dg-bg-card);
-  color: var(--dg-text-secondary);
+  background: var(--kit-surface);
+  color: var(--kit-text-secondary);
 }
 .next-filter:focus-within {
-  border-color: var(--dg-accent-blue);
+  border-color: var(--kit-accent);
 }
 .next-filter input {
   flex: 1;
@@ -55,7 +56,7 @@
   min-height: 32px;
   border: 0;
   background: transparent;
-  color: var(--dg-text-primary);
+  color: var(--kit-text);
   font: inherit;
   font-size: 14px;
 }
@@ -71,7 +72,7 @@
   align-items: flex-start;
   gap: 4px;
   padding: 8px 12px;
-  color: var(--dg-text-secondary);
+  color: var(--kit-text-secondary);
   font-size: 12px;
 }
 .next-name {
@@ -86,15 +87,15 @@
   text-decoration: underline;
 }
 .next-quiet {
-  color: var(--dg-text-secondary);
+  color: var(--kit-text-secondary);
 }
 /* Secondary text loses contrast on the selection tint (dark theme): use the primary colour there. */
 .kit-table__row[data-selected] .next-quiet {
-  color: var(--dg-text-primary);
+  color: var(--kit-text);
 }
 .next-caption {
   margin: 0;
-  color: var(--dg-text-secondary);
+  color: var(--kit-text-secondary);
   font-size: 12px;
 }
 .next-caption--list {
@@ -112,26 +113,26 @@
   margin: 0;
   padding: 8px 12px;
   border-radius: var(--kit-radius);
-  background: color-mix(in srgb, var(--dg-accent-amber) 14%, var(--dg-bg-card));
-  color: var(--dg-text-primary);
+  background: var(--kit-warning-soft);
+  color: var(--kit-text);
 }
 .next-callout .kit-icon {
   flex: none;
-  color: var(--dg-accent-amber);
+  color: var(--kit-warning);
 }
 .next-dialog-note {
   margin: 0;
-  color: var(--dg-text-secondary);
+  color: var(--kit-text-secondary);
 }
 .next-caption--bar {
   padding: 4px 16px;
   text-align: center;
-  background: var(--dg-bg-card);
+  background: var(--kit-surface);
 }
 .next-progress-text {
   align-self: center;
   min-width: 0;
-  color: var(--dg-text-secondary);
+  color: var(--kit-text-secondary);
   font-size: 14px;
 }
 .next-progress {
@@ -139,7 +140,7 @@
   max-width: 240px;
   height: 4px;
   align-self: center;
-  accent-color: var(--dg-accent-blue);
+  accent-color: var(--kit-accent);
 }
 .next-pane-actions {
   display: flex;
@@ -148,7 +149,7 @@
 }
 .next-pane-note {
   margin: 0;
-  color: var(--dg-text-secondary);
+  color: var(--kit-text-secondary);
   font-size: 12px;
 }
 /* ── Settings (SettingsPage): one column of boxed groups with a maximum width ── */

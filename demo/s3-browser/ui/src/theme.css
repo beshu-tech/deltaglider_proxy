@@ -1143,6 +1143,11 @@ code, kbd, pre, samp, .ant-typography code,
   --hljs-number: var(--dg-accent-amber);
   --hljs-builtin: #1f5fa8;
 }
+/* Styles whose focus ring is not the accent: the kit's ring (src/kit/tokens.css) follows theirs. */
+[data-theme-style="xp"][data-theme],
+[data-theme-style="editorial"][data-theme="dark"] {
+  --kit-focus-ring: var(--focus-ring);
+}
 [data-theme-style="editorial"][data-theme="dark"] {
   --focus-ring: var(--dg-accent-amber);
   --menu-trigger-bg: var(--dg-bg-elevated);

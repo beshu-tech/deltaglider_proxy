@@ -1,0 +1,69 @@
+/* The kit's configuration: every kit style reads only these --kit-* handles.
+   An application sets the BASE handles; the rest derive from them here.
+   Override on :root (dialogs and menus render outside the app element), or
+   use kitThemeCss() in src/kit/theme.ts. Guard: kitHandles.test.ts.
+
+   Handle               Here                      Derives
+   --kit-accent         --dg-accent-blue          suggested/pill buttons, checks, switches, selection tint, focus ring
+   --kit-on-accent      --dg-on-accent            ink on accent and destructive fills
+   --kit-bg             --dg-bg-base              window, text fields, scrims
+   --kit-surface        --dg-bg-card              cards, bars, boxed lists, tooltip ink, soft tints' base
+   --kit-sidebar        --dg-bg-sidebar           sidebar and drawer
+   --kit-elevated       --dg-bg-elevated          menus and dialogs
+   --kit-text           --dg-text-primary         hover, active, switch track, tooltip fill
+   --kit-text-secondary --dg-text-secondary       (mapped, not derived: keeps today's contrast)
+   --kit-text-muted     --dg-text-muted           (mapped, not derived: keeps today's contrast)
+   --kit-border         --dg-border               every rule and outline
+   --kit-destructive    --dg-accent-red           destructive buttons, errors, bad badge
+   --kit-success        --dg-accent-green         ok status and badge
+   --kit-warning        --dg-accent-amber         banner, callout, warn status
+   --kit-shadow         --dg-float-shadow         every floating surface
+   --kit-focus-width    --focus-ring-width        } the focus ring's line; its colour
+   --kit-focus-style    --focus-ring-style        } is --kit-focus-ring (= accent;
+   --kit-focus-offset   --focus-ring-offset       } theme.css maps it for xp, editorial dark)
+   --kit-font           --font-ui                 all kit text
+   --kit-font-spacing   --font-ui-spacing         word spacing of --kit-font (a metric of the face)
+   --kit-font-mono      --font-mono               names, keys, paths
+   --kit-radius         6px                       controls; -sm 4px, -lg 12px (cards, dialogs);
+                                                  -pill follows it (0 = square pills), -round is 50% */
+:root {
+  /* Base handles, mapped to this application's palette. */
+  --kit-accent: var(--dg-accent-blue);
+  --kit-on-accent: var(--dg-on-accent);
+  --kit-bg: var(--dg-bg-base);
+  --kit-surface: var(--dg-bg-card);
+  --kit-sidebar: var(--dg-bg-sidebar);
+  --kit-elevated: var(--dg-bg-elevated);
+  --kit-text: var(--dg-text-primary);
+  --kit-text-secondary: var(--dg-text-secondary);
+  --kit-text-muted: var(--dg-text-muted);
+  --kit-border: var(--dg-border);
+  --kit-destructive: var(--dg-accent-red);
+  --kit-success: var(--dg-accent-green);
+  --kit-warning: var(--dg-accent-amber);
+  --kit-shadow: var(--dg-float-shadow);
+  --kit-focus-width: var(--focus-ring-width);
+  --kit-focus-style: var(--focus-ring-style);
+  --kit-focus-offset: var(--focus-ring-offset);
+  --kit-font: var(--font-ui);
+  --kit-font-spacing: var(--font-ui-spacing);
+  --kit-font-mono: var(--font-mono);
+  --kit-radius: 6px;
+
+  /* Derived: never set these in an application. */
+  --kit-hover: color-mix(in srgb, var(--kit-text) 7%, transparent);
+  --kit-active: color-mix(in srgb, var(--kit-text) 12%, transparent);
+  --kit-hover-strong: color-mix(in srgb, var(--kit-text) 16%, transparent);
+  --kit-track: color-mix(in srgb, var(--kit-text) 24%, transparent);
+  --kit-selected: color-mix(in srgb, var(--kit-accent) 16%, transparent);
+  --kit-focus-ring: var(--kit-accent);
+  --kit-warning-soft: color-mix(in srgb, var(--kit-warning) 14%, var(--kit-surface));
+  --kit-success-soft: color-mix(in srgb, var(--kit-success) 22%, var(--kit-surface));
+  --kit-destructive-soft: color-mix(in srgb, var(--kit-destructive) 22%, var(--kit-surface));
+  --kit-scrim: color-mix(in srgb, var(--kit-bg) 70%, transparent);
+  --kit-scrim-light: color-mix(in srgb, var(--kit-bg) 50%, transparent);
+  --kit-radius-sm: calc(var(--kit-radius) * 2 / 3);
+  --kit-radius-lg: calc(var(--kit-radius) * 2);
+  --kit-radius-pill: calc(var(--kit-radius) * 999);
+  --kit-radius-round: 50%;
+}
