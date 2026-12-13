@@ -10,6 +10,7 @@ import {
   bulkGroupPlan,
   bulkGroupSentence,
   bulkGroupTitle,
+  bulkEnableToast,
   bulkGroupToast,
   createUserRequest,
   fieldSentence,
@@ -217,5 +218,7 @@ describe('bulk add to a group', () => {
     expect(bulkGroupTitle(3)).toBe('Add 3 Users to a Group');
     expect(bulkGroupToast(2, g)).toBe('2 users added to Engineering');
     expect(bulkGroupToast(1, g)).toBe('1 user added to Engineering');
+    expect(bulkEnableToast(2, false)).toBe('2 users disabled');
+    expect(bulkEnableToast(1, true)).toBe('1 user enabled');
   });
 });

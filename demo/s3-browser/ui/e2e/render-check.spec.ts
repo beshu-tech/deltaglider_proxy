@@ -1939,6 +1939,18 @@ test.describe('Users', () => {
         await expect(page.getByText('2 Selected')).toBeHidden();
         await expectFocused(pick, 'selection mode, Esc');
 
+        // Bulk Enable of the seeded disabled user: a toast with Undo; Undo disables it again.
+        await page.getByRole('checkbox', { name: 'Select rc-backup-reader' }).focus();
+        await page.keyboard.press('Space');
+        const backupRow = page.getByRole('row', { name: /rc-backup-reader/ });
+        await expect(backupRow).toContainText('Disabled');
+        await page.getByRole('button', { name: 'Enable' }).click();
+        await expect(page.getByText('1 user enabled')).toBeVisible();
+        await expect(backupRow).toContainText('Enabled');
+        await check(page, testInfo, `bulk-enabled-${tag}`);
+        await page.getByRole('button', { name: 'Undo' }).click();
+        await expect(backupRow).toContainText('Disabled');
+
         // The detail of a user: a Deny rule, Add to Group, Rotate and Delete.
         await page.goto(`/_/admin/access/users/rc-backup-reader?ui=next`);
         await expect(page.getByRole('heading', { level: 1, name: 'rc-backup-reader' })).toBeVisible({ timeout: 30_000 });

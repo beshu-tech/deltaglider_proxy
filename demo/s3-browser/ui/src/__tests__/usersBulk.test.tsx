@@ -52,7 +52,9 @@ test('a checked row starts selection mode: count, Cancel, Select All and the act
   await u.click(box);
   expect(await screen.findByText('1 Selected')).toBeInTheDocument();
   const bar = screen.getByRole('toolbar', { name: 'Actions for Selection' });
-  expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Add to Group…']);
+  expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Add to Group…', 'Enable', 'Disable']);
+  // ci-uploader is enabled already: Enable has nothing to do.
+  expect(within(bar).getByRole('button', { name: 'Enable' })).toBeDisabled();
   // The name is not a link while selecting: a press on the row selects it.
   expect(screen.queryByRole('link', { name: 'ci-uploader' })).toBeNull();
   await u.click(screen.getByRole('button', { name: 'Select All' }));
@@ -96,6 +98,31 @@ test('Add to Group refused: the dialog stays with the reason, nothing else is se
   expect(await within(dialog).findByText(/user 5 not found/i)).toBeInTheDocument();
   expect(writes()).toHaveLength(1);
   expect(screen.getByText('2 Selected')).toBeInTheDocument();
+});
+
+test('Disable: one PATCH for the selection, a toast with Undo that sends the inverse for the users that changed', async () => {
+  const u = userEvent.setup();
+  http.on('PATCH', '/_/api/admin/users', json({ changed: [3, 5] }));
+  open();
+  await select(u, 'ci-uploader', 'dana', 'eve');
+  await u.click(screen.getByRole('button', { name: 'Disable' }));
+  expect(await screen.findByText('2 users disabled')).toBeInTheDocument();
+  expect(screen.queryByRole('toolbar', { name: 'Actions for Selection' })).toBeNull();
+  expect(writes()).toEqual([expect.objectContaining({ method: 'PATCH', path: '/_/api/admin/users', body: { user_ids: [3, 4, 5], enabled: false } })]);
+  await u.click(screen.getByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(writes()).toHaveLength(2));
+  expect(writes()[1]).toEqual(expect.objectContaining({ method: 'PATCH', body: { user_ids: [3, 5], enabled: true } }));
+});
+
+test('Disable refused (own identity, last admin): the reason in a toast, nothing changes, the selection stays', async () => {
+  const u = userEvent.setup();
+  http.on('PATCH', '/_/api/admin/users', json({ error: 'own_identity', message: 'You cannot disable eve: you are signed in as this user' }, 409));
+  open();
+  await select(u, 'eve');
+  await u.click(screen.getByRole('button', { name: 'Disable' }));
+  expect(await screen.findByText(/You cannot disable eve: you are signed in as this user/)).toBeInTheDocument();
+  expect(writes()).toHaveLength(1);
+  expect(screen.getByText('1 Selected')).toBeInTheDocument();
 });
 
 test('declarative IAM: no selection, the YAML owns the users', async () => {

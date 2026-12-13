@@ -287,3 +287,8 @@ export function bulkGroupTitle(n: number): string {
 export function bulkGroupToast(n: number, group: Pick<IamGroup, 'name'>): string {
   return `${plural(n, 'user')} added to ${group.name}`;
 }
+
+/** The notice after a bulk Enable or Disable: "2 users disabled". */
+export function bulkEnableToast(n: number, enabled: boolean): string {
+  return `${plural(n, 'user')} ${enabled ? 'enabled' : 'disabled'}`;
+}

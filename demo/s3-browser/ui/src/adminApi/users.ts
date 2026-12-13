@@ -66,6 +66,11 @@ export async function updateUser(id: number, req: UpdateUserRequest): Promise<Ia
   return adminJson(`/api/admin/users/${id}`, { method: 'PUT', body: req });
 }
 
+/** Enable or disable many users in ONE request; the answer names the ids that changed. A refusal applies none. */
+export async function setUsersEnabled(userIds: number[], enabled: boolean): Promise<{ changed: number[] }> {
+  return adminJson('/api/admin/users', { method: 'PATCH', body: { user_ids: userIds, enabled } });
+}
+
 export async function deleteUser(id: number): Promise<void> {
   await adminRequest(`/api/admin/users/${id}`, { method: 'DELETE', context: `Delete user ${id}` });
 }
