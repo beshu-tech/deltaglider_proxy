@@ -86,6 +86,9 @@
   opacity: 0.5;
   cursor: default;
 }
+.kit-btn[data-pending] {
+  cursor: progress;
+}
 .kit-btn--flat {
   background: none;
 }

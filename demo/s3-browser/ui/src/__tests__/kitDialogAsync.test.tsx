@@ -19,6 +19,9 @@ test('an action that returns a promise keeps the dialog open and busy, and runs 
   // A pending button keeps focus: a disabled one drops it to the page, and the dialog cannot hand it back.
   expect(busy).toHaveFocus();
   expect(busy).toHaveAttribute('aria-disabled', 'true');
+  // No announcement that points at the button by id: it outlives the dialog and fails axe (role-img-alt).
+  await act(() => new Promise((r) => setTimeout(r, 300)));
+  expect(document.querySelector('[data-live-announcer] [aria-labelledby]')).toBeNull();
   // The dialog's form says it is busy (react-aria's dialog element takes no aria-busy).
   expect(screen.getByRole('alertdialog').querySelector('form')).toHaveAttribute('aria-busy', 'true');
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();

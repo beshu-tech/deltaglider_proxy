@@ -18,9 +18,17 @@ export interface ButtonProps extends Omit<RacButtonProps, 'className' | 'childre
   children: ReactNode;
 }
 
-export function Button({ variant = 'normal', children, ...props }: ButtonProps) {
+export function Button({ variant = 'normal', children, isPending, onPress, type, ...props }: ButtonProps) {
+  // Pending: focus stays, presses do nothing. Not RAC's isPending: its announcement points at the button by id and outlives a dialog.
   return (
-    <RacButton {...props} className={VARIANT_CLASS[variant]}>
+    <RacButton
+      {...props}
+      type={isPending && type === 'submit' ? 'button' : type}
+      onPress={isPending ? undefined : onPress}
+      aria-disabled={isPending || props['aria-disabled'] || undefined}
+      data-pending={isPending || undefined}
+      className={VARIANT_CLASS[variant]}
+    >
       {children}
     </RacButton>
   );
