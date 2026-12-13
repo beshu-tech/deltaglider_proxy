@@ -64,6 +64,13 @@ test('Remove is off, with the reason, while buckets are stored on the backend', 
   expect(remove).toHaveAccessibleDescription(/default backend/);
 });
 
+test('the Buckets row says a count or that none is stored, never both', async () => {
+  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  const none = await screen.findByRole('link', { name: /^Buckets/ });
+  await waitFor(() => expect(none).toHaveTextContent('No bucket is stored here'));
+  expect(none).not.toHaveTextContent(/\d/);
+});
+
 test('Default Backend: one validated write of default_backend, then Saved', async () => {
   const user = userEvent.setup();
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: true, warnings: [], requires_restart: false }));

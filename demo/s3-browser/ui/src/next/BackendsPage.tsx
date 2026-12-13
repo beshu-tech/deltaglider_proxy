@@ -338,7 +338,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
           {...CLASSIC_BUCKETS}
           title="Buckets"
           subtitle={buckets === null ? undefined : here.length > 0 ? nameList(here) : 'No bucket is stored here'}
-          value={buckets === null ? undefined : String(here.length)}
+          value={buckets === null || here.length === 0 ? undefined : String(here.length)}
         />
       </BoxedGroup>
 
