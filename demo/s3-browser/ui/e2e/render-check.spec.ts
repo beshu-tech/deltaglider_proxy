@@ -1918,6 +1918,27 @@ test.describe('Users', () => {
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
 
+        // Selection mode: the count, the action bar, then the bulk Add to Group dialog.
+        const pick = page.getByRole('checkbox', { name: `Select ${CI}` });
+        await pick.focus();
+        await page.keyboard.press('Space');
+        await page.getByRole('checkbox', { name: 'Select rc-backup-reader' }).focus();
+        await page.keyboard.press('Space');
+        await expect(page.getByText('2 Selected')).toBeVisible();
+        await expect(page.getByRole('toolbar', { name: 'Actions for Selection' })).toBeVisible();
+        await check(page, testInfo, `users-selection-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: selection mode tab stops`).toEqual([]);
+        await page.getByRole('button', { name: 'Add to Group…' }).click();
+        const bulk = page.getByRole('dialog', { name: 'Add 2 Users to a Group' });
+        await expect(bulk.getByRole('radio').first()).toBeFocused();
+        await expect(bulk).toContainText(`${CI} is in it already`);
+        await check(page, testInfo, `bulk-group-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(bulk).toBeHidden();
+        await page.keyboard.press('Escape');
+        await expect(page.getByText('2 Selected')).toBeHidden();
+        await expectFocused(pick, 'selection mode, Esc');
+
         // The detail of a user: a Deny rule, Add to Group, Rotate and Delete.
         await page.goto(`/_/admin/access/users/rc-backup-reader?ui=next`);
         await expect(page.getByRole('heading', { level: 1, name: 'rc-backup-reader' })).toBeVisible({ timeout: 30_000 });

@@ -261,3 +261,29 @@ export function keysFile(user: string, accessKeyId: string, secret: string, endp
 export function sqliteUtc(text: string): string {
   return /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(text) ? `${text.replace(' ', 'T')}Z` : text;
 }
+
+/** Who of a selection joins a group, and who is in it already. */
+export function bulkGroupPlan<U extends Pick<IamUser, 'id' | 'group_ids'>>(selected: U[], group: IamGroup): { joining: U[]; already: U[] } {
+  const isMember = (u: U) => group.member_ids.includes(u.id) || (u.group_ids ?? []).includes(group.id);
+  return { joining: selected.filter((u) => !isMember(u)), already: selected.filter(isMember) };
+}
+
+/** What Add to Group does with this selection: "2 users join Engineering; dana is in it already". */
+export function bulkGroupSentence(plan: { joining: Array<Pick<IamUser, 'name'>>; already: Array<Pick<IamUser, 'name'>> }, group: Pick<IamGroup, 'name'>): string {
+  const { joining, already } = plan;
+  const named = already.length <= 2 ? joinAnd(already.map((u) => u.name)) : plural(already.length, 'user');
+  if (joining.length === 0) return already.length <= 2 ? `${named} ${already.length === 1 ? 'is' : 'are'} in ${group.name} already` : `All ${named} are in ${group.name} already`;
+  const head = `${plural(joining.length, 'user')} ${joining.length === 1 ? 'joins' : 'join'} ${group.name}`;
+  if (already.length === 0) return head;
+  return `${head}; ${named} ${already.length === 1 ? 'is' : 'are'} in it already`;
+}
+
+/** The title of the bulk Add to Group dialog (header capitalization). */
+export function bulkGroupTitle(n: number): string {
+  return `Add ${n} ${n === 1 ? 'User' : 'Users'} to a Group`;
+}
+
+/** The notice after a bulk add. */
+export function bulkGroupToast(n: number, group: Pick<IamGroup, 'name'>): string {
+  return `${plural(n, 'user')} added to ${group.name}`;
+}

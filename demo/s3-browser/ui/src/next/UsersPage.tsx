@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
 import { addGroupMember, getUsers, updateGroup, updateUser, type IamGroup, type IamPermission, type IamUser } from '../adminApi';
@@ -19,21 +19,28 @@ import { userPresets } from '../userPresets';
 import { relativeTime } from '../utils';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
+import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
 import { Dialog } from '../kit/Dialog';
+import { focusOpener, returnFocus } from '../kit/focus';
 import { Icon, LeaveMark } from '../kit/Icon';
 import { NO_VALUE, type MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
-import { Banner } from '../kit/Shell';
+import { ActionBar, Banner, TopBar } from '../kit/Shell';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { Badge, StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
+import { selectedTitle } from './objectsView';
 import { classicPage, leafCaption, settingsHref } from './settingsNav';
 import { AddToGroupDialog, NewUserDialog, PermissionRuleDialog, SecretDialog, type CreatedKeys } from './UserDialogs';
 import { useCopy } from './useObjectActions';
 import {
   accessSummary,
+  bulkGroupPlan,
+  bulkGroupSentence,
+  bulkGroupTitle,
+  bulkGroupToast,
   fieldSentence,
   groupsOf,
   groupSubtitle,
@@ -107,10 +114,13 @@ function keysOf(user: IamUser, extra: Omit<CreatedKeys, 'user' | 'accessKeyId' |
 const FIRST_USER_CREATED = 'You now sign in with an access key';
 
 /** Settings › Users: a filtered, sorted table of the users; New User… is in the top bar. */
-export function UsersList({ search, navigate, onSessionExpired, creating, onCreatingChange }: PageProps & {
+export function UsersList({ search, navigate, onSessionExpired, creating, onCreatingChange, selected = NO_SELECTION, onSelectedChange }: PageProps & {
   search: string;
   creating: boolean;
   onCreatingChange: (open: boolean) => void;
+  /** The ids of the selected users: selection mode while not empty. */
+  selected?: ReadonlySet<number>;
+  onSelectedChange?: (next: Set<number>) => void;
 }) {
   const toast = useToast();
   const copy = useCopy();
@@ -139,6 +149,15 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
     document.querySelector<HTMLElement>(`a[href="${CSS.escape(userHref(focusUser))}"]`)?.focus();
     setFocusUser(null);
   }, [focusUser, rows]);
+
+  const selecting = selected.size > 0;
+  const canSelect = !readOnly && onSelectedChange !== undefined;
+  const toggle = (id: number) => {
+    const next = new Set(selected);
+    if (!next.delete(id)) next.add(id);
+    onSelectedChange?.(next);
+  };
+  const allSelected = rows.length > 0 && rows.every((u) => selected.has(u.id));
 
   const setQuery = (next: { q?: string; sort?: typeof sort }) =>
     navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: userSortValue(next.sort ?? sort) || null }), { replace: true });
@@ -180,16 +199,38 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
     }
     return keysOf(user, { access: startingAccessText(group, presetLabel(req.permissions)), notes, typed: req.secret_access_key !== undefined });
   };
-  const columns: Column<IamUser, UserColumn | 'access' | 'groups' | 'menu'>[] = [
+  const columns: Column<IamUser, UserColumn | 'select' | 'access' | 'groups' | 'menu'>[] = [
+    ...(canSelect
+      ? [
+          {
+            id: 'select' as const,
+            label: 'Select',
+            control: true,
+            header: (
+              <Checkbox
+                aria-label="Select all"
+                isSelected={allSelected}
+                isIndeterminate={selecting && !allSelected}
+                onChange={() => onSelectedChange?.(allSelected ? new Set() : new Set(rows.map((u) => u.id)))}
+              />
+            ),
+            render: (u: IamUser) => <Checkbox aria-label={`Select ${u.name}`} isSelected={selected.has(u.id)} onChange={() => toggle(u.id)} />,
+          },
+        ]
+      : []),
     {
       id: 'name',
       label: 'Name',
       sortable: true,
       grow: true,
       render: (u) => {
-        const name = (
+        const text = <span className="kit-mono kit-truncate" data-truncate="" title={u.name}>{u.name}</span>;
+        // While selecting, a press on the row selects it: the name is not a link.
+        const name = selecting ? (
+          <span className="next-name">{text}</span>
+        ) : (
           <Link href={userHref(u.name)} className="next-name">
-            <span className="kit-mono kit-truncate" data-truncate="" title={u.name}>{u.name}</span>
+            {text}
           </Link>
         );
         // On a phone the access goes under the name: as a column it left the name no room.
@@ -213,13 +254,21 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       sortable: true,
       render: (u) => (u.enabled ? <StatusText tone="ok">Enabled</StatusText> : <StatusText tone="neutral">Disabled</StatusText>),
     },
+    ...(selecting
+      ? []
+      : [
     {
-      id: 'menu',
+      id: 'menu' as const,
       label: 'Actions',
       labelHidden: true,
       control: true,
-      render: (u) => {
-        const sections: MenuEntry[][] = [[{ id: 'copy', label: 'Copy Access Key ID', onAction: () => void copy(u.access_key_id, 'Access key ID copied') }]];
+      render: (u: IamUser) => {
+        const sections: MenuEntry[][] = [
+          [
+            { id: 'copy', label: 'Copy Access Key ID', onAction: () => void copy(u.access_key_id, 'Access key ID copied') },
+            ...(canSelect ? [{ id: 'select', label: 'Select', onAction: () => toggle(u.id) }] : []),
+          ],
+        ];
         if (!readOnly)
           sections.push([
             { id: 'enable', label: u.enabled ? 'Disable' : 'Enable', onAction: () => void setEnabled(u, !u.enabled) },
@@ -228,6 +277,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         return <MenuButton label={`${u.name} Menu`} icon="more" sections={sections} />;
       },
     },
+        ]),
   ];
 
   let content;
@@ -267,7 +317,17 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
               rows={rows}
               rowKey={(u) => String(u.id)}
               sort={sort}
-              onSort={(next) => setQuery({ sort: next as typeof sort })}
+              onSort={(next) => {
+                if (next.column === 'name' || next.column === 'status') setQuery({ sort: next as typeof sort });
+              }}
+              rowProps={(u) => ({
+                'data-selected': selected.has(u.id) || undefined,
+                onClick: selecting
+                  ? (e) => {
+                      if (!(e.target as HTMLElement).closest('.kit-checkbox')) toggle(u.id);
+                    }
+                  : undefined,
+              })}
             />
             <p className="next-caption next-caption--list">{rows.length === all.length ? `${all.length} ${all.length === 1 ? 'user' : 'users'}` : `${rows.length} of ${all.length} users`}</p>
           </>
@@ -312,6 +372,100 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       >
         <p>Its access keys stop working at once. This cannot be undone</p>
       </Dialog>
+    </>
+  );
+}
+
+const NO_SELECTION: ReadonlySet<number> = new Set();
+
+/** The users the list shows for `search`, in its order: Select All selects these. */
+function useShownUsers(search: string): IamUser[] {
+  const users = useUsers();
+  const { q, sort } = parseUsersQuery(search);
+  return useMemo(() => visibleUsers(users.data ?? [], q, sort), [users.data, q, sort]);
+}
+
+/**
+ * The top bar of selection mode: Cancel, the count, Select All. Esc ends the
+ * mode; focus then goes back to what started it.
+ */
+export function UsersSelectionTopBar({ search, selected, onSelectedChange }: { search: string; selected: ReadonlySet<number>; onSelectedChange: (next: Set<number>) => void }) {
+  const shown = useShownUsers(search);
+  const allSelected = shown.length > 0 && shown.every((u) => selected.has(u.id));
+  const clear = useRef(() => onSelectedChange(new Set()));
+  clear.current = () => onSelectedChange(new Set());
+  useEffect(() => {
+    const opener = focusOpener();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || document.querySelector('.kit-popover, .kit-scrim') !== null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clear.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      returnFocus(opener, () => {
+        document.querySelector<HTMLElement>('#settings-main h1')?.focus();
+        return true;
+      });
+    };
+  }, []);
+  return (
+    <TopBar
+      mode="selection"
+      start={<Button variant="flat" onPress={() => clear.current()}>Cancel</Button>}
+      center={<span className="kit-topbar__title" aria-live="polite">{selectedTitle(selected.size)}</span>}
+      end={
+        <Button variant="flat" onPress={() => onSelectedChange(allSelected ? new Set() : new Set(shown.map((u) => u.id)))}>
+          {allSelected ? 'Select None' : 'Select All'}
+        </Button>
+      }
+    />
+  );
+}
+
+/** The action bar of selection mode: each action is one request for the whole selection. */
+export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired }: { selected: ReadonlySet<number>; onSelectedChange: (next: Set<number>) => void; onSessionExpired: () => void }) {
+  const toast = useToast();
+  const users = useUsers();
+  const groups = useGroups();
+  const invalidate = useInvalidateIamLists();
+  const failedText = failedTextOf(onSessionExpired);
+  const [adding, setAdding] = useState(false);
+  const chosen = (users.data ?? []).filter((u) => selected.has(u.id));
+
+  const addAll = async (g: IamGroup): Promise<string | null> => {
+    const plan = bulkGroupPlan(chosen, g);
+    try {
+      await updateGroup(g.id, { add_member_ids: chosen.map((u) => u.id) });
+      invalidate();
+      setAdding(false);
+      onSelectedChange(new Set());
+      toast({ title: bulkGroupToast(plan.joining.length, g) });
+      return null;
+    } catch (e) {
+      return failedText(e, 'The proxy did not add the users to the group');
+    }
+  };
+
+  return (
+    <>
+      <ActionBar label="Actions for Selection">
+        <Button isDisabled={(groups.data ?? []).length === 0} onPress={() => setAdding(true)}>Add to Group…</Button>
+      </ActionBar>
+      {adding && (
+        <AddToGroupDialog
+          title={bulkGroupTitle(chosen.length)}
+          groups={groups.data ?? []}
+          note={(g) => {
+            const plan = bulkGroupPlan(chosen, g);
+            return { text: bulkGroupSentence(plan, g), blocked: plan.joining.length === 0 };
+          }}
+          onCancel={() => setAdding(false)}
+          onAdd={addAll}
+        />
+      )}
     </>
   );
 }
@@ -589,7 +743,15 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           }}
         />
       )}
-      {adding && <AddToGroupDialog user={user.name} groups={others} onCancel={() => setAdding(false)} onAdd={(g) => addToGroup(g, true)} />}
+      {adding && (
+        <AddToGroupDialog
+          title={`Add ${user.name} to a Group`}
+          groups={others}
+          note={() => ({ text: 'The user gets the rules of the group at once' })}
+          onCancel={() => setAdding(false)}
+          onAdd={(g) => addToGroup(g, true)}
+        />
+      )}
       <Dialog
         isOpen={rotating === 'confirm'}
         title={`Rotate Secret Key of ${user.name}?`}

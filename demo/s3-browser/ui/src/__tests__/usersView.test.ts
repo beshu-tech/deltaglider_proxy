@@ -7,6 +7,10 @@ import { DEFAULT_PRESET, userPresets } from '../userPresets';
 import {
   accessKeyIdError,
   accessSummary,
+  bulkGroupPlan,
+  bulkGroupSentence,
+  bulkGroupTitle,
+  bulkGroupToast,
   createUserRequest,
   fieldSentence,
   groupsOf,
@@ -188,5 +192,30 @@ describe('the list', () => {
     expect(startingAccessText(group(0), '')).toBe('Group rc-engineering (no rules)');
     expect(startingAccessText(undefined, 'Read only')).toBe('Read only');
     expect(startingAccessText(undefined, '')).toBe('No access');
+  });
+});
+
+describe('bulk add to a group', () => {
+  const g = { id: 1, name: 'Engineering', description: '', permissions: [], member_ids: [4], created_at: '' };
+  const pick = (...ids: number[]) => ids.map((id) => user(`u${id}`, { id }));
+  test('the plan splits the selection into who joins and who is in the group already', () => {
+    const plan = bulkGroupPlan(pick(3, 4, 5), g);
+    expect(plan.joining.map((u) => u.id)).toEqual([3, 5]);
+    expect(plan.already.map((u) => u.id)).toEqual([4]);
+  });
+  test('the sentence names a few members by name, more by count', () => {
+    expect(bulkGroupSentence(bulkGroupPlan(pick(3, 5), g), g)).toBe('2 users join Engineering');
+    expect(bulkGroupSentence(bulkGroupPlan(pick(3), g), g)).toBe('1 user joins Engineering');
+    expect(bulkGroupSentence(bulkGroupPlan(pick(3, 4), g), g)).toBe('1 user joins Engineering; u4 is in it already');
+    expect(bulkGroupSentence(bulkGroupPlan(pick(4), g), g)).toBe('u4 is in Engineering already');
+    const big = { ...g, member_ids: [4, 5, 6] };
+    expect(bulkGroupSentence(bulkGroupPlan(pick(3, 4, 5, 6), big), big)).toBe('1 user joins Engineering; 3 users are in it already');
+    expect(bulkGroupSentence(bulkGroupPlan(pick(4, 5, 6), big), big)).toBe('All 3 users are in Engineering already');
+  });
+  test('the title and the notice count users', () => {
+    expect(bulkGroupTitle(1)).toBe('Add 1 User to a Group');
+    expect(bulkGroupTitle(3)).toBe('Add 3 Users to a Group');
+    expect(bulkGroupToast(2, g)).toBe('2 users added to Engineering');
+    expect(bulkGroupToast(1, g)).toBe('1 user added to Engineering');
   });
 });

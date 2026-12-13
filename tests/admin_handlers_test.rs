@@ -1566,6 +1566,22 @@ async fn group_edit_with_members_is_one_atomic_request() {
     assert_eq!(v["name"], "gm-team2", "the refused edit changed nothing");
     assert_eq!(v["member_ids"], json!([u2]));
 
+    // A bulk add (#213): one missing user refuses the request, and the others are not added.
+    let (code, v) = json_of(
+        put(json!({ "add_member_ids": [u1, u2, 999_999] }))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "{v}");
+    let (_, v) = json_of(put(json!({})).await.unwrap()).await;
+    assert_eq!(v["member_ids"], json!([u2]), "a refusal adds none");
+    let (code, v) = json_of(put(json!({ "add_member_ids": [u1, u2] })).await.unwrap()).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["member_ids"], json!([u1, u2]));
+    let (code, v) = json_of(put(json!({ "remove_member_ids": [u1] })).await.unwrap()).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+
     // No member field: the members stay.
     let (code, v) = json_of(put(json!({ "description": "d" })).await.unwrap()).await;
     assert_eq!(code, StatusCode::OK, "{v}");

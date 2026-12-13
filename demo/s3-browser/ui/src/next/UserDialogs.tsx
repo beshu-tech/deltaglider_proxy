@@ -564,10 +564,12 @@ export function PermissionRuleDialog({ subject, initial, save, onCancel, onRemov
   );
 }
 
-/** Add to Group: one of the groups the user is not in. */
-export function AddToGroupDialog({ user, groups, onAdd, onCancel }: {
-  user: string;
+/** Add to Group: one group for one user or a selection. `note` says what the choice changes. */
+export function AddToGroupDialog({ title, groups, note, onAdd, onCancel }: {
+  title: string;
   groups: IamGroup[];
+  /** The caption for the chosen group; a `blocked` note also turns the action off. */
+  note: (group: IamGroup) => { text: string; blocked?: boolean };
   /** Adds; resolves to null when done (the caller closes the dialog), else to what went wrong. */
   onAdd: (group: IamGroup) => Promise<string | null>;
   onCancel: () => void;
@@ -576,8 +578,9 @@ export function AddToGroupDialog({ user, groups, onAdd, onCancel }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const group = groups.find((g) => String(g.id) === choice);
+  const caption = group ? note(group) : null;
   const add = async () => {
-    if (!group || busy) return;
+    if (!group || busy || caption?.blocked) return;
     setBusy(true);
     setError(null);
     const message = await onAdd(group);
@@ -586,15 +589,24 @@ export function AddToGroupDialog({ user, groups, onAdd, onCancel }: {
   };
   return (
     <ActionDialog
-      title={`Add ${user} to a Group`}
+      title={title}
       onEscape={onCancel}
       cancel={{ label: 'Cancel', onPress: onCancel }}
-      action={{ label: 'Add to Group', isDisabled: !group, isPending: busy, onPress: () => void add() }}
+      action={{ label: 'Add to Group', isDisabled: !group || Boolean(caption?.blocked), isPending: busy, onPress: () => void add() }}
     >
       <section className="kit-group">
         <h3 className="kit-group__title">Group</h3>
-        <RadioRows label="Group" value={choice} onChange={setChoice} autoFocus options={groups.map((g) => ({ value: String(g.id), label: g.name, subtitle: groupSubtitle(g) }))} />
-        <p className="kit-group__caption">The user gets the rules of the group at once</p>
+        <RadioRows
+          label="Group"
+          value={choice}
+          onChange={(v) => {
+            setChoice(v);
+            setError(null);
+          }}
+          autoFocus
+          options={groups.map((g) => ({ value: String(g.id), label: g.name, subtitle: groupSubtitle(g) }))}
+        />
+        {caption && <p className="kit-group__caption" aria-live="polite">{caption.text}</p>}
       </section>
       <DialogStatus busy={busy} busyText="Adding to the group…" error={error} />
     </ActionDialog>

@@ -17,7 +17,7 @@ import { MenuButton } from '../kit/Menu';
 import { TopBar, ViewSwitcher } from '../kit/Shell';
 import { SidebarTree } from '../kit/SidebarTree';
 import { BackendDetail, BackendsList } from './BackendsPage';
-import { UserDetail, UsersList } from './UsersPage';
+import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from './UsersPage';
 import { useOpenGoTo } from './frameContext';
 import { classicPage, settingsGroups, settingsHref, switcherViews } from './settingsNav';
 
@@ -49,6 +49,8 @@ export default function SettingsPage({ route, search = '', version, navigate, on
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [about, setAbout] = useState(false);
   const [creatingUser, setCreatingUser] = useState(false);
+  const [selectedUsers, setSelectedUsers] = useState<Set<number>>(() => new Set());
+  const selecting = route.page === 'users' && selectedUsers.size > 0;
   const mainRef = useRef<HTMLElement>(null);
   // A removed row (a user, a rule, a group) hands focus to its neighbour.
   useFocusKeeper(mainRef);
@@ -61,6 +63,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
     lastPlace.current = place;
     setDrawerOpen(false);
     setCreatingUser(false);
+    setSelectedUsers(new Set());
     setAbout(false);
     (mainRef.current?.querySelector<HTMLElement>('h1') ?? mainRef.current)?.focus();
   }, [place]);
@@ -91,16 +94,20 @@ export default function SettingsPage({ route, search = '', version, navigate, on
     <RouterProvider navigate={(to: string) => navigate(to)}>
       <div className="next-app">
         <a href="#settings-main" className="sr-only sr-only-focusable">Skip to Settings</a>
-        <TopBar
-          start={
-            <>
-              {narrow && <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} />}
-              {route.page === 'users' && <NewUserButton textHidden={phone} onPress={() => setCreatingUser(true)} />}
-            </>
-          }
-          center={phone ? <span className="kit-topbar__title">Settings</span> : <ViewSwitcher views={views} current="settings" />}
-          end={<MenuButton label="Main Menu" icon="menu" sections={mainMenu} />}
-        />
+        {selecting ? (
+          <UsersSelectionTopBar search={search} selected={selectedUsers} onSelectedChange={setSelectedUsers} />
+        ) : (
+          <TopBar
+            start={
+              <>
+                {narrow && <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} />}
+                {route.page === 'users' && <NewUserButton textHidden={phone} onPress={() => setCreatingUser(true)} />}
+              </>
+            }
+            center={phone ? <span className="kit-topbar__title">Settings</span> : <ViewSwitcher views={views} current="settings" />}
+            end={<MenuButton label="Main Menu" icon="menu" sections={mainMenu} />}
+          />
+        )}
         <div className="next-body">
           {!narrow && <div className="next-side">{sidebar}</div>}
           {narrow && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
@@ -115,13 +122,16 @@ export default function SettingsPage({ route, search = '', version, navigate, on
                   onSessionExpired={onSessionExpired}
                   creating={creatingUser}
                   onCreatingChange={setCreatingUser}
+                  selected={selectedUsers}
+                  onSelectedChange={setSelectedUsers}
                 />
               )}
               {route.page === 'user' && <UserDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
             </div>
           </main>
         </div>
-        {phone && <ViewSwitcher views={views} current="settings" placement="bottom" />}
+        {selecting && <UsersSelectionBar selected={selectedUsers} onSelectedChange={setSelectedUsers} onSessionExpired={onSessionExpired} />}
+        {phone && !selecting && <ViewSwitcher views={views} current="settings" placement="bottom" />}
       </div>
       <Dialog isOpen={about} onCancel={() => setAbout(false)} title="DeltaGlider Proxy">
         <p>{version ? `Version ${version}` : 'Version not known'}</p>
