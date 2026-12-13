@@ -57,13 +57,15 @@ function SettingsScreen({ route, search = '', version, navigate, onLogout, onSho
   const [creatingUser, setCreatingUser] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
 
-  // A new page: the drawer closes and focus goes to the view's heading.
+  // A new page: the drawer and the dialogs close, and focus goes to the view's heading.
   const place = settingsPath(route);
   const lastPlace = useRef(place);
   useEffect(() => {
     if (lastPlace.current === place) return;
     lastPlace.current = place;
     setDrawerOpen(false);
+    setCreatingUser(false);
+    setAbout(false);
     (mainRef.current?.querySelector<HTMLElement>('h1') ?? mainRef.current)?.focus();
   }, [place]);
 
@@ -111,7 +113,7 @@ function SettingsScreen({ route, search = '', version, navigate, onLogout, onSho
           <main id="settings-main" ref={mainRef} tabIndex={-1} className="next-main">
             <div className="next-clamp">
               {route.page === 'backends' && <BackendsList navigate={navigate} onSessionExpired={onSessionExpired} />}
-              {route.page === 'backend' && <BackendDetail name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'backend' && <BackendDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'users' && (
                 <UsersList
                   search={search}
@@ -121,7 +123,7 @@ function SettingsScreen({ route, search = '', version, navigate, onLogout, onSho
                   onCreatingChange={setCreatingUser}
                 />
               )}
-              {route.page === 'user' && <UserDetail name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'user' && <UserDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
             </div>
           </main>
         </div>

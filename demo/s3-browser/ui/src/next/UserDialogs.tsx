@@ -1,10 +1,11 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { IamGroup, IamPermission, IamUser } from '../adminApi';
 import { effectiveActions, isPrefixScoped, reconcileActionsForScope } from '../components/permissionActions';
 import { getConditionArray, getConditionValue, otherConditions, setConditionArray, setConditionValue } from '../components/permissionConditions';
 import { freshRowId, parseRowsArray, serializeRowsArray, type PrefixRow } from '../conditionPrefixRows';
 import { unknownBucketWarnings } from '../components/permissionWarnings';
 import { isSessionExpired } from '../errorHandling';
+import { useLeaveGuard } from '../leaveGuard';
 import { firstUserSwitchText } from '../firstUser';
 import { plainError } from '../plainError';
 import { useBucketNames } from '../queries/backends';
@@ -141,6 +142,24 @@ export function SecretDialog({ title, keys, onClose }: { title: string; keys: Cr
   const [saved, setSaved] = useState(false);
   const [asking, setAsking] = useState(false);
   const [asked, setAsked] = useState(false);
+  // A route change while the secret is unsaved waits for this question's answer.
+  const leaving = useRef<((go: boolean) => void) | null>(null);
+  const answerLeave = (go: boolean) => {
+    leaving.current?.(go);
+    leaving.current = null;
+  };
+  useEffect(() => () => answerLeave(false), []);
+  useLeaveGuard(
+    saved
+      ? null
+      : () =>
+          new Promise<boolean>((resolve) => {
+            answerLeave(false);
+            leaving.current = resolve;
+            setAsked(true);
+            setAsking(true);
+          }),
+  );
   const requestClose = () => {
     if (secretCloseStep({ saved, asked }) === 'close') onClose();
     else {
@@ -148,14 +167,22 @@ export function SecretDialog({ title, keys, onClose }: { title: string; keys: Cr
       setAsking(true);
     }
   };
+  const stay = () => {
+    answerLeave(false);
+    setAsking(false);
+  };
+  const closeWithoutSaving = () => {
+    answerLeave(true);
+    onClose();
+  };
   if (asking) {
     return (
       <ActionDialog
         title="Close Without the Secret Key?"
         describedBy={warnId}
-        onEscape={() => setAsking(false)}
-        cancel={{ label: 'Cancel', onPress: () => setAsking(false) }}
-        action={{ label: 'Close Without Saving', variant: 'destructive', onPress: onClose }}
+        onEscape={stay}
+        cancel={{ label: 'Cancel', onPress: stay }}
+        action={{ label: 'Close Without Saving', variant: 'destructive', onPress: closeWithoutSaving }}
       >
         <Callout id={warnId}>{`The secret key of ${keys.user} is not copied or downloaded. It cannot be shown again`}</Callout>
       </ActionDialog>

@@ -1,6 +1,7 @@
 import { confirmDialog } from './confirmDialog';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getDirtySections } from './useDirtySection';
+import { pendingLeaveQuestion } from './leaveGuard';
 import {
   BASE,
   isAdminPageLeave,
@@ -51,6 +52,9 @@ function currentUrl(): string {
  * OAuth redirects, `<a href>`), which `beforeunload` already guards.
  */
 function confirmLeave(fromUrl: string, toUrl: string): Promise<boolean> | true {
+  // A page that holds something it cannot show again (a one-time secret) asks in its own UI.
+  const pageQuestion = pendingLeaveQuestion();
+  if (pageQuestion) return pageQuestion;
   if (!isAdminPageLeave(fromUrl, toUrl)) return true;
   const dirty = [...getDirtySections()];
   if (dirty.length === 0) return true;
