@@ -8,6 +8,7 @@ const DocsPage = lazy(() => import('../components/DocsPage'));
 // The opt-in Objects screen and its kit: a chunk of its own, off the default bundle.
 const ObjectsPage = lazy(() => import('../next/ObjectsPage'));
 const GatedSettingsScreen = lazy(() => import('./GatedSettingsScreen'));
+const ShortcutsDialogPage = lazy(() => import('../next/ShortcutsDialog'));
 
 // Shared Suspense fallback for the lazy page chunks. Module-scope so it is
 // not reallocated on every render.
@@ -45,6 +46,15 @@ export function SettingsScreen(props: ComponentProps<typeof GatedSettingsScreen>
   return (
     <Suspense fallback={LAZY_FALLBACK}>
       <GatedSettingsScreen {...props} />
+    </Suspense>
+  );
+}
+
+/** The new interface's shortcuts dialog (its kit is in the lazy chunks too); no fallback, it is small. */
+export function ShortcutsDialog(props: ComponentProps<typeof ShortcutsDialogPage>) {
+  return (
+    <Suspense fallback={null}>
+      <ShortcutsDialogPage {...props} />
     </Suspense>
   );
 }

@@ -13,7 +13,7 @@ import ConnectPage, { type ConnectOutcome } from './components/ConnectPage';
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
 import ShortcutsHelp from './components/ShortcutsHelp';
-import { AdminScreen, DocsScreen, ObjectsScreen, SettingsScreen } from './screens/LazyScreens';
+import { AdminScreen, DocsScreen, ObjectsScreen, SettingsScreen, ShortcutsDialog } from './screens/LazyScreens';
 import UploadScreen from './screens/UploadScreen';
 import BrowserScreen from './screens/BrowserScreen';
 import MissingBucketScreen from './screens/MissingBucketScreen';
@@ -490,7 +490,7 @@ export default function App() {
           onSignIn={signInAgain}
         />
         {hasAdminSession && <ReloginModal />}
-        {shortcutsOpen && <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />}
+        {shortcutsOpen && <ShortcutsDialog screen="objects" onClose={() => setShortcutsOpen(false)} />}
       </NavigationContext.Provider>
     );
   }
@@ -510,7 +510,7 @@ export default function App() {
           onBack={navigateToBrowse}
         />
         {hasAdminSession && <ReloginModal />}
-        {shortcutsOpen && <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />}
+        {shortcutsOpen && <ShortcutsDialog screen="settings" onClose={() => setShortcutsOpen(false)} />}
       </NavigationContext.Provider>
     );
   }

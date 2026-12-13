@@ -510,6 +510,25 @@
   text-decoration: none;
 }
 .kit-menu__item[data-focused] {
+/* ── Keys (a shortcuts list) ── */
+.kit-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.kit-kbd {
+  min-width: 24px;
+  padding: 2px 6px;
+  border: 1px solid var(--kit-border);
+  border-radius: var(--kit-radius-sm);
+  background: var(--kit-surface);
+  color: var(--kit-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+}
+
   background: var(--kit-hover);
 }
 .kit-menu__item[data-disabled] {
