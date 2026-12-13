@@ -158,12 +158,10 @@ test('a bucket that does not exist offers no folder action, also not by the / ke
 });
 
 test('the row open in the details pane and a checked row have two looks', async () => {
+  const obj = (key: string) => ({ key, size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: '', headers: {} });
   show(DELETER, false, {
-    objects: [
-      { key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' },
-      { key: 'b.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' },
-    ],
-    inspectorObject: { key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z' },
+    objects: [obj('a.txt'), obj('b.txt')],
+    inspectorObject: obj('a.txt'),
     selectedKeys: new Set([objectRowKey('b.txt')]),
   });
   const open = (await screen.findByRole('checkbox', { name: 'Select a.txt' })).closest('tr')!;
