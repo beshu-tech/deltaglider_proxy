@@ -25,11 +25,25 @@ const PATHS = {
   eye: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 0 0 3.6a1.8 1.8 0 1 0 0-3.6',
   eyeOff: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM2.5 2.5l11 11',
   download: 'M8 2v9M4.5 7.5 8 11l3.5-3.5M2 14h12',
+  leave: 'M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4',
 } as const;
 
 export type IconName = keyof typeof PATHS;
 
 /** A decorative symbolic icon: the control that holds it carries the name. */
+/**
+ * The mark of a link that leaves this interface: an icon, and `note` for
+ * assistive technology ("opens the classic interface"). Never colour alone.
+ */
+export function LeaveMark({ note }: { note: string }) {
+  return (
+    <>
+      <Icon name="leave" />
+      <span className="kit-sr-only">{` (${note})`}</span>
+    </>
+  );
+}
+
 export function Icon({ name, size = 'sm' }: { name: IconName; size?: 'sm' | 'lg' }) {
   return (
     <svg className={size === 'lg' ? 'kit-icon kit-icon--lg' : 'kit-icon'} viewBox="0 0 16 16" aria-hidden="true" focusable="false">

@@ -13,12 +13,12 @@ import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
-import { TopBar, ViewSwitcher, type SwitcherView } from '../kit/Shell';
+import { TopBar, ViewSwitcher } from '../kit/Shell';
 import { SidebarTree } from '../kit/SidebarTree';
 import { ToastProvider } from '../kit/Toast';
 import { BackendDetail, BackendsList } from './BackendsPage';
 import { UserDetail, UsersList } from './UsersPage';
-import { settingsGroups, settingsHref } from './settingsNav';
+import { classicPage, settingsGroups, settingsHref, switcherViews } from './settingsNav';
 
 export interface SettingsPageProps {
   route: SettingsRoute;
@@ -71,11 +71,7 @@ function SettingsScreen({ route, search = '', version, navigate, onLogout, onSho
 
   const groups = useMemo(() => settingsGroups(), []);
   const sidebar = <SidebarTree label="Settings sections" groups={groups} current={settingsLeaf(route)} />;
-  const views: SwitcherView[] = [
-    { id: 'objects', label: 'Objects', icon: 'objects', href: toObjectsUrl(buildBrowserUrl({})) },
-    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: buildViewUrl('admin', 'dashboard') },
-    { id: 'settings', label: 'Settings', icon: 'settings', href: settingsHref(route) },
-  ];
+  const views = switcherViews(toObjectsUrl(buildBrowserUrl({})), settingsHref(route));
   const mainMenu: MenuEntry[][] = [
     [
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
@@ -85,7 +81,7 @@ function SettingsScreen({ route, search = '', version, navigate, onLogout, onSho
         label: 'Use Classic Interface',
         onAction: () => {
           rememberInterface('classic');
-          navigate(withoutNextFlag(buildViewUrl('admin', classicAdminPath(place))));
+          navigate(withoutNextFlag(classicPage(classicAdminPath(place)).href));
         },
       },
       { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },

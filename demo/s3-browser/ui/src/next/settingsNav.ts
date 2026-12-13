@@ -1,5 +1,6 @@
 // The Settings sidebar of the new interface, built from the admin IA (ADMIN_IA is the one source).
 import { ADMIN_IA, type SidebarEntry } from '../components/adminNavigation';
+import type { SwitcherView } from '../kit/Shell';
 import type { TreeGroup } from '../kit/SidebarTree';
 import { settingsPath, settingsRoute, withNextFlag, type SettingsRoute } from '../nextUi';
 import { buildViewUrl } from '../urlState';
@@ -12,21 +13,39 @@ export function settingsHref(route: SettingsRoute): string {
 /** Where "Settings" goes from the new interface: its first migrated page. */
 export const SETTINGS_HOME = settingsHref({ page: 'backends' });
 
+/** The note of every link that leaves the new interface (with the kit's leave mark). */
+export const CLASSIC_NOTE = 'opens the classic interface';
+
+/** THE way src/next links a classic admin page: its URL and the note its link shows. */
+export function classicPage(path: string): { href: string; leaves: string } {
+  return { href: buildViewUrl('admin', path), leaves: CLASSIC_NOTE };
+}
+
+/** The views of the switcher (admins): one place per destination, so the Settings sidebar leaves them out. Pure. */
+export function switcherViews(objectsHref: string, settings: string): SwitcherView[] {
+  return [
+    { id: 'objects', label: 'Objects', icon: 'objects', href: objectsHref },
+    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', ...classicPage('dashboard') },
+    { id: 'settings', label: 'Settings', icon: 'settings', href: settings },
+  ];
+}
+const SWITCHER_PATHS = new Set(['dashboard']);
+
 function leaves(entries: SidebarEntry[]): SidebarEntry[] {
   return entries.flatMap((e) => [e, ...leaves(e.children ?? [])]);
 }
 
-/** One category for each IA group. A migrated leaf opens its new page; any other leaf, its classic page. Pure. */
+/** One category for each IA group, but the switcher's views. A migrated leaf opens its new page; any other leaf, its marked classic page. Pure. */
 export function settingsGroups(ia: typeof ADMIN_IA = ADMIN_IA): TreeGroup[] {
-  return ia.map((g) => ({
-    parent: null,
-    category: g.group,
-    rows: leaves(g.entries).map((e) => ({
-      id: e.path,
-      label: e.label,
-      href: settingsRoute(e.path) ? withNextFlag(buildViewUrl('admin', e.path)) : buildViewUrl('admin', e.path),
-    })),
-  }));
+  return ia
+    .map((g) => ({
+      parent: null,
+      category: g.group,
+      rows: leaves(g.entries)
+        .filter((e) => !SWITCHER_PATHS.has(e.path))
+        .map((e) => ({ id: e.path, label: e.label, ...(settingsRoute(e.path) ? { href: withNextFlag(buildViewUrl('admin', e.path)) } : classicPage(e.path)) })),
+    }))
+    .filter((g) => g.rows.length > 0);
 }
 
 /** The description of an IA leaf, as a caption: no final period. */

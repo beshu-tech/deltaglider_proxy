@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link, Toolbar } from 'react-aria-components';
-import { Icon, type IconName } from './Icon';
+import { Icon, LeaveMark, type IconName } from './Icon';
 
 /** The app top bar: start = the view's main actions, center = title or switcher, end = search and menus. */
 export function TopBar({ start, center, end, mode = 'normal' }: { start?: ReactNode; center?: ReactNode; end?: ReactNode; mode?: 'normal' | 'selection' }) {
@@ -18,6 +18,8 @@ export interface SwitcherView {
   label: string;
   icon: IconName;
   href: string;
+  /** The view leaves this interface: a trailing mark, and this note for assistive technology. */
+  leaves?: string;
 }
 
 /** 3–5 equal views as links; `placement="bottom"` is the narrow-viewport bar. */
@@ -28,6 +30,11 @@ export function ViewSwitcher({ views, current, placement = 'top' }: { views: Swi
         <Link key={v.id} href={v.href} className="kit-switcher__link" aria-current={v.id === current ? 'page' : undefined}>
           <Icon name={v.icon} />
           <span>{v.label}</span>
+          {v.leaves !== undefined && (
+            <span className="kit-leave">
+              <LeaveMark note={v.leaves} />
+            </span>
+          )}
         </Link>
       ))}
     </nav>

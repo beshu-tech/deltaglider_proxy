@@ -19,7 +19,6 @@ import { plainError } from '../plainError';
 import { useAdminConfig } from '../queries/config';
 import { useBackends, useBucketOrigins } from '../queries/backends';
 import { qk } from '../queries/keys';
-import { buildViewUrl } from '../urlState';
 import { relativeTime } from '../utils';
 import { ActionRow, BoxedGroup, LinkRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
@@ -38,7 +37,7 @@ import {
   reachability,
   removeBlockedReason,
 } from './backendsView';
-import { leafCaption, settingsHref } from './settingsNav';
+import { classicPage, leafCaption, settingsHref } from './settingsNav';
 import { useCopy } from './useObjectActions';
 
 interface PageProps {
@@ -47,8 +46,8 @@ interface PageProps {
 }
 
 const LIST_HREF = settingsHref({ page: 'backends' });
-const CLASSIC_BACKENDS = buildViewUrl('admin', 'storage/backends');
-const CLASSIC_BUCKETS = buildViewUrl('admin', 'storage/buckets');
+const CLASSIC_BACKENDS = classicPage('storage/backends');
+const CLASSIC_BUCKETS = classicPage('storage/buckets');
 
 /** The backend list and the shared reads; a failed first load is the page's one state. */
 function useBackendData(onSessionExpired: () => void) {
@@ -329,7 +328,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
           }
         />
         <LinkRow
-          href={CLASSIC_BUCKETS}
+          {...CLASSIC_BUCKETS}
           title="Buckets"
           subtitle={buckets === null ? undefined : here.length > 0 ? nameList(here) : 'No bucket is stored here'}
           value={buckets === null ? undefined : String(here.length)}
@@ -340,7 +339,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         <PropertyRow label="New writes" below={backendBucketCountText(encryptionCounts) ?? undefined} value={encryptionWords(enc)} />
         {enc.mode === 'aes256-gcm-proxy' && enc.key_id && <PropertyRow label="Key ID" mono value={enc.key_id} />}
         {enc.mode === 'sse-kms' && enc.kms_key_id && <PropertyRow label="KMS key" mono below={enc.kms_key_id} />}
-        <LinkRow href={CLASSIC_BACKENDS} title="Change Encryption" subtitle="On the classic Backends page, with a review of the objects it converts" />
+        <LinkRow {...CLASSIC_BACKENDS} title="Change Encryption" subtitle="On the classic Backends page, with a review of the objects it converts" />
       </BoxedGroup>
 
       <BoxedGroup level={2} caption={removeReason ?? undefined} captionId={removeReasonId}>

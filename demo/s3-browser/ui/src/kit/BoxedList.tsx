@@ -12,7 +12,7 @@ import {
   Switch as RacSwitch,
 } from 'react-aria-components';
 import { IconButton } from './Button';
-import { Icon, type IconName } from './Icon';
+import { Icon, LeaveMark, type IconName } from './Icon';
 
 /**
  * A group of rows in a rounded box; the caption below explains the group.
@@ -47,15 +47,13 @@ function RowText({ title, subtitle }: { title: ReactNode; subtitle?: ReactNode }
   );
 }
 
-/** A row that opens another view: the whole row is the link, a chevron ends it. */
-export function LinkRow({ href, title, subtitle, value }: { href: string; title: ReactNode; subtitle?: ReactNode; value?: ReactNode }) {
+/** A row that opens another view: the whole row is the link, a chevron ends it (`leaves`: the leave mark). */
+export function LinkRow({ href, title, subtitle, value, leaves }: { href: string; title: ReactNode; subtitle?: ReactNode; value?: ReactNode; leaves?: string }) {
   return (
     <Link href={href} className="kit-row kit-row--link">
       <RowText title={title} subtitle={subtitle} />
       {value !== undefined && <span className="kit-row__value">{value}</span>}
-      <span className="kit-row__chevron">
-        <Icon name="next" />
-      </span>
+      <span className="kit-row__chevron">{leaves === undefined ? <Icon name="next" /> : <LeaveMark note={leaves} />}</span>
     </Link>
   );
 }
@@ -186,9 +184,9 @@ export function EntryRow({ label, value, onChange, mono, describedBy, isInvalid,
       <span className="kit-erow__field">
         <label htmlFor={id} className="kit-erow__label">{label}</label>
         <input
-          data-focus-ring="parent"
           id={id}
           className={mono ? 'kit-erow__input kit-mono' : 'kit-erow__input'}
+          data-focus-ring="parent"
           type={password && !shown ? 'password' : 'text'}
           value={value}
           onChange={(e) => onChange(e.target.value)}

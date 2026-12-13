@@ -1,13 +1,29 @@
 import { describe, expect, test } from 'vitest';
 import { ADMIN_IA } from '../components/adminNavigation';
-import { leafCaption, settingsGroups, settingsHref, SETTINGS_HOME } from '../next/settingsNav';
+import { CLASSIC_NOTE, leafCaption, settingsGroups, settingsHref, SETTINGS_HOME, switcherViews } from '../next/settingsNav';
 
 describe('settingsNav', () => {
-  test('the sidebar is the admin IA: every group as a category, every leaf in order', () => {
+  test('the sidebar is the admin IA: every group as a category, every leaf in order, but a view of the switcher', () => {
     const groups = settingsGroups();
     expect(groups.map((g) => g.category)).toEqual(ADMIN_IA.map((g) => g.group));
-    expect(groups.map((g) => g.rows.map((r) => r.label))).toEqual(ADMIN_IA.map((g) => g.entries.map((e) => e.label)));
+    expect(groups.map((g) => g.rows.map((r) => r.label))).toEqual(ADMIN_IA.map((g) => g.entries.filter((e) => e.path !== 'dashboard').map((e) => e.label)));
     for (const g of groups) expect(g.parent).toBeNull();
+  });
+
+  test('one place per destination: Dashboard is in the view switcher only', () => {
+    const views = switcherViews('/_/browse/?ui=next', SETTINGS_HOME);
+    expect(views.map((v) => v.id)).toEqual(['objects', 'dashboard', 'settings']);
+    const sidebar = settingsGroups().flatMap((g) => g.rows.map((r) => r.id));
+    expect(views.filter((v) => sidebar.includes(v.id))).toEqual([]);
+  });
+
+  test('a row or a view that opens the classic interface says so; a migrated one does not', () => {
+    const rows = settingsGroups().flatMap((g) => g.rows);
+    expect(rows.find((r) => r.id === 'access/groups')?.leaves).toBe(CLASSIC_NOTE);
+    expect(rows.find((r) => r.id === 'storage/backends')?.leaves).toBeUndefined();
+    for (const r of rows) expect(r.leaves === undefined).toBe(r.href.includes('ui=next'));
+    const views = switcherViews('/_/browse/?ui=next', SETTINGS_HOME);
+    expect(views.map((v) => v.leaves)).toEqual([undefined, CLASSIC_NOTE, undefined]);
   });
 
   test('a migrated leaf opens its new page; every other leaf its classic page', () => {
