@@ -6,13 +6,15 @@
  * in the light and the dark theme. A state fails on horizontal page overflow,
  * a clipped cell, row or button (unless it is marked `data-truncate`),
  * overlapping siblings in a bar or row, a visible `hidden` element, a row menu
- * outside the viewport, or any axe violation. Screenshots go to the test
+ * outside the viewport, or any axe violation. One test sets the kit handles
+ * (src/kit/theme.ts) and reads them back from real elements. Screenshots go to the test
  * output; set RENDER_CHECK_SHOTS=<dir> to copy them there too.
  */
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, request, type Page, type TestInfo } from '@playwright/test';
+import { kitThemeCss } from '../src/kit/theme';
 
 test.skip(process.env.E2E_AUTH === 'bootstrap', 'seeds through open auth');
 
@@ -149,6 +151,58 @@ for (const theme of THEMES) {
     });
   }
 }
+
+test('Objects screen: the kit handles restyle every kit surface', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/_/browse/${BUCKET}/?object=notes.txt&ui=next`);
+  const pane = page.getByRole('complementary', { name: 'notes.txt' });
+  await expect(pane.getByText('Content type')).toBeVisible({ timeout: 30_000 });
+  const accent = 'rebeccapurple';
+  await page.addStyleTag({ content: kitThemeCss({ radius: '0', accent, font: 'serif' }) });
+
+  /** Computed `prop` of the first element that matches `selector`. */
+  const css = (selector: string, prop: string) =>
+    page.locator(selector).first().evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
+  /** How this browser computes a colour value: the reference for a background or an outline. */
+  const computed = (value: string) =>
+    page.evaluate((v) => {
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.backgroundColor = v;
+      const out = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return out;
+    }, value);
+
+  // Radius 0: square corners on a button, a boxed group, a text field and a dialog.
+  expect(await css('.kit-btn--suggested', 'border-radius')).toBe('0px');
+  expect(await css('.kit-box', 'border-radius')).toBe('0px');
+  await page.getByRole('button', { name: 'Filter Objects' }).click();
+  expect(await css('.next-filter', 'border-radius')).toBe('0px');
+  // The accent: the suggested button, the selection tint and the focus ring.
+  expect(await css('.kit-btn--suggested', 'background-color')).toBe(await computed(accent));
+  expect(await css('.kit-btn--suggested', 'font-family')).toBe('serif');
+  const select = page.getByRole('checkbox', { name: 'Select CHANGELOG.md' });
+  await select.focus();
+  await page.keyboard.press('Space');
+  await expect(select).toBeChecked();
+  expect(await css('.kit-table__row[data-selected]', 'background-color')).toBe(await computed(`color-mix(in srgb, ${accent} 16%, transparent)`));
+  expect(await css('.kit-checkbox[data-focus-visible] .kit-checkbox__box', 'outline-color')).toBe(await computed(accent));
+  // The font reaches body text and a menu that renders outside the app (the button above too).
+  expect(await css('.kit-table__cell', 'font-family')).toBe('serif');
+  await page.keyboard.press('Space');
+  await expect(select).not.toBeChecked();
+  await page.getByRole('button', { name: 'notes.txt Menu' }).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  expect(await css('.kit-popover', 'font-family')).toBe('serif');
+  expect(await css('.kit-popover', 'border-radius')).toBe('0px');
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Delete “notes.txt”?' });
+  await expect(dialog).toBeVisible();
+  expect(await css('.kit-dialog', 'border-radius')).toBe('0px');
+  expect(await css('.kit-dialog', 'font-family')).toBe('serif');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+});
 
 test('Objects screen: the URL holds the view, Back works, and the choice is remembered', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
