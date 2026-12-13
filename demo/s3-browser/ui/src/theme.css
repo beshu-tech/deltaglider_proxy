@@ -428,7 +428,8 @@ code, kbd, pre, samp, .ant-typography code,
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
 }
-:focus-visible:not(input, textarea, select, [tabindex='-1']) {
+/* A kit menu takes focus itself when the pointer opens it; its focused item shows the highlight. */
+:focus-visible:not(input, textarea, select, [tabindex='-1'], .kit-menu) {
   outline: var(--focus-ring-width) var(--focus-ring-style) var(--focus-ring) !important;
   outline-offset: var(--focus-ring-offset) !important;
 }
