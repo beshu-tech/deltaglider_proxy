@@ -10,7 +10,8 @@
  * (src/kit/theme.ts) and reads them back from real elements. Screenshots go to the test
  * output; set RENDER_CHECK_SHOTS=<dir> to copy them there too.
  */
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, request, type Page, type TestInfo } from '@playwright/test';
@@ -56,10 +57,14 @@ async function layoutDefects(page: Page): Promise<string[]> {
     };
     if (d.scrollWidth > d.clientWidth) out.push(`page overflows: scrollWidth ${d.scrollWidth} > ${d.clientWidth}`);
 
-    for (const el of document.querySelectorAll('td, th, tr, button, a, [role="menuitem"], .kit-topbar > *, .kit-actionbar')) {
+    for (const el of document.querySelectorAll('td, th, tr, button, a, label, h1, h2, h3, p, [role="menuitem"], .kit-topbar > *, .kit-actionbar, .kit-row__label, .kit-row__sub')) {
       // Visually hidden text (sr-only, 1 px) and marked truncation are meant to clip.
       if (!shown(el) || el.getBoundingClientRect().width <= 1 || el.closest('[data-truncate]')) continue;
       if (el.scrollWidth > el.clientWidth + 1) out.push(`clipped: ${name(el)} (${el.scrollWidth} > ${el.clientWidth})`);
+    }
+    // A marked truncation that cuts its text shows the whole text on hover.
+    for (const el of document.querySelectorAll('[data-truncate]')) {
+      if (shown(el) && el.scrollWidth > el.clientWidth + 1 && el.getAttribute('title') !== (el.textContent ?? '').trim()) out.push(`cut with no full text on hover: ${name(el)}`);
     }
 
     const rows = document.querySelectorAll('.kit-topbar, .kit-topbar > *, .kit-actionbar, .kit-table__row, .kit-path__list, .next-pane-actions, .kit-switcher');
@@ -103,6 +108,93 @@ async function focusRings(page: Page): Promise<string[]> {
     }
     return out;
   });
+}
+
+/**
+ * Tab through the page (at most `max` stops, until focus comes back): every stop has a visible ring
+ * (on itself, an ancestor or its kit box) with 3:1 against the background, and focus never sits on <body>.
+ */
+async function keyboardDefects(page: Page, max = 60, key: 'Tab' | 'Shift+Tab' = 'Tab'): Promise<string[]> {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < max; i++) {
+    await page.keyboard.press(key);
+    const stop = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return null;
+      const id = `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}"`;
+      // Focus not obscured: the focused control (for a native box or switch, its label) is the top layer at its centre.
+      // No scroll here: the check sees where the browser put the focused control.
+      const own = el.closest('label') ?? el;
+      const box = own.getBoundingClientRect();
+      const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const obscured = box.width > 1 && top !== null && !own.contains(top) && !top.contains(el);
+      const rings = [el, el.parentElement, el.parentElement?.parentElement, el.closest('.kit-row'), el.closest('label')?.querySelector('.kit-checkbox__box, .kit-radio__dot') ?? null];
+      // The ring someone sees: an outline on a shown element (a native box under a kit box has opacity 0).
+      const seen = (r: Element) => getComputedStyle(r).opacity !== '0' && r.getBoundingClientRect().width > 1;
+      const ring = rings.find((r): r is Element => !!r && seen(r) && getComputedStyle(r).outlineStyle !== 'none' && parseFloat(getComputedStyle(r).outlineWidth) > 0);
+      if (!ring) return { id, ring: null, bg: '', obscured };
+      let bgEl: Element | null = ring.parentElement;
+      let bg = 'rgb(255, 255, 255)';
+      for (; bgEl; bgEl = bgEl.parentElement) {
+        const c = getComputedStyle(bgEl).backgroundColor;
+        // A light tint (a hover, alpha under 0.5) shows the background under it.
+        const alpha = Number(/\/\s*([\d.]+)\)$|rgba\([^)]*,\s*([\d.]+)\)$/.exec(c)?.slice(1).find((v) => v !== undefined) ?? 1);
+        if (c !== 'transparent' && alpha >= 0.5) {
+          bg = c;
+          break;
+        }
+      }
+      return { id, ring: getComputedStyle(ring).outlineColor, bg, obscured };
+    });
+    // <body>: Tab went past the last control to the browser, the end of the page's order.
+    if (stop === null) break;
+    if (seen.has(stop.id)) break;
+    seen.add(stop.id);
+    if (stop.obscured) out.push(`focus hidden under another layer: ${stop.id}`);
+    if (stop.ring === null) out.push(`no focus ring: ${stop.id}`);
+    else if (contrast(stop.ring, stop.bg) < 3) out.push(`ring ${stop.ring} on ${stop.bg} (${contrast(stop.ring, stop.bg).toFixed(2)}:1): ${stop.id}`);
+  }
+  return out;
+}
+
+/**
+ * Visible controls smaller than `min` px on a side, unless a `min` px square on their centre touches no
+ * other control (the WCAG 2.5.8 spacing exception). A link inside a sentence is exempt.
+ */
+async function smallTargets(page: Page, min: number): Promise<string[]> {
+  return page.evaluate((m) => {
+    const targets: { el: Element; r: DOMRect }[] = [];
+    for (const el of document.querySelectorAll('button, a[href], [role="menuitem"], [role="radio"], [role="switch"], [role="checkbox"], input:not([type="hidden"]), select')) {
+      // A link inside a sentence, and anything behind a modal (hidden from the user), is exempt.
+      if ((el.tagName === 'A' && el.closest('p, .kit-group__caption')) || el.closest('[aria-hidden="true"], [inert]')) continue;
+      // A native box inside a kit row or label, or a field with its label: the row, label or field is the target.
+      const target = el.matches('input[type="checkbox"], input[type="radio"]')
+        ? (el.closest('label, .kit-row') ?? el)
+        : el.matches('input, select, textarea')
+          ? (el.closest('.kit-erow__field, label') ?? el)
+          : el;
+      const r = target.getBoundingClientRect();
+      const s = getComputedStyle(target);
+      // Visually hidden (a screen reader's Dismiss button, sr-only text) is not a pointer target.
+      const clipped = s.clip !== 'auto' || s.clipPath !== 'none' || s.opacity === '0';
+      if (r.width <= 1 || r.height <= 1 || s.visibility === 'hidden' || s.display === 'none' || clipped || target.closest('.kit-sr-only')) continue;
+      // Covered by a layer (a pane over the list): the pointer cannot hit it there.
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (top && !target.contains(top) && !top.contains(target)) continue;
+      targets.push({ el, r });
+    }
+    const out: string[] = [];
+    for (const { el, r } of targets) {
+      if (r.width >= m && r.height >= m) continue;
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const h = m / 2;
+      const crowded = targets.some((o) => o.el !== el && !o.el.contains(el) && !el.contains(o.el) && o.r.left < cx + h && o.r.right > cx - h && o.r.top < cy + h && o.r.bottom > cy - h);
+      if (crowded) out.push(`${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
+    }
+    return out;
+  }, min);
 }
 
 /** The heights of the table rows, rounded to the pixel. */
@@ -151,6 +243,11 @@ async function check(page: Page, testInfo: TestInfo, label: string) {
   await shoot(page, testInfo, label);
   expect.soft(await layoutDefects(page), `${label}: layout`).toEqual([]);
   expect.soft(await axeViolations(page), `${label}: axe`).toEqual([]);
+  // One h1 and one main landmark per screen, and a tab title that names the app.
+  expect.soft(await page.locator('h1').count(), `${label}: h1 count`).toBe(1);
+  expect.soft(await page.locator('main').count(), `${label}: main count`).toBe(1);
+  expect.soft(await page.title(), `${label}: title`).toMatch(/ — DeltaGlider/);
+  expect.soft(await smallTargets(page, 24), `${label}: targets under 24 px`).toEqual([]);
 }
 
 for (const theme of THEMES) {
@@ -237,6 +334,15 @@ test('Objects screen: the kit handles restyle every kit surface', async ({ page 
   // The accent: the suggested button, the selection tint and the focus ring.
   expect(await css('.kit-btn--suggested', 'background-color')).toBe(await computed(accent));
   expect(await css('.kit-btn--suggested', 'font-family')).toBe('serif');
+  // A kit button reached by the keyboard: the app-wide !important ring takes the kit colour too.
+  await pane.getByRole('button', { name: 'Close Details' }).focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  const ring = await page.evaluate(() => {
+    const el = document.activeElement!;
+    return { kit: el.classList.contains('kit-btn'), focusVisible: el.matches(':focus-visible'), color: getComputedStyle(el).outlineColor };
+  });
+  expect(ring).toEqual({ kit: true, focusVisible: true, color: await computed(accent) });
   const select = page.getByRole('checkbox', { name: 'Select CHANGELOG.md' });
   await select.focus();
   await page.keyboard.press('Space');
@@ -392,6 +498,215 @@ test('Objects screen: a closed dialog, menu, pane or selection mode gives focus 
   await expectFocused(box, 'selection mode Cancel');
 });
 
+const EMPTY = `${BUCKET}-empty`;
+/** Route matcher: the object listing of `bucket` (path-style ListObjectsV2). */
+const listingOf = (bucket: string) => (url: URL) => url.pathname.replace(/\/$/, '') === `/${bucket}` && url.searchParams.has('list-type');
+// One function: page.unroute() matches the handler by identity.
+const LISTING = listingOf(BUCKET);
+
+test.describe('Objects states', () => {
+  test.beforeAll(async ({ playwright, baseURL }) => {
+    const api = await playwright.request.newContext({ baseURL });
+    expect((await api.put(`/${EMPTY}`)).ok()).toBe(true);
+    await api.dispose();
+  });
+  test.afterAll(async ({ playwright, baseURL }) => {
+    const api = await playwright.request.newContext({ baseURL });
+    await api.delete(`/${EMPTY}`);
+    await api.dispose();
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Objects states render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        const main = page.getByRole('main');
+
+        // An empty bucket, and a bucket that does not exist.
+        await page.goto(`/_/browse/${EMPTY}/?ui=next`);
+        await expect(main.getByText('Empty Folder')).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `objects-empty-${tag}`);
+        await page.goto(`/_/browse/${BUCKET}-missing/?ui=next`);
+        await expect(main.getByText(`No Bucket Named “${BUCKET}-missing”`)).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `objects-missing-${tag}`);
+
+        // Loading: the listing waits until the check is done.
+        let release = () => {};
+        const held = new Promise<void>((r) => (release = r));
+        await page.route(LISTING, async (route) => {
+          await held;
+          // A request the page dropped meanwhile (a new navigation) needs nothing more.
+          await route.continue().catch(() => {});
+        });
+        await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+        await expect(main.getByRole('progressbar').or(main.getByRole('status'))).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `objects-loading-${tag}`);
+        release();
+        await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+        await page.unroute(LISTING);
+
+        // A failed listing (500, then a dropped connection) says so and recovers with Retry.
+        for (const fail of ['500', 'network'] as const) {
+          await page.route(LISTING, (route) =>
+            fail === '500'
+              ? route.fulfill({ status: 500, contentType: 'application/xml', body: '<Error><Code>InternalError</Code><Message>boom</Message></Error>' })
+              : route.abort('connectionreset'),
+          );
+          await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+          await expect(main.getByText('Objects Cannot Be Listed')).toBeVisible({ timeout: 30_000 });
+          await check(page, testInfo, `objects-error-${fail}-${tag}`);
+          await page.unroute(LISTING);
+          await main.getByRole('button', { name: 'Retry' }).click();
+          await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+        }
+
+        // Keyboard only: every tab stop shows a ring of 3:1, and focus never falls to <body>.
+        await page.locator('#objects-main').focus();
+        expect.soft(await keyboardDefects(page), `${tag}: Objects tab stops`).toEqual([]);
+
+        // The filter with no match, the folder menu and the main menu.
+        await main.getByRole('link', { name: 'notes.txt' }).focus();
+        await page.keyboard.press('/');
+        await expect(page.getByRole('searchbox', { name: 'Filter objects in this folder' })).toBeFocused();
+        await page.keyboard.type('zzz');
+        await expect(main.getByText('No Results Found')).toBeVisible();
+        await check(page, testInfo, `objects-no-results-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible();
+        for (const menu of ['Folder Menu', 'Main Menu']) {
+          await page.getByRole('button', { name: menu }).click();
+          await expect(page.getByRole('menu')).toBeVisible();
+          await check(page, testInfo, `objects-${menu.split(' ')[0].toLowerCase()}-menu-${tag}`);
+          await page.keyboard.press('Escape');
+          await expect(page.getByRole('menu')).toBeHidden();
+          await expectFocused(page.getByRole('button', { name: menu }), menu);
+        }
+
+        // The sidebar: a drawer on a narrow page.
+        const drawerButton = page.getByRole('button', { name: 'Buckets', exact: true });
+        if (await drawerButton.isVisible()) {
+          await drawerButton.click();
+          await expect(page.getByRole('navigation', { name: 'Buckets' }).or(page.getByRole('dialog'))).toBeVisible();
+          await check(page, testInfo, `objects-drawer-${tag}`);
+          await page.keyboard.press('Escape');
+          await expectFocused(drawerButton, 'Buckets drawer');
+        }
+
+        // The details pane: focus moves through it and never hides under it.
+        await page.goto(`/_/browse/${BUCKET}/?object=notes.txt&ui=next`);
+        const pane = page.getByRole('complementary', { name: 'notes.txt' });
+        await expect(pane.getByText('Content type')).toBeVisible({ timeout: 30_000 });
+        for (const key of ['Tab', 'Shift+Tab'] as const) {
+          await pane.getByRole('button', { name: 'Close Details' }).focus();
+          expect.soft(await keyboardDefects(page, 60, key), `${tag}: details pane ${key} stops`).toEqual([]);
+        }
+        await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+        await expect(main.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+
+        // Copy To, Move To and Delete of a selection: focus starts on the first field.
+        await page.getByRole('checkbox', { name: 'Select notes.txt' }).focus();
+        await page.keyboard.press('Space');
+        for (const verb of ['Copy', 'Move'] as const) {
+          await page.getByRole('button', { name: `${verb} To…` }).click();
+          const dialog = page.getByRole('dialog', { name: `${verb} To` });
+          await expect(dialog.getByRole('combobox', { name: 'Bucket' })).toBeFocused();
+          await expect(dialog.getByRole('button', { name: `${verb} 1 Object` })).toBeVisible();
+          await check(page, testInfo, `objects-${verb.toLowerCase()}-to-${tag}`);
+          await page.keyboard.press('Escape');
+          await expect(dialog).toBeHidden();
+        }
+        await page.getByRole('toolbar', { name: 'Actions for Selection' }).getByRole('button', { name: 'Delete…' }).click();
+        await expect(page.getByRole('alertdialog')).toBeVisible();
+        await check(page, testInfo, `objects-bulk-delete-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
+      });
+    }
+  }
+
+  test('Objects: 200% zoom, reduced motion and forced colours', async ({ browser, baseURL }, testInfo) => {
+    // 200% zoom of a 1280 px window: 640 CSS px at a device pixel ratio of 2.
+    const zoomed = await browser.newContext({ baseURL, viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 });
+    const page = await zoomed.newPage();
+    await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+    await expect(page.getByRole('main').getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+    await check(page, testInfo, 'objects-zoom-200');
+    await page.goto(`/_/browse/${BUCKET}/?object=notes.txt&ui=next`);
+    await expect(page.getByRole('complementary', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+    await check(page, testInfo, 'details-zoom-200');
+
+    // Reduced motion: a menu and a dialog open with no animation longer than 10 ms.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+    await page.getByRole('button', { name: 'Main Menu' }).click();
+    // A spinner (an endless, slowed animation) is not a transition.
+    const longest = () =>
+      page.evaluate(() => Math.max(0, ...document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => Number(a.effect?.getComputedTiming().duration) || 0)));
+    expect.soft(await longest(), 'menu animation under reduced motion').toBeLessThanOrEqual(10);
+    await page.getByRole('menuitem', { name: 'About DeltaGlider Proxy' }).click();
+    expect.soft(await longest(), 'dialog animation under reduced motion').toBeLessThanOrEqual(10);
+    await page.keyboard.press('Escape');
+
+    // Forced colours: a focused kit button and a check box still show.
+    await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+    await page.locator('#objects-main').focus();
+    expect.soft(await keyboardDefects(page, 12), 'forced colours tab stops').toEqual([]);
+    const box = await page.locator('.kit-checkbox__box').first().evaluate((b) => getComputedStyle(b).borderTopStyle + ' ' + getComputedStyle(b).borderTopWidth);
+    expect.soft(box, 'check box border in forced colours').not.toMatch(/^none|0px$/);
+    await shoot(page, testInfo, 'objects-forced-colors');
+    await zoomed.close();
+  });
+
+  test('Objects: upload, download, copy with Open Folder, and delete keeps focus on a row', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const main = page.getByRole('main');
+    await page.goto(`/_/browse/${BUCKET}/docs/?ui=next`);
+    await expect(main.getByRole('link', { name: 'readme.md' })).toBeVisible({ timeout: 30_000 });
+
+    // Upload… opens the classic Upload view (the button says so); the object then comes in through S3.
+    await page.getByRole('button', { name: /^Upload… ?\(opens the classic interface\)$/ }).click();
+    await expect(page).toHaveURL(/\/_\/upload/);
+    const s3 = await request.newContext({ baseURL: new URL(page.url()).origin });
+    expect((await s3.put(`/${BUCKET}/docs/${encodeURIComponent('überblick 概要.txt')}`, { data: 'hello' })).ok()).toBe(true);
+    await page.goto(`/_/browse/${BUCKET}/docs/?ui=next`);
+    await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toBeVisible({ timeout: 30_000 });
+
+    // Download from the row menu.
+    await page.getByRole('button', { name: 'readme.md Menu' }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Download' }).click();
+    expect((await download).suggestedFilename()).toBe('readme.md');
+
+    // Copy to another folder: the toast opens it.
+    await page.getByRole('checkbox', { name: 'Select überblick 概要.txt' }).focus();
+    await page.keyboard.press('Space');
+    await page.getByRole('button', { name: 'Copy To…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Copy To' });
+    await dialog.getByRole('textbox', { name: 'Folder' }).fill('copies/');
+    await dialog.getByRole('button', { name: 'Copy 1 Object' }).click();
+    const open = page.getByRole('button', { name: 'Open Folder' });
+    await expect(open).toBeVisible({ timeout: 30_000 });
+    await open.click();
+    await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/copies/\\?ui=next$`));
+    await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toBeVisible({ timeout: 30_000 });
+
+    // Delete from a row menu: focus goes to a row of the list, never to the page body.
+    await page.goto(`/_/browse/${BUCKET}/docs/?ui=next`);
+    const rowMenu = page.getByRole('button', { name: 'überblick 概要.txt Menu' });
+    await rowMenu.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Delete…' }).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete Object' }).click();
+    await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toHaveCount(0, { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('tr') !== null)).toBe(true);
+    await s3.delete(`/${BUCKET}/copies/${encodeURIComponent('überblick 概要.txt')}`);
+    await s3.dispose();
+  });
+});
+
 const PASSWORD = 'testpass';
 
 async function admin(baseURL: string | undefined) {
@@ -476,6 +791,10 @@ test.describe('Settings', () => {
         await page.getByRole('button', { name: 'Edit Connection…' }).click();
         const dialog = page.getByRole('dialog', { name: `Edit Connection of ${S3}` });
         await expect(dialog.getByRole('textbox', { name: 'Region' })).toHaveValue('eu-central-1');
+        await expect(dialog.getByRole('textbox', { name: 'Endpoint' })).toBeFocused();
+        // A note in the dialog starts where the group captions start.
+        const textStart = (sel: string) => dialog.locator(sel).first().evaluate((el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft));
+        expect.soft(await textStart('.next-dialog-note'), `${tag}: note inset`).toBe(await textStart('.kit-group__caption'));
         await check(page, testInfo, `edit-connection-${tag}`);
         await dialog.getByRole('button', { name: 'Cancel' }).click();
         await expect(dialog).toBeHidden();
@@ -526,6 +845,95 @@ test.describe('Settings', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expectFocused(edit, 'Edit Connection');
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Backends and Users states render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+
+        // Users with none declared (open access).
+        await signIn(page, '/_/admin/access/users?ui=next');
+        await expect(page.getByRole('main').getByText(/^No Users/)).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `users-empty-${tag}`);
+
+        // Add Backend: a filesystem backend, then an S3 one; Add waits for valid fields.
+        await page.goto(LIST);
+        await page.getByRole('button', { name: 'Add Backend…' }).click();
+        const add = page.getByRole('dialog', { name: 'Add Backend' });
+        await expect(add.getByRole('textbox', { name: 'Name' })).toBeFocused();
+        await expect(add.getByRole('button', { name: 'Add Backend' })).toBeDisabled();
+        await check(page, testInfo, `add-backend-fs-${tag}`);
+        await add.getByRole('textbox', { name: 'Name' }).fill('bad name');
+        await page.keyboard.press('Tab');
+        await add.getByText('S3-compatible', { exact: true }).click();
+        await expect(add.getByRole('radio', { name: /^S3-compatible/ })).toBeChecked();
+        await expect(add.getByRole('textbox', { name: 'Endpoint' })).toBeVisible();
+        await check(page, testInfo, `add-backend-s3-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(add).toBeHidden();
+
+        // The detail: Remove asks first; the default switch has a name (a click writes at once, so none here).
+        await page.goto(`/_/admin/storage/backends/${S3}?ui=next`);
+        await expect(page.getByRole('heading', { level: 1, name: S3 })).toBeVisible({ timeout: 30_000 });
+        expect.soft(await keyboardDefects(page), `${tag}: backend detail tab stops`).toEqual([]);
+        await page.getByRole('button', { name: 'Remove Backend…' }).click();
+        await expect(page.getByRole('alertdialog')).toBeVisible();
+        await check(page, testInfo, `remove-backend-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
+        await expect(page.getByRole('switch', { name: /^Default Backend/ })).not.toBeChecked();
+      });
+    }
+  }
+
+  test('Settings: a switch to a classic Settings page shows no admin gate in between', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, LIST);
+    await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
+    // The gate's session check is a large antd spinner; record it if it shows at any time.
+    await page.evaluate(() => {
+      const w = window as unknown as { gateSeen: boolean };
+      w.gateSeen = false;
+      new MutationObserver(() => {
+        if (document.querySelector('.ant-spin-lg')) w.gateSeen = true;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: /^Buckets/ }).click();
+    await expect(page.locator('.next-app')).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByRole('textbox', { name: 'Admin password' })).toHaveCount(0);
+    await page.waitForTimeout(1_000);
+    expect(await page.evaluate(() => (window as unknown as { gateSeen: boolean }).gateSeen)).toBe(false);
+  });
+
+  test('Backends: a failed connection test keeps the dialog; a new backend can be added and removed', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, `/_/admin/storage/backends/${S3}?ui=next`);
+    await page.getByRole('button', { name: 'Edit Connection…' }).click();
+    const dialog = page.getByRole('dialog', { name: `Edit Connection of ${S3}` });
+    await dialog.getByRole('textbox', { name: 'Endpoint' }).fill('http://127.0.0.1:9');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    // The test fails or the save goes through: either way the user hears an outcome.
+    await expect(dialog.locator('.kit-status, [role="alert"]').or(page.locator('.kit-toast-region').getByText(/./))).toBeVisible({ timeout: 30_000 });
+    await shoot(page, testInfo, 'edit-connection-outcome');
+    await page.keyboard.press('Escape');
+
+    // Add a filesystem backend, then remove it: each step ends in a toast, and focus stays in the page.
+    const name = `rc-fs-${Date.now().toString(36)}`;
+    await page.goto(LIST);
+    await page.getByRole('button', { name: 'Add Backend…' }).click();
+    const add = page.getByRole('dialog', { name: 'Add Backend' });
+    await add.getByRole('textbox', { name: 'Name' }).fill(name);
+    await add.getByRole('textbox', { name: 'Data directory' }).fill(mkdtempSync(join(tmpdir(), 'rc-fs-')));
+    await add.getByRole('button', { name: 'Add Backend' }).click();
+    await expect(page.getByText(`Backend ${name} added`)).toBeVisible({ timeout: 30_000 });
+    await page.goto(`/_/admin/storage/backends/${name}?ui=next`);
+    await page.getByRole('button', { name: 'Remove Backend…' }).click({ timeout: 30_000 });
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove Backend' }).click();
+    await expect(page.getByText(`Backend ${name} removed`)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
   });
 });
 
@@ -592,6 +1000,9 @@ test.describe('Users', () => {
         await expect(table.getByRole('link', { name: CI })).toBeVisible();
         await expect(table.getByRole('row').filter({ hasText: 'rc-backup-reader' })).toContainText('Disabled');
         await check(page, testInfo, `users-${tag}`);
+        // One row height in the list, whatever the access text ("Full access (admin)", "No access").
+        const userRows = await rowHeights(page);
+        expect.soft(new Set(userRows).size, `${tag}: user row heights ${userRows}`).toBe(1);
         await page.getByRole('searchbox', { name: 'Filter users' }).focus();
         expect.soft(await focusRings(page), `${tag}: the filter's focus rings`).toEqual(['next-filter']);
 
@@ -740,6 +1151,83 @@ test.describe('Users', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expectFocused(add, 'rule dialog');
   });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Users states render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+
+        // New User with keys the admin enters.
+        await signInWithKeys(page, LIST);
+        await page.getByRole('button', { name: 'New User' }).click();
+        const dialog = page.getByRole('dialog', { name: 'New User' });
+        await dialog.getByText('Enter existing keys', { exact: true }).click();
+        await expect(dialog.getByRole('textbox', { name: 'Access key ID' })).toBeVisible();
+        await check(page, testInfo, `new-user-keys-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        // The detail of a user: a Deny rule, Add to Group, Rotate and Delete.
+        await page.goto(`/_/admin/access/users/rc-backup-reader?ui=next`);
+        await expect(page.getByRole('heading', { level: 1, name: 'rc-backup-reader' })).toBeVisible({ timeout: 30_000 });
+        expect.soft(await keyboardDefects(page), `${tag}: user detail tab stops`).toEqual([]);
+        await page.getByRole('button', { name: 'Add Permission Rule…' }).click({ timeout: 30_000 });
+        const rule = page.getByRole('dialog', { name: 'Add Permission Rule' });
+        await rule.getByText('Deny', { exact: true }).click();
+        await expect(rule.getByRole('radio', { name: 'Deny' })).toBeChecked();
+        await rule.getByRole('textbox', { name: 'Bucket and prefix' }).fill('releases/*');
+        await expect(rule).toContainText('A deny rule wins over an allow rule');
+        await check(page, testInfo, `deny-rule-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(rule).toBeHidden();
+        await page.getByRole('button', { name: 'Add to Group…' }).click();
+        const group = page.getByRole('dialog', { name: /^Add .* to a Group$/ });
+        await expect(group.getByRole('radio').first()).toBeFocused();
+        await check(page, testInfo, `add-to-group-${tag}`);
+        await page.keyboard.press('Escape');
+        for (const action of ['Rotate Secret Key…', 'Delete User…']) {
+          await page.getByRole('button', { name: action }).click();
+          await expect(page.getByRole('alertdialog')).toBeVisible();
+          await check(page, testInfo, `${action.split(' ')[0].toLowerCase()}-user-${tag}`);
+          await page.keyboard.press('Escape');
+          await expect(page.getByRole('alertdialog')).toHaveCount(0);
+        }
+      });
+    }
+  }
+
+  test('Users: a group added and removed with Undo, and a deleted user hands focus to the next row', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signInWithKeys(page, `/_/admin/access/users/rc-backup-reader?ui=next`);
+    await page.getByRole('button', { name: 'Add to Group…' }).click({ timeout: 30_000 });
+    const group = page.getByRole('dialog', { name: /^Add .* to a Group$/ });
+    await group.getByText(GROUP, { exact: true }).click();
+    await group.getByRole('button', { name: 'Add to Group' }).click();
+    const remove = page.getByRole('button', { name: `Remove From ${GROUP}` });
+    await expect(remove).toBeVisible({ timeout: 30_000 });
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(remove).toBeVisible({ timeout: 30_000 });
+
+    // Delete from the list: focus goes to the next row's menu.
+    const name = 'rc-delete-me';
+    const ctx = await admin(new URL(page.url()).origin);
+    await ctx.post('/_/api/admin/users', { data: { name, enabled: true, permissions: [] } });
+    await ctx.dispose();
+    await page.goto(LIST);
+    const rowMenu = page.getByRole('button', { name: `${name} Menu` });
+    await rowMenu.focus({ timeout: 30_000 });
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Delete User…' }).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete User' }).click();
+    await expect(page.getByRole('link', { name, exact: true })).toHaveCount(0, { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => (document.activeElement?.getAttribute('aria-label') ?? '').endsWith(' Menu'))).toBe(true);
+  });
 });
 
 // After the Users tests: the proxy is open again, and this test makes the first user in the New User dialog.
@@ -771,16 +1259,18 @@ test.describe('First user', () => {
     await dialog.getByRole('button', { name: 'Create User' }).click();
     const secret = page.getByRole('dialog', { name: 'User Created' });
     await expect(secret.getByText('You now sign in with an access key')).toBeVisible({ timeout: 30_000 });
-    // A note in the dialog starts where the group captions start.
-    const textStart = (sel: string) => secret.locator(sel).first().evaluate((el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft));
-    expect.soft(await textStart('.next-dialog-note'), 'note inset').toBe(await textStart('.kit-group__caption'));
+    // Keys the admin typed: no one-time warning, and Close does not ask.
+    await expect(secret).not.toContainText('shows only now');
     await secret.getByRole('button', { name: 'Close' }).click();
-    await page.getByRole('button', { name: 'Close Without Saving' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
 
-    // This page's sign-in no longer lists: Sign In, no count of a failed listing.
+    // This page's open-access sign-in no longer lists: one message that says why, Sign In, no count.
     await page.goto(url);
     const signInButton = page.getByRole('button', { name: 'Sign In…' });
     await expect(signInButton).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/now asks for an access key/)).toHaveCount(1);
+    await expect(page.getByText(/secret key is wrong/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Upload/ })).toHaveCount(0);
     await expect(page.locator('.kit-path__caption')).toHaveCount(0);
     await signInButton.click();
     await page.getByLabel('Access key ID', { exact: true }).fill(KEY);
