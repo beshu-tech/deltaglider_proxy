@@ -14,7 +14,7 @@ import { copyFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, request, type Page, type TestInfo } from '@playwright/test';
+import { test, expect, request, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import { kitThemeCss } from '../src/kit/theme';
 
 test.skip(process.env.E2E_AUTH === 'bootstrap', 'seeds through open auth');
@@ -80,6 +80,22 @@ async function layoutDefects(page: Page): Promise<string[]> {
         }
     }
 
+    // A link in a cell takes the whole cell: a press at the cell's top or bottom edge reaches it.
+    for (const a of document.querySelectorAll('tbody td a[href]')) {
+      const td = a.closest('td')!;
+      if (!shown(a)) continue;
+      const c = td.getBoundingClientRect();
+      for (const y of [c.top + 3, c.bottom - 3]) {
+        const hit = document.elementFromPoint(c.left + c.width / 2, y);
+        if (hit && td.contains(hit) && !a.contains(hit)) out.push(`cell link is not the cell's target: ${name(a)}`);
+      }
+    }
+    // No value is one mark, "—", in every data cell: never an empty cell or another dash.
+    for (const td of document.querySelectorAll('tbody td.kit-table__cell:not(.kit-table__cell--control)')) {
+      const text = (td.textContent ?? '').trim();
+      if (shown(td) && (text === '' || text === '–' || text === '-') && !td.querySelector('svg, input, button')) out.push(`no-value cell is "${text}": ${name(td.parentElement!)}`);
+    }
+
     // A collapsed `hidden="until-found"` panel keeps a zero-size box: shown() skips it.
     for (const el of document.querySelectorAll('[hidden]')) {
       if (shown(el) && el.checkVisibility()) out.push(`hidden but shown: ${name(el)}`);
@@ -110,6 +126,86 @@ async function focusRings(page: Page): Promise<string[]> {
   });
 }
 
+/** Writes (not GET or HEAD) whose path matches `path`: refused with a bare 403, or held 2 s. Counts them. */
+async function holdWrites(page: Page, path: RegExp, mode: 'refuse' | 'slow') {
+  let count = 0;
+  const handler = async (route: Route) => {
+    const req = route.request();
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method()) || !path.test(new URL(req.url()).pathname)) return route.fallback();
+    count += 1;
+    if (mode === 'refuse') return route.fulfill({ status: 403, body: '' });
+    await new Promise((r) => setTimeout(r, 2_000));
+    return route.continue().catch(() => {});
+  };
+  await page.route('**/*', handler);
+  return { count: () => count, stop: () => page.unroute('**/*', handler) };
+}
+
+// A field sentence drops the final period (fieldSentence).
+const DENIED = /^You do not have permission to do this\. Ask an administrator for access/;
+const SUCCESS = /\b(added|created|saved|deleted|removed|rotated|copied|moved|enabled|disabled)\b/i;
+
+/** A write site: what `open` prepares, then the button that sends; `field` holds typed text that must survive. */
+interface WriteSite {
+  name: string;
+  path: RegExp;
+  open: (page: Page, run: string) => Promise<{ dialog: Locator; press: Locator; field?: Locator }>;
+  /** A copy or a move: the dialog hands over to the selection bar, which shows the progress and the outcome. */
+  handsOver?: boolean;
+}
+
+/**
+ * U1: a refused write keeps the dialog and the typed text, says why and what to do, and claims no success.
+ * U2, U3: a slow write shows progress within 200 ms (visible and announced), and a second press sends nothing.
+ */
+async function writeChecks(page: Page, site: WriteSite) {
+  const refuse = await holdWrites(page, site.path, 'refuse');
+  const a = await site.open(page, 'r');
+  const typed = a.field ? await a.field.inputValue() : null;
+  await a.press.click();
+  await expect(page.getByText(DENIED).first(), `${site.name}: the refusal in words`).toBeVisible({ timeout: 10_000 });
+  if (!site.handsOver) {
+    await expect(a.dialog, `${site.name}: the dialog stays`).toBeVisible();
+    if (a.field) await expect(a.field, `${site.name}: the typed text stays`).toHaveValue(typed!);
+  }
+  const notices = (await page.locator('.kit-toast').allTextContents()).filter((t) => !DENIED.test(t));
+  expect.soft(notices, `${site.name}: no success notice`).not.toContainEqual(expect.stringMatching(SUCCESS));
+  expect(refuse.count(), `${site.name}: one refused write`).toBe(1);
+  await refuse.stop();
+
+  const slow = await holdWrites(page, site.path, 'slow');
+  const b = await site.open(page, 's');
+  const box = (await b.press.boundingBox())!;
+  // In the page: the time of the first press and of the first sign of progress (visible and announced).
+  await page.evaluate(() => {
+    const w = window as unknown as { pressAt: number; progressAt: number };
+    w.pressAt = 0;
+    w.progressAt = 0;
+    document.addEventListener('pointerdown', () => (w.pressAt ||= performance.now()), { capture: true, once: true });
+    const shown = (e: Element) => e.checkVisibility() && (e.textContent ?? '').trim().endsWith('…');
+    const look = () => {
+      const announced = document.querySelector('[aria-busy="true"]') !== null || [...document.querySelectorAll('[role="status"]')].some((e) => (e.textContent ?? '').trim() !== '');
+      const visible = [...document.querySelectorAll('[role="status"], [aria-busy="true"], button:disabled')].some(shown);
+      if (w.pressAt && announced && visible) w.progressAt ||= performance.now();
+      if (!w.progressAt) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.press('Enter');
+  const delay = () => page.evaluate(() => {
+    const w = window as unknown as { pressAt: number; progressAt: number };
+    return w.progressAt ? w.progressAt - w.pressAt : null;
+  });
+  await expect.poll(delay, { timeout: 1_500, message: `${site.name}: progress shows` }).not.toBeNull();
+  expect.soft(await delay(), `${site.name}: ms from the press to progress`).toBeLessThanOrEqual(200);
+  await expect.poll(() => page.evaluate(() => document.querySelector('[aria-busy="true"]') === null), { timeout: 15_000 }).toBe(true);
+  await page.waitForTimeout(2_500);
+  expect(slow.count(), `${site.name}: writes after two presses and Enter`).toBe(1);
+  await slow.stop();
+}
+
 /**
  * Tab through the page (at most `max` stops, until focus comes back): every stop has a visible ring
  * (on itself, an ancestor or its kit box) with 3:1 against the background, and focus never sits on <body>.
@@ -123,6 +219,8 @@ async function keyboardDefects(page: Page, max = 60, key: 'Tab' | 'Shift+Tab' = 
       const el = document.activeElement;
       if (!el || el === document.body) return null;
       const id = `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}"`;
+      // Keyboard focus shows a cut text in full (a hover title does not reach the keyboard).
+      const cut = [...el.querySelectorAll('[data-truncate]'), ...(el.matches('[data-truncate]') ? [el] : [])].some((t) => t.scrollWidth > t.clientWidth + 1);
       // Focus not obscured: the focused control (for a native box or switch, its label) is the top layer at its centre.
       // No scroll here: the check sees where the browser put the focused control.
       const own = el.closest('label') ?? el;
@@ -133,7 +231,7 @@ async function keyboardDefects(page: Page, max = 60, key: 'Tab' | 'Shift+Tab' = 
       // The ring someone sees: an outline on a shown element (a native box under a kit box has opacity 0).
       const seen = (r: Element) => getComputedStyle(r).opacity !== '0' && r.getBoundingClientRect().width > 1;
       const ring = rings.find((r): r is Element => !!r && seen(r) && getComputedStyle(r).outlineStyle !== 'none' && parseFloat(getComputedStyle(r).outlineWidth) > 0);
-      if (!ring) return { id, ring: null, bg: '', obscured };
+      if (!ring) return { id, ring: null, bg: '', obscured, cut };
       let bgEl: Element | null = ring.parentElement;
       let bg = 'rgb(255, 255, 255)';
       for (; bgEl; bgEl = bgEl.parentElement) {
@@ -145,13 +243,14 @@ async function keyboardDefects(page: Page, max = 60, key: 'Tab' | 'Shift+Tab' = 
           break;
         }
       }
-      return { id, ring: getComputedStyle(ring).outlineColor, bg, obscured };
+      return { id, ring: getComputedStyle(ring).outlineColor, bg, obscured, cut };
     });
     // <body>: Tab went past the last control to the browser, the end of the page's order.
     if (stop === null) break;
     if (seen.has(stop.id)) break;
     seen.add(stop.id);
     if (stop.obscured) out.push(`focus hidden under another layer: ${stop.id}`);
+    if (stop.cut) out.push(`cut text stays cut on focus: ${stop.id}`);
     if (stop.ring === null) out.push(`no focus ring: ${stop.id}`);
     else if (contrast(stop.ring, stop.bg) < 3) out.push(`ring ${stop.ring} on ${stop.bg} (${contrast(stop.ring, stop.bg).toFixed(2)}:1): ${stop.id}`);
   }
@@ -496,6 +595,219 @@ test('Objects screen: a closed dialog, menu, pane or selection mode gives focus 
   await page.keyboard.press('Enter');
   await expect(page.getByText('1 Selected')).toBeHidden();
   await expectFocused(box, 'selection mode Cancel');
+});
+
+test('Objects screen: every key the shortcuts dialog lists works', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const root = new RegExp(`/_/browse/${BUCKET}/\\?ui=next$`);
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  const table = page.getByRole('table', { name: `Objects in ${BUCKET}` });
+  await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+  await page.locator('#objects-main').focus();
+
+  // ? opens the list; it names exactly the keys this test presses below.
+  await page.keyboard.press('Shift+?');
+  const dialog = page.getByRole('alertdialog', { name: 'Keyboard Shortcuts' });
+  await expect(dialog).toBeVisible();
+  expect(await dialog.locator('.kit-row__label').allTextContents()).toEqual([
+    'Open Settings',
+    'Open Help',
+    'Show the keyboard shortcuts',
+    'Move between rows',
+    'Go to the first or the last row',
+    'Open a folder, or show the details of an object',
+    'Go up one folder',
+    'Filter this folder',
+    'Select all rows, from the table',
+    'Leave selection mode, or close the details; else go up one folder',
+  ]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  const cursor = () => page.locator('.kit-table__row[data-cursor]').getAttribute('data-row-key');
+  const keys = await page.locator('.kit-table__row').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-row-key')));
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(cursor).toBe(keys[0]);
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(cursor).toBe(keys[1]);
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(cursor).toBe(keys[0]);
+  await page.keyboard.press('End');
+  await expect.poll(cursor).toBe(keys[keys.length - 1]);
+  await page.keyboard.press('Home');
+  await expect.poll(cursor).toBe(keys[0]);
+  // Enter opens the first folder (app); ← and Backspace and Esc each go up one.
+  for (const up of ['ArrowLeft', 'Backspace', 'Escape']) {
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/app/\\?ui=next$`));
+    await expect(page.getByRole('table', { name: 'Objects in app/' })).toBeVisible();
+    await page.locator('#objects-main').focus();
+    await page.keyboard.press(up);
+    await expect(page).toHaveURL(root);
+    await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible();
+  }
+  // → on an object shows its details; Esc closes them.
+  await page.locator('#objects-main').focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('complementary')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('complementary')).toHaveCount(0);
+  // / filters this folder.
+  await page.locator('#objects-main').focus();
+  await page.keyboard.press('/');
+  await expect(page.getByRole('searchbox', { name: 'Filter objects in this folder' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  // Ctrl+A from the table selects all rows; Esc leaves selection mode.
+  await table.getByRole('link', { name: 'notes.txt' }).focus();
+  await page.keyboard.press('Control+a');
+  await expect(page.getByText(`${keys.length} Selected`)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText(`${keys.length} Selected`)).toBeHidden();
+  // Ctrl+/ opens Help; Ctrl+, opens Settings.
+  await page.locator('#objects-main').focus();
+  await page.keyboard.press('Control+/');
+  await expect(page).toHaveURL(/\/_\/docs/);
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+  await page.locator('#objects-main').focus();
+  await page.keyboard.press('Control+,');
+  await expect(page).toHaveURL(/\/_\/admin/);
+});
+
+test('Objects screen: a menu opened with the pointer has no ring around it; no Sign Out without a session', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  await expect(page.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+  for (const button of ['Main Menu', 'notes.txt Menu', 'Folder Menu']) {
+    await page.getByRole('button', { name: button }).click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    expect(await focusRings(page), `${button}: rings after a pointer open`).toEqual([]);
+    if (button === 'Main Menu') await expect(page.getByRole('menuitem', { name: 'Sign Out' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  }
+});
+
+test('Objects screen: Copy To… from a row menu copies that one object; the dropdown row has its ring on the row', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  await expect(page.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'notes.txt Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Copy To…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Copy To' });
+  const bucket = dialog.getByRole('combobox', { name: 'Bucket' });
+  await expect(bucket).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(bucket).toBeFocused();
+  const look = await bucket.evaluate((el) => ({
+    border: getComputedStyle(el).borderTopWidth,
+    own: getComputedStyle(el).outlineStyle,
+    row: getComputedStyle(el.closest('.kit-row')!).outlineStyle,
+    // The inner height: the last row of a box has no rule below it.
+    height: el.closest('.kit-row')!.clientHeight,
+    entry: document.querySelector('.kit-erow')!.clientHeight,
+  }));
+  expect(look).toEqual({ border: '0px', own: 'none', row: 'solid', height: look.entry, entry: look.entry });
+  await dialog.getByRole('textbox', { name: 'Folder' }).fill('row-copies');
+  await dialog.getByRole('button', { name: 'Copy 1 Object' }).click();
+  await expect(page.getByRole('button', { name: 'Open Folder' })).toBeVisible({ timeout: 30_000 });
+  const api = await request.newContext({ baseURL });
+  expect((await api.head(`/${BUCKET}/row-copies/notes.txt`)).ok()).toBe(true);
+  await api.delete(`/${BUCKET}/row-copies/notes.txt`);
+  await api.dispose();
+  await expect(page.getByText(/Selected$/)).toHaveCount(0);
+});
+
+test('Objects screen: a refused, a doubled and a slow write', async ({ page, baseURL }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Each run works on an object of its own (a slow write goes through).
+  const put = async (key: string) => {
+    const api = await request.newContext({ baseURL });
+    expect((await api.put(`/${BUCKET}/${key}`, { data: Buffer.alloc(1_000, 1) })).ok()).toBe(true);
+    await api.dispose();
+  };
+  const rowMenu = async (p: Page, run: string, item: string) => {
+    const key = `w-${run}-${Date.now().toString(36)}.txt`;
+    await put(key);
+    await p.goto(`/_/browse/${BUCKET}/?ui=next`);
+    await p.getByRole('button', { name: `${key} Menu` }).click({ timeout: 30_000 });
+    await p.getByRole('menuitem', { name: item }).click();
+    return key;
+  };
+  await writeChecks(page, {
+    name: 'Delete Object',
+    path: new RegExp(`^/${BUCKET}/w-`),
+    open: async (p, run) => {
+      const key = await rowMenu(p, run, 'Delete…');
+      const dialog = p.getByRole('alertdialog', { name: `Delete “${key}”?` });
+      return { dialog, press: dialog.getByRole('button', { name: 'Delete Object' }) };
+    },
+  });
+  for (const [item, verb] of [['Copy To…', 'Copy'], ['Move To…', 'Move']] as const)
+    await writeChecks(page, {
+      name: item,
+      path: /^\/_\/api\//,
+      handsOver: true,
+      open: async (p, run) => {
+        await rowMenu(p, run, item);
+        const dialog = p.getByRole('dialog', { name: item.replace('…', '') });
+        const field = dialog.getByRole('textbox', { name: 'Folder' });
+        await field.fill(`w-dest-${run}`);
+        return { dialog, press: dialog.getByRole('button', { name: `${verb} 1 Object` }), field };
+      },
+    });
+});
+
+/** Controls whose hit area is under 44 px on a side: a press 21 px from the centre misses them. */
+async function smallTouchTargets(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll('button, a[href], [role="menuitem"], input:not([type="hidden"]), select')) {
+      if (el.closest('[aria-hidden="true"], [inert], .kit-sr-only') || (el.tagName === 'A' && el.closest('p, .kit-group__caption'))) continue;
+      const target = el.matches('input[type="checkbox"], input[type="radio"]') ? (el.closest('label, .kit-row') ?? el) : el.matches('input, select') ? (el.closest('.kit-row, label') ?? el) : el;
+      const r = target.getBoundingClientRect();
+      const s = getComputedStyle(target);
+      // Visually hidden (react-aria's Dismiss button sits in a clipped 1 px box).
+      const clipped = (e: Element | null): boolean => !!e && e !== document.body && (getComputedStyle(e).clip !== 'auto' || getComputedStyle(e).clipPath !== 'none' || clipped(e.parentElement));
+      if (r.width <= 1 || r.height <= 1 || s.visibility === 'hidden' || s.opacity === '0' || clipped(target)) continue;
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const top = document.elementFromPoint(cx, cy);
+      if (!top || !(target.contains(top) || top.contains(target))) continue;
+      const miss = [[cx - 21, cy], [cx + 21, cy], [cx, cy - 21], [cx, cy + 21]].filter(([x, y]) => {
+        if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
+        const hit = document.elementFromPoint(x, y);
+        return !hit || !target.contains(hit);
+      });
+      if (miss.length > 0) out.push(`${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)}" ${Math.round(r.width)}×${Math.round(r.height)}`);
+    }
+    return out;
+  });
+}
+
+test('Objects screen: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+  const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  await expect(page.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+  expect.soft(await smallTouchTargets(page), 'listing').toEqual([]);
+  await page.getByRole('button', { name: 'notes.txt Menu' }).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  expect.soft(await smallTouchTargets(page), 'row menu').toEqual([]);
+  await page.keyboard.press('Escape');
+  await page.goto(`/_/browse/${BUCKET}/?object=notes.txt&ui=next`);
+  await expect(page.getByRole('complementary', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+  expect.soft(await smallTouchTargets(page), 'details').toEqual([]);
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  await page.getByRole('checkbox', { name: 'Select notes.txt' }).check({ force: true });
+  await expect(page.getByText('1 Selected')).toBeVisible();
+  expect.soft(await smallTouchTargets(page), 'selection mode').toEqual([]);
+  await ctx.close();
 });
 
 const EMPTY = `${BUCKET}-empty`;
@@ -884,7 +1196,7 @@ test.describe('Settings', () => {
         await check(page, testInfo, `remove-backend-${tag}`);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('alertdialog')).toHaveCount(0);
-        await expect(page.getByRole('switch', { name: /^Default Backend/ })).not.toBeChecked();
+        await expect(page.getByRole('switch', { name: /^Default backend/ })).not.toBeChecked();
       });
     }
   }
@@ -906,6 +1218,37 @@ test.describe('Settings', () => {
     await expect(page.getByRole('textbox', { name: 'Admin password' })).toHaveCount(0);
     await page.waitForTimeout(1_000);
     expect(await page.evaluate(() => (window as unknown as { gateSeen: boolean }).gateSeen)).toBe(false);
+  });
+
+  test('Backends: a refused, a doubled and a slow write', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, LIST);
+    await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
+    const addFs = async (p: Page, run: string) => {
+      await p.goto(LIST);
+      await p.getByRole('button', { name: 'Add Backend…' }).click({ timeout: 30_000 });
+      const dialog = p.getByRole('dialog', { name: 'Add Backend' });
+      const field = dialog.getByRole('textbox', { name: 'Name' });
+      await field.fill(`rc-w-${run}-${Date.now().toString(36)}`);
+      await dialog.getByRole('textbox', { name: 'Data directory' }).fill(mkdtempSync(join(tmpdir(), 'rc-fs-')));
+      return { dialog, press: dialog.getByRole('button', { name: 'Add Backend' }), field };
+    };
+    await writeChecks(page, { name: 'Add Backend', path: /\/api\/admin\/backends$/, open: addFs });
+    await writeChecks(page, {
+      name: 'Remove Backend',
+      path: /\/api\/admin\/backends\/[^/]+$/,
+      open: async (p, run) => {
+        const made = await addFs(p, `x${run}`);
+        const name = await made.field.inputValue();
+        await made.press.click();
+        await expect(p.getByText(`Backend ${name} added`)).toBeVisible({ timeout: 30_000 });
+        await p.goto(`/_/admin/storage/backends/${name}?ui=next`);
+        await p.getByRole('button', { name: 'Remove Backend…' }).click({ timeout: 30_000 });
+        const dialog = p.getByRole('alertdialog', { name: `Remove Backend ${name}?` });
+        return { dialog, press: dialog.getByRole('button', { name: 'Remove Backend' }) };
+      },
+    });
   });
 
   test('Backends: a failed connection test keeps the dialog; a new backend can be added and removed', async ({ page }, testInfo) => {
@@ -1198,6 +1541,84 @@ test.describe('Users', () => {
     }
   }
 
+  test('Users: a refused, a doubled and a slow write', async ({ page, baseURL }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    /** A user of its own for each run (a slow write goes through). */
+    const throwaway = async (run: string) => {
+      const name = `rc-w-${run}-${Date.now().toString(36)}`;
+      const ctx = await admin(baseURL);
+      expect((await ctx.post('/_/api/admin/users', { data: { name, enabled: true, permissions: [] } })).ok()).toBe(true);
+      await ctx.dispose();
+      await page.goto(`/_/admin/access/users/${name}?ui=next`);
+      await expect(page.getByRole('heading', { level: 1, name })).toBeVisible({ timeout: 30_000 });
+      return name;
+    };
+    const sites: WriteSite[] = [
+      {
+        name: 'New User',
+        path: /\/api\/admin\/users$/,
+        open: async (p, run) => {
+          await p.goto(LIST);
+          await p.getByRole('button', { name: 'New User' }).click({ timeout: 30_000 });
+          const dialog = p.getByRole('dialog', { name: 'New User' });
+          const field = dialog.getByRole('textbox', { name: 'Name' });
+          await field.fill(`rc-new-${run}-${Date.now().toString(36)}`);
+          await expect(dialog.getByText('Name is available')).toBeVisible();
+          return { dialog, press: dialog.getByRole('button', { name: 'Create User' }), field };
+        },
+      },
+      {
+        name: 'Add Permission Rule',
+        path: /\/api\/admin\/users\/\d+$/,
+        open: async (p, run) => {
+          await throwaway(run);
+          await p.getByRole('button', { name: 'Add Permission Rule…' }).click();
+          const dialog = p.getByRole('dialog', { name: 'Add Permission Rule' });
+          const field = dialog.getByRole('textbox', { name: 'Bucket and prefix' });
+          await field.fill('releases/write-test/*');
+          await dialog.getByRole('checkbox', { name: /^Read/ }).focus();
+          await p.keyboard.press('Space');
+          return { dialog, press: dialog.getByRole('button', { name: 'Add Rule' }), field };
+        },
+      },
+      {
+        name: 'Add to Group',
+        path: /\/api\/admin\/groups\/\d+\/members$/,
+        open: async (p, run) => {
+          await throwaway(run);
+          await p.getByRole('button', { name: 'Add to Group…' }).click();
+          const dialog = p.getByRole('dialog', { name: /^Add .* to a Group$/ });
+          await dialog.getByText(GROUP, { exact: true }).click();
+          return { dialog, press: dialog.getByRole('button', { name: 'Add to Group' }) };
+        },
+      },
+      {
+        name: 'Rotate Secret Key',
+        path: /\/api\/admin\/users\/\d+$/,
+        open: async (p, run) => {
+          await throwaway(run);
+          await p.getByRole('button', { name: 'Rotate Secret Key…' }).click();
+          const dialog = p.getByRole('alertdialog', { name: /^Rotate Secret Key of/ });
+          return { dialog, press: dialog.getByRole('button', { name: 'Rotate Secret Key' }) };
+        },
+      },
+      {
+        name: 'Delete User',
+        path: /\/api\/admin\/users\/\d+$/,
+        open: async (p, run) => {
+          await throwaway(run);
+          await p.getByRole('button', { name: 'Delete User…' }).click();
+          const dialog = p.getByRole('alertdialog', { name: /^Delete User/ });
+          return { dialog, press: dialog.getByRole('button', { name: 'Delete User' }) };
+        },
+      },
+    ];
+    await signInWithKeys(page, LIST);
+    await expect(page.getByRole('heading', { level: 1, name: 'Users' })).toBeVisible({ timeout: 30_000 });
+    for (const site of sites) await writeChecks(page, site);
+  });
+
   test('Users: a group added and removed with Undo, and a deleted user hands focus to the next row', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signInWithKeys(page, `/_/admin/access/users/rc-backup-reader?ui=next`);
@@ -1211,6 +1632,17 @@ test.describe('Users', () => {
     await expect(remove).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
     await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(remove).toBeVisible({ timeout: 30_000 });
+    // The Settings shortcuts list names Ctrl+Z, and Ctrl+Z runs the notice's Undo.
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    await page.keyboard.press('Shift+?');
+    const keys = page.getByRole('alertdialog', { name: 'Keyboard Shortcuts' });
+    await expect(keys).toBeVisible({ timeout: 10_000 });
+    expect(await keys.locator('.kit-row__label').allTextContents()).toEqual(['Open Settings', 'Open Help', 'Show the keyboard shortcuts', 'Undo a removal while its notice shows']);
+    await page.keyboard.press('Escape');
+    await expect(keys).toBeHidden();
+    await page.keyboard.press('Control+z');
     await expect(remove).toBeVisible({ timeout: 30_000 });
 
     // Delete from the list: focus goes to the next row's menu.
