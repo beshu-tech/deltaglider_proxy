@@ -192,6 +192,32 @@ test('Objects screen: the URL holds the view, Back works, and the choice is reme
   await expect(page.locator('.next-app')).toHaveCount(0);
 });
 
+test('Objects screen: one key is one navigation, and selection mode keeps the folder', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const folder = `/_/browse/${BUCKET}/nightly/2026/12/?ui=next`;
+  await page.goto(folder);
+  await expect(page.getByRole('link', { name: 'build-0001.zip' })).toBeVisible();
+  const before = await page.evaluate(() => history.length);
+  await page.locator('#objects-main').focus();
+  await page.keyboard.press('Backspace');
+  await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/nightly/2026/\\?ui=next$`));
+  // A second handler of the same key would move again: give it the time to.
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/nightly/2026/\\?ui=next$`));
+  expect(await page.evaluate(() => history.length)).toBe(before + 1);
+
+  await page.goto(folder);
+  const select = page.getByRole('checkbox', { name: 'Select build-0001.zip' });
+  await select.focus();
+  await page.keyboard.press('Space');
+  await expect(select).toBeChecked();
+  await page.locator('#objects-main').focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/nightly/2026/12/\\?ui=next$`));
+  await expect(select).toBeChecked();
+});
+
 const PASSWORD = 'testpass';
 
 async function admin(baseURL: string | undefined) {

@@ -33,3 +33,14 @@ test('src/next names a user preset only through userPresets.ts', () => {
     .filter((f) => /['"]Read only['"]/.test(readFileSync(join(NEXT, f), 'utf8')));
   expect(off).toEqual([]);
 });
+
+// Two enabled copies of the document key handler run every key twice (two navigations per key).
+test('the classic browser keys are off while the Objects screen runs its own', () => {
+  const app = readFileSync(join(__dirname, '..', 'App.tsx'), 'utf8');
+  const call = /useBrowserKeyboardNav\(\{[\s\S]*?enabled:([^\n]*)\n/.exec(app);
+  expect(call?.[1]).toContain('!objectsView');
+  const callers = readdirSync(join(__dirname, '..'), { recursive: true, encoding: 'utf8' })
+    .filter((f) => /\.tsx?$/.test(f) && !f.includes('__tests__') && !f.endsWith('useBrowserKeyboardNav.ts'))
+    .filter((f) => readFileSync(join(__dirname, '..', f), 'utf8').includes('useBrowserKeyboardNav('));
+  expect(callers.sort()).toEqual(['App.tsx', join('next', 'ObjectsPage.tsx')]);
+});

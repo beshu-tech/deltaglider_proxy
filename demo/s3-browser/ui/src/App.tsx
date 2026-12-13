@@ -160,15 +160,15 @@ export default function App() {
     onHelp: showShortcuts,
     enabled: !needsConnect,
   });
-  // Arrow-key navigation of the object browser (only while the browser view is
-  // active). Returns the keyboard cursor for ObjectTable to highlight + follow.
+  // Arrow-key navigation of the classic browser; the Objects screen runs its own.
+  // Returns the keyboard cursor for ObjectTable to highlight + follow.
   const browserNav = useBrowserKeyboardNav({
     folders: s3.folders,
     objects: s3.objects,
     prefix: s3.prefix,
     navigate: s3.navigate,
     openInspector: s3.openInspector,
-    enabled: view === 'browser' && !needsConnect,
+    enabled: view === 'browser' && !objectsView && !needsConnect,
   });
   const folderSize = useComputeSize();
   const computeSize = folderSize.compute;
