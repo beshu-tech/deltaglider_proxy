@@ -88,17 +88,19 @@ function ListWithLayer() {
         ))}
       </div>
       {asking && (
-        <button
-          type="button"
-          autoFocus
-          onClick={() => {
-            setItems((xs) => xs.filter((x) => x !== asking));
-            setAsking(null);
-            window.setTimeout(() => setInert(false), 10);
-          }}
-        >
-          Confirm
-        </button>
+        <div role="dialog" aria-label="Delete">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => {
+              setItems((xs) => xs.filter((x) => x !== asking));
+              setAsking(null);
+              window.setTimeout(() => setInert(false), 10);
+            }}
+          >
+            Confirm
+          </button>
+        </div>
       )}
     </>
   );
@@ -117,4 +119,22 @@ test('a row removed while a dialog has focus gets its neighbour focused when the
   await user.click(screen.getByRole('button', { name: 'Confirm' }));
   await settle();
   expect(screen.getByRole('button', { name: 'Delete c' })).toHaveFocus();
+});
+
+test('a place the user left for another control is not taken back later', async () => {
+  const user = userEvent.setup();
+  render(
+    <>
+      <input aria-label="Filter" />
+      <List initial={['a', 'b']} />
+    </>,
+  );
+  await user.click(screen.getByRole('button', { name: 'Delete b' }));
+  await user.click(screen.getByRole('textbox', { name: 'Filter' }));
+  await settle();
+  // The row went while the user typed; a later blur and a page change do not pull focus into the list.
+  (document.activeElement as HTMLElement).blur();
+  act(() => document.body.appendChild(document.createElement('div')));
+  await settle();
+  expect(document.body).toHaveFocus();
 });

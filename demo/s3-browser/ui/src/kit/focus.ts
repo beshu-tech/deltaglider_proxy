@@ -20,6 +20,8 @@ export function returnFocus(opener: HTMLElement | null, fallback: HTMLElement | 
 
 /** A row of a list or a table: the unit that a delete removes. */
 const ROW = 'tr, .kit-row';
+/** A menu or dialog that a row control opens: focus there keeps the row's place. */
+const LAYER = '[role=menu], [role=dialog], [role=alertdialog], .kit-popover';
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function controlsOf(row: Element): HTMLElement[] {
@@ -90,6 +92,11 @@ export function useFocusKeeper(root: RefObject<HTMLElement | null>): { rescue: (
     const onFocusIn = (e: FocusEvent) => {
       if (e.target instanceof HTMLElement && e.target !== node) last.current = placeOf(e.target);
     };
+    // Focus that moves to a control outside `node` (not a menu or dialog it opened) ends the place.
+    const onPageFocusIn = (e: FocusEvent) => {
+      const t = e.target;
+      if (t instanceof Element && !node.contains(t) && !t.closest(LAYER)) last.current = null;
+    };
     // A blur to nowhere (a press on empty space) forgets the place: only a removal moves focus.
     const onFocusOut = (e: FocusEvent) => {
       const el = e.target;
@@ -101,11 +108,13 @@ export function useFocusKeeper(root: RefObject<HTMLElement | null>): { rescue: (
       if (lost()) rescue.current();
     });
     node.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusin', onPageFocusIn);
     node.addEventListener('focusout', onFocusOut);
     // The whole page, and inert going off: a modal that closes with the row drops focus outside `node`.
     watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] });
     return () => {
       node.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusin', onPageFocusIn);
       node.removeEventListener('focusout', onFocusOut);
       watcher.disconnect();
     };
