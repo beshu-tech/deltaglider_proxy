@@ -137,3 +137,17 @@ test('the search view replaces the folder listing and its filter', async () => {
   expect(screen.queryByRole('table')).toBeNull();
   expect(screen.queryByRole('searchbox', { name: 'Filter objects in this folder' })).toBeNull();
 });
+
+test('a session that runs two searches already waits and retries from the same cursor', async () => {
+  const busy = new Response(JSON.stringify({ error: 'too_many_requests', message: 'this session already runs 2 searches' }), {
+    status: 429,
+    headers: { 'content-type': 'application/json', 'retry-after': '1' },
+  });
+  answers(reply([], { cursor: 'c1' }), busy, reply(['v1/x'], { complete: true, cursor: null }));
+  show('?ui=next&view=search&find=x');
+  await userEvent.setup().type(await screen.findByRole('searchbox'), '{Enter}');
+  expect(await screen.findByText(/Waiting: this session runs two searches already/)).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'The Search Stopped' })).toBeNull();
+  expect(await screen.findByRole('link', { name: 'v1/x' }, { timeout: 3000 })).toBeInTheDocument();
+  expect(http.callsTo('GET', SEARCH).map((c) => param(c, 'cursor'))).toEqual([null, 'c1', 'c1']);
+});

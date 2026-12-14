@@ -46,14 +46,17 @@ export interface SearchState {
   error: string | null;
   /** The scan stopped at MAX_SHOWN matches. */
   limited: boolean;
+  /** The server runs two searches of this session already: the scan retries the same cursor. */
+  waiting: boolean;
 }
 
-export const IDLE: SearchState = { status: 'idle', matches: [], scanned: 0, cursor: null, error: null, limited: false };
+export const IDLE: SearchState = { status: 'idle', matches: [], scanned: 0, cursor: null, error: null, limited: false, waiting: false };
 
 export type SearchEvent =
   | { type: 'start' }
   | { type: 'resume' }
   | { type: 'page'; page: SearchResponse }
+  | { type: 'busy' }
   | { type: 'stop' }
   | { type: 'fail'; error: string };
 
@@ -75,12 +78,15 @@ export function searchReducer(s: SearchState, e: SearchEvent): SearchState {
         cursor: e.page.complete ? null : e.page.cursor,
         status: e.page.complete ? 'complete' : limited ? 'stopped' : 'running',
         limited,
+        waiting: false,
       };
     }
+    case 'busy':
+      return s.status === 'running' ? { ...s, waiting: true } : s;
     case 'stop':
-      return s.status === 'running' ? { ...s, status: 'stopped' } : s;
+      return s.status === 'running' ? { ...s, status: 'stopped', waiting: false } : s;
     case 'fail':
-      return s.status === 'running' ? { ...s, status: 'failed', error: e.error } : s;
+      return s.status === 'running' ? { ...s, status: 'failed', error: e.error, waiting: false } : s;
   }
 }
 
@@ -92,7 +98,9 @@ export function searchCaption(s: SearchState): string {
     case 'idle':
       return '';
     case 'running':
-      return `Searching… ${keys} scanned, ${found}`;
+      return s.waiting
+        ? `Waiting: this session runs two searches already, so this one retries in a moment. ${keys} scanned, ${found}`
+        : `Searching… ${keys} scanned, ${found}`;
     case 'complete':
       return `${found} in ${keys}`;
     case 'stopped':

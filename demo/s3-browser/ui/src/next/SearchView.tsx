@@ -38,6 +38,14 @@ export interface SearchViewProps {
 
 const NO_SORT: TableSort<'name'> = { column: 'name', order: 'ascend' };
 
+/** Resolves after `ms`, or at once when `signal` aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const t = window.setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { window.clearTimeout(t); resolve(); }, { once: true });
+  });
+}
+
 /** Search Bucket…: a budgeted server scan of the keys under the folder, started only by the user. */
 export default function SearchView({ bucket, prefix, q, onSubmitText, objectHref, onClose, onSessionExpired }: SearchViewProps) {
   const [text, setText] = useState(q);
@@ -58,6 +66,12 @@ export default function SearchView({ bucket, prefix, q, onSubmitText, objectHref
         for (;;) {
           const page = await searchObjects(bucket, prefix, q, cursor, ctl.signal);
           if (ctl.signal.aborted) return;
+          if ('busy' in page) {
+            dispatch({ type: 'busy' });
+            await pause(page.retryAfterSecs * 1000, ctl.signal);
+            if (ctl.signal.aborted) return;
+            continue;
+          }
           dispatch({ type: 'page', page });
           if (page.complete || page.cursor === null) return;
           cursor = page.cursor;
