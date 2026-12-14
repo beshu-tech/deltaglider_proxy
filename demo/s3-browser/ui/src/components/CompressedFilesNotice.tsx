@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Button } from 'antd';
 import { CloseOutlined, FileZipOutlined } from '@ant-design/icons';
 import { COMPRESSED_NOTICE_MIN_FILES, FILE_FORMATS_DOC_URL, type ListedObject, summarizeCompressed } from '../fileFormats';
+import { registerIdentityCache } from '../identityCaches';
 import { docsUrlToInAppHref } from '../linkifyDocUrl';
 import { useNavigation } from '../NavigationContext';
 import { cssVar, noticeBand } from '../themeVars';
@@ -14,8 +15,9 @@ interface Props {
   location: string;
 }
 
-// Folders whose notice the user closed in this page load.
+// Folders whose notice the user closed in this page load; another user of the tab starts empty.
 const dismissedFolders = new Set<string>();
+registerIdentityCache(() => dismissedFolders.clear());
 
 /**
  * A quiet band over a folder whose compressed archives or packages the proxy

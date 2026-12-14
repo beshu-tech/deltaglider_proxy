@@ -1,4 +1,5 @@
 // Search Bucket… of the new interface: the URL, the state of a scan and its words. Pure but two small in-memory stores.
+import { registerIdentityCache } from '../identityCaches';
 import type { SearchMatch, SearchResponse } from '../adminApi';
 import { count } from '../bulkBatches';
 import { withParams } from '../nextUi';
@@ -156,6 +157,12 @@ export function recallSearch(bucket: string, prefix: string, q: string): SearchS
 
 // A start asked for by a user action that opens the view (Enter in Go To); a reload asks for none.
 let pendingStart: string | null = null;
+
+// Another user of the tab sees none of it.
+registerIdentityCache(() => {
+  memory.clear();
+  pendingStart = null;
+});
 
 export function requestSearchStart(bucket: string, prefix: string, q: string): void {
   pendingStart = searchKey(bucket, prefix, q);

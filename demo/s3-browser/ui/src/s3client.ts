@@ -1,3 +1,4 @@
+import { forgetIdentityCaches } from './identityCaches';
 import {
   S3Client,
   ListObjectsV2Command,
@@ -142,6 +143,7 @@ let cachedClient: S3Client | null = null;
  * the list). A guard test refuses any other reset of `cachedClient`.
  */
 function dropClient(): void {
+  forgetIdentityCaches();
   cachedClient = null;
   listBucketsShared = null;
   queryClient.removeQueries({ queryKey: qk.backends.origins() });
