@@ -232,7 +232,10 @@ test('a row delete starts a delayed job with the ETag; the row goes at once and 
   await vi.waitFor(() => expect(deleteStarts()).toHaveLength(1));
   expect(deleteStarts()[0].body).toEqual({
     kind: 'delete',
-    params: { bucket: 'releases', prefixes: [], keys: ['a.txt'], expected: 1, delay_secs: 10, etags: { 'a.txt': '"e-a"' } },
+    params: {
+      bucket: 'releases', prefixes: [], keys: ['a.txt'], expected: 1, delay_secs: 10,
+      etags: { 'a.txt': '"e-a"' }, modified: { 'a.txt': Date.parse('2026-12-01T10:00:00.000Z') },
+    },
   });
   expect(row('a.txt')).toBeNull();
   const status = screen.getByRole('status');
@@ -308,4 +311,88 @@ test('a selection of objects goes with Undo and no question; one with a folder a
   const dialog = await screen.findByRole('alertdialog');
   await act(async () => user.click(within(dialog).getByRole('button', { name: 'Cancel' })));
   expect(bulkDelete).toHaveBeenCalledOnce();
+});
+
+const BUCKET_STATUS = '/_/api/admin/jobs/bucket/releases';
+const waitingJob = (over: Record<string, unknown> = {}) => ({
+  id: 7, kind: 'delete', bucket: 'releases', status: 'queued', phase: 'deleting', objects_total: null, objects_done: 0, objects_skipped: 0,
+  objects_failed: 0, bytes_done: 0, percent: null, triggered_by: 'dana', may_cancel: true,
+  not_before: Math.floor(Date.now() / 1000) + 10, created_at: Math.floor(Date.now() / 1000), started_at: null, finished_at: null, ...over,
+});
+
+test.each([502, 504])('a start answered %i is not a refusal: this session\'s waiting job settles it, and Undo works', async (status) => {
+  http.on('POST', '/_/api/admin/jobs', json({ error: 'bad gateway' }, status));
+  http.on('GET', BUCKET_STATUS, json({ active: null, writes_blocked: false, bulk: [waitingJob()] }));
+  http.on('POST', '/_/api/admin/objects/jobs/7/cancel', json({ status: 'cancelled' }));
+  show(DELETER);
+  const user = userEvent.setup();
+  await user.click(await deleteItem());
+  const toastRegion = screen.getByRole('status');
+  await vi.waitFor(() => expect(toastRegion).toHaveTextContent('1 object deleted'));
+  expect(toastRegion).not.toHaveTextContent('Nothing was deleted');
+  await user.click(within(toastRegion).getByRole('button', { name: 'Undo' }));
+  await vi.waitFor(() => expect(cancels()).toHaveLength(1));
+  expect(await screen.findByRole('button', { name: 'a.txt Menu' })).toBeInTheDocument();
+});
+
+test('a start with no answer and no waiting job says the state is unknown and reads the folder again', async () => {
+  http.on('POST', '/_/api/admin/jobs', json({ error: 'gateway timeout' }, 504));
+  http.on('GET', BUCKET_STATUS, json({ active: null, writes_blocked: false, bulk: [] }));
+  const mutate = vi.fn();
+  show(DELETER, false, { mutate });
+  await userEvent.setup().click(await deleteItem());
+  const toastRegion = screen.getByRole('status');
+  await vi.waitFor(() => expect(toastRegion).toHaveTextContent('The server did not answer, so the delete may or may not run'));
+  expect(mutate).toHaveBeenCalled();
+});
+
+test('Undo while the job runs: the job\'s end says how many objects went', async () => {
+  http.on('POST', '/_/api/admin/jobs', started());
+  http.on('POST', '/_/api/admin/objects/jobs/7/cancel', json({ status: 'cancelling' }));
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: waitingJob({ status: 'cancelled', objects_done: 1, objects_total: 1 }), failures: [] }));
+  show(DELETER);
+  const user = userEvent.setup();
+  await user.click(await deleteItem());
+  const toastRegion = screen.getByRole('status');
+  await user.click(await within(toastRegion).findByRole('button', { name: 'Undo' }));
+  await vi.waitFor(() => expect(toastRegion).toHaveTextContent('Undo came too late: 1 object was deleted'), { timeout: 4_000 });
+});
+
+test('a waiting delete of this session that the page does not follow gets a notice with Undo', async () => {
+  http.on('POST', '/_/api/admin/objects/jobs/7/cancel', json({ status: 'cancelled' }));
+  const Screen = Framed;
+  const caps = deriveBrowserCapabilities({
+    identity: DELETER, session: deriveSessionCapabilities({ valid: true, admin_gui: false }), bucket: 'releases', prefix: '',
+    bucketBusy: false, writablePrefixes: [], selectedKeys: [], inspectedKey: null,
+  });
+  renderWithQuery(
+    <Screen
+      s3={fakeS3()} caps={caps} identity={DELETER} bucket="releases" search="?ui=next" includeBucketOrigins adminSession={false}
+      writesBlocked={false} runningJobs={0} bulkJobs={[waitingJob({ objects_total: 2 }) as never]} navigate={vi.fn()} onLogout={vi.fn()}
+      onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} onSignIn={vi.fn()}
+    />,
+  );
+  const toastRegion = screen.getByRole('status');
+  await vi.waitFor(() => expect(toastRegion).toHaveTextContent(/^2 objects will be deleted at /));
+  await userEvent.setup().click(within(toastRegion).getByRole('button', { name: 'Undo' }));
+  await vi.waitFor(() => expect(cancels()).toHaveLength(1));
+});
+
+test('a waiting row whose object the listing shows written again comes back', async () => {
+  http.on('POST', '/_/api/admin/jobs', started());
+  const view = show(DELETER);
+  await userEvent.setup().click(await deleteItem());
+  await vi.waitFor(() => expect(row('a.txt')).toBeNull());
+  const caps = deriveBrowserCapabilities({
+    identity: DELETER, session: deriveSessionCapabilities({ valid: true, admin_gui: false }), bucket: 'releases', prefix: '',
+    bucketBusy: false, writablePrefixes: [], selectedKeys: [], inspectedKey: null,
+  });
+  const rewritten = fakeS3({ objects: [{ key: 'a.txt', size: 3, lastModified: '2026-12-01T10:00:05.000Z', etag: '"e-a"', headers: {} }] });
+  view.rerender(
+    <Framed
+      s3={rewritten} caps={caps} identity={DELETER} bucket="releases" search="?ui=next" includeBucketOrigins adminSession={false}
+      writesBlocked={false} runningJobs={0} navigate={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} onSignIn={vi.fn()}
+    />,
+  );
+  expect(await screen.findByRole('button', { name: 'a.txt Menu' })).toBeInTheDocument();
 });

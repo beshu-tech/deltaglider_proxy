@@ -103,6 +103,8 @@ interface DeleteJobRequest {
   delay_secs?: number;
   /** The ETag seen for some of `keys`: such a key goes only while its object still has it. */
   etags?: Record<string, string>;
+  /** The LastModified seen (unix ms) for some of `keys`: with the ETag it names the version that may go. */
+  modified?: Record<string, number>;
 }
 
 /**

@@ -490,6 +490,7 @@ export default function App() {
               adminSession={hasAdminSession}
               writesBlocked={bucketBusy}
               runningJobs={runningBulk.length}
+              bulkJobs={runningBulk}
               navigate={navigate}
               uploads={canUpload ? nextUploads : undefined}
               checkUploadLimits={sessionCaps.canFetchFullAdminConfig}

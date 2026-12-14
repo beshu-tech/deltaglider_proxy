@@ -63,6 +63,7 @@ import { collectDroppedFiles, skippedDropMessage } from '../droppedFiles';
 import { bucketSavingsText, bulkDeleteDialog, filterByName, filterNote, listingCaption, objectsBanner, orderedRows, savingsCaption, selectedTitle, selectionCount, signInText, transferToast, withoutMarker } from './objectsView';
 import { undoable } from './delayedDelete';
 import { useDelayedDelete } from './useDelayedDelete';
+import type { MaintenanceJobView } from '../maintenanceStatus';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -87,6 +88,8 @@ export interface ObjectsPageProps {
   adminSession: boolean;
   writesBlocked: boolean;
   runningJobs: number;
+  /** This session's delete, copy and move jobs of the bucket (the bucket status poll). */
+  bulkJobs?: readonly MaintenanceJobView[];
   /** The app router's navigate (full URLs). */
   navigate: (url: string, opts?: { replace?: boolean }) => void;
   /** The upload queue App owns; undefined when this session cannot upload. */
@@ -115,7 +118,7 @@ type Ask = {
 
 /** The Objects screen: buckets, the folder listing, selection mode and the details pane. NextFrame is around it. */
 export default function ObjectsPage({
-  s3, caps, identity, bucket, search, includeBucketOrigins, adminSession, writesBlocked, runningJobs,
+  s3, caps, identity, bucket, search, includeBucketOrigins, adminSession, writesBlocked, runningJobs, bulkJobs,
   navigate, uploads, checkUploadLimits = false, onLogout, onShowShortcuts, onSessionExpired, onSignIn,
 }: ObjectsPageProps) {
   const toast = useToast();
@@ -193,8 +196,12 @@ export default function ObjectsPage({
   // ── Rows ──
   // A delete with Undo takes its rows out of the list at once; Undo brings them back.
   const delayed = useDelayedDelete({ toast, refresh: s3.mutate, onSignIn });
-  const { isHidden, listingChanged } = delayed;
-  useEffect(() => listingChanged(), [s3.objects, listingChanged]);
+  const { isHidden, listingChanged, announcePending } = delayed;
+  useEffect(() => listingChanged(bucket, s3.objects), [bucket, s3.objects, listingChanged]);
+  // A delete of this session that still waits (a reload, another tab): its notice with Undo.
+  useEffect(() => {
+    if (bulkJobs) announcePending(bulkJobs);
+  }, [bulkJobs, announcePending]);
   // A folder's own marker (New Folder) is not a row.
   // The hook filters by full key (classic); the name filter keeps only names that hold the query.
   // Rows of a delete that waits for its Undo leave the list at once.
@@ -296,10 +303,14 @@ export default function ObjectsPage({
   // Objects of one page go with Undo and no question; a folder or a larger delete asks first.
   const selected = splitRowKeys(s3.selectedKeys);
   const deleteWithUndo = undoable(selected.prefixes.length, selected.keys.length);
-  const etagOf = (key: string) => s3.objects.find((o) => o.key === key)?.etag || undefined;
+  // The version the listing shows: the server deletes a key only while it is still that version.
+  const targetOf = (key: string) => {
+    const o = s3.objects.find((x) => x.key === key);
+    return { key, etag: o?.etag || undefined, lastModified: o?.lastModified || undefined };
+  };
   const runDelete = async () => {
     if (deleteWithUndo) {
-      const targets = selected.keys.map((key) => ({ key, etag: etagOf(key) }));
+      const targets = selected.keys.map(targetOf);
       if (openKey !== null && selected.keys.includes(openKey)) s3.closeInspector();
       s3.clearSelection();
       await delayed.start(bucket, targets);
@@ -364,7 +375,7 @@ export default function ObjectsPage({
   };
   const deleteOne = (key: string) => {
     if (openKey === key) s3.closeInspector();
-    void delayed.start(bucket, [{ key, etag: etagOf(key) }]);
+    void delayed.start(bucket, [targetOf(key)]);
   };
 
   // ── Keyboard: arrows move a cursor (the classic browser's keys), Esc leaves one layer ──

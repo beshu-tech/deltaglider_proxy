@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { ApiError } from '../errorHandling';
 import {
-  UNDO_DELAY_SECS, UNDO_MAX_OBJECTS, deletedTitle, notSentTitle, resultTitle, sendFailure, settled, undoable, undoFailedTitle, undoTitle,
+  UNDO_DELAY_SECS, UNDO_MAX_OBJECTS, deletedTitle, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob, undoable, undoFailedTitle, undoTitle,
 } from '../next/delayedDelete';
+import type { MaintenanceJobView } from '../maintenanceStatus';
 
 describe('delete with Undo', () => {
   test('only objects of one page go with Undo; a folder or a larger delete asks first', () => {
@@ -58,5 +59,36 @@ describe('delete with Undo', () => {
     expect(resultTitle({ objects_done: 1, objects_failed: 0, objects_skipped_changed: 1 }, 2)).toBe('1 object changed during the wait and was kept');
     expect(resultTitle({ objects_done: 0, objects_failed: 2, objects_skipped_changed: 0 }, 2)).toBe('2 objects could not be deleted');
     expect(resultTitle({ objects_done: 1, objects_failed: 0 }, 3)).toBe('Only 1 of 3 objects was deleted');
+  });
+
+  test('a gateway error or no status (502, 504, 0) is not a refusal: the job may have started', () => {
+    for (const status of [0, 502, 504]) expect(sendFailure(new ApiError('x', status), true)).toBe('unknown');
+    expect(sendFailure(new ApiError('x', 0), false)).toBe('offline');
+    expect(sendFailure(new ApiError('x', 503), true)).toBe('refused');
+  });
+
+  test('an Undo whose outcome is unknown says so', () => {
+    expect(undoTitle({ kind: 'unknown' })).toBe('Undo may have come too late; the list shows what the server holds');
+  });
+
+  const job = (over: Partial<MaintenanceJobView>): MaintenanceJobView => ({
+    id: 7, kind: 'delete', bucket: 'b', status: 'queued', phase: 'deleting', objects_total: 2, objects_done: 0, objects_skipped: 0,
+    objects_failed: 0, bytes_done: 0, percent: null, triggered_by: 'dana', not_before: 110, created_at: 100, started_at: null, finished_at: null,
+    may_cancel: true, ...over,
+  });
+
+  test('the waiting deletes of this session: queued delete jobs with a not_before to come', () => {
+    const jobs = [job({}), job({ id: 8, not_before: undefined }), job({ id: 9, status: 'running' }), job({ id: 10, kind: 'copy' }), job({ id: 11, may_cancel: false }), job({ id: 12, not_before: 99 })];
+    expect(pendingDeletes(jobs, 105).map((j) => j.id)).toEqual([7]);
+    expect(pendingTitle(1, '10:00:00')).toBe('1 object will be deleted at 10:00:00');
+    expect(pendingTitle(3, '10:00:00')).toBe('3 objects will be deleted at 10:00:00');
+  });
+
+  test('a start with no answer is settled by the queued job of the same count made since the press', () => {
+    const jobs = [job({ id: 7, objects_total: 2, created_at: 100 }), job({ id: 8, objects_total: 3, created_at: 100 }), job({ id: 9, objects_total: 2, created_at: 90 })];
+    expect(startedJob(jobs, { since: 100, count: 2, now: 101 })?.id).toBe(7);
+    expect(startedJob(jobs, { since: 101, count: 2, now: 101 })).toBeNull();
+    expect(startedJob([...jobs, job({ id: 10, objects_total: 2, created_at: 100 })], { since: 100, count: 2, now: 101 })).toBeNull();
+    expect(startedJob([job({ id: 11, objects_total: null, created_at: 100 })], { since: 100, count: 2, now: 101 })?.id).toBe(11);
   });
 });

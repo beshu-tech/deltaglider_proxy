@@ -23,9 +23,12 @@ export function deletedTitle(n: number): string {
 /** Why a request failed: it did not leave (offline), the session ended, the server refused, or no answer came. */
 export type SendFailure = 'offline' | 'expired' | 'refused' | 'unknown';
 
+/** Statuses that do not say whether the server acted: no answer (0) or a gateway's (502, 504). */
+const NO_VERDICT = new Set([0, 502, 504]);
+
 export function sendFailure(err: unknown, online: boolean): SendFailure {
   if (isSessionExpired(err)) return 'expired';
-  if (err instanceof ApiError) return 'refused';
+  if (err instanceof ApiError && !NO_VERDICT.has(err.status)) return 'refused';
   return online ? 'unknown' : 'offline';
 }
 
@@ -43,10 +46,11 @@ export function notSentTitle(kind: SendFailure, err: unknown): string {
   }
 }
 
-/** How a cancel ended: before the job ran, while it ran (`deleted` objects went), or after it ended. */
-export type UndoResult = { kind: 'undone' } | { kind: 'late'; deleted: number } | { kind: 'ran' };
+/** How a cancel ended: before the job ran, while it ran (`deleted` objects went), after it ended, or not known. */
+export type UndoResult = { kind: 'undone' } | { kind: 'late'; deleted: number } | { kind: 'ran' } | { kind: 'unknown' };
 
 export function undoTitle(r: UndoResult): string {
+  if (r.kind === 'unknown') return 'Undo may have come too late; the list shows what the server holds';
   if (r.kind === 'undone' || (r.kind === 'late' && r.deleted === 0)) return 'Delete undone';
   if (r.kind === 'late') return `Undo came too late: ${objects(r.deleted)} ${r.deleted === 1 ? 'was' : 'were'} deleted`;
   return 'Undo came too late: the delete already ran';
@@ -79,4 +83,24 @@ export function resultTitle(job: Pick<MaintenanceJobView, 'objects_done' | 'obje
   ].filter(Boolean);
   if (parts.length === 0) return `Only ${job.objects_done} of ${objects(n)} ${job.objects_done === 1 ? 'was' : 'were'} deleted`;
   return parts.join('; ');
+}
+
+/** This session's deletes that still wait for their Undo: queued delete jobs whose `not_before` is to come. */
+export function pendingDeletes(jobs: readonly MaintenanceJobView[], nowSecs: number): MaintenanceJobView[] {
+  return jobs.filter((j) => j.kind === 'delete' && j.status === 'queued' && j.may_cancel !== false && j.not_before !== undefined && j.not_before > nowSecs);
+}
+
+/** The notice of a delete that waits (after a reload, or when another toast took the Undo's place). */
+export function pendingTitle(n: number, time: string): string {
+  return `${objects(n)} will be deleted at ${time}`;
+}
+
+/**
+ * The job of a start that got no answer: the one waiting delete made since the press, of `count` objects
+ * when the server counted them yet.
+ * Null when none or more than one match (then the state stays unknown).
+ */
+export function startedJob(jobs: readonly MaintenanceJobView[], a: { since: number; count: number; now: number }): MaintenanceJobView | null {
+  const found = pendingDeletes(jobs, a.now).filter((j) => j.created_at >= a.since && (j.objects_total === null || j.objects_total === a.count));
+  return found.length === 1 ? found[0] : null;
 }

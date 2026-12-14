@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { cancelBulkJob, getBulkJob, startDeleteJob } from '../adminApi';
+import { cancelBulkJob, getBucketMaintenance, getBulkJob, startDeleteJob } from '../adminApi';
 import { ApiError } from '../errorHandling';
 import type { ToastMessage } from '../kit/logic';
+import type { MaintenanceJobView } from '../maintenanceStatus';
+import { metaKeyLabel } from '../platform';
+import type { S3Object } from '../types';
 import {
-  UNDO_DELAY_SECS, deletedTitle, notSentTitle, resultTitle, sendFailure, settled, undoFailedTitle, undoTitle, type UndoResult,
+  UNDO_DELAY_SECS, deletedTitle, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
+  undoFailedTitle, undoTitle, type UndoResult,
 } from './delayedDelete';
 
-/** One object to delete, with the ETag the listing showed. */
+/** One object to delete, with the version the listing showed. */
 export interface DeleteTarget {
   key: string;
   etag?: string;
+  /** The listing's LastModified, ISO. */
+  lastModified?: string;
 }
 
 interface Options {
@@ -24,9 +30,18 @@ const LOOK_MS = 1_000;
 /** Looks at a job before its outcome counts as unknown. */
 const MAX_LOOKS = 120;
 
+/** A hidden row: `wait` while its job waits or runs (with the version sent), `done` until the next listing. */
+type Hidden = { state: 'wait'; etag?: string; modified?: number } | { state: 'done' };
+
 const idOf = (bucket: string, key: string) => `${bucket}\u0000${key}`;
 const time = (ms: number) => new Date(ms).toLocaleTimeString();
 const pause = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+const modifiedMs = (iso?: string) => {
+  const ms = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(ms) ? ms : undefined;
+};
+const bare = (etag?: string) => (etag ?? '').replace(/^W\//, '').replace(/"/g, '');
+const undoHint = () => `${metaKeyLabel()}+Z`;
 
 /**
  * A delete with Undo: a server delete job that waits UNDO_DELAY_SECS. The rows
@@ -34,42 +49,67 @@ const pause = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
  * cancels the job. Nothing is sent when the page closes: the server job runs anyway.
  */
 export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
-  // Rows out of the list: `wait` while the job waits or runs, `done` until the next listing.
-  const [hidden, setHidden] = useState<ReadonlyMap<string, 'wait' | 'done'>>(new Map());
+  const [hidden, setHidden] = useState<ReadonlyMap<string, Hidden>>(new Map());
   const alive = useRef(true);
+  // Jobs this page started or saw end: a pending-delete notice never repeats them.
+  const known = useRef(new Set<number>());
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
     };
   }, []);
-  const mark = useCallback((ids: string[], state: 'wait' | 'done' | null) => {
+  const mark = useCallback((ids: string[], to: Hidden | null | ((id: string) => Hidden)) => {
     setHidden((prev) => {
       const next = new Map(prev);
       for (const id of ids) {
-        if (state) next.set(id, state);
+        const value = typeof to === 'function' ? to(id) : to;
+        if (value) next.set(id, value);
         else next.delete(id);
       }
       return next;
     });
   }, []);
 
-  /** A new listing shows the server's truth: the rows of ended jobs need no hiding. */
-  const listingChanged = useCallback(() => {
-    setHidden((prev) => ([...prev.values()].includes('done') ? new Map([...prev].filter(([, s]) => s === 'wait')) : prev));
+  /**
+   * A new listing shows the server's truth: rows of ended jobs need no hiding, and a waiting
+   * row whose object the listing shows as another version (written again) comes back.
+   */
+  const listingChanged = useCallback((bucket: string, objects: readonly S3Object[]) => {
+    setHidden((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const [id, h] of prev) {
+        if (h.state === 'done') {
+          next.delete(id);
+          changed = true;
+        }
+      }
+      for (const o of objects) {
+        const h = next.get(idOf(bucket, o.key));
+        if (h?.state !== 'wait') continue;
+        const other = (h.etag !== undefined && bare(o.etag) !== bare(h.etag)) || (h.modified !== undefined && modifiedMs(o.lastModified) !== h.modified);
+        if (other) {
+          next.delete(idOf(bucket, o.key));
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, []);
 
-  /** Follow a job to its end; the listing is read again then. */
+  /** Follow a job to its end; the listing is read again then. Null when no end was seen. */
   const follow = useCallback(
-    async (jobId: number, ids: string[], from: number) => {
+    async (jobId: number, ids: string[], from: number, quiet = false): Promise<MaintenanceJobView | null> => {
       await pause(Math.max(0, from - Date.now()) + LOOK_MS);
       for (let look = 0; look < MAX_LOOKS && alive.current; look++) {
         try {
           const { job } = await getBulkJob(jobId);
           if (settled(job.status)) {
-            // A cancelled job: the Undo that cancelled it brings the rows back.
-            if (alive.current && job.status !== 'cancelled') {
-              mark(ids, 'done');
+            known.current.add(jobId);
+            if (alive.current) {
+              // A cancelled job (this page's Undo, another tab or the jobs screen) brings its rows back.
+              mark(ids, job.status === 'cancelled' ? null : { state: 'done' });
               refresh();
             }
             return job;
@@ -80,9 +120,9 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
         await pause(LOOK_MS);
       }
       if (alive.current) {
-        mark(ids, 'done');
+        mark(ids, { state: 'done' });
         refresh();
-        toast({ title: 'The outcome of the delete is unknown; the list shows what the server holds' });
+        if (!quiet) toast({ title: 'The outcome of the delete is unknown; the list shows what the server holds' });
       }
       return null;
     },
@@ -96,8 +136,9 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
         const { status } = await cancelBulkJob(jobId);
         if (status === 'cancelled') result = { kind: 'undone' };
         else {
-          const job = await follow(jobId, ids, Date.now());
-          result = { kind: 'late', deleted: job?.objects_done ?? 0 };
+          // `cancelling`: the job runs; its end says how many objects went.
+          const job = await follow(jobId, ids, Date.now(), true);
+          result = job ? { kind: 'late', deleted: job.objects_done } : { kind: 'unknown' };
         }
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) result = { kind: 'ran' };
@@ -110,7 +151,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
               kind === 'expired'
                 ? { label: 'Sign In…', onAction: onSignIn }
                 : before
-                  ? { label: 'Retry', onAction: () => void undo(jobId, ids, notBeforeMs), undo: true }
+                  ? { label: 'Retry', onAction: () => void undo(jobId, ids, notBeforeMs), undo: true, hint: undoHint() }
                   : undefined,
             until: before && kind !== 'expired' ? notBeforeMs : undefined,
           });
@@ -119,7 +160,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
       }
       if (result.kind === 'undone') mark(ids, null);
       else {
-        mark(ids, 'done');
+        mark(ids, { state: 'done' });
         refresh();
       }
       toast({ title: undoTitle(result) });
@@ -127,15 +168,41 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
     [follow, mark, refresh, toast, onSignIn],
   );
 
+  /** The Undo toast of a waiting job, then its result when it ends. */
+  const track = useCallback(
+    (jobId: number, ids: string[], n: number, deadline: number, title: string) => {
+      known.current.add(jobId);
+      toast({
+        title,
+        action: { label: 'Undo', onAction: () => void undo(jobId, ids, deadline), undo: true, hint: undoHint() },
+        until: deadline,
+      });
+      void follow(jobId, ids, deadline).then((job) => {
+        // Always a result: it also replaces an Undo toast that focus kept past the deadline.
+        if (!job || job.status === 'cancelled' || !alive.current) return;
+        const total = n || (job.objects_total ?? job.objects_done);
+        toast({ title: resultTitle(job, total) ?? deletedTitle(total) });
+      });
+    },
+    [toast, undo, follow],
+  );
+
   /** Delete `targets` of `bucket` with Undo. Resolves once the job started, or did not. */
   const start = useCallback(
     async (bucket: string, targets: DeleteTarget[]): Promise<boolean> => {
       const ids = targets.map((t) => idOf(bucket, t.key));
-      mark(ids, 'wait');
       const etags: Record<string, string> = {};
-      for (const t of targets) if (t.etag) etags[t.key] = t.etag;
+      const modified: Record<string, number> = {};
+      for (const t of targets) {
+        if (t.etag) etags[t.key] = t.etag;
+        const ms = modifiedMs(t.lastModified);
+        if (ms !== undefined) modified[t.key] = ms;
+      }
+      const byId = new Map(targets.map((t) => [idOf(bucket, t.key), t]));
+      mark(ids, (id) => ({ state: 'wait', etag: byId.get(id)?.etag, modified: modifiedMs(byId.get(id)?.lastModified) }));
       // The server runs the job UNDO_DELAY_SECS after it got the start, so this clock's deadline is never late.
-      const deadline = Date.now() + UNDO_DELAY_SECS * 1000;
+      const pressed = Date.now();
+      const deadline = pressed + UNDO_DELAY_SECS * 1000;
       try {
         const started = await startDeleteJob({
           bucket,
@@ -144,23 +211,27 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
           expected: targets.length,
           delay_secs: UNDO_DELAY_SECS,
           etags,
+          modified,
         });
-        // An older server ignores the delay: then there is nothing to undo.
-        const delayed = started.not_before !== undefined;
-        toast({
-          title: deletedTitle(targets.length),
-          action: delayed ? { label: 'Undo', onAction: () => void undo(started.job_id, ids, deadline), undo: true } : undefined,
-          until: delayed ? deadline : undefined,
-        });
-        void follow(started.job_id, ids, deadline).then((job) => {
-          const words = job && job.status !== 'cancelled' ? resultTitle(job, targets.length) : null;
-          if (words && alive.current) toast({ title: words });
-        });
+        if (started.not_before === undefined) {
+          // An older server ignores the delay: there is nothing to undo.
+          known.current.add(started.job_id);
+          toast({ title: deletedTitle(targets.length) });
+          void follow(started.job_id, ids, Date.now());
+        } else track(started.job_id, ids, targets.length, deadline, deletedTitle(targets.length));
         return true;
       } catch (e) {
         const kind = sendFailure(e, navigator.onLine);
         if (kind === 'unknown') {
-          mark(ids, 'done');
+          // No verdict: the server may hold the job. This session's waiting deletes settle it.
+          const found = await getBucketMaintenance(bucket)
+            .then(({ bulk }) => startedJob(bulk ?? [], { since: Math.floor(pressed / 1000) - 1, count: targets.length, now: Math.floor(Date.now() / 1000) }))
+            .catch(() => null);
+          if (found) {
+            track(found.id, ids, targets.length, deadline, deletedTitle(targets.length));
+            return true;
+          }
+          mark(ids, { state: 'done' });
           refresh();
         } else mark(ids, null);
         toast({
@@ -170,9 +241,25 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
         return false;
       }
     },
-    [mark, follow, undo, refresh, toast, onSignIn],
+    [mark, follow, track, refresh, toast, onSignIn],
+  );
+
+  /**
+   * This session's jobs of the bucket (the bucket status poll): a delete that still waits and that
+   * this page does not follow (a reload, another tab) gets a notice with Undo, because its rows show.
+   */
+  const announcePending = useCallback(
+    (jobs: readonly MaintenanceJobView[]) => {
+      const waiting = pendingDeletes(jobs, Math.floor(Date.now() / 1000)).filter((j) => !known.current.has(j.id));
+      if (waiting.length === 0) return;
+      const job = waiting[0];
+      const deadline = job.not_before! * 1000;
+      const n = job.objects_total ?? 0;
+      track(job.id, [], n, deadline, n > 0 ? pendingTitle(n, time(deadline)) : `A delete you started runs at ${time(deadline)}`);
+    },
+    [track],
   );
 
   const isHidden = useCallback((bucket: string, key: string) => hidden.has(idOf(bucket, key)), [hidden]);
-  return { start, isHidden, listingChanged };
+  return { start, isHidden, listingChanged, announcePending };
 }
