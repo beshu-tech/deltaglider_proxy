@@ -364,7 +364,7 @@ struct BackupSecrets {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     oauth_client_secrets: std::collections::BTreeMap<String, String>,
     /// Event-destination secrets (`EventDestination::secrets_mut`: header
-    /// values, bot tokens, Slack URLs), by destination name and field. The
+    /// values, bot tokens, URLs), by destination name and field. The
     /// backup's `config.yaml` masks them, so without them a cross-instance /
     /// DR restore — where the running instance has nothing to preserve from —
     /// would lose them.
@@ -2158,20 +2158,22 @@ mod tests {
         }
     }
 
-    /// B039: a full backup restores Slack incoming-webhook URLs and header
-    /// values. The export masks them (a Slack URL path is the credential), so
-    /// secrets.json must carry them back.
+    /// B039: a full backup restores destination URLs and header values. The
+    /// export masks them (a URL path can be the credential), so secrets.json
+    /// must carry them back.
     #[test]
     fn full_backup_round_trips_webhook_urls() {
         const URL: &str = "https://hooks.slack.com/services/T0/B0/SECRET0001";
         const URL2: &str = "https://hooks.example.com/hook/SECRET0002";
         let yaml = format!(
-            "advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: chat\n      type: slack\n      url: \"{URL}\"\n    - name: ops\n      type: webhook\n      url: https://hooks.example.com/hook\n      headers:\n        Authorization: \"{URL2}\"\n"
+            "advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: chat\n      type: slack\n      url: \"{URL}\"\n    - name: ops\n      type: webhook\n      url: https://hooks.example.com/hook/SECRET0003\n      headers:\n        Authorization: \"{URL2}\"\n"
         );
         let cfg = crate::config::Config::from_yaml_str(&yaml).unwrap();
         let secrets = harvest_config_secrets(&cfg).unwrap();
         let exported = cfg.redact_all_secrets().to_canonical_yaml().unwrap();
-        assert!(!exported.contains("SECRET0001"), "export did not mask");
+        for masked in ["SECRET0001", "SECRET0003"] {
+            assert!(!exported.contains(masked), "export did not mask {masked}");
+        }
         let restored =
             config_yaml_hydrated_for_restore(&exported, Some(&secrets), &cfg.env_refs).unwrap();
         assert!(
@@ -2181,6 +2183,10 @@ mod tests {
         assert!(
             restored.contains(URL2),
             "restore lost the header value:\n{restored}"
+        );
+        assert!(
+            restored.contains("https://hooks.example.com/hook/SECRET0003"),
+            "restore lost the webhook url:\n{restored}"
         );
     }
 

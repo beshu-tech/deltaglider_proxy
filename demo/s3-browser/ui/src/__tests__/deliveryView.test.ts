@@ -50,7 +50,7 @@ const FACTS = {
   dedupe: 'event_delivery.rs:165-193: two destinations that post to the same receiver (same webhook URL or Slack channel) get one post, the first',
   byName: 'event_delivery.rs:128-134: the delivery state of an event per destination is kept by destination name',
   secretsByName: 'api/admin/config/mod.rs:514-552: a masked secret is restored by destination name and field; with no stored value the write is refused',
-  secretsFields: 'config_sections.rs:1140-1160: the secrets are the header values, the bot token and a Slack URL; a webhook URL is not a secret (the GET sends it as stored)',
+  secretsFields: 'config_sections.rs:1140-1160: the secrets are the header values, the bot token and the URL of every destination (the GET sends each as the mask)',
   ssrf: 'config_sections.rs:1191-1199, 1257-1301; security.rs:99-155, 353-365, 412-418, 584-606: without allow_local an http:// URL, private and loopback addresses and the names localhost, *.internal, *.local and *.localdomain are refused (at apply, and again when the name resolves at each connect); with it they are allowed; metadata and link-local addresses stay refused; an apply that turns allow_local off while a destination needs it is refused',
   tls: 'security.rs:565-576: the delivery client is reqwest with its default certificate checks; no setting turns them off',
   noSignature: 'event_delivery.rs:534-571: a webhook request carries the JSON body, user-agent and the static headers; it has no signature',
@@ -152,6 +152,14 @@ describe('deliveryView: the destination form keeps stored secrets out of the for
     expect(s.slackUrl).toBe('');
     expect(s.slackUrlStored).toBe(true);
     expect(destinationOf(s).url).toBe(SECRET_MASK);
+    const m = destinationFormOf(hook({ url: SECRET_MASK }));
+    expect(m.url).toBe('');
+    expect(m.urlStored).toBe(true);
+    expect(destinationOf(m).url).toBe(SECRET_MASK);
+    expect(keptSecrets(m)).toEqual(['the URL']);
+    expect(destinationErrors(m, hook({ url: SECRET_MASK }), [], false).url).toBeUndefined();
+    expect(destinationOf({ ...m, url: 'https://new.example/in' }).url).toBe('https://new.example/in');
+    expect(destinationLines(hook({ url: SECRET_MASK }))[0]).toBe('Webhook with a stored URL');
     const b = destinationFormOf(slackBot());
     expect(b.slackConnect).toBe('bot');
     expect(b.botToken).toBe('');
@@ -250,6 +258,8 @@ describe('deliveryView: what a change does (server facts in each row)', () => {
     [['delivered'], 'a narrower selection does not warn', () => destinationEffect(hook(), hook({ events: ['ObjectDeleted'], select: { bucket: 'releases', prefix: 'app/' } }), ctx()), false, false,
       [/From now it gets object deleted for objects in releases\/app\//], [/more objects/]],
     [['dedupe'], 'a second destination to the same URL is posted once', () => destinationEffect(null, hook({ name: 'copy' }), ctx()), true, false, [/ci-hook posts to the same receiver: an event that both select is posted once/], []],
+    [['dedupe', 'secretsFields'], 'two stored URLs are not known to be the same receiver', () => destinationEffect(hook({ url: SECRET_MASK }), hook({ url: SECRET_MASK, events: ['ObjectCreated'] }), ctx({}, { destinations: [hook({ url: SECRET_MASK }), hook({ name: 'other', url: SECRET_MASK })] })), false, false,
+      [/From now it gets object created/], [/same receiver/, /__redacted__/]],
     [['delivered'], 'an edit that changes nothing says nothing', () => destinationEffect(hook(), hook(), ctx()), false, false, [], [/./]],
     [['delivered', 'byName'], 'a delete says its waiting events are not sent to it', () => deleteEffect(hook(), ctx({}, { destinations: [hook(), slackBot()] })), true, true,
       [/No event goes to ci-hook after this. Events that wait for it now are not sent to it/, /no other destination selects counts as delivered/], [/delivery stops/]],

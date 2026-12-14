@@ -1010,7 +1010,8 @@ pub struct EventDestination {
     pub kind: DestinationType,
 
     /// The receiver URL: a webhook endpoint, or a Slack Incoming Webhook URL.
-    /// A Slack URL is a SECRET (masked on export); a webhook URL is not.
+    /// A SECRET of every type (masked on export): a path, query or userinfo
+    /// can hold a token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 
@@ -1138,8 +1139,9 @@ impl EventDestination {
     }
 
     /// Every secret of this destination, by field: header values, the bot
-    /// token, and a Slack URL (its path is the credential). THE list that
-    /// export masks, config writes restore and backups carry.
+    /// token, and the URL of every type (its path, query or userinfo can hold
+    /// a token). THE list that export masks, config writes restore and
+    /// backups carry.
     pub fn secrets_mut(&mut self) -> Vec<(String, &mut String)> {
         let mut out: Vec<(String, &mut String)> = self
             .headers
@@ -1151,9 +1153,7 @@ impl EventDestination {
                 .as_mut()
                 .map(|t| ("bot_token".to_string(), t)),
         );
-        if self.kind == DestinationType::Slack {
-            out.extend(self.url.as_mut().map(|u| ("url".to_string(), u)));
-        }
+        out.extend(self.url.as_mut().map(|u| ("url".to_string(), u)));
         out
     }
 

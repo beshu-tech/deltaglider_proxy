@@ -32,7 +32,7 @@ function sent(wire: EventDeliveryWire, edit?: (f: WebhookFormState) => void): Ev
 const HOOK: EventDestinationWire = {
   name: 'audit',
   type: 'webhook',
-  url: 'https://events.example.com/deltaglider',
+  url: SENTINEL,
   headers: { authorization: SENTINEL },
 };
 const SLACK_URL: EventDestinationWire = { name: 'releases-chat', type: 'slack', url: SENTINEL, username: 'DG' };
@@ -85,6 +85,18 @@ test('a rename of a destination with a masked secret asks for the secret again',
   expect(ok.errors).toEqual([]);
 });
 
+test('a masked webhook URL goes back as the mask, and a rename asks for it again', () => {
+  const [row] = formFromWire({ destinations: [HOOK] }, ids()).destinations;
+  expect(row.urlMasked).toBe(true);
+  expect(sent({ destinations: [HOOK] })[0].url).toBe(SENTINEL);
+  const typed = sent({ destinations: [HOOK] }, (f) => Object.assign(f.destinations[0], { url: 'https://new.example/in', urlMasked: false }));
+  expect(typed[0].url).toBe('https://new.example/in');
+  const renamed = build({ destinations: [HOOK] }, (f) => {
+    f.destinations[0].name = 'renamed';
+  });
+  expect(renamed.errors.join('\n')).toMatch(/renamed from "audit": enter its URL, header authorization again/);
+});
+
 test('a masked header cannot follow a rename of the header', () => {
   const res = build({ destinations: [HOOK] }, (f) => {
     f.destinations[0].headerRows[0].name = 'x-token';
@@ -106,7 +118,7 @@ test('a type change drops the masked secrets of the old type', () => {
   const [slack] = formFromWire({ destinations: [SLACK_URL] }, ids()).destinations;
   expect(changeType(slack, 'webhook')).toEqual({ type: 'webhook', url: '', urlMasked: false });
   const [hook] = formFromWire({ destinations: [HOOK] }, ids()).destinations;
-  expect(changeType(hook, 'slack')).toEqual({ type: 'slack', headerRows: [] });
+  expect(changeType(hook, 'slack')).toEqual({ type: 'slack', url: '', urlMasked: false, headerRows: [] });
   expect(changeType(hook, 'webhook')).toEqual({});
 });
 

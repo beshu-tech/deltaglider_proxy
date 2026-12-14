@@ -2744,9 +2744,9 @@ impl Config {
             }
         }
         clear_unless_ref(&mut export.secret_access_key);
-        // Event-destination secrets (header values, bot tokens, Slack URLs):
+        // Event-destination secrets (header values, bot tokens, every URL):
         // masked, with the field kept so the GUI shows it is set; a write
-        // restores a value left as this sentinel. Webhook URLs stay visible.
+        // restores a value left as this sentinel.
         for d in &mut export.event_delivery.destinations {
             for (_, value) in d.secrets_mut() {
                 if !holds_env_ref(value) {

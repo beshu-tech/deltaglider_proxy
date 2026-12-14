@@ -49,6 +49,7 @@ Each item names the replacement. The sections below have the details.
 - The audit actions `bulk_copy` and `bulk_move` → `bulk_copy_job_started` and `bulk_move_job_started`.
 - A verify start while a verify of the rule runs answered `202` → `409`; verify status `done` → `completed`.
 - `secrets.json` of a backup with `storage` and `backend_encryption` → `storage_backends.default` and `backend_encryption_named.default`; event secrets → `event_destinations`.
+- The `url` of a webhook destination in the export, the section GET and the diff of an apply → `__redacted__`, as for a Slack URL; an unchanged round trip keeps the saved URL.
 
 **Command line**
 
@@ -107,7 +108,7 @@ Each item names the replacement. The sections below have the details.
   - **A config with Slack and webhook destinations posts one row at a time**, because Slack needs the messages in order. A config with webhook destinations only still posts up to 8 rows at the same time.
   - **Two destinations that post to the same receiver get one post.** The same URL, or the same Slack channel, counts as one receiver, and the first destination in the list sends the post.
   - **A Slack route with `prefix_globs` beside `slack_include_globs` does not convert.** The old filter posted only an event whose key matched both glob lists, and a destination has one include list. `config lint` refuses such a file and names the route, so write that destination by hand.
-  - **The secrets of a destination are kept by its name.** The export and the admin UI mask the URL of a Slack destination, its `bot_token` and every header value of a webhook destination. A config write puts a mask back from the saved destination with the same name and field, so you can reorder, add and remove destinations. A mask under a new or renamed destination is refused.
+  - **The secrets of a destination are kept by its name.** The export and the admin UI mask the `url` of every destination (a webhook URL too, because its path, query or user part can hold a token), the `bot_token` and every header value of a webhook destination. A config write puts a mask back from the saved destination with the same name and field, so you can reorder, add and remove destinations. A mask under a new or renamed destination is refused.
   - **`secrets.json` of a backup holds the event secrets as `event_destinations`**, by destination name and field. A backup from an older release with event delivery holds the removed fields in its config, so its restore fails with the same load error. Convert the config of such a backup with `config lint` before you restore it.
   - **A broken destination is skipped.** A destination with no URL or channel, a bad selector, a header on a Slack destination or a duplicate name is a warning at startup, and the proxy delivers to the other destinations. A config apply that changes the destination list refuses it.
 

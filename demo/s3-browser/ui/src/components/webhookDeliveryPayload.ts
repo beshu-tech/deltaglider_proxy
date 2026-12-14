@@ -6,7 +6,7 @@
  * merge patch, which replaces an array whole, so the payload always carries the
  * full list: a removed destination or header is simply absent.
  *
- * Secrets (a Slack URL, a bot token, every webhook header value) come back from
+ * Secrets (every URL, a bot token, every webhook header value) come back from
  * the server as the sentinel. A field that still holds it is sent as the
  * sentinel, and the server puts the saved value back by destination NAME and
  * field. So a rename, a header rename or a type change of a masked secret has
@@ -88,7 +88,7 @@ export interface DestinationRow {
   origName: string;
   type: DestinationType;
   url: string;
-  /** True while `url` is the sentinel (a Slack URL is a secret). */
+  /** True while `url` is the sentinel (every destination URL is a secret). */
   urlMasked: boolean;
   headerRows: WebhookHeaderRow[];
   slackConnect: SlackConnect;
@@ -259,7 +259,7 @@ function destinationErrors(d: DestinationRow, allowLocal: boolean, names: string
   }
   const renamed = d.origName !== '' && name !== d.origName;
   const masked = [
-    d.urlMasked && d.type === 'slack' && d.slackConnect === 'webhook' && 'URL',
+    d.urlMasked && (d.type === 'webhook' || d.slackConnect === 'webhook') && 'URL',
     d.botTokenMasked && d.type === 'slack' && d.slackConnect === 'bot' && 'bot token',
     ...(d.type === 'webhook' ? d.headerRows.filter((h) => h.masked).map((h) => `header ${h.origName}`) : []),
   ].filter(Boolean);
@@ -270,7 +270,9 @@ function destinationErrors(d: DestinationRow, allowLocal: boolean, names: string
   }
   const url = d.url.trim();
   if (d.type === 'webhook') {
-    if (!url) errors.push(`${label} needs a URL.`);
+    if (d.urlMasked) {
+      // The stored URL: the server checks it.
+    } else if (!url) errors.push(`${label} needs a URL.`);
     else if (!URL_RE.test(url)) errors.push(`${label}: "${url}" is not a valid http(s) URL.`);
     else if (!allowLocal && /^http:\/\//i.test(url)) {
       errors.push(`${label} uses http://. Use https://, or turn on Allow local receivers.`);
@@ -301,7 +303,7 @@ function destinationToWire(d: DestinationRow): EventDestinationWire {
   const out: EventDestinationWire = { name: d.name.trim(), type: d.type };
   const opt = (v: string) => v.trim() || undefined;
   if (d.type === 'webhook') {
-    out.url = d.url.trim();
+    out.url = d.urlMasked ? REDACTED_SENTINEL : d.url.trim();
     if (d.headerRows.length > 0) {
       out.headers = Object.fromEntries(
         d.headerRows.map((h) => [h.name.trim(), h.masked ? REDACTED_SENTINEL : h.value]),

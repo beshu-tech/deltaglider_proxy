@@ -989,8 +989,8 @@ pub struct CredentialSite {
 /// signs the request, and the secret never leaves the host (its session
 /// token is never read from the config, `#[serde(skip)]`). The Slack bot
 /// token goes to the one fixed Slack API address (`event_delivery.rs`), so
-/// it has no destination field. A Slack incoming-webhook URL is its own
-/// credential and its own destination: it is frozen like any field that
+/// it has no destination field. A destination URL (webhook or Slack) is its
+/// own credential and its own destination: it is frozen like any field that
 /// holds a reference.
 pub const CREDENTIAL_DESTINATIONS: &[CredentialSite] = &[
     CredentialSite {

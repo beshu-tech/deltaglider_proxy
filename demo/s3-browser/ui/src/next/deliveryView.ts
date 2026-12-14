@@ -142,7 +142,7 @@ const slackConnectOf = (d: Destination): SlackConnect => (d.type === 'slack' && 
 
 /** Where a destination posts, in words a list may show. */
 function receiverText(d: Destination): string {
-  if (d.type === 'webhook') return `Webhook ${maskedUrl(d.url)}`;
+  if (d.type === 'webhook') return d.url === SECRET_MASK ? 'Webhook with a stored URL' : `Webhook ${maskedUrl(d.url)}`;
   return slackConnectOf(d) === 'bot' ? `Slack channel ${(d.channel ?? '').trim()}` : 'Slack Incoming Webhook';
 }
 
@@ -194,7 +194,9 @@ export interface HeaderForm {
 export interface DestinationForm {
   name: string;
   type: 'webhook' | 'slack';
+  /** Empty while `urlStored` keeps the stored one. */
   url: string;
+  urlStored: boolean;
   headers: HeaderForm[];
   slackConnect: SlackConnect;
   /** Empty while `slackUrlStored` keeps the stored one. */
@@ -225,7 +227,8 @@ export function destinationFormOf(d: Destination | null, taken: readonly string[
   return {
     name,
     type: slack ? 'slack' : 'webhook',
-    url: !slack ? (d?.url ?? '') : '',
+    url: !slack && !stored(d?.url) ? (d?.url ?? '') : '',
+    urlStored: !slack && stored(d?.url),
     headers: Object.entries(d?.headers ?? {}).map(([h, v], i) => ({ id: `h${i}`, name: h, value: stored(v) ? '' : v, stored: stored(v) })),
     slackConnect: d ? slackConnectOf(d) : 'webhook',
     slackUrl: slack && !stored(d?.url) ? (d?.url ?? '') : '',
@@ -253,7 +256,7 @@ export function destinationOf(f: DestinationForm): Destination {
   const out: Destination = { name: f.name.trim(), type: f.type };
   const opt = (v: string) => v.trim() || undefined;
   if (f.type === 'webhook') {
-    out.url = f.url.trim();
+    out.url = keeps(f.urlStored, f.url) ? SECRET_MASK : f.url.trim();
     if (f.headers.length > 0) out.headers = Object.fromEntries(f.headers.map((h) => [h.name.trim(), keeps(h.stored, h.value) ? SECRET_MASK : h.value]));
   } else if (f.slackConnect === 'webhook') {
     out.url = keeps(f.slackUrlStored, f.slackUrl) ? SECRET_MASK : f.slackUrl.trim();
@@ -281,7 +284,7 @@ const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /** The stored secrets that the save still sends as the mask (the server finds them by the destination name). */
 export function keptSecrets(f: DestinationForm): string[] {
-  if (f.type === 'webhook') return f.headers.filter((h) => keeps(h.stored, h.value)).map((h) => `the value of header ${h.name}`);
+  if (f.type === 'webhook') return [...(keeps(f.urlStored, f.url) ? ['the URL'] : []), ...f.headers.filter((h) => keeps(h.stored, h.value)).map((h) => `the value of header ${h.name}`)];
   if (f.slackConnect === 'webhook') return keeps(f.slackUrlStored, f.slackUrl) ? ['the Incoming Webhook URL'] : [];
   return keeps(f.botTokenStored, f.botToken) ? ['the bot token'] : [];
 }
@@ -299,7 +302,9 @@ export function destinationErrors(f: DestinationForm, held: Destination | null, 
   const keptEnv = (value: string) => envRefName(value) !== null;
   if (f.type === 'webhook') {
     const url = f.url.trim();
-    if (!url) out.url = 'Enter the URL that receives the events';
+    if (keeps(f.urlStored, f.url)) {
+      /* kept */
+    } else if (!url) out.url = 'Enter the URL that receives the events';
     else if (keptEnv(url)) {
       /* kept */
     } else if (!URL_RE.test(url)) out.url = 'Enter an http:// or https:// URL';
@@ -462,9 +467,9 @@ export function selectsNoMore(held: Destination, next: Destination): boolean {
   return kinds && bucket && prefix && include && exclude;
 }
 
-/** What the post goes to: the same text for the same receiver (event_delivery.rs receiver()). */
+/** What the post goes to: the same text for the same receiver (event_delivery.rs receiver()); null when not known, such as a stored URL. */
 function receiverKey(d: Destination): string | null {
-  if (d.type === 'webhook') return d.url ? `webhook ${d.url.trim()}` : null;
+  if (d.type === 'webhook') return d.url && d.url !== SECRET_MASK ? `webhook ${d.url.trim()}` : null;
   if (slackConnectOf(d) === 'bot') return `channel ${(d.channel ?? '').trim()}`;
   return null;
 }

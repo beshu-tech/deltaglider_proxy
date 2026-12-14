@@ -13,7 +13,8 @@
  *   placeholder; the consumer keeps the sentinel in its form state and passes it
  *   through untouched on save (the server restores the real value). Typing emits
  *   the typed string AND flips the consumer's `masked` flag off (now a real,
- *   operator-entered value). Used for: webhook header values, Slack bot token.
+ *   operator-entered value). Used for: webhook header values, destination URLs,
+ *   Slack bot token.
  *
  *   In sentinel mode the component takes `masked` + the raw `value`. It shows
  *   `''` while masked (never the sentinel, never a real token) and the live
@@ -71,6 +72,7 @@ interface BaseProps {
   disabled?: boolean;
   autoFocus?: boolean;
   onPressEnter?: () => void;
+  onBlur?: () => void;
   'aria-label'?: string;
   'aria-labelledby'?: string;
   /** Set by FormField: the help text and the error under the field. */
@@ -150,6 +152,7 @@ export default function MaskedSecretInput(props: MaskedSecretInputProps) {
       disabled={props.disabled}
       autoFocus={props.autoFocus}
       onPressEnter={props.onPressEnter}
+      onBlur={props.onBlur}
       value={shownValue}
       onChange={(e) => onChange(e.target.value)}
       placeholder={resolvedPlaceholder}

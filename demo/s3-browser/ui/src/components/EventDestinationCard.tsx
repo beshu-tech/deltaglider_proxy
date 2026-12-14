@@ -37,7 +37,8 @@ interface Props {
 export default function EventDestinationCard({ row, update, remove, nextId, inline, inputRadius, isNarrow }: Props) {
   const colors = useColors();
   const yamlBase = `advanced.event_delivery.destinations[${row.name.trim() || '?'}]`;
-  const url = inline.text(`url:${row.id}`, row.url, (next) => update({ url: next }), v.url());
+  // A stored URL is the sentinel: the field shows it empty and the server checks it.
+  const url = inline.text(`url:${row.id}`, row.urlMasked ? '' : row.url, (next) => update({ url: next, urlMasked: false }), row.urlMasked ? () => null : v.url());
 
   const toggleKind = (kind: string, on: boolean) => {
     const set = new Set(row.events);
@@ -83,13 +84,18 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
           <FormField
             label="URL"
             yamlPath={`${yamlBase}.url`}
-            helpText="The HTTPS URL that receives the payload. A URL on http:// or on a private or loopback address needs Allow local receivers."
+            helpText="The HTTPS URL that receives the payload. A URL on http:// or on a private or loopback address needs Allow local receivers. It is a secret: it is stored masked, and a masked value stays as it is."
             error={url.error}
           >
-            <Input
-              {...url.inputProps}
+            <MaskedSecretInput
+              mode="sentinel"
+              reveal
               aria-label="Endpoint URL"
-              placeholder="https://hooks.example.com/deltaglider"
+              value={row.url}
+              masked={row.urlMasked}
+              onChange={(next) => update({ url: next, urlMasked: false })}
+              onBlur={url.inputProps.onBlur}
+              placeholder={row.urlMasked ? undefined : 'https://hooks.example.com/deltaglider'}
               style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 14 }}
             />
           </FormField>

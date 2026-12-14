@@ -127,8 +127,21 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
       </BoxedGroup>
       {webhook ? (
         <>
-          <BoxedGroup captionId={ids.url} caption={bad(err('url')) ?? 'An https:// URL. An http:// URL or a private or loopback address needs Allow Local Receivers'}>
-            <EntryRow label="URL" mono isRequired value={form.url} onChange={set('url', 'url')} onBlur={() => touch('url')} describedBy={ids.url} isInvalid={Boolean(err('url'))} placeholder="https://hooks.example.com/deltaglider" />
+          <BoxedGroup
+            captionId={ids.url}
+            caption={bad(err('url')) ?? (form.urlStored ? 'The URL is a secret and is not shown. Leave it empty to keep the stored one' : 'An https:// URL. An http:// URL or a private or loopback address needs Allow Local Receivers')}
+          >
+            <EntryRow
+              label="URL"
+              mono
+              isRequired={!form.urlStored}
+              value={form.url}
+              onChange={set('url', 'url')}
+              onBlur={() => touch('url')}
+              describedBy={ids.url}
+              isInvalid={Boolean(err('url'))}
+              placeholder={form.urlStored ? 'Unchanged' : 'https://hooks.example.com/deltaglider'}
+            />
           </BoxedGroup>
           <BoxedGroup title="Headers" captionId={ids.headers} caption={bad(err('headers')) ?? 'Sent with every request, such as an Authorization token. A stored value is not shown: leave it empty to keep it'}>
             {form.headers.map((h, i) =>

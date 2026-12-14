@@ -1258,8 +1258,8 @@ mod preserve_tests {
         assert!(refused.is_err_and(|e| e.contains("destinations[releases].bot_token")));
     }
 
-    /// Export masks header values (keys kept), bot tokens and Slack URLs;
-    /// a webhook URL stays visible (its credentials belong in headers).
+    /// Export masks header values (keys kept), bot tokens and every URL:
+    /// a webhook URL can hold a token in its path, query or userinfo.
     #[test]
     fn redact_masks_every_destination_secret() {
         let cfg = crate::config::Config {
@@ -1287,7 +1287,7 @@ mod preserve_tests {
         let h = &r[0].headers;
         assert_eq!(h.len(), 2, "keys must survive redaction");
         assert!(h.values().all(|v| v == REDACTED_SENTINEL));
-        assert_eq!(r[0].url.as_deref(), Some("https://example.com/hook"));
+        assert_eq!(r[0].url.as_deref(), Some(REDACTED_SENTINEL));
         assert_eq!(r[1].url.as_deref(), Some(REDACTED_SENTINEL));
         assert_eq!(r[2].bot_token.as_deref(), Some(REDACTED_SENTINEL));
         assert_eq!(r[2].channel.as_deref(), Some("#releases"));
