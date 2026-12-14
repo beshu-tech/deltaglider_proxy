@@ -6,7 +6,7 @@ import type { MaintenanceJobView } from '../maintenanceStatus';
 import { metaKeyLabel } from '../platform';
 import type { S3Object } from '../types';
 import {
-  UNDO_DELAY_SECS, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
+  UNDO_DELAY_SECS, deletedNothing, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
   undoFailedTitle, undoOutcome, undoTitle, type UndoResult,
 } from './delayedDelete';
 
@@ -116,8 +116,8 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
             known.current.add(jobId);
             ended.current.add(jobId);
             if (alive.current) {
-              // A cancelled job (this page's Undo, another tab or the jobs screen) brings its rows back.
-              mark(ids, job.status === 'cancelled' ? null : { state: 'done' });
+              // A job cancelled before it deleted anything brings its rows back; else the listing decides.
+              mark(ids, deletedNothing(job) ? null : { state: 'done' });
               refresh();
             }
             return job;
@@ -311,7 +311,11 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
           .then(({ job }) => {
             if (job.status !== 'cancelled' || ended.current.has(id) || !alive.current) return;
             ended.current.add(id);
-            mark(w.ids, null);
+            if (deletedNothing(job)) mark(w.ids, null);
+            else {
+              mark(w.ids, { state: 'done' });
+              refresh();
+            }
           }, () => {})
           .finally(() => {
             w.looking = false;
@@ -319,7 +323,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
           });
       }
     },
-    [mark],
+    [mark, refresh],
   );
 
   /**

@@ -4,6 +4,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { useToast } from '../kit/toastContext';
 import { useDelayedDelete } from '../next/useDelayedDelete';
+import { ASYNC_WAIT_MS } from '../test/render';
 import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
 
 const BUCKET_STATUS = '/_/api/admin/jobs/bucket/releases';
@@ -339,3 +340,55 @@ test('a job that left the poll but was not cancelled keeps its rows hidden', asy
   expect(screen.getByText('hidden')).toBeInTheDocument();
 });
 
+/** A page with the hidden state of a.txt and a count of listing reads. */
+function HiddenPage({ jobs, reads }: { jobs: unknown[]; reads: { n: number } }) {
+  const toast = useToast();
+  const { start, isHidden, announcePending } = useDelayedDelete({ toast, refresh: () => void reads.n++, onSignIn: () => {} });
+  return (
+    <>
+      <button onClick={() => void start('releases', [{ key: 'a.txt' }])}>delete</button>
+      <button onClick={() => announcePending('releases', jobs as Parameters<typeof announcePending>[1])}>poll</button>
+      <span>{isHidden('releases', 'a.txt') ? 'hidden' : 'shown'}</span>
+    </>
+  );
+}
+
+test('a job cancelled elsewhere after it deleted objects does not bring their rows back; the list is read again', async () => {
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: waiting({ status: 'cancelled', objects_done: 1, finished_at: nowSecs() }), failures: [] }));
+  const reads = { n: 0 };
+  const user = userEvent.setup();
+  const page = (jobs: unknown[]) => (
+    <ToastProvider>
+      <HiddenPage jobs={jobs} reads={reads} />
+    </ToastProvider>
+  );
+  const { rerender } = render(page([waiting()]));
+  await user.click(screen.getByText('delete'));
+  await user.click(screen.getByText('poll'));
+  rerender(page([]));
+  await user.click(screen.getByText('poll'));
+  await vi.waitFor(() => expect(reads.n).toBe(1));
+  expect(screen.getByText('hidden')).toBeInTheDocument();
+});
+
+test('the end of a followed job that was cancelled after it deleted objects keeps their rows hidden', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const pressed = Date.now();
+  let answer: (r: Response) => void = () => {};
+  http.on('POST', '/_/api/admin/jobs', () => new Promise<Response>((resolve) => (answer = resolve)));
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: waiting({ status: 'cancelled', objects_done: 1, finished_at: nowSecs() }), failures: [] }));
+  const reads = { n: 0 };
+  render(
+    <ToastProvider>
+      <HiddenPage jobs={[]} reads={reads} />
+    </ToastProvider>,
+  );
+  await userEvent.setup().click(screen.getByText('delete'));
+  await vi.waitFor(() => expect(http.calls.some((c: RecordedRequest) => c.method === 'POST')).toBe(true));
+  // The answer comes after the delay, so the follow looks at once (1 s later).
+  vi.setSystemTime(pressed + 12_000);
+  answer(json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 10 }, 202));
+  await vi.waitFor(() => expect(reads.n).toBe(1), { timeout: ASYNC_WAIT_MS });
+  expect(screen.getByText('hidden')).toBeInTheDocument();
+  vi.useRealTimers();
+});

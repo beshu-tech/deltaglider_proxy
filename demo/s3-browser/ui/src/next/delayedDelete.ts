@@ -79,6 +79,11 @@ export function undoFailedTitle(kind: SendFailure, err: unknown, notBeforeMs: nu
   return nowMs < notBeforeMs ? `${why}; the objects will be deleted at ${time}` : `${why}; the delete ran at ${time}`;
 }
 
+/** A job whose rows come back: cancelled before it deleted any object. */
+export function deletedNothing(job: Pick<MaintenanceJobView, 'status' | 'objects_done'>): boolean {
+  return job.status === 'cancelled' && job.objects_done === 0;
+}
+
 /** A job that ended: still running or queued is not settled. */
 export function settled(status: string): boolean {
   return status === 'completed' || status === 'failed' || status === 'cancelled';

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { ApiError } from '../errorHandling';
 import {
-  UNDO_DELAY_SECS, UNDO_MAX_OBJECTS, deletedTitle, notSentTitle, pendingDeletes, newRequestId, pendingTitle, resultTitle, sendFailure, settled, startedJob, undoable, undoFailedTitle, undoOutcome, undoTitle,
+  UNDO_DELAY_SECS, UNDO_MAX_OBJECTS, deletedNothing, deletedTitle, notSentTitle, pendingDeletes, newRequestId, pendingTitle, resultTitle, sendFailure, settled, startedJob, undoable, undoFailedTitle, undoOutcome, undoTitle,
 } from '../next/delayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 
@@ -110,6 +110,12 @@ describe('delete with Undo', () => {
     expect(undoOutcome(job({ status: 'queued' }))).toBe('waiting');
     expect(undoOutcome(job({ status: 'running' }))).toBe('running');
     expect(undoOutcome(job({ status: 'cancelling' }))).toBe('running');
+  });
+
+  test('only a job cancelled before it deleted anything brings its rows back', () => {
+    expect(deletedNothing({ status: 'cancelled', objects_done: 0 })).toBe(true);
+    expect(deletedNothing({ status: 'cancelled', objects_done: 1 })).toBe(false);
+    expect(deletedNothing({ status: 'completed', objects_done: 0 })).toBe(false);
   });
 
   test('a request id is 32 hex characters, new on each press', () => {
