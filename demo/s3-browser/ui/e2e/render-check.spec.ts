@@ -2317,23 +2317,31 @@ test.describe('Event Delivery', () => {
       { name: 'rc-bot', type: 'slack', channel: '#rc-deploys', bot_token: 'xoxb-rc-token' },
     ],
   };
-  let before: { enabled?: boolean; allow_local?: boolean; destinations?: unknown[] } = {};
+  type Wire = { enabled?: boolean; allow_local?: boolean; destinations?: Array<{ name?: string }> };
+  let before: Wire = {};
+  const isOurs = (d: { name?: string }) => (d.name ?? '').startsWith('rc-');
 
-  async function putDelivery(baseURL: string | undefined, body: unknown) {
+  /**
+   * Puts `body` with the destinations that the test did not add. A GET masks stored secrets, and the
+   * server keeps a masked value only for a destination stored under that name, so the list never leaves.
+   */
+  async function putDelivery(baseURL: string | undefined, body: Wire, ours: unknown[]) {
     const ctx = await admin(baseURL);
-    const res = await ctx.put(SECTION, { data: { event_delivery: body } });
+    const now = ((await (await ctx.get(SECTION)).json()) as { event_delivery?: Wire }).event_delivery ?? {};
+    const res = await ctx.put(SECTION, { data: { event_delivery: { ...body, destinations: [...(now.destinations ?? []).filter((d) => !isOurs(d)), ...ours] } } });
     expect(res.ok(), await res.text()).toBe(true);
     await ctx.dispose();
   }
+  const seed = (baseURL: string | undefined) => putDelivery(baseURL, { enabled: false }, SEEDED.destinations);
 
   test.beforeAll(async ({ baseURL }) => {
     const ctx = await admin(baseURL);
-    before = ((await (await ctx.get(SECTION)).json()) as { event_delivery?: typeof before }).event_delivery ?? {};
+    before = ((await (await ctx.get(SECTION)).json()) as { event_delivery?: Wire }).event_delivery ?? {};
     await ctx.dispose();
-    await putDelivery(baseURL, SEEDED);
+    await seed(baseURL);
   });
   test.afterAll(async ({ baseURL }) => {
-    await putDelivery(baseURL, { enabled: before.enabled ?? false, allow_local: before.allow_local ?? false, destinations: before.destinations ?? [] });
+    await putDelivery(baseURL, { enabled: before.enabled ?? false, allow_local: before.allow_local ?? false }, []);
   });
 
   for (const theme of THEMES) {
@@ -2404,7 +2412,7 @@ test.describe('Event Delivery', () => {
         return { dialog, press: dialog.getByRole('button', { name: 'Add Destination' }), field };
       },
     });
-    await putDelivery(baseURL, SEEDED);
+    await seed(baseURL);
   });
 
   test('Event Delivery: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
@@ -2419,6 +2427,33 @@ test.describe('Event Delivery', () => {
     expect.soft(await smallTouchTargets(page), 'Edit Destination').toEqual([]);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Add Destination…' }).click();
+    const add = page.getByRole('dialog', { name: 'Add Destination' });
+    await add.locator('label.kit-row').filter({ has: page.getByRole('radio', { name: /^Slack/ }) }).click();
+    await expect(add.getByRole('radio', { name: /^Slack/ })).toBeChecked();
+    expect.soft(await smallTouchTargets(page), 'Add Destination, Slack').toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await page.getByRole('button', { name: /Delivery Tuning/ }).click();
+    await expect(page.getByRole('dialog', { name: 'Delivery Tuning' })).toBeVisible();
+    expect.soft(await smallTouchTargets(page), 'Delivery Tuning').toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await page.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: /Send Events/ }) }).click();
+    await expect(page.getByRole('alertdialog', { name: 'Turn Delivery On?' })).toBeVisible();
+    expect.soft(await smallTouchTargets(page), 'Turn Delivery On').toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'rc-bot Menu' }).click();
+    await page.getByRole('menuitem', { name: 'Delete Destination…' }).click();
+    await expect(page.getByRole('alertdialog', { name: /rc-bot/ })).toBeVisible();
+    expect.soft(await smallTouchTargets(page), 'Delete Destination').toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
     await ctx.close();
   });
 });

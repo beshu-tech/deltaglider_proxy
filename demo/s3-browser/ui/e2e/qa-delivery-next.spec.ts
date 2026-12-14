@@ -10,7 +10,7 @@
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { S3Client, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, CreateBucketCommand, DeleteBucketCommand, DeleteObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
@@ -32,8 +32,8 @@ const put = (key: string) => s3.send(new PutObjectCommand({ Bucket: BUCKET, Key:
 interface Received { path: string; auth: string | undefined; body: { schema?: string; event?: { kind?: string; bucket?: string; key?: string } } }
 const received: Received[] = [];
 const keysAt = (path: string) => received.filter((r) => r.path === path).map((r) => r.body.event?.key);
-// `/ok` answers 200, `/fail` answers 500.
-const receiver = http.createServer((req, res) => {
+// `/ok` answers 200, `/fail` answers 500. Two servers: a URL change to the other port moves the stored header to another origin.
+const listener = (req: http.IncomingMessage, res: http.ServerResponse) => {
   let raw = '';
   req.on('data', (c: Buffer) => (raw += c.toString()));
   req.on('end', () => {
@@ -41,16 +41,54 @@ const receiver = http.createServer((req, res) => {
     res.writeHead(req.url === '/fail' ? 500 : 200, { 'content-type': 'text/plain' });
     res.end(req.url === '/fail' ? 'qa receiver refused' : 'ok');
   });
-});
+};
+const receiver = http.createServer(listener);
+const other = http.createServer(listener);
 let url = '';
+let otherUrl = '';
+const SECTION = '/_/api/admin/config/section/advanced';
+type Wire = { enabled?: boolean; allow_local?: boolean; tick?: string; max_attempts?: number; destinations?: Array<{ name?: string }> };
+let before: Wire = {};
 
-test.beforeAll(async () => {
-  await new Promise<void>((r) => receiver.listen(0, '127.0.0.1', r));
-  url = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`;
+async function listen(server: http.Server): Promise<string> {
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+async function readDelivery(page: Page): Promise<{ wire: Wire; etag: string }> {
+  const res = await page.request.get(SECTION);
+  return { wire: ((await res.json()) as { event_delivery?: Wire }).event_delivery ?? {}, etag: res.headers().etag ?? '' };
+}
+
+test.beforeAll(async ({ browser }) => {
+  url = await listen(receiver);
+  otherUrl = await listen(other);
   await s3.send(new CreateBucketCommand({ Bucket: BUCKET }));
+  const page = await browser.newPage();
+  await signIn(page, DELIVERY);
+  await expect(page.getByRole('heading', { level: 1, name: 'Event Delivery' })).toBeVisible({ timeout: 30_000 });
+  before = (await readDelivery(page)).wire;
+  await page.close();
 });
-test.afterAll(async () => {
-  await new Promise((r) => receiver.close(r));
+// Puts back what the tests changed: the switches, Check Every, Attempts and qa-hook; the bucket goes.
+test.afterAll(async ({ browser }) => {
+  const page = await browser.newPage();
+  await signIn(page, DELIVERY);
+  await expect(page.getByRole('heading', { level: 1, name: 'Event Delivery' })).toBeVisible({ timeout: 30_000 });
+  const now = await readDelivery(page);
+  const body = {
+    enabled: before.enabled ?? false,
+    allow_local: before.allow_local ?? false,
+    tick: before.tick ?? null,
+    max_attempts: before.max_attempts ?? null,
+    destinations: (now.wire.destinations ?? []).filter((d) => d.name !== HOOK),
+  };
+  const res = await page.request.put(SECTION, { data: { event_delivery: body }, headers: { 'if-match': now.etag } });
+  expect(res.ok(), await res.text()).toBe(true);
+  await page.close();
+  const listed = await s3.send(new ListObjectsV2Command({ Bucket: BUCKET }));
+  for (const o of listed.Contents ?? []) await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: o.Key }));
+  await s3.send(new DeleteBucketCommand({ Bucket: BUCKET }));
+  await Promise.all([new Promise((r) => receiver.close(r)), new Promise((r) => other.close(r))]);
 });
 
 async function signIn(page: Page, to: string) {
@@ -71,13 +109,13 @@ async function setDelivery(page: Page, on: boolean) {
   await confirm(page, on ? 'Turn Delivery On?' : 'Turn Delivery Off?', on ? 'Turn On' : 'Turn Off');
   await expect(page.getByRole('switch', { name: /Send Events/ })).toBeChecked({ checked: on });
 }
-async function setUrl(page: Page, to: string) {
+/** Moves qa-hook to `origin` + `path`; the dialog warns that the stored header value goes to the new origin. */
+async function setUrl(page: Page, origin: string, path: string) {
   await page.getByRole('button', { name: `${HOOK} Menu` }).click();
   await page.getByRole('menuitem', { name: 'Edit Destination…' }).click();
   const dialog = page.getByRole('dialog', { name: `Edit Destination ${HOOK}` });
-  await dialog.getByRole('textbox', { name: 'URL' }).fill(to);
-  // The stored header value goes to the new address unless it is changed.
-  await expect(dialog.getByText(/Authorization/).first()).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'URL' }).fill(`${origin}${path}`);
+  await expect(dialog.getByText(`The stored values of Authorization go to ${origin} too, without encryption`, { exact: false })).toBeVisible();
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden({ timeout: 15_000 });
 }
@@ -101,8 +139,8 @@ test('an upload reaches the receiver with its header; with delivery off nothing 
   await add.getByRole('textbox', { name: 'Name' }).fill(HOOK);
   await add.getByRole('textbox', { name: 'URL' }).fill(`${url}/ok`);
   await add.getByRole('button', { name: 'Add Header' }).click();
-  await add.getByRole('textbox', { name: 'Header Name' }).fill('Authorization');
-  await add.getByLabel('Header Value', { exact: true }).fill(TOKEN);
+  await add.getByRole('textbox', { name: 'Header Name 1' }).fill('Authorization');
+  await add.getByLabel('Header Value 1', { exact: true }).fill(TOKEN);
   await add.getByRole('textbox', { name: 'Bucket' }).fill(BUCKET);
   await add.getByRole('button', { name: 'Add Destination' }).click();
   await expect(add).toBeHidden({ timeout: 15_000 });
@@ -135,9 +173,10 @@ test('an upload reaches the receiver with its header; with delivery off nothing 
 test('a 500 answer fails the event; the Event Log shows Failed, and Requeue sends it again', async ({ page }) => {
   await signIn(page, DELIVERY);
   await expect(page.getByText(HOOK, { exact: true })).toBeVisible({ timeout: 30_000 });
-  await setUrl(page, `${url}/fail`);
+  await setUrl(page, otherUrl, '/fail');
   await put('b.txt');
   await expect.poll(() => keysAt('/fail'), { timeout: 30_000 }).toContain('b.txt');
+  expect(received.find((r) => r.path === '/fail')?.auth).toBe(TOKEN);
 
   await page.goto(`/_/admin/integrations/event-outbox?ui=next&q=b.txt`);
   const row = page.getByRole('row').filter({ hasText: `${BUCKET}/b.txt` });
@@ -147,7 +186,7 @@ test('a 500 answer fails the event; the Event Log shows Failed, and Requeue send
 
   await page.goto(DELIVERY);
   await expect(page.getByText(HOOK, { exact: true })).toBeVisible({ timeout: 30_000 });
-  await setUrl(page, `${url}/ok`);
+  await setUrl(page, url, '/ok');
   await page.goto(`/_/admin/integrations/event-outbox?ui=next&q=b.txt`);
   await row.getByRole('button', { name: 'Requeue' }).click();
   await expect.poll(() => keysAt('/ok'), { timeout: 30_000 }).toContain('b.txt');
