@@ -2579,9 +2579,8 @@ async fn test_forged_presigned_signature_rejected() {
 
 /// Two `Authorization` headers carrying a known access key and garbage
 /// signatures. s3s reads the header with `get_unique`, sees no unique
-/// value, and treats the request as anonymous — so it verifies nothing.
-/// The identity our middleware resolved from the FIRST header must not be
-/// honoured without an s3s-verified signature for the same key.
+/// value, and verifies nothing, so the proxy answers 400 before any layer
+/// reads an identity from either header.
 #[tokio::test]
 async fn test_duplicate_authorization_headers_do_not_bypass_signature() {
     let server = TestServer::builder()
@@ -2615,7 +2614,7 @@ async fn test_duplicate_authorization_headers_do_not_bypass_signature() {
         .unwrap();
     assert_eq!(
         get.status(),
-        StatusCode::FORBIDDEN,
+        StatusCode::BAD_REQUEST,
         "duplicate Authorization headers must not read the object"
     );
 
@@ -2626,7 +2625,7 @@ async fn test_duplicate_authorization_headers_do_not_bypass_signature() {
         .send()
         .await
         .unwrap();
-    assert_eq!(del.status(), StatusCode::FORBIDDEN);
+    assert_eq!(del.status(), StatusCode::BAD_REQUEST);
     client
         .get_object()
         .bucket(server.bucket())
