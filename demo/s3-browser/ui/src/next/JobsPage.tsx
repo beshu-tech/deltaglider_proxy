@@ -62,7 +62,7 @@ import {
   type JobsQuery,
   type StatusChoice,
 } from './jobRunsView';
-import { killCheck, removeFailure, stepStop, stopLine, stopRefusal, stopRetryable, type StopEvent, type StopState } from './jobStop';
+import { killCheck, removeFailure, STOP_ANSWER_MS, stepStop, stopLine, stopRefusal, stopRetryable, type StopEvent, type StopState } from './jobStop';
 
 interface PageProps {
   search: string;
@@ -73,6 +73,7 @@ interface PageProps {
 const LIST_HREF = settingsHref({ page: 'jobs' });
 const BULK_KINDS = new Set(['delete', 'copy', 'move']);
 const clock = (ms: number) => new Date(ms).toLocaleTimeString();
+const focusLost = () => document.activeElement === null || document.activeElement === document.body || !document.activeElement.isConnected;
 
 /** The status words of a run, its counts or progress, and its time, in the quiet line under its title. */
 function RunSummary({ run, now }: { run: RunEntry; now: number }) {
@@ -210,10 +211,12 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
   useSessionExpiredOn(oneOff.error ?? ruleRuns.error, onSessionExpired);
   const ruleEntry = ruleRuns.data?.runs.find((r) => r.id === runId);
   // One record per answer: a new object on each render loops every effect that reads it.
-  const record = useMemo<RunEntry | undefined>(
+  const fresh = useMemo<RunEntry | undefined>(
     () => listed ?? (oneOff.data ? oneOffRecord(oneOff.data, last.current) : ruleEntry ? ruleRunRecord(ruleEntry, jobId, last.current) : undefined),
     [listed, oneOff.data, ruleEntry, jobId],
   );
+  // A run that left the list (a filter) stays on screen, as last read, while its own read loads.
+  const record = fresh ?? (own && (oneOff.isLoading || ruleRuns.isLoading) ? last.current : undefined);
   if (record) last.current = record;
   const missing = !record && ruleRuns.data !== undefined && !ruleEntry && runId !== null ? missingRuleRun(ruleRuns.data.runs, runId) : null;
   const gone = !record && ((oneOff.error instanceof ApiError && oneOff.error.status === 404) || missing !== null);
@@ -249,34 +252,36 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
   const [mountedAt] = useState(() => Date.now());
   const now = (listed ? listUpdatedAt : oneOff.dataUpdatedAt || ruleRuns.dataUpdatedAt) || mountedAt;
 
-  // Focus: the heading once the run shows, and again when the Stop row goes away under the focus.
+  // Focus: the heading once the run shows, and again when a Stop or Retry Stop row goes away under the focus.
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = record !== undefined;
   useEffect(() => {
-    if (shown) heading.current?.focus();
+    // Only a lost focus or one in the page's main area: never focus that the user moved to the sidebar or top bar.
+    if (shown && (focusLost() || document.activeElement?.closest('main'))) heading.current?.focus();
   }, [shown]);
   const canStop = record !== undefined && runActions(record).includes('stop');
-  const couldStop = useRef(canStop);
+  const canRetry = stopRetryable(stop);
+  const had = useRef({ canStop, canRetry });
   const refocus = useRef(false);
   // Layout effects: they act before the page's focus keeper moves a lost focus to the first link of the page.
   useLayoutEffect(() => {
-    const gone = couldStop.current && !canStop;
-    couldStop.current = canStop;
+    const stopGone = had.current.canStop && !canStop;
+    const gone = stopGone || (had.current.canRetry && !canRetry);
+    had.current = { canStop, canRetry };
     if (!gone) return;
     refocus.current = true;
     // The run ended under an open Stop dialog: its text no longer holds.
-    setAsking((a) => (a === 'stop' ? null : a));
-  }, [canStop]);
+    if (stopGone) setAsking((a) => (a === 'stop' ? null : a));
+  }, [canStop, canRetry]);
   useLayoutEffect(() => {
     if (!refocus.current || asking !== null) return;
     refocus.current = false;
-    const lost = () => document.activeElement === null || document.activeElement === document.body || !document.activeElement.isConnected;
-    if (lost()) heading.current?.focus();
+    if (focusLost()) heading.current?.focus();
     // A closing dialog can refuse focus (the page is still inert) and give it back later, in a microtask.
     queueMicrotask(() => {
-      if (lost()) heading.current?.focus();
+      if (focusLost()) heading.current?.focus();
     });
-  }, [asking, canStop]);
+  }, [asking, canStop, canRetry]);
 
   const checkAgain = () => {
     onRefreshList();
@@ -287,19 +292,23 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
   /** Sends the stop: a kill only to the newest run of its rule while it runs; the line below says what came back. */
   const sendStop = async () => {
     step({ type: 'send' });
+    // One deadline for the check read and the POST: no answer by then is "not known", with Retry Stop.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(new DOMException('The stop got no answer', 'TimeoutError')), STOP_ANSWER_MS);
     try {
       if (rule && runId !== null) {
-        const check = killCheck((await getJobRuns(jobId, 20)).runs, runId);
+        const check = killCheck((await getJobRuns(jobId, 20, deadline.signal)).runs, runId);
         if (!check.send) {
           check.events.forEach(step);
           return;
         }
       }
-      step({ type: 'answer', body: await runJobAction(jobId, rule ? 'kill' : 'cancel') });
+      step({ type: 'answer', body: await runJobAction(jobId, rule ? 'kill' : 'cancel', '', deadline.signal) });
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
       step({ type: 'failed', refusal: stopRefusal(e) });
     } finally {
+      clearTimeout(timer);
       void qc.invalidateQueries({ queryKey: qk.jobs.all() });
     }
   };

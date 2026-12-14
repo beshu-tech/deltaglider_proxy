@@ -258,9 +258,9 @@ export async function getJob(id: string): Promise<JobRow> {
 }
 
 /** The newest runs first; `limit` 1 to 100 (the server's default is 20). */
-export async function getJobRuns(id: string, limit?: number): Promise<{ runs: JobRunEntry[] }> {
+export async function getJobRuns(id: string, limit?: number, signal?: AbortSignal): Promise<{ runs: JobRunEntry[] }> {
   const q = limit === undefined ? '' : `?limit=${limit}`;
-  return adminJson(`/api/admin/jobs/${encodeURIComponent(id)}/runs${q}`, { context: 'Job runs' });
+  return adminJson(`/api/admin/jobs/${encodeURIComponent(id)}/runs${q}`, { context: 'Job runs', signal });
 }
 
 /** `total`: all failures recorded (the list holds the most recent ones).
@@ -314,10 +314,11 @@ export async function getRunList(filters: RunFilters, cursor?: string): Promise<
 }
 
 /** Uniform action dispatch; returns the action's JSON payload (if any). */
-export async function runJobAction(id: string, action: JobAction, query = ''): Promise<unknown> {
+export async function runJobAction(id: string, action: JobAction, query = '', signal?: AbortSignal): Promise<unknown> {
   const res = await adminRequest(`/api/admin/jobs/${encodeURIComponent(id)}/${action}${query}`, {
     method: 'POST',
     context: `Job ${action}`,
+    signal,
   });
   if (res.status === 204) return null;
   return safeJson(res);

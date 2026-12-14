@@ -119,3 +119,6 @@ export function removeFailure(e: unknown): string {
   if (e instanceof ApiError && e.status >= 400 && e.status < 500) return failureText(e, 'The proxy refused the removal').replace(/\.$/, '');
   return 'The proxy did not answer, so it is not known whether the job was removed. Close this dialog and read the list again';
 }
+
+/** How long the page waits for the answer of a stop (its check read and its POST together): then it says the outcome is unknown. */
+export const STOP_ANSWER_MS = 15_000;

@@ -1,12 +1,13 @@
 import { Profiler } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider } from 'react-aria-components';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { JobRunEntry, RunEntry } from '../adminApi';
 import { ToastProvider } from '../kit/Toast';
 import { JobsList } from '../next/JobsPage';
+import { STOP_ANSWER_MS } from '../next/jobStop';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -323,4 +324,100 @@ test('a waiting job whose start time the page could not read does not claim it w
   const dialog = await screen.findByRole('alertdialog');
   expect(dialog).toHaveTextContent(/^.*The job waits to start\. A stop/);
   expect(dialog).not.toHaveTextContent(/for a worker/);
+});
+
+/** A request that answers only when the test says so. */
+const later = () => {
+  let answer: (r: Response) => void = () => undefined;
+  const reply = new Promise<Response>((done) => {
+    answer = done;
+  });
+  return { reply: () => reply, answer: (r: Response) => answer(r) };
+};
+
+describe('a stop with no answer never traps the page', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('a cancel that never answers ends at the deadline: the dialog closes and Retry Stop shows', async () => {
+    http.on('POST', '/_/api/admin/jobs/maintenance%3A7/cancel', () => new Promise<Response>(() => undefined));
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    view('?job=maintenance%3A7');
+    await user.click(await screen.findByRole('button', { name: 'Stop Job…' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop Job' }));
+    expect(await screen.findByText('Sending the stop…')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(STOP_ANSWER_MS));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Retry Stop' })).toBeInTheDocument();
+    expect(screen.getByText(/not known whether the stop arrived/)).toBeInTheDocument();
+  });
+
+  test('a Stop Run whose check read never answers ends at the deadline too, and sends no kill', async () => {
+    listed = [ruleRun()];
+    http.on('GET', '/_/api/admin/jobs/replication%3Anightly/runs', () => new Promise<Response>(() => undefined));
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    view('?job=replication%3Anightly%234');
+    await user.click(await screen.findByRole('button', { name: 'Stop Run…' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop Run' }));
+    await act(() => vi.advanceTimersByTimeAsync(STOP_ANSWER_MS));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Retry Stop' })).toBeInTheDocument();
+    expect(http.callsTo('POST', '/_/api/admin/jobs/replication%3Anightly/kill')).toHaveLength(0);
+  });
+});
+
+test('Retry Stop goes away under its own focus while it sends: focus goes to the heading', async () => {
+  let tries = 0;
+  const second = later();
+  http.on('POST', '/_/api/admin/jobs/maintenance%3A7/cancel', () => {
+    tries += 1;
+    if (tries === 1) throw new TypeError('Failed to fetch');
+    return second.reply();
+  });
+  const user = userEvent.setup();
+  view('?job=maintenance%3A7');
+  await user.click(await screen.findByRole('button', { name: 'Stop Job…' }));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop Job' }));
+  await user.click(await screen.findByRole('button', { name: 'Retry Stop' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry Stop' })).toBeNull());
+  expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+  second.answer(json({ status: 'cancelling' }));
+  expect(await screen.findByText('The proxy is stopping the job')).toBeInTheDocument();
+});
+
+test('the heading does not take focus that the user moved elsewhere while the run loaded', async () => {
+  listed = [];
+  const read = later();
+  http.on('GET', '/_/api/admin/jobs/maintenance%3A9', () => read.reply());
+  const elsewhere = document.body.appendChild(document.createElement('button'));
+  try {
+    view('?job=maintenance%3A9');
+    await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/jobs/maintenance%3A9')).toHaveLength(1));
+    elsewhere.focus();
+    read.answer(json(oneOff({ id: 'maintenance:9', job_id: 'maintenance:9', status: 'completed' })));
+    expect(await screen.findByRole('heading', { level: 1, name: /Delete · / })).toBeInTheDocument();
+    expect(elsewhere).toHaveFocus();
+  } finally {
+    elsewhere.remove();
+  }
+});
+
+test('a run that drops out of the filtered list stays on screen while its own read loads', async () => {
+  const read = later();
+  http.on('GET', '/_/api/admin/jobs/maintenance%3A7', () => read.reply());
+  view('?status=active&job=maintenance%3A7');
+  const h1 = await screen.findByRole('heading', { level: 1, name: /Delete · / });
+  expect(h1).toHaveFocus();
+  listed = [];
+  await client.invalidateQueries({ queryKey: ['jobs'] });
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/jobs/maintenance%3A7')).toHaveLength(1));
+  expect(screen.queryByText('Loading the job')).toBeNull();
+  expect(screen.getByRole('heading', { level: 1, name: /Delete · / })).toBe(h1);
+  expect(h1).toHaveFocus();
+  read.answer(json(oneOff({ status: 'completed' })));
+  expect(await screen.findByText('Completed')).toBeInTheDocument();
 });
