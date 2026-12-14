@@ -31,6 +31,7 @@ import { useToast } from '../kit/toastContext';
 import { AddPrefixDialog, DeleteBucketDialog, NewBucketDialog } from './BucketDialogs';
 import { BucketJobGroup } from './BucketJobs';
 import { MigrateDialog } from './MigrateDialog';
+import { ReencryptDialog } from './ReencryptDialog';
 import { useBucketJob } from './useBucketJob';
 import {
   bucketChangeBody,
@@ -388,10 +389,11 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
   const [deleting, setDeleting] = useState(false);
   const [checking, setChecking] = useState(false);
   const [migrating, setMigrating] = useState(false);
+  const [reencrypting, setReencrypting] = useState(false);
   const backends = useBackends();
   const job = useBucketJob(name, () => void refetchBuckets(qc));
   const [problems, setProblems] = useState<Record<string, string | undefined>>({});
-  const notes = { pub: useId(), quota: useId(), ratio: useId(), alias: useId(), migrate: useId() };
+  const notes = { pub: useId(), quota: useId(), ratio: useId(), alias: useId(), migrate: useId(), reencrypt: useId() };
   const report = useMemo(() => {
     const at = (k: string) => (p: string | undefined) => setProblems((cur) => (cur[k] === p ? cur : { ...cur, [k]: p }));
     return { quota: at('quota'), ratio: at('ratio'), alias: at('alias') };
@@ -488,6 +490,8 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
   const savings = savingsOf(row);
   // A move needs a known holder, another backend, and the job list (one active job per bucket).
   const canMigrate = !row.missing && Boolean(row.backend) && (backends.data?.backends.length ?? 0) > 1 && job.loaded;
+  // The server says when a re-encrypt has objects to change (classic: the same flag, and no job on the bucket).
+  const reencryptable = row.effective?.reencrypt && job.loaded ? row.effective : null;
   const sizeBelow = row.usage ? [`${formatBytes(row.usage.stored_bytes)} stored`, savings, `${row.usage.object_count} ${row.usage.object_count === 1 ? 'object' : 'objects'}`].filter(Boolean).join(' · ') : undefined;
 
   return (
@@ -533,6 +537,11 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
         <TextSettingRow label="Quota in GiB" stored={quotaText(s.quota_bytes)} setting={quota} check={(t) => (quotaInput(t).ok ? undefined : (quotaInput(t) as { error: string }).error)} placeholder="No quota" mono noteId={notes.quota} onProblem={report.quota} />
       </BoxedGroup>
 
+      {reencryptable && (
+        <BoxedGroup level={2} captionId={notes.reencrypt} caption={job.active ? 'A job runs on this bucket: wait for it to end, or stop it' : 'Rewrites the stored objects that do not match the encryption setting'}>
+          <ActionRow label="Re-Encrypt Bucket…" onPress={() => setReencrypting(true)} isDisabled={Boolean(job.active)} describedBy={notes.reencrypt} />
+        </BoxedGroup>
+      )}
       {canMigrate && (
         <BoxedGroup level={2} captionId={notes.migrate} caption={job.active ? 'A job runs on this bucket: wait for it to end, or stop it' : 'Moves the objects to another backend and switches the bucket there'}>
           <ActionRow label="Migrate Bucket…" onPress={() => setMigrating(true)} isDisabled={Boolean(job.active)} describedBy={notes.migrate} />
@@ -590,6 +599,19 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
             await Promise.all([qc.invalidateQueries({ queryKey: qk.jobs.all() }), refetchBuckets(qc)]);
             setMigrating(false);
             toast({ title: `Migration of ${name} to ${target} started` });
+          }}
+        />
+      )}
+      {reencrypting && reencryptable && (
+        <ReencryptDialog
+          bucket={name}
+          effective={reencryptable}
+          onClose={() => setReencrypting(false)}
+          onSessionExpired={onSessionExpired}
+          onStarted={async () => {
+            await qc.invalidateQueries({ queryKey: qk.jobs.all() });
+            setReencrypting(false);
+            toast({ title: `Re-encryption of ${name} started` });
           }}
         />
       )}

@@ -1,6 +1,6 @@
 // Pure words of the bucket jobs on the new interface: the Migrate Bucket dialog and the job group of the bucket page.
 import type { EffectiveEncryption } from '../adminApi';
-import { describeBucketEncryption } from '../bucketEncryption';
+import { describeBucketEncryption, type ReencryptTransition } from '../bucketEncryption';
 import { isActiveJobStatus, jobStatusLabel, kindLabel, phaseWord, progressLabel, type JobRow } from '../jobsView';
 import type { MigrateTarget } from '../migratePlan';
 import { formatBytes } from '../utils';
@@ -78,4 +78,25 @@ export function jobWritesText(row: Pick<JobRow, 'kind'>, writesBlocked: boolean)
   return row.kind === 'migrate'
     ? 'Reads work. Uploads and deletes are refused for a short time until the switch-over'
     : 'Reads work. Uploads and deletes are refused for a short time while the job rewrites the bucket';
+}
+
+/** What a re-encrypt does after a setting change: new writes follow it, stored objects wait for the job. */
+export function reencryptChangeText(transition: ReencryptTransition): string {
+  if (transition === 'encrypt') return 'New writes are encrypted. Objects stored before stay plaintext until the job rewrites them';
+  if (transition === 'rotate') return 'New writes use the current key. Objects stored before stay under the older key until the job rewrites them';
+  return 'New writes are stored as plaintext. Objects stored before stay encrypted until the job rewrites them';
+}
+
+/** Writes during a re-encrypt: only a decrypt on a backend without atomic writes holds the write gate. */
+export function reencryptWhileText(transition: ReencryptTransition): string {
+  const kept = 'Rewritten objects keep their content and their Last-Modified time, so sync tools do not download them again';
+  return transition === 'decrypt'
+    ? `Reads keep working. On a backend without atomic writes, uploads and deletes get a temporary 503 while the job runs; S3 clients try again. ${kept}`
+    : `Reads, uploads and deletes keep working: a rewrite never replaces a client write. ${kept}`;
+}
+
+/** A refused re-encrypt in one sentence; the server's reason may start in lower case ("bucket not found"). */
+export function reencryptRefusalText(reason: string | undefined): string {
+  const why = fieldSentence(reason?.trim() || 'The proxy gave no reason. Try again');
+  return `The re-encryption did not start. ${why.charAt(0).toUpperCase()}${why.slice(1)}`;
 }
