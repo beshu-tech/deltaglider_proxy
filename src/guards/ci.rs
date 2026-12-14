@@ -147,3 +147,52 @@ fn container_job_steps_with_bash_syntax_name_their_shell() {
         offenders.join("\n")
     );
 }
+
+/// A UI-only change runs only the lib tests in `scripts/ui-scope-rust-tests.txt`
+/// (scripts/change-scope.sh). A lib test that reads a UI source or a docs page
+/// and is not in that list would never see the change that breaks it.
+#[test]
+fn every_lib_test_that_reads_ui_or_docs_runs_in_the_ui_scope() {
+    let filters: Vec<String> = crate::source_scan::read("scripts/ui-scope-rust-tests.txt")
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(String::from)
+        .collect();
+    // A path in a string literal, also behind `../` (include_str!).
+    let reads_ui_or_docs = |text: &str| {
+        text.match_indices('"').any(|(i, _)| {
+            let rest = text[i + 1..].trim_start_matches("../");
+            ["demo/s3-browser/ui", "docs/product", "docs/dev"]
+                .iter()
+                .any(|p| rest.starts_with(p))
+        })
+    };
+    let mut missing = Vec::new();
+    for file in crate::source_scan::rust_files("src") {
+        let rel = rel_path(&file);
+        // The binary's modules run in full with `cargo test --bins`.
+        if ["src/main.rs", "src/demo.rs", "src/startup.rs"].contains(&rel.as_str()) {
+            continue;
+        }
+        if !reads_ui_or_docs(&std::fs::read_to_string(&file).unwrap()) {
+            continue;
+        }
+        let module = rel
+            .trim_start_matches("src/")
+            .trim_end_matches(".rs")
+            .trim_end_matches("/mod")
+            .replace('/', "::");
+        if !filters
+            .iter()
+            .any(|f| format!("{module}::").starts_with(f.as_str()))
+        {
+            missing.push(format!("{rel} (module {module}::)"));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "add these modules to scripts/ui-scope-rust-tests.txt:\n{}",
+        missing.join("\n")
+    );
+}

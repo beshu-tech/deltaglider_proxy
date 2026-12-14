@@ -38,6 +38,33 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # ── Scope: a pull request that changes only the UI (or only Rust) skips the
+  #    jobs that change cannot break (scripts/change-scope.sh). A push to
+  #    main, a manual run and a call run everything; release.yml refuses a
+  #    tag whose CI run skipped a job. ──
+  changes:
+    name: Change scope
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          scope=all
+          if [[ "$EVENT" == pull_request && -n "$BASE" ]]; then
+            scope="$(scripts/change-scope.sh "origin/$BASE")"
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Change scope: $scope" >> "$GITHUB_STEP_SUMMARY"
+
   # ── Build-once, consume-many ─────────────────────────────────────────
   # The demo UI dist/ (rust-embed input) and the release binary were each
   # rebuilt in ~8 and ~3 downstream jobs respectively. Build each ONCE here
@@ -139,7 +166,8 @@ jobs:
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
-    needs: build-ui
+    needs: [changes, build-ui]
+    if: needs.changes.outputs.scope != 'ui'
     container:
       image: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
       # Raise the open-file limit: the integration suite runs many proxies
@@ -207,7 +235,7 @@ jobs:
   test-unit:
     name: Unit Tests
     runs-on: ubuntu-latest
-    needs: build-ui
+    needs: [changes, build-ui]
     timeout-minutes: 30
     container:
       image: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
@@ -231,9 +259,19 @@ jobs:
       # Lib and binary (src/main.rs module tree: demo.rs, startup.rs) unit
       # tests in one cargo run.
       - name: cargo test --lib --bins
+        if: needs.changes.outputs.scope != 'ui'
         env:
           RUST_BACKTRACE: "1"
         run: cargo test --lib --bins --locked
+      # A UI-only change: the lib tests that read UI sources or docs, and the binary's.
+      - name: cargo test --lib (UI scope) --bins
+        if: needs.changes.outputs.scope == 'ui'
+        shell: bash
+        env:
+          RUST_BACKTRACE: "1"
+        run: |
+          cargo test --lib --locked -- $(grep -vE '^\s*(#|$)' scripts/ui-scope-rust-tests.txt)
+          cargo test --bins --locked
 
   test-integration:
     name: Integration Tests (${{ matrix.group }}/3)
@@ -242,10 +280,11 @@ jobs:
     # suite gate nothing. `[skip-integration]` in the commit message opts a
     # docs-only chore out.
     if: >-
-      github.event_name != 'push' ||
-      !contains(github.event.head_commit.message, '[skip-integration]')
+      needs.changes.outputs.scope != 'ui' &&
+      (github.event_name != 'push' ||
+      !contains(github.event.head_commit.message, '[skip-integration]'))
     runs-on: ubuntu-latest
-    needs: build-ui
+    needs: [changes, build-ui]
     timeout-minutes: 60
     # Three parallel jobs. Groups are balanced on measured per-test time
     # (libtest --report-time, 4 threads, 2026-10-01: ~430 test-seconds each);
@@ -417,7 +456,8 @@ jobs:
   test-nonroot:
     name: Fault tests as non-root
     runs-on: ubuntu-latest
-    needs: build-ui
+    needs: [changes, build-ui]
+    if: needs.changes.outputs.scope != 'ui'
     timeout-minutes: 30
     container:
       image: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
@@ -475,7 +515,8 @@ jobs:
   test-delta:
     name: Delta & Optimization Tests
     runs-on: ubuntu-latest
-    needs: build-ui
+    needs: [changes, build-ui]
+    if: needs.changes.outputs.scope != 'ui'
     timeout-minutes: 30
     container:
       image: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
@@ -603,6 +644,8 @@ jobs:
   frontend-lint:
     name: Frontend Lint
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.scope != 'rust'
     container:
       image: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
       # Raise the open-file limit: the integration suite runs many proxies
@@ -736,3 +779,22 @@ jobs:
       - name: Schema summary
         run: |
           echo "Config JSON Schema: $(wc -c < schema/deltaglider.schema.json) bytes, sha256 $(sha256sum schema/deltaglider.schema.json | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+  # ── One result of the whole run: red when a job failed or was cancelled. A
+  #    job that the change scope skipped is not a failure. Make this the one
+  #    required check if branch protection is turned on. ──
+  ci-result:
+    name: CI result
+    if: always()
+    needs: [changes, build-ui, build-bin, checks, fmt, clippy, test-unit, test-integration, test-nonroot, test-delta, e2e-smoke, frontend-lint, docs, config-schema]
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+        run: |
+          echo "scope: ${SCOPE:-unknown}; job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success | skipped) ;; *) echo "::error::a job ended $r"; exit 1 ;; esac
+          done
