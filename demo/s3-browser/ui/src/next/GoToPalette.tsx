@@ -6,9 +6,11 @@ import { useGroups } from '../queries/groups';
 import { useUsers } from '../queries/users';
 import { parseSort, toObjectsUrl } from '../objectsUrl';
 import { listCommonPrefixes } from '../s3client';
-import { buildBrowserUrl } from '../urlState';
+import { isNextSearch } from '../nextUi';
+import { buildBrowserUrl, parseBrowserLocation, parseViewLocation } from '../urlState';
 import { failureText } from './errorText';
-import { goToCount, goToItems, goToRecents, goToSections, parsePathQuery, pathFolders, pathItem } from './goTo';
+import { goToCount, goToItems, goToRecents, goToSections, parsePathQuery, pathFolders, pathItem, searchItem } from './goTo';
+import { requestSearchStart, withSearchView } from './searchView';
 import { useBucketList } from './useBucketList';
 
 // An ended session or a refused admin route: only a sign-in cures it.
@@ -29,6 +31,14 @@ function useChildFolders(bucket: string | null, prefix: string) {
     );
   }, [bucket, prefix]);
   return listed && listed.where === where ? listed : null;
+}
+
+/** The bucket and folder of the Objects screen on screen; null on any other screen. */
+function folderOnScreen(): { bucket: string; prefix: string } | null {
+  const { pathname, search } = window.location;
+  if (!isNextSearch(search) || parseViewLocation(pathname).view !== 'browser') return null;
+  const { bucket, prefix } = parseBrowserLocation(pathname, search);
+  return bucket ? { bucket, prefix } : null;
 }
 
 /** Go To…: buckets, folder paths, settings pages, users, backends and recent places by name. Mounted only while open. */
@@ -60,7 +70,13 @@ export default function GoToPalette({ canAdmin, adminSession, includeOrigins, on
   const listed = useChildFolders(path?.bucket ?? null, path?.prefix ?? '');
   const folders = path ? pathFolders(path, listed?.children ?? [], objectsHref) : [];
   const recentPaths = recentIds.flatMap((id) => pathItem(id, objectsHref) ?? []);
-  const sections = goToSections(query, [...items, ...recentPaths], recentIds, folders);
+  const [onScreen] = useState(folderOnScreen);
+  const searchHref = useCallback(
+    (bucket: string, prefix: string, text: string) => withSearchView(objectsHref(bucket, prefix), text),
+    [objectsHref],
+  );
+  const search = searchItem(onScreen, query, searchHref);
+  const sections = goToSections(query, [...items, ...recentPaths], recentIds, folders, search);
   const q = query.trim();
   const where = path && `${path.bucket}/${path.prefix}`;
   const empty = path
@@ -80,7 +96,9 @@ export default function GoToPalette({ canAdmin, adminSession, includeOrigins, on
       status={goToCount(sections)}
       empty={empty}
       onOpen={(item) => {
-        setRecentIds(goToRecents.push(item.key.replace(/^recent:/, '')));
+        // Enter on a search is the user's start; a search is not a place to remember.
+        if (item.key.startsWith('search:') && onScreen && q) requestSearchStart(onScreen.bucket, onScreen.prefix, q);
+        else setRecentIds(goToRecents.push(item.key.replace(/^recent:/, '')));
         onClose();
       }}
       onClose={onClose}

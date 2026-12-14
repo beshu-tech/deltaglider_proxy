@@ -88,6 +88,22 @@ export function pathFolders(path: { bucket: string; prefix: string; partial: str
   return ids.flatMap((id) => pathItem(id, objectsHref) ?? []);
 }
 
+/** Search Bucket… of the folder on screen; with a query, the search for it. Null away from a bucket. */
+export function searchItem(
+  where: { bucket: string; prefix: string } | null,
+  query: string,
+  searchHref: (bucket: string, prefix: string, q: string) => string,
+): GoToItem | null {
+  if (!where) return null;
+  const q = query.trim();
+  return item(`search:${where.bucket}/${where.prefix}`, {
+    label: q ? `Search Bucket for “${q}”` : 'Search Bucket…',
+    detail: `${where.bucket}/${where.prefix}`,
+    href: searchHref(where.bucket, where.prefix, q),
+    icon: 'search',
+  });
+}
+
 const SECTIONS: Array<{ id: string; title: string; prefix: string }> = [
   { id: 'buckets', title: 'Buckets', prefix: 'bucket:' },
   { id: 'settings', title: 'Settings', prefix: 'settings:' },
@@ -97,7 +113,7 @@ const SECTIONS: Array<{ id: string; title: string; prefix: string }> = [
 ];
 
 /** The sections a query shows: Recent and the pages with no query; else the best matches of each kind. */
-export function goToSections(query: string, items: GoToItem[], recentIds: readonly string[], folders: GoToItem[] = []): GoToSection[] {
+export function goToSections(query: string, items: GoToItem[], recentIds: readonly string[], folders: GoToItem[] = [], search: GoToItem | null = null): GoToSection[] {
   const q = query.trim();
   const out: GoToSection[] = [];
   if (folders.length > 0) out.push({ id: 'folders', title: 'Folders', items: folders });
@@ -124,6 +140,8 @@ export function goToSections(query: string, items: GoToItem[], recentIds: readon
   }
   // With a query the section of the best match comes first, so Enter opens it.
   out.push(...matched.sort((a, b) => b.best - a.best).map((m) => m.section));
+  // After the places: Enter opens it when no name matches.
+  if (search) out.push({ id: 'search', title: 'Search', items: [search] });
   // A refused listing says so under any query: an empty list would read as "no users".
   const signIn = items.filter((i) => i.id.startsWith('signin:'));
   if (signIn.length > 0) out.push({ id: 'signin', title: 'Users, Groups and Backends', items: signIn });

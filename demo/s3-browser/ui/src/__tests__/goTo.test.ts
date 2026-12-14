@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { goToCount, goToItems, goToSections, parsePathQuery, pathFolders, pathItem, type GoToSources } from '../next/goTo';
+import { goToCount, goToItems, goToSections, parsePathQuery, pathFolders, pathItem, searchItem, type GoToSources } from '../next/goTo';
 import { isGoToKey } from '../next/shortcuts';
 import { CLASSIC_NOTE } from '../next/settingsNav';
 
@@ -131,5 +131,23 @@ describe('path go-to', () => {
     const r = goToSections('', items, ['path:photos/2024/']);
     expect(r[0]).toMatchObject({ title: 'Recent', items: [expect.objectContaining({ label: 'photos/2024/', key: 'recent:path:photos/2024/' })] });
     expect(pathItem('bucket:photos', objectsHref)).toBeNull();
+  });
+});
+
+describe('Search Bucket… in Go To', () => {
+  const searchHref = (b: string, p: string, q: string) => `/_/browse/${b}/${p}?ui=next&view=search${q ? `&find=${q}` : ''}`;
+  test('only on a bucket; with a text, the search for it', () => {
+    expect(searchItem(null, 'x', searchHref)).toBeNull();
+    expect(searchItem({ bucket: 'releases', prefix: 'v1/' }, '', searchHref)).toMatchObject({ label: 'Search Bucket…', detail: 'releases/v1/', href: '/_/browse/releases/v1/?ui=next&view=search' });
+    expect(searchItem({ bucket: 'releases', prefix: '' }, ' arm ', searchHref)).toMatchObject({ label: 'Search Bucket for “arm”', href: '/_/browse/releases/?ui=next&view=search&find=arm' });
+  });
+
+  test('the search comes after the places, so Enter opens a place that matches and the search otherwise', () => {
+    const search = searchItem({ bucket: 'releases', prefix: '' }, 'pho', searchHref);
+    expect(titles(goToSections('pho', goToItems(src()), [], [], search))).toEqual(['Buckets', 'Search']);
+    const none = searchItem({ bucket: 'releases', prefix: '' }, 'zzz', searchHref);
+    const sections = goToSections('zzz', goToItems(src()), [], [], none);
+    expect(titles(sections)).toEqual(['Search']);
+    expect(goToCount(sections)).toBe('1 result');
   });
 });

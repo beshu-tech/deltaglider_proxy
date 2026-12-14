@@ -12,6 +12,7 @@ import { json, mockFetch } from '../test/fetchMock';
 import { DELETER, showObjects } from '../test/objectsPage';
 import { renderWithQuery } from '../test/render';
 import { queryClient } from '../queries/client';
+import { clearSearchStart, wantsSearchStart } from '../next/searchView';
 
 const ADMIN: WhoamiResponse = { mode: 'iam', user: { ...DELETER.user!, is_admin: true } };
 let http: ReturnType<typeof mockFetch>;
@@ -251,4 +252,29 @@ test('a path with no such child says so', async () => {
   await user.keyboard('releases/zz');
   expect(await within(palette()).findByText('No folder in “releases/” has a name that starts with “zz”')).toBeInTheDocument();
   expect(within(palette()).getByRole('status')).toHaveTextContent('No results');
+});
+
+test('on a bucket, Go To offers Search Bucket… for the folder; Enter there starts the search for the text', async () => {
+  window.history.pushState({}, '', '/_/browse/releases/v1/?ui=next');
+  try {
+    clearSearchStart();
+    const navigate = vi.fn();
+    showObjects(DELETER, { s3: { prefix: 'v1/' }, props: { navigate } });
+    const user = userEvent.setup();
+    await screen.findByRole('table');
+    await user.keyboard('{Control>}k{/Control}');
+    const search = await within(palette()).findByRole('group', { name: 'Search' });
+    expect(within(search).getByRole('option', { name: /^Search Bucket…/ })).toBeInTheDocument();
+    await user.keyboard('linux');
+    const option = within(within(palette()).getByRole('group', { name: 'Search' })).getByRole('option', { name: /^Search Bucket for “linux”/ });
+    expect(option).toHaveTextContent('releases/v1/');
+    // No bucket or page matches: the search is the first row, so Enter opens it.
+    await waitFor(() => expect(within(palette()).getByRole('combobox').getAttribute('aria-activedescendant')).toBe(option.id));
+    await user.keyboard('{Enter}');
+    expect(navigate).toHaveBeenCalledWith('/_/browse/releases/v1/?ui=next&view=search&find=linux');
+    expect(wantsSearchStart('releases', 'v1/', 'linux')).toBe(true);
+  } finally {
+    clearSearchStart();
+    window.history.pushState({}, '', '/');
+  }
 });
