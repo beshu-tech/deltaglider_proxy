@@ -856,3 +856,184 @@ async fn version_check_on_s3(server: TestServer) -> (String, String) {
     assert_eq!(job["job"]["objects_skipped_changed"], 1, "{job}");
     (bucket, dir)
 }
+
+/// A proxy with a filesystem backend `local-disk` and a MinIO backend
+/// `minio`, `default` the default, and the bucket `other` that exists only
+/// on the other backend and has no route: the router finds it there.
+async fn two_backends(default: &str, other: &str) -> (TestServer, tempfile::TempDir) {
+    let data = tempfile::TempDir::new().unwrap();
+    let local = data.path().join("local");
+    let first = common::unique_bucket("dd-first");
+    if default == "local-disk" {
+        let minio = common::minio_client().await;
+        minio.create_bucket().bucket(other).send().await.unwrap();
+    } else {
+        std::fs::create_dir_all(local.join(other)).unwrap();
+    }
+    let doc = format!(
+        "access:\n  access_key_id: {ak}\n  secret_access_key: {sk}\n\
+         storage:\n  backends:\n    - name: local-disk\n      type: filesystem\n      path: {local}\n    \
+         - name: minio\n      type: s3\n      endpoint: \"{ep}\"\n      region: us-east-1\n      \
+         force_path_style: true\n      access_key_id: {mak}\n      secret_access_key: {msk}\n  \
+         default_backend: {default}\n\
+         advanced:\n  listen_addr: {listen}\n  bootstrap_password_hash: \"{hash}\"\n",
+        ak = common::TEST_ACCESS_KEY,
+        sk = common::TEST_SECRET_KEY,
+        local = local.display(),
+        ep = common::minio_endpoint_url(),
+        mak = common::MINIO_ACCESS_KEY,
+        msk = common::MINIO_SECRET_KEY,
+        listen = common::LISTEN_ADDR_PLACEHOLDER,
+        hash = common::TEST_BOOTSTRAP_PASSWORD_HASH,
+    );
+    let server = TestServer::from_config_document(
+        &doc,
+        tempfile::TempDir::new().unwrap(),
+        (common::TEST_ACCESS_KEY, common::TEST_SECRET_KEY),
+        &first,
+        Vec::new(),
+    )
+    .await;
+    (server, data)
+}
+
+/// What the browser sends for `keys` of `bucket`: the listed ETags and times.
+async fn listed_versions(server: &TestServer, bucket: &str, keys: &[&str]) -> (Value, Value) {
+    let page = server
+        .s3_client()
+        .await
+        .list_objects_v2()
+        .bucket(bucket)
+        .send()
+        .await
+        .unwrap();
+    let (mut etags, mut modified) = (serde_json::Map::new(), serde_json::Map::new());
+    for o in page.contents() {
+        let key = o.key().unwrap();
+        if keys.contains(&key) {
+            etags.insert(key.into(), json!(o.e_tag().unwrap()));
+            modified.insert(
+                key.into(),
+                json!(o.last_modified().unwrap().to_millis().unwrap()),
+            );
+        }
+    }
+    assert_eq!(etags.len(), keys.len(), "{etags:?}");
+    (Value::Object(etags), Value::Object(modified))
+}
+
+/// The version check follows the backend that really holds the bucket, not
+/// the default: a bucket on MinIO behind a filesystem default compares
+/// MinIO's LastModified, so a listed object goes (#216).
+#[tokio::test]
+async fn the_version_check_follows_the_bucket_on_s3_behind_a_filesystem_default() {
+    skip_unless_minio!();
+    let bucket = common::unique_bucket("dd-on-s3");
+    let (server, _data) = two_backends("local-disk", &bucket).await;
+    let ep = server.endpoint();
+    let http = server.http();
+    put(&http, &ep, &bucket, "a.txt", b"a".to_vec()).await;
+    let (etags, modified) = listed_versions(&server, &bucket, &["a.txt"]).await;
+    let admin = admin_http_client(&ep).await;
+    let (id, _) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["a.txt"], "etags": etags, "modified": modified, "delay_secs": 1, "expected": 1 }),
+    )
+    .await;
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    assert_eq!(etag_of(&http, &ep, &bucket, "a.txt").await, None, "{job}");
+    assert_eq!(job["job"]["objects_skipped_changed"], 0, "{job}");
+}
+
+/// The other way: a bucket on the filesystem behind a MinIO default compares
+/// `created_at` to the millisecond, so a same-bytes rewrite in the same
+/// second as the listed version is kept (#216).
+#[tokio::test]
+async fn the_version_check_follows_the_bucket_on_the_filesystem_behind_an_s3_default() {
+    skip_unless_minio!();
+    let bucket = common::unique_bucket("dd-on-fs");
+    let (server, _data) = two_backends("minio", &bucket).await;
+    let ep = server.endpoint();
+    let http = server.http();
+    // Two writes in one second: start early in a second.
+    let (etags, modified) = loop {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .subsec_millis();
+        if ms > 300 {
+            tokio::time::sleep(Duration::from_millis(u64::from(1_010 - ms))).await;
+        }
+        put(&http, &ep, &bucket, "a.txt", b"same".to_vec()).await;
+        let seen = listed_versions(&server, &bucket, &["a.txt"]).await;
+        put(&http, &ep, &bucket, "a.txt", b"same".to_vec()).await;
+        let now = listed_versions(&server, &bucket, &["a.txt"]).await;
+        let (was, is) = (
+            seen.1["a.txt"].as_i64().unwrap(),
+            now.1["a.txt"].as_i64().unwrap(),
+        );
+        assert_ne!(was, is, "the listing shows created_at to the millisecond");
+        if was / 1000 == is / 1000 {
+            break seen;
+        }
+    };
+    let admin = admin_http_client(&ep).await;
+    let (id, _) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["a.txt"], "etags": etags, "modified": modified, "delay_secs": 1, "expected": 1 }),
+    )
+    .await;
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    assert!(
+        etag_of(&http, &ep, &bucket, "a.txt").await.is_some(),
+        "the rewrite was deleted: {job}"
+    );
+    assert_eq!(job["job"]["objects_skipped_changed"], 1, "{job}");
+}
+
+/// Delta objects on S3: the listing shows each object's own ETag and time
+/// (its listing facts), so a listed delta goes and a same-bytes rewrite of
+/// one during the delay is kept (#216).
+#[tokio::test]
+async fn on_s3_the_version_check_matches_delta_objects() {
+    skip_unless_minio!();
+    let server = TestServer::s3().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let http = server.http();
+    let dir = format!("dd-delta-{}", unix_now());
+    let base = common::generate_binary(100_000, 42);
+    let variant = common::mutate_binary(&base, 0.01);
+    let (first, second) = (format!("{dir}/base.zip"), format!("{dir}/v1.zip"));
+    for (key, body) in [(&first, base), (&second, variant.clone())] {
+        let resp = http
+            .put(format!("{ep}/{bucket}/{key}"))
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.headers()["x-amz-storage-type"], "delta", "{key}");
+    }
+    let (etags, modified) = listed_versions(&server, &bucket, &[&first, &second]).await;
+    let admin = admin_http_client(&ep).await;
+    let (id, _) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": [first, second], "etags": etags, "modified": modified, "delay_secs": 2, "expected": 2 }),
+    )
+    .await;
+    // A later second: S3's LastModified of the rewrite is not the listed second.
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    put(&http, &ep, &bucket, &second, variant).await;
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    assert_eq!(etag_of(&http, &ep, &bucket, &first).await, None, "{job}");
+    assert!(
+        etag_of(&http, &ep, &bucket, &second).await.is_some(),
+        "{job}"
+    );
+    assert_eq!(job["job"]["objects_done"], 1, "{job}");
+    assert_eq!(job["job"]["objects_skipped_changed"], 1, "{job}");
+}

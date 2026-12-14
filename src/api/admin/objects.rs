@@ -499,6 +499,24 @@ pub struct DeleteJobRequest {
     pub request_id: Option<String>,
 }
 
+/// Pure: whether a LIST of the bucket at `home` shows the backend's
+/// LastModified (S3) rather than `created_at` (filesystem); `None` when the
+/// router could not tell or the backend is not in the config.
+fn lists_backend_time(
+    home: &crate::storage::BucketHome,
+    config: &crate::config::Config,
+) -> Option<bool> {
+    use crate::storage::BucketHome;
+    let name = match home {
+        BucketHome::Backend(name) => name.clone(),
+        BucketHome::Default => config.default_backend_name(),
+        BucketHome::Undetermined => return None,
+    };
+    config
+        .backend_by_name(&name)
+        .map(|b| matches!(b, crate::config::BackendConfig::S3 { .. }))
+}
+
 /// The longest request id of a delete start.
 const MAX_REQUEST_ID_LEN: usize = 64;
 
@@ -604,15 +622,19 @@ pub(crate) async fn start_delete_job(
             )));
         }
     }
-    // An S3 LIST shows the backend's LastModified; the filesystem shows `created_at`.
-    let listed_backend_time = matches!(
-        state
-            .config
-            .read()
-            .await
-            .effective_backend_for_bucket(&bucket),
-        Some((_, crate::config::BackendConfig::S3 { .. }))
-    );
+    let home = {
+        use crate::storage::StorageBackend as _;
+        let engine = state.s3_state.engine.load_full();
+        engine.storage().bucket_home(&bucket).await
+    };
+    let listed_backend_time =
+        lists_backend_time(&home, &*state.config.read().await).ok_or_else(|| {
+            AdminError::unavailable(format!(
+                "the backend of bucket '{}' could not be determined (a backend did not answer); \
+                 nothing was deleted",
+                &*bucket
+            ))
+        })?;
     let params = DeleteParams {
         prefixes: req.prefixes.iter().map(|p| p.to_string()).collect(),
         keys: req.keys.iter().map(|k| k.to_string()).collect(),
@@ -2362,5 +2384,43 @@ mod tests {
                 assert!(engine.head("b", key).await.is_err(), "{key} is deleted");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod listed_time_tests {
+    use super::lists_backend_time;
+    use crate::storage::BucketHome;
+
+    fn config(default: &str) -> crate::config::Config {
+        crate::config::Config::from_yaml_str(&format!(
+            "storage:\n  backends:\n    - name: local-disk\n      type: filesystem\n      path: /tmp/x\n    \
+             - name: hetzner-fsn1\n      type: s3\n      endpoint: \"https://s3.example\"\n      \
+             region: us-east-1\n      access_key_id: a\n      secret_access_key: b\n  \
+             default_backend: {default}\n"
+        ))
+        .unwrap()
+    }
+
+    /// The bucket's real home decides, not the default; an unknown home or
+    /// backend gives no answer (the start is refused).
+    #[test]
+    fn the_listed_time_follows_the_bucket_home() {
+        let home = |name: &str| BucketHome::Backend(name.into());
+        for default in ["local-disk", "hetzner-fsn1"] {
+            let c = config(default);
+            assert_eq!(lists_backend_time(&home("hetzner-fsn1"), &c), Some(true));
+            assert_eq!(lists_backend_time(&home("local-disk"), &c), Some(false));
+            assert_eq!(lists_backend_time(&home("gone"), &c), None);
+            assert_eq!(lists_backend_time(&BucketHome::Undetermined, &c), None);
+        }
+        assert_eq!(
+            lists_backend_time(&BucketHome::Default, &config("local-disk")),
+            Some(false)
+        );
+        assert_eq!(
+            lists_backend_time(&BucketHome::Default, &config("hetzner-fsn1")),
+            Some(true)
+        );
     }
 }
