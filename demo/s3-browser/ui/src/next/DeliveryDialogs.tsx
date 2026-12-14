@@ -7,6 +7,7 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { Callout, DialogStatus } from './DialogParts';
 import {
+  ATTEMPTS_CAPTION,
   EVENT_KINDS,
   KIND_TEXT,
   destinationEffect,
@@ -219,7 +220,7 @@ const TUNING: Array<{ field: TuningField; label: string; caption: string; placeh
   { field: 'tick', label: 'Check Every', caption: 'How often the proxy looks for events to send. At least 1s', placeholder: '10s' },
   { field: 'batchSize', label: 'Batch Size', caption: 'Events taken per batch, from 1 to 500. A check takes more batches while they come back full', placeholder: '50' },
   { field: 'requestTimeout', label: 'Request Timeout', caption: 'The time each request may take. At least 500ms', placeholder: '5s' },
-  { field: 'maxAttempts', label: 'Attempts', caption: 'Tries before an event fails. While delivery is on, a failed event leaves the Event Log after 24h, or after Keep Delivered Events For when that is longer. Requeue in the Event Log gives it one more try', placeholder: '8' },
+  { field: 'maxAttempts', label: 'Attempts', caption: ATTEMPTS_CAPTION, placeholder: '8' },
   { field: 'retryBase', label: 'First Retry After', caption: 'The wait before the second try. It doubles with each try', placeholder: '5s' },
   { field: 'retryMax', label: 'Longest Retry Wait', caption: 'The wait between tries never grows above this', placeholder: '5m' },
   { field: 'staleClaimAfter', label: 'Take Again After', caption: 'An event that a check took and did not settle in this time is taken again, such as after a crash', placeholder: '60s' },

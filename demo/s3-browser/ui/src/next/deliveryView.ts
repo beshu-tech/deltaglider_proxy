@@ -3,6 +3,7 @@
 import { EMPTY_FORM, EVENT_KINDS, type EventDeliveryWire, type EventDestinationWire } from '../components/webhookDeliveryPayload';
 import { durationSeconds } from '../components/jobs/humanDuration';
 import { globError } from '../components/jobs/lifecycleText';
+import { needsAllowLocal } from './outboundAddress';
 import { fieldSentence } from './usersView';
 
 /** What the section GET sends in place of a stored secret; sent back, the server puts the stored value in its place by destination name and field. */
@@ -83,40 +84,21 @@ export const isActive = (s: Pick<DeliverySettings, 'enabled' | 'destinations'>) 
 export function sendSubtitle(s: Pick<DeliverySettings, 'enabled' | 'destinations'>): string {
   const live = s.destinations.some(hasTarget);
   if (s.enabled) return live ? 'Events go to the destinations that select them' : 'No destination has a receiver, so no event is sent';
-  return live ? 'No event is sent' : 'Add a destination first';
+  if (live) return 'No event is sent';
+  return s.destinations.length > 0 ? 'No destination has a receiver: give one a URL or a Slack connection first' : 'Add a destination first';
 }
 
 /** What the destination list says of delivery, in the server's terms (event_delivery.rs deliver_*, settle). */
 export const DESTINATIONS_CAPTION =
-  'A webhook gets a POST of the deltaglider.event.v1 JSON of each event; Slack gets a message. An event counts as delivered when every destination that selects it took it: a webhook or a Slack Incoming Webhook answered with a 2xx status, and a Slack bot token post got "ok": true. A redirect counts as a failure. A failed post gets another try later, until Attempts are used up. An error that no retry can fix, such as a refused address or an invalid header, fails the event at once. A crash can post an event twice, so receivers should ignore a repeated event id. Requests carry no signature: to let a receiver check them, add a header such as Authorization';
+  'A webhook gets a POST of the deltaglider.event.v1 JSON of each event; Slack gets a message. An event counts as delivered when every destination that selects it took it: a webhook or a Slack Incoming Webhook answered with a 2xx status, and a Slack bot token post got "ok": true. A redirect counts as a failure. A failed post gets another try later, until Attempts are used up. An error that no retry can fix, such as a URL that the address rule refuses or an invalid header, fails the event at once. A name that resolves to a refused address fails when the post connects, and gets its other tries. A crash can post an event twice, so receivers should ignore a repeated event id. Requests carry no signature: to let a receiver check them, add a header such as Authorization';
+
+/** The Attempts caption (event_delivery.rs prune_outbox: the failed prune counts from occurred_at, above no listener cursor, in prune_batch rounds). */
+export const ATTEMPTS_CAPTION =
+  'Tries before an event fails. While delivery is on, a failed event leaves the Event Log 24h after the write that made it, or after Keep Delivered Events For when that is longer. It stays while Prune Batch is 0, and while event-driven replication did not read it yet. Requeue in the Event Log gives it one more try';
 
 const ENV_REF = /^\$\{env:([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$/;
 /** The variable name of a `${env:NAME}` value, or null. The GET does not mask such a value (config/mod.rs redact). */
 const envRefName = (v: string | undefined) => ENV_REF.exec((v ?? '').trim())?.[1] ?? null;
-
-const LOCAL_NAMES = ['localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback'];
-const LOCAL_SUFFIXES = ['.internal', '.local', '.localdomain'];
-function privateIp(host: string): boolean {
-  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 0 || a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-  }
-  return host === '::1' || host === '::' || /^f[cd][0-9a-f]{0,2}:/.test(host);
-}
-
-/** Does the server refuse this URL without allow_local (security.rs check_host)? Close to its rule; the server decides. */
-function needsAllowLocal(raw: string): boolean {
-  let u: URL;
-  try {
-    u = new URL(raw.trim());
-  } catch {
-    return false;
-  }
-  if (u.protocol === 'http:') return true;
-  const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
-  return LOCAL_NAMES.includes(host) || LOCAL_SUFFIXES.some((x) => host.endsWith(x)) || privateIp(host);
-}
 
 /** The destinations whose URL needs Allow Local Receivers; a masked Slack URL is not known, so the server checks it. */
 export function localReceivers(ds: readonly Destination[]): string[] {
@@ -313,8 +295,8 @@ export function destinationErrors(f: DestinationForm, held: Destination | null, 
   else if (held && name !== held.name && keptSecrets(f).length > 0) {
     out.name = `The proxy keeps stored secrets by destination name. To rename it, type ${keptSecrets(f).join(', ')} again`;
   }
-  // A stored ${env:NAME} value is kept as it is: the proxy reads the variable.
-  const keptEnv = (value: string) => envRefName(value) !== null && value.trim() === (held?.url ?? '').trim();
+  // A ${env:NAME} value goes as written: the server resolves it, or refuses a name off its allowlist.
+  const keptEnv = (value: string) => envRefName(value) !== null;
   if (f.type === 'webhook') {
     const url = f.url.trim();
     if (!url) out.url = 'Enter the URL that receives the events';
@@ -322,8 +304,9 @@ export function destinationErrors(f: DestinationForm, held: Destination | null, 
       /* kept */
     } else if (!URL_RE.test(url)) out.url = 'Enter an http:// or https:// URL';
     else if (!allowLocal && needsAllowLocal(url)) out.url = 'Use a public https:// address, or turn on Allow Local Receivers';
-    const first = Object.values(headerErrors(f.headers))[0];
-    if (first) out.headers = first;
+    const rows = headerErrors(f.headers);
+    const said = f.headers.flatMap((h, i) => (rows[h.id] ? [`Header ${i + 1}: ${rows[h.id]}`] : []));
+    if (said.length > 0) out.headers = said.join('. ');
   } else if (f.slackConnect === 'webhook') {
     if (!keeps(f.slackUrlStored, f.slackUrl) && !keptEnv(f.slackUrl)) {
       if (!f.slackUrl.trim()) out.slackUrl = 'Enter the Incoming Webhook URL';
@@ -366,16 +349,16 @@ export function withoutDestination(cur: readonly Destination[], held: Destinatio
   return cur.filter((_, j) => j !== i);
 }
 
-/** The error of each header row, by row id, in row order; a repeated name marks the later row. */
+/** The error of each header row, by row id, lower case to follow "Header N: "; a repeated name marks the later row. */
 export function headerErrors(headers: readonly HeaderForm[]): Record<string, string> {
   const out: Record<string, string> = {};
   const seen = new Set<string>();
   for (const h of headers) {
     const name = h.name.trim();
-    if (!HEADER_NAME_RE.test(name)) out[h.id] = `Header name "${name}" is not valid: use letters, digits and - only`;
-    else if (!h.stored && h.value.trim() === '') out[h.id] = `Enter a value for header ${name}`;
-    else if (/[\r\n]/.test(h.value)) out[h.id] = `The value of header ${name} has a line break`;
-    else if (seen.has(name.toLowerCase())) out[h.id] = 'Two headers have the same name';
+    if (!HEADER_NAME_RE.test(name)) out[h.id] = `name "${name}" is not valid: use letters, digits and - only`;
+    else if (!h.stored && h.value.trim() === '') out[h.id] = 'enter a value';
+    else if (/[\r\n]/.test(h.value)) out[h.id] = 'the value has a line break';
+    else if (seen.has(name.toLowerCase())) out[h.id] = 'another header has this name';
     seen.add(name.toLowerCase());
   }
   return out;
@@ -383,7 +366,9 @@ export function headerErrors(headers: readonly HeaderForm[]): Record<string, str
 
 /** Why `withDestination` or `withoutDestination` gave null against the list now: a name taken in the meantime, or a changed or gone destination. */
 export function whyNotApplied(cur: readonly Destination[], held: Destination | null, next: Destination): string {
-  if (cur.some((d) => d.name === next.name && d.name !== held?.name)) return `Another destination named ${next.name} exists now, so nothing was saved. Choose another name`;
+  if (cur.some((d) => d.name === next.name && d.name !== held?.name)) {
+    return `A destination named ${next.name} exists now, so nothing was saved: another admin added it, or an earlier save of yours went through. Look at the list, then choose another name if needed`;
+  }
   return 'The destination changed or was removed in the meantime, so nothing was saved';
 }
 

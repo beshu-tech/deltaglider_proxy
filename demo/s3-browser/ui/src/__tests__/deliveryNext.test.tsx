@@ -117,7 +117,7 @@ test('a save after a change elsewhere is refused, keeps the dialog, and writes n
   stored = { body: { event_delivery: { enabled: true, destinations: [{ ...HOOK, url: 'https://changed.example/' }, BOT] } }, version: 2 };
   await user.type(within(dialog).getByRole('textbox', { name: 'Prefix' }), 'app/');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-  expect(await within(dialog).findByText(/The advanced settings changed in another tab or by another admin, so nothing was saved/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/The advanced settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved/)).toBeInTheDocument();
   expect((stored.body.event_delivery as { destinations: Array<{ url?: string }> }).destinations[0].url).toBe('https://changed.example/');
 });
 
@@ -208,7 +208,7 @@ test('Tuning after a change elsewhere never sends a field the user did not chang
   const dialog = await tuneAttempts(user, '3');
   stored = { body: { event_delivery: { ...delivery(), batch_size: 77 } }, version: 2 };
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-  expect(await within(dialog).findByText(/The advanced settings changed/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/The advanced settings changed after you opened Delivery Tuning: in another tab, by another admin or by an earlier save of yours\. Nothing was saved/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(puts()).toHaveLength(2));
   expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v1"']);
@@ -244,7 +244,7 @@ test('a field error is tied to its field; a bad header row is marked', async () 
   const name = within(dialog).getByRole('textbox', { name: 'Header Name 1' });
   await user.type(name, 'Bad Name');
   expect(name).toHaveAttribute('aria-invalid', 'true');
-  expect(document.getElementById(name.getAttribute('aria-describedby') ?? '')).toHaveTextContent(/Header name "Bad Name" is not valid/);
+  expect(document.getElementById(name.getAttribute('aria-describedby') ?? '')).toHaveTextContent(/Header 1: name "Bad Name" is not valid/);
   await user.click(within(dialog).getByRole('button', { name: 'Add Header' }));
   expect(within(dialog).getByRole('textbox', { name: 'Header Name 2' })).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Remove Header 2' })).toBeInTheDocument();
@@ -264,14 +264,62 @@ test('Allow Local Receivers cannot go off while a destination needs it, and says
   expect(puts()).toHaveLength(0);
 });
 
-test('a refusal that names a Slack URL shows no path of it', async () => {
+const SLACK_TEXT = 'event_delivery.destinations[ops-slack].url "http://hooks.slack.com/services/T0/B0/SECRETPATH" is refused by the outbound-URL policy. Set event_delivery.allow_local: true';
+
+test('Allow Local off that the server refuses says it in the page words, never the server text', async () => {
   const user = userEvent.setup();
   stored = { body: { event_delivery: { enabled: true, allow_local: true, destinations: [HOOK, { name: 'ops-slack', type: 'slack', url: MASK }] } }, version: 1 };
-  http.on('PUT', ADVANCED, json({ ok: false, error: 'event_delivery.destinations[ops-slack].url "http://hooks.slack.com/services/T0/B0/SECRETPATH" is refused by the outbound-URL policy' }));
+  http.on('PUT', ADVANCED, json({ ok: false, error: SLACK_TEXT }));
   view();
   await user.click(await screen.findByRole('switch', { name: /Allow Local Receivers/ }));
+  expect(await screen.findByText('A destination still posts to http:// or a local address. Change or remove it, then turn this off')).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/SECRETPATH|Set event_delivery/);
+});
+
+test('a refusal from a list write shows no path of a URL in it', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', ADVANCED, json({ error: SLACK_TEXT }, 400));
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Delete Destination…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Delete Destination ci-hook?' });
+  await user.click(within(ask).getByRole('button', { name: 'Delete' }));
+  expect(await within(ask).findByText(/hooks\.slack\.com\/…/)).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain('SECRETPATH');
+});
+
+test('the warnings of a saved list write show no path of a URL in them', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', ADVANCED, (req) => {
+    stored = { body: mergePatch(stored.body, req.body) as Record<string, unknown>, version: stored.version + 1 };
+    return json({ ok: true, warnings: [SLACK_TEXT], requires_restart: false });
+  });
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Delete Destination…' }));
+  await user.click(within(await screen.findByRole('alertdialog', { name: 'Delete Destination ci-hook?' })).getByRole('button', { name: 'Delete' }));
   expect(await screen.findByText(/hooks\.slack\.com\/…/)).toBeInTheDocument();
   expect(document.body.textContent).not.toContain('SECRETPATH');
+});
+
+test('while a switch saves, the list and the tuning cannot start another write', async () => {
+  const user = userEvent.setup();
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  stored = { body: { event_delivery: { enabled: true, allow_local: true, destinations: [HOOK, BOT] } }, version: 1 };
+  http.on('PUT', ADVANCED, (req) => () => gate.then(() => sectionPut(req)));
+  view();
+  await user.click(await screen.findByRole('switch', { name: /Allow Local Receivers/ }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect(screen.getByRole('button', { name: 'Add Destination…' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: /Delivery Tuning/ })).toBeDisabled();
+  expect(screen.getByRole('switch', { name: /Send Events/ })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'ci-hook Menu' }));
+  const menu = await screen.findByRole('menu');
+  expect(within(menu).getByRole('menuitem', { name: 'Edit Destination…' })).toHaveAttribute('aria-disabled', 'true');
+  expect(within(menu).getByRole('menuitem', { name: 'Delete Destination…' })).toHaveAttribute('aria-disabled', 'true');
+  await user.keyboard('{Escape}');
+  release();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add Destination…' })).toBeEnabled());
+  expect(delivery().allow_local).toBe(false);
 });
 
 test('a lost answer reads the settings again and says the save may have gone through', async () => {
@@ -291,7 +339,7 @@ test('the Attempts and Slack URL captions say what the server does', async () =>
   view();
   await user.click(await screen.findByRole('button', { name: /Delivery Tuning/ }));
   const tuning = await screen.findByRole('dialog', { name: 'Delivery Tuning' });
-  expect(within(tuning).getByText(/While delivery is on, a failed event leaves the Event Log after 24h, or after Keep Delivered Events For when that is longer/)).toBeInTheDocument();
+  expect(within(tuning).getByText(/While delivery is on, a failed event leaves the Event Log 24h after the write that made it, or after Keep Delivered Events For when that is longer\. It stays while Prune Batch is 0/)).toBeInTheDocument();
   expect(tuning).not.toHaveTextContent(/A failed event stays in the Event Log/);
   await user.click(within(tuning).getByRole('button', { name: 'Cancel' }));
   await user.click(await screen.findByRole('button', { name: 'Add Destination…' }));
@@ -310,7 +358,7 @@ test('an Add whose name another admin took in the meantime says so and keeps the
   await user.type(within(dialog).getByRole('textbox', { name: 'URL' }), 'https://b.example/in');
   stored = { body: { event_delivery: { ...delivery(), destinations: [HOOK, BOT, { name: 'webhook', type: 'webhook', url: 'https://c.example/' }] } }, version: 2 };
   await user.click(within(dialog).getByRole('button', { name: 'Add Destination' }));
-  expect(await within(dialog).findByText(/The advanced settings changed in another tab or by another admin, so nothing was saved/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/The advanced settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved/)).toBeInTheDocument();
   expect(await within(dialog).findByText('Another destination has this name')).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Add Destination' })).toBeDisabled();
   expect(puts()).toHaveLength(1);

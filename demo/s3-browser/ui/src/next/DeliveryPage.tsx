@@ -55,8 +55,11 @@ const ADVANCED_KEY = [...qk.config(), 'section', 'advanced'] as const;
 const STORAGE_KEY = [...qk.config(), 'section', 'storage'] as const;
 const PATH = 'integrations/event-delivery';
 
-const CHANGED = 'The advanced settings changed in another tab or by another admin, so nothing was saved. Look again, then retry';
-const TUNING_CHANGED = 'The advanced settings changed in another tab or by another admin, so nothing was saved. Cancel, open Delivery Tuning again, then retry';
+const CHANGED = 'The advanced settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved. Look again, then retry';
+const TUNING_CHANGED =
+  'The advanced settings changed after you opened Delivery Tuning: in another tab, by another admin or by an earlier save of yours. Nothing was saved. Cancel, open Delivery Tuning again, then retry';
+// The server refusal names the URL and advises a YAML field; the page says it in its own words.
+const LOCAL_REFUSED = 'A destination still posts to http:// or a local address. Change or remove it, then turn this off';
 const LOST = 'The proxy did not answer, so the change may have been saved. Look at the settings, then retry if needed';
 
 /** No answer came: a network failure or a gateway error. The write may have been stored. */
@@ -72,8 +75,12 @@ function shownError(e: unknown, changed: string): unknown {
   return e;
 }
 
-/** A refusal in an answer, with its URLs cut. */
-const shownAnswer = <A extends WriteAnswer | void>(answer: A): A => (answer && answer.ok === false && answer.error ? { ...answer, error: scrubUrls(answer.error) } : answer);
+/** Every server text of an answer, with its URLs cut. */
+function shownAnswer<A extends WriteAnswer | void>(answer: A): A {
+  if (!answer) return answer;
+  const cut = (t: string | null | undefined) => (t ? scrubUrls(t) : t);
+  return { ...answer, error: cut(answer.error), persist_error: cut(answer.persist_error), warnings: answer.warnings?.map(scrubUrls), restart_reasons: answer.restart_reasons?.map(scrubUrls) };
+}
 
 /** What the storage section says of event-driven replication, the other reader of the event log. */
 function replicationFacts(body: StorageSectionBody | null | undefined): ReplicationFacts | null {
@@ -119,7 +126,20 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
   // The version in the cache when the write starts: a toast Retry runs after a refetch and must send the new one.
   const shownVersion = () => qc.getQueryData<{ version: string | null }>(ADVANCED_KEY)?.version ?? null;
   const enabledSetting = useInstantSetting(settings.enabled, page, (value: boolean) => applyPart({ enabled: value }, shownVersion()), `The proxy did not turn delivery ${settings.enabled ? 'off' : 'on'}`);
-  const localSetting = useInstantSetting(settings.allowLocal, page, (value: boolean) => applyPart({ allow_local: value }, shownVersion()), 'The proxy did not change the address rule');
+  const localSetting = useInstantSetting(
+    settings.allowLocal,
+    page,
+    async (value: boolean) => {
+      const answer = await applyPart({ allow_local: value }, shownVersion()).catch((e: unknown) => {
+        if (!value && e instanceof ApiError && (e.status === 400 || e.status === 422)) throw new Error(LOCAL_REFUSED);
+        throw e;
+      });
+      return !value && answer && answer.ok === false ? { ...answer, error: LOCAL_REFUSED } : answer;
+    },
+    'The proxy did not change the address rule',
+  );
+  // A switch write has no dialog to hold the page: the list and the tuning wait for it, or their save would meet its 409.
+  const switching = enabledSetting.isPending || localSetting.isPending;
 
   const heading = (
     <header className="next-pagehead">
@@ -146,11 +166,11 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
   const target = sectionListTarget<Destination[], AdvancedBody>(qc, 'advanced', (body) => body?.event_delivery?.destinations ?? [], (list) => ({ event_delivery: { destinations: list } }));
   /**
    * A list write from the list the page shows, with its version: a change elsewhere refuses it, the page reads
-   * again and the user looks again. Each write sits behind a dialog, so two never overlap.
+   * again and the user looks again. Its dialog holds the page, and it cannot start while a switch saves.
    */
   const saveList = async (change: (cur: Destination[]) => Destination[] | null, saved: string, gone: () => string): Promise<void> => {
     try {
-      page.report(await writeList(target, { value: destinations, version: data.version }, change));
+      page.report(shownAnswer(await writeList(target, { value: destinations, version: data.version }, change)));
     } catch (e) {
       throw e instanceof EditGoneError ? new Error(gone()) : shownError(e, CHANGED);
     } finally {
@@ -180,6 +200,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
     : needLocal.length > 0
       ? `${needLocal.join(', ')} ${needLocal.length === 1 ? 'posts' : 'post'} to http:// or a local address: change or remove ${needLocal.length === 1 ? 'it' : 'them'} before you turn this off`
       : 'URLs on http:// and on private and loopback addresses are allowed. Cloud-metadata and link-local addresses stay refused';
+  // A toast Retry repeats the action the user confirmed, so it does not ask again.
   const setEnabled = (value: boolean) =>
     setAsk(
       value
@@ -234,7 +255,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
           title="Send Events"
           subtitle={sendSubtitle({ enabled: enabledSetting.value, destinations })}
           isSelected={enabledSetting.value}
-          isDisabled={!enabledSetting.value && !live}
+          isDisabled={localSetting.isPending || (!enabledSetting.value && !live)}
           isPending={enabledSetting.isPending}
           status={enabledSetting.status}
           onChange={setEnabled}
@@ -243,12 +264,12 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
           title="Allow Local Receivers"
           subtitle={localSubtitle}
           isSelected={localSetting.value}
-          isDisabled={localSetting.value && needLocal.length > 0}
+          isDisabled={enabledSetting.isPending || (localSetting.value && needLocal.length > 0)}
           isPending={localSetting.isPending}
           status={localSetting.status}
           onChange={setLocal}
         />
-        <ButtonRow title="Delivery Tuning" subtitle={tuningSummary(settings)} onPress={() => setTuning({ settings, version: data.version })} />
+        <ButtonRow title="Delivery Tuning" subtitle={tuningSummary(settings)} isDisabled={switching} onPress={() => setTuning({ settings, version: data.version })} />
       </BoxedGroup>
 
       <BoxedGroup
@@ -273,14 +294,14 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
                 label={`${d.name} Menu`}
                 icon="more"
                 sections={[
-                  [{ id: 'edit', label: 'Edit Destination…', onAction: () => setEdit({ held: d }) }],
-                  [{ id: 'delete', label: 'Delete Destination…', onAction: () => askDelete(d) }],
+                  [{ id: 'edit', label: 'Edit Destination…', isDisabled: switching, onAction: () => setEdit({ held: d }) }],
+                  [{ id: 'delete', label: 'Delete Destination…', isDisabled: switching, onAction: () => askDelete(d) }],
                 ]}
               />
             }
           />
         ))}
-        <ActionRow icon="add" label="Add Destination…" onPress={() => setEdit({ held: null })} />
+        <ActionRow icon="add" label="Add Destination…" isDisabled={switching} onPress={() => setEdit({ held: null })} />
       </BoxedGroup>
       <p className="next-caption">These settings and the event log belong to this proxy instance. Each instance sends the events of the writes it served, with its own settings</p>
 

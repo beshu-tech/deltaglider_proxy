@@ -13,6 +13,7 @@ import {
   hasTarget,
   isActive,
   keptSecrets,
+  ATTEMPTS_CAPTION,
   localReceivers,
   maskedUrl,
   offEffect,
@@ -43,7 +44,7 @@ const FACTS = {
   atLeastOnce: 'event_delivery.rs:878-882, 1112-1121: a webhook post is settled with its batch; a crash before the settle posts it again after the stale claim (receivers deduplicate on event.id); a Slack success is saved right after its post',
   order: 'event_delivery.rs:803-812, 990-1022: rows are claimed oldest first; the posts of one object run in order; 8 objects at once, 1 post at a time with a Slack destination',
   retry: 'event_delivery.rs:1189-1214: the next try waits retry_base doubled per attempt, at most retry_max; after max_attempts the event is failed',
-  permanent: 'event_delivery.rs:362-371, 1094-1098: an SSRF refusal, an invalid URL or header, or a config fault fails the event at once (no retry)',
+  permanent: 'event_delivery.rs:362-371, 1094-1098: an SSRF refusal of the URL, an invalid URL or header, or a config fault fails the event at once (no retry); event_delivery.rs:559-562: a name that resolves to a refused address fails at connect, a send error that is retried',
   success: 'event_delivery.rs:563-569, 592-595, 625-631, 33-43: a webhook or an Incoming Webhook counts a 2xx; chat.postMessage counts {"ok": true}; the body of the answer is not read; security.rs:569: redirects are not followed, so a 3xx is a failure',
   delivered: 'event_delivery.rs:1122-1177: an event is delivered when every destination that selects it took it; a retry skips the destinations that took it; with no destination that selects it, it is consumed as delivered',
   dedupe: 'event_delivery.rs:165-193: two destinations that post to the same receiver (same webhook URL or Slack channel) get one post, the first',
@@ -55,7 +56,7 @@ const FACTS = {
   noSignature: 'event_delivery.rs:534-571: a webhook request carries the JSON body, user-agent and the static headers; it has no signature',
   payload: 'event_delivery.rs:65-69, 503-511; event_outbox.rs:174-191; api/handlers/object_helpers.rs:357-375: the body is {schema: deltaglider.event.v1, event} with id, kind, bucket, key, source, times, attempts, claimed_by, the last error (it can name the host of another destination), and for an upload the size, storage type and ETag; a delete has no size or ETag; no user name and no client address',
   off: 'event_delivery.rs:666-674, 705-743; event_outbox.rs:939-970, 1470-1484: while delivery is off a check deletes the events that were never tried (and delivered ones) up to the floor: with replication off, up to a replication cursor active in the last hour, else everything; with it on, up to its active cursor, nothing without one; tried events stay. A new write appends its event only while a reader exists: delivery active, a replication rule on, or a cursor active in the last hour',
-  failedStay: 'event_delivery.rs:719-743: the inactive prune never deletes a failed or retrying event; event_delivery.rs:62, 936-946: while delivery is on, failed events age out after max(delivered_retention, 24h), unless prune_batch is 0',
+  failedStay: 'event_delivery.rs:719-743: the inactive prune never deletes a failed or retrying event; event_delivery.rs:62, 913-946: while delivery is on, failed events age out max(delivered_retention, 24h) after occurred_at (event_outbox.rs:273-276), never above the active listener cursor, and not at all when prune_batch is 0',
   noTest: 'api/admin/mod.rs and demo.rs:316-329: the admin API has no test-delivery route; the event-outbox routes are list, requeue and purge-failed',
   requeue: 'event_outbox.rs:789-829: a requeue sets a failed event pending, due now; it keeps its attempts, so one more failure fails it again; it posts the stored event (same id) to the destinations that did not take it',
   perNode: 'config_db/jobs_db.rs (deltaglider_jobs.db, never synced) holds the event log; api/admin/config/write.rs applies the YAML of this instance only; each instance appends and sends the events of the writes it served',
@@ -184,9 +185,9 @@ describe('deliveryView: the destination form keeps stored secrets out of the for
     expect(errs({ url: 'http://10.0.0.5/hook' }).url).toMatch(/Allow Local Receivers/);
     expect(errs({ url: 'http://10.0.0.5/hook' }, true).url).toBeUndefined();
     expect(errs({ url: 'https://a.example', headers: [{ id: 'x', name: 'Bad Name', value: 'v', stored: false }] }).headers).toMatch(/not valid/);
-    expect(errs({ url: 'https://a.example', headers: [{ id: 'x', name: 'X-Key', value: '', stored: false }] }).headers).toMatch(/Enter a value/);
+    expect(errs({ url: 'https://a.example', headers: [{ id: 'x', name: 'X-Key', value: '', stored: false }] }).headers).toMatch(/Header 1: enter a value/);
     expect(errs({ url: 'https://a.example', headers: [{ id: 'x', name: 'X-Key', value: '', stored: true }] }).headers).toBeUndefined();
-    expect(errs({ url: 'https://a.example', headers: [{ id: 'x', name: 'A', value: '1', stored: false }, { id: 'y', name: 'a', value: '2', stored: false }] }).headers).toMatch(/same name/);
+    expect(errs({ url: 'https://a.example', headers: [{ id: 'x', name: 'A', value: '1', stored: false }, { id: 'y', name: 'a', value: '2', stored: false }] }).headers).toBe('Header 2: another header has this name');
     expect(errs({ type: 'slack', slackConnect: 'bot' }).channel).toMatch(/Enter a channel/);
     expect(errs({ type: 'slack', slackConnect: 'bot', channel: '#x' }).botToken).toMatch(/bot token/);
     expect(errs({ type: 'slack', slackConnect: 'webhook' }).slackUrl).toMatch(/Incoming Webhook URL/);
@@ -268,7 +269,7 @@ describe('deliveryView: what a change does (server facts in each row)', () => {
     [['ssrf'], 'allow local says what it opens and what stays refused', () => allowLocalOnEffect(), true, false,
       [/http:\/\/ URLs, to private and loopback addresses, and to localhost and names that end in \.internal, \.local or \.localdomain/, /Cloud-metadata and link-local addresses stay refused/], []],
     [['success', 'permanent', 'retry', 'atLeastOnce', 'noSignature', 'delivered'], 'the destinations caption', () => ({ lines: [DESTINATIONS_CAPTION], warn: false, destructive: false }), false, false,
-      [/a webhook or a Slack Incoming Webhook answered with a 2xx status, and a Slack bot token post got "ok": true/, /A redirect counts as a failure/, /gets another try later, until Attempts are used up/, /An error that no retry can fix, such as a refused address or an invalid header, fails the event at once/, /ignore a repeated event id/, /no signature/],
+      [/a webhook or a Slack Incoming Webhook answered with a 2xx status, and a Slack bot token post got "ok": true/, /A redirect counts as a failure/, /gets another try later, until Attempts are used up/, /An error that no retry can fix, such as a URL that the address rule refuses or an invalid header, fails the event at once/, /ignore a repeated event id/, /no signature/],
       [/2xx status;/]],
     [['prune'], 'a lower count limit says how fast a check prunes', () => tuningEffect({ ...tuningFormOf(settingsOf(undefined)), deliveredMaxRows: '500' }, settingsOf(undefined)), false, false,
       [/Delivered events over 500 leave the Event Log while delivery is on, at most 5,000 per check/], [/from the next check on/]],
@@ -319,11 +320,14 @@ describe('deliveryView: tuning', () => {
 });
 
 describe('deliveryView: review fixes', () => {
-  test('a stored ${env:NAME} value can be kept; a new one is checked as a URL', () => {
+  test('a ${env:NAME} value, stored or new, is left to the server (its allowlist decides)', () => {
     holds('envRef');
     const held = hook({ url: '${env:HOOK_URL}' });
     expect(destinationErrors(destinationFormOf(held), held, [], false).url).toBeUndefined();
-    expect(destinationErrors({ ...destinationFormOf(null), url: '${env:OTHER}' }, null, [], false).url).toMatch(/http/);
+    expect(destinationErrors({ ...destinationFormOf(null), url: '${env:OTHER}' }, null, [], false).url).toBeUndefined();
+    expect(destinationErrors({ ...destinationFormOf(null), url: '${env:OTHER:-https://a.example/}' }, null, [], false).url).toBeUndefined();
+    expect(destinationErrors({ ...destinationFormOf(null), type: 'slack', slackUrl: '${env:NEW_SLACK}' }, null, [], false).slackUrl).toBeUndefined();
+    expect(destinationErrors({ ...destinationFormOf(null), url: '${env:bad name}' }, null, [], false).url).toMatch(/http/);
     const slack = slackHook({ url: '${env:SLACK_URL}' });
     const f = destinationFormOf(slack);
     expect(f.slackUrlStored).toBe(false);
@@ -341,7 +345,7 @@ describe('deliveryView: review fixes', () => {
     expect(destinationOf({ ...h, headers: [{ ...h.headers[0], value: '  ' }] }).headers).toEqual({ Authorization: SECRET_MASK });
     expect(keptSecrets({ ...h, headers: [{ ...h.headers[0], value: '  ' }] })).toEqual(['the value of header Authorization']);
     const n = { ...destinationFormOf(null), url: 'https://a.example', headers: [{ id: 'x', name: 'X-Key', value: '  ', stored: false }] };
-    expect(destinationErrors(n, null, [], false).headers).toMatch(/Enter a value/);
+    expect(destinationErrors(n, null, [], false).headers).toMatch(/Header 1: enter a value/);
   });
 
   test('without Allow Local Receivers the form refuses what the server refuses', () => {
@@ -352,6 +356,23 @@ describe('deliveryView: review fixes', () => {
     expect(errs('https://hooks.example.com/x')).toBeUndefined();
     expect(errs('https://172.32.0.1/x')).toBeUndefined();
     expect(errs('https://localhost/x', true)).toBeUndefined();
+  });
+
+  test('every range the server refuses needs Allow Local Receivers, and no other', () => {
+    holds('ssrf');
+    const needs = (url: string) => localReceivers([hook({ name: 'x', url })]).length === 1;
+    for (const u of [
+      'https://100.64.0.1/', 'https://100.101.102.103/', 'https://100.127.255.254/', 'https://198.18.0.1/', 'https://198.19.255.1/',
+      'https://192.0.0.8/', 'https://192.0.2.1/', 'https://198.51.100.7/', 'https://203.0.113.9/', 'https://224.0.0.1/', 'https://239.1.2.3/',
+      'https://255.255.255.255/', 'https://0.1.2.3/', 'https://169.254.10.1/',
+      'https://[::ffff:10.0.0.1]/', 'https://[::10.0.0.1]/', 'https://[64:ff9b::a00:1]/', 'https://[64:ff9b:1::1]/', 'https://[2002:a00:1::]/',
+      'https://[2001:0:0:0:0:0:f5ff:fffe]/', 'https://[fd00::1]/', 'https://[fc00::1]/', 'https://[fe80::1]/', 'https://[ff02::1]/', 'https://[::]/',
+      'https://10.0.0.5.nip.io/', 'https://hook.10.0.0.5.example.com/', 'https://app-10-0-0-5.sslip.io/', 'https://0a000005.nip.io/', 'https://--1.sslip.io/',
+      'https://metadata/',
+    ])
+      expect(needs(u), u).toBe(true);
+    for (const u of ['https://[fc1::1]/', 'https://100.128.0.1/', 'https://100.63.0.1/', 'https://198.20.0.1/', 'https://8.8.8.8/', 'https://[2001:db8::1]/', 'https://[2002:808:808::]/', 'https://1.2.3.example.com/', 'https://app-10-0-0-5.example.com/', 'https://0a000005.example.com/', 'https://hooks.example.com/'])
+      expect(needs(u), u).toBe(false);
   });
 
   test('the destinations that need Allow Local Receivers, by name', () => {
@@ -370,8 +391,9 @@ describe('deliveryView: review fixes', () => {
     holds('byName');
     const a = hook();
     const taken = [a, hook({ name: 'webhook', url: 'https://c.example/' })];
-    expect(whyNotApplied(taken, null, hook({ name: 'webhook' }))).toBe('Another destination named webhook exists now, so nothing was saved. Choose another name');
-    expect(whyNotApplied(taken, a, hook({ name: 'webhook' }))).toBe('Another destination named webhook exists now, so nothing was saved. Choose another name');
+    const taken2 = 'A destination named webhook exists now, so nothing was saved: another admin added it, or an earlier save of yours went through. Look at the list, then choose another name if needed';
+    expect(whyNotApplied(taken, null, hook({ name: 'webhook' }))).toBe(taken2);
+    expect(whyNotApplied(taken, a, hook({ name: 'webhook' }))).toBe(taken2);
     expect(whyNotApplied([], a, a)).toBe('The destination changed or was removed in the meantime, so nothing was saved');
   });
 
@@ -381,6 +403,22 @@ describe('deliveryView: review fixes', () => {
     expect(sendSubtitle({ enabled: true, destinations: [hook({ url: '' })] })).toBe('No destination has a receiver, so no event is sent');
     expect(sendSubtitle({ enabled: false, destinations: [hook()] })).toBe('No event is sent');
     expect(sendSubtitle({ enabled: false, destinations: [] })).toBe('Add a destination first');
+    expect(sendSubtitle({ enabled: false, destinations: [hook({ url: '' })] })).toBe('No destination has a receiver: give one a URL or a Slack connection first');
+  });
+
+  test('the header caption names every bad row', () => {
+    const f = { ...destinationFormOf(null), url: 'https://a.example', headers: [
+      { id: 'a', name: 'Bad Name', value: 'x', stored: false },
+      { id: 'b', name: 'X-Ok', value: 'y', stored: false },
+      { id: 'c', name: 'X-Empty', value: '', stored: false },
+    ] };
+    expect(destinationErrors(f, null, [], false).headers).toBe('Header 1: name "Bad Name" is not valid: use letters, digits and - only. Header 3: enter a value');
+  });
+
+  test('the captions of Attempts and of the list say when a failed event leaves and which errors are retried', () => {
+    holds('failedStay', 'permanent');
+    expect(ATTEMPTS_CAPTION).toBe('Tries before an event fails. While delivery is on, a failed event leaves the Event Log 24h after the write that made it, or after Keep Delivered Events For when that is longer. It stays while Prune Batch is 0, and while event-driven replication did not read it yet. Requeue in the Event Log gives it one more try');
+    expect(DESTINATIONS_CAPTION).toMatch(/An error that no retry can fix, such as a URL that the address rule refuses or an invalid header, fails the event at once\. A name that resolves to a refused address fails when the post connects, and gets its other tries/);
   });
 });
 
