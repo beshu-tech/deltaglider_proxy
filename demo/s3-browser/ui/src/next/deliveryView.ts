@@ -1,0 +1,557 @@
+// Pure logic of Settings › Event Delivery on the new interface: settings, destination forms, list edits, rows and the words of each change. No React, no I/O.
+// Server facts (file:line) are in deliveryView.test.ts, which drives the text tests from them.
+import { EMPTY_FORM, EVENT_KINDS, type EventDeliveryWire, type EventDestinationWire } from '../components/webhookDeliveryPayload';
+import { durationSeconds } from '../components/jobs/humanDuration';
+import { globError } from '../components/jobs/lifecycleText';
+import { fieldSentence } from './usersView';
+
+/** What the section GET sends in place of a stored secret; sent back, the server puts the stored value in its place by destination name and field. */
+export const SECRET_MASK = '__redacted__';
+
+export type EventKind = (typeof EVENT_KINDS)[number];
+export type Destination = EventDestinationWire;
+export { EVENT_KINDS };
+
+export const KIND_TEXT: Record<EventKind, string> = {
+  ObjectCreated: 'Object created',
+  ObjectDeleted: 'Object deleted',
+  ObjectCopied: 'Object copied',
+  ReplicationObjectCopied: 'Copied by replication',
+  LifecycleTransitioned: 'Copied by lifecycle',
+  LifecycleExpired: 'Deleted by lifecycle',
+};
+
+// ── Settings ─────────────────────────────────────────────────────
+
+export interface DeliverySettings {
+  enabled: boolean;
+  allowLocal: boolean;
+  destinations: Destination[];
+  tick: string;
+  batchSize: number;
+  requestTimeout: string;
+  maxAttempts: number;
+  retryBase: string;
+  retryMax: string;
+  staleClaimAfter: string;
+  deliveredRetention: string;
+  deliveredMaxRows: number;
+  pruneBatch: number;
+}
+
+/** The settings with the server defaults filled in (EventDeliveryConfig::default; the GET leaves out a default section). */
+export function settingsOf(w: EventDeliveryWire | undefined): DeliverySettings {
+  const d = EMPTY_FORM;
+  const e = w ?? {};
+  return {
+    enabled: e.enabled ?? d.enabled,
+    allowLocal: e.allow_local ?? d.allow_local,
+    destinations: e.destinations ?? [],
+    tick: e.tick_interval ?? d.tick_interval,
+    batchSize: e.batch_size ?? d.batch_size,
+    requestTimeout: e.request_timeout ?? d.request_timeout,
+    maxAttempts: e.max_attempts ?? d.max_attempts,
+    retryBase: e.retry_base ?? d.retry_base,
+    retryMax: e.retry_max ?? d.retry_max,
+    staleClaimAfter: e.stale_claim_after ?? d.stale_claim_after,
+    deliveredRetention: e.delivered_retention ?? d.delivered_retention,
+    deliveredMaxRows: e.delivered_max_rows ?? d.delivered_max_rows,
+    pruneBatch: e.prune_batch ?? d.prune_batch,
+  };
+}
+
+/** The duration the dispatcher uses: an invalid one falls back to the default, a short one to the minimum (background.rs parse_duration_or). */
+function effective(raw: string, fallback: string, minSecs: number, minText: string): string {
+  const secs = durationSeconds(raw.trim());
+  if (secs === null) return fallback;
+  return secs < minSecs ? minText : raw.trim();
+}
+export const effectiveTick = (s: Pick<DeliverySettings, 'tick'>) => effective(s.tick, '10s', 1, '1s');
+
+/** Does a destination name a place to post (EventDestination::target)? A delivery with none is inactive. */
+export function hasTarget(d: Destination): boolean {
+  const has = (v: string | undefined) => (v ?? '').trim() !== '';
+  const [u, c, t] = [has(d.url), has(d.channel), has(d.bot_token)];
+  if (d.type === 'webhook') return u && !c && !t;
+  if (Object.keys(d.headers ?? {}).length > 0) return false;
+  return (u && !c && !t) || (!u && c && t);
+}
+
+export const isActive = (s: Pick<DeliverySettings, 'enabled' | 'destinations'>) => s.enabled && s.destinations.some(hasTarget);
+
+// ── Rows ─────────────────────────────────────────────────────────
+
+/** A URL for a list: scheme, host and port; a path or query can hold a token, so it shows as "/…". Credentials in the URL never show. */
+export function maskedUrl(raw: string | undefined): string {
+  const text = (raw ?? '').trim();
+  if (text === SECRET_MASK) return 'Stored URL';
+  try {
+    const u = new URL(text);
+    const rest = u.pathname.replace(/^\/+|\/+$/g, '') !== '' || u.search !== '' || u.hash !== '';
+    return `${u.protocol}//${u.host}${rest ? '/…' : ''}`;
+  } catch {
+    return 'Not a valid URL';
+  }
+}
+
+/** The host a webhook posts to (host and port), or null. */
+export function urlHost(raw: string | undefined): string | null {
+  try {
+    return new URL((raw ?? '').trim()).host || null;
+  } catch {
+    return null;
+  }
+}
+
+export type SlackConnect = 'webhook' | 'bot';
+const slackConnectOf = (d: Destination): SlackConnect => (d.type === 'slack' && !(d.url ?? '').trim() && ((d.channel ?? '').trim() || (d.bot_token ?? '').trim()) ? 'bot' : 'webhook');
+
+/** Where a destination posts, in words a list may show. */
+export function receiverText(d: Destination): string {
+  if (d.type === 'webhook') return `Webhook ${maskedUrl(d.url)}`;
+  return slackConnectOf(d) === 'bot' ? `Slack channel ${(d.channel ?? '').trim()}` : 'Slack Incoming Webhook';
+}
+
+export function kindsText(events: readonly string[] | undefined): string {
+  const list = EVENT_KINDS.filter((k) => (events ?? []).includes(k));
+  return list.length === 0 ? 'Every kind of event' : list.map((k) => KIND_TEXT[k]).join(', ');
+}
+
+export function objectsText(sel: Destination['select']): string {
+  const s = sel ?? {};
+  const bucket = (s.bucket ?? '').trim();
+  const prefix = s.prefix ?? '';
+  const where = bucket ? `Objects in ${prefix ? `${bucket}/${prefix}` : bucket}` : prefix ? `Objects under ${prefix} in every bucket` : 'Every object';
+  return (s.include?.length ?? 0) + (s.exclude?.length ?? 0) > 0 ? `${where} that its filters select` : where;
+}
+
+/** The lines of a destination row. */
+export function destinationLines(d: Destination): string[] {
+  const headers = Object.keys(d.headers ?? {});
+  return [
+    receiverText(d),
+    `${kindsText(d.events)} · ${objectsText(d.select)}`,
+    ...(d.type === 'webhook' && headers.length > 0 ? [`Headers ${headers.join(', ')} (values hidden)`] : []),
+  ];
+}
+
+export function tuningSummary(s: DeliverySettings): string {
+  return `${s.maxAttempts} ${s.maxAttempts === 1 ? 'attempt' : 'attempts'}, ${s.retryBase} to ${s.retryMax} between them, ${s.requestTimeout} timeout, a check every ${s.tick}`;
+}
+
+const MAX_ERROR_SHOWN = 300;
+/** A server error for the page: plain text, cut to a length a row can hold. */
+export function shortError(text: string): string {
+  const t = text.trim();
+  return t.length > MAX_ERROR_SHOWN ? `${t.slice(0, MAX_ERROR_SHOWN)}…` : t;
+}
+
+// ── Destination form ─────────────────────────────────────────────
+
+export interface HeaderForm {
+  id: string;
+  name: string;
+  /** Empty for a stored header: the server keeps its value. */
+  value: string;
+  /** The name came from the server with a stored value; it cannot be renamed (remove it and add a new one). */
+  stored: boolean;
+}
+
+export interface DestinationForm {
+  name: string;
+  type: 'webhook' | 'slack';
+  url: string;
+  headers: HeaderForm[];
+  slackConnect: SlackConnect;
+  /** Empty while `slackUrlStored` keeps the stored one. */
+  slackUrl: string;
+  slackUrlStored: boolean;
+  channel: string;
+  /** Empty while `botTokenStored` keeps the stored one. */
+  botToken: string;
+  botTokenStored: boolean;
+  username: string;
+  iconEmoji: string;
+  /** Empty = every kind. */
+  events: EventKind[];
+  bucket: string;
+  prefix: string;
+  include: string;
+  exclude: string;
+}
+
+const stored = (v: string | undefined) => v === SECRET_MASK;
+
+/** The form of a stored destination (null: a new one, named `<type>`, `<type>-2`, …). A stored secret never enters the form. */
+export function destinationFormOf(d: Destination | null, taken: readonly string[] = []): DestinationForm {
+  let name = d?.name ?? 'webhook';
+  for (let n = 2; !d && taken.includes(name); n++) name = `webhook-${n}`;
+  const slack = d?.type === 'slack';
+  const sel = d?.select ?? {};
+  return {
+    name,
+    type: slack ? 'slack' : 'webhook',
+    url: !slack ? (d?.url ?? '') : '',
+    headers: Object.entries(d?.headers ?? {}).map(([h, v], i) => ({ id: `h${i}`, name: h, value: stored(v) ? '' : v, stored: stored(v) })),
+    slackConnect: d ? slackConnectOf(d) : 'webhook',
+    slackUrl: slack && !stored(d?.url) ? (d?.url ?? '') : '',
+    slackUrlStored: slack && stored(d?.url),
+    channel: d?.channel ?? '',
+    botToken: stored(d?.bot_token) ? '' : (d?.bot_token ?? ''),
+    botTokenStored: stored(d?.bot_token),
+    username: d?.username ?? '',
+    iconEmoji: d?.icon_emoji ?? '',
+    events: EVENT_KINDS.filter((k) => (d?.events ?? []).includes(k)),
+    bucket: sel.bucket ?? '',
+    prefix: sel.prefix ?? '',
+    include: (sel.include ?? []).join('\n'),
+    exclude: (sel.exclude ?? []).join('\n'),
+  };
+}
+
+const lines = (text: string) => text.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+
+/** The destination the form saves. A stored secret that the form leaves empty goes back as the mask, so the server keeps it. */
+export function destinationOf(f: DestinationForm): Destination {
+  const out: Destination = { name: f.name.trim(), type: f.type };
+  const opt = (v: string) => v.trim() || undefined;
+  if (f.type === 'webhook') {
+    out.url = f.url.trim();
+    if (f.headers.length > 0) out.headers = Object.fromEntries(f.headers.map((h) => [h.name.trim(), h.stored && h.value === '' ? SECRET_MASK : h.value]));
+  } else if (f.slackConnect === 'webhook') {
+    out.url = f.slackUrlStored && f.slackUrl === '' ? SECRET_MASK : f.slackUrl.trim();
+    if (opt(f.username)) out.username = opt(f.username);
+    if (opt(f.iconEmoji)) out.icon_emoji = opt(f.iconEmoji);
+  } else {
+    out.channel = f.channel.trim();
+    out.bot_token = f.botTokenStored && f.botToken === '' ? SECRET_MASK : f.botToken.trim();
+  }
+  if (f.events.length > 0) out.events = EVENT_KINDS.filter((k) => f.events.includes(k));
+  const select: NonNullable<Destination['select']> = {};
+  if (opt(f.bucket)) select.bucket = opt(f.bucket);
+  if (f.prefix) select.prefix = f.prefix;
+  if (lines(f.include).length > 0) select.include = lines(f.include);
+  if (lines(f.exclude).length > 0) select.exclude = lines(f.exclude);
+  if (Object.keys(select).length > 0) out.select = select;
+  return out;
+}
+
+export type DestinationField = 'name' | 'url' | 'headers' | 'slackUrl' | 'channel' | 'botToken' | 'include' | 'exclude';
+
+const NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const URL_RE = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
+const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/** The stored secrets that the save still sends as the mask (the server finds them by the destination name). */
+export function keptSecrets(f: DestinationForm): string[] {
+  if (f.type === 'webhook') return f.headers.filter((h) => h.stored && h.value === '').map((h) => `the value of header ${h.name}`);
+  if (f.slackConnect === 'webhook') return f.slackUrlStored && f.slackUrl === '' ? ['the Incoming Webhook URL'] : [];
+  return f.botTokenStored && f.botToken === '' ? ['the bot token'] : [];
+}
+
+/** The field errors (the server's checks: config_sections.rs destination_errors, and the URL policy of allow_local). */
+export function destinationErrors(f: DestinationForm, held: Destination | null, others: readonly string[], allowLocal: boolean): Partial<Record<DestinationField, string>> {
+  const out: Partial<Record<DestinationField, string>> = {};
+  const name = f.name.trim();
+  if (!NAME_RE.test(name)) out.name = 'Use 1 to 64 letters, digits, ".", "_" or "-"';
+  else if (others.includes(name)) out.name = 'Another destination has this name';
+  else if (held && name !== held.name && keptSecrets(f).length > 0) {
+    out.name = `The proxy keeps stored secrets by destination name. To rename it, type ${keptSecrets(f).join(', ')} again`;
+  }
+  if (f.type === 'webhook') {
+    const url = f.url.trim();
+    if (!url) out.url = 'Enter the URL that receives the events';
+    else if (!URL_RE.test(url)) out.url = 'Enter an http:// or https:// URL';
+    else if (!allowLocal && /^http:\/\//i.test(url)) out.url = 'Use https://, or turn on Allow Local Receivers';
+    const names = f.headers.map((h) => h.name.trim().toLowerCase());
+    for (const h of f.headers) {
+      if (!HEADER_NAME_RE.test(h.name.trim())) out.headers = `Header name "${h.name.trim()}" is not valid: use letters, digits and - only`;
+      else if (!h.stored && h.value === '') out.headers = `Enter a value for header ${h.name.trim()}`;
+      else if (/[\r\n]/.test(h.value)) out.headers = `The value of header ${h.name.trim()} has a line break`;
+    }
+    if (!out.headers && new Set(names).size !== names.length) out.headers = 'Two headers have the same name';
+  } else if (f.slackConnect === 'webhook') {
+    if (!f.slackUrlStored || f.slackUrl !== '') {
+      if (!f.slackUrl.trim()) out.slackUrl = 'Enter the Incoming Webhook URL';
+      else if (!URL_RE.test(f.slackUrl.trim())) out.slackUrl = 'Enter the https:// URL that Slack made';
+      else if (!allowLocal && /^http:\/\//i.test(f.slackUrl.trim())) out.slackUrl = 'Use https://, or turn on Allow Local Receivers';
+    }
+  } else {
+    if (!f.channel.trim()) out.channel = 'Enter a channel, such as #deploys or C0123ABC';
+    if (!f.botTokenStored && !f.botToken.trim()) out.botToken = 'Enter the bot token';
+  }
+  const bad = (text: string) => lines(text).map((g) => globError(g)).find(Boolean);
+  const inc = bad(f.include);
+  const exc = bad(f.exclude);
+  if (inc) out.include = fieldSentence(inc);
+  if (exc) out.exclude = fieldSentence(exc);
+  return out;
+}
+
+// ── List edits ───────────────────────────────────────────────────
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The list after a dialog saved `next` over `held` (null: a new destination, added last). Null when the edit no
+ * longer applies: the held destination changed or is gone, or a new name is taken now. So a stale dialog never
+ * writes over another admin's change.
+ */
+export function withDestination(cur: readonly Destination[], held: Destination | null, next: Destination): Destination[] | null {
+  if (held === null) return cur.some((d) => d.name === next.name) ? null : [...cur, next];
+  const i = cur.findIndex((d) => d.name === held.name);
+  if (i < 0 || !same(cur[i], held)) return null;
+  if (next.name !== held.name && cur.some((d) => d.name === next.name)) return null;
+  return cur.map((d, j) => (j === i ? next : d));
+}
+
+/** The list without `held`; null when it changed or is gone. */
+export function withoutDestination(cur: readonly Destination[], held: Destination): Destination[] | null {
+  const i = cur.findIndex((d) => d.name === held.name);
+  if (i < 0 || !same(cur[i], held)) return null;
+  return cur.filter((_, j) => j !== i);
+}
+
+// ── What a change does ───────────────────────────────────────────
+
+export interface Effect {
+  lines: string[];
+  /** It sends data to a new place or can lose events: a warning before the save. */
+  warn: boolean;
+  /** It loses events: the verb is red. */
+  destructive: boolean;
+}
+
+/** What the page knows of event-driven replication, the other reader of the event log; null when it is not known. */
+export interface ReplicationFacts {
+  /** `storage.replication.enabled`. */
+  enabled: boolean;
+  /** An enabled rule exists. */
+  ruleOn: boolean;
+}
+
+export interface DeliveryContext {
+  settings: DeliverySettings;
+  /** Events that wait for their first try or a retry (the event log counts), or null. */
+  pending: number | null;
+  replication: ReplicationFacts | null;
+}
+
+const PAYLOAD = 'Each event names the bucket and the key of its object, with its size and ETag';
+const n = (v: number) => v.toLocaleString('en-US');
+
+/** What turning delivery off does to the events in the log and to new events. */
+export function offLines(ctx: Pick<DeliveryContext, 'settings' | 'replication'>): string[] {
+  const tick = effectiveTick(ctx.settings);
+  const r = ctx.replication;
+  const out = ['No event is sent while delivery is off'];
+  if (r === null) {
+    out.push('Events that were never tried are deleted when no replication rule reads them, from the next check on, and events of new writes are kept only while a replication rule reads them. Delivery does not send deleted events when it is on again');
+  } else if (!r.enabled) {
+    out.push(`Events that were never tried are deleted from the next check on (one every ${tick}), and events of new writes are not kept. Delivery does not send them when it is on again`);
+  } else if (r.ruleOn) {
+    out.push('Events that were never tried are deleted after event-driven replication reads them, and so are the events of new writes. Delivery does not send them when it is on again');
+  } else {
+    out.push('Events of new writes are not kept, so delivery never sends them. Events that wait now are kept, except those that event-driven replication read in the last hour');
+  }
+  out.push('Events that delivery tried before stay: a retrying event gets its next try when delivery is on, and a failed event stays in the Event Log');
+  return out;
+}
+
+export function offEffect(ctx: Pick<DeliveryContext, 'settings' | 'replication'>): Effect {
+  return { lines: offLines(ctx), warn: true, destructive: !(ctx.replication?.enabled === true && !ctx.replication.ruleOn) };
+}
+
+const listNames = (ds: readonly Destination[]) => ds.map((d) => d.name).join(', ');
+
+/** Turning delivery on sends the events that wait and every new event. */
+export function onEffect(ctx: DeliveryContext): Effect {
+  const live = ctx.settings.destinations.filter(hasTarget);
+  const waiting = ctx.pending === null ? 'the events that wait in the event log, and ' : ctx.pending === 0 ? '' : `the ${n(ctx.pending)} ${ctx.pending === 1 ? 'event' : 'events'} that wait in the event log, and `;
+  return {
+    lines: [`Delivery sends ${waiting}each new event to the destinations that select it: ${listNames(live)}`, PAYLOAD],
+    warn: true,
+    destructive: false,
+  };
+}
+
+export function allowLocalOnEffect(): Effect {
+  return {
+    lines: [
+      'The proxy then also sends events to http:// URLs and to private and loopback addresses, such as a service on this host or on your network',
+      'A wrong URL can then reach an internal service. Cloud-metadata addresses stay refused',
+    ],
+    warn: true,
+    destructive: false,
+  };
+}
+
+const kindsOf = (d: Destination) => (d.events && d.events.length > 0 ? EVENT_KINDS.filter((k) => d.events?.includes(k)) : [...EVENT_KINDS]);
+const sel = (d: Destination) => ({ bucket: (d.select?.bucket ?? '').trim(), prefix: d.select?.prefix ?? '', include: d.select?.include ?? [], exclude: d.select?.exclude ?? [] });
+
+/** True when `next` selects no event that `held` did not: every part of the selection is the same or narrower. */
+export function selectsNoMore(held: Destination, next: Destination): boolean {
+  const a = sel(held);
+  const b = sel(next);
+  const kinds = kindsOf(next).every((k) => kindsOf(held).includes(k));
+  const bucket = a.bucket === '' || a.bucket === b.bucket;
+  const prefix = b.prefix.startsWith(a.prefix);
+  const include = a.include.length === 0 || (b.include.length > 0 && b.include.every((g) => a.include.includes(g)));
+  const exclude = a.exclude.every((g) => b.exclude.includes(g));
+  return kinds && bucket && prefix && include && exclude;
+}
+
+/** What the post goes to: the same text for the same receiver (event_delivery.rs receiver()). */
+function receiverKey(d: Destination): string | null {
+  if (d.type === 'webhook') return d.url ? `webhook ${d.url.trim()}` : null;
+  if (slackConnectOf(d) === 'bot') return `channel ${(d.channel ?? '').trim()}`;
+  return null;
+}
+
+const OFF = 'Delivery is off, so nothing is sent until it is on';
+
+/** The effect of saving `next` over `held` (null: a new destination). */
+export function destinationEffect(held: Destination | null, next: Destination, ctx: DeliveryContext): Effect {
+  const out: string[] = [];
+  let warn = false;
+  const others = ctx.settings.destinations.filter((d) => d.name !== (held?.name ?? next.name));
+  const twin = receiverKey(next) && others.find((d) => receiverKey(d) === receiverKey(next));
+  const headersKept = next.type === 'webhook' ? Object.entries(next.headers ?? {}).filter(([, v]) => v === SECRET_MASK).map(([h]) => h) : [];
+  if (held === null) {
+    out.push(`Events that wait in the event log now and new events of ${kindsText(next.events).toLowerCase()} for ${objectsText(next.select).toLowerCase()} go to ${receiverText(next)}`, PAYLOAD);
+    warn = true;
+  } else {
+    const moved = receiverText(held) !== receiverText(next) || (next.type === 'webhook' && (held.url ?? '').trim() !== (next.url ?? '').trim()) || (next.type === 'slack' && next.url !== undefined && next.url !== SECRET_MASK);
+    if (moved) {
+      out.push(`Events of this destination go to ${receiverText(next)} from now, also the events that wait for a retry`, PAYLOAD);
+      warn = true;
+      const host = next.type === 'webhook' ? urlHost(next.url) : null;
+      if (host && headersKept.length > 0 && urlHost(held.url) !== host) {
+        out.push(`The stored values of ${headersKept.join(', ')} go to ${host} too. Type new values, or remove the headers, if ${host} must not get them`);
+      }
+    }
+    if (next.name !== held.name) {
+      out.push(`The proxy keeps the delivery state by name, so ${next.name} counts as a new receiver: an event that waits for a retry goes to it, also when ${held.name} took it`);
+      warn = true;
+    }
+    const selection = !same(kindsOf(held), kindsOf(next)) || !same(sel(held), sel(next));
+    if (selection) {
+      out.push(`From now it gets ${kindsText(next.events).toLowerCase()} for ${objectsText(next.select).toLowerCase()}`);
+      if (!selectsNoMore(held, next)) {
+        out.push('This can send events of more objects or kinds than before');
+        warn = true;
+      }
+    }
+  }
+  if (twin) out.push(`${twin.name} posts to the same receiver: an event that both select is posted once`);
+  if (out.length > 0 && !ctx.settings.enabled) out.push(OFF);
+  return { lines: out, warn, destructive: false };
+}
+
+/** The effect of deleting `held`: its waiting events are not sent to it; the last one stops delivery. */
+export function deleteEffect(held: Destination, ctx: DeliveryContext): Effect {
+  const rest = ctx.settings.destinations.filter((d) => d.name !== held.name);
+  const out = [
+    `No event goes to ${held.name} after this. Events that wait for it now are not sent to it`,
+    rest.some(hasTarget) ? 'An event that no other destination selects counts as delivered at its next try' : '',
+  ].filter(Boolean);
+  if (ctx.settings.enabled && !rest.some(hasTarget)) {
+    out.push('It is the last destination, so delivery stops');
+    return { lines: [...out, ...offLines(ctx).slice(1)], warn: true, destructive: true };
+  }
+  return { lines: out, warn: true, destructive: true };
+}
+
+// ── Tuning ───────────────────────────────────────────────────────
+
+export interface TuningForm {
+  tick: string;
+  batchSize: string;
+  requestTimeout: string;
+  maxAttempts: string;
+  retryBase: string;
+  retryMax: string;
+  staleClaimAfter: string;
+  deliveredRetention: string;
+  deliveredMaxRows: string;
+  pruneBatch: string;
+}
+export type TuningField = keyof TuningForm;
+
+export function tuningFormOf(s: DeliverySettings): TuningForm {
+  return {
+    tick: s.tick,
+    batchSize: String(s.batchSize),
+    requestTimeout: s.requestTimeout,
+    maxAttempts: String(s.maxAttempts),
+    retryBase: s.retryBase,
+    retryMax: s.retryMax,
+    staleClaimAfter: s.staleClaimAfter,
+    deliveredRetention: s.deliveredRetention,
+    deliveredMaxRows: String(s.deliveredMaxRows),
+    pruneBatch: String(s.pruneBatch),
+  };
+}
+
+const DURATIONS: Array<[TuningField, number]> = [['tick', 1], ['requestTimeout', 0.5], ['retryBase', 1], ['retryMax', 1], ['staleClaimAfter', 1], ['deliveredRetention', 0]];
+const INTEGERS: Array<[TuningField, number, number]> = [['batchSize', 1, 500], ['maxAttempts', 1, 1_000_000], ['deliveredMaxRows', 0, 4_294_967_295], ['pruneBatch', 0, 4_294_967_295]];
+
+const SUBSECOND: Record<string, number> = { ms: 1e-3, msec: 1e-3, millis: 1e-3, us: 1e-6, usec: 1e-6, µs: 1e-6, ns: 1e-9, nsec: 1e-9, nanos: 1e-9 };
+/** Seconds with the sub-second parts that durationSeconds counts as 0. */
+function preciseSeconds(text: string): number | null {
+  const whole = durationSeconds(text);
+  if (whole === null) return null;
+  let extra = 0;
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*([A-Za-zµ]+)/g)) extra += Number(m[1]) * (SUBSECOND[m[2]] ?? 0);
+  return whole + extra;
+}
+
+export function tuningErrors(f: TuningForm): Partial<Record<TuningField, string>> {
+  const out: Partial<Record<TuningField, string>> = {};
+  for (const [k, min] of DURATIONS) {
+    const secs = preciseSeconds(f[k].trim());
+    if (secs === null) out[k] = 'Enter a duration such as 30s, 5m or 24h';
+    else if (secs < min) out[k] = min === 0.5 ? 'Enter 500ms or more' : `Enter ${min}s or more`;
+  }
+  for (const [k, min, max] of INTEGERS) {
+    const t = f[k].trim();
+    if (!/^\d+$/.test(t) || Number(t) < min || Number(t) > max) out[k] = max === 500 ? `Enter a whole number from ${min} to ${max}` : `Enter a whole number of ${min} or more`;
+  }
+  return out;
+}
+
+/** The fields the dialog changed, as the section patch sends them. */
+export function tuningPatch(f: TuningForm, s: DeliverySettings): EventDeliveryWire {
+  const held = tuningFormOf(s);
+  const keys: Record<TuningField, keyof EventDeliveryWire> = {
+    tick: 'tick_interval',
+    batchSize: 'batch_size',
+    requestTimeout: 'request_timeout',
+    maxAttempts: 'max_attempts',
+    retryBase: 'retry_base',
+    retryMax: 'retry_max',
+    staleClaimAfter: 'stale_claim_after',
+    deliveredRetention: 'delivered_retention',
+    deliveredMaxRows: 'delivered_max_rows',
+    pruneBatch: 'prune_batch',
+  };
+  const out: Record<string, string | number> = {};
+  for (const k of Object.keys(keys) as TuningField[]) {
+    if (f[k].trim() === held[k].trim()) continue;
+    out[keys[k]] = INTEGERS.some(([i]) => i === k) ? Number(f[k].trim()) : f[k].trim();
+  }
+  return out as EventDeliveryWire;
+}
+
+/** What a tuning change does that a caption cannot say. */
+export function tuningEffect(f: TuningForm, s: DeliverySettings): Effect {
+  const out: string[] = [];
+  const attempts = Number(f.maxAttempts.trim());
+  if (Number.isFinite(attempts) && attempts < s.maxAttempts) out.push(`An event that failed ${attempts} or more times fails for good at its next failure`);
+  const keep = durationSeconds(f.deliveredRetention.trim());
+  const old = durationSeconds(s.deliveredRetention.trim());
+  if (keep !== null && keep > 0 && (old === null || old === 0 || keep < old)) out.push(`Delivered events older than ${f.deliveredRetention.trim()} leave the Event Log at the next check`);
+  const rows = Number(f.deliveredMaxRows.trim());
+  if (Number.isFinite(rows) && rows < s.deliveredMaxRows) out.push(`The Event Log keeps at most ${n(rows)} delivered events from the next check on`);
+  return { lines: out, warn: false, destructive: false };
+}
