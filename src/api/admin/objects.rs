@@ -1397,6 +1397,49 @@ pub async fn list_all(
 
 #[cfg(test)]
 mod tests {
+    fn list_actor(perms: &[(&str, &[&str], &[&str])]) -> super::BulkActor {
+        let perms = perms
+            .iter()
+            .map(|(effect, actions, resources)| crate::iam::Permission {
+                id: 0,
+                effect: effect.to_string(),
+                actions: actions.iter().map(|a| a.to_string()).collect(),
+                resources: resources.iter().map(|r| r.to_string()).collect(),
+                conditions: None,
+            })
+            .collect();
+        super::BulkActor::User {
+            user: std::sync::Arc::new(crate::iam::AuthenticatedUser::new("u", "AK", perms)),
+            context: Box::new(iam_rs::Context::new()),
+            rules: None,
+            client_ip: None,
+        }
+    }
+
+    /// A Deny of LIST on a folder under an allowed bucket: the folder walk
+    /// gets an empty folder, as an S3 LIST of `prefix=secret/` does.
+    #[test]
+    fn a_folder_that_a_deny_hides_lists_as_empty_as_for_s3() {
+        let actor = list_actor(&[
+            ("Allow", &["read", "list"], &["releases", "releases/*"]),
+            ("Deny", &["list"], &["releases/secret/*"]),
+        ]);
+        assert!(actor.may_list("releases", "secret/"));
+        assert!(actor.may_list("releases", "team/"));
+    }
+
+    /// A Deny of LIST on the bucket refuses every folder walk in it, even
+    /// under a folder that an Allow names, as an S3 LIST of it is refused.
+    #[test]
+    fn a_bucket_that_a_deny_refuses_refuses_every_folder_walk() {
+        let actor = list_actor(&[
+            ("Deny", &["list"], &["releases"]),
+            ("Allow", &["read", "list"], &["releases/team/*"]),
+        ]);
+        assert!(!actor.may_list("releases", "team/"));
+        assert!(!actor.may_list("releases", ""));
+    }
+
     /// An operator `deny` + `path_glob` refuses the key for a user session
     /// of the admin bulk endpoints (copy, move, delete, zip, delete jobs);
     /// an admin session is not held to the admission chain.
