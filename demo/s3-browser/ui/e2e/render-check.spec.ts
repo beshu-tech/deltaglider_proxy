@@ -4,7 +4,7 @@
  * backend detail, Edit Connection dialog, narrow sidebar; Users list, user
  * detail, New User dialog and its secret step, Add Permission Rule dialog; Groups list, group
  * detail, its dialogs and a rule-list conflict; Sessions, Audit Log and Event Log with their
- * confirmations) at 390, 730 and 1280 px,
+ * confirmations; Credentials & Mode and External Authentication with their dialogs) at 390, 730 and 1280 px,
  * in the light and the dark theme. A state fails on horizontal page overflow,
  * a clipped cell, row or button (unless it is marked `data-truncate`),
  * overlapping siblings in a bar or row, a visible `hidden` element, a row menu
@@ -1821,6 +1821,179 @@ test.describe('Settings', () => {
     expect.soft(await smallTouchTargets(page), 'events').toEqual([]);
     await ctx.close();
     await other.dispose();
+  });
+});
+
+test.describe('Credentials and External Authentication', () => {
+  const CREDS = '/_/admin/access/credentials?ui=next';
+  const EXT = '/_/admin/access/external-auth?ui=next';
+  const IDP = 'rc-idp';
+  const GROUP = 'rc-auth-group';
+
+  test.beforeAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    const group = await ctx.post('/_/api/admin/groups', { data: { name: GROUP, description: '', permissions: [] } });
+    expect(group.ok(), await group.text()).toBe(true);
+    // Never contacted: the issuer host does not resolve.
+    const idp = await ctx.post('/_/api/admin/ext-auth/providers', {
+      data: { name: IDP, provider_type: 'oidc', enabled: true, display_name: 'Render Check IdP', client_id: 'rc-client', client_secret: 'rc-client-secret', issuer_url: 'https://idp.render-check.invalid', scopes: 'openid email' },
+    });
+    expect(idp.ok(), await idp.text()).toBe(true);
+    const rule = await ctx.post('/_/api/admin/ext-auth/mappings', {
+      data: { match_type: 'email_glob', match_field: 'email', match_value: '*@render-check.invalid', group_id: (await group.json()).id, provider_id: (await idp.json()).id },
+    });
+    expect(rule.ok(), await rule.text()).toBe(true);
+    await ctx.dispose();
+  });
+
+  test.afterAll(async ({ baseURL }) => {
+    // Deleting a provider deletes its rules; deleting the group deletes the rest.
+    const ctx = await admin(baseURL);
+    for (const p of (await (await ctx.get('/_/api/admin/ext-auth/providers')).json()) as Array<{ id: number; name: string }>) {
+      if (p.name.startsWith('rc-')) await ctx.delete(`/_/api/admin/ext-auth/providers/${p.id}`);
+    }
+    for (const g of (await (await ctx.get('/_/api/admin/groups')).json()) as Array<{ id: number; name: string }>) {
+      if (g.name.startsWith('rc-')) await ctx.delete(`/_/api/admin/groups/${g.id}`);
+    }
+    await ctx.dispose();
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Credentials and External Authentication screens render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+
+        // 1. Credentials & Mode, then each dialog; the auth mode change to its review step (nothing is applied).
+        await signIn(page, CREDS);
+        await expect(page.getByRole('heading', { level: 1, name: 'Credentials & Mode' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText('Open access', { exact: true })).toBeVisible();
+        await check(page, testInfo, `credentials-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: credentials tab stops`).toEqual([]);
+        const dialogs: [string, string][] = [
+          ['Change IAM Mode…', 'Change IAM Mode'],
+          ['Set Credentials…', 'Set Bootstrap Credentials'],
+          ['Change Admin Password…', 'Change Admin Password'],
+        ];
+        for (const [button, title] of dialogs) {
+          await page.getByRole('button', { name: button }).click();
+          await expect(page.getByRole('dialog', { name: title })).toBeVisible();
+          await check(page, testInfo, `${title.toLowerCase().replace(/ /g, '-')}-${tag}`);
+          await page.keyboard.press('Escape');
+          await expect(page.getByRole('dialog')).toHaveCount(0);
+        }
+        await page.getByRole('button', { name: 'Change Authentication Mode…' }).click();
+        const auth = page.getByRole('dialog', { name: 'Change Authentication Mode' });
+        await auth.getByText('Auto-detect', { exact: true }).click();
+        await auth.getByRole('button', { name: 'Continue' }).click();
+        await expect(auth.getByRole('button', { name: 'Use Auto-Detect' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `auth-mode-review-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(auth.getByRole('button', { name: 'Continue' })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+
+        // 2. External Authentication, then its dialogs and a confirmation.
+        await page.goto(EXT);
+        await expect(page.getByRole('heading', { level: 1, name: 'External Authentication' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText('Render Check IdP', { exact: true })).toBeVisible();
+        await check(page, testInfo, `external-auth-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: external auth tab stops`).toEqual([]);
+        await page.getByRole('button', { name: 'Add Provider…' }).click();
+        const add = page.getByRole('dialog', { name: 'Add Provider' });
+        await expect(add.getByRole('textbox', { name: 'Display Name' })).toBeFocused();
+        await expect(add.getByRole('button', { name: 'Add Provider' })).toBeDisabled();
+        await check(page, testInfo, `add-provider-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(add).toBeHidden();
+        await page.getByRole('button', { name: 'Render Check IdP Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Edit Provider…' }).click();
+        const edit = page.getByRole('dialog', { name: `Edit Provider ${IDP}` });
+        await expect(edit.getByRole('textbox', { name: 'Client Secret' })).toHaveValue('');
+        await check(page, testInfo, `edit-provider-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(edit).toBeHidden();
+        await page.getByRole('button', { name: 'Add Rule…' }).click();
+        await expect(page.getByRole('dialog', { name: 'Add Rule' })).toBeVisible();
+        await check(page, testInfo, `add-rule-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await page.getByRole('button', { name: 'Render Check IdP Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Delete Provider…' }).click();
+        await expect(page.getByRole('alertdialog', { name: 'Delete Provider Render Check IdP?' })).toBeVisible();
+        await check(page, testInfo, `delete-provider-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
+      });
+    }
+  }
+
+  test('Credentials and External Authentication: a refused, a doubled and a slow write', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, CREDS);
+    await expect(page.getByRole('heading', { level: 1, name: 'Credentials & Mode' })).toBeVisible({ timeout: 30_000 });
+    const sites: WriteSite[] = [
+      {
+        // The dry run only: the slow run must not change the authentication of the proxy the other tests use.
+        name: 'Change Authentication Mode (dry run)',
+        path: /\/config\/section\/access\/validate$/,
+        open: async (p) => {
+          await p.goto(CREDS);
+          await p.getByRole('button', { name: 'Change Authentication Mode…' }).click({ timeout: 30_000 });
+          const dialog = p.getByRole('dialog', { name: 'Change Authentication Mode' });
+          await dialog.getByText('Auto-detect', { exact: true }).click();
+          return { dialog, press: dialog.getByRole('button', { name: 'Continue' }) };
+        },
+      },
+      {
+        name: 'Add Provider',
+        path: /\/ext-auth\/providers$/,
+        open: async (p, run) => {
+          await p.goto(EXT);
+          await p.getByRole('button', { name: 'Add Provider…' }).click({ timeout: 30_000 });
+          const dialog = p.getByRole('dialog', { name: 'Add Provider' });
+          const field = dialog.getByRole('textbox', { name: 'Provider Name' });
+          await field.fill(`rc-p-${run}`);
+          await dialog.getByRole('textbox', { name: 'Issuer URL' }).fill('https://idp.render-check.invalid');
+          await dialog.getByRole('textbox', { name: 'Client ID' }).fill('rc-client');
+          return { dialog, press: dialog.getByRole('button', { name: 'Add Provider' }), field };
+        },
+      },
+      {
+        name: 'Add Rule',
+        path: /\/ext-auth\/mappings$/,
+        open: async (p, run) => {
+          await p.goto(EXT);
+          await p.getByRole('button', { name: 'Add Rule…' }).click({ timeout: 30_000 });
+          const dialog = p.getByRole('dialog', { name: 'Add Rule' });
+          const field = dialog.getByRole('textbox', { name: 'Value' });
+          await field.fill(`*@${run}.render-check.invalid`);
+          return { dialog, press: dialog.getByRole('button', { name: 'Add Rule' }), field };
+        },
+      },
+    ];
+    for (const site of sites) await writeChecks(page, site);
+  });
+
+  test('Credentials and External Authentication: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await signIn(page, CREDS);
+    await expect(page.getByRole('heading', { level: 1, name: 'Credentials & Mode' })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'credentials').toEqual([]);
+    await page.goto(EXT);
+    await expect(page.getByText('Render Check IdP', { exact: true })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'external auth').toEqual([]);
+    for (const button of ['Add Provider…', 'Add Rule…']) {
+      await page.getByRole('button', { name: button }).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      expect.soft(await smallTouchTargets(page), button).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+    await ctx.close();
   });
 });
 
