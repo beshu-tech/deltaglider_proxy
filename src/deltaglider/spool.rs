@@ -44,26 +44,6 @@ static SHARED: std::sync::OnceLock<SpoolDir> = std::sync::OnceLock::new();
 /// see its limits change with the order of the tests.
 static CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Run `fut` to its end; fail the test (`what`) if it queues for budget of
-/// `spool` meanwhile. Proves "never waits" without a deadline, which a
-/// slow host trips.
-#[cfg(test)]
-pub(crate) async fn without_waiting<F: std::future::Future>(
-    spool: &SpoolDir,
-    what: &str,
-    fut: F,
-) -> F::Output {
-    tokio::pin!(fut);
-    loop {
-        tokio::select! {
-            out = &mut fut => return out,
-            _ = tokio::time::sleep(std::time::Duration::from_millis(5)) => {
-                assert_eq!(spool.waiters(), 0, "{what}");
-            }
-        }
-    }
-}
-
 /// How the budget of the process-wide spool was found (`auto: 50% of 46 GiB
 /// free on /tmp/dgp-spool at boot`, `set explicitly`), for an EntityTooLarge message. Does
 /// not create the spool.
@@ -967,19 +947,6 @@ impl SpoolDir {
     #[cfg(test)]
     pub(crate) fn same_budget(&self, other: &SpoolDir) -> bool {
         Arc::ptr_eq(&self.budget, &other.budget)
-    }
-
-    /// Acquires that wait for budget now (the whole budget and every
-    /// backend share): a test's proof that an op waits, with no clock.
-    #[cfg(test)]
-    pub(crate) fn waiters(&self) -> usize {
-        let shares: usize = self
-            .shares
-            .lock()
-            .values()
-            .map(|b| b.state.lock().queue.len())
-            .sum();
-        self.budget.state.lock().queue.len() + shares
     }
 
     pub fn max_bytes(&self) -> u64 {
@@ -3348,5 +3315,40 @@ mod read_share_tests {
             .await
             .unwrap()
             .is_none());
+    }
+}
+
+#[cfg(test)]
+impl SpoolDir {
+    /// Acquires that wait for budget now (the whole budget and every
+    /// backend share): a test's proof that an op waits, with no clock.
+    pub(crate) fn waiters(&self) -> usize {
+        let shares: usize = self
+            .shares
+            .lock()
+            .values()
+            .map(|b| b.state.lock().queue.len())
+            .sum();
+        self.budget.state.lock().queue.len() + shares
+    }
+}
+
+/// Run `fut` to its end; fail the test (`what`) if it queues for budget of
+/// `spool` meanwhile. Proves "never waits" without a deadline, which a
+/// slow host trips.
+#[cfg(test)]
+pub(crate) async fn without_waiting<F: std::future::Future>(
+    spool: &SpoolDir,
+    what: &str,
+    fut: F,
+) -> F::Output {
+    tokio::pin!(fut);
+    loop {
+        tokio::select! {
+            out = &mut fut => return out,
+            _ = tokio::time::sleep(std::time::Duration::from_millis(5)) => {
+                assert_eq!(spool.waiters(), 0, "{what}");
+            }
+        }
     }
 }
