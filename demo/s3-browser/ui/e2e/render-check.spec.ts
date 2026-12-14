@@ -9,8 +9,9 @@
  * a clipped cell, row or button (unless it is marked `data-truncate`),
  * overlapping siblings in a bar or row, a visible `hidden` element, a row menu
  * outside the viewport, or any axe violation. One test sets the kit handles
- * (src/kit/theme.ts) and reads them back from real elements. Screenshots go to the test
- * output; set RENDER_CHECK_SHOTS=<dir> to copy them there too.
+ * (src/kit/theme.ts) and reads them back from real elements. A state is shot only
+ * after a failed check, into the test output; set RENDER_CHECK_SHOTS=<dir> to shoot
+ * every state and copy the shots there too.
  */
 import { copyFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -371,6 +372,8 @@ async function axeViolations(page: Page): Promise<string[]> {
 }
 
 async function shoot(page: Page, testInfo: TestInfo, label: string) {
+  // Nothing compares the shots: take one only to keep (RENDER_CHECK_SHOTS) or to show a failed check.
+  if (!process.env.RENDER_CHECK_SHOTS && testInfo.errors.length === 0) return;
   const file = testInfo.outputPath(`${label}.png`);
   await page.screenshot({ path: file });
   await testInfo.attach(label, { path: file, contentType: 'image/png' });
@@ -411,7 +414,6 @@ async function assetDefects(page: Page): Promise<string[]> {
 async function check(page: Page, testInfo: TestInfo, label: string) {
   // No transition or spinner mid-way: measure the settled page.
   await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity));
-  await shoot(page, testInfo, label);
   expect.soft(await assetDefects(page), `${label}: assets`).toEqual([]);
   expect.soft(await layoutDefects(page), `${label}: layout`).toEqual([]);
   expect.soft(await axeViolations(page), `${label}: axe`).toEqual([]);
@@ -420,6 +422,7 @@ async function check(page: Page, testInfo: TestInfo, label: string) {
   expect.soft(await page.locator('main').count(), `${label}: main count`).toBe(1);
   expect.soft(await page.title(), `${label}: title`).toMatch(/ — DeltaGlider/);
   expect.soft(await smallTargets(page, 24), `${label}: targets under 24 px`).toEqual([]);
+  await shoot(page, testInfo, label);
 }
 
 for (const theme of THEMES) {
