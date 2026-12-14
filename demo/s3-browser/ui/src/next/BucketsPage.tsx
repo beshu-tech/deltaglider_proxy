@@ -18,7 +18,7 @@ import { qk } from '../queries/keys';
 import { createBucket, deleteBucket } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { formatBytes } from '../utils';
-import { ActionRow, BoxedGroup, EmptyRow, EntryRow, PropertyRow, RadioRows, SelectRow } from '../kit/BoxedList';
+import { ActionRow, BoxedGroup, EmptyRow, EntryRow, LinkRow, PropertyRow, RadioRows, SelectRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
 import { NO_VALUE, type MenuEntry } from '../kit/logic';
@@ -56,7 +56,7 @@ import {
 } from './bucketsView';
 import { FilterField, LoadFailed } from './ListParts';
 import type { ListTarget, WriteAnswer } from './settingWrite';
-import { leafCaption, settingsHref } from './settingsNav';
+import { classicPage, leafCaption, settingsHref } from './settingsNav';
 import { useInstantSetting, usePageWrites, type PageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
@@ -71,6 +71,8 @@ type StorageWire = { buckets?: Record<string, Policy | null> };
 
 const LIST_HREF = settingsHref({ page: 'buckets' });
 const bucketHref = (name: string) => settingsHref({ page: 'bucket', name });
+// Encryption changes (a new key, plaintext, a key removal) stay on the classic page: its review dialog is the one the server's gates expect.
+const CLASSIC_BUCKETS = classicPage('storage/buckets');
 
 /** The reads of both pages: settings, buckets, counters; refetched after every write. */
 function useBucketData(onSessionExpired: () => void) {
@@ -532,6 +534,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
       <BoxedGroup level={2} title="Storage" captionId={notes.quota} caption={<Caption problem={problems.quota} note={quotaUseText(s.quota_bytes, row.usage) ?? 'With a quota, an upload that goes past it is refused'} />}>
         <PropertyRow label="Backend" mono value={row.backend ?? NO_VALUE} />
         <PropertyRow label="Encryption" value={enc.label} />
+        <LinkRow {...CLASSIC_BUCKETS} title="Change Encryption" subtitle="On the classic Buckets page, with a review of the objects it converts" />
         {!row.missing && <PropertyRow label="Size" value={row.usage ? formatBytes(row.usage.logical_bytes) : NO_VALUE} below={sizeBelow} />}
         {s.replication_target_only && <PropertyRow label="Replication Target Only" below="Only replication writes here; a client write is refused. Set it in the YAML configuration" />}
         <TextSettingRow label="Quota in GiB" stored={quotaText(s.quota_bytes)} setting={quota} check={(t) => (quotaInput(t).ok ? undefined : (quotaInput(t) as { error: string }).error)} placeholder="No quota" mono noteId={notes.quota} onProblem={report.quota} />

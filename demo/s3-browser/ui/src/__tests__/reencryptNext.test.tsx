@@ -10,6 +10,7 @@ import { BucketDetail } from '../next/BucketsPage';
 import { bucketKeyEff, eff } from '../test/encryption';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
+import { classicPage } from '../next/settingsNav';
 
 const JOBS = '/_/api/admin/jobs';
 let http: ReturnType<typeof mockFetch>;
@@ -128,5 +129,12 @@ describe('Re-Encrypt Bucket', () => {
     const button = await screen.findByRole('button', { name: 'Re-Encrypt Bucket…' });
     await waitFor(() => expect(button).toBeDisabled());
     expect(screen.getByRole('heading', { level: 2, name: 'Re-Encryption' })).toBeInTheDocument();
+  });
+
+  test('an encryption change links to the classic page', async () => {
+    serve(bucketKeyEff());
+    page();
+    const link = await screen.findByRole('link', { name: /^Change Encryption/ });
+    expect(link).toHaveAttribute('href', classicPage('storage/buckets').href);
   });
 });
