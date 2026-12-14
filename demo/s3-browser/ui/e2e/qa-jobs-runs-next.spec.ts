@@ -7,7 +7,7 @@
  * object shows that object and its error in the job's failures. A delayed delete that waits is
  * stopped from the Jobs page by the admin who started it, and its objects stay after its time.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 import { S3Client, CreateBucketCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
