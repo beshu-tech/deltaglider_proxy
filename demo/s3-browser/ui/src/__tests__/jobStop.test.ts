@@ -6,6 +6,8 @@ import { killCheck, removeFailure, stepStop, stopLine, stopRefusal, stopRetryabl
 const send: StopEvent = { type: 'send' };
 const answer = (status: string): StopEvent => ({ type: 'answer', body: { status } });
 const read = (status: string | null): StopEvent => ({ type: 'read', status });
+/** The kill answer (jobs.rs:1066-1094): no status, it acts on the rule's running run by name. */
+const killed: StopEvent = { type: 'answer', body: { killing: true, instance_local: true } };
 const fail = (e: unknown): StopEvent => ({ type: 'failed', refusal: stopRefusal(e) });
 const run = (...events: StopEvent[]) => events.reduce<StopState | null>(stepStop, null);
 
@@ -36,6 +38,9 @@ const TABLE: Array<[string, StopEvent[], StopState | null]> = [
   ['refused ignores reads', [send, fail(new ApiError('x', 403, undefined, 'admin only')), read('cancelled')], { phase: 'refused', text: 'Admin only' }],
   ['a late answer after a failure changes nothing', [send, fail(new TypeError('x')), answer('cancelled')], { phase: 'unknown' }],
   ['a second send starts again', [send, fail(new TypeError('x')), send], { phase: 'sending' }],
+  ['kill accepted: by rule name', [send, killed], { phase: 'accepted', immediate: false, byName: true }],
+  ['kill accepted, run cancelled: this run stopped', [send, killed, read('cancelling'), read('cancelled')], { phase: 'ended', status: 'cancelled', byName: true }],
+  ['kill accepted, run completed: the kill may have reached a newer run', [send, killed, read('completed')], { phase: 'ended', status: 'completed', byName: true }],
 ];
 
 describe('Stop transitions', () => {
@@ -60,6 +65,11 @@ describe('Stop lines', () => {
     [{ phase: 'accepted', immediate: false }, 'The proxy is stopping the job'],
     [{ phase: 'ended', status: 'cancelled' }, 'The job ended: «cancelled»'],
     [{ phase: 'unlisted' }, 'The job is no longer listed, so the page cannot tell how it ended'],
+    [{ phase: 'ended', status: 'cancelled', byName: true }, 'The job ended: «cancelled»'],
+    [
+      { phase: 'ended', status: 'completed', byName: true },
+      'The job ended: «completed». The proxy stops the running run of a rule by the rule name, so the stop may have reached a newer run of this rule',
+    ],
   ])('%j', (s, text) => {
     expect(stopLine(s, 'job', word)).toBe(text);
   });
@@ -92,6 +102,15 @@ describe('kill pre-check: kill acts by rule name, so it goes only to the newest 
     const c = killCheck([r(6, 'running'), r(5, 'completed')], 5);
     expect(c.send).toBe(false);
     expect(c.send === false && run(send, ...c.events)).toEqual({ phase: 'ended', status: 'completed' });
+  });
+
+  test('this run is already stopping: no send, the page follows the stop under way', () => {
+    const c = killCheck([r(5, 'cancelling')], 5);
+    expect(c.send).toBe(false);
+    const s = c.send === false ? run(send, ...c.events) : null;
+    expect(s).toEqual({ phase: 'accepted', immediate: false });
+    expect(stopLine(s, 'run', (w) => w)).toBe('The proxy is stopping the run');
+    expect(run(send, ...(c.send === false ? c.events : []), read('cancelled'))).toEqual({ phase: 'ended', status: 'cancelled' });
   });
 
   test('another run is the newest: no send, the page says why', () => {

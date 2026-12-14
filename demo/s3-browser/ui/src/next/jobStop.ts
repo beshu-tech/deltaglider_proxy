@@ -10,13 +10,14 @@ export type StopState =
   | { phase: 'refused'; text: string }
   | { phase: 'not-active' }
   | { phase: 'unknown' }
-  | { phase: 'accepted'; immediate: boolean }
-  | { phase: 'ended'; status: string }
+  /** `byName`: a kill, which stops the rule's running run by the rule name (jobs.rs:1066-1094), not by run id. */
+  | { phase: 'accepted'; immediate: boolean; byName?: true }
+  | { phase: 'ended'; status: string; byName?: true }
   | { phase: 'unlisted' };
 
 export type StopEvent =
   | { type: 'send' }
-  /** The server's answer: cancel names `cancelled` (the job had not started) or `cancelling`; kill answers `killing`. */
+  /** The server's answer: cancel names `cancelled` (the job had not started) or `cancelling`; kill answers `{killing: true}`. */
   | { type: 'answer'; body: unknown }
   /** The POST failed: `refusal` tells a server "no" from no answer. */
   | { type: 'failed'; refusal: StopRefusal }
@@ -38,8 +39,9 @@ export function stepStop(s: StopState | null, e: StopEvent): StopState | null {
   if (!s) return s;
   if (e.type === 'answer') {
     if (s.phase !== 'sending') return s;
-    const status = (e.body as { status?: unknown } | null)?.status;
-    return { phase: 'accepted', immediate: status === 'cancelled' };
+    const body = e.body as { status?: unknown; killing?: unknown } | null;
+    if (body?.killing === true) return { phase: 'accepted', immediate: false, byName: true };
+    return { phase: 'accepted', immediate: body?.status === 'cancelled' };
   }
   if (e.type === 'failed') {
     if (s.phase !== 'sending') return s;
@@ -50,7 +52,7 @@ export function stepStop(s: StopState | null, e: StopEvent): StopState | null {
   // and so does a job the server reported `cancelled` before it ran (a read would lose that fact).
   if (s.phase === 'sending' || s.phase === 'refused' || s.phase === 'ended' || (s.phase === 'accepted' && s.immediate)) return s;
   if (e.status === null) return { phase: 'unlisted' };
-  if (!isActiveJobStatus(e.status)) return { phase: 'ended', status: e.status };
+  if (!isActiveJobStatus(e.status)) return s.phase === 'accepted' && s.byName ? { phase: 'ended', status: e.status, byName: true } : { phase: 'ended', status: e.status };
   // Still active: `cancelling` says that a stop arrived (this one, or one before it that made a repeat a 409).
   if (e.status === 'cancelling' && s.phase !== 'accepted') return { phase: 'accepted', immediate: false };
   if (s.phase === 'unlisted') return { phase: 'unknown' };
@@ -79,7 +81,9 @@ export function stopLine(s: StopState | null, noun: 'job' | 'run', statusWord: (
         ? 'Stopped. The job was waiting, so it ended before it changed any further object'
         : `The proxy is stopping the ${noun}`;
     case 'ended':
-      return `The ${noun} ended: ${statusWord(s.status)}`;
+      return s.byName && s.status !== 'cancelled'
+        ? `The ${noun} ended: ${statusWord(s.status)}. The proxy stops the running run of a rule by the rule name, so the stop may have reached a newer run of this rule`
+        : `The ${noun} ended: ${statusWord(s.status)}`;
     case 'unlisted':
       return `The ${noun} is no longer listed, so the page cannot tell how it ended`;
   }
@@ -93,6 +97,9 @@ export function killCheck(runs: readonly JobRunEntry[], runId: number): { send: 
   const newest = runs[0];
   if (newest?.id === runId && newest.status === 'running') return { send: true };
   const mine = runs.find((r) => r.id === runId);
+  // A stop is already under way (status.rs:136-137): follow it, never call it refused.
+  if (mine?.status === 'cancelling')
+    return { send: false, events: [{ type: 'failed', refusal: { kind: 'not-active' } }, { type: 'read', status: 'cancelling' }] };
   if (mine && !isActiveJobStatus(mine.status))
     return { send: false, events: [{ type: 'failed', refusal: { kind: 'not-active' } }, { type: 'read', status: mine.status }] };
   const text = mine ? 'The run is not running yet, so the page did not send the stop' : 'Another run of this rule is the newest one, so the page did not send the stop';
