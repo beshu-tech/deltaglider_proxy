@@ -18,12 +18,13 @@ import { TopBar, ViewSwitcher } from '../kit/Shell';
 import { SidebarTree } from '../kit/SidebarTree';
 import { BackendDetail, BackendsList } from './BackendsPage';
 import { AuditLogList } from './AuditLogPage';
+import { DashboardView } from './DashboardPage';
 import { EventLogList } from './EventLogPage';
 import { SessionsList } from './SessionsPage';
 import { GroupDetail, GroupsList } from './GroupsPage';
 import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from './UsersPage';
 import { useOpenGoTo } from './frameContext';
-import { classicPage, settingsGroups, settingsHref, switcherViews } from './settingsNav';
+import { classicPage, SETTINGS_HOME, settingsGroups, settingsHref, switcherViews } from './settingsNav';
 
 export interface SettingsPageProps {
   route: SettingsRoute;
@@ -50,8 +51,11 @@ function NewIamButton({ what, textHidden, onPress }: { what: 'User' | 'Group'; t
   );
 }
 
-/** Settings on the new interface: the admin IA as a sidebar, a migrated page in the content. NextFrame is around it. */
+/** Settings on the new interface: the admin IA as a sidebar, a migrated page in the content; the Dashboard is a view of its own. NextFrame is around it. */
 export default function SettingsPage({ route, search = '', version, navigate, onLogout, onShowShortcuts, onSessionExpired }: SettingsPageProps) {
+  // The Dashboard is a view of the switcher: no Settings sidebar.
+  const board = route.page === 'dashboard';
+  const view = board ? 'dashboard' : 'settings';
   const narrow = useIsNarrow(BREAKPOINT.shell);
   const phone = useIsNarrow(BREAKPOINT.phone);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -81,7 +85,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
 
   const groups = useMemo(() => settingsGroups(), []);
   const sidebar = <SidebarTree label="Settings sections" groups={groups} current={settingsLeaf(route)} />;
-  const views = switcherViews(toObjectsUrl(buildBrowserUrl({})), settingsHref(route));
+  const views = switcherViews(toObjectsUrl(buildBrowserUrl({})), board ? SETTINGS_HOME : settingsHref(route));
   const openGoTo = useOpenGoTo();
   const mainMenu: MenuEntry[][] = [
     [
@@ -104,25 +108,25 @@ export default function SettingsPage({ route, search = '', version, navigate, on
   return (
     <RouterProvider navigate={(to: string) => navigate(to)}>
       <div className="next-app">
-        <a href="#settings-main" className="sr-only sr-only-focusable">Skip to Settings</a>
+        <a href="#settings-main" className="sr-only sr-only-focusable">{board ? 'Skip to Dashboard' : 'Skip to Settings'}</a>
         {selecting ? (
           <UsersSelectionTopBar search={search} selected={selectedUsers} onSelectedChange={setSelectedUsers} />
         ) : (
           <TopBar
             start={
               <>
-                {narrow && <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} />}
+                {narrow && !board && <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} />}
                 {route.page === 'users' && <NewIamButton what="User" textHidden={phone} onPress={() => setCreatingUser(true)} />}
                 {route.page === 'groups' && <NewIamButton what="Group" textHidden={phone} onPress={() => setCreatingGroup(true)} />}
               </>
             }
-            center={phone ? <span className="kit-topbar__title">Settings</span> : <ViewSwitcher views={views} current="settings" />}
+            center={phone ? <span className="kit-topbar__title">{board ? 'Dashboard' : 'Settings'}</span> : <ViewSwitcher views={views} current={view} />}
             end={<MenuButton label="Main Menu" icon="menu" sections={mainMenu} />}
           />
         )}
         <div className="next-body">
-          {!narrow && <div className="next-side">{sidebar}</div>}
-          {narrow && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
+          {!narrow && !board && <div className="next-side">{sidebar}</div>}
+          {narrow && !board && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
           <main id="settings-main" ref={mainRef} tabIndex={-1} className="next-main">
             <div className="next-clamp">
               {route.page === 'backends' && <BackendsList navigate={navigate} onSessionExpired={onSessionExpired} />}
@@ -146,11 +150,12 @@ export default function SettingsPage({ route, search = '', version, navigate, on
               {route.page === 'sessions' && <SessionsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'audit' && <AuditLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'events' && <EventLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {board && <DashboardView version={version} onSessionExpired={onSessionExpired} />}
             </div>
           </main>
         </div>
         {selecting && <UsersSelectionBar selected={selectedUsers} onSelectedChange={setSelectedUsers} onSessionExpired={onSessionExpired} />}
-        {phone && !selecting && <ViewSwitcher views={views} current="settings" placement="bottom" />}
+        {phone && !selecting && <ViewSwitcher views={views} current={view} placement="bottom" />}
       </div>
       <Dialog isOpen={about} onCancel={() => setAbout(false)} title="DeltaGlider Proxy">
         <p>{version ? `Version ${version}` : 'Version not known'}</p>

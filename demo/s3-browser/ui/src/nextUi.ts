@@ -50,6 +50,7 @@ const LIST_PATHS = {
   sessions: 'access/sessions',
   audit: 'diagnostics/audit',
   events: 'integrations/event-outbox',
+  dashboard: 'dashboard',
 } as const;
 /** The item pages and their list page. */
 const ITEM_LISTS = { backend: 'backends', user: 'users', group: 'groups' } as const;

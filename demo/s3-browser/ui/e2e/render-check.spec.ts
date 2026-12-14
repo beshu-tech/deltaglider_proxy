@@ -1475,15 +1475,10 @@ test.describe('Settings', () => {
         const row = page.getByRole('link', { name: new RegExp(`^${S3}`) });
         await expect(row).toContainText('S3-compatible');
         await check(page, testInfo, `backends-${tag}`);
-        // A view switcher entry that opens a classic page says so; Dashboard is a view, not a section.
-        const dash = page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: /^Dashboard.*opens the classic interface/ });
-        await expect(dash).toBeVisible();
-        // The leave mark stays on the label's line, also in the narrow bottom bar.
-        const markLine = await dash.evaluate((a) => {
-          const mid = (el: Element) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
-          return Math.abs(mid(a.querySelector('.kit-leave')!) - mid(a.querySelector('.kit-leave')!.previousElementSibling!));
-        });
-        expect(markLine, 'leave mark is on the label line').toBeLessThanOrEqual(2);
+        // Dashboard is a view of the switcher on the new interface, not a section.
+        const dash = page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Dashboard', exact: true });
+        await expect(dash).toHaveAttribute('href', '/_/admin/dashboard?ui=next');
+        await expect(dash.locator('.kit-leave')).toHaveCount(0);
         if (width >= 900) {
           const sections = page.getByRole('navigation', { name: 'Settings sections' });
           await expect(sections.getByRole('link', { name: /^Dashboard/ })).toHaveCount(0);

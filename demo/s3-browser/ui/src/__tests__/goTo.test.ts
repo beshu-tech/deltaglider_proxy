@@ -22,7 +22,9 @@ describe('Go To items', () => {
     expect(backends?.leaves).toBeUndefined();
     expect(items.find((i) => i.id === 'settings:access/groups')?.leaves).toBeUndefined();
     expect(items.find((i) => i.id === 'settings:access/credentials')?.leaves).toBe(CLASSIC_NOTE);
-    expect(items.find((i) => i.id === 'settings:dashboard')).toMatchObject({ leaves: CLASSIC_NOTE, detail: 'Observability' });
+    const dashboard = items.find((i) => i.id === 'settings:dashboard');
+    expect(dashboard).toMatchObject({ href: '/_/admin/dashboard?ui=next', detail: 'Observability' });
+    expect(dashboard?.leaves).toBeUndefined();
   });
 
   test('a user who cannot administer gets no settings pages, users or backends', () => {

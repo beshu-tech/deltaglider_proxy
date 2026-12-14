@@ -1361,6 +1361,121 @@
   background: var(--kit-destructive-soft);
 }
 
+/* ── Charts: plain SVG; the colours come from the tone ── */
+.kit-meter {
+  flex-wrap: wrap;
+}
+.kit-meter__bar {
+  flex: 1 1 96px;
+  max-width: 240px;
+  height: 8px;
+  border-radius: var(--kit-radius-pill);
+  background: var(--kit-track);
+}
+.kit-meter__fill {
+  fill: var(--kit-accent);
+}
+.kit-meter .kit-row__value {
+  min-width: 64px;
+}
+@media (max-width: 599px) {
+  /* A phone keeps the name whole: a shorter bar. */
+  .kit-meter__bar {
+    flex-basis: 64px;
+    max-width: 96px;
+  }
+  .kit-meter .kit-row__value {
+    min-width: 48px;
+  }
+}
+.kit-chart {
+  margin: 0;
+  padding: 12px;
+  border-bottom: 1px solid var(--kit-border);
+}
+.kit-chart__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.kit-chart__title {
+  color: var(--kit-text);
+}
+.kit-chart__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--kit-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.kit-chart__key::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 4px;
+  border-radius: var(--kit-radius-sm);
+  background: var(--kit-accent);
+}
+.kit-chart__key[data-tone='destructive']::before {
+  background: var(--kit-destructive);
+}
+.kit-chart__plot {
+  margin-top: 8px;
+}
+.kit-chart__max {
+  display: block;
+  color: var(--kit-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.kit-chart__svg {
+  display: block;
+  width: 100%;
+  height: 96px;
+  overflow: visible;
+}
+.kit-chart__grid {
+  stroke: var(--kit-border);
+  stroke-dasharray: 4 4;
+}
+.kit-chart__line {
+  fill: none;
+  stroke: var(--kit-accent);
+  stroke-width: 2;
+}
+.kit-chart__area {
+  fill: var(--kit-accent);
+  fill-opacity: 0.16;
+}
+.kit-chart__series[data-tone='destructive'] .kit-chart__line {
+  stroke: var(--kit-destructive);
+}
+.kit-chart__series[data-tone='destructive'] .kit-chart__area {
+  fill: var(--kit-destructive);
+}
+.kit-chart__axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  color: var(--kit-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (forced-colors: active) {
+  .kit-meter__bar {
+    border: 1px solid CanvasText;
+  }
+  .kit-meter__fill,
+  .kit-chart__area {
+    fill: CanvasText;
+  }
+  .kit-chart__line {
+    stroke: CanvasText;
+  }
+}
+
 /* ── Touch: every kit control is a 44 px target (after the base rules, so it wins) ── */
 @media (pointer: coarse) {
   .kit-menu__item,

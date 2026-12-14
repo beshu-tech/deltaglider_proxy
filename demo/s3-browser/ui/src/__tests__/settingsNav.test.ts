@@ -24,7 +24,8 @@ describe('settingsNav', () => {
     expect(rows.find((r) => r.id === 'storage/backends')?.leaves).toBeUndefined();
     for (const r of rows) expect(r.leaves === undefined).toBe(r.href.includes('ui=next'));
     const views = switcherViews('/_/browse/?ui=next', SETTINGS_HOME);
-    expect(views.map((v) => v.leaves)).toEqual([undefined, CLASSIC_NOTE, undefined]);
+    expect(views.map((v) => v.leaves)).toEqual([undefined, undefined, undefined]);
+    expect(views.find((v) => v.id === 'dashboard')?.href).toBe('/_/admin/dashboard?ui=next');
   });
 
   test('a migrated leaf opens its new page; every other leaf its classic page', () => {

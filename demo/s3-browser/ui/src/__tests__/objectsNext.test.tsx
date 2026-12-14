@@ -113,7 +113,7 @@ test.each([
 test('the view switcher shows Settings and Dashboard to an admin only', async () => {
   show(BOOTSTRAP);
   const views = await screen.findByRole('navigation', { name: 'Views' });
-  expect(within(views).getAllByRole('link').map((l) => l.textContent)).toEqual(['Objects', 'Dashboard (opens the classic interface)', 'Settings']);
+  expect(within(views).getAllByRole('link').map((l) => l.textContent)).toEqual(['Objects', 'Dashboard', 'Settings']);
 });
 
 test('a sign-in that is not an admin sees no Settings or Dashboard view', async () => {

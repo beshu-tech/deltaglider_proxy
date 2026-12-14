@@ -25,7 +25,7 @@ export function classicPage(path: string): { href: string; leaves: string } {
 export function switcherViews(objectsHref: string, settings: string): SwitcherView[] {
   return [
     { id: 'objects', label: 'Objects', icon: 'objects', href: objectsHref },
-    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', ...classicPage('dashboard') },
+    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: settingsHref({ page: 'dashboard' }) },
     { id: 'settings', label: 'Settings', icon: 'settings', href: settings },
   ];
 }
