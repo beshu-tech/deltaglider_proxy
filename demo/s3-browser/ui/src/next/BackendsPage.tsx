@@ -37,6 +37,7 @@ import {
   reachability,
   removeBlockedReason,
 } from './backendsView';
+import { withParams } from '../nextUi';
 import { classicPage, leafCaption, settingsHref } from './settingsNav';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
@@ -49,7 +50,6 @@ interface PageProps {
 
 const LIST_HREF = settingsHref({ page: 'backends' });
 const CLASSIC_BACKENDS = classicPage('storage/backends');
-const CLASSIC_BUCKETS = classicPage('storage/buckets');
 
 /** The backend list and the shared reads; a failed first load is the page's one state. */
 function useBackendData(onSessionExpired: () => void) {
@@ -320,7 +320,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
           status={makeDefault.status}
         />
         <LinkRow
-          {...CLASSIC_BUCKETS}
+          href={withParams(settingsHref({ page: 'buckets' }), { backend: name })}
           title="Buckets"
           subtitle={buckets === null ? undefined : here.length > 0 ? nameList(here) : 'No bucket is stored here'}
           value={buckets === null || here.length === 0 ? undefined : String(here.length)}

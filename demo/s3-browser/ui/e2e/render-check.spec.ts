@@ -1483,7 +1483,8 @@ test.describe('Settings', () => {
         if (width >= 900) {
           const sections = page.getByRole('navigation', { name: 'Settings sections' });
           await expect(sections.getByRole('link', { name: /^Dashboard/ })).toHaveCount(0);
-          await expect(sections.getByRole('link', { name: /^Buckets.*opens the classic interface/ })).toBeVisible();
+          await expect(sections.getByRole('link', { name: /^Replication.*opens the classic interface/ })).toBeVisible();
+          await expect(sections.getByRole('link', { name: 'Buckets', exact: true })).toBeVisible();
           await expect(sections.getByRole('link', { name: 'Backends', exact: true })).toBeVisible();
         }
 
@@ -1621,7 +1622,7 @@ test.describe('Settings', () => {
         if (document.querySelector('.ant-spin-lg')) w.gateSeen = true;
       }).observe(document.body, { childList: true, subtree: true });
     });
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: /^Buckets/ }).click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: /^Replication/ }).click();
     await expect(page.locator('.next-app')).toHaveCount(0, { timeout: 30_000 });
     await expect(page.getByRole('textbox', { name: 'Admin password' })).toHaveCount(0);
     await page.waitForTimeout(1_000);

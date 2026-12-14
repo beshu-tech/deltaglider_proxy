@@ -67,7 +67,6 @@ declare module 'react-aria-components' {
   }
 }
 
-const bucketSettings = classicPage('storage/buckets');
 const storageSettings = classicPage('system');
 const BACKENDS = settingsHref({ page: 'backends' });
 
@@ -589,9 +588,8 @@ export default function ObjectsPage({
         description={caps.canCreateBucket ? 'Create a bucket in Settings to store objects' : 'This account cannot see any bucket'}
         action={
           caps.canCreateBucket ? (
-            <Link className="kit-btn kit-btn--pill" href={bucketSettings.href}>
+            <Link className="kit-btn kit-btn--pill" href={settingsHref({ page: 'buckets' })}>
               Open Bucket Settings
-              <LeaveMark note={bucketSettings.leaves} />
             </Link>
           ) : undefined
         }

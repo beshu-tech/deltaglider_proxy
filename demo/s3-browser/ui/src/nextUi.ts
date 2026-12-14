@@ -45,6 +45,7 @@ export function withoutNextFlag(url: string): string {
 /** The list pages of the new interface, by their admin path. */
 const LIST_PATHS = {
   backends: BACKENDS_PATH,
+  buckets: 'storage/buckets',
   users: 'access/users',
   groups: 'access/groups',
   sessions: 'access/sessions',
@@ -53,7 +54,7 @@ const LIST_PATHS = {
   dashboard: 'dashboard',
 } as const;
 /** The item pages and their list page. */
-const ITEM_LISTS = { backend: 'backends', user: 'users', group: 'groups' } as const;
+const ITEM_LISTS = { backend: 'backends', bucket: 'buckets', user: 'users', group: 'groups' } as const;
 
 type ListPage = keyof typeof LIST_PATHS;
 type ItemPage = keyof typeof ITEM_LISTS;

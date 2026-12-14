@@ -21,6 +21,7 @@ import { AuditLogList } from './AuditLogPage';
 import { DashboardView } from './DashboardPage';
 import { EventLogList } from './EventLogPage';
 import { SessionsList } from './SessionsPage';
+import { BucketDetail, BucketsList } from './BucketsPage';
 import { GroupDetail, GroupsList } from './GroupsPage';
 import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from './UsersPage';
 import { useOpenGoTo } from './frameContext';
@@ -63,6 +64,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
   const [about, setAbout] = useState(false);
   const [creatingUser, setCreatingUser] = useState(false);
   const [creatingGroup, setCreatingGroup] = useState(false);
+  const [creatingBucket, setCreatingBucket] = useState(false);
   const [selectedUsers, setSelectedUsers] = useState<Set<number>>(() => new Set());
   const selecting = route.page === 'users' && selectedUsers.size > 0;
   const mainRef = useRef<HTMLElement>(null);
@@ -78,6 +80,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
     setDrawerOpen(false);
     setCreatingUser(false);
     setCreatingGroup(false);
+    setCreatingBucket(false);
     setSelectedUsers(new Set());
     setAbout(false);
     (mainRef.current?.querySelector<HTMLElement>('h1') ?? mainRef.current)?.focus();
@@ -118,6 +121,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
                 {narrow && !board && <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} />}
                 {route.page === 'users' && <NewIamButton what="User" textHidden={phone} onPress={() => setCreatingUser(true)} />}
                 {route.page === 'groups' && <NewIamButton what="Group" textHidden={phone} onPress={() => setCreatingGroup(true)} />}
+                {route.page === 'buckets' && <IconButton label="New Bucket" icon="add" text="New Bucket…" textHidden={phone} onPress={() => setCreatingBucket(true)} />}
               </>
             }
             center={phone ? <span className="kit-topbar__title">{board ? 'Dashboard' : 'Settings'}</span> : <ViewSwitcher views={views} current={view} />}
@@ -131,6 +135,10 @@ export default function SettingsPage({ route, search = '', version, navigate, on
             <div className="next-clamp">
               {route.page === 'backends' && <BackendsList navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'backend' && <BackendDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'buckets' && (
+                <BucketsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} creating={creatingBucket} onCreatingChange={setCreatingBucket} />
+              )}
+              {route.page === 'bucket' && <BucketDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'users' && (
                 <UsersList
                   search={search}

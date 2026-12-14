@@ -33,6 +33,7 @@ describe('settingsNav', () => {
     expect(rows.find((r) => r.id === 'storage/backends')?.href).toBe('/_/admin/storage/backends?ui=next');
     expect(rows.find((r) => r.id === 'access/users')?.href).toBe('/_/admin/access/users?ui=next');
     expect(rows.find((r) => r.id === 'access/groups')?.href).toBe('/_/admin/access/groups?ui=next');
+    expect(rows.find((r) => r.id === 'storage/buckets')?.href).toBe('/_/admin/storage/buckets?ui=next');
     expect(rows.find((r) => r.id === 'access/credentials')?.href).toBe('/_/admin/access/credentials');
     expect(rows.find((r) => r.id === 'access/sessions')?.href).toBe('/_/admin/access/sessions?ui=next');
     expect(rows.find((r) => r.id === 'diagnostics/audit')?.href).toBe('/_/admin/diagnostics/audit?ui=next');
@@ -44,6 +45,7 @@ describe('settingsNav', () => {
       'diagnostics/audit',
       'integrations/event-outbox',
       'storage/backends',
+      'storage/buckets',
     ]);
   });
 
@@ -52,6 +54,7 @@ describe('settingsNav', () => {
     expect(settingsHref({ page: 'backend', name: 'a b' })).toBe('/_/admin/storage/backends/a%20b?ui=next');
     expect(settingsHref({ page: 'user', name: 'ci+bot@x' })).toBe('/_/admin/access/users/ci%2Bbot%40x?ui=next');
     expect(settingsHref({ page: 'group', name: 'eng team' })).toBe('/_/admin/access/groups/eng%20team?ui=next');
+    expect(settingsHref({ page: 'bucket', name: 'a b' })).toBe('/_/admin/storage/buckets/a%20b?ui=next');
   });
 
   test('a leaf description becomes a caption with no final period', () => {

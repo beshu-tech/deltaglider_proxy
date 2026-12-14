@@ -49,12 +49,20 @@ describe('nextUi', () => {
     expect(settingsRoute('storage/backends/hetzner-fsn1')).toEqual({ page: 'backend', name: 'hetzner-fsn1' });
     expect(settingsRoute('storage/backends/a%20b')).toEqual({ page: 'backend', name: 'a b' });
     expect(settingsRoute('storage/backends/a/b')).toBeNull();
-    expect(settingsRoute('storage/buckets')).toBeNull();
+    expect(settingsRoute('storage/replication')).toBeNull();
     expect(settingsRoute('')).toBeNull();
   });
 
+  test('Settings routes: the Buckets list and one bucket', () => {
+    expect(settingsRoute('storage/buckets')).toEqual({ page: 'buckets' });
+    expect(settingsRoute('storage/buckets/releases')).toEqual({ page: 'bucket', name: 'releases' });
+    expect(settingsRoute('storage/buckets/a/b')).toBeNull();
+    expect(settingsLeaf({ page: 'bucket', name: 'releases' })).toBe('storage/buckets');
+    expect(classicAdminPath('storage/buckets/releases')).toBe('storage/buckets');
+  });
+
   test('a route round-trips through its path; a backend has no classic page of its own', () => {
-    for (const r of [{ page: 'backends' } as const, { page: 'backend', name: 'a b/c' } as const, { page: 'users' } as const, { page: 'user', name: 'ci+bot@x' } as const, { page: 'groups' } as const, { page: 'group', name: 'a+b c' } as const, { page: 'sessions' } as const, { page: 'audit' } as const, { page: 'events' } as const, { page: 'dashboard' } as const]) {
+    for (const r of [{ page: 'backends' } as const, { page: 'backend', name: 'a b/c' } as const, { page: 'buckets' } as const, { page: 'bucket', name: 'db-archive' } as const, { page: 'users' } as const, { page: 'user', name: 'ci+bot@x' } as const, { page: 'groups' } as const, { page: 'group', name: 'a+b c' } as const, { page: 'sessions' } as const, { page: 'audit' } as const, { page: 'events' } as const, { page: 'dashboard' } as const]) {
       expect(settingsRoute(settingsPath(r))).toEqual(r);
     }
     expect(classicAdminPath('storage/backends/aws-dr')).toBe('storage/backends');
