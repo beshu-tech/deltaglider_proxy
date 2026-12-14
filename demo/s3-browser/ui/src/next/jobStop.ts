@@ -10,9 +10,10 @@ export type StopState =
   | { phase: 'refused'; text: string }
   | { phase: 'not-active' }
   | { phase: 'unknown' }
-  /** `byName`: a kill, which stops the rule's running run by the rule name (jobs.rs:1066-1094), not by run id. */
-  | { phase: 'accepted'; immediate: boolean; byName?: true }
-  | { phase: 'ended'; status: string; byName?: true }
+  /** `byName`: a kill, which stops the rule's running run by the rule name (jobs.rs:1066-1094), not by run id.
+   *  `reached`: a read saw this run `cancelling` after the kill, so the stop reached it. */
+  | { phase: 'accepted'; immediate: boolean; byName?: true; reached?: true }
+  | { phase: 'ended'; status: string; byName?: true; reached?: true }
   | { phase: 'unlisted' };
 
 export type StopEvent =
@@ -52,7 +53,11 @@ export function stepStop(s: StopState | null, e: StopEvent): StopState | null {
   // and so does a job the server reported `cancelled` before it ran (a read would lose that fact).
   if (s.phase === 'sending' || s.phase === 'refused' || s.phase === 'ended' || (s.phase === 'accepted' && s.immediate)) return s;
   if (e.status === null) return { phase: 'unlisted' };
-  if (!isActiveJobStatus(e.status)) return s.phase === 'accepted' && s.byName ? { phase: 'ended', status: e.status, byName: true } : { phase: 'ended', status: e.status };
+  if (!isActiveJobStatus(e.status)) {
+    if (s.phase !== 'accepted' || !s.byName) return { phase: 'ended', status: e.status };
+    return s.reached ? { phase: 'ended', status: e.status, byName: true, reached: true } : { phase: 'ended', status: e.status, byName: true };
+  }
+  if (e.status === 'cancelling' && s.phase === 'accepted' && s.byName && !s.reached) return { ...s, reached: true };
   // Still active: `cancelling` says that a stop arrived (this one, or one before it that made a repeat a 409).
   if (e.status === 'cancelling' && s.phase !== 'accepted') return { phase: 'accepted', immediate: false };
   if (s.phase === 'unlisted') return { phase: 'unknown' };
@@ -81,9 +86,11 @@ export function stopLine(s: StopState | null, noun: 'job' | 'run', statusWord: (
         ? 'Stopped. The job was waiting, so it ended before it changed any further object'
         : `The proxy is stopping the ${noun}`;
     case 'ended':
-      return s.byName && s.status !== 'cancelled'
-        ? `The ${noun} ended: ${statusWord(s.status)}. The proxy stops the running run of a rule by the rule name, so the stop may have reached a newer run of this rule`
-        : `The ${noun} ended: ${statusWord(s.status)}`;
+      if (!s.byName || s.status === 'cancelled') return `The ${noun} ended: ${statusWord(s.status)}`;
+      // A run that was seen stopping can still settle completed or failed before its next stop check (worker.rs settle_run).
+      return s.reached
+        ? `The ${noun} ended: ${statusWord(s.status)}. The stop reached it, but it came to its end before the stop took effect`
+        : `The ${noun} ended: ${statusWord(s.status)}. The proxy stops the running run of a rule by the rule name, so the stop may have reached a newer run of this rule`;
     case 'unlisted':
       return `The ${noun} is no longer listed, so the page cannot tell how it ended`;
   }

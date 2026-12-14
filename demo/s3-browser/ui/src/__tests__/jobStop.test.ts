@@ -39,8 +39,9 @@ const TABLE: Array<[string, StopEvent[], StopState | null]> = [
   ['a late answer after a failure changes nothing', [send, fail(new TypeError('x')), answer('cancelled')], { phase: 'unknown' }],
   ['a second send starts again', [send, fail(new TypeError('x')), send], { phase: 'sending' }],
   ['kill accepted: by rule name', [send, killed], { phase: 'accepted', immediate: false, byName: true }],
-  ['kill accepted, run cancelled: this run stopped', [send, killed, read('cancelling'), read('cancelled')], { phase: 'ended', status: 'cancelled', byName: true }],
+  ['kill accepted, run cancelled: this run stopped', [send, killed, read('cancelling'), read('cancelled')], { phase: 'ended', status: 'cancelled', byName: true, reached: true }],
   ['kill accepted, run completed: the kill may have reached a newer run', [send, killed, read('completed')], { phase: 'ended', status: 'completed', byName: true }],
+  ['kill accepted, seen stopping, then completed: the stop reached this run (worker.rs settle_run)', [send, killed, read('cancelling'), read('completed')], { phase: 'ended', status: 'completed', byName: true, reached: true }],
 ];
 
 describe('Stop transitions', () => {
@@ -69,6 +70,10 @@ describe('Stop lines', () => {
     [
       { phase: 'ended', status: 'completed', byName: true },
       'The job ended: «completed». The proxy stops the running run of a rule by the rule name, so the stop may have reached a newer run of this rule',
+    ],
+    [
+      { phase: 'ended', status: 'completed', byName: true, reached: true },
+      'The job ended: «completed». The stop reached it, but it came to its end before the stop took effect',
     ],
   ])('%j', (s, text) => {
     expect(stopLine(s, 'job', word)).toBe(text);
