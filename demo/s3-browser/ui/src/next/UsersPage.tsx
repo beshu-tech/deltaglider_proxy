@@ -23,7 +23,6 @@ import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
 import { Dialog } from '../kit/Dialog';
 import { focusOpener, returnFocus } from '../kit/focus';
-import { Icon } from '../kit/Icon';
 import { NO_VALUE, type MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
@@ -31,6 +30,7 @@ import { ActionBar, TopBar } from '../kit/Shell';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { Badge, StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
+import { FilterField } from './ListParts';
 import { IamReadOnlyBanner } from './IamReadOnlyBanner';
 import { selectedTitle } from './objectsView';
 import { leafCaption, settingsHref } from './settingsNav';
@@ -296,10 +296,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   else
     content = (
       <>
-        <div className="next-filter" role="search">
-          <Icon name="search" />
-          <input type="search" data-focus-ring="parent" aria-label="Filter users" placeholder="Filter users…" value={q} onChange={(e) => setQuery({ q: e.target.value })} />
-        </div>
+        <FilterField label="Filter users" value={q} onChange={(v) => setQuery({ q: v })} />
         {rows.length === 0 ? (
           <Placeholder
             icon="search"
