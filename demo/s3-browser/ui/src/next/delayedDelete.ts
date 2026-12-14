@@ -73,7 +73,9 @@ export function undoFailedTitle(kind: SendFailure, err: unknown, notBeforeMs: nu
       ? 'Undo failed because your session expired'
       : kind === 'refused'
         ? `Undo failed. ${failureText(err, 'The cancel was refused').replace(/\.$/, '')}`
-        : 'Undo did not reach the server';
+        : kind === 'unknown'
+          ? 'The server did not answer the Undo'
+          : 'Undo did not reach the server';
   return nowMs < notBeforeMs ? `${why}; the objects will be deleted at ${time}` : `${why}; the delete ran at ${time}`;
 }
 

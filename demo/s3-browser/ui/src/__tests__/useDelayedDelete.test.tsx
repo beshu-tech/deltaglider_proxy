@@ -262,12 +262,18 @@ test('a cancel with no answer that did land says undone, not that the objects wi
 
 test('a cancel with no answer that did not land offers Retry until the deadline', async () => {
   const region = await undoWith(json({ error: 'gateway timeout' }, 504), jobRead({ status: 'queued' }));
-  expect(await within(region).findByText(/^Undo did not reach the server; the objects will be deleted at /)).toBeInTheDocument();
+  expect(await within(region).findByText(/^The server did not answer the Undo; the objects will be deleted at /)).toBeInTheDocument();
   expect(within(region).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
 });
 
-test('a cancel with no answer and no job read says the outcome is unknown', async () => {
+test('a cancel with no answer and no job read keeps Retry until the deadline: the job may still wait', async () => {
   const region = await undoWith(json({ error: 'bad gateway' }, 502), null);
+  expect(await within(region).findByText(/^The server did not answer the Undo; the objects will be deleted at /)).toBeInTheDocument();
+  expect(within(region).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+});
+
+test('a 409 on cancel and no job read says the outcome is unknown', async () => {
+  const region = await undoWith(json({ error: 'job is not active' }, 409), null);
   expect(await within(region).findByText('Undo may have come too late; the list shows what the server holds')).toBeInTheDocument();
 });
 
@@ -332,3 +338,4 @@ test('a job that left the poll but was not cancelled keeps its rows hidden', asy
   await Promise.resolve();
   expect(screen.getByText('hidden')).toBeInTheDocument();
 });
+

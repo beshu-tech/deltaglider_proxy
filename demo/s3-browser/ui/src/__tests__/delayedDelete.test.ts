@@ -50,6 +50,7 @@ describe('delete with Undo', () => {
     );
     expect(undoFailedTitle('expired', expired, 10_000, 12_000, '10:00:10')).toBe('Undo failed because your session expired; the delete ran at 10:00:10');
     expect(undoFailedTitle('offline', null, 10_000, 5_000, '10:00:10')).toBe('Undo did not reach the server; the objects will be deleted at 10:00:10');
+    expect(undoFailedTitle('unknown', null, 10_000, 5_000, '10:00:10')).toBe('The server did not answer the Undo; the objects will be deleted at 10:00:10');
   });
 
   test('the result after the job names what was kept or failed, and nothing when all went', () => {

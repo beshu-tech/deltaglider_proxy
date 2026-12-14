@@ -154,6 +154,8 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
         const conflict = e instanceof ApiError && e.status === 409;
         // A 409 (ended, or cancelled elsewhere) or no answer: the job says what really happened.
         let seen = conflict || kind === 'unknown' ? await getBulkJob(jobId).then((r) => undoOutcome(r.job), () => null) : 'waiting';
+        // No answer and no read: the job may still wait, so Retry stays (the `waiting` branch).
+        if (seen === null && !conflict) seen = 'waiting';
         if (seen === 'running') {
           const job = await follow(jobId, ids, Date.now(), true);
           seen = job ? undoOutcome(job) : null;
