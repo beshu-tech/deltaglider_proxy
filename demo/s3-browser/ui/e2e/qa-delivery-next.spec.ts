@@ -47,7 +47,7 @@ const other = http.createServer(listener);
 let url = '';
 let otherUrl = '';
 const SECTION = '/_/api/admin/config/section/advanced';
-type Wire = { enabled?: boolean; allow_local?: boolean; tick?: string; max_attempts?: number; destinations?: Array<{ name?: string }> };
+type Wire = { enabled?: boolean; allow_local?: boolean; tick_interval?: string; max_attempts?: number; destinations?: Array<{ name?: string }> };
 let before: Wire = {};
 
 async function listen(server: http.Server): Promise<string> {
@@ -78,12 +78,15 @@ test.afterAll(async ({ browser }) => {
   const body = {
     enabled: before.enabled ?? false,
     allow_local: before.allow_local ?? false,
-    tick: before.tick ?? null,
+    tick_interval: before.tick_interval ?? null,
     max_attempts: before.max_attempts ?? null,
     destinations: (now.wire.destinations ?? []).filter((d) => d.name !== HOOK),
   };
   const res = await page.request.put(SECTION, { data: { event_delivery: body }, headers: { 'if-match': now.etag } });
   expect(res.ok(), await res.text()).toBe(true);
+  const after = (await readDelivery(page)).wire;
+  const restored = (w: Wire) => ({ enabled: w.enabled ?? false, allow_local: w.allow_local ?? false, tick_interval: w.tick_interval, max_attempts: w.max_attempts, names: (w.destinations ?? []).map((d) => d.name) });
+  expect(restored(after)).toEqual(restored(before));
   await page.close();
   const listed = await s3.send(new ListObjectsV2Command({ Bucket: BUCKET }));
   for (const o of listed.Contents ?? []) await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: o.Key }));
