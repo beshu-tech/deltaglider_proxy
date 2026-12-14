@@ -8,17 +8,17 @@ import { fieldSentence } from './usersView';
 type Action = AdmissionBlock['action'];
 export type ActionKind = 'deny' | 'reject' | 'allow-anonymous' | 'continue';
 export type Signed = 'any' | 'signed' | 'unsigned';
-export type Method = (typeof METHODS)[number];
+type Method = (typeof METHODS)[number];
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const RESERVED = 'public-prefix:';
 
-export function actionKind(a: Action): ActionKind {
+function actionKind(a: Action): ActionKind {
   return typeof a === 'string' ? a : 'reject';
 }
 
 /** The action as a row shows it. */
-export function actionText(a: Action): string {
+function actionText(a: Action): string {
   if (typeof a !== 'string') return `Reject (${a.status})`;
   return { deny: 'Deny (403)', 'allow-anonymous': 'Allow without authentication', continue: 'Go to authentication' }[a];
 }
