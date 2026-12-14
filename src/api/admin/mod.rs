@@ -25,6 +25,7 @@ pub(crate) mod jobs;
 mod lifecycle;
 mod logs;
 pub(crate) mod maintenance;
+pub(crate) mod object_search;
 pub(crate) mod objects;
 mod path_guard;
 pub(crate) use path_guard::AdminObjectPath;
@@ -96,6 +97,7 @@ pub use jobs::{
 };
 pub use logs::{get_logs, get_logs_stream};
 pub use maintenance::bucket_status as maintenance_bucket_status;
+pub use object_search::search_objects;
 pub use objects::{cancel_bulk_job, download_zip, get_bulk_job, list_all as list_all_objects};
 pub use scanner::{get_all_usage, get_bucket_usage};
 pub use sessions::{list_sessions, revoke_session, revoke_user_sessions};

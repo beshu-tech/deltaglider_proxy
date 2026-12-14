@@ -14,6 +14,8 @@ use crate::iam::{
 };
 use std::future::Future;
 
+pub(crate) mod search;
+
 /// The engine calls the listing algebra makes: one LIST page.
 /// The methods are declared `-> impl Future + Send` (not `async fn`) because
 /// the s3s handler futures that await them must be `Send`; impls still write

@@ -26,6 +26,8 @@ mod admin_env_ref_test;
 mod admin_handlers_test;
 #[path = "admin_login_as_test.rs"]
 mod admin_login_as_test;
+#[path = "admin_object_search_test.rs"]
+mod admin_object_search_test;
 #[path = "admin_section_test.rs"]
 mod admin_section_test;
 #[path = "admission_test.rs"]

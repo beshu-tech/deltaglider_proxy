@@ -215,31 +215,45 @@ pub(super) fn seal_cursor_with(
     cursor: &SealedCursor,
     binding: TokenBinding<'_>,
 ) -> String {
-    use base64::Engine as _;
-    use rand::Rng;
-    let mut nonce = [0u8; NONCE_LEN];
-    crate::security::os_rng().fill_bytes(&mut nonce);
-    let cipher = Aes256Gcm::new(key.into());
     let aad = binding.aad(cursor.proof.is_some());
     let plain = match &cursor.proof {
         Some(proof) => proof_payload(&cursor.position, proof),
         None => cursor.position.as_bytes().to_vec(),
     };
-    let sealed = cipher
+    seal_blob(key, SEALED_TOKEN_PREFIX, &plain, &aad)
+}
+
+/// Pure: `tag` and the base64url of nonce + AES-256-GCM of `plain` (random nonce).
+fn seal_blob(key: &TokenKey, tag: &str, plain: &[u8], aad: &[u8]) -> String {
+    use base64::Engine as _;
+    use rand::Rng;
+    let mut nonce = [0u8; NONCE_LEN];
+    crate::security::os_rng().fill_bytes(&mut nonce);
+    let sealed = Aes256Gcm::new(key.into())
         .encrypt(
             &Nonce::try_from(&(&nonce)[..]).expect("a 12-byte nonce"),
-            Payload {
-                msg: &plain,
-                aad: &aad,
-            },
+            Payload { msg: plain, aad },
         )
         .expect("AES-GCM seals any message shorter than 64 GiB");
     let mut blob = nonce.to_vec();
     blob.extend_from_slice(&sealed);
     format!(
-        "{SEALED_TOKEN_PREFIX}{}",
+        "{tag}{}",
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(blob)
     )
+}
+
+/// Pure: the plaintext of an envelope with the first of `keys` that opens it.
+fn open_blob(keys: &[TokenKey], blob: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
+    let (nonce, sealed) = blob.split_at(NONCE_LEN);
+    keys.iter().find_map(|key| {
+        Aes256Gcm::new(key.into())
+            .decrypt(
+                &Nonce::try_from(nonce).expect("a 12-byte nonce"),
+                Payload { msg: sealed, aad },
+            )
+            .ok()
+    })
 }
 
 /// Why a sealed token did not open. The reason is for logs only: the
@@ -256,9 +270,14 @@ pub(super) enum OpenError {
 /// Pure: the envelope bytes of a sealed token, when it has the shape of
 /// one (`dg2.`, base64url, room for a nonce and a tag).
 fn envelope(token: &str) -> Option<Vec<u8>> {
+    envelope_of(token, SEALED_TOKEN_PREFIX)
+}
+
+/// Pure: the envelope bytes of a token that starts with `tag`.
+fn envelope_of(token: &str, tag: &str) -> Option<Vec<u8>> {
     use base64::Engine as _;
     let blob = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(token.strip_prefix(SEALED_TOKEN_PREFIX)?)
+        .decode(token.strip_prefix(tag)?)
         .ok()?;
     (blob.len() >= NONCE_LEN + TAG_LEN).then_some(blob)
 }
@@ -277,21 +296,7 @@ pub(super) fn open_with(
     binding: TokenBinding<'_>,
 ) -> Result<SealedCursor, OpenError> {
     let blob = envelope(token).ok_or(OpenError::Malformed)?;
-    let (nonce, sealed) = blob.split_at(NONCE_LEN);
-    let decrypt = |proof: bool| {
-        let aad = binding.aad(proof);
-        keys.iter().find_map(|key| {
-            Aes256Gcm::new(key.into())
-                .decrypt(
-                    &Nonce::try_from(nonce).expect("a 12-byte nonce"),
-                    Payload {
-                        msg: sealed,
-                        aad: &aad,
-                    },
-                )
-                .ok()
-        })
-    };
+    let decrypt = |proof: bool| open_blob(keys, &blob, &binding.aad(proof));
     if let Some(plain) = decrypt(false) {
         return String::from_utf8(plain)
             .map(|position| SealedCursor {
@@ -337,6 +342,79 @@ pub(super) fn open(token: &str, binding: TokenBinding<'_>) -> s3s::S3Result<Seal
             "The continuation token provided is incorrect"
         )
     })
+}
+
+/// Marks a sealed search cursor (`GET /_/api/admin/objects/search`).
+const SEARCH_CURSOR_PREFIX: &str = "dgs1.";
+
+/// The label that starts the associated data of a search cursor: a search
+/// cursor never opens as a LIST token, nor the reverse.
+const SEARCH_LABEL: &[u8] = b"dgp-search-cursor-v1";
+
+/// The search a cursor belongs to: a cursor of one search never resumes another.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SearchBinding<'a> {
+    pub bucket: &'a str,
+    pub prefix: &'a str,
+    pub query: &'a str,
+}
+
+impl SearchBinding<'_> {
+    fn aad(&self) -> Vec<u8> {
+        let mut out = SEARCH_LABEL.to_vec();
+        for f in [self.bucket, self.prefix, self.query] {
+            out.extend_from_slice(&(f.len() as u64).to_be_bytes());
+            out.extend_from_slice(f.as_bytes());
+        }
+        out
+    }
+}
+
+/// Pure: the plaintext of a search cursor, of one size for every position
+/// (it can name a hidden key): its length, the bytes, zeros.
+fn search_payload(position: &str) -> Vec<u8> {
+    let mut out = (position.len() as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(position.as_bytes());
+    out.resize(4 + position.len().max(PROOF_FIELD_LEN), 0);
+    out
+}
+
+/// Pure: read what [`search_payload`] wrote; `None` for any other shape.
+fn parse_search_payload(bytes: &[u8]) -> Option<String> {
+    let len = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+    let field = bytes.get(4..4 + len)?;
+    let rest = &bytes[4 + len..];
+    if rest.len() != PROOF_FIELD_LEN.saturating_sub(len) || rest.iter().any(|b| *b != 0) {
+        return None;
+    }
+    String::from_utf8(field.to_vec()).ok()
+}
+
+/// Pure: seal the scan position of a search with `key`.
+fn seal_search_with(key: &TokenKey, position: &str, binding: SearchBinding<'_>) -> String {
+    seal_blob(
+        key,
+        SEARCH_CURSOR_PREFIX,
+        &search_payload(position),
+        &binding.aad(),
+    )
+}
+
+/// Pure: the scan position of a search cursor, opened with the first of
+/// `keys` that opens it; `None` for a forged, changed or foreign cursor.
+fn open_search_with(keys: &[TokenKey], token: &str, binding: SearchBinding<'_>) -> Option<String> {
+    let blob = envelope_of(token, SEARCH_CURSOR_PREFIX)?;
+    parse_search_payload(&open_blob(keys, &blob, &binding.aad())?)
+}
+
+/// Seal the scan position of a search with the installed key.
+pub(crate) fn seal_search_cursor(position: &str, binding: SearchBinding<'_>) -> String {
+    seal_search_with(&token_keys()[0], position, binding)
+}
+
+/// Open a search cursor with the installed keys.
+pub(crate) fn open_search_cursor(token: &str, binding: SearchBinding<'_>) -> Option<String> {
+    open_search_with(token_keys(), token, binding)
 }
 
 #[cfg(test)]
@@ -600,5 +678,81 @@ mod tests {
                 derive_list_token_key(&"f".repeat(40)),
             ]
         );
+    }
+
+    const S: SearchBinding<'static> = SearchBinding {
+        bucket: "releases",
+        prefix: "v1/",
+        query: "linux",
+    };
+
+    /// A search cursor round-trips, has one length for every position and
+    /// opens only for its own bucket, prefix and query, under a known key.
+    #[test]
+    fn a_search_cursor_opens_only_for_its_own_search() {
+        let key = derive_list_token_key(&"k".repeat(64));
+        let other = derive_list_token_key(&"j".repeat(64));
+        let short = seal_search_with(&key, "a", S);
+        let long = seal_search_with(&key, &"x".repeat(1024), S);
+        assert_eq!(short.len(), long.len(), "the length tells nothing");
+        assert!(short.starts_with(SEARCH_CURSOR_PREFIX));
+        for position in ["", "v1/a", "v1/é<&>\u{1}", &"x".repeat(1024)] {
+            let t = seal_search_with(&key, position, S);
+            assert!(!t.contains(position) || position.is_empty());
+            assert_eq!(open_search_with(&[key], &t, S).as_deref(), Some(position));
+        }
+        let t = seal_search_with(&key, "v1/a", S);
+        for binding in [
+            SearchBinding {
+                bucket: "other",
+                ..S
+            },
+            SearchBinding { prefix: "v2/", ..S },
+            SearchBinding { prefix: "", ..S },
+            SearchBinding {
+                query: "Linux",
+                ..S
+            },
+            SearchBinding { query: "linu", ..S },
+        ] {
+            assert_eq!(open_search_with(&[key], &t, binding), None, "{binding:?}");
+        }
+        assert_eq!(open_search_with(&[other], &t, S), None);
+        assert_eq!(
+            open_search_with(&[other, key], &t, S).as_deref(),
+            Some("v1/a")
+        );
+        // A changed byte, a LIST token, a raw key and junk do not open.
+        let mut bytes = t.clone().into_bytes();
+        let last = bytes.len() - 1;
+        bytes[last] = if bytes[last] == b'A' { b'B' } else { b'A' };
+        let changed = String::from_utf8(bytes).unwrap();
+        let list_token = seal_with(&key, "v1/a", B);
+        for bad in [
+            changed.as_str(),
+            list_token.as_str(),
+            "v1/a",
+            "dgs1.",
+            "dgs1.!!",
+            "",
+        ] {
+            assert_eq!(open_search_with(&[key], bad, S), None, "{bad}");
+        }
+        // A search cursor never opens as a LIST token.
+        let as_list = list_token.replacen(SEALED_TOKEN_PREFIX, SEARCH_CURSOR_PREFIX, 1);
+        assert_eq!(open_search_with(&[key], &as_list, S), None);
+        let as_search = t.replacen(SEARCH_CURSOR_PREFIX, SEALED_TOKEN_PREFIX, 1);
+        assert!(open_with(&[key], &as_search, B).is_err());
+    }
+
+    #[test]
+    fn a_search_payload_refuses_other_shapes() {
+        let p = search_payload("ab");
+        assert_eq!(parse_search_payload(&p).as_deref(), Some("ab"));
+        let mut padded = p.clone();
+        padded[10] = 1;
+        assert_eq!(parse_search_payload(&padded), None);
+        assert_eq!(parse_search_payload(&p[..p.len() - 1]), None);
+        assert_eq!(parse_search_payload(&[0, 0]), None);
     }
 }

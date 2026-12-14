@@ -398,6 +398,7 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         )
         .route("/_/api/admin/objects/zip", get(admin::download_zip))
         .route("/_/api/admin/objects/list", get(admin::list_all_objects))
+        .route("/_/api/admin/objects/search", get(admin::search_objects))
         .layer(middleware::from_fn_with_state(
             admin_state.clone(),
             admin::require_bulk_session,

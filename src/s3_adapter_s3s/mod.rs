@@ -42,6 +42,7 @@ use self::{copy::*, multipart::*};
 pub(crate) use copy::copy_source_bucket_key;
 pub use list::ListMetadataXmlExtensions;
 pub use list_token::install_list_token_keys;
+pub(crate) use list_token::{open_search_cursor, seal_search_cursor, SearchBinding};
 
 /// THE one way to give an s3s error extra response headers. s3s writes the
 /// error's header map IN PLACE of its own headers, so this helper puts back
