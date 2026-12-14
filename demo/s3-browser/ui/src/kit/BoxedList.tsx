@@ -240,8 +240,8 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
   );
 }
 
-/** One of 3 or more options as a row: title and subtitle, a native dropdown at the end. */
-export function SelectRow<V extends string>({ title, subtitle, value, onChange, options, isDisabled, autoFocus }: {
+/** One of 3 or more options as a row: title and subtitle, a native dropdown at the end; `status` is a quiet state before it (Saving, Saved). */
+export function SelectRow<V extends string>({ title, subtitle, value, onChange, options, isDisabled, autoFocus, status }: {
   title: string;
   subtitle?: ReactNode;
   value: V;
@@ -249,6 +249,7 @@ export function SelectRow<V extends string>({ title, subtitle, value, onChange, 
   options: Array<{ value: V; label: string }>;
   isDisabled?: boolean;
   autoFocus?: boolean;
+  status?: ReactNode;
 }) {
   const id = useId();
   return (
@@ -257,6 +258,7 @@ export function SelectRow<V extends string>({ title, subtitle, value, onChange, 
         <label htmlFor={id} className="kit-row__label">{title}</label>
         {subtitle !== undefined && <span className="kit-row__sub">{subtitle}</span>}
       </span>
+      {status !== undefined && <span className="kit-row__status">{status}</span>}
       <select id={id} className="kit-select" data-focus-ring="parent" value={value} onChange={(e) => onChange(e.target.value as V)} disabled={isDisabled} autoFocus={autoFocus}>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
@@ -269,16 +271,18 @@ export function SelectRow<V extends string>({ title, subtitle, value, onChange, 
 }
 
 /** A few options as rows of a box (sentence capitalization); arrow keys move between them. */
-export function RadioRows<V extends string>({ label, value, onChange, options, autoFocus }: {
+export function RadioRows<V extends string>({ label, value, onChange, options, autoFocus, isPending }: {
   label: string;
   value: V;
   onChange: (value: V) => void;
   options: Array<{ value: V; label: string; subtitle?: string }>;
   /** The selected option takes focus when the dialog opens. */
   autoFocus?: boolean;
+  /** A change saves: the group keeps focus but does not move. */
+  isPending?: boolean;
 }) {
   return (
-    <RadioGroup aria-label={label} value={value} onChange={(v) => onChange(v as V)} className="kit-box">
+    <RadioGroup aria-label={label} value={value} onChange={(v) => onChange(v as V)} isReadOnly={isPending} aria-busy={isPending || undefined} className="kit-box">
       {options.map((o) => (
         <Radio key={o.value} value={o.value} autoFocus={autoFocus && o.value === value} className="kit-row kit-row--choice">
           <span className="kit-radio__dot" aria-hidden="true" />
