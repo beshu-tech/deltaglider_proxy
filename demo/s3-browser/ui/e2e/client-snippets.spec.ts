@@ -13,7 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { clientSnippets, type ClientId } from '../src/next/clientSnippets';
 
 test.skip(process.env.E2E_AUTH !== 'bootstrap', 'signs with the bootstrap keys');

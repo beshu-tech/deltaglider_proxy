@@ -8,7 +8,8 @@
 #
 # Env: GATE_SCOPE (ui|rust|all), GATE_BASE (default origin/main), GATE_LOG_DIR
 # (default: a new temp dir), GATE_FAIL_FAST=1 (stop at the first red step),
-# DELTAGLIDER_PROXY_BIN (default: a debug build made here; CI uses release).
+# DELTAGLIDER_PROXY_BIN (default: a debug build made here; CI uses release),
+# E2E_WORKERS (default 3, as CI).
 # The S3 tests need MinIO: MINIO_ENDPOINT=... DGP_TEST_REQUIRE_MINIO=1 (else they skip).
 # The bootstrap smoke runs the client snippets when SNIPPET_PYTHON is set
 # (CI sets CLIENT_SNIPPETS_REQUIRED=1). Prints `<step> exit <code> (<s>s)` per
@@ -22,6 +23,8 @@ cd "$ROOT"
 export CARGO_INCREMENTAL=0
 # vitest workers: at most 4 on a shared host unless the caller says otherwise.
 export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-4}"
+# Playwright workers of the smoke, as in ci.yml `e2e-smoke`; each starts its own proxy.
+export E2E_WORKERS="${E2E_WORKERS:-3}"
 
 LOG="${GATE_LOG_DIR:-$(mktemp -d -t gate.XXXXXX)}"
 mkdir -p "$LOG"

@@ -20,7 +20,7 @@
  * the proxy). Without QA_REGRESSION=1 the spec skips itself.
  */
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 import { S3Client, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = process.env.QA_PASSWORD ?? 'testpass';

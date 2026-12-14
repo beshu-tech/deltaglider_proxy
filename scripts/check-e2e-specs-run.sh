@@ -39,5 +39,14 @@ for spec in "${specs[@]}"; do
       | grep -oE 'process\.env\.[A-Z][A-Z0-9_]*' | sed 's/^process\.env\.//' | sort -u
   )
 done
+# A spec that takes `test` from @playwright/test gets no per-worker proxy
+# (e2e/fixtures.ts): with E2E_WORKERS above 1 it would reach no proxy at all.
+for spec in "${specs[@]}"; do
+  case "$spec" in */docs-screenshots/*) continue ;; esac
+  if grep -qE "^import .* from '@playwright/test';" "$spec"; then
+    echo "error: $spec imports from @playwright/test; import test from './fixtures' (per-worker proxy)" >&2
+    err=1
+  fi
+done
 ((err == 0)) || exit 1
-echo "OK: every e2e spec's skip variable is set by a script or workflow."
+echo "OK: every e2e spec's skip variable is set by a script or workflow, and every spec takes test from e2e/fixtures.ts."

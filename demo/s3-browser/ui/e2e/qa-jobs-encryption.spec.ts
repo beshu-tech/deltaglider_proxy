@@ -19,7 +19,7 @@
  *   PLAYWRIGHT_BASE_URL=http://127.0.0.1:18600 \
  *   npx playwright test e2e/qa-jobs-encryption.spec.ts
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 import { S3Client, CreateBucketCommand, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

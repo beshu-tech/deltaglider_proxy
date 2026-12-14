@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 test('health endpoint returns healthy status', async ({ request }) => {
   const res = await request.get('/_/health');
