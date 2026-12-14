@@ -251,8 +251,10 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
       }
       const byId = new Map(targets.map((t) => [idOf(bucket, t.key), t]));
       mark(ids, (id) => ({ state: 'wait', etag: byId.get(id)?.etag, modified: modifiedMs(byId.get(id)?.lastModified) }));
-      // The server runs the job UNDO_DELAY_SECS after it got the start, so this clock's deadline is never late.
-      const deadline = press.at + UNDO_DELAY_SECS * 1000;
+      // The server runs a job UNDO_DELAY_SECS after it got its start, so this clock's deadline is never late:
+      // a new job counts from this request, a repeat from the first press.
+      const sent = Date.now();
+      let deadline = press.at + UNDO_DELAY_SECS * 1000;
       try {
         const started = await startDeleteJob({
           bucket,
@@ -264,11 +266,15 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
           modified,
           request_id: press.id,
         });
+        if (!started.repeat) deadline = sent + UNDO_DELAY_SECS * 1000;
         if (started.not_before === undefined) {
-          // An older server ignores the delay: there is nothing to undo.
+          // The job no longer waits (or the server ignores the delay): its end says what happened.
           known.current.add(started.job_id);
-          toast({ title: deletedTitle(targets.length) });
-          void follow(started.job_id, ids, Date.now());
+          const n = targets.length;
+          void follow(started.job_id, ids, Date.now()).then((job) => {
+            if (!job || !alive.current) return;
+            toast({ title: job.status === 'cancelled' ? undoTitle({ kind: 'late', deleted: job.objects_done }) : (resultTitle(job, n) ?? deletedTitle(n)) });
+          });
         } else track(bucket, started.job_id, ids, targets.length, deadline, deletedTitle(targets.length));
         return true;
       } catch (e) {

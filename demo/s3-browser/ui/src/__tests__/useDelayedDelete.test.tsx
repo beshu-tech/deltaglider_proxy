@@ -220,7 +220,7 @@ test('a Retry that the server answers with the first job keeps the first press\'
   const retry = await within(region).findByRole('button', { name: 'Retry' });
   // The first start did reach the server; the Retry comes after that job's delay.
   vi.setSystemTime(pressed + 11_000);
-  http.on('POST', '/_/api/admin/jobs', json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 10 }, 200));
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 10, repeat: true }, 200));
   await user.click(retry);
   expect(await within(region).findByText('1 object deleted')).toBeInTheDocument();
   expect(shown.filter((t) => t.endsWith('[Undo]'))).toEqual([]);
@@ -391,4 +391,48 @@ test('the end of a followed job that was cancelled after it deleted objects keep
   await vi.waitFor(() => expect(reads.n).toBe(1), { timeout: ASYNC_WAIT_MS });
   expect(screen.getByText('hidden')).toBeInTheDocument();
   vi.useRealTimers();
+});
+
+test('a late Retry whose first start never reached the server offers Undo for the new job\'s own delay', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const pressed = Date.now();
+  http.on('POST', '/_/api/admin/jobs', json({ error: 'bad gateway' }, 502));
+  http.on('GET', BUCKET_STATUS, json({ active: null, writes_blocked: false, bulk: [] }));
+  render(
+    <ToastProvider>
+      <Harness />
+    </ToastProvider>,
+  );
+  const user = userEvent.setup();
+  const region = screen.getByRole('status');
+  await user.click(screen.getByText('delete'));
+  const retry = await within(region).findByRole('button', { name: 'Retry' });
+  // The Retry comes after the first press's delay; the server makes a new job that waits 10 s from now.
+  vi.setSystemTime(pressed + 15_000);
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 25 }, 202));
+  await user.click(retry);
+  expect(await within(region).findByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  vi.useRealTimers();
+});
+
+test.each([
+  ['cancelled before it deleted anything', { status: 'cancelled', objects_done: 0 }, 'Delete undone'],
+  ['completed', { status: 'completed', objects_done: 1 }, '1 object deleted'],
+])('a repeat of a job that no longer waits says what the job did: %s', async (_name, end, title) => {
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 7, id: 'maintenance:7', repeat: true }, 200));
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: waiting({ ...end, finished_at: nowSecs() }), failures: [] }));
+  const shown: string[] = [];
+  function Spy() {
+    const show = useToast();
+    const { start } = useDelayedDelete({ toast: (t) => { shown.push(t.title); show(t); }, refresh: () => {}, onSignIn: () => {} });
+    return <button onClick={() => void start('releases', [{ key: 'a.txt' }])}>delete</button>;
+  }
+  render(
+    <ToastProvider>
+      <Spy />
+    </ToastProvider>,
+  );
+  await userEvent.setup().click(screen.getByText('delete'));
+  expect(await within(screen.getByRole('status')).findByText(title)).toBeInTheDocument();
+  expect(shown).toEqual([title]);
 });

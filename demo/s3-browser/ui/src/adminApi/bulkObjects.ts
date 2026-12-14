@@ -35,6 +35,8 @@ export interface JobStarted {
   id: string;
   /** A delayed job (delete with `delay_secs`) does not run before this time, unix seconds. */
   not_before?: number;
+  /** The answer names the job that an earlier start with this `request_id` made (200). */
+  repeat?: boolean;
 }
 
 /** THE start request of every job kind. */
