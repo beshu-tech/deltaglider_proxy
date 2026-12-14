@@ -772,6 +772,10 @@
   color: var(--kit-text-secondary);
   font-size: 12px;
 }
+/* The secondary ink is too faint on the dark selection tint. */
+.kit-palette__item[data-focused] .kit-palette__detail {
+  color: var(--kit-text);
+}
 .kit-palette__empty {
   margin: 0;
   padding: 24px 16px;
