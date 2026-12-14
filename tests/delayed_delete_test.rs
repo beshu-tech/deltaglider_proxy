@@ -258,6 +258,45 @@ async fn a_repeated_request_id_gets_the_first_job() {
     }
 }
 
+/// A repeat of a start is answered before the gates: a Retry after a lost
+/// answer gets the waiting job even when a gate now refuses new deletes,
+/// so the browser never says "nothing was deleted" while that job waits.
+#[tokio::test]
+async fn a_repeated_request_id_gets_its_job_even_when_a_gate_now_refuses() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    put(&http, &ep, bucket, "a.txt", b"x".to_vec()).await;
+    let params = json!({ "bucket": bucket, "keys": ["a.txt"], "delay_secs": 60, "request_id": "press-gate" });
+    let (first, not_before) = start_delayed_ok(&admin, &ep, params.clone()).await;
+    let resp = admin
+        .put(format!("{ep}/_/api/admin/config/section/storage"))
+        .json(&json!({ "buckets": { bucket: { "replication_target_only": true } } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "{}",
+        resp.text().await.unwrap()
+    );
+    // A new delete is refused now; the repeat of the first one is not.
+    let (status, body) = start_delayed(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["a.txt"], "delay_secs": 60, "request_id": "press-new" }),
+    )
+    .await;
+    assert_eq!(status, 403, "the gate refuses a new delete: {body}");
+    let (status, again) = start_delayed(&admin, &ep, params).await;
+    assert_eq!(status, 200, "the repeat gets the waiting job: {again}");
+    assert_eq!(again["job_id"], first, "{again}");
+    assert_eq!(again["not_before"], not_before, "{again}");
+}
+
 /// The start validates the delay: a delay above the limit is refused, and a
 /// delay answers the time before which the job does not run.
 #[tokio::test]

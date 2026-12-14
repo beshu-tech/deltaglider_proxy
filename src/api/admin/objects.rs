@@ -568,7 +568,6 @@ pub(crate) async fn start_delete_job(
 ) -> Result<(StatusCode, Json<JobStarted>), AdminError> {
     use crate::maintenance::delete::{self as job, DeleteParams};
     let bucket = req.bucket.admit(state)?;
-    delete_job_gates(&state.s3_state, &bucket).await?;
     if req.prefixes.is_empty() && req.keys.is_empty() {
         return Err(AdminError::invalid("nothing to delete"));
     }
@@ -605,6 +604,13 @@ pub(crate) async fn start_delete_job(
         )));
     }
     let actor = BulkActor::for_session(state, session)?;
+    // A repeat is answered before the gates: its job exists whatever they say now.
+    if let Some(id) = req.request_id.as_deref() {
+        if let Some(j) = earlier_start(state, job::KIND, &bucket, &owner.0, id).await? {
+            return Ok(repeat_answer(&j));
+        }
+    }
+    delete_job_gates(&state.s3_state, &bucket).await?;
     for prefix in &req.prefixes {
         // Never the whole bucket, and only a folder.
         if prefix.is_empty() || !prefix.ends_with('/') {
@@ -662,11 +668,7 @@ pub(crate) async fn start_delete_job(
     .await?
     {
         Created::New(id) => id,
-        Created::Repeat { id, not_before } => {
-            // The same press again: its job (200), never a second one.
-            let (_, started) = JobStarted::accepted_not_before(id, not_before);
-            return Ok((StatusCode::OK, started));
-        }
+        Created::Repeat(j) => return Ok(repeat_answer(&j)),
     };
     info!(
         "bulk delete job #{job_id} on '{}': {} folders, {} objects, delay {} s, by {}",
@@ -776,18 +778,35 @@ async fn create_bulk_job(
 ) -> Result<i64, AdminError> {
     match create_bulk_job_once(state, kind, bucket, phase, params, actor, not_before, None).await? {
         Created::New(id) => Ok(id),
-        Created::Repeat { id, .. } => Ok(id),
+        Created::Repeat(j) => Ok(j.id),
     }
 }
 
 /// A job start: a new job, or the job of an earlier start with the same request id.
 enum Created {
     New(i64),
-    /// The earlier job: its id and its `not_before` while it waits.
-    Repeat {
-        id: i64,
-        not_before: Option<i64>,
-    },
+    Repeat(Box<crate::config_db::job_store::JobRun>),
+}
+
+/// The job that this session started earlier with `request_id`, if any.
+async fn earlier_start(
+    state: &Arc<crate::api::admin::AdminState>,
+    kind: &str,
+    bucket: &str,
+    owner: &str,
+    request_id: &str,
+) -> Result<Option<crate::config_db::job_store::JobRun>, AdminError> {
+    let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
+    let db = db.lock().await;
+    Ok(db
+        .jobs()
+        .oneoff_by_request(kind, &bucket.to_ascii_lowercase(), owner, request_id)?)
+}
+
+/// The answer of a repeated start: its job (200), never a second one.
+fn repeat_answer(j: &crate::config_db::job_store::JobRun) -> (StatusCode, Json<JobStarted>) {
+    let (_, started) = JobStarted::accepted_not_before(j.id, j.not_before());
+    (StatusCode::OK, started)
 }
 
 /// [`create_bulk_job`], unless `repeat` (owner session, request id) names an
@@ -812,10 +831,7 @@ async fn create_bulk_job_once(
     let db = db.lock().await;
     if let Some((owner, id)) = repeat {
         if let Some(j) = db.jobs().oneoff_by_request(kind, &bucket, owner, id)? {
-            return Ok(Created::Repeat {
-                id: j.id,
-                not_before: j.not_before(),
-            });
+            return Ok(Created::Repeat(Box::new(j)));
         }
     }
     let created = match not_before {
