@@ -5,7 +5,7 @@
  * detail, New User dialog and its secret step, Add Permission Rule dialog; Groups list, group
  * detail, its dialogs and a rule-list conflict; Sessions, Audit Log and Event Log with their
  * confirmations; Credentials & Mode and External Authentication with their dialogs; Request Rules with its
- * dialogs and confirmations) at 390, 730 and 1280 px,
+ * dialogs and confirmations; Jobs, a job and its Stop) at 390, 730 and 1280 px,
  * in the light and the dark theme. A state fails on horizontal page overflow,
  * a clipped cell, row or button (unless it is marked `data-truncate`),
  * overlapping siblings in a bar or row, a visible `hidden` element, a row menu
@@ -2664,6 +2664,72 @@ test.describe('Replication and Lifecycle', () => {
     await page.goto(LIFECYCLE);
     await expect(page.getByText('rc-expire', { exact: true })).toBeVisible({ timeout: 30_000 });
     expect.soft(await smallTouchTargets(page), 'lifecycle').toEqual([]);
+    await ctx.close();
+  });
+});
+
+test.describe('Jobs', () => {
+  const JOBS = '/_/admin/jobs?ui=next';
+  const started: number[] = [];
+  /** A delete job of a folder that holds nothing: `delay` keeps it waiting, so it has a Stop. */
+  async function deleteJob(baseURL: string | undefined, delay: number): Promise<number> {
+    const ctx = await admin(baseURL);
+    const res = await ctx.post('/_/api/admin/jobs', { data: { kind: 'delete', params: { bucket: BUCKET, prefixes: ['rc-jobs-none/'], keys: [], expected: 0, delay_secs: delay } } });
+    expect(res.ok(), await res.text()).toBe(true);
+    const id = ((await res.json()) as { job_id: number }).job_id;
+    await ctx.dispose();
+    started.push(id);
+    return id;
+  }
+
+  test.beforeAll(async ({ baseURL }) => {
+    await deleteJob(baseURL, 0);
+  });
+  test.afterAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    for (const id of started) await ctx.post(`/_/api/admin/jobs/maintenance%3A${id}/cancel`);
+    await ctx.dispose();
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Jobs screens render cleanly: ${theme}, ${width}px`, async ({ page, baseURL }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        const id = await deleteJob(baseURL, 60);
+        await signIn(page, JOBS);
+        await expect(page.getByRole('heading', { level: 1, name: 'Jobs' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('button', { name: /Delete · rc-jobs-none\// }).first()).toBeVisible();
+        await check(page, testInfo, `jobs-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: jobs tab stops`).toEqual([]);
+
+        await page.goto(`${JOBS}&job=maintenance%3A${id}`);
+        await expect(page.getByRole('heading', { level: 1, name: /Delete · rc-jobs-none\// })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText(/^Does not start before /)).toBeVisible();
+        await check(page, testInfo, `job-detail-${tag}`);
+        await page.getByRole('button', { name: 'Stop Job…' }).click();
+        await expect(page.getByRole('alertdialog', { name: 'Stop the Delete Job on ' + BUCKET + '?' })).toBeVisible();
+        await check(page, testInfo, `job-stop-${tag}`);
+        await page.keyboard.press('Escape');
+
+        await page.goto(`${JOBS}&job=maintenance%3A999999`);
+        await expect(page.getByRole('heading', { level: 1, name: 'This Job Is No Longer Listed' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `job-gone-${tag}`);
+      });
+    }
+  }
+
+  test('Jobs: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+    const id = await deleteJob(baseURL, 60);
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await signIn(page, JOBS);
+    await expect(page.getByRole('heading', { level: 1, name: 'Jobs' })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'jobs').toEqual([]);
+    await page.goto(`${JOBS}&job=maintenance%3A${id}`);
+    await expect(page.getByRole('button', { name: 'Stop Job…' })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'job detail').toEqual([]);
     await ctx.close();
   });
 });
