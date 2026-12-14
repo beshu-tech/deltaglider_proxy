@@ -83,7 +83,8 @@ test('a failed upload says why and Retry sends it again; the result toast opens 
   await vi.waitFor(() => expect(uploads).toHaveLength(1));
   act(() => uploads[0].reject(new ApiError('Internal Error', 500, 'InternalError')));
   const retry = await within(await findRow('one.txt')).findByRole('button', { name: 'Retry one.txt' });
-  expect(await screen.findByText('No files were uploaded, 1 failed')).toBeInTheDocument();
+  // The upload list's own status line; the result toast repeats it, so the text alone matches two nodes once it shows.
+  expect(await screen.findByText('No files were uploaded, 1 failed', { selector: '[role=status]' })).toBeInTheDocument();
   await user.click(retry);
   await vi.waitFor(() => expect(uploads).toHaveLength(2));
   act(() => uploads[1].resolve());
