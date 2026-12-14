@@ -381,10 +381,38 @@ async function shoot(page: Page, testInfo: TestInfo, label: string) {
   }
 }
 
+// Scripts and stylesheets of the app that did not load on a page: an unstyled page then names its own cause.
+const lostAssets = new WeakMap<Page, string[]>();
+test.beforeEach(({ page }) => {
+  const lost: string[] = [];
+  lostAssets.set(page, lost);
+  const asset = (url: string) => /\/_\/assets\/[^?]+\.(css|js)(\?|$)/.test(url);
+  page.on('requestfailed', (r) => asset(r.url()) && lost.push(`${r.url()}: ${r.failure()?.errorText ?? 'failed'}`));
+  page.on('response', (r) => asset(r.url()) && r.status() >= 400 && lost.push(`${r.url()}: HTTP ${r.status()}`));
+});
+
+/** Linked stylesheets with no rules, and app assets that failed to load. */
+async function assetDefects(page: Page): Promise<string[]> {
+  const empty = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')]
+      .filter((l) => {
+        // A sheet that failed to load throws on cssRules.
+        try {
+          return !l.sheet || l.sheet.cssRules.length === 0;
+        } catch {
+          return true;
+        }
+      })
+      .map((l) => `no rules: ${l.href}`),
+  );
+  return [...empty, ...(lostAssets.get(page) ?? [])];
+}
+
 async function check(page: Page, testInfo: TestInfo, label: string) {
   // No transition or spinner mid-way: measure the settled page.
   await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity));
   await shoot(page, testInfo, label);
+  expect.soft(await assetDefects(page), `${label}: assets`).toEqual([]);
   expect.soft(await layoutDefects(page), `${label}: layout`).toEqual([]);
   expect.soft(await axeViolations(page), `${label}: axe`).toEqual([]);
   // One h1 and one main landmark per screen, and a tab title that names the app.
