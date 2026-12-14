@@ -307,7 +307,7 @@ test('a job that ends cancelled with no Undo answer seen says the delete is undo
     );
     const region = screen.getByRole('status');
     await userEvent.setup().click(screen.getByText('delete'));
-    expect(await within(region).findByText('Delete undone', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await within(region).findByText('Delete undone')).toBeInTheDocument();
   } finally {
     vi.useRealTimers();
   }
