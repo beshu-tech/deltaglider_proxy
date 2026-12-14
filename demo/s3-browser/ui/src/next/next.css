@@ -62,6 +62,14 @@
   font: inherit;
   font-size: 14px;
 }
+@media (pointer: coarse) {
+  .next-filter {
+    padding-block: 0;
+  }
+  .next-filter input {
+    min-height: 44px;
+  }
+}
 .next-filter input::placeholder {
   color: var(--kit-placeholder);
   opacity: 1;

@@ -1369,6 +1369,10 @@
   .kit-sort {
     min-height: 44px;
   }
+  .kit-path__link {
+    min-height: 44px;
+    align-items: center;
+  }
   /* The 44 px is the target: no padding on top, so a long row menu fits a phone. */
   .kit-menu__item {
     padding-block: 0;
