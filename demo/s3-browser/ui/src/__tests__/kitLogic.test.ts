@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { checkedKeys, collapseCrumbs, nextSort, paneMode, toastTimeout } from '../kit/logic';
+import { checkedKeys, collapseCrumbs, nextSort, paneMode, secondsLeft, toastTimeout } from '../kit/logic';
 import { BREAKPOINT } from '../components/shared-styles';
 
 describe('kit logic', () => {
@@ -42,5 +42,12 @@ describe('kit logic', () => {
     expect(toastTimeout({ title: 'Deleted', action: undo, until: 7_000 }, 1_000)).toBe(6000);
     expect(toastTimeout({ title: 'Deleted', action: undo, until: 30_000 }, 1_000)).toBe(10000);
     expect(toastTimeout({ title: 'Deleted', action: undo, until: 500 }, 1_000)).toBe(0);
+  });
+
+  test('toast: the seconds left round up and never go below 0', () => {
+    expect(secondsLeft(10_000, 0)).toBe(10);
+    expect(secondsLeft(10_000, 9_001)).toBe(1);
+    expect(secondsLeft(10_000, 10_000)).toBe(0);
+    expect(secondsLeft(10_000, 12_000)).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, IconButton } from './Button';
-import { isUndoKey, toastTimeout, type ToastMessage } from './logic';
+import { isUndoKey, secondsLeft, toastTimeout, type ToastMessage } from './logic';
 import { ToastContext } from './toastContext';
 
 
@@ -8,24 +8,38 @@ import { ToastContext } from './toastContext';
 /**
  * One toast at a time, centered at the bottom. The region is always in the
  * page (role="status"), so a screen reader hears each new toast. Hover or
- * focus pauses the timer.
+ * focus pauses the timer; a toast with a deadline (`until`) is held by focus
+ * only, so a keyboard user who reached its button keeps it, and shows the seconds left.
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<(ToastMessage & { id: number }) | null>(null);
-  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const seq = useRef(0);
   const show = useCallback((t: ToastMessage) => {
     seq.current += 1;
+    setFocused(false);
     setToast({ ...t, id: seq.current });
   }, []);
   const close = useCallback(() => setToast(null), []);
 
   useEffect(() => {
-    // A deadline holds through a pause: its action stops working then.
-    if (!toast || (paused && toast.until === undefined)) return;
+    // A deadline holds through a hover; focus inside keeps the toast past it.
+    if (!toast || focused || (hovered && toast.until === undefined)) return;
     const timer = window.setTimeout(close, toastTimeout(toast));
     return () => window.clearTimeout(timer);
-  }, [toast, paused, close]);
+  }, [toast, hovered, focused, close]);
+
+  // The seconds left of a deadline, once a second.
+  const until = toast?.until;
+  useEffect(() => {
+    if (until === undefined) return;
+    setNow(Date.now());
+    const tick = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(tick);
+  }, [until]);
+  const left = until === undefined ? 0 : secondsLeft(until, now);
 
   // A toast is hard to reach with the keyboard: its Undo also runs on Ctrl/Cmd+Z.
   useEffect(() => {
@@ -52,12 +66,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={toast.id}
             className="kit-toast"
-            onMouseEnter={() => setPaused(true)}
-            onMouseLeave={() => setPaused(false)}
-            onFocus={() => setPaused(true)}
-            onBlur={() => setPaused(false)}
+            onMouseEnter={() => setHovered(true)}
+            onMouseLeave={() => setHovered(false)}
+            onFocus={() => setFocused(true)}
+            onBlur={(e) => {
+              if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setFocused(false);
+            }}
           >
             <span className="kit-toast__title">{toast.title}</span>
+            {/* Hidden from the live region: a ticking count would be read every second. */}
+            {left > 0 && <span className="kit-toast__meta" aria-hidden="true">{left} s</span>}
+            {toast.action?.hint && <span className="kit-toast__meta">{toast.action.hint}</span>}
             {toast.action && (
               <Button
                 variant="flat"

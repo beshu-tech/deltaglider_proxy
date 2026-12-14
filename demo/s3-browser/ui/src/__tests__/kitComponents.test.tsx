@@ -196,6 +196,37 @@ describe('Toast', () => {
     vi.useRealTimers();
   });
 
+  test('a deadline toast stays while focus is inside it, shows the seconds left and the shortcut', () => {
+    vi.useFakeTimers();
+    function Deadline() {
+      const toast = useToast();
+      return (
+        <button onClick={() => toast({ title: '1 object deleted', action: { label: 'Undo', onAction: () => {}, undo: true, hint: 'Ctrl+Z' }, until: Date.now() + 3_000 })}>
+          show
+        </button>
+      );
+    }
+    render(
+      <ToastProvider>
+        <Deadline />
+      </ToastProvider>,
+    );
+    const region = screen.getByRole('status');
+    fireEvent.click(screen.getByText('show'));
+    expect(region).toHaveTextContent('3 s');
+    expect(region).toHaveTextContent('Ctrl+Z');
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(region).toHaveTextContent('2 s');
+    act(() => screen.getByRole('button', { name: 'Undo' }).focus());
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(region).toHaveTextContent('1 object deleted');
+    expect(region).not.toHaveTextContent(/\d s/);
+    act(() => screen.getByRole('button', { name: 'Undo' }).blur());
+    act(() => vi.advanceTimersByTime(0));
+    expect(region).not.toHaveTextContent('1 object deleted');
+    vi.useRealTimers();
+  });
+
   test('the action button runs and closes the toast', async () => {
     const user = userEvent.setup();
     const retry = vi.fn();

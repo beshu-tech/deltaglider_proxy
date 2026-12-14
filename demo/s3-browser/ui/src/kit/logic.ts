@@ -56,6 +56,8 @@ interface ToastAction {
   onAction: () => void;
   /** An Undo: Ctrl/Cmd+Z runs it too, while no text field and no dialog has focus. */
   undo?: boolean;
+  /** The keyboard shortcut of the action, shown next to it (for example "Ctrl+Z"). */
+  hint?: string;
 }
 
 export interface ToastMessage {
@@ -63,7 +65,7 @@ export interface ToastMessage {
   title: string;
   /** A directly relevant button (Undo, Retry). */
   action?: ToastAction;
-  /** Epoch ms when the toast must go, also while hover or focus pauses it (an Undo that ends). */
+  /** Epoch ms when the toast goes (an Undo that ends): hover does not hold it, focus inside does. */
   until?: number;
 }
 
@@ -71,6 +73,11 @@ export interface ToastMessage {
 export function toastTimeout(t: ToastMessage, now = Date.now()): number {
   const usual = t.action ? 10_000 : 5_000;
   return t.until === undefined ? usual : Math.max(0, Math.min(usual, t.until - now));
+}
+
+/** Whole seconds until `until`, rounded up; 0 once it passed. Pure. */
+export function secondsLeft(until: number, now = Date.now()): number {
+  return Math.max(0, Math.ceil((until - now) / 1000));
 }
 
 /** True for Ctrl+Z (Cmd+Z on a Mac) with no other modifier, typed outside a text field. Pure. */

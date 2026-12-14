@@ -622,6 +622,12 @@
   min-width: 0;
 }
 
+.kit-toast__meta {
+  color: var(--kit-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* ── Dialog ── */
 .kit-scrim {
   position: fixed;
