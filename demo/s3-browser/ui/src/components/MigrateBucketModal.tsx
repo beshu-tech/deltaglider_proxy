@@ -25,14 +25,9 @@ import { qk } from '../queries/keys';
 import { useBackends, useBucketOrigins } from '../queries/backends';
 import { ApiError } from '../errorHandling';
 import { plainError } from '../plainError';
-import {
-  MIRROR_OPTION_LABEL,
-  encryptionWord,
-  healthWord,
-  isGated,
-  migrateErrorInModalWords,
-} from '../backendFacts';
-import { describeBucketEncryption, encryptsAfterMigrate } from '../bucketEncryption';
+import { MIRROR_OPTION_LABEL, healthWord, isGated, migrateErrorInModalWords } from '../backendFacts';
+import { describeBucketEncryption } from '../bucketEncryption';
+import { migrateCanStart, migrateDropsEncryption, migrateStartArgs, migrateTargetLabel, migrateTargets } from '../migratePlan';
 import { LinkifiedText } from './LinkifiedText';
 
 const { Text } = Typography;
@@ -72,13 +67,12 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
   // An encrypted bucket on a backend without atomic writes is read-only
   // (403, not a temporary 503); the migration is its way out.
   const readOnly = origin?.read_only ?? null;
-  const targets = originsQuery.isSuccess ? backends.filter((b) => b.name !== currentBackend) : [];
+  const targets = migrateTargets(backends, currentBackend, originsQuery.isSuccess);
   const targetInfo = backends.find((b) => b.name === target);
   const targetGated = isGated(targetInfo?.health);
-  const dropsEncryption =
-    !!targetInfo && !!sourceEnc?.encrypts && !encryptsAfterMigrate(sourceEnc, targetInfo.encryption);
-  const canStart =
-    !!effectiveBucket && !!target && !targetGated && (!dropsEncryption || plaintextAck);
+  const dropsEncryption = migrateDropsEncryption(sourceEnc, targetInfo);
+  const choice = { bucket: effectiveBucket, target, targetGated, dropsEncryption, plaintextAck };
+  const canStart = migrateCanStart(choice);
 
   const reset = () => {
     setPickedBucket(undefined);
@@ -90,18 +84,13 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
   };
 
   const handleStart = async () => {
-    if (!canStart || !effectiveBucket || !target) return;
+    // The acknowledged move to plaintext carries the server's confirmation.
+    const args = migrateStartArgs({ ...choice, deleteSource, mirror });
+    if (!args || !effectiveBucket) return;
     setStarting(true);
     setStartError(null);
     try {
-      await createMigrateJob(
-        effectiveBucket,
-        target,
-        deleteSource,
-        mirror ? 'mirror' : 'empty',
-        // The acknowledged move to plaintext carries the server's confirmation.
-        dropsEncryption ? { downgrades: [effectiveBucket] } : undefined,
-      );
+      await createMigrateJob(...args);
       messageApi.success(
         `Migration of ${effectiveBucket} → ${target} started — track progress on the Jobs page`
       );
@@ -208,13 +197,11 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
             setStartError(null);
           }}
           disabled={targets.length === 0}
-          options={targets.map((b) => ({
-            value: b.name,
+          options={targets.map((t) => ({
+            value: t.name,
             // A gated backend fails every copy: it cannot be picked.
-            disabled: isGated(b.health),
-            label: `${b.name} (${b.backend_type}) · ${encryptionWord(b.encryption)} · ${
-              isGated(b.health) ? `unavailable: ${healthWord(b.health)}` : healthWord(b.health)
-            }`,
+            disabled: t.gated,
+            label: migrateTargetLabel(t),
           }))}
         />
       </div>
