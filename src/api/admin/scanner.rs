@@ -103,6 +103,11 @@ pub async fn get_all_usage(
     let visible =
         |b: &str| !crate::census::is_transient_bucket(b) && registry.client_bucket(b).is_ok();
     let now = crate::replication::current_unix_seconds();
+    // Runs before rows: a scan writes its rows, then settles, so a settled run never shows old rows.
+    let active = match &state.jobs_db {
+        Some(db) => db.lock().await.jobs().oneoff_active_of_kind(Kind::Scan)?,
+        None => Vec::new(),
+    };
     let mut buckets: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     for (bucket, row) in census.read_all().map_err(census_error)? {
         if visible(&bucket) {
@@ -114,17 +119,13 @@ pub async fn get_all_usage(
             slot(&mut buckets, &bucket)["scan"] = snapshot_json(&snap, now);
         }
     }
-    if let Some(db) = &state.jobs_db {
-        for run in db.lock().await.jobs().oneoff_active_of_kind(Kind::Scan)? {
-            match parse_params(run.params.as_deref()) {
-                Ok(p)
-                    if p.what == ScanWhat::Totals && p.prefix.is_empty() && visible(&p.bucket) =>
-                {
-                    slot(&mut buckets, &p.bucket)["running"] =
-                        serde_json::to_value(progress_of(&run)).unwrap_or_default();
-                }
-                _ => {}
+    for run in active {
+        match parse_params(run.params.as_deref()) {
+            Ok(p) if p.what == ScanWhat::Totals && p.prefix.is_empty() && visible(&p.bucket) => {
+                slot(&mut buckets, &p.bucket)["running"] =
+                    serde_json::to_value(progress_of(&run)).unwrap_or_default();
             }
+            _ => {}
         }
     }
     Ok(Json(serde_json::json!({
@@ -145,6 +146,15 @@ pub async fn get_bucket_usage(
             serde_json::json!({ "bucket": bucket, "prefix": prefix, "disabled": true }),
         ));
     };
+    // The run before the rows: a scan writes its rows, then settles (see get_all_usage).
+    let run = match &state.jobs_db {
+        Some(db) => db.lock().await.jobs().oneoff_latest_by(
+            Kind::Scan,
+            &lease_key(&bucket, ScanWhat::Totals, &prefix),
+            false,
+        )?,
+        None => None,
+    };
     let now = crate::replication::current_unix_seconds();
     let mut body = serde_json::json!({ "bucket": bucket, "prefix": prefix });
     if prefix.is_empty() {
@@ -163,14 +173,6 @@ pub async fn get_bucket_usage(
         .iter()
         .map(|s| snapshot_json(s, now))
         .collect();
-    let run = match &state.jobs_db {
-        Some(db) => db.lock().await.jobs().oneoff_latest_by(
-            Kind::Scan,
-            &lease_key(&bucket, ScanWhat::Totals, &prefix),
-            false,
-        )?,
-        None => None,
-    };
     body["running"] = match run.as_ref().filter(|r| r.status.is_active()) {
         Some(r) => serde_json::to_value(progress_of(r)).unwrap_or_default(),
         None => serde_json::Value::Null,
@@ -186,6 +188,43 @@ pub async fn get_bucket_usage(
 mod tests {
     use super::*;
     use crate::deltaglider::SavingsTotals;
+
+    /// A usage handler reads the scan run before the census rows that the
+    /// run writes (a scan writes them, then settles). In the other order,
+    /// one response showed a settled run with the rows from before it.
+    #[test]
+    fn usage_handlers_read_the_run_before_the_rows() {
+        let src = std::fs::read_to_string("src/api/admin/scanner.rs").unwrap();
+        let body = src.split("#[cfg(test)]").next().unwrap();
+        let handlers = [
+            (
+                "pub async fn get_all_usage(",
+                "oneoff_active_of_kind(",
+                &["census.read_all(", "census.bucket_snapshots("][..],
+            ),
+            (
+                "pub async fn get_bucket_usage(",
+                "oneoff_latest_by(",
+                &["census.read(", "census.snapshot(", ".child_snapshots("][..],
+            ),
+        ];
+        for (handler, run, rows) in handlers {
+            let start = body.find(handler).expect(handler);
+            let end = body[start..]
+                .find("\n}\n")
+                .map_or(body.len(), |e| start + e);
+            let f = &body[start..end];
+            let run_at = f
+                .find(run)
+                .unwrap_or_else(|| panic!("{handler} reads {run}"));
+            for row in rows {
+                let row_at = f
+                    .find(row)
+                    .unwrap_or_else(|| panic!("{handler} reads {row}"));
+                assert!(run_at < row_at, "{handler} reads {row} before {run}");
+            }
+        }
+    }
 
     #[test]
     fn a_missing_row_reads_as_zeros_never_scanned() {
