@@ -620,11 +620,15 @@ jobs:
       # The client setup snippets run with the real clients (e2e/client-snippets.spec.ts).
       - name: Install the S3 clients of the snippet test
         run: |
-          curl -LsSf https://astral.sh/uv/0.13.14/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
-          UV_TOOL_BIN_DIR=/usr/local/bin uv tool install awscli==1.46.1
-          uv venv /opt/s3-clients
-          uv pip install --python /opt/s3-clients/bin/python boto3==1.44.23
+          # Every download is checked against a pinned sha256; awscli and boto3 install from a hashed lock.
+          curl -sSfL -o /tmp/uv.tgz https://github.com/astral-sh/uv/releases/download/0.13.14/uv-x86_64-unknown-linux-gnu.tar.gz
+          echo "7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595  /tmp/uv.tgz" | sha256sum -c -
+          tar xzf /tmp/uv.tgz --strip-components=1 -C /usr/local/bin uv-x86_64-unknown-linux-gnu/uv
+          uv venv --python 3.12 /opt/s3-clients
+          uv pip install --python /opt/s3-clients/bin/python --require-hashes --no-deps -r .github/ci/s3-clients-requirements.txt
+          ln -s /opt/s3-clients/bin/aws /usr/local/bin/aws
           curl -sSfL -o /tmp/rclone.zip https://downloads.rclone.org/v1.76.1/rclone-v1.76.1-linux-amd64.zip
+          echo "76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31  /tmp/rclone.zip" | sha256sum -c -
           unzip -q -j /tmp/rclone.zip '*/rclone' -d /usr/local/bin
       - name: Smoke + full flow, open access
         env:
