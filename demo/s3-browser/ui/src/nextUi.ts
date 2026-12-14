@@ -48,6 +48,7 @@ const LIST_PATHS = {
   buckets: 'storage/buckets',
   users: 'access/users',
   groups: 'access/groups',
+  credentials: 'access/credentials',
   sessions: 'access/sessions',
   audit: 'diagnostics/audit',
   events: 'integrations/event-outbox',

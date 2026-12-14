@@ -1,0 +1,173 @@
+import { useId, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { getSection, removeBootstrapCredentials } from '../adminApi';
+import { envOverrideHelp, findEnvOverride } from '../envOverrides';
+import { ApiError, isSessionExpired } from '../errorHandling';
+import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
+import { useAdminConfig } from '../queries/config';
+import { qk } from '../queries/keys';
+import { ActionRow, BoxedGroup, PropertyRow } from '../kit/BoxedList';
+import { Button } from '../kit/Button';
+import { Dialog } from '../kit/Dialog';
+import { NO_VALUE } from '../kit/logic';
+import { LoadingState, Placeholder } from '../kit/StatePage';
+import { StatusText } from '../kit/Status';
+import { useToast } from '../kit/toastContext';
+import { AdminPasswordDialog, AuthModeDialog, BootstrapCredentialsDialog, IamModeDialog } from './CredentialsDialogs';
+import { accessFacts, AUTH_MODE_LABEL, IAM_MODE_LABEL, removeBootstrapText, type AccessBody } from './credentialsView';
+import { failureText } from './errorText';
+import { leafCaption } from './settingsNav';
+import { usePageWrites } from './useSettingWrite';
+import { fieldSentence } from './usersView';
+import { WriteBanner } from './WriteBanner';
+
+type Open = 'iam' | 'auth' | 'keys' | 'remove' | 'password' | null;
+
+/** Settings › Credentials & Mode: IAM mode, S3 authentication, the bootstrap pair and the admin password; every change is a dialog. */
+export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const page = usePageWrites(onSessionExpired);
+  const config = useAdminConfig({ onSessionExpired });
+  // Only the facts are kept: the section body (redacted, but with the declared users) leaves no cache entry.
+  const facts = useQuery({ queryKey: [...qk.config(), 'access-facts'], queryFn: async () => accessFacts(await getSection<AccessBody>('access')) });
+  useSessionExpiredOn(facts.error, onSessionExpired);
+  const [open, setOpen] = useState<Open>(null);
+  const authNote = useId();
+  const keyNote = useId();
+  const close = () => setOpen(null);
+
+  const heading = (
+    <header className="next-pagehead">
+      <div className="next-viewhead">
+        <h1 className="next-title" tabIndex={-1}>Credentials &amp; Mode</h1>
+      </div>
+      <p className="next-caption">{leafCaption('access/credentials')}</p>
+    </header>
+  );
+  if (facts.isLoading || config.isLoading) return <LoadingState label="Loading the access settings" heading="Credentials & Mode" />;
+  if (!facts.data || !config.data) {
+    return (
+      <Placeholder
+        level={1}
+        icon="warning"
+        title="Access Settings Cannot Be Loaded"
+        description={fieldSentence(failureText(facts.error ?? config.error, 'The proxy did not answer'))}
+        action={<Button variant="pill" onPress={() => void Promise.all([facts.refetch(), config.refetch()])}>Retry</Button>}
+      />
+    );
+  }
+  const f = facts.data;
+  const cfg = config.data;
+  const authEnv = findEnvOverride(cfg.env_overrides, 'access.authentication');
+  const keyEnv = findEnvOverride(cfg.env_overrides, 'access.access_key_id');
+  const running = cfg.access_key_id ?? null;
+  const authMode = authEnv ? (authEnv.value === 'none' ? 'none' : 'auto') : f.authMode;
+
+  const removeWork = async (): Promise<string | null> => {
+    try {
+      const { warnings } = await removeBootstrapCredentials();
+      close();
+      page.report({ warnings });
+      toast({ title: 'Bootstrap credentials removed' });
+      await qc.invalidateQueries({ queryKey: qk.config() });
+      return null;
+    } catch (e) {
+      if (isSessionExpired(e)) {
+        onSessionExpired();
+        return null;
+      }
+      if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
+        return 'This proxy cannot remove the bootstrap credentials here. Remove access.access_key_id and access.secret_access_key from the YAML configuration instead';
+      }
+      return fieldSentence(failureText(e, 'The proxy did not remove the bootstrap credentials'));
+    }
+  };
+  const applied = (title: string) => (answer: Parameters<typeof page.report>[0]) => {
+    close();
+    page.report(answer);
+    toast({ title });
+    void qc.invalidateQueries({ queryKey: qk.config() });
+  };
+
+  return (
+    <>
+      <WriteBanner page={page} />
+      {heading}
+
+      <BoxedGroup level={2} title="IAM Mode" caption="Where users, groups, providers and mapping rules are managed">
+        <PropertyRow label="Mode" value={IAM_MODE_LABEL[f.iamMode]} />
+        <ActionRow label="Change IAM Mode…" onPress={() => setOpen('iam')} />
+      </BoxedGroup>
+
+      <BoxedGroup level={2} title="S3 Authentication" captionId={authNote} caption={authEnv ? envOverrideHelp(authEnv) : 'Whether S3 clients must sign their requests'}>
+        <PropertyRow
+          label="Signing"
+          value={cfg.auth_enabled ? <StatusText tone="ok">Required</StatusText> : <StatusText tone="warn">Off</StatusText>}
+          below={cfg.auth_enabled ? 'Every S3 request must be signed' : 'Anyone who can reach the proxy can read and write'}
+        />
+        <PropertyRow label="Mode" value={AUTH_MODE_LABEL[authMode]} />
+        <ActionRow label="Change Authentication Mode…" onPress={() => setOpen('auth')} isDisabled={authEnv !== null} describedBy={authEnv ? authNote : undefined} />
+      </BoxedGroup>
+
+      <BoxedGroup
+        level={2}
+        title="Bootstrap Credentials"
+        captionId={keyNote}
+        caption={keyEnv ? envOverrideHelp(keyEnv) : 'One S3 key pair that works before IAM users exist. It is not the admin password'}
+      >
+        <PropertyRow label="Access Key ID" mono value={running ?? NO_VALUE} />
+        <PropertyRow label="Secret Access Key" value={running ? 'Stored, never shown' : NO_VALUE} />
+        <ActionRow label={running ? 'Change Credentials…' : 'Set Credentials…'} onPress={() => setOpen('keys')} isDisabled={keyEnv !== null} describedBy={keyEnv ? keyNote : undefined} />
+        {running && !keyEnv && <ActionRow label="Remove Credentials…" destructive onPress={() => setOpen('remove')} />}
+      </BoxedGroup>
+
+      <BoxedGroup
+        level={2}
+        title="Admin Password"
+        caption="It opens the admin settings and signs their sessions. It is not the S3 secret, and it does not encrypt the IAM database. Reset a lost password with the CLI flag --set-bootstrap-password; the IAM database stays"
+      >
+        <ActionRow label="Change Admin Password…" onPress={() => setOpen('password')} />
+      </BoxedGroup>
+
+      {open === 'iam' && (
+        <IamModeDialog
+          facts={f}
+          onClose={close}
+          onSessionExpired={onSessionExpired}
+          onDone={(answer, mode) => applied(mode === 'declarative' ? 'Declarative IAM mode on' : 'GUI-managed IAM mode on')(answer)}
+        />
+      )}
+      {open === 'auth' && (
+        <AuthModeDialog
+          current={authMode}
+          onClose={close}
+          onSessionExpired={onSessionExpired}
+          onDone={(answer, mode) => applied(mode === 'none' ? 'Open access on' : 'Auto-detect on')(answer)}
+        />
+      )}
+      {open === 'keys' && <BootstrapCredentialsDialog running={running} onClose={close} onSessionExpired={onSessionExpired} onDone={applied('Bootstrap credentials saved')} />}
+      {open === 'password' && (
+        <AdminPasswordDialog
+          onClose={close}
+          onSessionExpired={onSessionExpired}
+          onDone={() => {
+            close();
+            toast({ title: 'Admin password changed' });
+          }}
+        />
+      )}
+      <Dialog
+        isOpen={open === 'remove'}
+        title="Remove Bootstrap Credentials?"
+        actionLabel="Remove Credentials"
+        busyLabel="Removing…"
+        destructive
+        onCancel={close}
+        onAction={removeWork}
+      >
+        <p>{running ? removeBootstrapText(running) : ''}</p>
+      </Dialog>
+    </>
+  );
+}

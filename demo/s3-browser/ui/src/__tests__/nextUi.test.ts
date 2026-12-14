@@ -21,7 +21,8 @@ describe('nextUi', () => {
     expect(settingsRoute('access/users/ci-uploader')).toEqual({ page: 'user', name: 'ci-uploader' });
     expect(settingsRoute('access/users/ci%2Bbot%40x')).toEqual({ page: 'user', name: 'ci+bot@x' });
     expect(settingsRoute('access/users/a/b')).toBeNull();
-    expect(settingsRoute('access/credentials')).toBeNull();
+    expect(settingsRoute('access/credentials')).toEqual({ page: 'credentials' });
+    expect(settingsRoute('access/admission')).toBeNull();
     expect(settingsLeaf({ page: 'user', name: 'dana' })).toBe('access/users');
     expect(settingsItemName({ page: 'user', name: 'dana' })).toBe('dana');
     expect(settingsItemName({ page: 'users' })).toBeNull();

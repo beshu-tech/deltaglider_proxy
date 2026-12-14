@@ -22,6 +22,7 @@ import { DashboardView } from './DashboardPage';
 import { EventLogList } from './EventLogPage';
 import { SessionsList } from './SessionsPage';
 import { BucketDetail, BucketsList } from './BucketsPage';
+import { CredentialsView } from './CredentialsPage';
 import { GroupDetail, GroupsList } from './GroupsPage';
 import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from './UsersPage';
 import { useOpenGoTo } from './frameContext';
@@ -155,6 +156,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
                 <GroupsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} creating={creatingGroup} onCreatingChange={setCreatingGroup} />
               )}
               {route.page === 'group' && <GroupDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'credentials' && <CredentialsView onSessionExpired={onSessionExpired} />}
               {route.page === 'sessions' && <SessionsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'audit' && <AuditLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'events' && <EventLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
