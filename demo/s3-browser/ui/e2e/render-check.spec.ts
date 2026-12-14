@@ -3212,6 +3212,8 @@ test.describe('Go To', () => {
         await expect(dialog.getByRole('option').first()).toHaveText(BUCKET);
         await check(page, testInfo, `goto-query-${tag}`);
         await field.fill('zzzz-nothing');
+        // The field never names an active row that left the list, not even during react-aria's 500 ms delay.
+        expect(await field.evaluate((el) => { const id = el.getAttribute('aria-activedescendant'); return id === null || document.getElementById(id) !== null ? null : id; }), `${tag}: aria-activedescendant names a removed row`).toBeNull();
         await expect(dialog.getByRole('status')).toHaveText('No results');
         await check(page, testInfo, `goto-none-${tag}`);
         // A path completes its child folders; Enter opens the active one.

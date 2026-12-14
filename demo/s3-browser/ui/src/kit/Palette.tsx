@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Autocomplete, Dialog as RacDialog, Header, Input, ListBox, ListBoxItem, ListBoxSection, Modal, ModalOverlay, TextField } from 'react-aria-components';
 import { ReturnFocus } from './focus';
 import { Icon, LeaveMark, type IconName } from './Icon';
@@ -39,10 +40,26 @@ export function Palette({ label, placeholder, query, onQueryChange, sections, st
   onOpen: (item: PaletteItem) => void;
   onClose: () => void;
 }) {
+  const body = useRef<HTMLElement>(null);
+  // react-aria moves the active row 500 ms after typing, so the typed letter is heard first; meanwhile the field can
+  // name a row that left the list (axe aria-valid-attr-value). Drop that dangling reference; react-aria sets the new one.
+  // The list commits after this component, so watch the DOM rather than the render.
+  useLayoutEffect(() => {
+    const root = body.current;
+    if (!root) return;
+    const drop = () => {
+      const field = root.querySelector('input[aria-activedescendant]');
+      const id = field?.getAttribute('aria-activedescendant');
+      if (field && id && !document.getElementById(id)) field.removeAttribute('aria-activedescendant');
+    };
+    const watch = new MutationObserver(drop);
+    watch.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-activedescendant'] });
+    return () => watch.disconnect();
+  }, []);
   return (
     <ModalOverlay isOpen isDismissable onOpenChange={(open) => !open && onClose()} className="kit-scrim kit-scrim--palette kit-overlay">
       <Modal className="kit-dialog kit-palette">
-        <RacDialog aria-label={label} className="kit-palette__body">
+        <RacDialog ref={body} aria-label={label} className="kit-palette__body">
           <ReturnFocus />
           <Autocomplete inputValue={query} onInputChange={onQueryChange}>
             <TextField aria-label={label} className="kit-palette__field" autoFocus>
