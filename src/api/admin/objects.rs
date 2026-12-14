@@ -634,19 +634,21 @@ pub(crate) async fn start_delete_job(
             )));
         }
     }
-    let home = {
-        use crate::storage::StorageBackend as _;
-        let engine = state.s3_state.engine.load_full();
-        engine.storage().bucket_home(&bucket).await
-    };
-    let listed_backend_time =
+    // Only listed times need the backend type: folders and ETags never ask.
+    let listed_backend_time = !req.modified.is_empty() && {
+        let home = {
+            use crate::storage::StorageBackend as _;
+            let engine = state.s3_state.engine.load_full();
+            engine.storage().bucket_home(&bucket).await
+        };
         lists_backend_time(&home, &*state.config.read().await).ok_or_else(|| {
             AdminError::unavailable(format!(
                 "the backend of bucket '{}' could not be determined (a backend did not answer); \
                  nothing was deleted",
                 &*bucket
             ))
-        })?;
+        })?
+    };
     let params = DeleteParams {
         prefixes: req.prefixes.iter().map(|p| p.to_string()).collect(),
         keys: req.keys.iter().map(|k| k.to_string()).collect(),
