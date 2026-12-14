@@ -148,6 +148,7 @@ describe('Search Bucket… in Go To', () => {
     const none = searchItem({ bucket: 'releases', prefix: '' }, 'zzz', searchHref);
     const sections = goToSections('zzz', goToItems(src()), [], [], none);
     expect(titles(sections)).toEqual(['Search']);
-    expect(goToCount(sections)).toBe('1 result');
+    expect(goToCount(sections)).toBe('No results');
+    expect(goToCount(goToSections('pho', goToItems(src()), [], [], search))).toBe('1 result');
   });
 });

@@ -150,6 +150,7 @@ export function goToSections(query: string, items: GoToItem[], recentIds: readon
 
 /** The result count the live region reads. */
 export function goToCount(sections: readonly GoToSection[]): string {
-  const n = sections.reduce((sum, s) => sum + s.items.length, 0);
+  // Search Bucket… is an action on every query, not a result.
+  const n = sections.reduce((sum, s) => sum + (s.id === 'search' ? 0 : s.items.length), 0);
   return n === 0 ? 'No results' : n === 1 ? '1 result' : `${n} results`;
 }
