@@ -206,13 +206,19 @@ async function writeChecks(page: Page, site: WriteSite) {
 }
 
 /** Answer delete-job starts with a job that does not exist, and its cancel with `cancelled`. Counts the cancels. */
-async function stubDeleteJob(page: Page) {
+async function stubDeleteJob(page: Page, startMs = 0) {
   let cancels = 0;
+  let starts = 0;
   const handler = async (route: Route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const reply = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-    if (req.method() === 'POST' && path === '/_/api/admin/jobs') return reply({ job_id: 999_999, id: 'maintenance:999999', not_before: Math.floor(Date.now() / 1000) + 10 }, 202);
+    if (req.method() === 'POST' && path === '/_/api/admin/jobs') {
+      starts += 1;
+      // A slow start: the answer comes after `startMs`.
+      await new Promise((r) => setTimeout(r, startMs));
+      return reply({ job_id: 999_999, id: 'maintenance:999999', not_before: Math.floor(Date.now() / 1000) + 10 }, 202);
+    }
     if (req.method() === 'POST' && path === '/_/api/admin/objects/jobs/999999/cancel') {
       cancels += 1;
       return reply({ status: 'cancelled' });
@@ -221,7 +227,7 @@ async function stubDeleteJob(page: Page) {
     return route.fallback();
   };
   await page.route('**/_/api/admin/**', handler);
-  return { cancels: () => cancels, stop: () => page.unroute('**/_/api/admin/**', handler) };
+  return { cancels: () => cancels, starts: () => starts, stop: () => page.unroute('**/_/api/admin/**', handler) };
 }
 
 /**
@@ -835,6 +841,24 @@ test('Objects screen: a refused, a doubled and a slow write', async ({ page, bas
         return { dialog, press: dialog.getByRole('button', { name: `${verb} 1 Object` }), field };
       },
     });
+});
+
+test('Objects screen: delete with Undo: a double press starts one job; a slow start hides the rows at once', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  const table = page.getByRole('table', { name: `Objects in ${BUCKET}` });
+  await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+  // Stubbed job answers: no real delete runs.
+  const fakeJob = await stubDeleteJob(page, 2_000);
+  await page.getByRole('checkbox', { name: 'Select notes.txt' }).check({ force: true });
+  await page.getByRole('toolbar', { name: 'Actions for Selection' }).getByRole('button', { name: 'Delete', exact: true }).dblclick();
+  await expect(table.getByRole('link', { name: 'notes.txt' }), 'the row goes before the answer').toHaveCount(0, { timeout: 1_000 });
+  await expect(page.getByRole('status').getByText('1 object deleted')).toBeVisible({ timeout: 10_000 });
+  expect(fakeJob.starts(), 'one job for a double press').toBe(1);
+  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click();
+  await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 10_000 });
+  expect(fakeJob.cancels(), 'one cancel').toBe(1);
+  await fakeJob.stop();
 });
 
 /** Controls whose hit area is under 44 px on a side: a press 21 px from the centre misses them. */
