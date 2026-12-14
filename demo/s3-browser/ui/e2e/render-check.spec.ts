@@ -1657,7 +1657,6 @@ test.describe('Settings', () => {
         if (width >= 900) {
           const sections = page.getByRole('navigation', { name: 'Settings sections' });
           await expect(sections.getByRole('link', { name: /^Dashboard/ })).toHaveCount(0);
-          await expect(sections.getByRole('link', { name: /^System \(opens the classic interface/ })).toBeVisible();
           // Any leaf that is still classic: a name here goes stale with each migration.
           await expect(sections.getByRole('link', { name: /opens the classic interface/ }).first()).toBeVisible();
           await expect(sections.getByRole('link', { name: 'Buckets', exact: true })).toBeVisible();
@@ -1798,7 +1797,6 @@ test.describe('Settings', () => {
         if (document.querySelector('.ant-spin-lg')) w.gateSeen = true;
       }).observe(document.body, { childList: true, subtree: true });
     });
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: /^System \(/ }).click();
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: /opens the classic interface/ }).first().click();
     await expect(page.locator('.next-app')).toHaveCount(0, { timeout: 30_000 });
     await expect(page.getByRole('textbox', { name: 'Admin password' })).toHaveCount(0);
