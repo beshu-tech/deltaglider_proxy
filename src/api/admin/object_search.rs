@@ -3,13 +3,14 @@
 //! `GET /_/api/admin/objects/search`: the keys of a bucket under a prefix
 //! whose name after the prefix holds a text, case ignored (issue #215).
 //!
-//! Each request reads at most [`MAX_KEYS_READ`] keys or runs about
-//! [`MAX_TIME`], returns at most [`MAX_MATCHES`] matches and a sealed
-//! cursor that the next request resumes from. The scan runs in the request
-//! future, so it stops when the client goes away. It sits behind the bulk
-//! session and filters with the S3 LIST's decision and per-key filter
-//! ([`BulkActor::may_list`], `iam::listing::search`): a user finds exactly
-//! the keys that its LIST shows.
+//! Each request examines at most [`MAX_VISIBLE_KEYS`] keys that the caller
+//! may see, returns at most [`MAX_MATCHES`] matches and a sealed cursor that
+//! the next request resumes from. It stops on hidden keys only where an S3
+//! LIST does (`advanced.filtered_list_max_engine_pages` backend requests),
+//! and for time (see [`ScanDeadline`]). The scan runs in the request future,
+//! so it stops when the client goes away. It sits behind the bulk session
+//! and runs the S3 LIST's decision and scan ([`BulkActor::may_list`],
+//! `iam::listing::search`): a user finds exactly the keys that its LIST shows.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,12 +25,17 @@ use super::path_guard::{AdminBucket, AdminObjectPath};
 use super::AdminError;
 use crate::api::admin::extract::AdminQuery;
 use crate::iam::listing::search::{search_keys_for_caller, SearchBudget};
+use crate::iam::listing::{ScanDeadline, FILTERED_SCAN_PAGE_KEYS};
 use crate::s3_adapter_s3s::{open_search_cursor, seal_search_cursor, SearchBinding};
 
-/// Keys one request reads from the backend, hidden ones included.
-pub(crate) const MAX_KEYS_READ: usize = 20_000;
+/// Keys that the caller may see that one request examines.
+pub(crate) const MAX_VISIBLE_KEYS: usize = 20_000;
 /// No engine page starts after this time in one request.
 pub(crate) const MAX_TIME: Duration = Duration::from_secs(2);
+/// An engine page still running this long after [`MAX_TIME`] is dropped.
+pub(crate) const PAGE_GRACE: Duration = Duration::from_secs(1);
+/// A request whose first engine page takes longer fails with 503.
+pub(crate) const FIRST_PAGE_MAX: Duration = Duration::from_secs(10);
 /// Matches one request returns.
 pub(crate) const MAX_MATCHES: usize = 500;
 /// The longest search text, in bytes.
@@ -59,7 +65,7 @@ pub struct SearchMatch {
 #[derive(Debug, Serialize)]
 pub struct SearchResponse {
     pub matches: Vec<SearchMatch>,
-    /// Keys you may see that this request read.
+    /// Keys you may see that this request examined.
     pub scanned: usize,
     /// Where the next request goes on; `null` when the search is complete.
     pub cursor: Option<String>,
@@ -111,7 +117,11 @@ pub async fn search_objects(
     let prefix: &str = &q.prefix;
     let engine = state.s3_state.engine.load();
     let scope = actor.list_scope();
-    let page = search_keys_for_caller(
+    // The LIST's threshold of hidden keys, on top of the pages of the visible ones.
+    let requests = state.config.read().await.filtered_list_max_engine_pages
+        + MAX_VISIBLE_KEYS.div_ceil(FILTERED_SCAN_PAGE_KEYS as usize);
+    let soft = tokio::time::Instant::now() + MAX_TIME;
+    let search = search_keys_for_caller(
         &**engine,
         &bucket,
         prefix,
@@ -120,13 +130,25 @@ pub async fn search_objects(
         cursor.as_deref(),
         |key: &str| key_matches(prefix, &needle, key),
         SearchBudget {
-            keys: MAX_KEYS_READ,
-            deadline: tokio::time::Instant::now() + MAX_TIME,
+            visible: MAX_VISIBLE_KEYS,
+            requests,
             matches: MAX_MATCHES,
+            deadline: ScanDeadline {
+                soft,
+                hard: soft + PAGE_GRACE,
+            },
         },
-    )
-    .await
-    .map_err(|e| AdminError::internal(e.to_string()))?;
+    );
+    let page = tokio::time::timeout(FIRST_PAGE_MAX, search)
+        .await
+        .map_err(|_| AdminError::unavailable("the storage answers too slowly; retry the search"))?
+        .map_err(|e| AdminError::internal(e.to_string()))?;
+    tracing::debug!(
+        bucket = %&*bucket,
+        requests = page.requests,
+        scanned = page.scanned,
+        "key search call"
+    );
     let cursor = page
         .resume
         .as_deref()

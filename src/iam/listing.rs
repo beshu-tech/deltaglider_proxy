@@ -182,6 +182,22 @@ impl From<EngineError> for ListingError {
 /// about `budget × 1000` keys: 50,000 by default.
 pub(crate) const FILTERED_SCAN_PAGE_KEYS: u32 = 1000;
 
+/// When a scan stops for time. Both apply only after the scan position
+/// moved, so every call reads at least one engine page.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ScanDeadline {
+    /// No engine page starts at or after this time.
+    pub soft: tokio::time::Instant,
+    /// An engine page still running at this time is dropped.
+    pub hard: tokio::time::Instant,
+}
+
+impl ScanDeadline {
+    fn passed(deadline: Option<&ScanDeadline>) -> bool {
+        deadline.is_some_and(|d| tokio::time::Instant::now() >= d.soft)
+    }
+}
+
 /// One LIST page for a caller, and what its continuation token is.
 #[derive(Debug)]
 pub(crate) struct CallerPage {
@@ -420,6 +436,7 @@ pub(crate) async fn list_page_for_caller<L: Lister>(
         want,
         &mut budget,
         proof,
+        None,
     )
     .await?;
     let found = scan.objects.len() + scan.prefixes.len();
@@ -503,6 +520,7 @@ pub(crate) async fn list_keys_for_caller<L: Lister>(
                     vis,
                     want,
                     &mut budget,
+                    None,
                     None,
                 )
                 .await?;
@@ -672,6 +690,7 @@ async fn scan_visible<L: Lister>(
     want: usize,
     budget: &mut usize,
     resume: Option<ProofResume>,
+    deadline: Option<&ScanDeadline>,
 ) -> Result<Scanned, EngineError> {
     let visible = vis.visible_prefixes(bucket);
     let mut targets = list_targets(prefix, delimiter, &visible);
@@ -715,7 +734,9 @@ async fn scan_visible<L: Lister>(
         if adds_nothing {
             continue;
         }
-        if found(&scan) >= want || (*budget == 0 && moved(&position)) {
+        if found(&scan) >= want
+            || ((*budget == 0 || ScanDeadline::passed(deadline)) && moved(&position))
+        {
             // Stopped before this target: the listing goes on after the
             // scan position.
             scan.resume = position;
@@ -779,7 +800,9 @@ async fn scan_visible<L: Lister>(
                 position = Some(common_prefix);
             }
             ListTarget::Scan(scan_prefix) => loop {
-                if found(&scan) >= want || (*budget == 0 && moved(&position)) {
+                if found(&scan) >= want
+                    || ((*budget == 0 || ScanDeadline::passed(deadline)) && moved(&position))
+                {
                     // Stopped inside this scan: the listing goes on after
                     // the scan position.
                     scan.resume = position;
@@ -787,15 +810,25 @@ async fn scan_visible<L: Lister>(
                     return Ok(scan);
                 }
                 // Lite: no listing facts and no HEAD for the hidden keys.
-                let (page, requests) = lister
-                    .list_lite(
-                        bucket,
-                        &scan_prefix,
-                        delimiter,
-                        FILTERED_SCAN_PAGE_KEYS,
-                        position.as_deref(),
-                    )
-                    .await?;
+                let page = lister.list_lite(
+                    bucket,
+                    &scan_prefix,
+                    delimiter,
+                    FILTERED_SCAN_PAGE_KEYS,
+                    position.as_deref(),
+                );
+                let (page, requests) = match deadline.filter(|_| moved(&position)) {
+                    Some(d) => match tokio::time::timeout_at(d.hard, page).await {
+                        Ok(page) => page?,
+                        // Too slow: the page is dropped and the listing goes on from the position.
+                        Err(_) => {
+                            scan.resume = position;
+                            scan.proof = pending;
+                            return Ok(scan);
+                        }
+                    },
+                    None => page.await?,
+                };
                 *budget = budget.saturating_sub(scan_cost(requests));
                 let more = page.is_truncated && page.next_continuation_token.is_some();
                 // The last entry of the page, in key order: the engine's

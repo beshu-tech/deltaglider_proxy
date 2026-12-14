@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The key search of a bucket (issue #215): the keys under a prefix that
-//! the caller may see and that a predicate keeps, read from lite pages
-//! under a budget of keys read and of time. It filters with the S3 LIST's
-//! [`Visibility`], so it shows exactly the keys that a LIST shows.
+//! the caller may see and that a predicate keeps. It runs the S3 LIST's own
+//! filtered scan ([`scan_visible`]), so it shows exactly the keys that a
+//! LIST shows and spends its budget the way a LIST does.
 
-use super::{list_targets, range_is_past, ListTarget, Lister, Visibility};
+use super::{scan_visible, Lister, ScanDeadline, Visibility};
 use crate::deltaglider::EngineError;
 use crate::iam::ListScope;
 use crate::types::FileMetadata;
@@ -13,12 +13,16 @@ use crate::types::FileMetadata;
 /// What one search call may spend.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SearchBudget {
-    /// Keys read from the backend, hidden ones included.
-    pub keys: usize,
-    /// No engine page starts at or after this time (the first page always runs).
-    pub deadline: tokio::time::Instant,
+    /// Visible keys one call examines. Counted in visible keys only, so
+    /// where a call stops does not depend on the hidden keys.
+    pub visible: usize,
+    /// Backend requests one call may spend, as the LIST's scan counts them
+    /// (`scan_cost`). Only a call that spends them all before `visible`
+    /// stops on hidden keys: that is the LIST's own threshold.
+    pub requests: usize,
     /// The most matches one call returns.
     pub matches: usize,
+    pub deadline: ScanDeadline,
 }
 
 /// What one search call found.
@@ -27,48 +31,24 @@ pub(crate) struct SearchPage {
     /// The visible keys that the predicate keeps, in key order, with the
     /// metadata of the lite listing (stored sizes, no HEAD).
     pub matches: Vec<(String, FileMetadata)>,
-    /// Visible keys read in this call. A hidden key is never counted: the
-    /// count must not tell how many keys the caller cannot see.
+    /// Visible keys examined in this call. A hidden key is never counted.
     pub scanned: usize,
-    /// Keys the backend returned in this call, hidden ones included (the
-    /// rest of a page that the match cap cut too): at most `SearchBudget::keys`.
-    pub read: usize,
+    /// Backend requests the call spent (the last engine page can go past
+    /// the budget by its own extra requests, never by a page).
+    pub requests: usize,
     /// `None`: the listing ended. Else every key at or before this position
-    /// was read; it can name a hidden key, so it leaves the process only sealed.
+    /// was examined. It is the last examined visible key, unless the call
+    /// stopped on hidden keys (budget or time); then it can name a hidden
+    /// key, so it leaves the process only sealed.
     pub resume: Option<String>,
 }
 
-/// The engine pages of a search: the S3 LIST's targets with no delimiter
-/// (only scans), or the request prefix when no visible prefix is valid.
-fn scan_prefixes(bucket: &str, prefix: &str, vis: Option<&Visibility<'_>>) -> Vec<String> {
-    let Some(vis) = vis else {
-        return vec![prefix.to_string()];
-    };
-    let visible = vis.visible_prefixes(bucket);
-    let scans: Vec<String> = list_targets(prefix, None, &visible)
-        .into_iter()
-        .filter_map(|t| match t {
-            ListTarget::Scan(p) => Some(p),
-            // No delimiter folds nothing: `list_targets` gives only scans.
-            ListTarget::Rollup { .. } => None,
-        })
-        .collect();
-    if scans
-        .iter()
-        .all(|p| crate::types::ObjectKey::validate_prefix(p).is_ok())
-    {
-        scans
-    } else {
-        // A policy literal the engine refuses as a prefix: scan the request.
-        vec![prefix.to_string()]
-    }
-}
-
 /// One search call: the visible keys under `prefix` after `cursor` that
-/// `keep` keeps, until the listing ends, `budget` runs out, or the call
-/// holds `budget.matches` of them. Every key is read once per call; the
-/// next call goes on after [`SearchPage::resume`], so a client that
-/// follows it gets every match once.
+/// `keep` keeps. The call stops after `budget.visible` visible keys, at
+/// `budget.matches` matches (both at a visible key), or when the listing
+/// ends; it stops on hidden keys only when the request budget or the time
+/// runs out first. The next call goes on after [`SearchPage::resume`], so
+/// a client that follows it gets every match once.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn search_keys_for_caller<L, K>(
     lister: &L,
@@ -84,47 +64,51 @@ where
     L: Lister,
     K: Fn(&str) -> bool + Sync,
 {
-    let vis = Visibility::of(scope, rules, bucket);
-    let mut out = SearchPage::default();
-    let mut position: Option<String> = cursor.map(str::to_string);
-    let mut first = true;
-    for scan_prefix in scan_prefixes(bucket, prefix, vis.as_ref()) {
-        if range_is_past(&scan_prefix, position.as_deref()) {
-            continue;
-        }
-        loop {
-            let room = budget.keys.saturating_sub(out.read);
-            if !first && (room == 0 || tokio::time::Instant::now() >= budget.deadline) {
-                out.resume = position;
+    // No filter: every key is visible, and the same scan reads it.
+    let every = Visibility {
+        iam: None,
+        rules: None,
+    };
+    let filtered = Visibility::of(scope, rules, bucket);
+    let vis = filtered.as_ref().unwrap_or(&every);
+    let mut left = budget.requests;
+    let scan = scan_visible(
+        lister,
+        bucket,
+        prefix,
+        None,
+        cursor,
+        vis,
+        budget.visible,
+        &mut left,
+        None,
+        Some(&budget.deadline),
+    )
+    .await?;
+    let mut out = SearchPage {
+        requests: budget.requests - left,
+        ..SearchPage::default()
+    };
+    let found = scan.objects.len();
+    let mut last: Option<String> = None;
+    for (key, meta) in scan.objects.into_iter().take(budget.visible) {
+        out.scanned += 1;
+        last = Some(key.clone());
+        if keep(&key) {
+            out.matches.push((key, meta));
+            if out.matches.len() >= budget.matches {
+                out.resume = last;
                 return Ok(out);
             }
-            first = false;
-            let page_keys = room.clamp(1, super::FILTERED_SCAN_PAGE_KEYS as usize) as u32;
-            let (page, _) = lister
-                .list_lite(bucket, &scan_prefix, None, page_keys, position.as_deref())
-                .await?;
-            let more = page.is_truncated && page.next_continuation_token.is_some();
-            out.read += page.objects.len();
-            for (key, meta) in page.objects {
-                position = Some(key.clone());
-                if !vis.as_ref().is_none_or(|v| v.sees_key(bucket, &key)) {
-                    continue;
-                }
-                out.scanned += 1;
-                if keep(&key) {
-                    out.matches.push((key, meta));
-                    if out.matches.len() >= budget.matches {
-                        out.resume = position;
-                        return Ok(out);
-                    }
-                }
-            }
-            if !more {
-                break;
-            }
-            position = page.next_continuation_token;
         }
     }
+    out.resume = if found > budget.visible || (scan.resume.is_some() && found >= budget.visible) {
+        // Cut at a visible key: the same place whatever the hidden keys are.
+        last
+    } else {
+        // The listing ended, or the budget or the time ran out first.
+        scan.resume
+    };
     Ok(out)
 }
 
@@ -229,11 +213,17 @@ mod tests {
         }
     }
 
-    fn budget(keys: usize, matches: usize) -> SearchBudget {
+    /// `visible` keys a call, and a request budget of 10 pages of hidden keys.
+    fn budget(visible: usize, matches: usize) -> SearchBudget {
+        let soft = tokio::time::Instant::now() + Duration::from_secs(3600);
         SearchBudget {
-            keys,
-            deadline: tokio::time::Instant::now() + Duration::from_secs(3600),
+            visible,
+            requests: 10 + visible.div_ceil(1000),
             matches,
+            deadline: ScanDeadline {
+                soft,
+                hard: soft + Duration::from_secs(1),
+            },
         }
     }
 
@@ -247,8 +237,7 @@ mod tests {
         scope: Option<&ListScope>,
         prefix: &str,
         keep: K,
-        keys: usize,
-        matches: usize,
+        b: SearchBudget,
     ) -> Vec<(Vec<String>, usize, usize)> {
         let mut calls = Vec::new();
         let mut cursor: Option<String> = None;
@@ -262,13 +251,16 @@ mod tests {
                 None,
                 cursor.as_deref(),
                 keep,
-                budget(keys, matches),
+                b,
             )
             .await
             .unwrap();
             let read = lister.read.load(SeqCst) - before;
-            assert_eq!(read, page.read, "the call counts what the backend read");
-            assert!(read <= keys, "a call reads at most its key budget: {read}");
+            assert!(
+                page.requests <= b.requests,
+                "a call keeps its request budget"
+            );
+            assert!(page.scanned <= b.visible && page.matches.len() <= b.matches);
             calls.push((
                 page.matches.into_iter().map(|(k, _)| k).collect(),
                 page.scanned,
@@ -321,6 +313,122 @@ mod tests {
         }
     }
 
+    /// A bucket as a sorted list of keys, read in engine pages.
+    struct VecLister(Vec<String>);
+
+    impl Lister for VecLister {
+        async fn list(
+            &self,
+            _bucket: &str,
+            prefix: &str,
+            _delimiter: Option<&str>,
+            max_keys: u32,
+            cursor: Option<&str>,
+            _metadata: bool,
+        ) -> Result<ListObjectsPage, EngineError> {
+            let mut rest = self
+                .0
+                .iter()
+                .filter(|k| k.starts_with(prefix) && cursor.is_none_or(|c| k.as_str() > c));
+            let objects: Vec<(String, FileMetadata)> = rest
+                .by_ref()
+                .take(max_keys as usize)
+                .map(|k| {
+                    let meta = FileMetadata::new_passthrough(
+                        k.clone(),
+                        String::new(),
+                        String::new(),
+                        1,
+                        None,
+                    );
+                    (k.clone(), meta)
+                })
+                .collect();
+            let is_truncated = rest.next().is_some();
+            Ok(ListObjectsPage {
+                next_continuation_token: is_truncated
+                    .then(|| objects.last().map(|(k, _)| k.clone()))
+                    .flatten(),
+                objects,
+                common_prefixes: Vec::new(),
+                is_truncated,
+                facts_missing_keys: Vec::new(),
+            })
+        }
+    }
+
+    /// What a client sees of every call of a whole search: the matches,
+    /// `scanned`, whether it is complete, and where it stopped.
+    async fn search_all<L: Lister>(
+        lister: &L,
+        scope: &ListScope,
+        keep: impl Fn(&str) -> bool + Sync + Copy,
+        visible: usize,
+        matches: usize,
+    ) -> Vec<(Vec<String>, usize, bool, Option<String>)> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = search_keys_for_caller(
+                lister,
+                "b",
+                "",
+                Some(scope),
+                None,
+                cursor.as_deref(),
+                keep,
+                budget(visible, matches),
+            )
+            .await
+            .unwrap();
+            let keys = page.matches.into_iter().map(|(k, _)| k).collect();
+            out.push((
+                keys,
+                page.scanned,
+                page.resume.is_none(),
+                page.resume.clone(),
+            ));
+            match page.resume {
+                Some(next) => cursor = Some(next),
+                None => return out,
+            }
+        }
+    }
+
+    /// 3000 visible keys `k/NNNNNa`, and `hidden(i)` hidden keys `k/NNNNNh…`
+    /// after the visible key `i`.
+    fn with_hidden_runs(hidden: impl Fn(usize) -> usize) -> VecLister {
+        let mut keys = Vec::new();
+        for i in 0..3000 {
+            keys.push(format!("k/{i:05}a"));
+            for j in 0..hidden(i) {
+                keys.push(format!("k/{i:05}h{j:05}"));
+            }
+        }
+        keys.sort();
+        VecLister(keys)
+    }
+
+    /// Two buckets with the same visible keys and other hidden runs (below
+    /// the threshold) give the same answer to every call of a search: the
+    /// matches, `scanned`, `complete`, and where each call stops.
+    #[tokio::test]
+    async fn bisecting_hidden_runs_gives_no_signal() {
+        let scope = scoped(vec![rule("Allow", &["b/*"]), rule("Deny", &["b/k/*h*"])]);
+        let buckets = [
+            with_hidden_runs(|_| 0),
+            with_hidden_runs(|i| if i % 97 == 3 { 450 } else { 0 }),
+            with_hidden_runs(|i| if i == 10 { 2500 } else { i % 5 }),
+        ];
+        let mut answers = Vec::new();
+        for lister in &buckets {
+            answers.push(search_all(lister, &scope, |k| k.contains('7'), 700, 40).await);
+        }
+        assert!(answers[0].len() > 5, "many calls: {}", answers[0].len());
+        assert_eq!(answers[0], answers[1], "a hidden run shows");
+        assert_eq!(answers[0], answers[2], "a hidden run shows");
+    }
+
     /// The search shows exactly what the S3 LIST shows, for a prefix-scoped
     /// user and a user with a Deny carve-out, over many small calls.
     #[tokio::test]
@@ -347,7 +455,7 @@ mod tests {
                     .into_iter()
                     .filter(|k| keep(k))
                     .collect();
-                let calls = run_to_end(&lister, Some(scope), prefix, keep, 700, 40).await;
+                let calls = run_to_end(&lister, Some(scope), prefix, keep, budget(700, 40)).await;
                 let got: Vec<String> = calls.iter().flat_map(|c| c.0.clone()).collect();
                 assert_eq!(got, want, "{name} under {prefix:?}");
                 let seen: usize = calls.iter().map(|c| c.1).sum();
@@ -365,7 +473,7 @@ mod tests {
     async fn a_prefix_scoped_search_reads_only_its_prefixes() {
         let lister = range(100_000);
         let scope = scoped(vec![rule("Allow", &["b/k/00012*"])]);
-        let calls = run_to_end(&lister, Some(&scope), "", holds("0"), 20_000, 500).await;
+        let calls = run_to_end(&lister, Some(&scope), "", holds("0"), budget(20_000, 500)).await;
         let read: usize = calls.iter().map(|c| c.2).sum();
         assert_eq!(read, 100, "only k/00012xx is read");
         assert!(calls
@@ -374,9 +482,9 @@ mod tests {
             .all(|k| k.starts_with("k/00012")));
     }
 
-    /// A run of hidden keys gives calls with no match and no visible key
-    /// that still go on, each inside the budget; one call reads every
-    /// empty filtered page its budget holds.
+    /// A run of hidden keys longer than the request budget gives calls with
+    /// no match and no visible key that still go on; each reads the pages
+    /// its budget holds.
     #[tokio::test]
     async fn a_hidden_run_gives_empty_calls_that_go_on() {
         let lister = range(70_000);
@@ -389,10 +497,14 @@ mod tests {
                 ],
             ),
         ]);
-        let calls = run_to_end(&lister, Some(&scope), "", holds("6"), 20_000, 500).await;
-        assert_eq!((calls[0].0.len(), calls[0].1, calls[0].2), (0, 0, 20_000));
-        assert_eq!((calls[1].0.len(), calls[1].1, calls[1].2), (0, 0, 20_000));
-        assert!(calls.iter().all(|c| c.2 <= 20_000));
+        let b = SearchBudget {
+            requests: 25,
+            ..budget(20_000, 500)
+        };
+        let calls = run_to_end(&lister, Some(&scope), "", holds("6"), b).await;
+        assert_eq!((calls[0].0.len(), calls[0].1, calls[0].2), (0, 0, 25_000));
+        assert_eq!((calls[1].0.len(), calls[1].1, calls[1].2), (0, 0, 25_000));
+        assert!(calls[2].1 > 0, "the third call reaches the visible keys");
         let got: Vec<String> = calls.iter().flat_map(|c| c.0.clone()).collect();
         let want: Vec<String> = (60_000..70_000)
             .map(key)
@@ -401,13 +513,13 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    /// A million keys: every call reads at most the key budget and returns
+    /// A million keys: every call examines at most 20,000 keys and returns
     /// at most the match cap, and the cursor resumes with no gap and no repeat.
     #[tokio::test]
     async fn a_million_keys_resume_without_a_gap_or_a_repeat() {
         let lister = range(1_000_000);
-        let calls = run_to_end(&lister, None, "", holds("77"), 20_000, 500).await;
-        assert!(calls.iter().all(|c| c.2 <= 20_000 && c.0.len() <= 500));
+        let calls = run_to_end(&lister, None, "", holds("77"), budget(20_000, 500)).await;
+        assert!(calls.iter().all(|c| c.1 <= 20_000 && c.2 <= 20_000));
         assert!(calls.iter().any(|c| c.0.len() == 500), "the cap is reached");
         let got: Vec<String> = calls.into_iter().flat_map(|c| c.0).collect();
         let want: Vec<String> = (0..1_000_000)
@@ -441,14 +553,18 @@ mod tests {
         assert_eq!(page.scanned, 12);
     }
 
-    /// No engine page starts after the deadline, and the first page always
-    /// runs, so a slow backend still moves the cursor.
+    /// No engine page starts after the soft deadline, and the first page
+    /// always runs, so a slow backend still moves the cursor.
     #[tokio::test(start_paused = true)]
     async fn a_call_stops_at_its_deadline() {
         let mut lister = range(1_000_000);
         lister.page_delay = Some(Duration::from_millis(300));
+        let now = tokio::time::Instant::now();
         let b = SearchBudget {
-            deadline: tokio::time::Instant::now() + Duration::from_secs(2),
+            deadline: ScanDeadline {
+                soft: now + Duration::from_secs(2),
+                hard: now + Duration::from_secs(3),
+            },
             ..budget(1_000_000, 500)
         };
         let page = search_keys_for_caller(&lister, "b", "", None, None, None, holds("x"), b)
@@ -460,8 +576,12 @@ mod tests {
             "pages start at 0, 0.3 .. 1.8 s"
         );
         assert_eq!(page.resume, Some(key(6999)));
+        let now = tokio::time::Instant::now();
         let late = SearchBudget {
-            deadline: tokio::time::Instant::now(),
+            deadline: ScanDeadline {
+                soft: now,
+                hard: now,
+            },
             ..b
         };
         let page = search_keys_for_caller(&lister, "b", "", None, None, None, holds("x"), late)
@@ -469,6 +589,28 @@ mod tests {
             .unwrap();
         assert_eq!(lister.pages.load(SeqCst), 8, "the first page runs");
         assert_eq!(page.resume, Some(key(999)));
+    }
+
+    /// A page that runs past the hard deadline is dropped: the call ends at
+    /// it with what it read, and the next call reads that page again.
+    #[tokio::test(start_paused = true)]
+    async fn a_page_past_the_hard_deadline_is_dropped() {
+        let mut lister = range(1_000_000);
+        lister.page_delay = Some(Duration::from_millis(1500));
+        let start = tokio::time::Instant::now();
+        let b = SearchBudget {
+            deadline: ScanDeadline {
+                soft: start + Duration::from_secs(2),
+                hard: start + Duration::from_millis(2500),
+            },
+            ..budget(1_000_000, 500)
+        };
+        let page = search_keys_for_caller(&lister, "b", "", None, None, None, holds("x"), b)
+            .await
+            .unwrap();
+        assert_eq!(start.elapsed(), Duration::from_millis(2500));
+        assert_eq!(page.resume, Some(key(999)), "the second page is dropped");
+        assert_eq!(page.scanned, 1000);
     }
 
     /// A dropped call (the client went away) reads nothing more: the scan
