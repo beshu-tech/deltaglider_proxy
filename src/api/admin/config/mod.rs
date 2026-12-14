@@ -524,13 +524,16 @@ pub(super) fn preserve_event_delivery_secrets(
     old: &crate::config_sections::EventDeliveryConfig,
 ) -> Result<(), String> {
     let sentinel = crate::config::REDACTED_SENTINEL;
-    let mut names = std::collections::HashSet::new();
-    if let Some(twin) = new.destinations.iter().find(|d| !names.insert(&d.name)) {
-        return Err(format!(
-            "event destination '{}' appears twice: rename one copy, then save again",
-            twin.name
-        ));
-    }
+    let count = |list: &[crate::config_sections::EventDestination], name: &str| {
+        list.iter().filter(|d| d.name == name).count()
+    };
+    // A twin name is refused only where a mask needs one saved value.
+    let twins: std::collections::HashSet<String> = new
+        .destinations
+        .iter()
+        .map(|d| d.name.clone())
+        .filter(|n| count(&new.destinations, n) > 1 || count(&old.destinations, n) > 1)
+        .collect();
     for d in &mut new.destinations {
         let stored = old.destinations.iter().find(|o| o.name == d.name);
         let saved: std::collections::HashMap<String, String> = stored
@@ -541,6 +544,12 @@ pub(super) fn preserve_event_delivery_secrets(
         for (field, value) in d.secrets_mut() {
             if value != sentinel {
                 continue;
+            }
+            if twins.contains(&name) {
+                return Err(format!(
+                    "event destination '{name}' appears twice and its {field} is still \
+                     masked ({sentinel:?}): rename one copy or enter the value, then save again"
+                ));
             }
             match (saved.get(&field), changed) {
                 (Some(_), Some(reason)) => {
@@ -1328,6 +1337,36 @@ mod preserve_tests {
             refused.as_ref().is_err_and(
                 |e| e.contains("destinations[ops].url") && e.contains("the type changed")
             ),
+            "{refused:?}"
+        );
+    }
+
+    /// A running config with twins (it boots with a warning) blocks no write that holds no mask for them.
+    #[test]
+    fn preserve_passes_twins_without_a_mask() {
+        let mut twins = ed_with(&[("Authorization", "Bearer s")]);
+        let twin = twins.destinations[0].clone();
+        twins.destinations.push(twin);
+        let mut new = twins.clone();
+        preserve_event_delivery_secrets(&mut new, &twins).unwrap();
+        assert_eq!(new, twins);
+    }
+
+    /// A mask under a name that two saved destinations share has no single value to restore.
+    #[test]
+    fn preserve_refuses_a_mask_under_a_saved_twin_name() {
+        let mut old = ed_with(&[("Authorization", "Bearer s")]);
+        let mut other = old.destinations[0].clone();
+        other
+            .headers
+            .insert("Authorization".into(), "Bearer t".into());
+        old.destinations.push(other);
+        let mut new = ed_with(&[("Authorization", REDACTED_SENTINEL)]);
+        let refused = preserve_event_delivery_secrets(&mut new, &old);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("'ops'") && e.contains("twice")),
             "{refused:?}"
         );
     }
