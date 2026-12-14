@@ -47,8 +47,11 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
   const when = (e: AuditEntry) => (
     <span className="next-quiet" title={new Date(e.timestamp).toLocaleString()}>{relativeTime(e.timestamp, { now })}</span>
   );
+  // A block in the grow column, so a long job or path is cut to the cell instead of widening the table.
   const what = (e: AuditEntry) => (
-    <span className="next-quiet kit-mono kit-truncate" data-truncate="" title={auditWhatTitle(e) || NO_VALUE}>{auditWhat(e) || NO_VALUE}</span>
+    <span className="next-lines">
+      <span className="next-quiet kit-mono kit-truncate" data-truncate="" title={auditWhatTitle(e) || NO_VALUE}>{auditWhat(e) || NO_VALUE}</span>
+    </span>
   );
 
   const columns: Column<AuditEntry, AuditColumn | 'what'>[] = phone

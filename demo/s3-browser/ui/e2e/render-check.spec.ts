@@ -1733,10 +1733,10 @@ test.describe('Settings', () => {
         await expect(page.getByText('No Entries Match')).toBeVisible();
         await check(page, testInfo, `audit-no-match-${tag}`);
 
-        // Event Log: no event delivery in e2e, so no events.
+        // Event Log: empty when this test runs alone; earlier tests in the file leave events.
         await page.goto(EVENTS);
         await expect(page.getByRole('heading', { level: 1, name: 'Event Log' })).toBeVisible({ timeout: 30_000 });
-        await expect(page.getByRole('main').getByText(/^No Events|Cannot Be Loaded/)).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('table', { name: 'Events' }).or(page.getByRole('main').getByRole('heading', { name: 'No Events' }))).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `events-${tag}`);
         await other.dispose();
       });
