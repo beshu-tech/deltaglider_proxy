@@ -107,11 +107,25 @@ test('a running copy job shows the server progress; Stop keeps the copies made a
   expect(shown).toBeLessThanOrEqual(serverDone);
   expect(serverDone).toBeLessThan(MANY);
 
-  await page.getByRole('button', { name: 'Stop Job…' }).click();
+  // The copy can still end before the stop arrives: then the test names that cause, not a missing button.
+  const endedFirst = async (step: string) => {
+    if ((await readJob(page, id)).status === 'completed') throw new Error(`the copy completed before ${step}: raise QA_JOBS_RUN_OBJECTS (now ${MANY})`);
+  };
   const ask = page.getByRole('alertdialog', { name: `Stop the Copy Job on ${src}?` });
-  await expect(ask).toContainText('The job stops after its current page of up to 500 objects. The copies it made stay at the destination');
-  await ask.getByRole('button', { name: 'Stop Job' }).click();
-  await expect(page.getByText('The job ended: Stopped')).toBeVisible({ timeout: 120_000 });
+  try {
+    await page.getByRole('button', { name: 'Stop Job…' }).click();
+    await expect(ask).toContainText('The job stops after its current page of up to 500 objects. The copies it made stay at the destination');
+    await ask.getByRole('button', { name: 'Stop Job' }).click();
+  } catch (e) {
+    await endedFirst('Stop was pressed');
+    throw e;
+  }
+  const line = page.getByRole('status', { name: 'Stop Progress' });
+  await expect(line).toHaveText(/^(The job ended: |The proxy did not take this stop)/, { timeout: 120_000 });
+  await endedFirst('the stop arrived');
+  await expect(line).toHaveText('The job ended: Stopped');
+  // The Stop row went away under the focus: focus is on the heading, not lost on <body>.
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 
   // What the confirmation said: the copies made stay, nothing more is copied, the source is whole.
   const end = await readJob(page, id);
@@ -166,6 +180,8 @@ test('a waiting delayed delete is stopped from the Jobs page, and its objects st
   await expect(ask).toContainText('A stop that arrives while it waits ends it, and the job changes no further object');
   await ask.getByRole('button', { name: 'Stop Job' }).click();
   await expect(page.getByText('Stopped. The job was waiting, so it ended before it changed any further object')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop Job…' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 
   // Past the time the job would have started: it stays stopped and every object stays.
   await expect.poll(() => Date.now() / 1000 > (notBefore ?? 0) + 5, { timeout: 60_000, intervals: [1000] }).toBe(true);

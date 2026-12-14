@@ -2697,13 +2697,14 @@ test.describe('Jobs', () => {
         await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
         await page.setViewportSize({ width, height: 800 });
         const tag = `${theme}-${width}`;
-        const id = await deleteJob(baseURL, 60);
         await signIn(page, JOBS);
         await expect(page.getByRole('heading', { level: 1, name: 'Jobs' })).toBeVisible({ timeout: 30_000 });
         await expect(page.getByRole('button', { name: /Delete · rc-jobs-none\// }).first()).toBeVisible();
         await check(page, testInfo, `jobs-${tag}`);
         expect.soft(await keyboardDefects(page), `${tag}: jobs tab stops`).toEqual([]);
 
+        // Made just before its detail opens, so its 60 s wait is still ahead there.
+        const id = await deleteJob(baseURL, 60);
         await page.goto(`${JOBS}&job=maintenance%3A${id}`);
         await expect(page.getByRole('heading', { level: 1, name: /Delete · rc-jobs-none\// })).toBeVisible({ timeout: 30_000 });
         await expect(page.getByText(/^Does not start before /)).toBeVisible();
@@ -2721,12 +2722,12 @@ test.describe('Jobs', () => {
   }
 
   test('Jobs: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
-    const id = await deleteJob(baseURL, 60);
     const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
     const page = await ctx.newPage();
     await signIn(page, JOBS);
     await expect(page.getByRole('heading', { level: 1, name: 'Jobs' })).toBeVisible({ timeout: 30_000 });
     expect.soft(await smallTouchTargets(page), 'jobs').toEqual([]);
+    const id = await deleteJob(baseURL, 60);
     await page.goto(`${JOBS}&job=maintenance%3A${id}`);
     await expect(page.getByRole('button', { name: 'Stop Job…' })).toBeVisible({ timeout: 30_000 });
     expect.soft(await smallTouchTargets(page), 'job detail').toEqual([]);
