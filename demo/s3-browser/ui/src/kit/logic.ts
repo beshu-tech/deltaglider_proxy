@@ -67,6 +67,8 @@ export interface ToastMessage {
   action?: ToastAction;
   /** Epoch ms when the toast goes (an Undo that ends): hover does not hold it, focus inside does. */
   until?: number;
+  /** Another toast took this one's place: called when that one leaves, if `until` has not passed. */
+  resume?: () => void;
 }
 
 /** How long a toast stays: long enough to read, longer with a button, never past `until`. Pure. */

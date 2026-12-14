@@ -10,6 +10,7 @@ import { ToastContext } from './toastContext';
  * page (role="status"), so a screen reader hears each new toast. Hover or
  * focus pauses the timer; a toast with a deadline (`until`) is held by focus
  * only, so a keyboard user who reached its button keeps it, and shows the seconds left.
+ * A replaced toast with `resume` is asked back when the toast that replaced it leaves.
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<(ToastMessage & { id: number }) | null>(null);
@@ -17,12 +18,27 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [focused, setFocused] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const seq = useRef(0);
+  const current = useRef<ToastMessage | null>(null);
+  // Replaced toasts that asked to come back (`resume`), newest last.
+  const behind = useRef<ToastMessage[]>([]);
   const show = useCallback((t: ToastMessage) => {
+    if (current.current?.resume) behind.current.push(current.current);
+    current.current = t;
     seq.current += 1;
     setFocused(false);
     setToast({ ...t, id: seq.current });
   }, []);
-  const close = useCallback(() => setToast(null), []);
+  const close = useCallback(() => {
+    current.current = null;
+    setToast(null);
+    while (behind.current.length > 0) {
+      const back = behind.current.pop()!;
+      if (back.until === undefined || back.until > Date.now()) {
+        back.resume?.();
+        return;
+      }
+    }
+  }, []);
 
   useEffect(() => {
     // A deadline holds through a hover; focus inside keeps the toast past it.

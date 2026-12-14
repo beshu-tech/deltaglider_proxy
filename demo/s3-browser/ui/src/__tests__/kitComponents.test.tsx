@@ -227,6 +227,41 @@ describe('Toast', () => {
     vi.useRealTimers();
   });
 
+  test('a toast that another replaced resumes when that one leaves, before its deadline only', () => {
+    vi.useFakeTimers();
+    const resume = vi.fn();
+    function Two() {
+      const toast = useToast();
+      return (
+        <>
+          <button onClick={() => toast({ title: 'deleting', action: { label: 'Undo', onAction: () => {} }, until: Date.now() + 8_000, resume })}>first</button>
+          <button onClick={() => toast({ title: 'link copied' })}>second</button>
+        </>
+      );
+    }
+    render(
+      <ToastProvider>
+        <Two />
+      </ToastProvider>,
+    );
+    const region = screen.getByRole('status');
+    fireEvent.click(screen.getByText('first'));
+    fireEvent.click(screen.getByText('second'));
+    expect(region).toHaveTextContent('link copied');
+    expect(resume).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(region).not.toHaveTextContent('link copied');
+    expect(resume).toHaveBeenCalledTimes(1);
+    // The replacing toast leaves after the deadline: the replaced one does not come back.
+    fireEvent.click(screen.getByText('first'));
+    act(() => vi.advanceTimersByTime(4_000));
+    fireEvent.click(screen.getByText('second'));
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(region).not.toHaveTextContent('link copied');
+    expect(resume).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
   test('the action button runs and closes the toast', async () => {
     const user = userEvent.setup();
     const retry = vi.fn();
