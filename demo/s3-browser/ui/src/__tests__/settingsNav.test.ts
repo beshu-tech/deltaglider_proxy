@@ -61,6 +61,7 @@ describe('settingsNav', () => {
       'access/sessions',
       'access/users',
       'diagnostics/audit',
+      'integrations/event-delivery',
       'integrations/event-outbox',
       'storage/backends',
       'storage/buckets',

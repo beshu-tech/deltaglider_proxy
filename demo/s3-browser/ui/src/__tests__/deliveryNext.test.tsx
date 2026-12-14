@@ -1,0 +1,193 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { RouterProvider } from 'react-aria-components';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { ToastProvider } from '../kit/Toast';
+import { DeliveryView } from '../next/DeliveryPage';
+import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
+import { renderWithQuery } from '../test/render';
+
+const ADVANCED = '/_/api/admin/config/section/advanced';
+const STORAGE = '/_/api/admin/config/section/storage';
+const MASK = '__redacted__';
+const HOOK = { name: 'ci-hook', type: 'webhook', url: 'https://hooks.example.com/dg?token=abc', headers: { Authorization: MASK } };
+const BOT = { name: 'ops-bot', type: 'slack', channel: '#deploys', bot_token: MASK };
+
+let http: ReturnType<typeof mockFetch>;
+let stored: { body: Record<string, unknown>; version: number };
+const sectionGet = () => new Response(JSON.stringify(stored.body), { status: 200, headers: { 'content-type': 'application/json', etag: `"v${stored.version}"` } });
+/** RFC 7396, as the server merges a section PUT: objects merge, arrays and scalars replace, null removes. */
+const mergePatch = (target: unknown, patch: unknown): unknown => {
+  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return patch;
+  const out: Record<string, unknown> = target !== null && typeof target === 'object' && !Array.isArray(target) ? { ...(target as Record<string, unknown>) } : {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete out[k];
+    else out[k] = mergePatch(out[k], v);
+  }
+  return out;
+};
+const sectionPut = (req: RecordedRequest) => {
+  if (req.headers['if-match'] !== `"v${stored.version}"`) return json({ error: 'advanced section changed' }, 409);
+  stored = { body: mergePatch(stored.body, req.body) as Record<string, unknown>, version: stored.version + 1 };
+  return new Response(JSON.stringify({ ok: true, warnings: [], requires_restart: false }), { status: 200, headers: { 'content-type': 'application/json', etag: `"v${stored.version}"` } });
+};
+const outbox = (over: Record<string, unknown> = {}) =>
+  json({ rows: [], counts: { pending: 2, in_progress: 0, delivered: 5, failed: 1 }, total: 0, limit: 1, offset: 0, status: null, sort: 'occurred_at', order: 'desc', delivery_enabled: true, delivery_active: true, delivery_state: 'active', ...over });
+
+beforeEach(() => {
+  stored = { body: { event_delivery: { enabled: true, destinations: [HOOK, BOT] } }, version: 1 };
+  http = mockFetch();
+  http.on('GET', ADVANCED, () => sectionGet());
+  http.on('PUT', ADVANCED, (req) => sectionPut(req));
+  http.on('GET', STORAGE, json({ replication: { enabled: false, rules: [] } }));
+  http.on('GET', /\/_\/api\/admin\/event-outbox/, () => outbox());
+});
+
+const view = () =>
+  renderWithQuery(
+    <RouterProvider navigate={vi.fn()}>
+      <ToastProvider>
+        <DeliveryView onSessionExpired={vi.fn()} />
+      </ToastProvider>
+    </RouterProvider>,
+  );
+const openMenu = async (name: string) => {
+  await userEvent.setup().click(await screen.findByRole('button', { name: `${name} Menu` }));
+  return screen.findByRole('menu');
+};
+const puts = () => http.callsTo('PUT', ADVANCED);
+
+test('the list shows no URL token, no stored secret, and says what a receiver gets and that requests are not signed', async () => {
+  view();
+  expect(await screen.findByText('Webhook https://hooks.example.com/…')).toBeInTheDocument();
+  expect(screen.getByText('Headers Authorization (values hidden)')).toBeInTheDocument();
+  expect(screen.getByText('Slack channel #deploys')).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/token=abc|__redacted__/);
+  expect(screen.getByText(/2 waiting · 1 failed/)).toBeInTheDocument();
+  expect(screen.getByText(/answered with a 2xx status; a redirect counts as a failure/)).toBeInTheDocument();
+  expect(screen.getByText(/Receivers should ignore a repeated event id. Requests carry no signature/)).toBeInTheDocument();
+  expect(screen.getByText(/belong to this proxy instance. Each instance sends the events of the writes it served/)).toBeInTheDocument();
+});
+
+test('a failing state shows the server error as text, cut', async () => {
+  http.on('GET', /\/_\/api\/admin\/event-outbox/, () => outbox({ delivery_state: 'failing', last_delivery_error: `<b>https://x.example/<redacted></b>: webhook returned HTTP 500 ${'x'.repeat(400)}` }));
+  view();
+  const line = await screen.findByText(/^Last error: <b>https:\/\/x\.example\/<redacted><\/b>: webhook returned HTTP 500/);
+  expect(line.textContent?.length).toBeLessThan(330);
+  expect(document.querySelector('b')).toBeNull();
+  expect(screen.getByText('Delivery is failing')).toBeInTheDocument();
+});
+
+test('Edit keeps a stored header out of the form, warns when its value would go to a new host, and sends the mask with If-Match', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Edit Destination…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Destination ci-hook' });
+  const value = within(dialog).getByLabelText('Authorization');
+  expect(value).toHaveValue('');
+  expect(value).toHaveAttribute('placeholder', 'Unchanged');
+  const url = within(dialog).getByRole('textbox', { name: 'URL' });
+  await user.clear(url);
+  await user.type(url, 'https://other.example/in');
+  expect(within(dialog).getByText(/The stored values of Authorization go to other\.example too/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect(puts()[0].headers['if-match']).toBe('"v1"');
+  expect(puts()[0].body).toEqual({ event_delivery: { destinations: [{ ...HOOK, url: 'https://other.example/in' }, BOT] } });
+});
+
+test('a typed secret is sent once and is not shown after the save', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('ops-bot')).getByRole('menuitem', { name: 'Edit Destination…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Destination ops-bot' });
+  await user.type(within(dialog).getByLabelText('Bot Token'), 'xoxb-new-secret');
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect((puts()[0].body as { event_delivery: { destinations: Array<{ bot_token?: string }> } }).event_delivery.destinations[1].bot_token).toBe('xoxb-new-secret');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(document.body.textContent).not.toContain('xoxb-new-secret');
+});
+
+test('a save after a change elsewhere is refused, keeps the dialog, and writes nothing over it', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Edit Destination…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Destination ci-hook' });
+  stored = { body: { event_delivery: { enabled: true, destinations: [{ ...HOOK, url: 'https://changed.example/' }, BOT] } }, version: 2 };
+  await user.type(within(dialog).getByRole('textbox', { name: 'Prefix' }), 'app/');
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(await within(dialog).findByText(/changed in another tab or by another admin, so nothing was saved/)).toBeInTheDocument();
+  expect((stored.body.event_delivery as { destinations: Array<{ url?: string }> }).destinations[0].url).toBe('https://changed.example/');
+});
+
+test('Delete says what is lost; the list goes without it', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Delete Destination…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Delete Destination ci-hook?' });
+  expect(ask).toHaveTextContent('No event goes to ci-hook after this. Events that wait for it now are not sent to it');
+  await user.click(within(ask).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect(puts()[0].body).toEqual({ event_delivery: { destinations: [BOT] } });
+});
+
+test('Turn off asks with what happens to the events, then sends only the switch', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('switch', { name: /Send Events/ }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Turn Delivery Off?' });
+  expect(ask).toHaveTextContent(/never tried are deleted from the next check on \(one every 10s\), and events of new writes are not kept/);
+  await user.click(within(ask).getByRole('button', { name: 'Turn Off' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect(puts()[0].body).toEqual({ event_delivery: { enabled: false } });
+});
+
+test('Allow Local Receivers asks before it opens private addresses', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('switch', { name: /Allow Local Receivers/ }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Allow Local Receivers?' });
+  expect(ask).toHaveTextContent(/private and loopback addresses.*Cloud-metadata addresses stay refused/);
+  expect(puts()).toHaveLength(0);
+});
+
+test('with no destination, Send Events cannot be turned on', async () => {
+  stored = { body: {}, version: 1 };
+  view();
+  expect(await screen.findByText('No destinations')).toBeInTheDocument();
+  expect(screen.getByRole('switch', { name: /Send Events/ })).toBeDisabled();
+});
+
+test('Delivery Tuning sends only the changed fields', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: /Delivery Tuning/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Delivery Tuning' });
+  const attempts = within(dialog).getByRole('textbox', { name: 'Attempts' });
+  await user.clear(attempts);
+  await user.type(attempts, '3');
+  expect(within(dialog).getByText(/An event that failed 3 or more times fails for good at its next failure/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect(puts()[0].body).toEqual({ event_delivery: { max_attempts: 3 } });
+});
+
+test('two presses of Save send one write', async () => {
+  const user = userEvent.setup();
+  let release = () => {};
+  http.on('PUT', ADVANCED, (req) => () => new Promise<Response>((resolve) => { release = () => resolve(sectionPut(req)); }));
+  view();
+  await user.click(await screen.findByRole('button', { name: /Delivery Tuning/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Delivery Tuning' });
+  const attempts = within(dialog).getByRole('textbox', { name: 'Attempts' });
+  await user.clear(attempts);
+  await user.type(attempts, '3');
+  const save = within(dialog).getByRole('button', { name: 'Save' });
+  fireEvent.click(save);
+  fireEvent.click(save);
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  release();
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(puts()).toHaveLength(1);
+});

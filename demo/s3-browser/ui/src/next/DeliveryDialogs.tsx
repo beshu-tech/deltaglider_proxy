@@ -1,0 +1,266 @@
+import { Fragment, useId, useRef, useState } from 'react';
+import { isSessionExpired } from '../errorHandling';
+import { ActionDialog } from '../kit/ActionDialog';
+import { ActionRow, BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } from '../kit/BoxedList';
+import { IconButton } from '../kit/Button';
+import { StatusText } from '../kit/Status';
+import { useTouched } from '../kit/useTouched';
+import { Callout, DialogStatus } from './DialogParts';
+import {
+  EVENT_KINDS,
+  KIND_TEXT,
+  destinationEffect,
+  destinationErrors,
+  destinationFormOf,
+  destinationOf,
+  tuningEffect,
+  tuningErrors,
+  tuningFormOf,
+  type DeliveryContext,
+  type DeliverySettings,
+  type Destination,
+  type DestinationField,
+  type DestinationForm,
+  type Effect,
+  type HeaderForm,
+  type TuningField,
+  type TuningForm,
+} from './deliveryView';
+import { failureText } from './errorText';
+import { fieldSentence } from './usersView';
+
+/** The effect of a save, shown before it. */
+function EffectNote({ id, effect }: { id: string; effect: Effect | null }) {
+  if (!effect || effect.lines.length === 0) return null;
+  return effect.warn ? <Callout id={id}>{effect.lines.join('. ')}</Callout> : <p id={id} className="next-dialog-note">{effect.lines.join('. ')}</p>;
+}
+
+function useSave(save: () => Promise<void>, onSessionExpired: () => void, fallback: string) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // A ref, not state: two presses in one frame both see the old state.
+  const running = useRef(false);
+  const submit = async () => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await save();
+    } catch (e) {
+      if (isSessionExpired(e)) onSessionExpired();
+      else setError(fieldSentence(failureText(e, fallback)));
+      setBusy(false);
+      running.current = false;
+    }
+  };
+  return { busy, error, setError, submit };
+}
+
+const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);
+
+const TYPES = [
+  { value: 'webhook' as const, label: 'Webhook', subtitle: 'A POST of the deltaglider.event.v1 JSON to a URL' },
+  { value: 'slack' as const, label: 'Slack', subtitle: 'A chat message in a Slack channel' },
+];
+const CONNECT = [
+  { value: 'webhook' as const, label: 'Incoming webhook', subtitle: 'Posts to the one channel that Slack bound the URL to' },
+  { value: 'bot' as const, label: 'Bot token', subtitle: 'Posts to the channel you name, through chat.postMessage' },
+];
+
+/** Add Destination and Edit Destination. A stored secret is never shown: an empty field keeps it. */
+export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }: {
+  /** The destination as it was when the dialog opened; null: a new one. */
+  held: Destination | null;
+  ctx: DeliveryContext;
+  /** Throws on failure; the dialog shows it. */
+  save: (d: Destination) => Promise<void>;
+  onClose: () => void;
+  onSessionExpired: () => void;
+}) {
+  const warning = useId();
+  const kindsLabel = useId();
+  const others = ctx.settings.destinations.filter((d) => d.name !== held?.name).map((d) => d.name);
+  const [form, setForm] = useState<DestinationForm>(() => destinationFormOf(held, others));
+  const [seq, setSeq] = useState(0);
+  const { touch, shown } = useTouched<DestinationField>();
+  const errors = destinationErrors(form, held, others, ctx.settings.allowLocal);
+  const valid = Object.keys(errors).length === 0;
+  const next = destinationOf(form);
+  const effect = valid ? destinationEffect(held, next, ctx) : null;
+  const s = useSave(() => save(next), onSessionExpired, 'The proxy did not save the destination');
+  const set = <K extends keyof DestinationForm>(k: K, field?: DestinationField) => (value: DestinationForm[K]) => {
+    setForm((f) => ({ ...f, [k]: value }));
+    if (field) touch(field);
+    s.setError(null);
+  };
+  const setHeader = (id: string, patch: Partial<HeaderForm>) => {
+    setForm((f) => ({ ...f, headers: f.headers.map((h) => (h.id === id ? { ...h, ...patch } : h)) }));
+    touch('headers');
+    s.setError(null);
+  };
+  const removeHeader = (id: string) => setForm((f) => ({ ...f, headers: f.headers.filter((h) => h.id !== id) }));
+  const addHeader = () => {
+    setForm((f) => ({ ...f, headers: [...f.headers, { id: `new${seq}`, name: '', value: '', stored: false }] }));
+    setSeq((n) => n + 1);
+  };
+  const err = (f: DestinationField) => shown(f, errors[f]);
+  const webhook = form.type === 'webhook';
+  return (
+    <ActionDialog
+      title={held ? `Edit Destination ${held.name}` : 'Add Destination'}
+      onEscape={onClose}
+      cancel={{ label: 'Cancel', onPress: onClose }}
+      action={{ label: held ? 'Save' : 'Add Destination', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}
+      describedBy={effect && effect.lines.length > 0 ? warning : undefined}
+    >
+      <BoxedGroup caption={bad(err('name')) ?? 'Letters, digits and - _ . only. The proxy keeps stored secrets and the delivery state by this name'}>
+        <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} isInvalid={Boolean(err('name'))} />
+      </BoxedGroup>
+      <BoxedGroup title="Type">
+        <RadioRows label="Type" value={form.type} onChange={set('type')} options={TYPES} />
+      </BoxedGroup>
+      {webhook ? (
+        <>
+          <BoxedGroup caption={bad(err('url')) ?? 'An https:// URL. An http:// URL or a private or loopback address needs Allow Local Receivers'}>
+            <EntryRow label="URL" mono isRequired value={form.url} onChange={set('url', 'url')} onBlur={() => touch('url')} isInvalid={Boolean(err('url'))} placeholder="https://hooks.example.com/deltaglider" />
+          </BoxedGroup>
+          <BoxedGroup title="Headers" caption={bad(err('headers')) ?? 'Sent with every request, such as an Authorization token. A stored value is not shown: leave it empty to keep it'}>
+            {form.headers.map((h) =>
+              h.stored ? (
+                <EntryRow
+                  key={h.id}
+                  label={h.name}
+                  mono
+                  password={{ showLabel: `Show ${h.name}`, hideLabel: `Hide ${h.name}` }}
+                  value={h.value}
+                  onChange={(value) => setHeader(h.id, { value })}
+                  placeholder="Unchanged"
+                  end={<IconButton label={`Remove Header ${h.name}`} icon="close" onPress={() => removeHeader(h.id)} />}
+                />
+              ) : (
+                <Fragment key={h.id}>
+                  <EntryRow label="Header Name" mono value={h.name} onChange={(name) => setHeader(h.id, { name })} placeholder="Authorization" end={<IconButton label="Remove Header" icon="close" onPress={() => removeHeader(h.id)} />} />
+                  <EntryRow label="Header Value" mono password={{ showLabel: 'Show Header Value', hideLabel: 'Hide Header Value' }} value={h.value} onChange={(value) => setHeader(h.id, { value })} />
+                </Fragment>
+              ),
+            )}
+            <ActionRow icon="add" label="Add Header" onPress={addHeader} />
+          </BoxedGroup>
+        </>
+      ) : (
+        <>
+          <BoxedGroup title="How to Post">
+            <RadioRows label="How to Post" value={form.slackConnect} onChange={set('slackConnect')} options={CONNECT} />
+          </BoxedGroup>
+          {form.slackConnect === 'webhook' ? (
+            <BoxedGroup caption={bad(err('slackUrl')) ?? (form.slackUrlStored ? 'The URL is a secret and is not shown. Leave it empty to keep the stored one' : 'The hooks.slack.com URL that Slack made. It is a secret: the proxy stores it masked')}>
+              <EntryRow
+                label="Incoming Webhook URL"
+                mono
+                isRequired={!form.slackUrlStored}
+                password={{ showLabel: 'Show Incoming Webhook URL', hideLabel: 'Hide Incoming Webhook URL' }}
+                value={form.slackUrl}
+                onChange={set('slackUrl', 'slackUrl')}
+                onBlur={() => touch('slackUrl')}
+                isInvalid={Boolean(err('slackUrl'))}
+                placeholder={form.slackUrlStored ? 'Unchanged' : 'https://hooks.slack.com/services/…'}
+              />
+              <EntryRow label="Sender Name" value={form.username} onChange={set('username')} placeholder="DeltaGlider" />
+              <EntryRow label="Icon Emoji" mono value={form.iconEmoji} onChange={set('iconEmoji')} placeholder=":package:" />
+            </BoxedGroup>
+          ) : (
+            <BoxedGroup caption={bad(err('channel') ?? err('botToken')) ?? 'The xoxb- token needs the scopes chat:write and chat:write.public. A stored token is not shown: leave it empty to keep it'}>
+              <EntryRow label="Channel" mono isRequired value={form.channel} onChange={set('channel', 'channel')} onBlur={() => touch('channel')} isInvalid={Boolean(err('channel'))} placeholder="#deploys or C0123ABC" />
+              <EntryRow
+                label="Bot Token"
+                mono
+                isRequired={!form.botTokenStored}
+                password={{ showLabel: 'Show Bot Token', hideLabel: 'Hide Bot Token' }}
+                value={form.botToken}
+                onChange={set('botToken', 'botToken')}
+                onBlur={() => touch('botToken')}
+                isInvalid={Boolean(err('botToken'))}
+                placeholder={form.botTokenStored ? 'Unchanged' : 'xoxb-…'}
+              />
+            </BoxedGroup>
+          )}
+        </>
+      )}
+      <section className="kit-group">
+        <h3 id={kindsLabel} className="kit-group__title">Events</h3>
+        <CheckRows labelledBy={kindsLabel} value={form.events} onChange={set('events')} options={EVENT_KINDS.map((k) => ({ value: k, label: KIND_TEXT[k] }))} />
+        <p className="kit-group__caption">With none checked, it gets every kind of event</p>
+      </section>
+      <BoxedGroup title="Objects" caption={bad(err('include') ?? err('exclude')) ?? 'Empty bucket and prefix: every object. One pattern per line, such as **/*.zip; a key that matches an exclude pattern is never sent'}>
+        <EntryRow label="Bucket" mono value={form.bucket} onChange={set('bucket')} placeholder="Every bucket" />
+        <EntryRow label="Prefix" mono value={form.prefix} onChange={set('prefix')} placeholder="Every key" />
+        <TextAreaRow label="Include" mono value={form.include} onChange={set('include', 'include')} onBlur={() => touch('include')} isInvalid={Boolean(err('include'))} />
+        <TextAreaRow label="Exclude" mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(err('exclude'))} />
+      </BoxedGroup>
+      <EffectNote id={warning} effect={effect} />
+      <DialogStatus busy={s.busy} busyText="Saving the destination…" error={s.error} />
+    </ActionDialog>
+  );
+}
+
+const TUNING: Array<{ field: TuningField; label: string; caption: string; placeholder: string }> = [
+  { field: 'tick', label: 'Check Every', caption: 'How often the proxy looks for events to send. At least 1s', placeholder: '10s' },
+  { field: 'batchSize', label: 'Batch Size', caption: 'Events taken per batch, from 1 to 500. A check takes more batches while they come back full', placeholder: '50' },
+  { field: 'requestTimeout', label: 'Request Timeout', caption: 'The time each request may take. At least 500ms', placeholder: '5s' },
+  { field: 'maxAttempts', label: 'Attempts', caption: 'Tries before an event fails. A failed event stays in the Event Log', placeholder: '8' },
+  { field: 'retryBase', label: 'First Retry After', caption: 'The wait before the second try. It doubles with each try', placeholder: '5s' },
+  { field: 'retryMax', label: 'Longest Retry Wait', caption: 'The wait between tries never grows above this', placeholder: '5m' },
+  { field: 'staleClaimAfter', label: 'Take Again After', caption: 'An event that a check took and did not settle in this time is taken again, such as after a crash', placeholder: '60s' },
+  { field: 'deliveredRetention', label: 'Keep Delivered Events For', caption: 'Delivered events leave the Event Log after this. 0s: no age limit (the count limit still applies)', placeholder: '24h' },
+  { field: 'deliveredMaxRows', label: 'Keep at Most', caption: 'Delivered events that the Event Log keeps. Waiting and failed events do not count', placeholder: '10000' },
+  { field: 'pruneBatch', label: 'Prune Batch', caption: 'Events one prune round deletes. 0 turns off the age and count limits while delivery is on', placeholder: '100' },
+];
+
+/** Delivery Tuning: sends only the fields the dialog changed. */
+export function TuningDialog({ settings, save, onClose, onSessionExpired }: {
+  settings: DeliverySettings;
+  /** Throws on failure; the dialog shows it. */
+  save: (form: TuningForm) => Promise<void>;
+  onClose: () => void;
+  onSessionExpired: () => void;
+}) {
+  const note = useId();
+  const [form, setForm] = useState<TuningForm>(() => tuningFormOf(settings));
+  const { touch, shown } = useTouched<TuningField>();
+  const errors = tuningErrors(form);
+  const valid = Object.keys(errors).length === 0;
+  const effect = valid ? tuningEffect(form, settings) : null;
+  const s = useSave(() => save(form), onSessionExpired, 'The proxy did not save the settings');
+  return (
+    <ActionDialog
+      title="Delivery Tuning"
+      onEscape={onClose}
+      cancel={{ label: 'Cancel', onPress: onClose }}
+      action={{ label: 'Save', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy }}
+      describedBy={effect && effect.lines.length > 0 ? note : undefined}
+    >
+      {TUNING.map((t, i) => (
+        <BoxedGroup key={t.field} caption={bad(shown(t.field, errors[t.field])) ?? t.caption}>
+          <EntryRow
+            label={t.label}
+            mono
+            isRequired
+            autoFocus={i === 0}
+            value={form[t.field]}
+            onChange={(value) => {
+              setForm((f) => ({ ...f, [t.field]: value }));
+              touch(t.field);
+              s.setError(null);
+            }}
+            onBlur={() => touch(t.field)}
+            isInvalid={Boolean(shown(t.field, errors[t.field]))}
+            placeholder={t.placeholder}
+          />
+        </BoxedGroup>
+      ))}
+      <EffectNote id={note} effect={effect} />
+      <DialogStatus busy={s.busy} busyText="Saving the settings…" error={s.error} />
+    </ActionDialog>
+  );
+}

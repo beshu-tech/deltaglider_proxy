@@ -95,7 +95,7 @@ export function maskedUrl(raw: string | undefined): string {
 }
 
 /** The host a webhook posts to (host and port), or null. */
-export function urlHost(raw: string | undefined): string | null {
+function urlHost(raw: string | undefined): string | null {
   try {
     return new URL((raw ?? '').trim()).host || null;
   } catch {
@@ -103,21 +103,21 @@ export function urlHost(raw: string | undefined): string | null {
   }
 }
 
-export type SlackConnect = 'webhook' | 'bot';
+type SlackConnect = 'webhook' | 'bot';
 const slackConnectOf = (d: Destination): SlackConnect => (d.type === 'slack' && !(d.url ?? '').trim() && ((d.channel ?? '').trim() || (d.bot_token ?? '').trim()) ? 'bot' : 'webhook');
 
 /** Where a destination posts, in words a list may show. */
-export function receiverText(d: Destination): string {
+function receiverText(d: Destination): string {
   if (d.type === 'webhook') return `Webhook ${maskedUrl(d.url)}`;
   return slackConnectOf(d) === 'bot' ? `Slack channel ${(d.channel ?? '').trim()}` : 'Slack Incoming Webhook';
 }
 
-export function kindsText(events: readonly string[] | undefined): string {
+function kindsText(events: readonly string[] | undefined): string {
   const list = EVENT_KINDS.filter((k) => (events ?? []).includes(k));
   return list.length === 0 ? 'Every kind of event' : list.map((k) => KIND_TEXT[k]).join(', ');
 }
 
-export function objectsText(sel: Destination['select']): string {
+function objectsText(sel: Destination['select']): string {
   const s = sel ?? {};
   const bucket = (s.bucket ?? '').trim();
   const prefix = s.prefix ?? '';
@@ -341,7 +341,7 @@ const PAYLOAD = 'Each event names the bucket and the key of its object, with its
 const n = (v: number) => v.toLocaleString('en-US');
 
 /** What turning delivery off does to the events in the log and to new events. */
-export function offLines(ctx: Pick<DeliveryContext, 'settings' | 'replication'>): string[] {
+function offLines(ctx: Pick<DeliveryContext, 'settings' | 'replication'>): string[] {
   const tick = effectiveTick(ctx.settings);
   const r = ctx.replication;
   const out = ['No event is sent while delivery is off'];
