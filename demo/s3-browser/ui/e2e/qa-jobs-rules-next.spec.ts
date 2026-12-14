@@ -41,6 +41,27 @@ async function signIn(page: Page, url: string) {
   await page.getByRole('button', { name: 'Sign In' }).click();
 }
 
+type Run = { id: number; status: string };
+/** The runs of a rule, newest first (the admin session of `page`). */
+async function runsOf(page: Page, id: string): Promise<Run[]> {
+  const r = await page.request.get(`/_/api/admin/jobs/${encodeURIComponent(id)}/runs?limit=100`);
+  expect(r.status()).toBe(200);
+  return ((await r.json()) as { runs: Run[] }).runs;
+}
+const runIds = async (page: Page, id: string) => (await runsOf(page, id)).map((r) => r.id);
+
+/** Leaves the QA proxy quiet: the rule paused, stopped and removed, and the check back at 30s. */
+async function quietRule(page: Page, id: string) {
+  const job = `/_/api/admin/jobs/${encodeURIComponent(id)}`;
+  await page.request.post(`${job}/pause`);
+  await page.request.post(`${job}/kill`);
+  // Delete Rule is refused while a run is live: try until the run ended.
+  await expect.poll(async () => (await page.request.post(`${job}/delete`)).status(), { timeout: 60_000 }).toBeLessThan(300);
+  const section = await page.request.get('/_/api/admin/config/section/storage');
+  const put = await page.request.put('/_/api/admin/config/section/storage', { headers: { 'if-match': section.headers().etag ?? '' }, data: { replication: { tick_interval: '30s' } } });
+  expect(put.status()).toBe(200);
+}
+
 async function addRule(page: Page, fill: (dialog: ReturnType<Page['getByRole']>) => Promise<void>) {
   await page.getByRole('button', { name: 'Add Rule…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add Rule' });
@@ -130,12 +151,21 @@ test('replication: Delete on Destination follows a source delete; a paused rule 
   const src = `qa-msrc-${SUFFIX}`;
   const dst = `qa-mdst-${SUFFIX}`;
   const rule = `qa-mirror-${SUFFIX}`;
+  const id = `replication:${rule}`;
   await s3.send(new CreateBucketCommand({ Bucket: src }));
   await s3.send(new CreateBucketCommand({ Bucket: dst }));
   for (let i = 0; i < 3; i += 1) await s3.send(new PutObjectCommand({ Bucket: src, Key: `m/${i}.txt`, Body: `mirror ${i}\n` }));
 
   await signIn(page, '/_/admin/storage/replication?ui=next');
   await expect(page.getByRole('heading', { level: 1, name: 'Replication' })).toBeVisible({ timeout: 30_000 });
+  try {
+    await mirrorSteps(page, { src, dst, rule, id });
+  } finally {
+    await quietRule(page, id);
+  }
+});
+
+async function mirrorSteps(page: Page, { src, dst, rule, id }: { src: string; dst: string; rule: string; id: string }) {
   // A short check: the test waits for a few of them.
   await page.getByRole('button', { name: /^Check Every/ }).click();
   const tick = page.getByRole('dialog', { name: 'Check Every' });
@@ -153,10 +183,14 @@ test('replication: Delete on Destination follows a source delete; a paused rule 
   await add.getByRole('button', { name: 'Add Rule' }).click();
   await expect(add).toBeHidden({ timeout: 15_000 });
   await expect.poll(() => count(dst, 'm/'), { timeout: 60_000 }).toBe(3);
+  // The first pass ended: with a 24h interval no scheduled pass comes during the test.
+  await expect.poll(async () => (await runsOf(page, id)).some((r) => r.status === 'completed') && (await runsOf(page, id)).every((r) => r.status !== 'running' && r.status !== 'queued'), { timeout: 60_000 }).toBe(true);
+  const before = await runIds(page, id);
 
-  // A delete through the proxy on the source deletes the copy at the next check.
+  // A delete through the proxy on the source deletes the copy at the next check, through the event path: no new run.
   await s3.send(new DeleteObjectCommand({ Bucket: src, Key: 'm/0.txt' }));
   await expect.poll(() => count(dst, 'm/'), { timeout: 60_000 }).toBe(2);
+  expect(await runIds(page, id)).toEqual(before);
 
   await page.getByRole('button', { name: `${rule} Menu` }).click();
   await page.getByRole('menuitem', { name: 'Pause' }).click();
@@ -182,4 +216,6 @@ test('replication: Delete on Destination follows a source delete; a paused rule 
   await expect(resume.getByText(/the copies of objects deleted on the source during the pause/)).toBeVisible();
   await resume.getByRole('button', { name: 'Resume' }).click();
   await expect.poll(() => count(dst, 'm/'), { timeout: 60_000 }).toBe(1);
-});
+  // That delete came from a run: Resume made the rule due.
+  expect((await runIds(page, id)).length).toBeGreaterThan(before.length);
+}
