@@ -546,6 +546,20 @@ pub(super) type PrefixLocks = DashMap<String, Arc<tokio::sync::Mutex<()>>>;
 /// THE process-wide prefix-lock map, shared by every engine (like the spool).
 /// Per-engine maps let a config reload's new engine write a deltaspace while
 /// the old engine's in-flight PUT still held its own lock for it.
+/// Removes the entries nobody holds and returns how many. Counts in the retain: writers
+/// insert during it, so a difference of two `len()` reads can be negative.
+fn prune_idle_locks(map: &PrefixLocks) -> usize {
+    let mut removed = 0usize;
+    map.retain(|_, arc| {
+        let held = Arc::strong_count(arc) > 1;
+        if !held {
+            removed += 1;
+        }
+        held
+    });
+    removed
+}
+
 pub(super) fn shared_prefix_locks() -> Arc<PrefixLocks> {
     static SHARED: std::sync::OnceLock<Arc<PrefixLocks>> = std::sync::OnceLock::new();
     SHARED.get_or_init(|| Arc::new(DashMap::new())).clone()
@@ -698,10 +712,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         if self.prefix_locks.len() <= CLEANUP_THRESHOLD {
             return;
         }
-        let before = self.prefix_locks.len();
-        self.prefix_locks
-            .retain(|_, arc| Arc::strong_count(arc) > 1);
-        let removed = before - self.prefix_locks.len();
+        let removed = prune_idle_locks(&self.prefix_locks);
         if removed > 0 {
             debug!(
                 "Pruned {} idle prefix locks ({} remaining)",
@@ -835,5 +846,44 @@ mod unavailable_tests {
                 axum::http::StatusCode::SERVICE_UNAVAILABLE
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod prune_idle_locks_tests {
+    use super::*;
+
+    /// Writers add held locks while the prune runs: the count stays the number removed.
+    #[test]
+    fn prune_counts_removed_entries_while_writers_insert() {
+        const HELD_PER_WRITER: usize = 2_000;
+        const IDLE: usize = 400;
+        let map: Arc<PrefixLocks> = Arc::new(DashMap::new());
+        let writers: Vec<_> = (0..4)
+            .map(|w| {
+                let map = map.clone();
+                std::thread::spawn(move || {
+                    (0..HELD_PER_WRITER)
+                        .map(|i| {
+                            let lock = Arc::new(tokio::sync::Mutex::new(()));
+                            map.insert(format!("{w}/{i}"), lock.clone());
+                            lock
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut removed = 0usize;
+        for i in 0..IDLE {
+            map.insert(format!("idle/{i}"), Arc::new(tokio::sync::Mutex::new(())));
+            removed += prune_idle_locks(&map);
+        }
+        let held: Vec<_> = writers
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect();
+        removed += prune_idle_locks(&map);
+        assert_eq!(removed, IDLE);
+        assert_eq!(map.len(), held.len());
     }
 }
