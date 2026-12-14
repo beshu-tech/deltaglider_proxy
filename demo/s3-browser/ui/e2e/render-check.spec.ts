@@ -495,9 +495,12 @@ test('Objects screen: the kit handles restyle every kit surface', async ({ page 
   await expect(page.getByRole('menu')).toBeVisible();
   expect(await css('.kit-popover', 'font-family')).toBe('serif');
   expect(await css('.kit-popover', 'border-radius')).toBe('0px');
-  await page.getByRole('menuitem', { name: 'Delete…' }).click();
-  const dialog = page.getByRole('alertdialog', { name: 'Delete “notes.txt”?' });
-  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  // A confirmation dialog: the folder delete asks first.
+  await page.getByRole('checkbox', { name: 'Select app' }).check({ force: true });
+  await page.getByRole('button', { name: 'Delete…' }).click();
+  const dialog = page.getByRole('alertdialog', { name: /^Delete \d+ Objects?\?$/ });
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
   expect(await css('.kit-dialog', 'border-radius')).toBe('0px');
   expect(await css('.kit-dialog', 'font-family')).toBe('serif');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -578,24 +581,38 @@ test('Objects screen: a closed dialog, menu, pane or selection mode gives focus 
   const table = page.getByRole('table', { name: `Objects in ${BUCKET}` });
   await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
 
-  // A confirmation opened from a row menu: Esc, then Cancel.
+  // A dialog opened from a row menu: Esc, then Cancel.
   const rowMenu = page.getByRole('button', { name: 'notes.txt Menu' });
   for (const close of ['Escape', 'Cancel'] as const) {
     await rowMenu.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('menu')).toBeVisible();
-    await page.keyboard.press('End');
+    await page.getByRole('menuitem', { name: 'Rename…' }).focus();
     await page.keyboard.press('Enter');
-    const ask = page.getByRole('alertdialog', { name: 'Delete “notes.txt”?' });
-    await expect(ask).toBeVisible();
+    const rename = page.getByRole('dialog', { name: 'Rename' });
+    await expect(rename).toBeVisible();
     if (close === 'Escape') await page.keyboard.press('Escape');
     else {
-      await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await rename.getByRole('button', { name: 'Cancel' }).focus();
       await page.keyboard.press('Enter');
     }
-    await expect(ask).toBeHidden();
-    await expectFocused(rowMenu, `delete confirmation, ${close}`);
+    await expect(rename).toBeHidden();
+    await expectFocused(rowMenu, `rename dialog, ${close}`);
   }
+
+  // The confirmation of a folder delete: Cancel has focus; Esc, then Cancel, close it.
+  const folderBox = page.getByRole('checkbox', { name: 'Select app' });
+  await folderBox.check({ force: true });
+  for (const close of ['Escape', 'Cancel'] as const) {
+    await page.getByRole('button', { name: 'Delete…' }).click();
+    const ask = page.getByRole('alertdialog', { name: /^Delete \d+ Objects?\?$/ });
+    await expect(ask).toBeVisible({ timeout: 30_000 });
+    await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press(close === 'Escape' ? 'Escape' : 'Enter');
+    await expect(ask).toBeHidden();
+  }
+  await folderBox.uncheck({ force: true });
+  await expect(page.getByText(/Selected$/)).toHaveCount(0);
 
   // About, from the main menu.
   const mainMenu = page.getByRole('button', { name: 'Main Menu' });
