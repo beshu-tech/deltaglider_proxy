@@ -642,3 +642,72 @@ mod patch_shape_props {
         }
     }
 }
+
+/// Class test: no message, export or diff prints a destination value. A canary
+/// sits in every secret field; each surface that judges or shows the config
+/// must name the YAML path and the reason only.
+#[test]
+fn no_surface_prints_a_destination_value() {
+    use crate::config_sections::{DestinationType, EventDeliveryConfig, EventDestination};
+    const CANARIES: [&str; 6] = [
+        "cnry-userinfo",
+        "cnry-path",
+        "cnry-query",
+        "cnry-header",
+        "cnry-slack",
+        "cnry-token",
+    ];
+    let hook = EventDestination {
+        url: Some("http://cnry-userinfo:pw@10.0.0.5/cnry-path?t=cnry-query".into()),
+        headers: [("Authorization".to_string(), "Bearer cnry-header".to_string())].into(),
+        ..EventDestination::new("ops", DestinationType::Webhook)
+    };
+    let slack = EventDestination {
+        url: Some("http://hooks.slack.com/services/cnry-slack".into()),
+        ..EventDestination::new("chat", DestinationType::Slack)
+    };
+    // A bot token beside a URL: a target fault that destination_errors names.
+    let bot = EventDestination {
+        url: Some("https://hooks.slack.com/services/cnry-slack".into()),
+        channel: Some("#releases".into()),
+        bot_token: Some("xoxb-cnry-token".into()),
+        ..EventDestination::new("releases", DestinationType::Slack)
+    };
+    let cfg = crate::config::Config {
+        event_delivery: EventDeliveryConfig {
+            enabled: true,
+            allow_local: false,
+            destinations: vec![hook, slack, bot],
+            ..EventDeliveryConfig::default()
+        },
+        ..crate::config::Config::default()
+    };
+    let clean = |surface: &str, text: &str| {
+        for c in CANARIES {
+            assert!(!text.contains(c), "{surface} prints {c}:\n{text}");
+        }
+    };
+    let warnings = match cfg.clone().check_all() {
+        Ok(w) | Err(w) => w,
+    };
+    assert!(warnings.iter().any(|w| w.contains("destinations[ops].url")));
+    clean("check_all", &warnings.join("\n"));
+    let refused = cfg
+        .event_delivery
+        .newly_refused_webhook_urls(&EventDeliveryConfig::default());
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    clean("newly_refused_webhook_urls", &refused.join("\n"));
+    let faults = cfg.event_delivery.destination_errors();
+    assert!(!faults.is_empty());
+    clean("destination_errors", &faults.join("\n"));
+    clean(
+        "redact_all_secrets",
+        &serde_yaml::to_string(&cfg.redact_all_secrets()).unwrap(),
+    );
+    let diff = compute_section_diff(
+        SectionName::Advanced,
+        &crate::config::Config::default(),
+        &cfg,
+    );
+    clean("section diff", &diff.to_string());
+}

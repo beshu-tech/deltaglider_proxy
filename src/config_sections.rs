@@ -1073,6 +1073,11 @@ pub enum DestinationTarget<'a> {
     },
 }
 
+/// The YAML path of a destination's URL: what a message names in its place.
+fn url_label(d: &EventDestination) -> String {
+    format!("event_delivery.destinations[{}].url", d.name)
+}
+
 fn non_blank(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
@@ -1250,47 +1255,51 @@ impl EventDeliveryConfig {
         }
     }
 
-    /// Every webhook or Slack Incoming Webhook URL that the SSRF policy
-    /// refuses, as `(yaml path, url, reason)`. The dispatcher refuses them at
-    /// delivery time; an apply that adds one is refused (see
-    /// `apply_config_transition`).
-    pub fn refused_webhook_urls(&self) -> Vec<(String, String, String)> {
+    /// Every destination whose webhook or Slack Incoming Webhook URL the SSRF
+    /// policy refuses, with its URL and the reason. A URL is a secret: only
+    /// the matching below reads it, no message prints it.
+    fn refused_urls(&self) -> Vec<(&EventDestination, &str, String)> {
         self.destinations
             .iter()
             .filter_map(|d| non_blank(&d.url).map(|u| (d, u)))
             .filter_map(|(d, u)| {
                 crate::security::validate_outbound_url(u, self.webhook_url_kind())
                     .err()
-                    .map(|e| {
-                        (
-                            format!("event_delivery.destinations[{}].url", d.name),
-                            u.to_string(),
-                            e.to_string(),
-                        )
-                    })
+                    .map(|e| (d, u, e.to_string()))
             })
             .collect()
     }
 
-    /// Pure: the refused webhook URLs that `self` ADDS over `old` (a URL
-    /// that `old` holds and refuses too is a pre-existing one: it only gets a
-    /// warning, so an unrelated apply is not blocked by it).
+    /// The refused URLs of [`Self::refused_urls`] as `(yaml path, reason)`.
+    /// The dispatcher refuses them at delivery time; an apply that adds one is
+    /// refused (see `apply_config_transition`).
+    pub fn refused_webhook_urls(&self) -> Vec<(String, String)> {
+        self.refused_urls()
+            .into_iter()
+            .map(|(d, _, e)| (url_label(d), e))
+            .collect()
+    }
+
+    /// Pure: the refused webhook URLs that `self` ADDS over `old` (the same
+    /// destination name with the same URL refused in `old` is a pre-existing
+    /// one: it only gets a warning, so an unrelated apply is not blocked by it).
     pub fn newly_refused_webhook_urls(&self, old: &Self) -> Vec<String> {
-        let before: std::collections::HashSet<String> = old
-            .refused_webhook_urls()
+        let before: std::collections::HashSet<(&str, &str)> = old
+            .refused_urls()
             .into_iter()
-            .map(|(_, u, _)| u)
+            .map(|(d, u, _)| (d.name.as_str(), u))
             .collect();
-        self.refused_webhook_urls()
+        self.refused_urls()
             .into_iter()
-            .filter(|(_, u, _)| !before.contains(u))
-            .map(|(label, u, e)| {
+            .filter(|(d, u, _)| !before.contains(&(d.name.as_str(), *u)))
+            .map(|(d, u, e)| {
+                let label = url_label(d);
                 if u == crate::config::REDACTED_SENTINEL {
                     // An export's mask, not a URL: `allow_local` is no help.
-                    format!("{label} holds the export mask {u:?}, not a URL: enter the real URL")
+                    format!("{label} holds the export mask, not a URL: enter the real URL")
                 } else {
                     format!(
-                        "{label} {u:?} is refused by the outbound-URL policy: {e}. Set \
+                        "{label} is refused by the outbound-URL policy: {e}. Set \
                          event_delivery.allow_local: true for a receiver on http:// or a \
                          private address (cloud-metadata addresses are never allowed)"
                     )
@@ -2512,9 +2521,9 @@ pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
     // The SAME policy the dispatcher enforces at delivery time. An apply that
     // ADDS such a URL is refused; one already in the config (an older
     // version accepted it) is only warned about, so the proxy still boots.
-    for (label, url, e) in cfg.refused_webhook_urls() {
+    for (label, e) in cfg.refused_webhook_urls() {
         warnings.push(format!(
-            "{label} {url:?} will be refused when events are delivered: {e}. \
+            "{label} will be refused when events are delivered: {e}. \
              Set event_delivery.allow_local: true for a receiver on http:// or a private address"
         ));
     }
@@ -2673,14 +2682,16 @@ mod tests {
             ..Default::default()
         };
         let w = validate_event_delivery(&cfg);
+        // Each names the YAML path and the reason, never the URL (a secret).
         assert!(
             w.iter()
-                .any(|m| m.contains("http://hooks.example.com/x") && m.contains("scheme 'http'")),
+                .any(|m| m.contains("destinations[a].url") && m.contains("scheme 'http'")),
             "{w:?}"
         );
-        assert!(w.iter().any(|m| m.contains("https://127.0.0.1/x")), "{w:?}");
+        assert!(w.iter().any(|m| m.contains("destinations[b].url")), "{w:?}");
+        assert!(!w.iter().any(|m| m.contains("/x")), "{w:?}");
         assert!(
-            !w.iter().any(|m| m.contains("/ok")),
+            !w.iter().any(|m| m.contains("destinations[c]")),
             "a valid https URL is fine: {w:?}"
         );
     }

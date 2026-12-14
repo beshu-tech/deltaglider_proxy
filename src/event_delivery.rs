@@ -461,7 +461,9 @@ impl EventDeliveryClient for HttpWebhookDeliveryClient {
             Post::Webhook { .. } => self.post_raw(config, req, timeout).await,
             Post::SlackWebhook { .. } => self.post_slack_webhook(config, req, timeout).await,
             Post::SlackChannel { channel, .. } => {
-                self.post_slack_channel(config, req, channel, timeout).await
+                let name = &target.destination.name;
+                self.post_slack_channel(config, req, channel, name, timeout)
+                    .await
             }
         }
     }
@@ -577,6 +579,7 @@ impl HttpWebhookDeliveryClient {
         config: &EventDeliveryConfig,
         req: PostRequest,
         channel: &str,
+        destination: &str,
         timeout: Duration,
     ) -> Result<(), String> {
         let result: Result<(), String> = async {
@@ -588,7 +591,7 @@ impl HttpWebhookDeliveryClient {
                 .json(&req.body)
                 .send()
                 .await
-                .map_err(|e| format!("{e}"))?;
+                .map_err(|e| format!("{}", e.without_url()))?;
             if !response.status().is_success() {
                 return Err(format!("HTTP {}", response.status()));
             }
@@ -597,7 +600,8 @@ impl HttpWebhookDeliveryClient {
         }
         .await;
         result.map_err(|e| {
-            warn!("slack chat.postMessage to {channel} failed: {e}");
+            // The log names the destination, never its channel.
+            warn!("slack chat.postMessage of destination {destination} failed: {e}");
             format!("{channel}: {e}")
         })
     }

@@ -1013,7 +1013,7 @@ Each entry of `destinations` is one receiver:
 |-----|-------|
 | `name` | A unique name of 1 to 64 characters from `A-Z a-z 0-9 _ . -`. The proxy uses the name to identify the destination in the delivery log, so a rename makes the destination a new receiver. |
 | `type` | `webhook` sends the raw `{schema, event}` JSON envelope. `slack` sends a Slack message (Block Kit with a text fallback). |
-| `url` | The receiver URL. A `webhook` destination needs it. A `slack` destination uses it for an Incoming Webhook URL, and the export masks it because the URL holds the credential. |
+| `url` | The receiver URL. A `webhook` destination needs it. A `slack` destination uses it for an Incoming Webhook URL. The export masks the URL of every destination, because its path, its query or its user part can hold a credential. |
 | `headers` | Request headers for a `webhook` destination. The export masks every value. A `slack` destination refuses headers. |
 | `channel` / `bot_token` | A `slack` destination without a `url` posts with the Slack Web API (`chat.postMessage`) to this channel (`C0123` or `#name`). The token needs the `chat:write` and `chat:write.public` scopes, and the export masks it. |
 | `username` / `icon_emoji` | Optional sender name and icon of a `slack` destination. |

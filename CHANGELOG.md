@@ -84,6 +84,7 @@ Each item names the replacement. The sections below have the details.
 - A copy or move runs on the server and goes on without the browser tab; a user without admin rights gets `404` for another user's job.
 - A lifecycle run whose cursor the storage refuses starts again at the top of its prefix in the same run; a delete job retries a short-lived listing error in place.
 - Outbound HTTPS (webhook, Slack, OIDC) trusts the system certificate store.
+- A warning or refusal about an event destination URL names its YAML path and the reason, never the URL; the Slack bot-token log line names the destination, not the channel. A refused URL that the running config already held counts as pre-existing only under the same destination name (it matched the URL text alone).
 - A request with an `x-id` query parameter for another operation gets `InvalidRequest`; a SigV4 request signed for a service other than `s3` or `sts` gets `NotImplemented`.
 - The **Storage used** card and the bucket scan card are gone; the Analytics view has one **Storage and savings** list.
 - An IAM Allow rule with a negated operator (`StringNotLike`, `StringNotEquals`, `NumericNotEquals`, `ArnNotLike`, `NotIpAddress`, … and their `IfExists` forms) on `s3:prefix`, `s3:delimiter` or `s3:max-keys` → a positive condition (`StringLike` with the prefixes to allow), or the negated condition in a Deny rule; the save refuses the rule, and a stored one grants nothing.
