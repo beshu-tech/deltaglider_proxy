@@ -1411,6 +1411,26 @@ fn a_delayed_oneoff_waits_for_its_not_before() {
     );
 }
 
+/// An Undo is a cancel that stops an irreversible delete, so its commit
+/// is durable (FULL), not only WAL-ordered (#216).
+#[test]
+fn a_cancel_is_one_durable_commit() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let db = db();
+    let id = db
+        .jobs()
+        .oneoff_create_not_before("delete", "b", "deleting", None, "dana", 1, 11)
+        .unwrap()
+        .unwrap();
+    let before = db.durable_runs.load(Relaxed);
+    assert_eq!(
+        db.jobs().oneoff_request_cancel(id).unwrap(),
+        CancelOutcome::CancelledImmediately
+    );
+    assert_eq!(db.durable_runs.load(Relaxed) - before, 1, "one FULL commit");
+    assert_eq!(job(&db, id).status, RunStatus::Cancelled);
+}
+
 #[test]
 fn finish_is_terminal_and_immutable() {
     let db = db();

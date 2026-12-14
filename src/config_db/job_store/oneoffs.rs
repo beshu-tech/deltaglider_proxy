@@ -470,36 +470,10 @@ impl JobStore<'_> {
 
     /// Request cancellation ([`RunEvent::Cancel`]). A queued migrate that
     /// already ran gets [`RunEvent::CancelUnwind`]: only its worker can
-    /// remove its staging route and copies.
+    /// remove its staging route and copies. One durable (FULL) commit:
+    /// a lost cancel would let a delete run that its Undo stopped.
     pub fn oneoff_request_cancel(&self, id: i64) -> Result<CancelOutcome, ConfigDbError> {
-        let now = current_unix_seconds();
-        let ran_migrate = "kind = 'migrate' AND started_at IS NOT NULL";
-        let n = self.conn().execute(
-            &format!(
-                "UPDATE job_runs SET status = {}, finished_at = ?1, updated_at = ?1
-                  WHERE id = ?2 AND {ONEOFF} AND status = 'queued' AND NOT ({ran_migrate})",
-                case_sql(RunEvent::Cancel)
-            ),
-            params![now, id],
-        )?;
-        if n > 0 {
-            return Ok(CancelOutcome::CancelledImmediately);
-        }
-        let n = self.conn().execute(
-            &format!(
-                "UPDATE job_runs SET status = 'cancelling', updated_at = ?1
-                  WHERE id = ?2 AND {ONEOFF}
-                    AND ((status IN {cancel} AND status != 'queued')
-                         OR (status IN {unwind} AND {ran_migrate}))",
-                cancel = from_sql(RunEvent::Cancel),
-                unwind = from_sql(RunEvent::CancelUnwind),
-            ),
-            params![now, id],
-        )?;
-        if n > 0 {
-            return Ok(CancelOutcome::CancelRequested);
-        }
-        Ok(CancelOutcome::NotActive)
+        self.db.durable(|conn| request_cancel(conn, id))
     }
 
     /// Remove an ENDED one-off and its failures. False when it is active or
@@ -800,4 +774,36 @@ fn update_progress(
         ],
     )?;
     Ok(())
+}
+
+/// The statements of [`JobStore::oneoff_request_cancel`].
+fn request_cancel(conn: &rusqlite::Connection, id: i64) -> Result<CancelOutcome, ConfigDbError> {
+    let now = current_unix_seconds();
+    let ran_migrate = "kind = 'migrate' AND started_at IS NOT NULL";
+    let n = conn.execute(
+        &format!(
+            "UPDATE job_runs SET status = {}, finished_at = ?1, updated_at = ?1
+              WHERE id = ?2 AND {ONEOFF} AND status = 'queued' AND NOT ({ran_migrate})",
+            case_sql(RunEvent::Cancel)
+        ),
+        params![now, id],
+    )?;
+    if n > 0 {
+        return Ok(CancelOutcome::CancelledImmediately);
+    }
+    let n = conn.execute(
+        &format!(
+            "UPDATE job_runs SET status = 'cancelling', updated_at = ?1
+              WHERE id = ?2 AND {ONEOFF}
+                AND ((status IN {cancel} AND status != 'queued')
+                     OR (status IN {unwind} AND {ran_migrate}))",
+            cancel = from_sql(RunEvent::Cancel),
+            unwind = from_sql(RunEvent::CancelUnwind),
+        ),
+        params![now, id],
+    )?;
+    if n > 0 {
+        return Ok(CancelOutcome::CancelRequested);
+    }
+    Ok(CancelOutcome::NotActive)
 }
