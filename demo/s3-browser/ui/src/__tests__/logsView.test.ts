@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { LogEntry } from '../adminApi';
-import { countText, EMPTY_TAIL, emptyText, fieldText, laggedCount, levelTone, LOGS_CAPTION, MAX_LINES, moduleOf, shownLines, streamText, withBacklog, withLine, withSkipped } from '../next/logsView';
+import { countText, EMPTY_TAIL, emptyText, fieldText, laggedCount, levelTone, LOGS_CAPTION, MAX_LINES, moduleOf, shownLines, streamText, withBacklog, withLine, withLines, withLoadStart, withSkipped, withUnsent } from '../next/logsView';
 
 /** The server facts every text of System Logs comes from (checked in the source, file:line). */
 const FACTS = {
@@ -13,6 +13,10 @@ const FACTS = {
   qCase: 'logs.rs:212-224: the search is a case-insensitive substring of the message and the fields as JSON',
   lagged: 'api/admin/logs.rs:88-95 + logs.rs:46, 61-67: a slow page gets a `lagged` event with the count of lines it lost (channel of 256)',
   sessionEnd: 'api/admin/logs.rs:103: the stream ends when the admin session lapses; a new connection is refused',
+  backlogScan: 'api/admin/logs.rs:53-54: the backlog filters only the newest 2000 ring lines, also when the ring holds more',
+  globalLevel: 'config/tuning.rs:594-595: the ring sees only what the global log level lets through; DGP_LOG_RING_LEVEL can narrow it, never widen it',
+  skipBeforeFilter: 'api/admin/logs.rs:88-94: a `lagged` count covers every missed line, before the level, module and search filters',
+  errorEvent: 'api/admin/logs.rs:81-83: a line that cannot be serialised comes as an `error` event; the stream goes on',
 } as const;
 type Fact = keyof typeof FACTS;
 const UNSTATED: Partial<Record<Fact, string>> = { sessionEnd: 'streamText("stopped") states it; the hook test drives it' };
@@ -34,10 +38,29 @@ describe('the tail model: bounded, no reorder, no silent drop', () => {
   });
 
   test('a backlog that already holds stream lines takes them out of the tail (no line twice)', () => {
-    let s = withLine(EMPTY_TAIL, line(5));
+    let s = withLoadStart(EMPTY_TAIL);
+    s = withLine(s, line(5));
     s = withLine(s, line(6));
     s = withBacklog(s, range(0, 6));
     expect(shownLines(s).map((e) => e.message)).toEqual(['line 6', 'line 5', 'line 4', 'line 3', 'line 2', 'line 1', 'line 0']);
+  });
+
+  test('a new backlog leaves out tail lines from before its request: no old line above newer ones', () => {
+    // The page held m3, m4 on top; the proxy's memory moved on to m5..m50 while the stream was away.
+    let s = withLoadStart(EMPTY_TAIL);
+    s = withBacklog(s, range(0, 3));
+    s = withLines(s, [line(3), line(4)]);
+    s = withLoadStart(s);
+    s = withLine(s, line(51));
+    s = withBacklog(s, range(5, 51));
+    expect(shownLines(s).map((e) => e.message).slice(0, 4)).toEqual(['line 51', 'line 50', 'line 49', 'line 48']);
+    expect(shownLines(s).map((e) => e.message)).not.toContain('line 4');
+    expect(shownLines(s)).toHaveLength(47);
+  });
+
+  test('lines that arrive in one batch keep their order, newest on top', () => {
+    const s = withLines(withBacklog(withLoadStart(EMPTY_TAIL), [line(0)]), [line(1), line(2), line(3)]);
+    expect(shownLines(s).map((e) => e.message)).toEqual(['line 3', 'line 2', 'line 1', 'line 0']);
   });
 
   test('two equal lines from one source both stay', () => {
@@ -65,13 +88,28 @@ describe('the tail model: bounded, no reorder, no silent drop', () => {
   test(`[${uses('lagged')}] lines the proxy skipped are counted and named`, () => {
     expect(laggedCount('dropped 12 log line(s) — consumer fell behind')).toBe(12);
     const s = withSkipped(withSkipped(withBacklog(EMPTY_TAIL, [line(1)]), 12), 3);
-    expect(countText(s).join('\n')).toContain('The proxy skipped 15 lines of the live stream because this page fell behind. Refresh loads them');
+    expect(countText(s).join('\n')).toContain('The proxy skipped up to 15 lines of the live stream because this page fell behind');
+    expect(countText(s).join('\n')).toContain('Refresh loads them from the proxy’s memory');
   });
 
-  test('a new backlog fills the gap: both counts start again', () => {
-    const s = withBacklog(withSkipped({ ...withBacklog(EMPTY_TAIL, []), dropped: 4 }, 2), [line(1)]);
-    expect([s.dropped, s.skipped]).toEqual([0, 0]);
-    expect(countText(s)).toEqual(['1 line, newest first']);
+  test(`[${uses('skipBeforeFilter')}] the skipped count is an upper bound: the proxy counts before the filters`, () => {
+    const s = withSkipped(withBacklog(EMPTY_TAIL, [line(1)]), 1);
+    expect(countText(s).join('\n')).toContain('skipped up to 1 line of the live stream');
+    expect(countText(s).join('\n')).toContain('It counts lines before the filters');
+  });
+
+  test(`[${uses('errorEvent')}] a line the proxy could not send is counted, not lost silently`, () => {
+    const s = withUnsent(withBacklog(EMPTY_TAIL, [line(1)]), 'serialise log: bad');
+    expect(countText(s).join('\n')).toContain('The proxy could not send 1 line of the live stream');
+  });
+
+  test('a new backlog fills the gap: the counts from before its request start again, later ones stay', () => {
+    let s = withSkipped(withUnsent({ ...withBacklog(EMPTY_TAIL, []), dropped: 4 }, 'x'), 2);
+    s = withLoadStart(s);
+    s = withSkipped(s, 3);
+    s = withBacklog(s, [line(1)]);
+    expect([s.dropped, s.skipped, s.unsent]).toEqual([0, 3, 0]);
+    expect(withBacklog(withLoadStart(withSkipped(EMPTY_TAIL, 2)), [line(1)]).skipped).toBe(0);
   });
 });
 
@@ -80,9 +118,15 @@ describe('texts', () => {
     for (const t of ['this instance only', 'the newest 2000 by default (DGP_LOG_RING_SIZE)', 'at info and above by default (DGP_LOG_RING_LEVEL)', 'A restart clears them', 'as the proxy wrote them', 'access key ids']) expect(LOGS_CAPTION).toContain(t);
   });
 
+  test(`[${uses('backlogScan', 'globalLevel')}] the caption and the empty text name the 2000-line window and the global level`, () => {
+    expect(LOGS_CAPTION).toContain('never more than the proxy’s own log level lets through');
+    expect(LOGS_CAPTION).toContain('The page loads and searches the newest 2000 lines of it');
+    expect(emptyText('warn', '', '').description).toContain('No line among the newest 2000 in the proxy’s memory matches');
+  });
+
   test(`[${uses('targetCase', 'qCase')}] the empty texts name the filters`, () => {
     expect(emptyText('all', '', '')).toEqual({ title: 'No Log Lines', description: expect.stringContaining('The proxy keeps no line in memory now') });
-    expect(emptyText('warn', 'api', 'AKIA')).toEqual({ title: 'No Lines Match', description: 'No line in the proxy’s memory matches search “AKIA”, module “api”, level warnings and errors' });
+    expect(emptyText('warn', 'api', 'AKIA')).toEqual({ title: 'No Lines Match', description: 'No line among the newest 2000 in the proxy’s memory matches search “AKIA”, module “api”, level warnings and errors' });
   });
 
   test('the stream states', () => {

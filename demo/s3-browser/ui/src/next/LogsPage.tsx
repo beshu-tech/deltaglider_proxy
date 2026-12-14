@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { LogEntry } from '../adminApi';
 import { useDebounced } from '../hooks/useDebounced';
 import { BoxedGroup, EntryRow, SelectRow, SwitchRow } from '../kit/BoxedList';
@@ -58,11 +58,10 @@ export function LogsView({ onSessionExpired }: { onSessionExpired: () => void })
           <SwitchRow title="Follow" subtitle="Add lines as the proxy writes them, while this tab is in view" isSelected={follow} onChange={tail.setFollow} />
           <SwitchRow title="Wrap Lines" subtitle="Show every line in full, with its fields" isSelected={wrap} onChange={setWrap} />
         </BoxedGroup>
-        {note && (
-          <p className="next-caption next-caption--list" role="status">
-            {tail.stream === 'stopped' || tail.stream === 'broken' ? <StatusText tone="warn">{note}</StatusText> : note}
-          </p>
-        )}
+        {/* Mounted while empty: a live region speaks only changes that happen after it is in the page. */}
+        <p className={note ? 'next-caption next-caption--list' : 'kit-sr-only'} role="status" aria-label="Live stream">
+          {note && (tail.stream === 'stopped' || tail.stream === 'broken' ? <StatusText tone="warn">{note}</StatusText> : note)}
+        </p>
         {tail.state.loaded && tail.error != null && (
           <p className="next-caption next-caption--list" role="alert">
             <StatusText tone="bad">The last refresh failed: these lines can be old</StatusText>
@@ -90,7 +89,8 @@ function LogList({ lines, wrap }: { lines: LogEntry[]; wrap: boolean }) {
   );
 }
 
-function LogLine({ e, open }: { e: LogEntry; open: boolean }) {
+// Memoized: a new line renders one row, not every row of the list.
+const LogLine = memo(function LogLine({ e, open }: { e: LogEntry; open: boolean }) {
   const fields = Object.entries(e.fields ?? {});
   const when = new Date(e.ts);
   const time = Number.isNaN(when.getTime()) ? e.ts : when.toLocaleTimeString(undefined, { hour12: false });
@@ -101,17 +101,30 @@ function LogLine({ e, open }: { e: LogEntry; open: boolean }) {
       </span>
       <span className="next-quiet kit-mono next-log__time" title={Number.isNaN(when.getTime()) ? e.ts : when.toLocaleString()}>{time}</span>
       <span className="next-quiet kit-mono next-log__module">{moduleOf(e.target)}</span>
+      {/* <bdi>: a direction mark in the message or a field cannot reorder the rest of the line. */}
       <span className="kit-mono next-log__message">
-        {e.message}
-        {!open && fields.length > 0 && <span className="next-quiet"> {fields.map(([k, v]) => `${k}=${fieldText(v)}`).join(' ')}</span>}
+        <bdi>{e.message}</bdi>
+        {!open &&
+          fields.map(([k, v]) => (
+            <span key={k} className="next-quiet">
+              {' '}
+              <bdi>{`${k}=${fieldText(v)}`}</bdi>
+            </span>
+          ))}
       </span>
     </>
   );
   const body = (
     <div className="next-log__body kit-mono">
-      {!open && <span className="next-log__full">{e.message}</span>}
+      {!open && (
+        <span className="next-log__full">
+          <bdi>{e.message}</bdi>
+        </span>
+      )}
       {fields.map(([k, v]) => (
-        <span key={k} className="next-quiet next-log__field">{`${k}=${fieldText(v)}`}</span>
+        <span key={k} className="next-quiet next-log__field">
+          <bdi>{`${k}=${fieldText(v)}`}</bdi>
+        </span>
       ))}
     </div>
   );
@@ -131,4 +144,4 @@ function LogLine({ e, open }: { e: LogEntry; open: boolean }) {
       </details>
     </li>
   );
-}
+});

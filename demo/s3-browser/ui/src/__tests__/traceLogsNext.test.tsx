@@ -154,7 +154,7 @@ class FakeEventSource {
   readyState = 0;
   closed = false;
   onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
+  onerror: ((e: Event) => void) | null = null;
   private listeners: Record<string, Array<(e: { data: string }) => void>> = {};
   constructor(readonly url: string) {
     FakeEventSource.all.push(this);
@@ -175,7 +175,11 @@ class FakeEventSource {
   }
   fail(closed: boolean) {
     this.readyState = closed ? 2 : 0;
-    this.onerror?.();
+    this.onerror?.(new Event('error'));
+  }
+  /** A named `error` event of the server: the browser calls onerror with a MessageEvent, and the stream stays open. */
+  serverError(data: string) {
+    this.onerror?.(new MessageEvent('error', { data }));
   }
 }
 const live = () => FakeEventSource.all.filter((e) => !e.closed);
@@ -229,7 +233,7 @@ describe('System Logs', () => {
     const items = () => within(screen.getByRole('list', { name: 'Log lines' })).getAllByRole('listitem');
     await waitFor(() => expect(items()[0]).toHaveTextContent('from stream'));
     act(() => live()[0].emit('lagged', 'dropped 7 log line(s) — consumer fell behind'));
-    expect(screen.getByText(/The proxy skipped 7 lines of the live stream/)).toBeInTheDocument();
+    expect(await screen.findByText(/The proxy skipped up to 7 lines of the live stream/)).toBeInTheDocument();
     await setHidden(true);
     expect(live()).toHaveLength(0);
     await setHidden(false);
@@ -252,6 +256,80 @@ describe('System Logs', () => {
     expect(screen.getByText(/The proxy closed the live stream\. Follow is off/)).toBeInTheDocument();
     expect(follow).not.toBeChecked();
     expect(live()).toHaveLength(0);
+  });
+
+  test('a closed stream loads the log again, so an ended session goes to sign-in', async () => {
+    let calls = 0;
+    http.on('GET', '/_/api/admin/logs', () => (++calls === 1 ? json({ entries: [entry('x')], limit: 2000 }) : json({ error: 'unauthorized' }, 401)));
+    const expired = vi.fn();
+    const user = userEvent.setup();
+    screenOf(<LogsView onSessionExpired={expired} />);
+    await screen.findAllByText('x');
+    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
+    act(() => live()[0].fail(true));
+    await waitFor(() => expect(expired).toHaveBeenCalled());
+  });
+
+  test('a named error event of a live stream is a line the proxy could not send, not a broken stream', async () => {
+    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('x')], limit: 2000 }));
+    const user = userEvent.setup();
+    screenOf(<LogsView onSessionExpired={vi.fn()} />);
+    await screen.findAllByText('x');
+    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
+    act(() => live()[0].open());
+    act(() => live()[0].serverError('serialise log: key must be a string'));
+    expect(await screen.findByText('The proxy could not send 1 line of the live stream')).toBeInTheDocument();
+    expect(screen.queryByText(/The live stream broke/)).toBeNull();
+    expect(live()).toHaveLength(1);
+  });
+
+  test('back from a hidden tab: lines from before the new backlog do not sit on top of it', async () => {
+    let calls = 0;
+    http.on('GET', '/_/api/admin/logs', () => json({ entries: ++calls < 3 ? [entry('m2'), entry('m1')] : [entry('m50'), entry('m49')], limit: 2000 }));
+    const user = userEvent.setup();
+    screenOf(<LogsView onSessionExpired={vi.fn()} />);
+    await screen.findAllByText('m2');
+    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
+    act(() => live()[0].open());
+    await waitFor(() => expect(calls).toBe(2));
+    act(() => {
+      live()[0].emit('log', entry('m3'));
+      live()[0].emit('log', entry('m4'));
+    });
+    const messages = () => within(screen.getByRole('list', { name: 'Log lines' })).getAllByRole('listitem').map((li) => li.querySelector('.next-log__message bdi')?.textContent);
+    await waitFor(() => expect(messages().slice(0, 2)).toEqual(['m4', 'm3']));
+    await setHidden(true);
+    await setHidden(false);
+    act(() => live()[0].open());
+    await waitFor(() => expect(messages()).toEqual(['m50', 'm49']));
+  });
+
+  test('lines of one burst render in one batch', async () => {
+    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('x')], limit: 2000 }));
+    const user = userEvent.setup();
+    screenOf(<LogsView onSessionExpired={vi.fn()} />);
+    await screen.findAllByText('x');
+    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
+    act(() => live()[0].open());
+    const raf = vi.spyOn(window, 'requestAnimationFrame');
+    act(() => {
+      for (let i = 0; i < 30; i += 1) live()[0].emit('log', entry(`burst ${i}`));
+    });
+    expect(raf).toHaveBeenCalledTimes(1);
+    expect(await screen.findAllByText('burst 29')).not.toHaveLength(0);
+    raf.mockRestore();
+  });
+
+  test('the stream note is a live region that is there before it speaks; a field cannot reorder the line', async () => {
+    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('msg \u202Eevil', { key: 'a\u202Eb' })], limit: 2000 }));
+    const view = screenOf(<LogsView onSessionExpired={vi.fn()} />);
+    const list = await screen.findByRole('list', { name: 'Log lines' });
+    const region = view.container.querySelector('[role="status"][aria-label="Live stream"]');
+    expect(region).not.toBeNull();
+    expect(region).toHaveTextContent('');
+    const bdis = [...within(list).getAllByRole('listitem')[0].querySelectorAll('bdi')].map((b) => b.textContent);
+    expect(bdis).toContain('msg \u202Eevil');
+    expect(bdis).toContain('key=a\u202Eb');
   });
 
   test('the filters go to the proxy; a filter with no match says what it asked for', async () => {

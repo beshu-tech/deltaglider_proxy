@@ -2,22 +2,32 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { fetchLogs, streamLogs, type LogEntry, type LogFilters } from '../adminApi';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useDocumentVisible } from '../useVisiblePolling';
-import { EMPTY_TAIL, laggedCount, MAX_LINES, withBacklog, withLine, withSkipped, type TailState } from './logsView';
+import { EMPTY_TAIL, laggedCount, MAX_LINES, withBacklog, withLines, withLoadStart, withSkipped, withUnsent, type TailState } from './logsView';
 
 export type StreamState = 'off' | 'connecting' | 'open' | 'broken' | 'stopped';
 
-type Action = { type: 'reset' } | { type: 'backlog'; entries: LogEntry[] } | { type: 'line'; entry: LogEntry } | { type: 'skipped'; n: number };
+type Action =
+  | { type: 'reset' }
+  | { type: 'loadStart' }
+  | { type: 'backlog'; entries: LogEntry[] }
+  | { type: 'lines'; entries: LogEntry[] }
+  | { type: 'skipped'; n: number }
+  | { type: 'unsent'; why: string };
 
 function reduce(s: TailState, a: Action): TailState {
   switch (a.type) {
     case 'reset':
       return EMPTY_TAIL;
+    case 'loadStart':
+      return withLoadStart(s);
     case 'backlog':
       return withBacklog(s, a.entries);
-    case 'line':
-      return withLine(s, a.entry);
+    case 'lines':
+      return withLines(s, a.entries);
     case 'skipped':
       return withSkipped(s, a.n);
+    case 'unsent':
+      return withUnsent(s, a.why);
   }
 }
 
@@ -41,6 +51,7 @@ export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on:
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
+    dispatch({ type: 'loadStart' });
     setLoading(true);
     try {
       const r = await fetchLogs(filtersRef.current, MAX_LINES);
@@ -68,9 +79,21 @@ export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on:
       return;
     }
     setStream('connecting');
+    // A burst of lines renders once per frame, not once per line.
+    let pending: LogEntry[] = [];
+    let frame: number | null = null;
+    const flush = () => {
+      frame = null;
+      const entries = pending;
+      pending = [];
+      if (entries.length > 0) dispatch({ type: 'lines', entries });
+    };
     const close = streamLogs(
       filtersRef.current,
-      (entry) => dispatch({ type: 'line', entry }),
+      (entry) => {
+        pending.push(entry);
+        frame ??= requestAnimationFrame(flush);
+      },
       (message) => dispatch({ type: 'skipped', n: laggedCount(message) }),
       (closed) => {
         if (!closed) {
@@ -79,13 +102,20 @@ export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on:
         }
         setStream('stopped');
         setFollow(false);
+        // The proxy ends the stream when the session lapses: a load then meets the 401 and signs out.
+        void load();
       },
       () => {
         setStream('open');
         void load();
       },
+      (why) => dispatch({ type: 'unsent', why }),
     );
-    return close;
+    return () => {
+      close();
+      if (frame !== null) cancelAnimationFrame(frame);
+      flush();
+    };
   }, [key, follow, visible, load, setFollow]);
 
   const turnFollow = useCallback(

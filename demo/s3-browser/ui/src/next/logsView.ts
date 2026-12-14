@@ -19,9 +19,10 @@ export function lineKey(e: LogEntry): string {
 }
 
 /**
- * The lines on the page, newest first: lines of the live stream since the last backlog request (`tail`), on top of
- * that backlog. `dropped`: older lines this page let go to stay at MAX_LINES; `skipped`: lines the proxy did not send
- * because the page fell behind.
+ * The lines on the page, newest first: lines of the live stream (`tail`) on top of the last backlog. `dropped`: older
+ * lines this page let go to stay at MAX_LINES; `skipped`: lines the proxy did not send because the page fell behind
+ * (an upper bound); `unsent`: lines the proxy could not send. `since`: what came after the latest backlog request
+ * started, or null when none is open; only those lines and counts outlive its answer.
  */
 export interface TailState {
   backlog: LogEntry[];
@@ -29,9 +30,11 @@ export interface TailState {
   loaded: boolean;
   dropped: number;
   skipped: number;
+  unsent: number;
+  since: { lines: number; skipped: number; unsent: number } | null;
 }
 
-export const EMPTY_TAIL: TailState = { backlog: [], tail: [], loaded: false, dropped: 0, skipped: 0 };
+export const EMPTY_TAIL: TailState = { backlog: [], tail: [], loaded: false, dropped: 0, skipped: 0, unsent: 0, since: null };
 
 /** The lines to show, newest first. Pure. */
 export function shownLines(s: TailState): LogEntry[] {
@@ -51,22 +54,42 @@ function capped(s: TailState): TailState {
 }
 
 /**
- * A new backlog (newest first). The stream was open before it was asked for, so each tail line is in it or newer:
- * lines it holds leave the tail. The gap counts start again, because the backlog holds what the page missed. Pure.
+ * A new backlog (newest first). Only tail lines that arrived after its request started can be newer than it; older
+ * ones are in it or left the proxy's memory, so they go. Lines it holds leave the tail. Counts from before the
+ * request start again, because the backlog holds what the page missed. Pure.
  */
 export function withBacklog(s: TailState, backlog: LogEntry[]): TailState {
   const held = new Set(backlog.map(lineKey));
-  return capped({ backlog, tail: s.tail.filter((e) => !held.has(lineKey(e))), loaded: true, dropped: 0, skipped: 0 });
+  const since = s.since ?? { lines: 0, skipped: 0, unsent: 0 };
+  const tail = s.tail.slice(0, since.lines).filter((e) => !held.has(lineKey(e)));
+  return capped({ backlog, tail, loaded: true, dropped: 0, skipped: since.skipped, unsent: since.unsent, since: null });
+}
+
+/** A backlog request starts: lines and counts from now on outlive its answer. Pure. */
+export function withLoadStart(s: TailState): TailState {
+  return { ...s, since: { lines: 0, skipped: 0, unsent: 0 } };
+}
+
+/** Lines of the live stream, in the order they arrived. Pure. */
+export function withLines(s: TailState, arrived: LogEntry[]): TailState {
+  if (arrived.length === 0) return s;
+  const since = s.since && { ...s.since, lines: s.since.lines + arrived.length };
+  return capped({ ...s, tail: [...arrived].reverse().concat(s.tail), since });
 }
 
 /** A line of the live stream. Pure. */
 export function withLine(s: TailState, e: LogEntry): TailState {
-  return capped({ ...s, tail: [e, ...s.tail] });
+  return withLines(s, [e]);
 }
 
 /** The proxy skipped lines of the stream (`lagged` event). Pure. */
 export function withSkipped(s: TailState, n: number): TailState {
-  return { ...s, skipped: s.skipped + n };
+  return { ...s, skipped: s.skipped + n, since: s.since && { ...s.since, skipped: s.since.skipped + n } };
+}
+
+/** The proxy could not send a line (`error` event; its text names why). Pure. */
+export function withUnsent(s: TailState, _why: string): TailState {
+  return { ...s, unsent: s.unsent + 1, since: s.since && { ...s.since, unsent: s.since.unsent + 1 } };
 }
 
 /** The count of a `lagged` event ("dropped 12 log line(s) — consumer fell behind"); 0 when it names none. Pure. */
@@ -80,7 +103,10 @@ export function countText(s: TailState): string[] {
   const n = shownLines(s).length;
   const out = [`${n} ${n === 1 ? 'line' : 'lines'}, newest first`];
   if (s.dropped > 0) out.push(`${s.dropped} older ${s.dropped === 1 ? 'line' : 'lines'} left this page: it keeps the newest ${MAX_LINES}`);
-  if (s.skipped > 0) out.push(`The proxy skipped ${s.skipped} ${s.skipped === 1 ? 'line' : 'lines'} of the live stream because this page fell behind. Refresh loads them from the proxy’s memory`);
+  if (s.skipped > 0) {
+    out.push(`The proxy skipped up to ${s.skipped} ${s.skipped === 1 ? 'line' : 'lines'} of the live stream because this page fell behind. It counts lines before the filters. Refresh loads them from the proxy’s memory`);
+  }
+  if (s.unsent > 0) out.push(`The proxy could not send ${s.unsent} ${s.unsent === 1 ? 'line' : 'lines'} of the live stream`);
   return out;
 }
 
@@ -108,7 +134,7 @@ export function emptyText(level: LevelChoice, module: string, search: string): {
     module && `module “${module}”`,
     level !== 'all' && `level ${LEVELS.find((l) => l.value === level)?.label.toLowerCase()}`,
   ].filter(Boolean);
-  return { title: 'No Lines Match', description: `No line in the proxy’s memory matches ${filters.join(', ')}` };
+  return { title: 'No Lines Match', description: `No line among the newest ${MAX_LINES} in the proxy’s memory matches ${filters.join(', ')}` };
 }
 
 /** What the stream state means for the reader. Pure. */
@@ -127,4 +153,4 @@ export function streamText(state: 'off' | 'connecting' | 'open' | 'broken' | 'st
 
 /** The facts under the page title. */
 export const LOGS_CAPTION =
-  'Lines of this instance only, kept in its memory: the newest 2000 by default (DGP_LOG_RING_SIZE), at info and above by default (DGP_LOG_RING_LEVEL). A restart clears them. Lines show as the proxy wrote them: they can name buckets, keys, client addresses and access key ids';
+  'Lines of this instance only, kept in its memory: the newest 2000 by default (DGP_LOG_RING_SIZE), at info and above by default (DGP_LOG_RING_LEVEL), and never more than the proxy’s own log level lets through. The page loads and searches the newest 2000 lines of it. A restart clears them. Lines show as the proxy wrote them: they can name buckets, keys, client addresses and access key ids';

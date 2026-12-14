@@ -50,6 +50,7 @@ export function streamLogs(
   onLagged?: (msg: string) => void,
   onError?: (closed: boolean) => void,
   onOpen?: () => void,
+  onUnsent?: (why: string) => void,
 ): () => void {
   const p = filterParams(filters);
   const es = new EventSource(`${BASE}/api/admin/logs/stream?${p}`, { withCredentials: true });
@@ -58,17 +59,20 @@ export function streamLogs(
     try {
       onEntry(JSON.parse((ev as MessageEvent).data) as LogEntry);
     } catch {
-      /* ignore malformed frame */
+      onUnsent?.('malformed frame');
     }
   });
   es.addEventListener('lagged', (ev) => {
     onLagged?.((ev as MessageEvent).data as string);
   });
   es.onopen = () => onOpen?.();
-  es.onerror = () => {
-    // EventSource auto-reconnects; surface the blip but don't tear down unless
-    // the caller wants to. Closing here would disable the built-in retry.
-    // `closed`: the browser gave up (the server answered with an error status).
+  es.onerror = (ev) => {
+    // The server's named `error` event (a line it could not serialise) also lands here; the stream stays open.
+    if (ev instanceof MessageEvent) {
+      onUnsent?.(String(ev.data));
+      return;
+    }
+    // EventSource auto-reconnects; `closed`: the browser gave up (the server answered with an error status).
     onError?.(es.readyState === EventSource.CLOSED);
   };
 
