@@ -273,6 +273,46 @@ test('a cancel with no answer and no job read keeps Retry until the deadline: th
   expect(within(region).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
 });
 
+test('a cancel with no answer after the deadline and no job read says unknown, not that the delete ran', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const pressed = Date.now();
+  // The gateway gives up 40 s later: the deadline is long gone when the answer comes.
+  const late = () => {
+    vi.setSystemTime(pressed + 40_000);
+    return Promise.resolve(json({ error: 'gateway timeout' }, 504));
+  };
+  try {
+    const region = await undoWith(late as unknown as Response, null);
+    expect(await within(region).findByText('Undo may have come too late; the list shows what the server holds')).toBeInTheDocument();
+    expect(within(region).queryByText(/the delete ran/)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a job that ends cancelled with no Undo answer seen says the delete is undone', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const pressed = Date.now();
+  // The start answers after the delay, so no Undo toast shows; the job read then says cancelled.
+  http.on('POST', '/_/api/admin/jobs', (() => {
+    vi.setSystemTime(pressed + 11_000);
+    return Promise.resolve(json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 10 }, 202));
+  }) as unknown as Response);
+  http.on('GET', '/_/api/admin/objects/jobs/7', jobRead({ status: 'cancelled', finished_at: nowSecs() }));
+  try {
+    render(
+      <ToastProvider>
+        <Harness />
+      </ToastProvider>,
+    );
+    const region = screen.getByRole('status');
+    await userEvent.setup().click(screen.getByText('delete'));
+    expect(await within(region).findByText('Delete undone', {}, { timeout: 4000 })).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('a 409 on cancel and no job read says the outcome is unknown', async () => {
   const region = await undoWith(json({ error: 'job is not active' }, 409), null);
   expect(await within(region).findByText('Undo may have come too late; the list shows what the server holds')).toBeInTheDocument();

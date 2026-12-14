@@ -58,6 +58,8 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
   const known = useRef(new Set<number>());
   // Jobs seen to end or undone here: their Undo toast never comes back.
   const ended = useRef(new Set<number>());
+  /** Jobs whose Undo result the user already read. */
+  const told = useRef(new Set<number>());
   // Waiting jobs this page follows: `seen` once the bucket poll listed one, `looking` while it is read.
   const waiting = useRef(new Map<number, { bucket: string; ids: string[]; seen: boolean; looking: boolean }>());
   useEffect(() => {
@@ -154,8 +156,8 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
         const conflict = e instanceof ApiError && e.status === 409;
         // A 409 (ended, or cancelled elsewhere) or no answer: the job says what really happened.
         let seen = conflict || kind === 'unknown' ? await getBulkJob(jobId).then((r) => undoOutcome(r.job), () => null) : 'waiting';
-        // No answer and no read: the job may still wait, so Retry stays (the `waiting` branch).
-        if (seen === null && !conflict) seen = 'waiting';
+        // No answer and no read before the deadline: the job may still wait, so Retry stays. After it, nobody knows.
+        if (seen === null && !conflict && Date.now() < notBeforeMs) seen = 'waiting';
         if (seen === 'running') {
           const job = await follow(jobId, ids, Date.now(), true);
           seen = job ? undoOutcome(job) : null;
@@ -184,6 +186,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
         mark(ids, { state: 'done' });
         refresh();
       }
+      told.current.add(jobId);
       toast({ title: undoTitle(result) });
     },
     [follow, mark, refresh, toast, onSignIn],
@@ -227,7 +230,12 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
       void follow(jobId, ids, deadline).then((job) => {
         waiting.current.delete(jobId);
         // Always a result: it also replaces an Undo toast that focus kept past the deadline.
-        if (!job || job.status === 'cancelled' || !alive.current) return;
+        if (!job || !alive.current) return;
+        // A cancel whose answer was lost did land: say so, unless the Undo already did.
+        if (job.status === 'cancelled') {
+          if (!told.current.has(jobId)) toast({ title: undoTitle({ kind: 'late', deleted: job.objects_done }) });
+          return;
+        }
         const total = n || (job.objects_total ?? job.objects_done);
         toast({ title: resultTitle(job, total) ?? deletedTitle(total) });
       });
