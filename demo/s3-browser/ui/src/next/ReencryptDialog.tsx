@@ -1,7 +1,9 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { startReencrypt, type EffectiveEncryption } from '../adminApi';
 import { describeBucketEncryption, manualReencryptTransition } from '../bucketEncryption';
 import { isSessionExpired } from '../errorHandling';
+import { qk } from '../queries/keys';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, PropertyRow } from '../kit/BoxedList';
 import { reencryptChangeText, reencryptRefusalText, reencryptWhileText } from './bucketJobsView';
@@ -20,6 +22,7 @@ export function ReencryptDialog({ bucket, effective, onClose, onStarted, onSessi
   onStarted: () => Promise<void> | void;
   onSessionExpired: () => void;
 }) {
+  const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A second Enter or press while the request runs sends nothing.
@@ -33,6 +36,8 @@ export function ReencryptDialog({ bucket, effective, onClose, onStarted, onSessi
     setError(null);
     try {
       const res = await startReencrypt([bucket]);
+      // A partial answer may start nothing; the jobs list shows what the server holds either way.
+      await qc.invalidateQueries({ queryKey: qk.jobs.all() });
       if (res.started.some((s) => s.bucket === bucket)) {
         await onStarted();
         return;

@@ -1,9 +1,11 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { createMigrateJob, type BackendInfo } from '../adminApi';
 import { MIRROR_OPTION_LABEL, migrateErrorInModalWords } from '../backendFacts';
 import { describeBucketEncryption } from '../bucketEncryption';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { migrateDropsEncryption, migrateStartArgs, migrateTargets } from '../migratePlan';
+import { qk } from '../queries/keys';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, CheckRow, EmptyRow, PropertyRow, RadioRows } from '../kit/BoxedList';
 import { NO_VALUE } from '../kit/logic';
@@ -27,6 +29,7 @@ export function MigrateDialog({ bucket, backends, onClose, onStarted, onSessionE
   onStarted: (target: string) => Promise<void> | void;
   onSessionExpired: () => void;
 }) {
+  const qc = useQueryClient();
   const encNote = useId();
   const optNote = useId();
   const [target, setTarget] = useState<string | null>(null);
@@ -55,6 +58,7 @@ export function MigrateDialog({ bucket, backends, onClose, onStarted, onSessionE
     setError(null);
     try {
       await createMigrateJob(...args);
+      await qc.invalidateQueries({ queryKey: qk.jobs.all() });
       await onStarted(args[1]);
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();

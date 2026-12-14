@@ -596,7 +596,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
           onClose={() => setMigrating(false)}
           onSessionExpired={onSessionExpired}
           onStarted={async (target) => {
-            await Promise.all([qc.invalidateQueries({ queryKey: qk.jobs.all() }), refetchBuckets(qc)]);
+            await refetchBuckets(qc);
             setMigrating(false);
             toast({ title: `Migration of ${name} to ${target} started` });
           }}
@@ -609,7 +609,6 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
           onClose={() => setReencrypting(false)}
           onSessionExpired={onSessionExpired}
           onStarted={async () => {
-            await qc.invalidateQueries({ queryKey: qk.jobs.all() });
             setReencrypting(false);
             toast({ title: `Re-encryption of ${name} started` });
           }}
