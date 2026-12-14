@@ -53,6 +53,8 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
   const alive = useRef(true);
   // Jobs this page started or saw end: a pending-delete notice never repeats them.
   const known = useRef(new Set<number>());
+  // Jobs seen to end or undone here: their Undo toast never comes back.
+  const ended = useRef(new Set<number>());
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -107,6 +109,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
           const { job } = await getBulkJob(jobId);
           if (settled(job.status)) {
             known.current.add(jobId);
+            ended.current.add(jobId);
             if (alive.current) {
               // A cancelled job (this page's Undo, another tab or the jobs screen) brings its rows back.
               mark(ids, job.status === 'cancelled' ? null : { state: 'done' });
@@ -134,6 +137,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
       let result: UndoResult;
       try {
         const { status } = await cancelBulkJob(jobId);
+        ended.current.add(jobId);
         if (status === 'cancelled') result = { kind: 'undone' };
         else {
           // `cancelling`: the job runs; its end says how many objects went.
@@ -141,7 +145,10 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
           result = job ? { kind: 'late', deleted: job.objects_done } : { kind: 'unknown' };
         }
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409) result = { kind: 'ran' };
+        if (e instanceof ApiError && e.status === 409) {
+          ended.current.add(jobId);
+          result = { kind: 'ran' };
+        }
         else {
           const kind = sendFailure(e, navigator.onLine);
           const before = Date.now() < notBeforeMs;
@@ -168,15 +175,40 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
     [follow, mark, refresh, toast, onSignIn],
   );
 
-  /** The Undo toast of a waiting job, then its result when it ends. */
-  const track = useCallback(
-    (jobId: number, ids: string[], n: number, deadline: number, title: string) => {
-      known.current.add(jobId);
-      toast({
+  /**
+   * The Undo toast of a waiting job. When another toast took its place, the server's list of
+   * this session's waiting deletes decides, after that toast left, whether the notice comes back.
+   */
+  const undoToast = useCallback(
+    (bucket: string, jobId: number, ids: string[], n: number, deadline: number, title: string): ToastMessage => {
+      const comeBack = async () => {
+        if (ended.current.has(jobId)) return;
+        const bulk = await getBucketMaintenance(bucket)
+          .then((s) => s.bulk ?? [])
+          .catch(() => []);
+        const job = pendingDeletes(bulk, Math.floor(Date.now() / 1000)).find((j) => j.id === jobId);
+        if (!job || !alive.current || ended.current.has(jobId)) return;
+        const until = job.not_before! * 1000;
+        const count = job.objects_total ?? n;
+        const again = count > 0 ? pendingTitle(count, time(until)) : `A delete you started runs at ${time(until)}`;
+        toast(undoToast(bucket, jobId, ids, count, until, again));
+      };
+      return {
         title,
         action: { label: 'Undo', onAction: () => void undo(jobId, ids, deadline), undo: true, hint: undoHint() },
         until: deadline,
-      });
+        resume: () => void comeBack(),
+      };
+    },
+    [toast, undo],
+  );
+
+  /** The Undo toast of a waiting job, then its result when it ends. */
+  const track = useCallback(
+    (bucket: string, jobId: number, ids: string[], n: number, deadline: number, title: string) => {
+      known.current.add(jobId);
+      // A start that answered after the delay has nothing left to undo: only the result shows.
+      if (Date.now() < deadline) toast(undoToast(bucket, jobId, ids, n, deadline, title));
       void follow(jobId, ids, deadline).then((job) => {
         // Always a result: it also replaces an Undo toast that focus kept past the deadline.
         if (!job || job.status === 'cancelled' || !alive.current) return;
@@ -184,7 +216,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
         toast({ title: resultTitle(job, total) ?? deletedTitle(total) });
       });
     },
-    [toast, undo, follow],
+    [toast, undoToast, follow],
   );
 
   /** Delete `targets` of `bucket` with Undo. Resolves once the job started, or did not. */
@@ -218,7 +250,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
           known.current.add(started.job_id);
           toast({ title: deletedTitle(targets.length) });
           void follow(started.job_id, ids, Date.now());
-        } else track(started.job_id, ids, targets.length, deadline, deletedTitle(targets.length));
+        } else track(bucket, started.job_id, ids, targets.length, deadline, deletedTitle(targets.length));
         return true;
       } catch (e) {
         const kind = sendFailure(e, navigator.onLine);
@@ -228,7 +260,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
             .then(({ bulk }) => startedJob(bulk ?? [], { since: Math.floor(pressed / 1000) - 1, count: targets.length, now: Math.floor(Date.now() / 1000) }))
             .catch(() => null);
           if (found) {
-            track(found.id, ids, targets.length, deadline, deletedTitle(targets.length));
+            track(bucket, found.id, ids, targets.length, deadline, deletedTitle(targets.length));
             return true;
           }
           mark(ids, { state: 'done' });
@@ -255,7 +287,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
       const job = waiting[0];
       const deadline = job.not_before! * 1000;
       const n = job.objects_total ?? 0;
-      track(job.id, [], n, deadline, n > 0 ? pendingTitle(n, time(deadline)) : `A delete you started runs at ${time(deadline)}`);
+      track(job.bucket, job.id, [], n, deadline, n > 0 ? pendingTitle(n, time(deadline)) : `A delete you started runs at ${time(deadline)}`);
     },
     [track],
   );
