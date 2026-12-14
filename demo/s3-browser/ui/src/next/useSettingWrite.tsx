@@ -86,7 +86,8 @@ export function usePageWrites(onSessionExpired: () => void): PageWrites {
             const reapply = async () => {
               setConflict((c) => c && { ...c, busy: true });
               try {
-                await attempt(await target.load());
+                // The dialog is gone, so the notice says that the change went through.
+                if (await attempt(await target.load())) latest.current.toast({ title: 'Change applied' });
               } catch (err) {
                 setConflict((c) => c && { ...c, busy: false });
                 fail(err, opts.failText);

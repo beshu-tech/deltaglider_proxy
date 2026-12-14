@@ -157,6 +157,8 @@ test('a rule list changed elsewhere: nothing is written, the edit waits in the b
   expect(puts()).toEqual([]);
   await user.click(screen.getByRole('button', { name: 'Reload and Apply' }));
   await waitFor(() => expect(puts()).toEqual([{ permissions: [expect.objectContaining({ resources: ['releases/*'] })] }]));
+  expect(await screen.findByText('Change applied')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Reload and Apply' })).toBeNull();
 });
 
 test('a member removed at once, with Undo that adds it back; Add Members adds several in one request', async () => {
