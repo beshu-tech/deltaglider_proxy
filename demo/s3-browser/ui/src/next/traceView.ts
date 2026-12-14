@@ -120,9 +120,7 @@ export interface AnswerWords {
 
 /** What an allow-without-authentication rule grants this request (grant.rs anonymous_grant). */
 export function grantText(grant: AnonymousGrant | null | undefined): string {
-  if (!grant) {
-    return 'The rule grants nothing for this request: it grants only a read (GET or HEAD) of one named object, or a listing. The request goes on as the anonymous user, and the proxy refuses it unless a public prefix of the bucket allows it';
-  }
+  if (!grant) return 'The rule grants nothing for this request: it grants only a read (GET or HEAD) of one named object with no * or ? in its name, or a listing';
   switch (grant.action) {
     case 'read':
       return `The anonymous user may read ${grant.bucket}/${grant.key} (GET and HEAD), and nothing else`;
@@ -131,12 +129,12 @@ export function grantText(grant: AnonymousGrant | null | undefined): string {
         ? `The anonymous user may list bucket ${grant.bucket} with the prefix ${grant.prefix}, and nothing else`
         : `The anonymous user may list bucket ${grant.bucket} without a prefix, and nothing else`;
     case 'public-prefixes':
-      return `The anonymous user gets the public prefixes of bucket ${grant.bucket}: reads of the keys under them, and listings that show only those keys`;
+      return `The anonymous user gets the public prefixes of bucket ${grant.bucket}: reads of the keys under them, and listings inside them`;
   }
 }
 
-/** The answer in words, from the server's fields only; `mode` is whoami's (null: not known). Pure. */
-export function answerWords(a: TraceAnswer, mode: WhoamiResponse['mode'] | null): AnswerWords {
+/** The answer in words, from the server's fields only; `mode` is whoami's (null: not known), `query` the one sent. Pure. */
+export function answerWords(a: TraceAnswer, mode: WhoamiResponse['mode'] | null, query = ''): AnswerWords {
   const notes: AnswerWords['notes'] = [];
   const d = a.admission;
   const signed = a.resolved.authenticated;
@@ -155,8 +153,15 @@ export function answerWords(a: TraceAnswer, mode: WhoamiResponse['mode'] | null)
       };
       break;
     case 'allow-anonymous':
-      rules = { label: 'Request Rules', title: 'Allowed without authentication', tone: a.anonymous_grant ? 'ok' : 'bad', text: `The rule ${d.matched} admits it as the anonymous user. ${grantText(a.anonymous_grant)}` };
-      if (signed) notes.push({ label: 'Signer', text: 'The request is signed, but it runs as the anonymous user: the signer’s own rules do not apply' });
+      // Open access passes every request before the anonymous branch (auth.rs): the rule changes nothing.
+      if (mode === 'open') {
+        rules = { label: 'Request Rules', title: 'Goes on', tone: 'neutral', text: `The rule ${d.matched} admits requests without authentication. Open access is on, so the request does not become the anonymous user` };
+        next = OPEN_LINE;
+        break;
+      }
+      rules = { label: 'Request Rules', title: 'Admitted as the anonymous user', tone: 'neutral', text: `The rule ${d.matched} admits it as the anonymous user, with no signature check. ${grantText(a.anonymous_grant)}` };
+      next = anonymousStep(a, mode, query);
+      if (signed && mode !== null) notes.push({ label: 'Signer', text: 'The request is signed, but it runs as the anonymous user: the signer’s own rules do not apply' });
       break;
     case 'continue':
       rules = {
@@ -165,7 +170,7 @@ export function answerWords(a: TraceAnswer, mode: WhoamiResponse['mode'] | null)
         tone: 'neutral',
         text: d.matched ? `The rule ${d.matched} lets it go on to the signature and permission checks` : 'No rule matches: it goes on to the signature and permission checks',
       };
-      next = nextStep(a, mode);
+      next = nextStep(a, mode, query);
       break;
   }
   if (!a.resolved.source_ip) notes.push({ label: 'Client Address', text: 'None: rules that name addresses did not match. A real request always has one' });
@@ -173,8 +178,8 @@ export function answerWords(a: TraceAnswer, mode: WhoamiResponse['mode'] | null)
     notes.push({
       label: 'Listing',
       text:
-        d.decision === 'allow-anonymous'
-        ? 'The listing shows only the keys that an allow-without-authentication rule admits, and leaves out those a deny or reject rule refuses'
+        d.decision === 'allow-anonymous' && mode !== 'open'
+          ? 'The listing shows only the keys that an allow-without-authentication rule admits, and leaves out those a deny or reject rule refuses'
           : 'The listing leaves out the keys that a deny or reject rule refuses',
     });
   }
@@ -182,18 +187,75 @@ export function answerWords(a: TraceAnswer, mode: WhoamiResponse['mode'] | null)
   return { rules, next, notes };
 }
 
-/** The step after a request that goes on: the server's IAM answer for a chosen user, else the rule of the sign-in mode. */
-function nextStep(a: TraceAnswer, mode: WhoamiResponse['mode'] | null): AnswerLine {
+const OPEN_LINE: AnswerLine = { label: 'Next', title: 'No signature check', tone: 'neutral', text: 'Open access is on: the proxy checks no signature and no user rules' };
+const ANONYMOUS_OPS = 'The anonymous user may run only GetObject, HeadObject, ListObjects and ListObjectsV2';
+// Query names of a plain listing (s3s router: no other name turns a GET of a bucket into another operation).
+const LIST_PARAMS = new Set(['list-type', 'prefix', 'delimiter', 'max-keys', 'marker', 'start-after', 'continuation-token', 'encoding-type', 'fetch-owner']);
+
+/** A browser form upload: the form handler checks the form's own signature (form_post.rs form_post_bucket). Pure. */
+function isFormUpload(a: TraceAnswer, query: string): boolean {
+  const r = a.resolved;
+  return r.method === 'POST' && Boolean(r.bucket) && !r.key && !query.trim().replace(/^\?/, '') && !r.authenticated;
+}
+
+const FORM_LINE: AnswerLine = {
+  label: 'Next',
+  title: 'Not tested',
+  tone: 'neutral',
+  text: 'A POST to a bucket with no query and no signature header is a browser form upload when its body is multipart/form-data. The form handler then checks the form’s own signature and policy, which this test does not see',
+};
+
+/** The steps before any signature check: a preflight and the connection probe pass in every mode. */
+function passesUnsigned(a: TraceAnswer): AnswerLine | null {
   const label = 'Next';
+  if (a.resolved.method === 'OPTIONS') return { label, title: 'No signature check', tone: 'neutral', text: 'A CORS preflight: the proxy checks no signature and no user rules' };
+  if (a.resolved.method === 'HEAD' && !a.resolved.bucket) return { label, title: 'No signature check', tone: 'neutral', text: 'HEAD / is a connection probe: the proxy answers it without a signature' };
+  return null;
+}
+
+/** Which operation S3 reads: a plain object read or a plain listing, the only ones the anonymous user may run; null when the test cannot tell. Pure. */
+function plainOperation(a: TraceAnswer, query: string): 'read' | 'list' | null {
+  const r = a.resolved;
+  const params = [...new URLSearchParams(query.trim().replace(/^\?/, ''))];
+  if (!r.bucket) return null;
+  if (r.key) return (r.method === 'GET' || r.method === 'HEAD') && params.length === 0 ? 'read' : null;
+  if (r.method !== 'GET') return null;
+  return params.every(([k, v]) => LIST_PARAMS.has(k) && (k !== 'list-type' || v === '2')) ? 'list' : null;
+}
+
+/** The step after an allow-without-authentication rule: what the anonymous user may run (s3s_hooks.rs ANONYMOUS_OPS). Never under open access. */
+function anonymousStep(a: TraceAnswer, mode: WhoamiResponse['mode'] | null, query: string): AnswerLine {
+  const label = 'Anonymous User';
+  const r = a.resolved;
+  const early = passesUnsigned(a);
+  if (early) return early;
+  if (mode === null) return { label: 'Next', title: 'Not known', tone: 'neutral', text: 'The sign-in mode of the proxy did not load: under open access the rule changes nothing, else the request runs as the anonymous user' };
+  if (isFormUpload(a, query)) return FORM_LINE;
+  if (!r.bucket || (r.method !== 'GET' && r.method !== 'HEAD')) return { label, title: 'Refused', tone: 'bad', text: `${ANONYMOUS_OPS}: 403 AccessDenied` };
+  if (r.method === 'HEAD' && !r.key) return { label, title: 'Refused', tone: 'bad', text: `HEAD of a bucket is HeadBucket. ${ANONYMOUS_OPS}: 403 AccessDenied` };
+  const g = a.anonymous_grant;
+  if (!g) return { label, title: 'Depends', tone: 'neutral', text: 'It passes only when a public prefix of the bucket covers this key' };
+  if (g.action === 'public-prefixes') {
+    return { label, title: 'Depends', tone: 'neutral', text: 'It passes for a read of a key under a public prefix, and for a listing whose prefix is inside one. A listing above a public prefix, also of the whole bucket, is refused' };
+  }
+  const op = plainOperation(a, query);
+  if (g.action === 'read' && op === 'read') return { label, title: 'Passes', tone: 'ok', text: 'A plain read of the object the rule grants: the anonymous user may run it' };
+  if (g.action === 'list' && op === 'list') return { label, title: 'Passes', tone: 'ok', text: 'A plain listing with the prefix the rule grants: the anonymous user may run it' };
+  return { label, title: 'Not known', tone: 'neutral', text: `With this query S3 can read another operation, such as ?acl, ?location or ?versions. ${ANONYMOUS_OPS}; the test names the result only for a plain read or listing` };
+}
+
+/** The step after a request that goes on: the server's IAM answer for a chosen user, else the rule of the sign-in mode. */
+function nextStep(a: TraceAnswer, mode: WhoamiResponse['mode'] | null, query: string): AnswerLine {
+  const label = 'Next';
+  const early = passesUnsigned(a);
+  if (early) return early;
   if (a.iam) {
     const v = accessVerdict(a.iam);
     return { label: `Rules of ${a.iam.user}`, title: v.title, tone: v.allowed ? 'ok' : 'bad', text: v.text };
   }
-  const method = a.resolved.method;
-  if (method === 'OPTIONS') return { label, title: 'No signature check', tone: 'neutral', text: 'A CORS preflight: the proxy checks no signature and no user rules' };
-  if (method === 'HEAD' && !a.resolved.bucket) return { label, title: 'No signature check', tone: 'neutral', text: 'HEAD / is a connection probe: the proxy answers it without a signature' };
   if (mode === null) return { label, title: 'Not known', tone: 'neutral', text: 'The sign-in mode of the proxy did not load, so the next step is not shown' };
-  if (mode === 'open') return { label, title: 'No signature check', tone: 'neutral', text: 'Open access is on: the proxy checks no signature and no user rules' };
+  if (mode === 'open') return OPEN_LINE;
+  if (isFormUpload(a, query)) return FORM_LINE;
   if (!a.resolved.authenticated) return { label, title: 'Refused', tone: 'bad', text: 'A request without a signature is refused at the signature check: 403 AccessDenied' };
   if (mode === 'deny_all') return { label, title: 'Refused', tone: 'bad', text: 'No IAM user and no bootstrap credentials exist, so no signature can be valid' };
   return {
@@ -220,7 +282,16 @@ export const NOT_CHECKED: ReadonlyArray<{ title: string; text: string }> = [
   { title: 'Signature', text: 'The test sends no signature. A wrong secret, an expired presigned link or a replayed request is refused only by a real request' },
   { title: 'Sign-In Lockouts', text: 'After many failed signatures from one address and key, the proxy refuses that key from that address for a while' },
   { title: 'Bucket and Object', text: 'Whether they exist, maintenance jobs, backend health, quotas, free disk, and buckets that only replication writes. The proxy checks these after the signature' },
-  { title: 'Client Address', text: 'The proxy uses the connection’s address. It reads X-Forwarded-For only with DGP_TRUST_PROXY_HEADERS on, from an address in DGP_TRUSTED_PROXY_CIDRS. Enter the address the proxy sees' },
+  { title: 'Client Address', text: 'The proxy uses the connection’s address. Only with DGP_TRUST_PROXY_HEADERS on and a connection from DGP_TRUSTED_PROXY_CIDRS does it read X-Forwarded-For, or X-Real-IP when there is no X-Forwarded-For. Enter the address the proxy sees' },
+  { title: 'Anonymous Operations', text: 'A request that runs as the anonymous user may run only GetObject, HeadObject, ListObjects and ListObjectsV2. The test names the result only for a plain read or listing' },
+  { title: 'Locked Configuration', text: 'While no key opens the configuration database, the proxy answers 503 to every S3 request' },
   { title: 'Other Instances', text: 'The test uses the rules this instance runs now. Each instance has its own rules' },
   { title: 'This Admin Interface', text: 'Its bulk copy, move and delete are not held to the request rules. Those of a user’s browser session are, for each object' },
 ];
+
+/** The answer to copy: the server's JSON, without the IAM verdict the page does not show (it applies only to a request that goes on). Pure. */
+export function copiedAnswer(a: TraceAnswer): TraceAnswer {
+  if (a.admission.decision === 'continue') return a;
+  const { iam: _iam, ...rest } = a;
+  return rest;
+}

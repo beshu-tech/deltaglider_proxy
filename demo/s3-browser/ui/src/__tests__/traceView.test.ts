@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { IamTrace } from '../next/accessView';
-import { answerWords, EMPTY_FORM, grantText, ipHint, NOT_CHECKED, REQUEST_CAPTION, resolvedLine, senderOptions, traceBody, traceErrors, type TraceAnswer, type TraceForm } from '../next/traceView';
+import { answerWords, copiedAnswer, EMPTY_FORM, grantText, ipHint, NOT_CHECKED, REQUEST_CAPTION, resolvedLine, senderOptions, traceBody, traceErrors, type TraceAnswer, type TraceForm } from '../next/traceView';
 
 /**
  * The server facts every text of the Request Rule Tester comes from (checked in the source, file:line).
@@ -11,10 +11,17 @@ const FACTS = {
   sameEvaluator: 'api/admin/config/trace.rs:235-244 + admission/middleware.rs:185-203: the same OwnedRequestInfo::from_raw and admission::evaluate as the live middleware',
   signedFlag: 'admission/middleware.rs:188: live "signed" = an Authorization header or a presigned query; trace.rs:38-41: the trace takes it only from `authenticated`',
   noIp: 'admission/evaluator.rs:234-241: a rule with source_ip_list does not match a request with no address (also a deny)',
-  userIp: 'api/admin/config/trace.rs:222-225, 103-110: with a user_id, an empty address is the caller’s, by the live extraction',
+  userIp: 'api/admin/config/trace.rs:222-225, 107-114: with a user_id, an empty address is the caller’s, by the live extraction',
   deny: 'admission/middleware.rs:107-138: deny answers 403 AccessDenied before SigV4',
   reject: 'admission/middleware.rs:140-162: reject answers the rule’s status and message before SigV4',
-  allowAnon: 'api/auth.rs:1087-1112: an allow-anonymous decision mints $anonymous and skips the signer’s identity, signed or not',
+  allowAnon: 'api/auth.rs:1087-1112: an allow-anonymous decision mints $anonymous and skips the signer’s identity, signed or not; not under open access, which returns first (openFirst)',
+  openFirst: 'api/auth.rs:1035-1050: open access passes every request before the anonymous branch: no $anonymous, no operation limit',
+  anonOps: 's3s_hooks.rs:69-77, 110-120: the anonymous user may run only GetObject, HeadObject, ListObjects and ListObjectsV2; any other operation is 403 AccessDenied',
+  s3sRoute: 's3s-0.17.0 src/ops/generated/router.rs:11-12, 29-127, 129-168, 460-469: HEAD /bucket is HeadBucket; a query such as ?acl, ?location or ?versions names another operation than a read or a listing',
+  publicRoot: 'bucket_policy.rs:725-733 admits a listing above a public prefix (also the root); iam/decision.rs:171-172 refuses it for the anonymous user (tests/public_prefix_list_test.rs:186: 403)',
+  formUpload: 'api/auth.rs:1117-1132 + handlers/form_post.rs:362-388: an unsigned multipart POST /bucket with no query goes to the form handler, which checks the form’s own signature and policy',
+  locked: 'api/auth.rs:1026-1034: while no key opens the config DB, every S3 request gets 503',
+  realIp: 'rate_limiter.rs:730-745: from a trusted proxy, X-Forwarded-For, else X-Real-IP; from any other peer, the connection address',
   grant: 'admission/grant.rs:41-66: the grant is read-class only: GET/HEAD of one object, a LIST with its prefix, public prefixes; none for a write or a key with * or ?',
   defaultAnon: 'admission/evaluator.rs:246-262: an allow-anonymous rule without `authenticated` matches only unsigned requests',
   iamTrace: 'api/admin/config/trace.rs:114-196: with a user_id, iam = iam::decision::authorize of that user (the live authorization call)',
@@ -96,11 +103,22 @@ describe('senderOptions and ipHint', () => {
 
 describe('answerWords: every verdict is a server field (facts in each row)', () => {
   // [facts, name, answer, mode, must contain, must not contain]
-  const table: Array<[string, string, TraceAnswer, Parameters<typeof answerWords>[1], string[], string[]]> = [
+  const table: Array<[string, string, TraceAnswer, Parameters<typeof answerWords>[1], string[], string[], string?]> = [
     [uses('deny'), 'deny: the rule and 403, before the signature', answer({ admission: { decision: 'deny', matched: 'block-lan' } }), 'iam', ['Denied', 'block-lan', '403 AccessDenied, before the signature check'], ['Allowed']],
     [uses('reject'), 'reject: the status and the message', answer({ admission: { decision: 'reject', matched: 'maint', status: 503, message: 'Down for maintenance' } }), 'iam', ['Refused with 503', '“Down for maintenance”'], []],
-    [uses('allowAnon', 'grant'), 'allow-anonymous read: what the anonymous user may do', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, anonymous_grant: { action: 'read', bucket: 'releases', key: 'v1.zip' } }), 'iam', ['Allowed without authentication', 'may read releases/v1.zip (GET and HEAD), and nothing else'], ['Rules of']],
-    [uses('grant'), 'allow-anonymous with no grant (a write): refused unless a public prefix allows it', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, resolved: { method: 'PUT', bucket: 'b', key: 'k', list_prefix: null, authenticated: false, source_ip: '203.0.113.5' } }), 'iam', ['grants nothing for this request', 'refuses it unless a public prefix of the bucket allows it'], []],
+    [uses('allowAnon', 'grant'), 'allow-anonymous read: what the anonymous user may do', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, anonymous_grant: { action: 'read', bucket: 'releases', key: 'v1.zip' } }), 'iam', ['Admitted as the anonymous user', 'may read releases/v1.zip (GET and HEAD), and nothing else', 'Passes', 'A plain read'], ['Rules of', 'Allowed']],
+    [uses('grant', 'anonOps'), 'allow-anonymous with no grant (a write): the anonymous user may not run it', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, resolved: { method: 'PUT', bucket: 'b', key: 'k', list_prefix: null, authenticated: false, source_ip: '203.0.113.5' } }), 'iam', ['Admitted as the anonymous user', 'grants nothing for this request', 'Refused', 'only GetObject, HeadObject, ListObjects and ListObjectsV2'], ['Allowed', 'Passes']],
+    [uses('anonOps', 's3sRoute'), 'allow-anonymous, HEAD of a bucket: HeadBucket is refused', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, anonymous_grant: { action: 'list', bucket: 'b', prefix: '' }, resolved: { method: 'HEAD', bucket: 'b', key: null, list_prefix: null, authenticated: false, source_ip: '203.0.113.5' } }), 'iam', ['Refused', 'HeadBucket'], ['Passes', 'Allowed']],
+    [uses('anonOps', 's3sRoute'), 'allow-anonymous with a query such as ?location: not known, never passes', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, anonymous_grant: { action: 'list', bucket: 'b', prefix: '' }, resolved: { method: 'GET', bucket: 'b', key: null, list_prefix: null, authenticated: false, source_ip: '203.0.113.5' } }), 'iam', ['Not known', '?location'], ['Passes', 'Allowed'], 'location'],
+    [uses('anonOps', 's3sRoute'), 'allow-anonymous object read with ?acl: not known', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, anonymous_grant: { action: 'read', bucket: 'releases', key: 'v1.zip' } }), 'iam', ['Not known'], ['Passes'], 'acl'],
+    [uses('anonOps'), 'allow-anonymous plain listing with list parameters: passes', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, anonymous_grant: { action: 'list', bucket: 'b', prefix: 'p/' }, resolved: { method: 'GET', bucket: 'b', key: null, list_prefix: 'p/', authenticated: false, source_ip: '203.0.113.5' } }), 'iam', ['Passes', 'A plain listing'], [], 'list-type=2&prefix=p/&max-keys=10'],
+    [uses('publicRoot'), 'a public-prefix listing of the bucket root: depends, a listing above the prefix is refused', answer({ admission: { decision: 'allow-anonymous', matched: 'public-prefix:b' }, anonymous_grant: { action: 'public-prefixes', bucket: 'b' }, resolved: { method: 'GET', bucket: 'b', key: null, list_prefix: '', authenticated: false, source_ip: '203.0.113.5' } }), 'iam', ['Depends', 'A listing above a public prefix, also of the whole bucket, is refused'], ['Passes', 'Allowed'], 'list-type=2'],
+    [uses('openFirst'), 'open access, allow-anonymous write: the request passes, no anonymous limits', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, resolved: { method: 'PUT', bucket: 'b', key: 'k', list_prefix: null, authenticated: false, source_ip: '203.0.113.5' } }), 'open', ['Open access is on'], ['Refused', 'refuses', 'anonymous user may', 'Admitted as the anonymous user']],
+    [uses('openFirst'), 'open access, a signed request an allow rule matches: no signer note', answer({ admission: { decision: 'allow-anonymous', matched: 'pub-signed' }, anonymous_grant: { action: 'read', bucket: 'releases', key: 'v1.zip' }, resolved: { method: 'GET', bucket: 'releases', key: 'v1.zip', list_prefix: null, authenticated: true, source_ip: '203.0.113.5' } }), 'open', ['Open access is on'], ['Signer', 'runs as the anonymous user']],
+    [uses('formUpload'), 'an unsigned POST to a bucket: a browser form upload, not covered', answer({ admission: { decision: 'continue' }, resolved: { method: 'POST', bucket: 'b', key: null, list_prefix: null, authenticated: false, source_ip: '203.0.113.5' } }), 'iam', ['Not tested', 'form upload', 'the form’s own signature and policy'], ['Refused', '403']],
+    [uses('formUpload'), 'an unsigned POST to a bucket an allow rule admits: also the form handler', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, resolved: { method: 'POST', bucket: 'b', key: null, list_prefix: null, authenticated: false, source_ip: '203.0.113.5' } }), 'iam', ['Not tested', 'form upload'], ['Refused']],
+    ['', 'an unsigned POST with a query is no form upload: refused at the signature check', answer({ admission: { decision: 'continue' }, resolved: { method: 'POST', bucket: 'b', key: null, list_prefix: null, authenticated: false, source_ip: '203.0.113.5' } }), 'iam', ['Refused'], ['form upload'], 'delete'],
+    [uses('preflight'), 'OPTIONS with a user: a preflight passes, the user’s rules do not apply', answer({ admission: { decision: 'continue' }, resolved: { method: 'OPTIONS', bucket: 'b', key: null, list_prefix: null, authenticated: true, source_ip: '203.0.113.5' }, iam: iam() }), 'iam', ['CORS preflight'], ['Denied', 'Rules of']],
     [uses('allowAnon', 'defaultAnon', 'traceIamDefect'), 'a signed request an allow rule admits: the signer’s rules do not apply, and the trace’s IAM answer is not shown', answer({ admission: { decision: 'allow-anonymous', matched: 'pub-signed' }, anonymous_grant: { action: 'read', bucket: 'releases', key: 'v1.zip' }, resolved: { method: 'GET', bucket: 'releases', key: 'v1.zip', list_prefix: null, authenticated: true, source_ip: '203.0.113.5' }, iam: iam() }), 'iam', ['runs as the anonymous user: the signer’s own rules do not apply'], ['Denied', 'No rule allows it']],
     [uses('iamTrace'), 'continue with a user: the server’s IAM verdict', answer({ admission: { decision: 'continue' }, resolved: { method: 'GET', bucket: 'releases', key: 'v1.zip', list_prefix: null, authenticated: true, source_ip: '198.51.100.9' }, iam: iam({ allowed: true, reason: 'allow_matched' }) }), 'iam', ['No rule matches', 'Allowed', 'A rule allows it'], []],
     [uses('unsigned'), 'continue, unsigned, not open: refused at the signature check', answer({ admission: { decision: 'continue', matched: 'go-on' } }), 'iam', ['The rule go-on lets it go on', 'Refused', '403 AccessDenied'], []],
@@ -116,15 +134,16 @@ describe('answerWords: every verdict is a server field (facts in each row)', () 
     [uses('listing'), 'an anonymous listing: only what an allow rule admits', answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, anonymous_grant: { action: 'list', bucket: 'b', prefix: 'p/' }, listing_filtered: true }), 'iam', ['shows only the keys that an allow-without-authentication rule admits', 'with the prefix p/'], []],
     [uses('listing'), 'a signed listing: only refused keys are left out', answer({ admission: { decision: 'continue' }, listing_filtered: true }), 'iam', ['leaves out the keys that a deny or reject rule refuses'], ['shows only']],
   ];
-  test.each(table)('[%s] %s', (_f, _n, a, mode, has, hasNot) => {
-    const text = all(answerWords(a, mode));
+  test.each(table)('[%s] %s', (_f, _n, a, mode, has, hasNot, query = '') => {
+    const text = all(answerWords(a, mode, query));
     for (const h of has) expect(text).toContain(h);
     for (const h of hasNot) expect(text).not.toContain(h);
   });
 
   test(`[${uses('grant')}] the grant texts`, () => {
     expect(grantText({ action: 'list', bucket: 'b', prefix: '' })).toContain('without a prefix');
-    expect(grantText({ action: 'public-prefixes', bucket: 'b' })).toContain('listings that show only those keys');
+    expect(grantText({ action: 'public-prefixes', bucket: 'b' })).toContain('listings inside them');
+    expect(grantText({ action: 'public-prefixes', bucket: 'b' })).not.toContain('listings that show only those keys');
   });
 
   test('the answer names the request it is for', () => {
@@ -140,6 +159,9 @@ describe('NOT_CHECKED: what the trace does not cover, named next to every answer
     [uses('lockout'), 'lockouts', 'refuses that key from that address'],
     [uses('afterSig'), 'gates after the signature', 'maintenance jobs, backend health'],
     [uses('proxyHeaders'), 'the client address behind a reverse proxy', 'DGP_TRUST_PROXY_HEADERS'],
+    [uses('realIp'), 'X-Real-IP when there is no X-Forwarded-For', 'X-Real-IP when there is no X-Forwarded-For'],
+    [uses('locked'), 'the config DB lock', '503 to every S3 request'],
+    [uses('anonOps'), 'the anonymous operation limit', 'only GetObject, HeadObject, ListObjects and ListObjectsV2'],
     [uses('liveChain'), 'the rules of this instance', 'the rules this instance runs now'],
     [uses('adminBulk'), 'the admin interface’s bulk actions', 'not held to the request rules'],
   ])('[%s] %s', (_f, _n, has) => {
@@ -149,6 +171,14 @@ describe('NOT_CHECKED: what the trace does not cover, named next to every answer
 
 test(`[${uses('oneRead')}] the request caption: GET and HEAD are one read`, () => {
   expect(REQUEST_CAPTION).toContain('GET and HEAD are one read for a rule that names a bucket or a path');
+});
+
+test(`[${uses('traceIamDefect')}] the copied answer holds the IAM verdict only when the page shows it`, () => {
+    const anon = answer({ admission: { decision: 'allow-anonymous', matched: 'pub' }, iam: iam() });
+    expect(copiedAnswer(anon)).not.toHaveProperty('iam');
+    expect(copiedAnswer(anon).admission).toEqual(anon.admission);
+    const cont = answer({ admission: { decision: 'continue' }, iam: iam() });
+    expect(copiedAnswer(cont)).toHaveProperty('iam');
 });
 
 test('every server fact drives a text test, or says why no text states it', () => {

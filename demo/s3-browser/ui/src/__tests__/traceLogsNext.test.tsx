@@ -23,6 +23,9 @@ const screenOf = (ui: ReactElement) =>
   );
 
 describe('Request Rule Tester', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
   const ANSWER = {
     resolved: { method: 'GET', bucket: 'releases', key: 'v1.zip', list_prefix: null, authenticated: false, source_ip: '203.0.113.5' },
     admission: { decision: 'deny', matched: 'block-lan' },
@@ -96,6 +99,39 @@ describe('Request Rule Tester', () => {
     expect(answer).toHaveTextContent('A deny rule matches; a deny wins over an allow');
     expect(answer).toHaveTextContent('Own rule');
     expect(http.callsTo('POST', '/_/api/admin/config/trace')[0].body).toEqual({ method: 'GET', path: '/releases', authenticated: true, user_id: 7 });
+  });
+
+  test('IAM mode, a signed request an allow rule admits: no IAM verdict and no deciding rules on the page or in the copy', async () => {
+    http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
+    http.on('GET', '/_/api/admin/users', json([{ id: 7, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [] }]));
+    http.on(
+      'POST',
+      '/_/api/admin/config/trace',
+      json({
+        ...ANSWER,
+        resolved: { ...ANSWER.resolved, authenticated: true },
+        admission: { decision: 'allow-anonymous', matched: 'pub-signed' },
+        anonymous_grant: { action: 'read', bucket: 'releases', key: 'v1.zip' },
+        iam: { user: 'dana', allowed: false, stage: 'policy', reason: 'no_allow', action: 'read', list_scope: null, rules: [{ id: 1, effect: 'Deny', actions: ['read'], resources: ['releases/*'], conditions: null, source: { kind: 'own' } }] },
+      }),
+    );
+    const user = userEvent.setup();
+    vi.stubGlobal('isSecureContext', true);
+    screenOf(<TraceView onSessionExpired={vi.fn()} />);
+    const sender = screen.getByRole('combobox', { name: 'Sent as' });
+    await waitFor(() => expect(within(sender).getAllByRole('option').map((o) => o.textContent)).toContain('Signed by dana'));
+    await user.selectOptions(sender, 'user:7');
+    await user.type(screen.getByRole('textbox', { name: 'Bucket' }), 'releases');
+    await user.type(screen.getByRole('textbox', { name: 'Key' }), 'v1.zip');
+    await user.click(screen.getByRole('button', { name: 'Test Request' }));
+    const answer = screen.getByRole('status', { name: 'Test answer' });
+    expect(await within(answer).findByText('Admitted as the anonymous user')).toBeInTheDocument();
+    expect(answer).toHaveTextContent('the signer’s own rules do not apply');
+    expect(answer).not.toHaveTextContent('Own rule');
+    expect(answer).not.toHaveTextContent('Rules of dana');
+    await user.click(screen.getByRole('button', { name: 'Copy Answer' }));
+    await waitFor(async () => expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({ admission: { decision: 'allow-anonymous' } }));
+    expect(JSON.parse(await navigator.clipboard.readText())).not.toHaveProperty('iam');
   });
 
   test('a refused test says why; a bad address keeps the button off', async () => {
