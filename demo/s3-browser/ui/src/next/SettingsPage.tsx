@@ -17,6 +17,9 @@ import { MenuButton } from '../kit/Menu';
 import { TopBar, ViewSwitcher } from '../kit/Shell';
 import { SidebarTree } from '../kit/SidebarTree';
 import { BackendDetail, BackendsList } from './BackendsPage';
+import { AuditLogList } from './AuditLogPage';
+import { EventLogList } from './EventLogPage';
+import { SessionsList } from './SessionsPage';
 import { GroupDetail, GroupsList } from './GroupsPage';
 import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from './UsersPage';
 import { useOpenGoTo } from './frameContext';
@@ -140,6 +143,9 @@ export default function SettingsPage({ route, search = '', version, navigate, on
                 <GroupsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} creating={creatingGroup} onCreatingChange={setCreatingGroup} />
               )}
               {route.page === 'group' && <GroupDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'sessions' && <SessionsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'audit' && <AuditLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'events' && <EventLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
             </div>
           </main>
         </div>

@@ -70,6 +70,14 @@
     min-height: 44px;
   }
 }
+/* Previous and Next around the place in the list. */
+.next-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .next-filter input::placeholder {
   color: var(--kit-placeholder);
   opacity: 1;

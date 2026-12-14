@@ -43,7 +43,14 @@ export function withoutNextFlag(url: string): string {
 }
 
 /** The list pages of the new interface, by their admin path. */
-const LIST_PATHS = { backends: BACKENDS_PATH, users: 'access/users', groups: 'access/groups' } as const;
+const LIST_PATHS = {
+  backends: BACKENDS_PATH,
+  users: 'access/users',
+  groups: 'access/groups',
+  sessions: 'access/sessions',
+  audit: 'diagnostics/audit',
+  events: 'integrations/event-outbox',
+} as const;
 /** The item pages and their list page. */
 const ITEM_LISTS = { backend: 'backends', user: 'users', group: 'groups' } as const;
 

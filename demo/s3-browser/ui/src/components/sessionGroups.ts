@@ -19,7 +19,7 @@ export interface SessionGroup {
   hasCurrent: boolean;
 }
 
-const METHOD: Record<string, string> = {
+const METHOD: Readonly<Record<string, string>> = {
   bootstrap: 'Bootstrap password',
   iam: 'IAM user',
   iam_browser: 'IAM user, file browser',
@@ -27,20 +27,26 @@ const METHOD: Record<string, string> = {
   open: 'Open access',
 };
 
-function principal(s: SessionSummary): { key: string; label: string } {
+/** Who a session belongs to: a stable key and the name the admin reads. */
+export function sessionPrincipal(s: SessionSummary): { key: string; label: string } {
   if (s.identity) return { key: `id:${s.identity}`, label: s.identity };
   if (s.auth === 'bootstrap') return { key: 'bootstrap', label: 'Bootstrap admin' };
   if (s.auth === 'open') return { key: 'open', label: 'Anonymous (open access)' };
   return { key: `auth:${s.auth}`, label: s.auth };
 }
 
+/** How a session signed in, in words. */
+export function sessionMethod(auth: string): string {
+  return METHOD[auth] ?? auth;
+}
+
 export function groupSessions(rows: readonly SessionSummary[]): SessionGroup[] {
   const groups = new Map<string, SessionGroup>();
   for (const s of rows) {
-    const { key, label } = principal(s);
+    const { key, label } = sessionPrincipal(s);
     let g = groups.get(key);
     if (!g) {
-      g = { key, label, method: METHOD[s.auth] ?? s.auth, sessions: [], others: [], hasCurrent: false };
+      g = { key, label, method: sessionMethod(s.auth), sessions: [], others: [], hasCurrent: false };
       groups.set(key, g);
     }
     g.sessions.push(s);

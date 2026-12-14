@@ -1,0 +1,128 @@
+import { useMemo, useState } from 'react';
+import type { AuditEntry } from '../adminApi';
+import { BREAKPOINT } from '../components/shared-styles';
+import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
+import { withParams } from '../nextUi';
+import { useAuditLog } from '../queries/audit';
+import { useIsNarrow } from '../useIsNarrow';
+import { relativeTime } from '../utils';
+import { BoxedGroup, SwitchRow } from '../kit/BoxedList';
+import { Button } from '../kit/Button';
+import { DataTable, type Column } from '../kit/DataTable';
+import { NO_VALUE } from '../kit/logic';
+import { LoadingState, Placeholder } from '../kit/StatePage';
+import { StatusText } from '../kit/Status';
+import { FilterField, ListHead, LoadFailed } from './ListParts';
+import { settingsHref } from './settingsNav';
+import { auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit, type AuditColumn } from './auditView';
+
+interface PageProps {
+  search: string;
+  navigate: (url: string, opts?: { replace?: boolean }) => void;
+  onSessionExpired: () => void;
+}
+
+const LIST_HREF = settingsHref({ page: 'audit' });
+/** Quick enough to see one's own click arrive; React Query does not poll a hidden tab. */
+const POLL_MS = 3000;
+
+/** Settings › Audit Log: the recent entries of the in-memory audit ring, read-only. */
+export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) {
+  const [auto, setAuto] = useState(false);
+  const audit = useAuditLog(auto ? POLL_MS : false);
+  useSessionExpiredOn(audit.error, onSessionExpired);
+  const phone = useIsNarrow(BREAKPOINT.phone);
+  const { q, sort } = parseAuditQuery(search);
+  const all = useMemo(() => audit.data?.entries ?? [], [audit.data]);
+  const rows = useMemo(() => visibleAudit(all, q, sort), [all, q, sort]);
+  // Two entries can match in every field: the place in the ring tells them apart.
+  const keys = useMemo(() => new WeakMap(all.map((e, i) => [e, String(i)])), [all]);
+  // Relative times follow the last load, not a ticking clock.
+  const now = audit.dataUpdatedAt || Date.now();
+
+  const setQuery = (next: { q?: string; sort?: typeof sort }) =>
+    navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: auditSortValue(next.sort ?? sort) || null }), { replace: true });
+
+  const action = (e: AuditEntry) => (isRefusal(e.action) ? <StatusText tone="bad">{e.action}</StatusText> : e.action || NO_VALUE);
+  const when = (e: AuditEntry) => (
+    <span className="next-quiet" title={new Date(e.timestamp).toLocaleString()}>{relativeTime(e.timestamp, { now })}</span>
+  );
+  const what = (e: AuditEntry) => (
+    <span className="next-quiet kit-mono kit-truncate" data-truncate="" title={auditWhatTitle(e) || NO_VALUE}>{auditWhat(e) || NO_VALUE}</span>
+  );
+
+  const columns: Column<AuditEntry, AuditColumn | 'what'>[] = phone
+    ? [
+        {
+          id: 'action',
+          label: 'Action',
+          sortable: true,
+          grow: true,
+          render: (e) => (
+            <span className="next-lines">
+              <span className="kit-mono kit-truncate" data-truncate="" title={e.action}>{action(e)}</span>
+              <span className="next-quiet kit-truncate" data-truncate="" title={[e.user, auditWhatTitle(e)].filter(Boolean).join(' · ') || NO_VALUE}>
+                {[e.user, auditWhat(e)].filter(Boolean).join(' · ') || NO_VALUE}
+              </span>
+            </span>
+          ),
+        },
+        { id: 'time', label: 'Time', sortable: true, align: 'end', render: when },
+      ]
+    : [
+        { id: 'time', label: 'Time', sortable: true, render: when },
+        { id: 'action', label: 'Action', sortable: true, render: (e) => <span className="kit-mono">{action(e)}</span> },
+        {
+          id: 'user',
+          label: 'User',
+          sortable: true,
+          render: (e) => (
+            <span className="next-lines">
+              <span className="kit-truncate next-cell-text" data-truncate="" title={e.user || NO_VALUE}>{e.user || NO_VALUE}</span>
+              <span className="next-quiet kit-mono kit-truncate next-cell-text" data-truncate="" title={e.ua ? `${e.ip} · ${e.ua}` : e.ip || NO_VALUE}>{e.ip || NO_VALUE}</span>
+            </span>
+          ),
+        },
+        { id: 'what', label: 'What', grow: true, render: what },
+      ];
+
+  let content;
+  if (audit.isLoading) content = <LoadingState label="Loading the audit log" />;
+  else if (!audit.data) content = <LoadFailed title="The Audit Log Cannot Be Loaded" error={audit.error} onRetry={() => void audit.refetch()} />;
+  else if (all.length === 0)
+    content = (
+      <Placeholder
+        icon="empty"
+        title="No Audit Entries"
+        description="The log records sign-ins, changes to users, groups and settings, job actions, key and password changes, and refused requests"
+      />
+    );
+  else
+    content = (
+      <>
+        <FilterField label="Filter entries" value={q} onChange={(v) => setQuery({ q: v })} />
+        {rows.length === 0 ? (
+          <Placeholder icon="search" title="No Entries Match" description={`No action, user, address, bucket or path contains “${q}”`} action={<Button onPress={() => setQuery({ q: '' })}>Clear Filter</Button>} />
+        ) : (
+          <>
+            <DataTable label="Audit entries" columns={columns} rows={rows} rowKey={(e) => keys.get(e) ?? e.timestamp} sort={sort} onSort={(next) => setQuery({ sort: next as typeof sort })} />
+            <p className="next-caption next-caption--list">
+              {rows.length === all.length ? `${all.length} ${all.length === 1 ? 'entry' : 'entries'}` : `${rows.length} of ${all.length} entries`}
+            </p>
+          </>
+        )}
+      </>
+    );
+
+  return (
+    <>
+      <ListHead title="Audit Log" path="diagnostics/audit" refreshing={audit.isFetching && !audit.isLoading && !auto} onRefresh={() => void audit.refetch()} />
+      <div className="next-stack">
+        <BoxedGroup caption="The most recent entries, kept in memory: a restart clears them. The proxy log keeps the long-term record">
+          <SwitchRow title="Refresh Automatically" subtitle="Every 3 seconds, while this tab is in view" isSelected={auto} onChange={setAuto} />
+        </BoxedGroup>
+        {content}
+      </div>
+    </>
+  );
+}

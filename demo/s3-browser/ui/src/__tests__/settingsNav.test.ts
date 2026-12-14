@@ -33,7 +33,17 @@ describe('settingsNav', () => {
     expect(rows.find((r) => r.id === 'access/users')?.href).toBe('/_/admin/access/users?ui=next');
     expect(rows.find((r) => r.id === 'access/groups')?.href).toBe('/_/admin/access/groups?ui=next');
     expect(rows.find((r) => r.id === 'access/credentials')?.href).toBe('/_/admin/access/credentials');
-    expect(rows.filter((r) => r.href.includes('ui=next')).map((r) => r.id).sort()).toEqual(['access/groups', 'access/users', 'storage/backends']);
+    expect(rows.find((r) => r.id === 'access/sessions')?.href).toBe('/_/admin/access/sessions?ui=next');
+    expect(rows.find((r) => r.id === 'diagnostics/audit')?.href).toBe('/_/admin/diagnostics/audit?ui=next');
+    expect(rows.find((r) => r.id === 'integrations/event-outbox')?.href).toBe('/_/admin/integrations/event-outbox?ui=next');
+    expect(rows.filter((r) => r.href.includes('ui=next')).map((r) => r.id).sort()).toEqual([
+      'access/groups',
+      'access/sessions',
+      'access/users',
+      'diagnostics/audit',
+      'integrations/event-outbox',
+      'storage/backends',
+    ]);
   });
 
   test('page URLs carry the flag; a backend name is encoded', () => {

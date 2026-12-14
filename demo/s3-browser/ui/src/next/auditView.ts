@@ -1,0 +1,43 @@
+// Pure logic of Settings › Audit Log on the new interface: no React, no I/O.
+import type { AuditEntry } from '../adminApi/audit';
+import type { TableSort } from '../kit/logic';
+import { filterItems } from '../masterDetailFilter';
+import { listSort, listSortValue } from './listQuery';
+
+export type AuditColumn = 'time' | 'action' | 'user';
+const DEFAULT_SORT: TableSort<AuditColumn> = { column: 'time', order: 'descend' };
+const COLUMNS: readonly AuditColumn[] = ['time', 'action', 'user'];
+
+/** The list state in a query string: the filter (`?q=`) and the sort (`?sort=action-asc`). */
+export function parseAuditQuery(search: string): { q: string; sort: TableSort<AuditColumn> } {
+  const p = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  return { q: p.get('q') ?? '', sort: listSort(p.get('sort'), COLUMNS, DEFAULT_SORT) };
+}
+
+/** The `?sort=` value, or '' for the default (newest first). */
+export const auditSortValue = (sort: TableSort<AuditColumn>) => listSortValue(sort, DEFAULT_SORT);
+
+const time = (e: AuditEntry) => Date.parse(e.timestamp) || 0;
+
+/** The rows to show: filtered on every field an operator pastes (action, user, address, bucket, target, path), then sorted. */
+export function visibleAudit(entries: AuditEntry[], q: string, sort: TableSort<AuditColumn>): AuditEntry[] {
+  const shown = filterItems(entries, q.trim(), (e) => [e.action, e.user, e.ip, e.bucket, e.target, e.path]);
+  const byTime = (a: AuditEntry, b: AuditEntry) => time(a) - time(b);
+  const cmp =
+    sort.column === 'action'
+      ? (a: AuditEntry, b: AuditEntry) => a.action.localeCompare(b.action) || byTime(b, a)
+      : sort.column === 'user'
+        ? (a: AuditEntry, b: AuditEntry) => a.user.localeCompare(b.user) || byTime(b, a)
+        : byTime;
+  const sorted = [...shown].sort(cmp);
+  return sort.order === 'descend' ? sorted.reverse() : sorted;
+}
+
+/** A refused sign-in or request: the one kind of entry that stands out. */
+export const isRefusal = (action: string) => action.startsWith('login_fail') || action.endsWith('_denied');
+
+/** What the entry acted on: the path when there is one, else the target. */
+export const auditWhat = (e: AuditEntry) => e.path || e.target;
+
+/** The full text of the What cell, for its title. */
+export const auditWhatTitle = (e: AuditEntry) => (e.path && e.target ? `${e.target} · ${e.path}` : e.path || e.target);

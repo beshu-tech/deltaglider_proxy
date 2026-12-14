@@ -32,6 +32,10 @@ describe('nextUi', () => {
     expect(settingsRoute('access/groups')).toEqual({ page: 'groups' });
     expect(settingsRoute('access/groups/eng%20team')).toEqual({ page: 'group', name: 'eng team' });
     expect(settingsRoute('access/groups/a/b')).toBeNull();
+    expect(settingsRoute('access/sessions')).toEqual({ page: 'sessions' });
+    expect(settingsRoute('diagnostics/audit')).toEqual({ page: 'audit' });
+    expect(settingsRoute('integrations/event-outbox')).toEqual({ page: 'events' });
+    expect(settingsRoute('access/sessions/abc')).toBeNull();
     expect(settingsLeaf({ page: 'group', name: 'ops' })).toBe('access/groups');
     expect(settingsItemName({ page: 'group', name: 'ops' })).toBe('ops');
     expect(classicAdminPath('access/groups/ops')).toBe('access/groups');
@@ -48,7 +52,7 @@ describe('nextUi', () => {
   });
 
   test('a route round-trips through its path; a backend has no classic page of its own', () => {
-    for (const r of [{ page: 'backends' } as const, { page: 'backend', name: 'a b/c' } as const, { page: 'users' } as const, { page: 'user', name: 'ci+bot@x' } as const, { page: 'groups' } as const, { page: 'group', name: 'a+b c' } as const]) {
+    for (const r of [{ page: 'backends' } as const, { page: 'backend', name: 'a b/c' } as const, { page: 'users' } as const, { page: 'user', name: 'ci+bot@x' } as const, { page: 'groups' } as const, { page: 'group', name: 'a+b c' } as const, { page: 'sessions' } as const, { page: 'audit' } as const, { page: 'events' } as const]) {
       expect(settingsRoute(settingsPath(r))).toEqual(r);
     }
     expect(classicAdminPath('storage/backends/aws-dr')).toBe('storage/backends');
