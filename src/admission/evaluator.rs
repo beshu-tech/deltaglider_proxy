@@ -243,23 +243,12 @@ pub(super) fn request_facts_match(
             return false;
         }
     }
-    // `authenticated` predicate. If the operator set it explicitly,
-    // compare as-is. Otherwise, for `allow-anonymous` blocks, default
-    // to "unauthenticated only" — signed callers should flow through
-    // SigV4, not get their principal silently replaced.
-    match p.authenticated {
-        Some(required) => {
-            if required != req.authenticated {
-                return false;
-            }
-        }
-        None => {
-            if matches!(action, Action::AllowAnonymous) && req.authenticated {
-                return false;
-            }
-        }
+    // Admission runs before SigV4: an allow-anonymous block never takes a request that carries credentials.
+    if matches!(action, Action::AllowAnonymous) && req.authenticated {
+        return false;
     }
-    true
+    p.authenticated
+        .is_none_or(|required| required == req.authenticated)
 }
 
 /// The single admission predicate currently implemented. Conditions for a
@@ -666,6 +655,34 @@ mod tests {
             evaluate(&chain, &req2),
             Decision::AllowAnonymous { .. }
         ));
+    }
+
+    /// A chain built without `validate()` still never admits a request that
+    /// carries credentials as anonymous, whatever `authenticated` says.
+    #[test]
+    fn evaluator_allow_anonymous_explicit_authenticated_true_never_matches_signed() {
+        use crate::admission::spec::{ActionSpec, AdmissionBlockSpec, MatchSpec, SimpleAction};
+        let block = AdmissionBlockSpec {
+            name: "signed-anon".into(),
+            match_: MatchSpec {
+                authenticated: Some(true),
+                ..Default::default()
+            },
+            action: ActionSpec::Simple(SimpleAction::AllowAnonymous),
+        };
+        let chain = chain_from_spec(vec![block]);
+        let signed = RequestInfo {
+            method: "GET",
+            bucket: "any",
+            key: Some("any"),
+            list_prefix: None,
+            authenticated: true,
+            source_ip: None,
+        };
+        assert_eq!(
+            evaluate(&chain, &signed),
+            Decision::Continue { matched: None }
+        );
     }
 
     #[test]
