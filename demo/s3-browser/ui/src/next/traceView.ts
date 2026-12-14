@@ -1,0 +1,226 @@
+// Pure logic of Settings › Request Rule Tester: the request body, field checks, and the server's answer in words. No React, no I/O.
+import type { WhoamiResponse } from '../adminApi';
+import { METHODS } from '../schemas/admissionSchema';
+import { isIpv4, isIpv6 } from '../sourceIpField';
+import { accessVerdict, type IamTrace } from './accessView';
+
+export type TraceMethod = (typeof METHODS)[number];
+export const TRACE_METHODS: Array<{ value: TraceMethod; label: string }> = METHODS.map((m) => ({ value: m, label: m }));
+
+/** How the sample request is sent: no signature, a signature of no one in particular, or a signature of one IAM user (`user:<id>`). */
+export type Sender = 'unsigned' | 'signed' | `user:${number}`;
+
+export interface TraceForm {
+  method: TraceMethod;
+  bucket: string;
+  key: string;
+  query: string;
+  ip: string;
+  sender: Sender;
+}
+
+export const EMPTY_FORM: TraceForm = { method: 'GET', bucket: '', key: '', query: '', ip: '', sender: 'unsigned' };
+
+/** The body of `POST /config/trace` (trace.rs TraceRequest). */
+export interface TraceBody {
+  method: string;
+  path: string;
+  authenticated: boolean;
+  query?: string;
+  source_ip?: string;
+  user_id?: number;
+}
+
+type TraceDecision =
+  | { decision: 'allow-anonymous'; matched: string }
+  | { decision: 'continue'; matched?: string | null }
+  | { decision: 'deny'; matched: string }
+  | { decision: 'reject'; matched: string; status: number; message?: string | null };
+
+export type AnonymousGrant =
+  | { action: 'read'; bucket: string; key: string }
+  | { action: 'list'; bucket: string; prefix: string }
+  | { action: 'public-prefixes'; bucket: string };
+
+/** The answer of `POST /config/trace` (trace.rs TraceResponse). */
+export interface TraceAnswer {
+  resolved: { method: string; bucket: string; key: string | null; list_prefix: string | null; authenticated: boolean; source_ip?: string | null };
+  admission: TraceDecision;
+  anonymous_grant?: AnonymousGrant | null;
+  per_resource_rules?: boolean;
+  listing_filtered?: boolean;
+  iam?: IamTrace;
+}
+
+export type FieldName = 'bucket' | 'key' | 'query' | 'ip';
+
+const userOf = (s: Sender): number | null => (s.startsWith('user:') ? Number(s.slice(5)) : null);
+
+/** The error of each field, or none. Pure. */
+export function traceErrors(f: TraceForm): Partial<Record<FieldName, string>> {
+  const out: Partial<Record<FieldName, string>> = {};
+  const bucket = f.bucket.trim();
+  if (/[\s/]/.test(bucket)) out.bucket = 'A bucket name has no spaces and no /';
+  if (!bucket && f.key) out.key = 'Enter the bucket of this key';
+  const query = f.query.trim().replace(/^\?/, '');
+  // The live path takes a presigned query as signed (middleware.rs extract_request_info); the trace takes only "Sent as".
+  if (/(^|&)X-Amz-(Signature|Credential|Algorithm)=/i.test(query)) out.query = 'Remove the X-Amz- parameters and choose a signed sender: the test reads “Sent as”, not the query';
+  const ip = f.ip.trim();
+  if (ip && !isIpv4(ip) && !isIpv6(ip)) out.ip = 'Enter an IPv4 or IPv6 address, for example 203.0.113.5';
+  return out;
+}
+
+/** The request body, or null while a field is wrong. Pure. */
+export function traceBody(f: TraceForm): TraceBody | null {
+  if (Object.keys(traceErrors(f)).length > 0) return null;
+  const bucket = f.bucket.trim();
+  const path = !bucket ? '/' : f.key ? `/${encodeURIComponent(bucket)}/${f.key.split('/').map(encodeURIComponent).join('/')}` : `/${encodeURIComponent(bucket)}`;
+  const body: TraceBody = { method: f.method, path, authenticated: f.sender !== 'unsigned' };
+  const query = f.query.trim().replace(/^\?/, '');
+  if (query) body.query = query;
+  if (f.ip.trim()) body.source_ip = f.ip.trim();
+  const user = userOf(f.sender);
+  if (user !== null) body.user_id = user;
+  return body;
+}
+
+/** The choices of "Sent as": IAM users only when the proxy signs with IAM users (trace.rs refuses a user_id otherwise). */
+export function senderOptions(mode: WhoamiResponse['mode'] | undefined, users: Array<{ id: number; name: string; enabled: boolean }>): Array<{ value: Sender; label: string }> {
+  const base: Array<{ value: Sender; label: string }> = [
+    { value: 'unsigned', label: 'Without a signature' },
+    { value: 'signed', label: 'With a signature (no user chosen)' },
+  ];
+  if (mode !== 'iam') return base;
+  return [...base, ...users.map((u) => ({ value: `user:${u.id}` as Sender, label: `Signed by ${u.name}${u.enabled ? '' : ' (disabled)'}` }))];
+}
+
+/** The caption of the address field. */
+export function ipHint(sender: Sender): string {
+  return userOf(sender) === null
+    ? 'Empty: no address, so rules that name addresses do not match. A real request always has one'
+    : 'Empty: your own address, as the proxy sees it';
+}
+
+type Tone = 'ok' | 'bad' | 'neutral';
+
+/** One line of the answer: a title, its tone, and why. */
+interface AnswerLine {
+  label: string;
+  title: string;
+  tone: Tone;
+  text: string;
+}
+
+/** The answer in words: the request rules' line, the line of the next step, and notes. Every line reads a server field. Pure. */
+export interface AnswerWords {
+  rules: AnswerLine;
+  next: AnswerLine | null;
+  notes: Array<{ label: string; text: string }>;
+}
+
+/** What an allow-without-authentication rule grants this request (grant.rs anonymous_grant). */
+export function grantText(grant: AnonymousGrant | null | undefined): string {
+  if (!grant) {
+    return 'The rule grants nothing for this request: it grants only a read (GET or HEAD) of one named object, or a listing. The request goes on as the anonymous user, and the proxy refuses it unless a public prefix of the bucket allows it';
+  }
+  switch (grant.action) {
+    case 'read':
+      return `The anonymous user may read ${grant.bucket}/${grant.key} (GET and HEAD), and nothing else`;
+    case 'list':
+      return grant.prefix
+        ? `The anonymous user may list bucket ${grant.bucket} with the prefix ${grant.prefix}, and nothing else`
+        : `The anonymous user may list bucket ${grant.bucket} without a prefix, and nothing else`;
+    case 'public-prefixes':
+      return `The anonymous user gets the public prefixes of bucket ${grant.bucket}: reads of the keys under them, and listings that show only those keys`;
+  }
+}
+
+/** The answer in words, from the server's fields only; `mode` is whoami's (null: not known). Pure. */
+export function answerWords(a: TraceAnswer, mode: WhoamiResponse['mode'] | null): AnswerWords {
+  const notes: AnswerWords['notes'] = [];
+  const d = a.admission;
+  const signed = a.resolved.authenticated;
+  let rules: AnswerLine;
+  let next: AnswerLine | null = null;
+  switch (d.decision) {
+    case 'deny':
+      rules = { label: 'Request Rules', title: 'Denied', tone: 'bad', text: `The rule ${d.matched} denies it: 403 AccessDenied, before the signature check` };
+      break;
+    case 'reject':
+      rules = {
+        label: 'Request Rules',
+        title: `Refused with ${d.status}`,
+        tone: 'bad',
+        text: `The rule ${d.matched} answers ${d.status}${d.message ? ` with the message “${d.message}”` : ''}, before the signature check`,
+      };
+      break;
+    case 'allow-anonymous':
+      rules = { label: 'Request Rules', title: 'Allowed without authentication', tone: a.anonymous_grant ? 'ok' : 'bad', text: `The rule ${d.matched} admits it as the anonymous user. ${grantText(a.anonymous_grant)}` };
+      if (signed) notes.push({ label: 'Signer', text: 'The request is signed, but it runs as the anonymous user: the signer’s own rules do not apply' });
+      break;
+    case 'continue':
+      rules = {
+        label: 'Request Rules',
+        title: 'Goes on',
+        tone: 'neutral',
+        text: d.matched ? `The rule ${d.matched} lets it go on to the signature and permission checks` : 'No rule matches: it goes on to the signature and permission checks',
+      };
+      next = nextStep(a, mode);
+      break;
+  }
+  if (!a.resolved.source_ip) notes.push({ label: 'Client Address', text: 'None: rules that name addresses did not match. A real request always has one' });
+  if (a.listing_filtered) {
+    notes.push({
+      label: 'Listing',
+      text:
+        d.decision === 'allow-anonymous'
+        ? 'The listing shows only the keys that an allow-without-authentication rule admits, and leaves out those a deny or reject rule refuses'
+          : 'The listing leaves out the keys that a deny or reject rule refuses',
+    });
+  }
+  if (a.per_resource_rules) notes.push({ label: 'Beyond the Path', text: 'The rules also judge what the request reaches beyond its path: a copy source, each key of a batch delete, the key of a form upload, each listed key. This answer is for the path alone' });
+  return { rules, next, notes };
+}
+
+/** The step after a request that goes on: the server's IAM answer for a chosen user, else the rule of the sign-in mode. */
+function nextStep(a: TraceAnswer, mode: WhoamiResponse['mode'] | null): AnswerLine {
+  const label = 'Next';
+  if (a.iam) {
+    const v = accessVerdict(a.iam);
+    return { label: `Rules of ${a.iam.user}`, title: v.title, tone: v.allowed ? 'ok' : 'bad', text: v.text };
+  }
+  const method = a.resolved.method;
+  if (method === 'OPTIONS') return { label, title: 'No signature check', tone: 'neutral', text: 'A CORS preflight: the proxy checks no signature and no user rules' };
+  if (method === 'HEAD' && !a.resolved.bucket) return { label, title: 'No signature check', tone: 'neutral', text: 'HEAD / is a connection probe: the proxy answers it without a signature' };
+  if (mode === null) return { label, title: 'Not known', tone: 'neutral', text: 'The sign-in mode of the proxy did not load, so the next step is not shown' };
+  if (mode === 'open') return { label, title: 'No signature check', tone: 'neutral', text: 'Open access is on: the proxy checks no signature and no user rules' };
+  if (!a.resolved.authenticated) return { label, title: 'Refused', tone: 'bad', text: 'A request without a signature is refused at the signature check: 403 AccessDenied' };
+  if (mode === 'deny_all') return { label, title: 'Refused', tone: 'bad', text: 'No IAM user and no bootstrap credentials exist, so no signature can be valid' };
+  return {
+    label,
+    title: 'Not tested',
+    tone: 'neutral',
+    text: mode === 'iam' ? 'The signature and the signer’s rules decide. Choose a user under “Sent as” to see that user’s answer' : 'The signature decides: only the bootstrap credentials are valid',
+  };
+}
+
+/** The request the answer is for, as one line ("GET /b/k?prefix=x from 203.0.113.5, signed"). Pure. */
+export function resolvedLine(a: TraceAnswer, query: string): string {
+  const r = a.resolved;
+  const path = !r.bucket ? '/' : r.key ? `/${r.bucket}/${r.key}` : `/${r.bucket}`;
+  const q = query.trim().replace(/^\?/, '');
+  return `${r.method} ${path}${q ? `?${q}` : ''} from ${r.source_ip || 'no address'}, ${r.authenticated ? 'signed' : 'not signed'}`;
+}
+
+/** The caption of the request fields. */
+export const REQUEST_CAPTION = 'GET and HEAD are one read for a rule that names a bucket or a path. An empty bucket is the service root (GET / lists the buckets)';
+
+/** The checks this test does not make, title and why; shown next to every answer. Pure. */
+export const NOT_CHECKED: ReadonlyArray<{ title: string; text: string }> = [
+  { title: 'Signature', text: 'The test sends no signature. A wrong secret, an expired presigned link or a replayed request is refused only by a real request' },
+  { title: 'Sign-In Lockouts', text: 'After many failed signatures from one address and key, the proxy refuses that key from that address for a while' },
+  { title: 'Bucket and Object', text: 'Whether they exist, maintenance jobs, backend health, quotas, free disk, and buckets that only replication writes. The proxy checks these after the signature' },
+  { title: 'Client Address', text: 'The proxy uses the connection’s address. It reads X-Forwarded-For only with DGP_TRUST_PROXY_HEADERS on, from an address in DGP_TRUSTED_PROXY_CIDRS. Enter the address the proxy sees' },
+  { title: 'Other Instances', text: 'The test uses the rules this instance runs now. Each instance has its own rules' },
+  { title: 'This Admin Interface', text: 'Its bulk copy, move and delete are not held to the request rules. Those of a user’s browser session are, for each object' },
+];
