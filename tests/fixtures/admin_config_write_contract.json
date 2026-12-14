@@ -185,7 +185,7 @@
                 {
                   "name": "local",
                   "type": "webhook",
-                  "url": "http://127.0.0.1:5056/x"
+                  "url": "fp:e4352457"
                 }
               ],
               "enabled": true,
@@ -201,11 +201,11 @@
           }
         }
       },
-      "error": "Failed to apply section 'advanced' (no state changed): config refused: event_delivery.destinations[local].url \"http://127.0.0.1:5056/x\" is refused by the outbound-URL policy: URL scheme 'http' is not allowed (use https://). Set event_delivery.allow_local: true for a receiver on http:// or a private address (cloud-metadata addresses are never allowed)",
+      "error": "Failed to apply section 'advanced' (no state changed): config refused: event_delivery.destinations[local].url is refused by the outbound-URL policy: URL scheme 'http' is not allowed (use https://). Set event_delivery.allow_local: true for a receiver on http:// or a private address (cloud-metadata addresses are never allowed)",
       "ok": false,
       "requires_restart": false,
       "warnings": [
-        "event_delivery.destinations[local].url \"http://127.0.0.1:5056/x\" will be refused when events are delivered: URL scheme 'http' is not allowed (use https://). Set event_delivery.allow_local: true for a receiver on http:// or a private address"
+        "event_delivery.destinations[local].url will be refused when events are delivered: URL scheme 'http' is not allowed (use https://). Set event_delivery.allow_local: true for a receiver on http:// or a private address"
       ]
     },
     "etag": false,

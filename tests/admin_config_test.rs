@@ -2103,7 +2103,7 @@ async fn section_put_refuses_a_reset_body_and_a_zero_count() {
         .unwrap();
     assert_eq!(seed.status(), StatusCode::OK, "seed PUT");
     let before = export().await;
-    assert!(before.contains("hooks.example.com"), "seeded: {before}");
+    assert!(before.contains("name: ops"), "seeded: {before}");
     for (section, body) in [
         ("storage", json!([])),
         ("storage", json!("none")),
