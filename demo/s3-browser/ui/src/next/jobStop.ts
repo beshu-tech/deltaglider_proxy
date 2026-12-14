@@ -46,19 +46,15 @@ export function stepStop(s: StopState | null, e: StopEvent): StopState | null {
     if (e.refusal.kind === 'refused') return { phase: 'refused', text: e.refusal.text };
     return { phase: e.refusal.kind === 'not-active' ? 'not-active' : 'unknown' };
   }
-  // A read: while the POST is out or after a refusal it says nothing about this stop; an ended run stays ended.
-  if (s.phase === 'sending' || s.phase === 'refused' || s.phase === 'ended') return s;
+  // A read: while the POST is out or after a refusal it says nothing about this stop; an ended run stays ended,
+  // and so does a job the server reported `cancelled` before it ran (a read would lose that fact).
+  if (s.phase === 'sending' || s.phase === 'refused' || s.phase === 'ended' || (s.phase === 'accepted' && s.immediate)) return s;
   if (e.status === null) return { phase: 'unlisted' };
   if (!isActiveJobStatus(e.status)) return { phase: 'ended', status: e.status };
   // Still active: `cancelling` says that a stop arrived (this one, or one before it that made a repeat a 409).
   if (e.status === 'cancelling' && s.phase !== 'accepted') return { phase: 'accepted', immediate: false };
   if (s.phase === 'unlisted') return { phase: 'unknown' };
   return s;
-}
-
-/** The page reads the run again while the stop may still take effect. */
-export function stopWatched(s: StopState | null): boolean {
-  return s !== null && (s.phase === 'accepted' || s.phase === 'unknown' || s.phase === 'not-active');
 }
 
 /** Retry sends the stop again: only when no answer came. A repeat cancel of a stopping job is a 409, never a second stop (status.rs:136-137). */
@@ -77,7 +73,7 @@ export function stopLine(s: StopState | null, noun: 'job' | 'run', statusWord: (
     case 'not-active':
       return `The proxy did not take this stop: the ${noun} was not running or waiting when it arrived. It ended, or a stop was already under way`;
     case 'unknown':
-      return `The proxy did not answer, so it is not known whether the stop arrived. Retry sends it again; Check Again reads the ${noun} again`;
+      return `The proxy did not answer, so it is not known whether the stop arrived. Retry Stop sends it again; Check Again reads the ${noun} again`;
     case 'accepted':
       return s.immediate
         ? 'Stopped. The job was waiting, so it ended before it changed any further object'

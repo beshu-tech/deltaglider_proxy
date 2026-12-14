@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { JobRunEntry } from '../adminApi';
 import { ApiError } from '../errorHandling';
-import { killCheck, removeFailure, stepStop, stopLine, stopRefusal, stopRetryable, stopWatched, type StopEvent, type StopState } from '../next/jobStop';
+import { killCheck, removeFailure, stepStop, stopLine, stopRefusal, stopRetryable, type StopEvent, type StopState } from '../next/jobStop';
 
 const send: StopEvent = { type: 'send' };
 const answer = (status: string): StopEvent => ({ type: 'answer', body: { status } });
@@ -14,6 +14,7 @@ const TABLE: Array<[string, StopEvent[], StopState | null]> = [
   ['nothing before a send', [read('cancelled')], null],
   ['sending ignores reads', [send, read('cancelled')], { phase: 'sending' }],
   ['200 cancelled: the queued job ended at once', [send, answer('cancelled')], { phase: 'accepted', immediate: true }],
+  ['200 cancelled is the end: a later read keeps it', [send, answer('cancelled'), read('cancelled'), read(null)], { phase: 'accepted', immediate: true }],
   ['200 cancelling', [send, answer('cancelling')], { phase: 'accepted', immediate: false }],
   ['202 killing', [send, answer('killing')], { phase: 'accepted', immediate: false }],
   ['409: not active', [send, fail(new ApiError('x', 409))], { phase: 'not-active' }],
@@ -54,7 +55,7 @@ describe('Stop lines', () => {
     [{ phase: 'sending' }, 'Sending the stop…'],
     [{ phase: 'refused', text: 'Admin only' }, 'The job did not stop. Admin only'],
     [{ phase: 'not-active' }, 'The proxy did not take this stop: the job was not running or waiting when it arrived. It ended, or a stop was already under way'],
-    [{ phase: 'unknown' }, 'The proxy did not answer, so it is not known whether the stop arrived. Retry sends it again; Check Again reads the job again'],
+    [{ phase: 'unknown' }, 'The proxy did not answer, so it is not known whether the stop arrived. Retry Stop sends it again; Check Again reads the job again'],
     [{ phase: 'accepted', immediate: true }, 'Stopped. The job was waiting, so it ended before it changed any further object'],
     [{ phase: 'accepted', immediate: false }, 'The proxy is stopping the job'],
     [{ phase: 'ended', status: 'cancelled' }, 'The job ended: «cancelled»'],
@@ -63,11 +64,7 @@ describe('Stop lines', () => {
     expect(stopLine(s, 'job', word)).toBe(text);
   });
 
-  test('watch and retry only where the outcome is open', () => {
-    expect(stopWatched({ phase: 'accepted', immediate: false })).toBe(true);
-    expect(stopWatched({ phase: 'unknown' })).toBe(true);
-    expect(stopWatched({ phase: 'ended', status: 'cancelled' })).toBe(false);
-    expect(stopWatched({ phase: 'unlisted' })).toBe(false);
+  test('retry only where no answer came', () => {
     expect(stopRetryable({ phase: 'unknown' })).toBe(true);
     expect(stopRetryable({ phase: 'not-active' })).toBe(false);
     expect(stopRetryable({ phase: 'refused', text: 'x' })).toBe(false);

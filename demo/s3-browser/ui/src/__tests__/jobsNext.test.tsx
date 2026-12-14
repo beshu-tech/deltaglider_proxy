@@ -131,6 +131,13 @@ test('a waiting delayed delete shows its time; a stop cancels it at once', async
   expect(dialog).toHaveTextContent(/The job waits: it does not start before .*A stop that arrives while it waits ends it, and the job changes no further object/);
   await user.click(within(dialog).getByRole('button', { name: 'Stop Job' }));
   expect(await screen.findByText('Stopped. The job was waiting, so it ended before it changed any further object')).toBeInTheDocument();
+  // The next read shows the job cancelled: the line keeps what the server said.
+  listed = [oneOff({ status: 'cancelled', progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 } })];
+  const reads = http.callsTo('GET', RUNS).length;
+  await user.click(screen.getByRole('button', { name: 'Check Again' }));
+  await waitFor(() => expect(http.callsTo('GET', RUNS).length).toBeGreaterThan(reads));
+  expect(await screen.findByText('Stopped', { selector: '.kit-status > span' })).toBeInTheDocument();
+  expect(screen.getByText('Stopped. The job was waiting, so it ended before it changed any further object')).toBeInTheDocument();
 });
 
 test('Stop Run checks that this run is the newest running one before it sends the kill', async () => {
