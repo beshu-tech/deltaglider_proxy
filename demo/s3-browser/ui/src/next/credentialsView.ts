@@ -23,7 +23,7 @@ export function accessFacts(body: AccessBody): AccessFacts {
   const some = (v: unknown) => Array.isArray(v) && v.length > 0;
   return {
     iamMode: body.iam_mode === 'declarative' ? 'declarative' : 'gui',
-    authMode: body.authentication === 'none' ? 'none' : 'auto',
+    authMode: typeof body.authentication === 'string' && body.authentication.trim().toLowerCase() === 'none' ? 'none' : 'auto',
     declaresIam: some(body.iam_users) || some(body.iam_groups),
   };
 }
@@ -52,11 +52,23 @@ export function iamModePatch(mode: IamMode): { iam_mode: IamMode } {
   return { iam_mode: mode };
 }
 
-/** What a switch of IAM mode does, for the confirmation step. */
-export function iamModeEffect(to: IamMode): string {
-  return to === 'declarative'
-    ? 'The YAML configuration becomes the source of users, groups, providers and mapping rules. Each apply makes the user database match it: users, groups and providers that it does not list are deleted, also the user you signed in as. The Users, Groups and External Authentication pages turn read-only'
-    : 'The Users, Groups and External Authentication pages become editable. The user database stays as it is, and the YAML lists of users and groups are no longer applied';
+/** Who signs this session: the admin password (no user) or a user. Null: not known. */
+export type SignedInAs = { kind: 'admin' } | { kind: 'user'; name: string } | null;
+
+/** What a switch of IAM mode does, for the confirmation step. The reconciler also deletes unlisted users of external sign-ins. */
+export function iamModeEffect(to: IamMode, me: SignedInAs): string {
+  if (to === 'gui') return 'The Users, Groups and External Authentication pages become editable. The user database stays as it is, and the YAML lists of users and groups are no longer applied';
+  const own =
+    me === null
+      ? ['If you signed in as an IAM user or with an external account and it does not list your user, that user is deleted too']
+      : me.kind === 'user'
+        ? [`If it does not list ${me.name}, the user you signed in as, that user is deleted too`]
+        : [];
+  return [
+    'The YAML configuration becomes the source of users, groups, providers and mapping rules. Each apply makes the user database match it: users, groups, providers and mapping rules that it does not list are deleted',
+    ...own,
+    'The Users, Groups and External Authentication pages turn read-only',
+  ].join('. ');
 }
 
 export const AUTH_MODE_OPTIONS = [
@@ -69,10 +81,57 @@ export function authModePatch(mode: AuthMode): { authentication: 'none' | null }
   return { authentication: mode === 'none' ? 'none' : null };
 }
 
-export function authModeEffect(to: AuthMode): string {
-  return to === 'none'
-    ? 'The proxy checks no S3 request. Anyone who can reach it can read, write and delete every object'
-    : 'S3 clients must sign every request when IAM users or bootstrap credentials exist. Unsigned clients are refused then';
+/** What decides S3 signing on the server: IAM users, else the bootstrap pair, else open access, else every request is refused. */
+export interface S3Facts {
+  /** The bootstrap access key ID; null: no pair. */
+  pair: string | null;
+  authMode: AuthMode;
+  iamUsers: Array<{ name: string; access_key_id: string }>;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const credentialed = (s: S3Facts) => s.iamUsers.length > 0 || s.pair !== null;
+const OPEN = 'Anyone who can reach the proxy can read, write and delete every object';
+
+/** The Signing row: the server's rule (empty_iam_outcome; IAM users win over the pair). */
+export function signingState(s: S3Facts): { value: string; tone: 'ok' | 'warn' | 'bad'; below: string } {
+  const n = s.iamUsers.length;
+  if (n > 0) {
+    const below = `${plural(n, 'IAM user')} ${n === 1 ? 'exists' : 'exist'}, so every S3 request must be signed with the key of an IAM user`;
+    return { value: 'Required', tone: 'ok', below: s.pair ? `${below}. The bootstrap credentials sign nothing while IAM users exist` : below };
+  }
+  if (s.pair) return { value: 'Required', tone: 'ok', below: 'Every S3 request must be signed with the bootstrap credentials' };
+  if (s.authMode === 'none') return { value: 'Off', tone: 'warn', below: OPEN };
+  return { value: 'Every request refused', tone: 'bad', below: 'No IAM user and no bootstrap credentials exist, so the proxy refuses every S3 request' };
+}
+
+export function authModeEffect(to: AuthMode, s: S3Facts): string {
+  if (to === 'none') {
+    return credentialed(s)
+      ? `Nothing changes now: signing stays required while IAM users or bootstrap credentials exist. When the last IAM user and the bootstrap credentials are gone, the proxy checks no S3 request. ${OPEN}`
+      : 'The proxy checks no S3 request. Anyone who can reach it can read, write and delete every object';
+  }
+  return credentialed(s)
+    ? 'Nothing changes now: signing stays required while IAM users or bootstrap credentials exist. When the last of them is gone, the proxy refuses every S3 request instead of opening to everyone'
+    : 'The proxy refuses every S3 request until an IAM user or bootstrap credentials exist';
+}
+
+/** The toast after a mode change: open access is in effect only with no credential. */
+export function authModeDoneTitle(to: AuthMode, s: S3Facts): string {
+  if (to === 'auto') return 'Auto-detect on';
+  return credentialed(s) ? 'Open access set. Signing stays required while credentials exist' : 'Open access on';
+}
+
+/** The IAM users that carry this key ID (legacy-admin, copied from the pair when the first IAM user was made). */
+function carriers(s: S3Facts, key: string | null): string[] {
+  return key === null ? [] : s.iamUsers.filter((u) => u.access_key_id === key).map((u) => u.name);
+}
+function carrierText(s: S3Facts, key: string | null, update: boolean): string[] {
+  return carriers(s, key).map((name) =>
+    update
+      ? `The IAM user ${name} carries the key ID ${key}. This change does not update it: it keeps signing until someone deletes it or rotates its key on the Users page`
+      : `The IAM user ${name} carries the key ID ${key}. It keeps signing until someone deletes it or rotates its key on the Users page`,
+  );
 }
 
 export interface BootstrapForm {
@@ -99,16 +158,33 @@ export function bootstrapPatch(form: BootstrapForm, running: string | null): { a
   return Object.keys(out).length > 0 ? out : null;
 }
 
-/** What the new pair does to S3 clients, for the confirmation step. */
-export function bootstrapEffect(form: BootstrapForm, running: string | null): string {
+/** What the new pair does to S3 clients, for the confirmation step. The pair signs only while no IAM user exists. */
+export function bootstrapEffect(form: BootstrapForm, s: S3Facts): string {
   const key = form.accessKeyId.trim();
+  const running = s.pair;
+  if (s.iamUsers.length > 0) {
+    return [
+      'The bootstrap credentials sign nothing while IAM users exist, so this changes no S3 client now. The new pair signs only when no IAM user is left',
+      ...carrierText(s, running, true),
+    ].join('. ');
+  }
   if (running === null) return `S3 clients can sign with ${key} and its secret from now on`;
   if (key !== running) return `S3 clients that sign with ${running} are refused after the change. They must sign with ${key} and its new secret`;
   return `S3 clients that sign with ${running} and the old secret are refused after the change`;
 }
 
-export function removeBootstrapText(key: string): string {
-  return `S3 clients that sign with ${key} are refused from now on. IAM users keep working, and the admin password does not change`;
+export function removeBootstrapText(s: S3Facts): string {
+  const keep = 'The admin password does not change';
+  if (s.iamUsers.length > 0) {
+    return [
+      'The bootstrap credentials sign nothing while IAM users exist, so no S3 client changes now',
+      ...carrierText(s, s.pair, false),
+      ...(s.authMode === 'none' ? [`Open access is set: when the last IAM user is deleted, ${OPEN.charAt(0).toLowerCase()}${OPEN.slice(1)}`] : []),
+      keep,
+    ].join('. ');
+  }
+  if (s.authMode === 'none') return `Open access is set and no IAM user exists, so after this the proxy checks no S3 request. Anyone who can reach it can read, write and delete every object. ${keep}`;
+  return `No IAM user exists, so after this the proxy refuses every S3 request until you add an IAM user or set bootstrap credentials again. ${keep}`;
 }
 
 /** The server's rule (validate_password): 12 to 128 bytes. */
@@ -122,5 +198,8 @@ export function passwordErrors(current: string, next: string): { current?: strin
   return out;
 }
 
-/** True for every caller: the server ends the other password sessions and keeps the one that sends the change (install_bootstrap_hash). */
-export const PASSWORD_EFFECT = 'Every other session that signed in with the admin password ends. You stay signed in. IAM users and their keys do not change';
+/** The server ends the other password sessions of this instance and keeps the caller's; the session store is per instance. */
+export function passwordEffect(multiInstance: boolean): string {
+  const base = 'Every other session that signed in with the admin password ends. You stay signed in. IAM users and their keys do not change';
+  return multiInstance ? `${base}. Sessions on the other proxy instances stay until they expire` : base;
+}

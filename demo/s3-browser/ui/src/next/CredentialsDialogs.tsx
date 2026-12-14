@@ -1,6 +1,6 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { changeAdminPassword, ConfigConflictError, getSectionVersioned, validateSection, type IamMode, type SectionApplyResponse } from '../adminApi';
+import { changeAdminPassword, ConfigConflictError, getSectionVersioned, validateSection, whoami, type IamMode, type SectionApplyResponse } from '../adminApi';
 import { applySection } from '../applySection';
 import { isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
@@ -17,11 +17,13 @@ import {
   iamModeEffect,
   iamModeOptions,
   iamModePatch,
-  PASSWORD_EFFECT,
+  passwordEffect,
   passwordErrors,
   type AccessFacts,
   type AuthMode,
   type BootstrapForm,
+  type S3Facts,
+  type SignedInAs,
 } from './credentialsView';
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
@@ -128,6 +130,23 @@ function AccessChangeDialog({ title, verb, destructive, patch, effect, onClose, 
   );
 }
 
+/** Whether this session is the admin password or a user; null until the answer (or on a failure). Not cached. */
+function useSignedInAs(): SignedInAs {
+  const [me, setMe] = useState<SignedInAs>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    whoami(ctl.signal).then(
+      (w) => {
+        if (w.auth_method === 'bootstrap' || w.auth_method === 'open') setMe({ kind: 'admin' });
+        else if (w.auth_method && w.user) setMe({ kind: 'user', name: w.user.name });
+      },
+      () => undefined,
+    );
+    return () => ctl.abort();
+  }, []);
+  return me;
+}
+
 /** Change IAM Mode: GUI-managed or declarative (YAML). */
 export function IamModeDialog({ facts, onClose, onDone, onSessionExpired }: {
   facts: AccessFacts;
@@ -136,6 +155,7 @@ export function IamModeDialog({ facts, onClose, onDone, onSessionExpired }: {
   onSessionExpired: () => void;
 }) {
   const [mode, setMode] = useState<IamMode>(facts.iamMode);
+  const me = useSignedInAs();
   const declarative = mode === 'declarative';
   return (
     <AccessChangeDialog
@@ -143,7 +163,7 @@ export function IamModeDialog({ facts, onClose, onDone, onSessionExpired }: {
       verb={declarative ? 'Switch to Declarative' : 'Switch to GUI-Managed'}
       destructive={declarative}
       patch={mode === facts.iamMode ? null : iamModePatch(mode)}
-      effect={iamModeEffect(mode)}
+      effect={iamModeEffect(mode, me)}
       onClose={onClose}
       onDone={(answer) => onDone(answer, mode)}
       onSessionExpired={onSessionExpired}
@@ -157,8 +177,9 @@ export function IamModeDialog({ facts, onClose, onDone, onSessionExpired }: {
 }
 
 /** Change Authentication Mode: auto-detect or open access. */
-export function AuthModeDialog({ current, onClose, onDone, onSessionExpired }: {
+export function AuthModeDialog({ current, s3, onClose, onDone, onSessionExpired }: {
   current: AuthMode;
+  s3: S3Facts;
   onClose: () => void;
   onDone: (answer: WriteAnswer, mode: AuthMode) => void;
   onSessionExpired: () => void;
@@ -171,7 +192,7 @@ export function AuthModeDialog({ current, onClose, onDone, onSessionExpired }: {
       verb={open ? 'Turn On Open Access' : 'Use Auto-Detect'}
       destructive={open}
       patch={mode === current ? null : authModePatch(mode)}
-      effect={authModeEffect(mode)}
+      effect={authModeEffect(mode, s3)}
       onClose={onClose}
       onDone={(answer) => onDone(answer, mode)}
       onSessionExpired={onSessionExpired}
@@ -185,13 +206,14 @@ export function AuthModeDialog({ current, onClose, onDone, onSessionExpired }: {
 }
 
 /** Set or change the bootstrap SigV4 pair. An empty secret keeps the stored one for the same key ID. */
-export function BootstrapCredentialsDialog({ running, onClose, onDone, onSessionExpired }: {
-  running: string | null;
+export function BootstrapCredentialsDialog({ s3, onClose, onDone, onSessionExpired }: {
+  s3: S3Facts;
   onClose: () => void;
   onDone: (answer: WriteAnswer) => void;
   onSessionExpired: () => void;
 }) {
   const note = useId();
+  const running = s3.pair;
   const [form, setForm] = useState<BootstrapForm>({ accessKeyId: running ?? '', secret: '' });
   const { touch, shown } = useTouched<keyof BootstrapForm>();
   const errors = bootstrapErrors(form, running);
@@ -208,7 +230,7 @@ export function BootstrapCredentialsDialog({ running, onClose, onDone, onSession
       verb="Save Credentials"
       destructive={running !== null}
       patch={valid ? bootstrapPatch(form, running) : null}
-      effect={bootstrapEffect(form, running)}
+      effect={bootstrapEffect(form, s3)}
       onClose={onClose}
       onDone={onDone}
       onSessionExpired={onSessionExpired}
@@ -235,7 +257,7 @@ export function BootstrapCredentialsDialog({ running, onClose, onDone, onSession
 }
 
 /** Change Admin Password: the current one proves the caller; the other password sessions end, this one stays. */
-export function AdminPasswordDialog({ onClose, onDone, onSessionExpired }: { onClose: () => void; onDone: () => void; onSessionExpired: () => void }) {
+export function AdminPasswordDialog({ multiInstance, onClose, onDone, onSessionExpired }: { multiInstance: boolean; onClose: () => void; onDone: () => void; onSessionExpired: () => void }) {
   const note = useId();
   const effectId = useId();
   const [current, setCurrent] = useState('');
@@ -276,7 +298,7 @@ export function AdminPasswordDialog({ onClose, onDone, onSessionExpired }: { onC
           label="Current Password"
           autoFocus
           isRequired
-          password={{ showLabel: 'Show Current Password', hideLabel: 'Hide Current Password' }}
+          password={{ showLabel: 'Show Current Password', hideLabel: 'Hide Current Password', current: true }}
           value={current}
           onChange={(v) => {
             setCurrent(v);
@@ -302,7 +324,7 @@ export function AdminPasswordDialog({ onClose, onDone, onSessionExpired }: { onC
           isInvalid={Boolean(shown('next', errors.next))}
         />
       </BoxedGroup>
-      <Callout id={effectId}>{PASSWORD_EFFECT}</Callout>
+      <Callout id={effectId}>{passwordEffect(multiInstance)}</Callout>
       <DialogStatus busy={busy} busyText="Changing the password…" error={error} />
     </ActionDialog>
   );

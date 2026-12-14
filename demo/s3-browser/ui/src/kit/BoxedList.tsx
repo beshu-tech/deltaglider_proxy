@@ -189,8 +189,8 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
   autoFocus?: boolean;
   /** The text selected when the row mounts (a file name's stem, so typing keeps the extension). */
   initialSelection?: [number, number];
-  /** A secret: masked, with a Show button. */
-  password?: { showLabel: string; hideLabel: string };
+  /** A secret: masked, with a Show button. `current`: the password in use (autocomplete current-password). */
+  password?: { showLabel: string; hideLabel: string; current?: boolean };
   isDisabled?: boolean;
   placeholder?: string;
   /** A control at the end of the row (a Remove button). */
@@ -220,7 +220,7 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
           aria-describedby={describedBy}
           aria-invalid={isInvalid || undefined}
           aria-required={isRequired || undefined}
-          autoComplete={password ? 'new-password' : 'off'}
+          autoComplete={password ? (password.current ? 'current-password' : 'new-password') : 'off'}
           spellCheck={false}
           autoFocus={autoFocus}
           disabled={isDisabled}

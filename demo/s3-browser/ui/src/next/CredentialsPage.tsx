@@ -5,6 +5,7 @@ import { envOverrideHelp, findEnvOverride } from '../envOverrides';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useAdminConfig } from '../queries/config';
+import { useUsers } from '../queries/users';
 import { qk } from '../queries/keys';
 import { ActionRow, BoxedGroup, PropertyRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
@@ -14,7 +15,7 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { AdminPasswordDialog, AuthModeDialog, BootstrapCredentialsDialog, IamModeDialog } from './CredentialsDialogs';
-import { accessFacts, AUTH_MODE_LABEL, IAM_MODE_LABEL, removeBootstrapText, type AccessBody } from './credentialsView';
+import { accessFacts, AUTH_MODE_LABEL, authModeDoneTitle, IAM_MODE_LABEL, removeBootstrapText, signingState, type AccessBody, type S3Facts } from './credentialsView';
 import { failureText } from './errorText';
 import { leafCaption } from './settingsNav';
 import { usePageWrites } from './useSettingWrite';
@@ -32,6 +33,9 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
   // Only the facts are kept: the section body (redacted, but with the declared users) leaves no cache entry.
   const facts = useQuery({ queryKey: [...qk.config(), 'access-facts'], queryFn: async () => accessFacts(await getSection<AccessBody>('access')) });
   useSessionExpiredOn(facts.error, onSessionExpired);
+  // IAM users decide signing on the server: the pair and open access apply only while there are none.
+  const users = useUsers();
+  useSessionExpiredOn(users.error, onSessionExpired);
   const [open, setOpen] = useState<Open>(null);
   const authNote = useId();
   const keyNote = useId();
@@ -45,15 +49,15 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
       <p className="next-caption">{leafCaption('access/credentials')}</p>
     </header>
   );
-  if (facts.isLoading || config.isLoading) return <LoadingState label="Loading the access settings" heading="Credentials & Mode" />;
-  if (!facts.data || !config.data) {
+  if (facts.isLoading || config.isLoading || users.isLoading) return <LoadingState label="Loading the access settings" heading="Credentials & Mode" />;
+  if (!facts.data || !config.data || !users.data) {
     return (
       <Placeholder
         level={1}
         icon="warning"
         title="Access Settings Cannot Be Loaded"
-        description={fieldSentence(failureText(facts.error ?? config.error, 'The proxy did not answer'))}
-        action={<Button variant="pill" onPress={() => void Promise.all([facts.refetch(), config.refetch()])}>Retry</Button>}
+        description={fieldSentence(failureText(facts.error ?? config.error ?? users.error, 'The proxy did not answer'))}
+        action={<Button variant="pill" onPress={() => void Promise.all([facts.refetch(), config.refetch(), users.refetch()])}>Retry</Button>}
       />
     );
   }
@@ -62,7 +66,10 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
   const authEnv = findEnvOverride(cfg.env_overrides, 'access.authentication');
   const keyEnv = findEnvOverride(cfg.env_overrides, 'access.access_key_id');
   const running = cfg.access_key_id ?? null;
-  const authMode = authEnv ? (authEnv.value === 'none' ? 'none' : 'auto') : f.authMode;
+  const authMode = authEnv ? accessFacts({ authentication: authEnv.value }).authMode : f.authMode;
+  const s3: S3Facts = { pair: running, authMode, iamUsers: users.data };
+  const signing = signingState(s3);
+  const multiInstance = Boolean(cfg.config_sync_bucket);
 
   const removeWork = async (): Promise<string | null> => {
     try {
@@ -101,11 +108,7 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
       </BoxedGroup>
 
       <BoxedGroup level={2} title="S3 Authentication" captionId={authNote} caption={authEnv ? envOverrideHelp(authEnv) : 'Whether S3 clients must sign their requests'}>
-        <PropertyRow
-          label="Signing"
-          value={cfg.auth_enabled ? <StatusText tone="ok">Required</StatusText> : <StatusText tone="warn">Off</StatusText>}
-          below={cfg.auth_enabled ? 'Every S3 request must be signed' : 'Anyone who can reach the proxy can read and write'}
-        />
+        <PropertyRow label="Signing" value={<StatusText tone={signing.tone}>{signing.value}</StatusText>} below={signing.below} />
         <PropertyRow label="Mode" value={AUTH_MODE_LABEL[authMode]} />
         <ActionRow label="Change Authentication Mode…" onPress={() => setOpen('auth')} isDisabled={authEnv !== null} describedBy={authEnv ? authNote : undefined} />
       </BoxedGroup>
@@ -146,14 +149,16 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
       {open === 'auth' && (
         <AuthModeDialog
           current={authMode}
+          s3={s3}
           onClose={close}
           onSessionExpired={onSessionExpired}
-          onDone={(answer, mode) => applied(mode === 'none' ? 'Open access on' : 'Auto-detect on')(answer)}
+          onDone={(answer, mode) => applied(authModeDoneTitle(mode, s3))(answer)}
         />
       )}
-      {open === 'keys' && <BootstrapCredentialsDialog running={running} onClose={close} onSessionExpired={onSessionExpired} onDone={applied('Bootstrap credentials saved')} />}
+      {open === 'keys' && <BootstrapCredentialsDialog s3={s3} onClose={close} onSessionExpired={onSessionExpired} onDone={applied('Bootstrap credentials saved')} />}
       {open === 'password' && (
         <AdminPasswordDialog
+          multiInstance={multiInstance}
           onClose={close}
           onSessionExpired={onSessionExpired}
           onDone={() => {
@@ -171,7 +176,7 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
         onCancel={close}
         onAction={removeWork}
       >
-        <p>{running ? removeBootstrapText(running) : ''}</p>
+        <p>{running ? removeBootstrapText(s3) : ''}</p>
       </Dialog>
     </>
   );

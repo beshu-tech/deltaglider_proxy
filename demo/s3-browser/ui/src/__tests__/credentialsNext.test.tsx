@@ -19,7 +19,11 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/config', config());
   http.on('POST', `${SECTION}/validate`, json({ ok: true, warnings: ['declarative IAM preview: 1 user to delete'], requires_restart: false }));
   http.on('PUT', SECTION, json({ ok: true, warnings: [], requires_restart: false }));
+  http.on('GET', '/_/api/admin/users', json([]));
+  http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: null, auth_method: 'bootstrap' }));
 });
+
+const iamUser = (name: string, access_key_id: string) => ({ id: 1, name, access_key_id, enabled: true, created_at: '', permissions: [] });
 
 const view = () =>
   renderWithQuery(
@@ -50,7 +54,8 @@ test('Change IAM Mode: Continue runs the dry run, the review says the effect and
   const verb = await within(dialog).findByRole('button', { name: 'Switch to Declarative' });
   expect(http.callsTo('POST', `${SECTION}/validate`)[0].body).toEqual({ iam_mode: 'declarative' });
   expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
-  expect(dialog).toHaveAccessibleDescription(/also the user you signed in as/);
+  expect(dialog).toHaveAccessibleDescription(/users, groups, providers and mapping rules that it does not list are deleted/);
+  expect(dialog).not.toHaveAccessibleDescription(/signed in as/);
   expect(within(dialog).getByText('declarative IAM preview: 1 user to delete')).toBeInTheDocument();
   await user.click(verb);
   await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
@@ -59,6 +64,67 @@ test('Change IAM Mode: Continue runs the dry run, the review says the effect and
   expect(put.headers['if-match']).toBe('"v1"');
   expect(await screen.findByText('Declarative IAM mode on')).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('Change IAM Mode for a user session names that user among the ones the switch can delete', async () => {
+  http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: { name: 'dana', access_key_id: 'AKDANA', is_admin: true }, auth_method: 'iam' }));
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Change IAM Mode…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Change IAM Mode' });
+  await user.click(within(dialog).getByRole('radio', { name: /^Declarative/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  await within(dialog).findByRole('button', { name: 'Switch to Declarative' });
+  expect(dialog).toHaveAccessibleDescription(/If it does not list dana, the user you signed in as, that user is deleted too/);
+});
+
+test('the Signing row counts IAM users: no pair and IAM users is Required, not Off', async () => {
+  http.on('GET', '/_/api/admin/config', config({ auth_enabled: false, access_key_id: null }));
+  http.on('GET', '/_/api/admin/users', json([iamUser('alice', 'AKALICE')]));
+  view();
+  expect(await screen.findByText('Required')).toBeInTheDocument();
+  expect(screen.getByText(/^1 IAM user exists, so every S3 request must be signed/)).toBeInTheDocument();
+  expect(screen.queryByText(/Anyone who can reach/)).toBeNull();
+});
+
+test('open access with a bootstrap pair: the review says signing stays required, and the toast does not say open access is on', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Change Authentication Mode…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('radio', { name: /^Open access/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  const verb = await within(dialog).findByRole('button', { name: 'Turn On Open Access' });
+  expect(dialog).toHaveAccessibleDescription(/^Nothing changes now: signing stays required while IAM users or bootstrap credentials exist/);
+  await user.click(verb);
+  expect(await screen.findByText('Open access set. Signing stays required while credentials exist')).toBeInTheDocument();
+  expect(screen.queryByText('Open access on')).toBeNull();
+});
+
+test('Remove Credentials under open access with no IAM user says the proxy then opens to everyone', async () => {
+  http.on('GET', SECTION, versioned({ authentication: 'none' }));
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Remove Credentials…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Remove Bootstrap Credentials?' });
+  expect(ask).toHaveTextContent('Open access is set and no IAM user exists, so after this the proxy checks no S3 request. Anyone who can reach it can read, write and delete every object');
+});
+
+test('with IAM users, the bootstrap texts say the pair signs nothing and name the IAM user that carries the old key ID', async () => {
+  http.on('GET', '/_/api/admin/users', json([iamUser('legacy-admin', 'AKBOOT'), iamUser('alice', 'AKALICE')]));
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Remove Credentials…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Remove Bootstrap Credentials?' });
+  expect(ask).toHaveTextContent(/The bootstrap credentials sign nothing while IAM users exist, so no S3 client changes now\. The IAM user legacy-admin carries the key ID AKBOOT/);
+  await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+  await user.click(screen.getByRole('button', { name: 'Change Credentials…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Change Bootstrap Credentials' });
+  await user.type(within(dialog).getByLabelText('Secret Access Key'), 'n3w-s3cret');
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  await within(dialog).findByRole('button', { name: 'Save Credentials' });
+  expect(dialog).toHaveAccessibleDescription(/This change does not update it: it keeps signing until someone deletes it or rotates its key on the Users page/);
+  expect(dialog).not.toHaveAccessibleDescription(/refused/);
 });
 
 test('declarative is not offered while the YAML declares no users or groups', async () => {
@@ -71,10 +137,10 @@ test('declarative is not offered while the YAML declares no users or groups', as
 
 test('auto-detect after open access sends authentication: null (absent would keep open access)', async () => {
   http.on('GET', SECTION, versioned({ authentication: 'none' }));
-  http.on('GET', '/_/api/admin/config', config({ auth_enabled: false }));
+  http.on('GET', '/_/api/admin/config', config({ auth_enabled: false, access_key_id: null }));
   const user = userEvent.setup();
   view();
-  expect(await screen.findByText('Anyone who can reach the proxy can read and write')).toBeInTheDocument();
+  expect(await screen.findByText('Anyone who can reach the proxy can read, write and delete every object')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Change Authentication Mode…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Change Authentication Mode' });
   await user.click(within(dialog).getByRole('radio', { name: /^Auto-detect/ }));
@@ -136,7 +202,7 @@ test('Remove Credentials asks with the key, then shows the server warning in the
   view();
   await user.click(await screen.findByRole('button', { name: 'Remove Credentials…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Remove Bootstrap Credentials?' });
-  expect(ask).toHaveTextContent('S3 clients that sign with AKBOOT are refused from now on');
+  expect(ask).toHaveTextContent('No IAM user exists, so after this the proxy refuses every S3 request');
   await user.click(within(ask).getByRole('button', { name: 'Remove Credentials' }));
   expect(await screen.findByText("the removed access key id is also IAM user 'legacy-admin'")).toBeInTheDocument();
 });
@@ -148,6 +214,9 @@ test('Change Admin Password: the effect is said in the dialog; a refusal stays i
   await user.click(await screen.findByRole('button', { name: 'Change Admin Password…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Change Admin Password' });
   expect(dialog).toHaveAccessibleDescription(/Every other session that signed in with the admin password ends\. You stay signed in/);
+  expect(dialog).not.toHaveAccessibleDescription(/other proxy instances/);
+  expect(within(dialog).getByLabelText('Current Password')).toHaveAttribute('autocomplete', 'current-password');
+  expect(within(dialog).getByLabelText('New Password')).toHaveAttribute('autocomplete', 'new-password');
   const change = within(dialog).getByRole('button', { name: 'Change Password' });
   await user.type(within(dialog).getByLabelText('Current Password'), 'old-password-1');
   await user.type(within(dialog).getByLabelText('New Password'), 'short');
@@ -160,6 +229,14 @@ test('Change Admin Password: the effect is said in the dialog; a refusal stays i
   expect(await screen.findByText('Admin password changed')).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(http.callsTo('PUT', '/_/api/admin/password')[1].body).toEqual({ current_password: 'old-password-1', new_password: 'short-but-long-now' });
+});
+
+test('Change Admin Password with a config sync bucket says the other instances keep their sessions', async () => {
+  http.on('GET', '/_/api/admin/config', config({ config_sync_bucket: 'sync' }));
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Change Admin Password…' }));
+  expect(await screen.findByRole('dialog', { name: 'Change Admin Password' })).toHaveAccessibleDescription(/Sessions on the other proxy instances stay until they expire/);
 });
 
 test('an apply that the server refuses after a passed dry run (the no-authentication rule) stays in the dialog with the reason', async () => {
