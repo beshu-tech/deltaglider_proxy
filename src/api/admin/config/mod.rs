@@ -1300,9 +1300,10 @@ mod preserve_tests {
         new.destinations[0].url = Some("https://attacker.example.test/x".into());
         let refused = preserve_event_delivery_secrets(&mut new, &old);
         assert!(
-            refused.as_ref().is_err_and(|e| e
-                .contains("destinations[ops].headers.Authorization")
-                && e.contains("the URL changed")),
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("destinations[ops].headers.Authorization")
+                    && e.contains("the URL changed")),
             "{refused:?}"
         );
     }
@@ -1328,8 +1329,9 @@ mod preserve_tests {
         }]);
         let refused = preserve_event_delivery_secrets(&mut new, &old);
         assert!(
-            refused.as_ref().is_err_and(|e| e.contains("destinations[ops].url")
-                && e.contains("the type changed")),
+            refused.as_ref().is_err_and(
+                |e| e.contains("destinations[ops].url") && e.contains("the type changed")
+            ),
             "{refused:?}"
         );
     }
@@ -1342,7 +1344,9 @@ mod preserve_tests {
         new.destinations.push(twin);
         let refused = preserve_event_delivery_secrets(&mut new, &old);
         assert!(
-            refused.as_ref().is_err_and(|e| e.contains("'ops'") && e.contains("twice")),
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("'ops'") && e.contains("twice")),
             "{refused:?}"
         );
     }
@@ -1354,9 +1358,10 @@ mod preserve_tests {
         new.allow_local = true;
         let refused = preserve_event_delivery_secrets(&mut new, &old);
         assert!(
-            refused.as_ref().is_err_and(|e| e
-                .contains("destinations[ops].headers.Authorization")
-                && e.contains("allow_local changed")),
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("destinations[ops].headers.Authorization")
+                    && e.contains("allow_local changed")),
             "{refused:?}"
         );
         // With every secret typed again, the change goes through.

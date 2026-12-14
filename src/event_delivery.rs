@@ -2053,7 +2053,15 @@ mod tests {
         assert_eq!(keys(&body), ["event", "schema"]);
         assert_eq!(
             keys(&body["event"]),
-            ["bucket", "id", "key", "kind", "occurred_at", "payload", "source"]
+            [
+                "bucket",
+                "id",
+                "key",
+                "kind",
+                "occurred_at",
+                "payload",
+                "source"
+            ]
         );
         assert!(!body.to_string().contains("cnry-other-host"), "{body}");
     }

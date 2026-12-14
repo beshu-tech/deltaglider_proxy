@@ -659,7 +659,11 @@ fn no_surface_prints_a_destination_value() {
     ];
     let hook = EventDestination {
         url: Some("http://cnry-userinfo:pw@10.0.0.5/cnry-path?t=cnry-query".into()),
-        headers: [("Authorization".to_string(), "Bearer cnry-header".to_string())].into(),
+        headers: [(
+            "Authorization".to_string(),
+            "Bearer cnry-header".to_string(),
+        )]
+        .into(),
         ..EventDestination::new("ops", DestinationType::Webhook)
     };
     let slack = EventDestination {
