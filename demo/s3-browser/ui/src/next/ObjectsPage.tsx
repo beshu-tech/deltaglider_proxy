@@ -45,7 +45,7 @@ import TransferDialog from './TransferDialog';
 import ShareDialog from './ShareDialog';
 import NewFolderDialog from './NewFolderDialog';
 import RenameDialog from './RenameDialog';
-import SearchView from './SearchView';
+import SearchPanel from './SearchPanel';
 import { folderOf, parseSearchView, requestSearchStart, withSearchView } from './searchView';
 import { useBucketList } from './useBucketList';
 import { UploadList } from './UploadList';
@@ -863,7 +863,7 @@ export default function ObjectsPage({
               />
             )}
             {searchOpen ? (
-              <SearchView
+              <SearchPanel
                 key={`${bucket}\u0000${prefix}\u0000${find.q}`}
                 bucket={bucket}
                 prefix={prefix}

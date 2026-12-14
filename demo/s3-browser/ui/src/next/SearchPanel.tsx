@@ -23,7 +23,7 @@ import {
   type SearchStatus,
 } from './searchView';
 
-export interface SearchViewProps {
+export interface SearchPanelProps {
   bucket: string;
   prefix: string;
   /** The text of the URL; the view is mounted once per bucket, prefix and text. */
@@ -47,7 +47,7 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Search Bucket…: a budgeted server scan of the keys under the folder, started only by the user. */
-export default function SearchView({ bucket, prefix, q, onSubmitText, objectHref, onClose, onSessionExpired }: SearchViewProps) {
+export default function SearchPanel({ bucket, prefix, q, onSubmitText, objectHref, onClose, onSessionExpired }: SearchPanelProps) {
   const [text, setText] = useState(q);
   const [state, dispatch] = useReducer(searchReducer, null, () => recallSearch(bucket, prefix, q) ?? IDLE);
   const [autoStart] = useState(() => q !== '' && wantsSearchStart(bucket, prefix, q));
