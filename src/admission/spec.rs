@@ -397,6 +397,18 @@ impl AdmissionSpec {
             }
             block.match_.validate()?;
             block.action.validate()?;
+            // Admission runs before SigV4, so `authenticated` means "carries credentials", never "verified".
+            if block.match_.authenticated == Some(true)
+                && block.action == ActionSpec::Simple(SimpleAction::AllowAnonymous)
+            {
+                return Err(format!(
+                    "admission block `{}`: `allow-anonymous` cannot match `authenticated: true`. \
+                     Admission runs before the signature check, so it would admit any request \
+                     that carries an Authorization header, valid or not, as the anonymous user. \
+                     Remove `authenticated`, or set it to false",
+                    block.name
+                ));
+            }
         }
         Ok(())
     }
@@ -769,6 +781,34 @@ action:
         };
         let err = spec.validate().unwrap_err();
         assert!(err.contains("duplicate"));
+    }
+
+    #[test]
+    fn allow_anonymous_with_authenticated_true_is_error() {
+        let block = |authenticated, action| AdmissionBlockSpec {
+            name: "signed-anon".into(),
+            match_: MatchSpec {
+                authenticated,
+                ..Default::default()
+            },
+            action: ActionSpec::Simple(action),
+        };
+        let spec = |b| AdmissionSpec { blocks: vec![b] };
+        let err = spec(block(Some(true), SimpleAction::AllowAnonymous))
+            .validate()
+            .unwrap_err();
+        assert!(
+            err.contains("signed-anon") && err.contains("authenticated: true"),
+            "{err}"
+        );
+        for (authenticated, action) in [
+            (Some(false), SimpleAction::AllowAnonymous),
+            (None, SimpleAction::AllowAnonymous),
+            (Some(true), SimpleAction::Deny),
+            (Some(true), SimpleAction::Continue),
+        ] {
+            spec(block(authenticated, action)).validate().unwrap();
+        }
     }
 
     #[test]

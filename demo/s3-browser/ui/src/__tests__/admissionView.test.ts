@@ -12,6 +12,7 @@ import {
   ruleChangeText,
   deleteEffect,
   ruleErrors,
+  SIGNED_ALLOW,
   ruleFormOf,
   ruleRow,
   withoutRule,
@@ -61,6 +62,9 @@ describe('the rule form', () => {
     expect(ruleErrors({ ...f, name: 'r', ips: '10.0.0.0/33' }, []).ips).toMatch(/^Line 1: "10.0.0.0\/33" has a network size/);
     expect(ruleErrors({ ...f, name: 'r', action: 'reject', status: '302' }, []).status).toBe('Enter a status from 400 to 599');
     expect(ruleErrors({ ...f, name: 'r', action: 'reject', status: '599' }, [])).toEqual({});
+    expect(ruleErrors({ ...f, name: 'r', action: 'allow-anonymous', signed: 'signed' }, []).signed).toBe(SIGNED_ALLOW);
+    for (const signed of ['any', 'unsigned'] as const) expect(ruleErrors({ ...f, name: 'r', action: 'allow-anonymous', signed }, [])).toEqual({});
+    expect(ruleErrors({ ...f, name: 'r', action: 'deny', signed: 'signed' }, [])).toEqual({});
   });
 });
 

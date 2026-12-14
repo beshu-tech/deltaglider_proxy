@@ -725,35 +725,6 @@ mod tests {
             "signed request must not be pre-admitted as anonymous"
         );
     }
-
-    #[test]
-    fn evaluator_allow_anonymous_explicit_authenticated_true_still_matches_signed() {
-        // Operator asserted `authenticated: true` explicitly. This is
-        // an unusual shape but we honour it — the explicit predicate
-        // overrides the action-specific default.
-        use crate::admission::spec::{ActionSpec, AdmissionBlockSpec, MatchSpec, SimpleAction};
-        let block = AdmissionBlockSpec {
-            name: "signed-anon".into(),
-            match_: MatchSpec {
-                authenticated: Some(true),
-                ..Default::default()
-            },
-            action: ActionSpec::Simple(SimpleAction::AllowAnonymous),
-        };
-        let chain = chain_from_spec(vec![block]);
-        let signed = RequestInfo {
-            method: "GET",
-            bucket: "any",
-            key: Some("any"),
-            list_prefix: None,
-            authenticated: true,
-            source_ip: None,
-        };
-        assert!(matches!(
-            evaluate(&chain, &signed),
-            Decision::AllowAnonymous { .. }
-        ));
-    }
 }
 
 #[cfg(test)]

@@ -1198,6 +1198,14 @@ fn table() -> Vec<(&'static str, RawRequest, Expect)> {
             get("/alpha-bucket/k", Auth::DuplicateHeaders(ALICE, ALICE)),
             Refused,
         ),
+        (
+            "duplicate authorization on public prefix",
+            get(
+                &format!("/{PUBLIC_BUCKET}/{PUBLIC_PREFIX}k"),
+                Auth::DuplicateHeaders(BOB, ALICE),
+            ),
+            Refused,
+        ),
         // SigV2 is not supported: every shape is refused before s3s.
         (
             "sigv2 header",
@@ -1868,15 +1876,32 @@ async fn a_denied_resource_is_shown_only_after_the_signature_verifies() {
     }
 }
 
-/// Our parser and s3s read different identities (two `Authorization`
-/// headers: s3s sees none): the answer is the one of a wrong secret.
+/// Two `Authorization` headers (s3s verifies neither) get 400 before
+/// admission, also on a public prefix and with no valid signature.
 #[tokio::test]
-async fn an_identity_that_s3s_did_not_verify_answers_a_wrong_secret() {
+async fn two_authorization_headers_get_400_before_admission() {
     let h = harness().await;
-    let raw = get("/alpha-bucket/k.txt", Auth::DuplicateHeaders(ALICE, BOB));
-    let (status, _, body) = answer(&h.prod, &raw, None).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(body.contains("SignatureDoesNotMatch"), "{body}");
+    let public = format!("/{PUBLIC_BUCKET}/{PUBLIC_PREFIX}k");
+    for raw in [
+        get("/alpha-bucket/k.txt", Auth::DuplicateHeaders(ALICE, BOB)),
+        get("/alpha-bucket/k.txt", Auth::DuplicateHeaders(ALICE, ALICE)),
+        get(&public, Auth::DuplicateHeaders(ALICE, BOB)),
+        req(
+            Method::GET,
+            &public,
+            &[("authorization", "junk-one"), ("authorization", "junk-two")],
+            Auth::None,
+        ),
+    ] {
+        let (status, _, body) = answer(&h.prod, &raw, None).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{}: {body}",
+            raw.path_and_query
+        );
+        assert!(body.contains("<Code>InvalidArgument</Code>"), "{body}");
+    }
 }
 
 /// A denied write is refused at the access hook: the PutObject handler never

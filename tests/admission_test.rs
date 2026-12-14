@@ -1076,6 +1076,83 @@ admission:
     assert_eq!(r.status(), StatusCode::FORBIDDEN);
 }
 
+/// Admission runs before SigV4, so `authenticated: true` means "carries an
+/// Authorization header", never "verified". An `allow-anonymous` block with it
+/// is refused, and two `Authorization` headers (s3s verifies neither) get 400
+/// before admission grants anything.
+#[tokio::test]
+async fn junk_credentials_never_get_an_anonymous_read() {
+    let server = TestServer::builder()
+        .auth("ANONTWOK", "ANONTWOS")
+        .bucket("releases")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    common::put_object(
+        &server.http(),
+        &endpoint,
+        "releases",
+        "private/report.txt",
+        b"secret".to_vec(),
+        "text/plain",
+    )
+    .await;
+    let admin = admin_http_client(&endpoint).await;
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(
+        &admin
+            .get(format!("{endpoint}/_/api/admin/config/export"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    doc.as_mapping_mut().unwrap().insert(
+        "admission".into(),
+        serde_yaml::from_str(
+            "blocks: [{name: signed-anon, match: {bucket: releases, authenticated: true}, action: allow-anonymous}]",
+        )
+        .unwrap(),
+    );
+    let r = admin
+        .post(format!("{endpoint}/_/api/admin/config/apply"))
+        .json(&json!({ "yaml": serde_yaml::to_string(&doc).unwrap() }))
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    let body = r.text().await.unwrap();
+    assert!(status.is_client_error(), "{status}: {body}");
+    assert!(body.contains("authenticated: true"), "{body}");
+
+    apply_admission_yaml(
+        &admin,
+        &endpoint,
+        r#"
+admission:
+  blocks:
+    - name: anon-releases
+      match:
+        bucket: releases
+      action: allow-anonymous
+"#,
+    )
+    .await;
+    let r = reqwest::Client::new()
+        .get(format!("{endpoint}/releases/private/report.txt"))
+        .header("authorization", "junk-one")
+        .header("authorization", "junk-two")
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    let body = r.text().await.unwrap();
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("<Code>InvalidArgument</Code>"), "{body}");
+}
+
 // ═══════════════════════════════════════════════════
 // A `path_glob` decides keys: every resource a request touches
 // ═══════════════════════════════════════════════════

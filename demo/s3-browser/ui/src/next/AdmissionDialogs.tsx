@@ -62,9 +62,10 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
   const nameError = shown('name', errors.name);
   const ipError = shown('ips', errors.ips);
   const statusError = shown('status', errors.status);
+  const signedError = errors.signed;
   const signedOptions: Array<{ value: Signed; label: string; subtitle?: string }> = [
     { value: 'any', label: 'Signed or unsigned', subtitle: form.action === 'allow-anonymous' ? 'With this action: unsigned only' : undefined },
-    { value: 'signed', label: 'Signed only', subtitle: form.action === 'allow-anonymous' ? 'Any Authorization header or presigned URL; the proxy does not check the signature of a request this rule admits' : 'Any Authorization header or presigned URL' },
+    { value: 'signed', label: 'Signed only', subtitle: 'Any Authorization header or presigned URL' },
     { value: 'unsigned', label: 'Unsigned only', subtitle: 'Neither; a browser form upload (POST) counts as unsigned' },
   ];
   return (
@@ -102,7 +103,7 @@ export function RuleDialog({ held, list, setting, save, onClose, onSessionExpire
       >
         <TextAreaRow label="Source Addresses" mono value={form.ips} onChange={set('ips')} onBlur={() => touch('ips')} describedBy={ipNote} isInvalid={Boolean(ipError)} placeholder={'203.0.113.5\n198.51.100.0/24'} />
       </BoxedGroup>
-      <BoxedGroup title="Signature">
+      <BoxedGroup title="Signature" caption={signedError ? <StatusText tone="bad">{signedError}</StatusText> : undefined}>
         <RadioRows label="Signature" value={form.signed} onChange={set('signed')} options={signedOptions} />
       </BoxedGroup>
 

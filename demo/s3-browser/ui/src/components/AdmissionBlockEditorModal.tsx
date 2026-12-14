@@ -348,7 +348,7 @@ export default function AdmissionBlockEditorModal({
           </FormField>
         </div>
 
-        <FormField label="Signed request" yamlPath="match.authenticated" style={{ marginBottom: 0 }}>
+        <FormField label="Signed request" yamlPath="match.authenticated" error={errors.match?.authenticated?.message} style={{ marginBottom: 0 }}>
           <Controller
             control={control}
             name="match.authenticated"

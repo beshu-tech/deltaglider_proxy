@@ -63,9 +63,25 @@ pub fn check_target(target: &RequestTarget) -> Result<(), S3Error> {
     Ok(())
 }
 
-/// Axum middleware: refuse an over-long key or query text before
-/// authentication and authorization see it. A target that does not decode is
-/// left to the layers below, which refuse it.
+/// Pure: at most one `Authorization` header. With two, s3s verifies neither, so
+/// admission would judge a request that no layer authenticates.
+pub fn check_headers(headers: &axum::http::HeaderMap) -> Result<(), S3Error> {
+    if headers
+        .get_all(axum::http::header::AUTHORIZATION)
+        .iter()
+        .count()
+        > 1
+    {
+        return Err(S3Error::InvalidArgument(
+            "The request has more than one Authorization header; send exactly one".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Axum middleware: refuse a second Authorization header, or an over-long key
+/// or query text, before admission, authentication and authorization see it.
+/// A target that does not decode is left to the layers below, which refuse it.
 // `Err` is the early-response short-circuit axum middleware idiom.
 #[allow(clippy::result_large_err)]
 pub async fn input_limits_middleware(
@@ -73,6 +89,7 @@ pub async fn input_limits_middleware(
     next: axum::middleware::Next,
 ) -> Result<axum::response::Response, axum::response::Response> {
     use axum::response::IntoResponse;
+    check_headers(request.headers()).map_err(IntoResponse::into_response)?;
     if let Ok(target) = RequestTarget::from_uri(request.uri()) {
         check_target(&target).map_err(IntoResponse::into_response)?;
     }
@@ -133,6 +150,22 @@ mod tests {
                 assert!(String::from_utf8_lossy(&body).contains("<Code>KeyTooLongError</Code>"));
             }
         }
+        let two_auth = app()
+            .oneshot(
+                Request::builder()
+                    .uri("/b/k")
+                    .header("authorization", "junk-one")
+                    .header("authorization", "junk-two")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(two_auth.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(two_auth.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("<Code>InvalidArgument</Code>"));
         let ok = "a".repeat(1024);
         assert_eq!(status(format!("/b/{ok}")).await.status(), StatusCode::OK);
         assert_eq!(

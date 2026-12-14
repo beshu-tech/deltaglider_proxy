@@ -96,6 +96,11 @@ export const admissionBlockSchema = z.object({
     }),
   match: admissionMatchSchema,
   action: admissionActionSchema,
+}).refine((b) => !(b.action === 'allow-anonymous' && b.match.authenticated === true), {
+  // spec.rs validate: admission runs before the signature check.
+  message:
+    'Allow without credentials cannot be for signed requests only: the proxy does not check the signature of a request that this action admits.',
+  path: ['match', 'authenticated'],
 });
 
 export type AdmissionBlockForm = z.infer<typeof admissionBlockSchema>;

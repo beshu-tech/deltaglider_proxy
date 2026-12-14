@@ -104,7 +104,10 @@ export function ruleFormOf(b: AdmissionBlock | null): RuleForm {
   };
 }
 
-export type RuleField = 'name' | 'ips' | 'status';
+export type RuleField = 'name' | 'ips' | 'status' | 'signed';
+
+/** The rules run before the signature check, so an allow rule for signed requests would admit any Authorization header. */
+export const SIGNED_ALLOW = 'Allow without authentication cannot be for signed requests only: the proxy does not check the signature of a request that this action admits. Choose Unsigned only, or Signed or unsigned';
 
 /** The field errors of the form, as the server validates a rule (spec.rs AdmissionSpec::validate). */
 export function ruleErrors(f: RuleForm, otherNames: string[]): Partial<Record<RuleField, string>> {
@@ -118,6 +121,7 @@ export function ruleErrors(f: RuleForm, otherNames: string[]): Partial<Record<Ru
   const ips = sourceIpProblem(f.ips);
   if (ips) out.ips = fieldSentence(ips);
   if (f.action === 'reject' && !/^[45]\d\d$/.test(f.status.trim())) out.status = 'Enter a status from 400 to 599';
+  if (f.action === 'allow-anonymous' && f.signed === 'signed') out.signed = SIGNED_ALLOW;
   return out;
 }
 

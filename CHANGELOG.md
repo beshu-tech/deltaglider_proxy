@@ -28,6 +28,7 @@ Each item names the replacement. The sections below have the details.
 - `advanced.event_delivery.webhook_url`, `webhook_urls`, `webhook_headers`, `format` and every `slack_*` field → entries of `advanced.event_delivery.destinations`; `config lint` converts them.
 - Admission predicate `config_flag` → none (it never matched); delete it.
 - Admission predicate `source_ip` → `source_ip_list` with one entry.
+- An admission block with `action: allow-anonymous` and `match.authenticated: true` → refused at load and apply. The rules run before the signature check, so such a block admitted any request with an `Authorization` header, valid or not, as the anonymous user. Remove `authenticated`, or set it to `false`.
 - Lifecycle action `type: archive` → `type: transition`.
 - The default `exclude_globs: [".deltaglider/**"]` of replication and lifecycle rules → an empty default; a rule never selects a key below `.deltaglider/`.
 
@@ -86,6 +87,7 @@ Each item names the replacement. The sections below have the details.
 - A lifecycle run whose cursor the storage refuses starts again at the top of its prefix in the same run; a delete job retries a short-lived listing error in place.
 - Outbound HTTPS (webhook, Slack, OIDC) trusts the system certificate store.
 - The webhook body `deltaglider.event.v1` (the whole outbox row) → `{"schema": "deltaglider.event.v2", "event": {id, kind, bucket, key, source, occurred_at, payload}}`. The fields `status`, `attempts`, `next_attempt_at`, `claimed_by`, `claimed_at`, `delivered_at`, `last_error` and `created_at` are gone, because `last_error` could name the host or the Slack channel of another destination; read the delivery state from `GET /_/api/admin/event-outbox`.
+- A request with more than one `Authorization` header gets `400 InvalidArgument` before the admission rules run (it got `403 SignatureDoesNotMatch`, or the answer of a matching rule).
 - A warning or refusal about an event destination URL names its YAML path and the reason, never the URL; the Slack bot-token log line names the destination, not the channel. A refused URL that the running config already held counts as pre-existing only under the same destination name (it matched the URL text alone).
 - A request with an `x-id` query parameter for another operation gets `InvalidRequest`; a SigV4 request signed for a service other than `s3` or `sts` gets `NotImplemented`.
 - The **Storage used** card and the bucket scan card are gone; the Analytics view has one **Storage and savings** list.

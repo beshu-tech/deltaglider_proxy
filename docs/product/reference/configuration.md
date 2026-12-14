@@ -627,7 +627,7 @@ admission:
 | `match.source_ip_list` | `[IP \| CIDR]` | Accepts bare IPs (promoted to `/32` or `/128`) and CIDRs. Cap: 4096 entries. |
 | `match.bucket` | string | Target bucket (lowercased on parse). |
 | `match.path_glob` | string | Glob against the full object key: `*.zip`, `releases/**`, `docs/readme.md`. It decides keys only, never request text. See [Rules decide per resource](#rules-decide-per-resource). |
-| `match.authenticated` | bool | `true` = only authenticated; `false` = only anonymous; absent = either. |
+| `match.authenticated` | bool | `true` matches a request that carries credentials (an `Authorization` header or a presigned query); `false` matches a request that carries none; absent matches either. The rules run before the signature check, so `true` does not mean that the credentials are valid. For this reason a block with `action: allow-anonymous` cannot set `authenticated: true`: the proxy refuses such a configuration. An `allow-anonymous` block without `authenticated` matches only requests that carry no credentials. A request with more than one `Authorization` header gets `400 InvalidArgument` before the rules run. |
 | `action` | string \| object (required) | Simple: `allow-anonymous`, `deny`, `continue`. Tagged: `{ type: reject, status: <4xx\|5xx>, message?: <string> }`. |
 
 The operator chain holds at most 1000 blocks. The proxy checks the blocks for every request, so it refuses a longer chain with an error that names the count. To gate many addresses, list them in the `source_ip_list` of one block.
