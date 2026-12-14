@@ -147,7 +147,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
   const [runs, setRuns] = useState<Record<string, RunState | null>>({});
   // Rules that were paused when this page sent Run Now: the server waives that pause until it sees the rule unpaused (control.rs:28-46).
   const [waived, setWaived] = useState<Record<string, boolean>>({});
-  // One write at a time: the next one starts from the list the last one left.
+  // One dialog save at a time; a queued one that meets a newer version is refused by If-Match.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   const step = useCallback((name: string, e: RunEvent) => setRuns((m) => ({ ...m, [name]: stepRun(m[name] ?? null, e) })), []);
@@ -163,9 +163,11 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
   const data = storage.data;
   const section: Section = (data?.body?.[kind] as Section | undefined) ?? {};
   const on = section.enabled ?? t.defaultOn;
-  /** One part of the kind (the switch or the tick), sent alone with the version the page shows; then the reads again. */
+  /** One part of the kind (the switch or the tick), sent alone; then the reads again. */
   const applyPart = async (patch: StorageSectionBody) => {
-    const answer = await applySection(qc, 'storage', patch, data?.version ?? null).catch((e: unknown) => {
+    // The version in the cache when the write starts: a toast Retry runs after a refetch and must send the new one.
+    const version = qc.getQueryData<{ version: string | null }>(STORAGE_SECTION_KEY)?.version ?? null;
+    const answer = await applySection(qc, 'storage', patch, version).catch((e: unknown) => {
       if (e instanceof ConfigConflictError) return null;
       throw e;
     });

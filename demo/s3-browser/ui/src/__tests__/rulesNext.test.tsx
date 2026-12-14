@@ -165,6 +165,19 @@ test('turning lifecycle on asks with what each rule does and sends only the swit
   expect(puts()[0].headers['if-match']).toBe('"v1"');
 });
 
+test('Retry in the toast after a change elsewhere sends the switch with the version read again', async () => {
+  const user = userEvent.setup();
+  view('lifecycle');
+  const sw = await screen.findByRole('switch', { name: /Run Lifecycle Rules/ });
+  stored = { body: { ...stored.body, replication: { ...(stored.body.replication as object), tick_interval: '1m' } }, version: 2 };
+  await user.click(sw);
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Turn On' }));
+  await user.click(await screen.findByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(puts()).toHaveLength(2));
+  expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v2"']);
+  expect(stored.body.lifecycle).toMatchObject({ enabled: true });
+});
+
 test('lifecycle Run Now asks with the counts of a new preview, then runs', async () => {
   stored.body.lifecycle = { enabled: true, tick_interval: '1h', rules: [L1] };
   http.on('POST', /\/_\/api\/admin\/jobs\/lifecycle%3Al1\/preview/, json({ objects_scanned: 9, objects_affected: 2, objects_deleted: 2, bytes_affected: 10, candidates: [{ bucket: 'logs', key: 'a.log', action: 'delete', delete_source_after_success: false, created_at: '', size: 5 }] }));
