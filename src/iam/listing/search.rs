@@ -70,6 +70,10 @@ where
         rules: None,
     };
     let filtered = Visibility::of(scope, rules, bucket);
+    let stall = crate::config::test_seams::test_seams().search_stall_ms;
+    if stall > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(stall)).await;
+    }
     let vis = filtered.as_ref().unwrap_or(&every);
     let mut left = budget.requests;
     let scan = scan_visible(

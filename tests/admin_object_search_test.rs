@@ -355,3 +355,55 @@ async fn the_cursor_resumes_only_its_own_search() {
         assert!(body.to_string().contains("cursor"), "{body}");
     }
 }
+
+/// A search call runs in its request: when the client closes the
+/// connection, the call ends and gives back its slot of the session. Two
+/// calls that stay connected hold both slots, so a third is refused; two
+/// whose connections closed hold none.
+#[tokio::test]
+async fn a_closed_connection_ends_the_search_call() {
+    let server = TestServer::builder()
+        .auth(ADMIN_KEY, ADMIN_SECRET)
+        .env("DGP_TEST_SEARCH_STALL_MS", "3000")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let admin = admin_http_client(&ep).await;
+    seed(&server, &["a/x.txt".to_string()]).await;
+    let request = |client: &reqwest::Client| {
+        client
+            .get(format!("{ep}/_/api/admin/objects/search"))
+            .query(&[("bucket", bucket.as_str()), ("prefix", ""), ("q", "x")])
+    };
+
+    // Connected: both slots are held, a third call waits.
+    let running: Vec<_> = (0..2)
+        .map(|_| tokio::spawn(request(&admin).send()))
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let third = request(&admin).send().await.unwrap();
+    assert_eq!(third.status().as_u16(), 429);
+    assert_eq!(third.headers()["retry-after"], "1");
+    for call in running {
+        assert_eq!(call.await.unwrap().unwrap().status().as_u16(), 200);
+    }
+
+    // Closed: the client gives up on both calls and closes their connections.
+    for _ in 0..2 {
+        let gone = request(&admin)
+            .timeout(std::time::Duration::from_millis(500))
+            .send()
+            .await;
+        assert!(gone.is_err_and(|e| e.is_timeout()));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    let third = request(&admin).send().await.unwrap();
+    assert_eq!(
+        third.status().as_u16(),
+        200,
+        "a call whose connection closed still holds its slot"
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_secs(3));
+}
