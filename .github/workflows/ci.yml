@@ -100,9 +100,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  verify-integration-test-registry:
-    name: Integration test registry
-    runs-on: ubuntu-latest
+  checks:
+    name: CI checks
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -110,67 +110,15 @@ jobs:
         with:
           # The [skip-integration] check diffs the whole push range.
           fetch-depth: 0
-      - name: Verify tests/*.rs map to CI --test flags
-        run: ./scripts/check-integration-tests-in-ci.sh
-      # SHA-pinned actions, one MinIO digest, and [skip-integration] only on a
-      # push range that changes only *.md, docs/** and CHANGELOG.md.
-      - name: Workflow drift
+      # Every shell check (registry, workflow drift, case collisions, gitlinks,
+      # guard self-tests, e2e specs, SPDX, secrets, savings math, docs registry,
+      # images, changelog): the same file as scripts/gate.sh.
+      - name: scripts/ci-checks.sh
         env:
           SKIP_CHECK_BEFORE: ${{ github.event.before }}
           SKIP_CHECK_AFTER: ${{ github.sha }}
           SKIP_CHECK_MESSAGE: ${{ github.event_name == 'push' && github.event.head_commit.message || '' }}
-        run: ./scripts/check-workflows.sh
-      # macOS resolves imports case-insensitively; a pair such as
-      # htmlPreview.ts + HtmlPreview.tsx breaks tsc in the macOS release builds.
-      - name: No module paths that differ only in case
-        run: ./scripts/check-module-case-collisions.sh
-      # A committed gitlink (an agent worktree added by mistake) breaks
-      # checkout on every later run of a reused workspace.
-      - name: No gitlinks in the tree
-        run: |
-          if git ls-files -s | grep -q '^160000 '; then
-            git ls-files -s | grep '^160000 '
-            echo "::error::gitlink (submodule entry) committed — remove it with git rm --cached"
-            exit 1
-          fi
-      - name: Memory-derived cargo parallelism truth table
-        run: ./scripts/test-cargo-jobs.sh
-      # Must-fail fixtures: each shell guard refuses a known-bad input.
-      - name: Shell-guard self-tests
-        run: ./scripts/test-guards.sh
-      # A Playwright spec that skips on a variable nobody sets never runs.
-      - name: Every e2e spec can run
-        run: ./scripts/check-e2e-specs-run.sh
-
-  verify-spdx-headers:
-    name: SPDX license headers
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Every .rs file must have SPDX-License-Identifier
-        run: ./scripts/check-spdx-headers.sh
-
-  verify-no-committed-secrets:
-    name: No committed secrets
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: No live secrets / secret artifacts in the tracked tree
-        run: ./scripts/check-no-committed-secrets.sh
-
-  verify-savings-math-dry:
-    name: Savings math DRY guard
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Forbid inline savings math outside the central modules
-        run: ./scripts/check-savings-math.sh
+        run: ./scripts/ci-checks.sh
 
   fmt:
     name: Rustfmt
@@ -707,20 +655,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      # ── Blocking: every .md under docs/product/ has a manifest entry
-      #    (and vice versa) — the binary embeds that folder and serves it
-      #    at /_/api/docs — and no dev docs (docs/dev/**) sneak in. ──
-      - name: Docs registry allow-list
-        run: ./scripts/check-docs-registry.sh
-      # ── Blocking: every image a product doc shows exists (a pipeline
-      #    shot in both theme variants) and has alt text. ──
-      - name: Docs images exist and have alt text
-        run: ./scripts/check-docs-images.sh
-      # ── Blocking: the bundled changelog doc (docs/product/changelog.md)
-      #    is generated from the root CHANGELOG.md. Fail if it drifted —
-      #    run scripts/gen-changelog-doc.sh and commit. ──
-      - name: Changelog doc in sync with CHANGELOG.md
-        run: ./scripts/gen-changelog-doc.sh --check
+      # The docs registry, images and changelog checks run in `checks` (scripts/ci-checks.sh).
       # ── Blocking: every `# validate`-tagged fenced YAML block in
       #    docs/product/**/*.md parses + validates under the real
       #    schema. Prevents example drift. Uses the shared binary artifact
