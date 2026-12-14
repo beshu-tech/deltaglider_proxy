@@ -295,6 +295,47 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
+  # ── Render check, full matrix: every e2e spec of the merge-gate smoke with
+  #    all six theme × width cells (the gate runs three). ──
+  e2e-full-matrix:
+    name: E2E smoke, full render-check matrix
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
+      options: --ulimit nofile=1048576:1048576
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+        with:
+          shared-key: release
+          save-if: false
+          cache-bin: "false"
+      - name: Build demo UI (rust-embed) + Playwright deps
+        run: cd demo/s3-browser/ui && npm ci && PROD=true npm run build
+      - name: cargo build --release
+        run: scripts/ci-memwatch.sh cargo build --locked --release --bin deltaglider_proxy
+      - name: Install Playwright Chromium
+        run: cd demo/s3-browser/ui && npx playwright install chromium
+      - name: Smoke, open access, full matrix
+        env:
+          DELTAGLIDER_PROXY_BIN: ${{ github.workspace }}/target/release/deltaglider_proxy
+          E2E_AUTH: open
+          RENDER_CHECK_MATRIX: full
+        run: ./scripts/e2e-smoke.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: e2e-full-matrix-playwright-report
+          path: |
+            demo/s3-browser/ui/playwright-report
+            demo/s3-browser/ui/test-results
+          if-no-files-found: ignore
+          retention-days: 1
+
   # ── RSS-bounded LIST load (scripts/list-load.sh): one folder of 200,000
   #    files, 20 concurrent LISTs of one key. The peak RSS of the release
   #    binary must not depend on the folder size (F3, epic #142: 1.85 GB). ──
@@ -391,7 +432,7 @@ jobs:
   report:
     name: Report nightly status
     if: ${{ always() && github.ref == 'refs/heads/main' }}
-    needs: [test-all-default-features, coverage, tokio-unstable, supply-chain, check-platforms, qa-e2e, list-load, fuzz, image-and-chart]
+    needs: [test-all-default-features, coverage, tokio-unstable, supply-chain, check-platforms, qa-e2e, e2e-full-matrix, list-load, fuzz, image-and-chart]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
