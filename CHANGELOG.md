@@ -13,6 +13,7 @@ Read these before you start the new binary. The details of each break are in the
 5. **Run `deltaglider_proxy config lint <file>` with the new binary.** A config in the flat shape, with `storage.backend`, or with the old event delivery fields no longer loads; the command prints the converted document.
 6. **Change the scripts that call removed admin requests or the `deltaglider_proxy s3` commands** (lists below). See [How to upgrade](docs/product/how-to/upgrade.md#scripts-that-start-jobs-or-read-usage-next-release).
 7. **Rewrite every IAM Allow rule with a negated condition on `s3:prefix`, `s3:delimiter` or `s3:max-keys`.** The new release refuses such a rule, and a stored one grants nothing. See [How to upgrade](docs/product/how-to/upgrade.md#iam-conditions-on-a-key-that-the-request-does-not-have-next-release).
+8. **Update the webhook receivers of event delivery.** The body is now `deltaglider.event.v2` and holds no delivery state; a receiver that checks the schema id, or reads `attempts`, `status` or `last_error`, must change.
 
 ### Breaking changes
 
@@ -84,6 +85,7 @@ Each item names the replacement. The sections below have the details.
 - A copy or move runs on the server and goes on without the browser tab; a user without admin rights gets `404` for another user's job.
 - A lifecycle run whose cursor the storage refuses starts again at the top of its prefix in the same run; a delete job retries a short-lived listing error in place.
 - Outbound HTTPS (webhook, Slack, OIDC) trusts the system certificate store.
+- The webhook body `deltaglider.event.v1` (the whole outbox row) → `{"schema": "deltaglider.event.v2", "event": {id, kind, bucket, key, source, occurred_at, payload}}`. The fields `status`, `attempts`, `next_attempt_at`, `claimed_by`, `claimed_at`, `delivered_at`, `last_error` and `created_at` are gone, because `last_error` could name the host or the Slack channel of another destination; read the delivery state from `GET /_/api/admin/event-outbox`.
 - A warning or refusal about an event destination URL names its YAML path and the reason, never the URL; the Slack bot-token log line names the destination, not the channel. A refused URL that the running config already held counts as pre-existing only under the same destination name (it matched the URL text alone).
 - A request with an `x-id` query parameter for another operation gets `InvalidRequest`; a SigV4 request signed for a service other than `s3` or `sts` gets `NotImplemented`.
 - The **Storage used** card and the bucket scan card are gone; the Analytics view has one **Storage and savings** list.

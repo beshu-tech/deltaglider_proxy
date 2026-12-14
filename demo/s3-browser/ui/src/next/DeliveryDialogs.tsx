@@ -62,7 +62,7 @@ function useSave(save: () => Promise<void>, onSessionExpired: () => void, fallba
 const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);
 
 const TYPES = [
-  { value: 'webhook' as const, label: 'Webhook', subtitle: 'A POST of the deltaglider.event.v1 JSON to a URL' },
+  { value: 'webhook' as const, label: 'Webhook', subtitle: 'A POST of the deltaglider.event.v2 JSON to a URL' },
   { value: 'slack' as const, label: 'Slack', subtitle: 'A chat message in a Slack channel' },
 ];
 const CONNECT = [

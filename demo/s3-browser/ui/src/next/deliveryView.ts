@@ -90,7 +90,7 @@ export function sendSubtitle(s: Pick<DeliverySettings, 'enabled' | 'destinations
 
 /** What the destination list says of delivery, in the server's terms (event_delivery.rs deliver_*, settle). */
 export const DESTINATIONS_CAPTION =
-  'A webhook gets a POST of the deltaglider.event.v1 JSON of each event; Slack gets a message. An event counts as delivered when every destination that selects it took it: a webhook or a Slack Incoming Webhook answered with a 2xx status, and a Slack bot token post got "ok": true. A redirect counts as a failure. A failed post gets another try later, until Attempts are used up. An error that no retry can fix, such as a URL that the address rule refuses or an invalid header, fails the event at once. A name that resolves to a refused address fails when the post connects, and gets its other tries. A crash can post an event twice, so receivers should ignore a repeated event id. Requests carry no signature: to let a receiver check them, add a header such as Authorization';
+  'A webhook gets a POST of the deltaglider.event.v2 JSON of each event; Slack gets a message. An event counts as delivered when every destination that selects it took it: a webhook or a Slack Incoming Webhook answered with a 2xx status, and a Slack bot token post got "ok": true. A redirect counts as a failure. A failed post gets another try later, until Attempts are used up. An error that no retry can fix, such as a URL that the address rule refuses or an invalid header, fails the event at once. A name that resolves to a refused address fails when the post connects, and gets its other tries. A crash can post an event twice, so receivers should ignore a repeated event id. Requests carry no signature: to let a receiver check them, add a header such as Authorization';
 
 /** The Attempts caption (event_delivery.rs prune_outbox: the failed prune counts from occurred_at, above no listener cursor, in prune_batch rounds). */
 export const ATTEMPTS_CAPTION =
@@ -397,7 +397,7 @@ export interface DeliveryContext {
   replication: ReplicationFacts | null;
 }
 
-const PAYLOAD = 'Each event names its kind, bucket and key; the event of an upload adds its size, storage type and ETag. It also holds the event id, its attempts and its last delivery error, which can name the host of another destination';
+const PAYLOAD = 'Each event names its id, kind, bucket and key; the event of an upload adds its size, storage type and ETag. It holds no delivery state, such as attempts or errors';
 const n = (v: number) => v.toLocaleString('en-US');
 
 /** What turning delivery off does to the events in the log and to new events. */

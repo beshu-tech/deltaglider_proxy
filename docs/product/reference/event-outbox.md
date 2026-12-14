@@ -72,7 +72,7 @@ Each POST body is JSON:
 
 ```json
 {
-  "schema": "deltaglider.event.v1",
+  "schema": "deltaglider.event.v2",
   "event": {
     "id": 123,
     "kind": "ObjectCreated",
@@ -80,18 +80,21 @@ Each POST body is JSON:
     "key": "firmware/widget-3000/fw-2.4.1.tar",
     "source": "s3_api",
     "occurred_at": 1777900000,
-    "payload": {},
-    "status": "in_progress",
-    "attempts": 1,
-    "next_attempt_at": null,
-    "claimed_by": "event-delivery:...",
-    "claimed_at": 1777900005,
-    "delivered_at": null,
-    "last_error": null,
-    "created_at": 1777900000
+    "payload": {}
   }
 }
 ```
+
+The `event` object has exactly these fields:
+
+- `id` is the id of the event in the outbox. A crash can post an event twice, so a receiver should ignore an id that it already processed.
+- `kind` is the event kind, from the list above.
+- `bucket` and `key` name the object that the event is about.
+- `source` names what made the event, for example `s3_api` for a client request.
+- `occurred_at` is the time of the event, in Unix seconds.
+- `payload` holds the facts of the kind, for example the size, the storage type and the ETag of an upload.
+
+The body does not hold the delivery state of the event (its status, its attempts, its claim or its last error). The last error of a row can name the host of another destination, so the proxy never sends it to a receiver. The outbox API and the Event log page show the delivery state.
 
 ## Slack format
 

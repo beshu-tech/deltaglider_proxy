@@ -2,7 +2,7 @@
  * QA pass, Event Delivery on the new interface (?ui=next), against a real proxy and a local HTTP
  * receiver (scripts/qa-e2e.sh, bootstrap mode). Nightly; it skips itself without QA_REGRESSION=1.
  *
- * An upload reaches the receiver as a deltaglider.event.v1 POST with the configured header (the
+ * An upload reaches the receiver as a deltaglider.event.v2 POST with the configured header (the
  * server signs nothing, so the header is the receiver's only proof). With delivery off, an upload
  * reaches nobody. A 500 answer fails the event, the Event Log shows it as Failed, and Requeue sends
  * it again. The proxy has no Test Delivery route, so there is no test of one.
@@ -157,7 +157,7 @@ test('an upload reaches the receiver with its header; with delivery off nothing 
   await expect.poll(() => keysAt('/ok'), { timeout: 30_000 }).toContain('a.txt');
   const a = received.find((r) => r.body.event?.key === 'a.txt')!;
   expect(a.auth).toBe(TOKEN);
-  expect(a.body.schema).toBe('deltaglider.event.v1');
+  expect(a.body.schema).toBe('deltaglider.event.v2');
   expect(a.body.event).toMatchObject({ kind: 'ObjectCreated', bucket: BUCKET, key: 'a.txt' });
 
   // Off: the upload reaches nobody. Then on: a later upload arrives, and nothing waits behind it.

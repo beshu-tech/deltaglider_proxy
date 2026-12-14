@@ -61,10 +61,44 @@ pub(crate) const LISTENER_CURSOR_STALE_SECS: i64 = 60 * 60;
 /// event replication hasn't consumed). 24h matches the default delivered window.
 const FAILED_ROW_MAX_AGE_SECS: i64 = 24 * 60 * 60;
 
+/// The schema id of the webhook body.
+pub const WEBHOOK_SCHEMA: &str = "deltaglider.event.v2";
+
+/// The webhook body: `{schema, event}`.
 #[derive(Debug, Clone, Serialize)]
 pub struct EventWebhookPayload<'a> {
     pub schema: &'static str,
-    pub event: &'a EventOutboxRecord,
+    pub event: WebhookEvent<'a>,
+}
+
+/// The facts of one event that a receiver gets. Its own struct, so a field
+/// added to the outbox row (delivery state) never reaches a receiver.
+#[derive(Debug, Clone, Serialize)]
+pub struct WebhookEvent<'a> {
+    pub id: i64,
+    pub kind: &'a str,
+    pub bucket: &'a str,
+    pub key: &'a str,
+    pub source: &'a str,
+    pub occurred_at: i64,
+    pub payload: &'a Value,
+}
+
+impl<'a> EventWebhookPayload<'a> {
+    pub fn of(event: &'a EventOutboxRecord) -> Self {
+        Self {
+            schema: WEBHOOK_SCHEMA,
+            event: WebhookEvent {
+                id: event.id,
+                kind: &event.kind,
+                bucket: &event.bucket,
+                key: &event.key,
+                source: &event.source,
+                occurred_at: event.occurred_at,
+                payload: &event.payload,
+            },
+        }
+    }
 }
 
 #[dynosaur::dynosaur(pub DynEventDeliveryClient = dyn(box) EventDeliveryClient)]
@@ -506,11 +540,7 @@ pub(crate) fn post_request(event: &EventOutboxRecord, target: &DeliveryTarget) -
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
-            body: serde_json::to_value(EventWebhookPayload {
-                schema: "deltaglider.event.v1",
-                event,
-            })
-            .unwrap_or(Value::Null),
+            body: serde_json::to_value(EventWebhookPayload::of(event)).unwrap_or(Value::Null),
         },
         Post::SlackWebhook { url } => PostRequest {
             url: url.clone(),
@@ -1995,6 +2025,39 @@ mod tests {
         assert!(db.event_deliveries_for_many(&[]).unwrap().is_empty());
     }
 
+    /// The webhook body holds the event facts only: no delivery state, so the
+    /// last error of another destination never reaches a receiver.
+    #[test]
+    fn the_webhook_body_holds_the_event_facts_only() {
+        let row = EventOutboxRecord {
+            id: 7,
+            kind: "ObjectCreated".into(),
+            bucket: "releases".into(),
+            key: "app.zip".into(),
+            source: "s3".into(),
+            occurred_at: 100,
+            payload: json!({ "size": 1 }),
+            status: STATUS_PENDING.into(),
+            attempts: 3,
+            next_attempt_at: Some(200),
+            claimed_by: Some("node-a".into()),
+            claimed_at: Some(150),
+            delivered_at: None,
+            last_error: Some("https://cnry-other-host/<redacted>: HTTP 500".into()),
+            created_at: 90,
+        };
+        let target = DeliveryTarget::new(&hook("ops", "https://hooks.example.com/in")).unwrap();
+        let body = post_request(&row, &target).body;
+        assert_eq!(body["schema"], "deltaglider.event.v2");
+        let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(keys(&body), ["event", "schema"]);
+        assert_eq!(
+            keys(&body["event"]),
+            ["bucket", "id", "key", "kind", "occurred_at", "payload", "source"]
+        );
+        assert!(!body.to_string().contains("cnry-other-host"), "{body}");
+    }
+
     #[test]
     fn delivery_targets_truth_table() {
         let rec = |kind: EventKind| EventOutboxRecord {
@@ -2287,7 +2350,7 @@ mod tests {
         for payload in [first, second] {
             assert_eq!(payload["token"].as_str(), Some("secret"));
             let payload = &payload["payload"];
-            assert_eq!(payload["schema"].as_str(), Some("deltaglider.event.v1"));
+            assert_eq!(payload["schema"].as_str(), Some(WEBHOOK_SCHEMA));
             assert_eq!(payload["event"]["id"].as_i64(), Some(id));
             assert_eq!(payload["event"]["kind"].as_str(), Some("ObjectCreated"));
             assert_eq!(payload["event"]["key"].as_str(), Some("webhook"));

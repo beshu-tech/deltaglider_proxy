@@ -65,7 +65,7 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
             style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 14, maxWidth: 280 }}
           />
         </FormField>
-        <FormField label="Type" yamlPath={`${yamlBase}.type`} helpText="Webhook posts the deltaglider.event.v1 JSON envelope. Slack posts a chat message.">
+        <FormField label="Type" yamlPath={`${yamlBase}.type`} helpText="Webhook posts the deltaglider.event.v2 JSON envelope. Slack posts a chat message.">
           <Radio.Group
             aria-label="Destination type"
             value={row.type}

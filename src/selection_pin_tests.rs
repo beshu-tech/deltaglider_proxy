@@ -346,7 +346,18 @@ mod events {
         if body.get("schema").is_some() {
             assert_eq!(
                 body,
-                &json!({ "schema": "deltaglider.event.v1", "event": event }),
+                &json!({
+                    "schema": "deltaglider.event.v2",
+                    "event": {
+                        "id": event.id,
+                        "kind": event.kind,
+                        "bucket": event.bucket,
+                        "key": event.key,
+                        "source": event.source,
+                        "occurred_at": event.occurred_at,
+                        "payload": event.payload,
+                    },
+                }),
                 "raw envelope"
             );
             return "raw".into();

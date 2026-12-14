@@ -331,7 +331,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
         <SectionHeader
           icon={<ApiOutlined />}
           title="Destinations"
-          description="Each destination gets the events of the objects it selects. A webhook gets the deltaglider.event.v1 JSON envelope; Slack gets a chat message. An event is marked delivered after every destination that selects it returns 2xx."
+          description="Each destination gets the events of the objects it selects. A webhook gets the deltaglider.event.v2 JSON envelope; Slack gets a chat message. An event is marked delivered after every destination that selects it returns 2xx."
         />
         <RowListEditor<DestinationRow>
           items={form.destinations}
