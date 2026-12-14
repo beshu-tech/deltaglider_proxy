@@ -220,6 +220,31 @@ impl JobStore<'_> {
         Ok(rows)
     }
 
+    /// The newest one-off of `kind` on `bucket` that the browser session
+    /// `owner` started with `request_id` (any status): a repeated start.
+    pub fn oneoff_by_request(
+        &self,
+        kind: &str,
+        bucket: &str,
+        owner: &str,
+        request_id: &str,
+    ) -> Result<Option<JobRun>, ConfigDbError> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {RUN_COLUMNS} FROM job_runs
+                      WHERE {ONEOFF} AND kind = ?1 AND bucket = ?2
+                        AND json_extract(params, '$.owner_session') = ?3
+                        AND json_extract(params, '$.request_id') = ?4
+                      ORDER BY id DESC LIMIT 1"
+                ),
+                params![kind, bucket, owner, request_id],
+                row_to_run,
+            )
+            .optional()?)
+    }
+
     /// The bucket's active one-off that holds it.
     pub fn oneoff_holder_of_bucket(&self, bucket: &str) -> Result<Option<JobRun>, ConfigDbError> {
         Ok(self

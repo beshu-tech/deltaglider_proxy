@@ -95,12 +95,14 @@ export function pendingTitle(n: number, time: string): string {
   return `${objects(n)} will be deleted at ${time}`;
 }
 
-/**
- * The job of a start that got no answer: the one waiting delete made since the press, of `count` objects
- * when the server counted them yet.
- * Null when none or more than one match (then the state stays unknown).
- */
-export function startedJob(jobs: readonly MaintenanceJobView[], a: { since: number; count: number; now: number }): MaintenanceJobView | null {
-  const found = pendingDeletes(jobs, a.now).filter((j) => j.created_at >= a.since && (j.objects_total === null || j.objects_total === a.count));
-  return found.length === 1 ? found[0] : null;
+/** A random id of one press of Delete: the server gives a repeated start with it the same job. */
+export function newRequestId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** The job of a start that got no answer: this session's delete job of the same request id. No clock compare. */
+export function startedJob(jobs: readonly MaintenanceJobView[], requestId: string): MaintenanceJobView | null {
+  return jobs.find((j) => j.kind === 'delete' && j.own === true && j.request_id === requestId) ?? null;
 }

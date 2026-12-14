@@ -117,3 +117,111 @@ test('another session\'s waiting delete gets no notice, and Ctrl+Z does not canc
   await user.click(screen.getByText('poll'));
   expect(await within(screen.getByRole('status')).findByText(/^1 object will be deleted at /)).toBeInTheDocument();
 });
+
+const starts = () => http.calls.filter((c: RecordedRequest) => c.method === 'POST' && c.path === '/_/api/admin/jobs');
+const requestIdOf = (c: RecordedRequest) => (c.body as { params: { request_id?: string } }).params.request_id;
+
+function TwoDeletes() {
+  const toast = useToast();
+  const { start } = useDelayedDelete({ toast, refresh: () => {}, onSignIn: () => {} });
+  return (
+    <>
+      <button onClick={() => void start('releases', [{ key: 'a.txt' }])}>delete A</button>
+      <button onClick={() => void start('releases', [{ key: 'b.txt' }])}>delete B</button>
+    </>
+  );
+}
+
+test('a start with no answer never takes the job of an earlier delete', async () => {
+  render(
+    <ToastProvider>
+      <TwoDeletes />
+    </ToastProvider>,
+  );
+  const user = userEvent.setup();
+  const region = screen.getByRole('status');
+  await user.click(screen.getByText('delete A'));
+  await within(region).findByRole('button', { name: 'Undo' });
+  const a = requestIdOf(starts()[0]);
+  // B's start never reached the server: the bucket lists only A's job, made a moment ago.
+  http.on('POST', '/_/api/admin/jobs', json({ error: 'bad gateway' }, 502));
+  http.on('GET', BUCKET_STATUS, json({ active: null, writes_blocked: false, bulk: [waiting({ request_id: a })] }));
+  await user.click(screen.getByText('delete B'));
+  expect(await within(region).findByText('The server did not answer, so the delete may or may not run')).toBeInTheDocument();
+  expect(within(region).queryByRole('button', { name: 'Undo' })).toBeNull();
+  await user.keyboard('{Control>}z{/Control}');
+  expect(cancels()).toHaveLength(0);
+  expect(requestIdOf(starts()[1])).not.toBe(a);
+});
+
+test('a start with no answer finds its job by request id even when the clocks disagree', async () => {
+  http.on('POST', '/_/api/admin/objects/jobs/8/cancel', json({ status: 'cancelled' }));
+  http.on('POST', '/_/api/admin/jobs', json({ error: 'gateway timeout' }, 504));
+  // The server clock is far behind: B's job looks old; another own job looks new.
+  http.on('GET', BUCKET_STATUS, (req) => {
+    void req;
+    const b = requestIdOf(starts()[0]);
+    return json({
+      active: null, writes_blocked: false,
+      bulk: [waiting({ id: 9, request_id: 'other-press', created_at: nowSecs() }), waiting({ id: 8, request_id: b, created_at: nowSecs() - 3600 })],
+    });
+  });
+  render(
+    <ToastProvider>
+      <TwoDeletes />
+    </ToastProvider>,
+  );
+  const user = userEvent.setup();
+  const region = screen.getByRole('status');
+  await user.click(screen.getByText('delete B'));
+  await user.click(await within(region).findByRole('button', { name: 'Undo' }));
+  expect(await within(region).findByText('Delete undone')).toBeInTheDocument();
+  expect(http.calls.filter((c: RecordedRequest) => c.path.endsWith('/cancel')).map((c) => c.path)).toEqual(['/_/api/admin/objects/jobs/8/cancel']);
+});
+
+test('Retry after no answer sends the same request id, so the server makes no second job', async () => {
+  http.on('POST', '/_/api/admin/jobs', json({ error: 'bad gateway' }, 502));
+  http.on('GET', BUCKET_STATUS, json({ active: null, writes_blocked: false, bulk: [] }));
+  render(
+    <ToastProvider>
+      <TwoDeletes />
+    </ToastProvider>,
+  );
+  const user = userEvent.setup();
+  const region = screen.getByRole('status');
+  await user.click(screen.getByText('delete A'));
+  await user.click(await within(region).findByRole('button', { name: 'Retry' }));
+  await vi.waitFor(() => expect(starts()).toHaveLength(2));
+  expect(requestIdOf(starts()[1])).toBe(requestIdOf(starts()[0]));
+  expect(requestIdOf(starts()[0])).toMatch(/^[0-9a-f]{32}$/);
+});
+
+test('a Retry that the server answers with the first job keeps the first press\'s deadline', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const pressed = Date.now();
+  http.on('POST', '/_/api/admin/jobs', json({ error: 'bad gateway' }, 502));
+  http.on('GET', BUCKET_STATUS, json({ active: null, writes_blocked: false, bulk: [] }));
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: waiting({ status: 'completed', objects_done: 1, finished_at: nowSecs() }) }));
+  const shown: string[] = [];
+  function Spy() {
+    const show = useToast();
+    const { start } = useDelayedDelete({ toast: (t) => { shown.push(`${t.title}${t.action ? ` [${t.action.label}]` : ''}`); show(t); }, refresh: () => {}, onSignIn: () => {} });
+    return <button onClick={() => void start('releases', [{ key: 'a.txt' }])}>delete</button>;
+  }
+  render(
+    <ToastProvider>
+      <Spy />
+    </ToastProvider>,
+  );
+  const user = userEvent.setup();
+  const region = screen.getByRole('status');
+  await user.click(screen.getByText('delete'));
+  const retry = await within(region).findByRole('button', { name: 'Retry' });
+  // The first start did reach the server; the Retry comes after that job's delay.
+  vi.setSystemTime(pressed + 11_000);
+  http.on('POST', '/_/api/admin/jobs', json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 10 }, 200));
+  await user.click(retry);
+  expect(await within(region).findByText('1 object deleted')).toBeInTheDocument();
+  expect(shown.filter((t) => t.endsWith('[Undo]'))).toEqual([]);
+  vi.useRealTimers();
+});

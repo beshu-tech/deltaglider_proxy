@@ -235,6 +235,7 @@ test('a row delete starts a delayed job with the ETag; the row goes at once and 
     params: {
       bucket: 'releases', prefixes: [], keys: ['a.txt'], expected: 1, delay_secs: 10,
       etags: { 'a.txt': '"e-a"' }, modified: { 'a.txt': Date.parse('2026-12-01T10:00:00.000Z') },
+      request_id: expect.stringMatching(/^[0-9a-f]{32}$/),
     },
   });
   expect(row('a.txt')).toBeNull();
@@ -320,9 +321,10 @@ const waitingJob = (over: Record<string, unknown> = {}) => ({
   not_before: Math.floor(Date.now() / 1000) + 10, created_at: Math.floor(Date.now() / 1000), started_at: null, finished_at: null, ...over,
 });
 
-test.each([502, 504])('a start answered %i is not a refusal: this session\'s waiting job settles it, and Undo works', async (status) => {
+test.each([502, 504])('a start answered %i is not a refusal: this session\'s job of the same request id settles it, and Undo works', async (status) => {
   http.on('POST', '/_/api/admin/jobs', json({ error: 'bad gateway' }, status));
-  http.on('GET', BUCKET_STATUS, json({ active: null, writes_blocked: false, bulk: [waitingJob()] }));
+  const requestId = () => (deleteStarts()[0].body as { params: { request_id: string } }).params.request_id;
+  http.on('GET', BUCKET_STATUS, () => json({ active: null, writes_blocked: false, bulk: [waitingJob({ request_id: requestId() })] }));
   http.on('POST', '/_/api/admin/objects/jobs/7/cancel', json({ status: 'cancelled' }));
   show(DELETER);
   const user = userEvent.setup();

@@ -105,6 +105,8 @@ interface DeleteJobRequest {
   etags?: Record<string, string>;
   /** The LastModified seen (unix ms) for some of `keys`: with the ETag it names the version that may go. */
   modified?: Record<string, number>;
+  /** A random id of this press: a repeated start with it gets the job of the first start. */
+  request_id?: string;
 }
 
 /**

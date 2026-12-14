@@ -493,6 +493,21 @@ pub struct DeleteJobRequest {
     /// the ETag it names the version, so a same-bytes rewrite is kept.
     #[serde(default)]
     pub modified: std::collections::BTreeMap<String, i64>,
+    /// The browser's random id of this press: a repeated start with it (a
+    /// Retry after no answer) gets the job of the first start.
+    #[serde(default)]
+    pub request_id: Option<String>,
+}
+
+/// The longest request id of a delete start.
+const MAX_REQUEST_ID_LEN: usize = 64;
+
+/// Pure: a request id is 1-64 characters of `A-Z a-z 0-9 - _`.
+fn valid_request_id(id: &str) -> bool {
+    (1..=MAX_REQUEST_ID_LEN).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// The answer of a job start: the run id, and its id in the jobs API.
@@ -566,6 +581,11 @@ pub(crate) async fn start_delete_job(
             )));
         }
     }
+    if let Some(id) = req.request_id.as_deref().filter(|id| !valid_request_id(id)) {
+        return Err(AdminError::invalid(format!(
+            "request_id '{id}' is not 1-{MAX_REQUEST_ID_LEN} characters of A-Z, a-z, 0-9, - and _"
+        )));
+    }
     let actor = BulkActor::for_session(state, session)?;
     for prefix in &req.prefixes {
         // Never the whole bucket, and only a folder.
@@ -602,10 +622,12 @@ pub(crate) async fn start_delete_job(
         modified: req.modified,
         listed_backend_time,
         owner_session: Some(owner.0.clone()),
+        request_id: req.request_id.clone(),
     };
     let not_before = (req.delay_secs > 0)
         .then(|| crate::config_db::job_store::current_unix_seconds() + req.delay_secs as i64);
-    let job_id = create_bulk_job(
+    let repeat = req.request_id.as_deref().map(|id| (owner.0.as_str(), id));
+    let job_id = match create_bulk_job_once(
         state,
         job::KIND,
         &bucket,
@@ -613,8 +635,17 @@ pub(crate) async fn start_delete_job(
         &params,
         &actor,
         not_before,
+        repeat,
     )
-    .await?;
+    .await?
+    {
+        Created::New(id) => id,
+        Created::Repeat { id, not_before } => {
+            // The same press again: its job (200), never a second one.
+            let (_, started) = JobStarted::accepted_not_before(id, not_before);
+            return Ok((StatusCode::OK, started));
+        }
+    };
     info!(
         "bulk delete job #{job_id} on '{}': {} folders, {} objects, delay {} s, by {}",
         &*bucket,
@@ -721,6 +752,35 @@ async fn create_bulk_job(
     actor: &BulkActor,
     not_before: Option<i64>,
 ) -> Result<i64, AdminError> {
+    match create_bulk_job_once(state, kind, bucket, phase, params, actor, not_before, None).await? {
+        Created::New(id) => Ok(id),
+        Created::Repeat { id, .. } => Ok(id),
+    }
+}
+
+/// A job start: a new job, or the job of an earlier start with the same request id.
+enum Created {
+    New(i64),
+    /// The earlier job: its id and its `not_before` while it waits.
+    Repeat {
+        id: i64,
+        not_before: Option<i64>,
+    },
+}
+
+/// [`create_bulk_job`], unless `repeat` (owner session, request id) names an
+/// earlier job; the look-up and the insert hold one lock of the jobs DB.
+#[allow(clippy::too_many_arguments)]
+async fn create_bulk_job_once(
+    state: &Arc<crate::api::admin::AdminState>,
+    kind: &str,
+    bucket: &str,
+    phase: &str,
+    params: &impl Serialize,
+    actor: &BulkActor,
+    not_before: Option<i64>,
+    repeat: Option<(&str, &str)>,
+) -> Result<Created, AdminError> {
     let params = serde_json::to_string(params).expect("params serialize");
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
     let (bucket, now) = (
@@ -728,6 +788,14 @@ async fn create_bulk_job(
         crate::config_db::job_store::current_unix_seconds(),
     );
     let db = db.lock().await;
+    if let Some((owner, id)) = repeat {
+        if let Some(j) = db.jobs().oneoff_by_request(kind, &bucket, owner, id)? {
+            return Ok(Created::Repeat {
+                id: j.id,
+                not_before: j.not_before(),
+            });
+        }
+    }
     let created = match not_before {
         Some(at) => db.jobs().oneoff_create_not_before(
             kind,
@@ -746,7 +814,7 @@ async fn create_bulk_job(
     let job_id =
         created.ok_or_else(|| AdminError::conflict(format!("the {kind} job was refused")))?;
     crate::maintenance::wake_workers(&state.s3_state.maintenance_notify);
-    Ok(job_id)
+    Ok(Created::New(job_id))
 }
 
 /// The browser job `id` if the session may see it: its owner, an admin or

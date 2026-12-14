@@ -81,6 +81,10 @@ pub struct DeleteParams {
     /// job: only that session sees the job as its own (notice, Undo).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_session: Option<String>,
+    /// The browser's id of the press that started the job: a repeated
+    /// start with it gets this job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 impl DeleteParams {
@@ -546,6 +550,7 @@ mod tests {
                 modified: [("b.txt".to_string(), 1_700_000_000_123)].into(),
                 listed_backend_time: true,
                 owner_session: None,
+                request_id: None,
             };
             assert_eq!(
                 parse_params(&serde_json::to_string(&p).unwrap()).unwrap(),

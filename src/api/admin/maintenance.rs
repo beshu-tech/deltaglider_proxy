@@ -69,6 +69,10 @@ pub struct MaintenanceJobView {
     /// browser offer its notice and Undo. Set only by the bucket status.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own: Option<bool>,
+    /// The browser's id of the press that started an own job: how a start
+    /// that got no answer finds its job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
     // NO `last_error` here: this view is readable by non-admin browser
     // sessions, and worker errors can embed object keys + raw backend
     // error strings. The busy banner needs status/phase/counts only;
@@ -105,6 +109,7 @@ impl From<JobRun> for MaintenanceJobView {
             writes_blocked: None,
             may_cancel: None,
             own: None,
+            request_id: None,
             triggered_by: Some(j.origin),
             not_before,
             created_at: j.created_at,
@@ -823,25 +828,31 @@ fn bulk_job_views(
     jobs.into_iter()
         .filter(|j| crate::maintenance::principal::may_cancel(viewer, j.params.as_deref()))
         .map(|j| {
-            let own = owner.is_some() && started_by(&j).as_deref() == owner;
+            let stored = stored_start(&j);
+            let own = owner.is_some() && stored.owner_session.as_deref() == owner;
             MaintenanceJobView {
                 may_cancel: Some(true),
                 own: Some(own),
+                request_id: stored.request_id.filter(|_| own),
                 ..MaintenanceJobView::from(j)
             }
         })
         .collect()
 }
 
-/// The owner tag of the session that started a browser job, if stored.
-fn started_by(j: &JobRun) -> Option<String> {
-    #[derive(Deserialize)]
-    struct Stored {
-        owner_session: Option<String>,
-    }
-    serde_json::from_str::<Stored>(j.params.as_deref()?)
-        .ok()?
-        .owner_session
+/// Who started a browser job, as its params store it: the owner tag of the
+/// session and the request id of the press (both absent in an older row).
+#[derive(Default, Deserialize)]
+struct StoredStart {
+    owner_session: Option<String>,
+    request_id: Option<String>,
+}
+
+fn stored_start(j: &JobRun) -> StoredStart {
+    j.params
+        .as_deref()
+        .and_then(|p| serde_json::from_str(p).ok())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -888,6 +899,7 @@ mod delete_view_tests {
                 modified: Default::default(),
                 listed_backend_time: false,
                 owner_session: session.map(String::from),
+                request_id: None,
             })
             .unwrap(),
         );

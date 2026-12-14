@@ -6,7 +6,7 @@ import type { MaintenanceJobView } from '../maintenanceStatus';
 import { metaKeyLabel } from '../platform';
 import type { S3Object } from '../types';
 import {
-  UNDO_DELAY_SECS, deletedTitle, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
+  UNDO_DELAY_SECS, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
   undoFailedTitle, undoTitle, type UndoResult,
 } from './delayedDelete';
 
@@ -29,6 +29,9 @@ interface Options {
 const LOOK_MS = 1_000;
 /** Looks at a job before its outcome counts as unknown. */
 const MAX_LOOKS = 120;
+
+/** One press of Delete: its request id and the time of the press. */
+type Press = { id: string; at: number };
 
 /** A hidden row: `wait` while its job waits or runs (with the version sent), `done` until the next listing. */
 type Hidden = { state: 'wait'; etag?: string; modified?: number } | { state: 'done' };
@@ -219,9 +222,12 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
     [toast, undoToast, follow],
   );
 
-  /** Delete `targets` of `bucket` with Undo. Resolves once the job started, or did not. */
+  /**
+   * Delete `targets` of `bucket` with Undo. Resolves once the job started, or did not. A Retry of a start that may
+   * have reached the server sends the same `press`: the server answers its first job, whose deadline is the first press's.
+   */
   const start = useCallback(
-    async (bucket: string, targets: DeleteTarget[]): Promise<boolean> => {
+    async (bucket: string, targets: DeleteTarget[], press: Press = { id: newRequestId(), at: Date.now() }): Promise<boolean> => {
       const ids = targets.map((t) => idOf(bucket, t.key));
       const etags: Record<string, string> = {};
       const modified: Record<string, number> = {};
@@ -233,8 +239,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
       const byId = new Map(targets.map((t) => [idOf(bucket, t.key), t]));
       mark(ids, (id) => ({ state: 'wait', etag: byId.get(id)?.etag, modified: modifiedMs(byId.get(id)?.lastModified) }));
       // The server runs the job UNDO_DELAY_SECS after it got the start, so this clock's deadline is never late.
-      const pressed = Date.now();
-      const deadline = pressed + UNDO_DELAY_SECS * 1000;
+      const deadline = press.at + UNDO_DELAY_SECS * 1000;
       try {
         const started = await startDeleteJob({
           bucket,
@@ -244,6 +249,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
           delay_secs: UNDO_DELAY_SECS,
           etags,
           modified,
+          request_id: press.id,
         });
         if (started.not_before === undefined) {
           // An older server ignores the delay: there is nothing to undo.
@@ -255,9 +261,9 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
       } catch (e) {
         const kind = sendFailure(e, navigator.onLine);
         if (kind === 'unknown') {
-          // No verdict: the server may hold the job. This session's waiting deletes settle it.
+          // No verdict: the server may hold the job. Only this press's request id finds it.
           const found = await getBucketMaintenance(bucket)
-            .then(({ bulk }) => startedJob(bulk ?? [], { since: Math.floor(pressed / 1000) - 1, count: targets.length, now: Math.floor(Date.now() / 1000) }))
+            .then(({ bulk }) => startedJob(bulk ?? [], press.id))
             .catch(() => null);
           if (found) {
             track(bucket, found.id, ids, targets.length, deadline, deletedTitle(targets.length));
@@ -268,7 +274,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
         } else mark(ids, null);
         toast({
           title: notSentTitle(kind, e),
-          action: kind === 'expired' ? { label: 'Sign In…', onAction: onSignIn } : { label: 'Retry', onAction: () => void start(bucket, targets) },
+          action: kind === 'expired' ? { label: 'Sign In…', onAction: onSignIn } : { label: 'Retry', onAction: () => void start(bucket, targets, kind === 'refused' ? undefined : press) },
         });
         return false;
       }

@@ -199,6 +199,65 @@ async fn only_the_session_that_started_a_delete_sees_it_as_its_own() {
     );
 }
 
+/// The bucket status `bulk` list as `client`: `(job id, request_id)` per job.
+async fn bulk_request_ids(client: &reqwest::Client, ep: &str, bucket: &str) -> Vec<(i64, Value)> {
+    let v: Value = client
+        .get(format!("{ep}/_/api/admin/jobs/bucket/{bucket}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    v["bulk"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no bulk list: {v}"))
+        .iter()
+        .map(|j| (j["id"].as_i64().unwrap(), j["request_id"].clone()))
+        .collect()
+}
+
+/// A start carries the browser's request id: a repeat of it (a Retry after
+/// no answer) gets the job of the first start, never a second job; the job
+/// view gives the id back to its own session only.
+#[tokio::test]
+async fn a_repeated_request_id_gets_the_first_job() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    let other_admin = admin_http_client(&ep).await;
+    put(&http, &ep, bucket, "a.txt", b"x".to_vec()).await;
+    let params =
+        json!({ "bucket": bucket, "keys": ["a.txt"], "delay_secs": 60, "request_id": "press-1" });
+    let (first, not_before) = start_delayed_ok(&admin, &ep, params.clone()).await;
+    let (status, again) = start_delayed(&admin, &ep, params.clone()).await;
+    assert_eq!(status, 200, "a repeat answers the job it made: {again}");
+    assert_eq!(again["job_id"], first, "{again}");
+    assert_eq!(again["not_before"], not_before, "{again}");
+    assert_eq!(
+        bulk_request_ids(&admin, &ep, bucket).await,
+        [(first, json!("press-1"))]
+    );
+    // Another session's id is its own: the same text makes another job.
+    let (second, _) = start_delayed_ok(&other_admin, &ep, params).await;
+    assert_ne!(second, first);
+    assert_eq!(
+        bulk_request_ids(&admin, &ep, bucket).await,
+        [(first, json!("press-1")), (second, Value::Null)]
+    );
+    for bad in ["", "has space", &"x".repeat(65)] {
+        let (status, body) = start_delayed(
+            &admin,
+            &ep,
+            json!({ "bucket": bucket, "keys": ["a.txt"], "request_id": bad }),
+        )
+        .await;
+        assert_eq!(status, 400, "request_id {bad:?}: {body}");
+    }
+}
+
 /// The start validates the delay: a delay above the limit is refused, and a
 /// delay answers the time before which the job does not run.
 #[tokio::test]

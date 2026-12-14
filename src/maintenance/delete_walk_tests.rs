@@ -75,6 +75,7 @@ impl Env {
             modified: Default::default(),
             listed_backend_time: false,
             owner_session: None,
+            request_id: None,
         };
         let db = self.db.lock().await;
         let id = db

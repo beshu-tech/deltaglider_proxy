@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { ApiError } from '../errorHandling';
 import {
-  UNDO_DELAY_SECS, UNDO_MAX_OBJECTS, deletedTitle, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob, undoable, undoFailedTitle, undoTitle,
+  UNDO_DELAY_SECS, UNDO_MAX_OBJECTS, deletedTitle, notSentTitle, pendingDeletes, newRequestId, pendingTitle, resultTitle, sendFailure, settled, startedJob, undoable, undoFailedTitle, undoTitle,
 } from '../next/delayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 
@@ -87,11 +87,22 @@ describe('delete with Undo', () => {
     expect(pendingTitle(3, '10:00:00')).toBe('3 objects will be deleted at 10:00:00');
   });
 
-  test('a start with no answer is settled by the queued job of the same count made since the press', () => {
-    const jobs = [job({ id: 7, objects_total: 2, created_at: 100 }), job({ id: 8, objects_total: 3, created_at: 100 }), job({ id: 9, objects_total: 2, created_at: 90 })];
-    expect(startedJob(jobs, { since: 100, count: 2, now: 101 })?.id).toBe(7);
-    expect(startedJob(jobs, { since: 101, count: 2, now: 101 })).toBeNull();
-    expect(startedJob([...jobs, job({ id: 10, objects_total: 2, created_at: 100 })], { since: 100, count: 2, now: 101 })).toBeNull();
-    expect(startedJob([job({ id: 11, objects_total: null, created_at: 100 })], { since: 100, count: 2, now: 101 })?.id).toBe(11);
+  test('a start with no answer is settled only by its own job of the same request id, whatever the clocks say', () => {
+    const jobs = [
+      job({ id: 7, request_id: 'r-a', created_at: 100 }), job({ id: 8, request_id: 'r-b', created_at: 10 }),
+      job({ id: 9, request_id: 'r-c', own: false }), job({ id: 10, request_id: 'r-d', status: 'running' }), job({ id: 11, request_id: 'r-e', kind: 'copy' }),
+    ];
+    expect(startedJob(jobs, 'r-b')?.id).toBe(8);
+    expect(startedJob(jobs, 'r-a')?.id).toBe(7);
+    expect(startedJob(jobs, 'r-c')).toBeNull();
+    expect(startedJob(jobs, 'r-d')?.id).toBe(10);
+    expect(startedJob(jobs, 'r-e')).toBeNull();
+    expect(startedJob(jobs, 'r-none')).toBeNull();
+  });
+
+  test('a request id is 32 hex characters, new on each press', () => {
+    const a = newRequestId();
+    expect(a).toMatch(/^[0-9a-f]{32}$/);
+    expect(newRequestId()).not.toBe(a);
   });
 });

@@ -45,6 +45,8 @@ export interface MaintenanceJobView {
    * cancel every job, but the notice and Undo are only for its own.
    */
   own?: boolean;
+  /** The browser's id of the press that started an own delete job (only the bucket status sends it). */
+  request_id?: string;
   // No last_error: this projection is readable by non-admin browser
   // sessions; error detail is admin-tier only (the jobs API).
   triggered_by: string | null;
