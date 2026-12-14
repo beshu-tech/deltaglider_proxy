@@ -1225,12 +1225,16 @@ test.describe('Objects states', () => {
     await page.goto(`/_/browse/${BUCKET}/docs/?ui=next`);
     const head = () => s3.head(`/${BUCKET}/docs/${encodeURIComponent('überblick 概要.txt')}`).then((r) => r.status());
     await page.getByRole('button', { name: 'überblick 概要.txt Menu' }).click();
+    const started = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/_/api/admin/jobs');
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    const job = (await (await started).json()) as { job_id: number };
     await expect(page.getByRole('status').getByText('1 object deleted')).toBeVisible({ timeout: 10_000 });
     await page.keyboard.press('ControlOrMeta+z');
     await expect(page.getByRole('status').getByText('Delete undone')).toBeVisible({ timeout: 10_000 });
     await expect(main.getByRole('link', { name: 'überblick 概要.txt' })).toBeVisible();
-    await page.waitForTimeout(12_000);
+    // The server job ends cancelled (a terminal state: it never starts), not merely later than the wait.
+    const jobStatus = async () => ((await (await page.request.get(`/_/api/admin/objects/jobs/${job.job_id}`)).json()) as { job: { status: string } }).job.status;
+    await expect.poll(jobStatus, { timeout: 15_000, message: 'the undone delete job' }).toBe('cancelled');
     expect(await head(), 'an undone delete never runs').toBe(200);
 
     // Delete from a row menu: focus goes to a row of the list, never to the page body.
@@ -2526,6 +2530,7 @@ test.describe('Dashboard', () => {
         await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
         await page.setViewportSize({ width, height: 800 });
         const tag = `${theme}-${width}`;
+        await page.clock.install();
         await growingMetrics(page);
         await signIn(page, DASHBOARD);
         await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible({ timeout: 30_000 });
@@ -2536,8 +2541,11 @@ test.describe('Dashboard', () => {
         await expect(page.getByText('Waiting for data: the charts start after two more samples')).toBeVisible();
         await expect(page.getByRole('heading', { level: 2, name: 'Savings by Bucket' }).or(page.getByText(/Usage figures need|^No buckets$/))).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `dashboard-waiting-${tag}`);
-        // Three scrapes at 5 s: the charts and their hidden tables.
-        await expect(page.getByRole('table', { name: 'Cache Lookups' })).toBeAttached({ timeout: 30_000 });
+        // Three scrapes at 5 s: the charts and their hidden tables. Page time moves 5 s per step.
+        await expect(async () => {
+          await page.clock.fastForward(5_000);
+          await expect(page.getByRole('table', { name: 'Cache Lookups' })).toBeAttached({ timeout: 1_000 });
+        }).toPass({ timeout: 30_000 });
         await expect(page.getByRole('table', { name: 'Requests' })).toBeAttached();
         await check(page, testInfo, `dashboard-${tag}`);
         await page.getByRole('heading', { level: 2, name: 'Responses by Status' }).scrollIntoViewIfNeeded();
@@ -3483,6 +3491,7 @@ test.describe('Savings and backend health', () => {
     test.setTimeout(120_000);
     const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
     const page = await ctx.newPage();
+    await page.clock.install();
     let status: 'unreachable' | 'healthy' = 'unreachable';
     await backendHealth(page, () => status);
     await adminAt(page, `/_/browse/${SV}/?ui=next`);
@@ -3490,9 +3499,9 @@ test.describe('Savings and backend health', () => {
     await expect(banner).toBeVisible({ timeout: 30_000 });
     expect.soft(await smallTouchTargets(page), 'banner').toEqual([]);
     status = 'healthy';
-    const recovered = Date.now();
-    await expect(banner).toHaveCount(0, { timeout: 16_000 });
-    expect(Date.now() - recovered).toBeLessThanOrEqual(16_000);
+    // 15 s of page time: the banner's next look at the backends must come within it.
+    await page.clock.fastForward(15_000);
+    await expect(banner).toHaveCount(0, { timeout: 5_000 });
     await ctx.close();
   });
 
