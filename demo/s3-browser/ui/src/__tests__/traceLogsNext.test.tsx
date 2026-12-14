@@ -134,6 +134,37 @@ describe('Request Rule Tester', () => {
     expect(JSON.parse(await navigator.clipboard.readText())).not.toHaveProperty('iam');
   });
 
+  test('IAM mode, OPTIONS signed by a user: answered before the rules, no IAM verdict on the page or in the copy', async () => {
+    http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
+    http.on('GET', '/_/api/admin/users', json([{ id: 7, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [] }]));
+    http.on(
+      'POST',
+      '/_/api/admin/config/trace',
+      json({
+        ...ANSWER,
+        resolved: { ...ANSWER.resolved, method: 'OPTIONS', authenticated: true },
+        admission: { decision: 'continue' },
+        iam: { user: 'dana', allowed: true, stage: 'policy', reason: 'allow_matched', action: 'read', list_scope: null, rules: [{ id: 1, effect: 'Allow', actions: ['read'], resources: ['releases/*'], conditions: null, source: { kind: 'own' } }] },
+      }),
+    );
+    const user = userEvent.setup();
+    vi.stubGlobal('isSecureContext', true);
+    screenOf(<TraceView onSessionExpired={vi.fn()} />);
+    const sender = screen.getByRole('combobox', { name: 'Sent as' });
+    await waitFor(() => expect(within(sender).getAllByRole('option').map((o) => o.textContent)).toContain('Signed by dana'));
+    await user.selectOptions(sender, 'user:7');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Method' }), 'OPTIONS');
+    await user.type(screen.getByRole('textbox', { name: 'Bucket' }), 'releases');
+    await user.click(screen.getByRole('button', { name: 'Test Request' }));
+    const answer = screen.getByRole('status', { name: 'Test answer' });
+    expect(await within(answer).findByText('Answered before the rules')).toBeInTheDocument();
+    expect(answer).not.toHaveTextContent('Own rule');
+    expect(answer).not.toHaveTextContent('Rules of dana');
+    await user.click(screen.getByRole('button', { name: 'Copy Answer' }));
+    await waitFor(async () => expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({ admission: { decision: 'continue' } }));
+    expect(JSON.parse(await navigator.clipboard.readText())).not.toHaveProperty('iam');
+  });
+
   test('a refused test says why; a bad address keeps the button off', async () => {
     http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: null }));
     http.on('POST', '/_/api/admin/config/trace', json({ error: 'the IAM database is not confirmed yet' }, 503));

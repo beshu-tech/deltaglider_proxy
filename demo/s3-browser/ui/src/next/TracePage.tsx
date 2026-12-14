@@ -16,6 +16,7 @@ import { leafCaption } from './settingsNav';
 import {
   answerWords,
   copiedAnswer,
+  iamApplies,
   EMPTY_FORM,
   ipHint,
   NOT_CHECKED,
@@ -75,7 +76,7 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
   };
   const copy = async () => {
     if (!answer) return;
-    await writeClipboard(JSON.stringify(copiedAnswer(answer.data), null, 2));
+    await writeClipboard(JSON.stringify(copiedAnswer(answer.data, answer.query), null, 2));
     toast({ title: 'Answer copied as JSON: the request, the rule names and the decisions' });
   };
 
@@ -83,7 +84,7 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
   const ipError = shown('ip', errors.ip);
   const senders = senderOptions(mode ?? undefined, users.data ?? []);
   const words = answer ? answerWords(answer.data, mode, answer.query) : null;
-  const iamRules = answer?.data.admission.decision === 'continue' ? answer.data.iam : undefined;
+  const iamRules = answer && iamApplies(answer.data, answer.query) ? answer.data.iam : undefined;
 
   return (
     <>
