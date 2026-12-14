@@ -3,7 +3,7 @@
 import type { AdmissionBlock, AdminConfig } from '../adminApi';
 import { METHODS } from '../schemas/admissionSchema';
 import { sourceIpMatch, sourceIpProblem, sourceIpText } from '../sourceIpField';
-import { compare, exposureLines, fateLines, matchesAllKeys, matchesEveryAddress, type PublicGrant } from './admissionEffect';
+import { compare, effectKey, exposureLines, fateLines, has, matchesAllKeys, matchesEveryAddress, UNCERTAIN, type PublicGrant } from './admissionEffect';
 import { fieldSentence } from './usersView';
 
 type Action = AdmissionBlock['action'];
@@ -28,12 +28,16 @@ function actionText(a: Action): string {
 function conditionsText(b: AdmissionBlock): string {
   const m = b.match;
   const out: string[] = [];
+  // Rules the form cannot make but the API accepts: an empty value is a condition (evaluator.rs:200-201, :234-245).
+  if (m.source_ip_list?.length === 0) return 'matches no request';
   if (m.method?.length) out.push(m.method.join(', '));
   const ips = m.source_ip_list ?? [];
   if (ips.length === 1) out.push(`from ${ips[0]}`);
   else if (ips.length > 1) out.push(`from ${plural(ips.length, 'address', 'addresses')}`);
-  if (m.bucket) out.push(`bucket ${m.bucket}`);
-  if (m.path_glob) out.push(`keys ${m.path_glob}`);
+  if (m.bucket === '') out.push('only the bucket list');
+  else if (has(m.bucket)) out.push(`bucket ${m.bucket}`);
+  if (m.path_glob === '') out.push('no object key');
+  else if (has(m.path_glob)) out.push(`keys ${m.path_glob}`);
   const signed = effectiveSigned(b);
   if (signed === 'signed') out.push('signed only');
   if (signed === 'unsigned') out.push('unsigned only');
@@ -173,17 +177,17 @@ const ALL_METHODS = METHODS.length;
  */
 export function isCatchAll(b: AdmissionBlock): boolean {
   const m = b.match;
-  const methods = m.method?.map((x) => x.toUpperCase()) ?? [];
+  const methods = m.method?.map((x) => x.toUpperCase());
   const allow = actionKind(b.action) === 'allow-anonymous';
-  const everyMethod = methods.length === 0 || new Set(methods).size >= ALL_METHODS || (allow && (methods.includes('GET') || methods.includes('HEAD')));
-  const everyone = !m.source_ip_list?.length || matchesEveryAddress(m.source_ip_list);
-  const everyKey = !m.path_glob || matchesAllKeys(m.path_glob);
-  return !m.bucket && everyMethod && everyone && everyKey;
+  const everyMethod = !has(methods) || new Set(methods).size >= ALL_METHODS || (allow && (methods.includes('GET') || methods.includes('HEAD')));
+  const everyone = !has(m.source_ip_list) || matchesEveryAddress(m.source_ip_list);
+  const everyKey = !has(m.path_glob) || matchesAllKeys(m.path_glob);
+  return !has(m.bucket) && everyMethod && everyone && everyKey;
 }
 
 const WHO: Record<Signed, string> = { any: 'Every S3 request', signed: 'Every signed S3 request', unsigned: 'Every unsigned S3 request' };
-/** What the rules check, and what they skip (demo.rs:385-401, objects.rs BulkActor::for_session: an admin session is Unrestricted). */
-const SCOPE = 'S3 clients, presigned and share links, and the Objects view included. Only the bulk copy, move and delete, ZIP download and search of an admin session skip the rules';
+/** What the rules check, and what they skip (demo.rs:384-401; objects.rs:151: an admin or open-access session is Unrestricted). */
+const SCOPE = 'S3 clients, presigned and share links, and the Objects view included. Only the admin API’s object routes skip the rules for an admin session or with open access: bulk copy, move and delete jobs, ZIP download, full listing and search';
 const SETTINGS_OPEN = 'Settings stay open: request rules do not check the admin pages, so you can change the rule here';
 
 /** What a matching request gets. */
@@ -235,65 +239,97 @@ export function catchAllText(b: AdmissionBlock, below: string[], publicCount: nu
 function noBucketText(b: AdmissionBlock): string | null {
   const m = b.match;
   const methods = m.method?.map((x) => x.toUpperCase());
-  if (actionKind(b.action) !== 'allow-anonymous' || m.bucket || isCatchAll(b) || (methods && !methods.some((x) => x === 'GET' || x === 'HEAD'))) return null;
+  if (actionKind(b.action) !== 'allow-anonymous' || has(m.bucket) || m.source_ip_list?.length === 0 || isCatchAll(b) || (methods && !methods.some((x) => x === 'GET' || x === 'HEAD'))) return null;
   const who = effectiveSigned(b) === 'signed' ? 'signed reads (the proxy does not check their signature)' : 'unsigned reads';
-  const keys = m.path_glob && !matchesAllKeys(m.path_glob) ? ` of keys that match ${m.path_glob}` : '';
-  const from = m.source_ip_list?.length && !matchesEveryAddress(m.source_ip_list) ? ' from its source addresses' : '';
+  const keys = has(m.path_glob) && !matchesAllKeys(m.path_glob) ? ` of keys that match ${m.path_glob}` : '';
+  const from = has(m.source_ip_list) && !matchesEveryAddress(m.source_ip_list) ? ' from its source addresses' : '';
   return `This rule names no bucket: in every bucket, ${who}${keys}${from} get access without authentication`;
 }
 
 /** The effect of `after` replacing `before`: the sentences to confirm, or null when it gives no access and refuses nothing new. */
-function changeText(before: AdmissionBlock[], after: AdmissionBlock[], pub: PublicGrant[], block: AdmissionBlock | null): string | null {
+/** What the effect of a change depends on besides the rules: the public-access rules, and whether the proxy has open access. */
+export interface Setting {
+  pub: PublicGrant[];
+  open: boolean;
+}
+const CLOSED = (pub: PublicGrant[]): Setting => ({ pub, open: false });
+const settingOf = (s: PublicGrant[] | Setting): Setting => (Array.isArray(s) ? CLOSED(s) : s);
+
+/** The words of a change and the effect itself: a write asks again when the effect on the list it changes is another. */
+export interface Effect {
+  text: string | null;
+  key: string;
+  /** It gives access without credentials, or refuses requests that were not refused. */
+  exposes: boolean;
+}
+
+function changeEffect(before: AdmissionBlock[], after: AdmissionBlock[], s: Setting, block: AdmissionBlock | null): Effect {
   const i = block ? after.findIndex((b) => b.name === block.name) : -1;
-  const lines = [
-    block ? catchAllText(block, after.slice(i + 1).map((b) => b.name), pub.length) : null,
-    block ? noBucketText(block) : null,
-    ...exposureLines(compare(before, after, pub)),
-  ].filter((x): x is string => Boolean(x));
-  return lines.length > 0 ? lines.join('. ') : null;
+  const cmp = compare(before, after, s.pub, s.open);
+  const exposure = exposureLines(cmp);
+  const lines = [block ? catchAllText(block, after.slice(i + 1).map((b) => b.name), s.pub.length) : null, block ? noBucketText(block) : null, ...exposure].filter((x): x is string => Boolean(x));
+  const text = lines.length > 0 ? lines.join('. ') : null;
+  return { text, key: `${effectKey(cmp)}\n${text ?? ''}`, exposes: exposure.length > 0 };
 }
 
-/** The warning of Add Rule or Edit Rule on `list`, or null; an unchanged rule saves quietly. */
-export function ruleChangeText(list: AdmissionBlock[], held: AdmissionBlock | null, block: AdmissionBlock, pub: PublicGrant[]): string | null {
-  if (held && same(held, block)) return null;
+const NONE: Effect = { text: null, key: '', exposes: false };
+
+/** Add Rule or Edit Rule on `list`; an unchanged rule saves quietly. */
+export function ruleChange(list: AdmissionBlock[], held: AdmissionBlock | null, block: AdmissionBlock, s: PublicGrant[] | Setting): Effect {
+  if (held && same(held, block)) return NONE;
   const next = withRule(list, held, block);
-  return next ? changeText(list, next, pub, block) : null;
+  return next ? changeEffect(list, next, settingOf(s), block) : NONE;
 }
 
-/** True when the change gives access without authentication, or refuses requests that were not refused. */
-export function exposes(before: AdmissionBlock[], after: AdmissionBlock[], pub: PublicGrant[]): boolean {
-  return exposureLines(compare(before, after, pub)).length > 0;
+/** The warning of Add Rule or Edit Rule on `list`, or null. */
+export function ruleChangeText(list: AdmissionBlock[], held: AdmissionBlock | null, block: AdmissionBlock, s: PublicGrant[] | Setting): string | null {
+  return ruleChange(list, held, block, s).text;
 }
 
-/** The confirmation of Delete Rule: where the requests it decided go next, and what that gives access to. */
-export function deleteText(list: AdmissionBlock[], held: AdmissionBlock, pub: PublicGrant[]): string {
+/** Delete Rule: where the requests it decided go next, and what that gives access to. */
+export function deleteEffect(list: AdmissionBlock[], held: AdmissionBlock, s: PublicGrant[] | Setting): Effect {
+  const { pub, open } = settingOf(s);
   const after = withoutRule(list, held) ?? list;
-  const cmp = compare(list, after, pub);
+  const cmp = compare(list, after, pub, open);
+  const exposure = exposureLines(cmp);
+  if (cmp.uncertain) return { text: `${UNCERTAIN}. The change applies to the next request`, key: 'uncertain', exposes: true };
   const who = { any: 'Requests', signed: 'Signed requests', unsigned: 'Unsigned requests' }[effectiveSigned(held)];
   const allow = actionKind(held.action) === 'allow-anonymous';
   const fate = fateLines(cmp, held);
-  const out = [fate.length > 0 ? `${allow ? who.replace('requests', 'reads') : who} that match it then ${fate.join(', or ')}` : 'No request gets another answer: rules above it decide every request it matches'];
-  out.push(...exposureLines(cmp), 'The change applies to the next request');
-  return out.join('. ');
+  const out = [fate.length > 0 ? `${allow ? who.replace('requests', 'reads') : who} that match it then ${fate.join(', or ')}` : 'No request gets another answer'];
+  out.push(...exposure, 'The change applies to the next request');
+  const text = out.join('. ');
+  return { text, key: `${effectKey(cmp)}\n${text}`, exposes: exposure.length > 0 };
+}
+
+export function deleteText(list: AdmissionBlock[], held: AdmissionBlock, s: PublicGrant[] | Setting): string {
+  return deleteEffect(list, held, s).text ?? '';
 }
 
 /** True when no request can match both rules: other buckets (an exact name each), or one signed and one unsigned. Methods and addresses are not compared (a form POST matches PUT and POST). */
 function disjoint(a: AdmissionBlock, b: AdmissionBlock): boolean {
   const ba = a.match.bucket?.toLowerCase();
   const bb = b.match.bucket?.toLowerCase();
-  if (ba && bb && ba !== bb) return true;
+  if (has(ba) && has(bb) && ba !== bb) return true;
   const sa = effectiveSigned(a);
   const sb = effectiveSigned(b);
   return sa !== 'any' && sb !== 'any' && sa !== sb;
 }
 
-/** The confirmation of a move: the first match it changes, and what that gives access to or refuses; null when no answer changes. */
-export function moveText(list: AdmissionBlock[], held: AdmissionBlock, neighbour: AdmissionBlock, dir: 'up' | 'down', pub: PublicGrant[]): string | null {
+/** A move: the first match it changes, and what that gives access to or refuses; no text when no answer changes. */
+export function moveEffect(list: AdmissionBlock[], held: AdmissionBlock, neighbour: AdmissionBlock, dir: 'up' | 'down', s: PublicGrant[] | Setting): Effect {
+  const { pub, open } = settingOf(s);
   const after = moved(list, held, neighbour, dir);
-  const lines = after ? exposureLines(compare(list, after, pub)) : [];
+  const cmp = after ? compare(list, after, pub, open) : null;
+  const lines = cmp ? exposureLines(cmp) : [];
   const differ = !(same({ ...held, name: '' }, { ...neighbour, name: '' }) || JSON.stringify(held.action) === JSON.stringify(neighbour.action) || disjoint(held, neighbour));
-  if (!differ && lines.length === 0) return null;
+  if (!differ && lines.length === 0) return { ...NONE, key: cmp ? effectKey(cmp) : '' };
   const [first, second] = dir === 'up' ? [held, neighbour] : [neighbour, held];
   const head = differ ? [`A request that matches both ${first.name} and ${second.name} then gets ${effectText(first.action)} (${first.name}), not ${effectText(second.action)} (${second.name})`] : [];
-  return [...head, ...lines, 'The change applies to the next request'].join('. ');
+  const text = [...head, ...lines, 'The change applies to the next request'].join('. ');
+  return { text, key: `${cmp ? effectKey(cmp) : ''}\n${text}`, exposes: lines.length > 0 };
+}
+
+export function moveText(list: AdmissionBlock[], held: AdmissionBlock, neighbour: AdmissionBlock, dir: 'up' | 'down', s: PublicGrant[] | Setting): string | null {
+  return moveEffect(list, held, neighbour, dir, s).text;
 }

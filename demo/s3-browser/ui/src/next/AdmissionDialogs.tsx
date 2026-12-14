@@ -6,8 +6,7 @@ import { BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } from '../kit/
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { METHODS } from '../schemas/admissionSchema';
-import type { PublicGrant } from './admissionEffect';
-import { blockOf, ruleChangeText, ruleErrors, ruleFormOf, type ActionKind, type RuleField, type RuleForm, type Signed } from './admissionView';
+import { blockOf, ruleChange, ruleErrors, ruleFormOf, type ActionKind, type RuleField, type RuleForm, type Setting, type Signed } from './admissionView';
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
 import { fieldSentence } from './usersView';
@@ -19,14 +18,14 @@ const ACTIONS: Array<{ value: ActionKind; label: string; subtitle: string }> = [
   { value: 'continue', label: 'Go to authentication', subtitle: 'The rules below it are not checked' },
 ];
 
-/** Add Rule and Edit Rule. `save` gets the rule and the warning the user saw; a failure stays in the dialog. A change that gives access or refuses requests says so before the save. */
-export function RuleDialog({ held, list, pub, save, onClose, onSessionExpired }: {
+/** Add Rule and Edit Rule. `save` gets the rule and the effect the user saw (`Effect.key`); a failure stays in the dialog. A change that gives access or refuses requests says so before the save. */
+export function RuleDialog({ held, list, setting, save, onClose, onSessionExpired }: {
   /** The rule as it was when the dialog opened; null: a new rule. */
   held: AdmissionBlock | null;
   /** The rules now; a new rule goes last. */
   list: AdmissionBlock[];
-  pub: PublicGrant[];
-  save: (block: AdmissionBlock, risk: string | null) => Promise<void>;
+  setting: Setting;
+  save: (block: AdmissionBlock, key: string) => Promise<void>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
@@ -41,7 +40,8 @@ export function RuleDialog({ held, list, pub, save, onClose, onSessionExpired }:
   const errors = ruleErrors(form, list.filter((b) => b.name !== held?.name).map((b) => b.name));
   const valid = Object.keys(errors).length === 0;
   const block = blockOf(form);
-  const risk = valid ? ruleChangeText(list, held, block, pub) : null;
+  const effect = valid ? ruleChange(list, held, block, setting) : null;
+  const risk = effect?.text ?? null;
   const set = <K extends keyof RuleForm>(k: K) => (value: RuleForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k === 'name' || k === 'ips' || k === 'status') touch(k as RuleField);
@@ -52,7 +52,7 @@ export function RuleDialog({ held, list, pub, save, onClose, onSessionExpired }:
     setBusy(true);
     setError(null);
     try {
-      await save(block, risk);
+      await save(block, effect?.key ?? '');
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
       else setError(fieldSentence(failureText(e, 'The proxy did not save the rule')));

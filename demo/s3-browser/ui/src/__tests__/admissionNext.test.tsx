@@ -32,6 +32,7 @@ beforeEach(() => {
   http.on('GET', SECTION, () => sectionGet());
   http.on('PUT', SECTION, (req) => sectionPut(req));
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [], bucket_policies: POLICIES }));
+  http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
 });
 
 const view = () =>
@@ -56,7 +57,7 @@ test('the page shows the rules in the order the proxy checks them, then the publ
   expect(pub).toHaveAttribute('href', '/_/admin/storage/buckets/docs?ui=next');
   expect(pub).toHaveTextContent('Unsigned reads and listings · guides/');
   // demo.rs:385-401 and objects.rs BulkActor::for_session: an admin session's bulk routes skip the rules; presigned URLs go through the S3 router.
-  expect(screen.getByText(/presigned and share links \(signed requests\), and the Objects view\. They do not check Settings, so a rule cannot lock you out of this page, nor the bulk copy, move and delete, ZIP download and search of an admin session/)).toBeInTheDocument();
+  expect(screen.getByText(/presigned and share links \(signed requests\), and the Objects view\. They do not check Settings, so a rule cannot lock you out of this page, nor the admin API’s object routes for an admin session or with open access: bulk copy, move and delete jobs, ZIP download, full listing and search/)).toBeInTheDocument();
   expect(screen.getByText(/on this proxy only: other instances keep their own rules/)).toBeInTheDocument();
 });
 
@@ -132,7 +133,7 @@ test('Delete Rule says what the matched requests get after it, and removes only 
   await user.click(within(await openMenu('deny-bad-ips')).getByRole('menuitem', { name: 'Delete Rule…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Delete Rule deny-bad-ips?' });
   expect(ask).toHaveTextContent(/Requests that match it then get access without authentication through public-zips, or get access without authentication through public-prefix:docs, or are refused by maint, or go to authentication\./);
-  expect(ask).toHaveTextContent('Unsigned reads in bucket releases that match public-zips then get access without authentication; before, deny-bad-ips refused them');
+  expect(ask).toHaveTextContent('Unsigned reads and listings in bucket releases that match public-zips then get access without authentication; before, deny-bad-ips refused them');
   await user.click(within(ask).getByRole('button', { name: 'Delete Rule' }));
   await waitFor(() => expect(puts()).toHaveLength(1));
   expect(putNames(0)).toEqual(['maint', 'public-zips']);
@@ -209,7 +210,7 @@ test('deleting a deny that shields an allow says what becomes readable; a move t
   view();
   await user.click(within(await openMenu('deny-secrets')).getByRole('menuitem', { name: 'Delete Rule…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Delete Rule deny-secrets?' });
-  expect(ask).toHaveTextContent('Unsigned reads in bucket secrets that match open then get access without authentication; before, deny-secrets refused them');
+  expect(ask).toHaveTextContent('Unsigned reads and listings in bucket secrets that match open then get access without authentication; before, deny-secrets refused them');
   await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
   // Moving the deny below the allow gives the same access: the question is destructive.
   await user.click(within(await openMenu('deny-secrets')).getByRole('menuitem', { name: 'Move Down' }));
@@ -265,7 +266,7 @@ test('Reload and Apply works out the effect again on the new list and asks again
   await user.click(within(ask).getByRole('button', { name: 'Delete Rule' }));
   await user.click(await screen.findByRole('button', { name: 'Reload and Apply' }));
   const again = await screen.findByRole('alertdialog', { name: 'Delete Rule auth-secrets?' });
-  expect(again).toHaveTextContent('Unsigned reads in bucket secrets that match open then get access without authentication; before, auth-secrets sent them to authentication');
+  expect(again).toHaveTextContent('Unsigned reads and listings in bucket secrets that match open then get access without authentication; before, auth-secrets sent them to authentication');
   expect(puts().filter((p) => p.headers['if-match'] === '"v2"')).toHaveLength(0);
   await user.click(within(again).getByRole('button', { name: 'Delete Rule' }));
   await waitFor(() => expect(stored.blocks).toEqual([OPEN]));
@@ -285,9 +286,39 @@ test('an edit saved on a list that changed meanwhile asks again when its effect 
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await user.click(await screen.findByRole('button', { name: 'Reload and Apply' }));
   const again = await screen.findByRole('alertdialog', { name: 'Save Rule deny-secrets?' });
-  expect(again).toHaveTextContent('Unsigned reads in bucket secrets that match open then get access without authentication; before, deny-secrets refused them');
+  expect(again).toHaveTextContent('Unsigned reads and listings in bucket secrets that match open then get access without authentication; before, deny-secrets refused them');
   expect(within(again).getByRole('button', { name: 'Save Rule' })).toHaveClass('kit-btn--destructive');
   expect(stored.blocks).toEqual([DENY_SECRETS, OPEN]);
   await user.click(within(again).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(stored.blocks).toEqual([{ ...DENY_SECRETS, match: { bucket: 'other' } }, OPEN]));
+});
+
+test('with open access, deleting a deny says that its requests then get full access without credentials', async () => {
+  // auth.rs:1036-1050: open access serves every request that no deny or reject stops.
+  http.on('GET', '/_/api/whoami', json({ mode: 'open', user: null }));
+  stored = { blocks: [DENY_SECRETS], version: 1 };
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('deny-secrets')).getByRole('menuitem', { name: 'Delete Rule…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Delete Rule deny-secrets?' });
+  expect(ask).toHaveTextContent('Requests that match it then get full access without credentials, because the proxy has open access');
+  expect(ask).toHaveTextContent('With open access, requests in bucket secrets that deny-secrets refused then get full access without credentials: read, write and delete');
+});
+
+test('Reload and Apply works out the effect with the public-access rules of then', async () => {
+  const c: AdmissionBlock = { name: 'auth-site', match: { bucket: 'site' }, action: 'continue' };
+  stored = { blocks: [c], version: 1 };
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('auth-site')).getByRole('menuitem', { name: 'Delete Rule…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Delete Rule auth-site?' });
+  expect(ask).not.toHaveTextContent('without authentication');
+  // Meanwhile bucket site gets public access, and another admin saves the rules.
+  http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [], bucket_policies: { ...POLICIES, site: { public_prefixes: [''] } } }));
+  stored = { blocks: [c], version: 2 };
+  await user.click(within(ask).getByRole('button', { name: 'Delete Rule' }));
+  await user.click(await screen.findByRole('button', { name: 'Reload and Apply' }));
+  const again = await screen.findByRole('alertdialog', { name: 'Delete Rule auth-site?' });
+  expect(again).toHaveTextContent('Unsigned reads and listings in bucket site that match public-prefix:site then get access without authentication; before, auth-site sent them to authentication');
+  expect(stored.blocks).toEqual([c]);
 });

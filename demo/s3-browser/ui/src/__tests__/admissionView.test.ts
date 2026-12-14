@@ -10,6 +10,7 @@ import {
   moveText,
   publicRules,
   ruleChangeText,
+  deleteEffect,
   ruleErrors,
   ruleFormOf,
   ruleRow,
@@ -131,7 +132,8 @@ describe('the words of a dangerous change', () => {
     const t = catchAllText(block('stop', {}, 'deny'), ['maint', 'public-zips'], 2);
     expect(t).toBe(
       'Every S3 request gets a 403 Access Denied answer: S3 clients, presigned and share links, and the Objects view included. ' +
-        'Only the bulk copy, move and delete, ZIP download and search of an admin session skip the rules. ' +
+        // demo.rs:384-401, objects.rs:151: Unrestricted for an admin or open-access session.
+        'Only the admin API’s object routes skip the rules for an admin session or with open access: bulk copy, move and delete jobs, ZIP download, full listing and search. ' +
         'Settings stay open: request rules do not check the admin pages, so you can change the rule here. ' +
         'These rules never match: maint, public-zips, 2 public-access rules',
     );
@@ -172,13 +174,13 @@ describe('the words of a dangerous change', () => {
   test('delete a deny: where its requests go, and what then gets readable', () => {
     expect(deleteText(LIST, BAD_IPS, [])).toBe(
       'Requests that match it then get access without authentication through public-zips, or are refused by maint, or go to authentication. ' +
-        'Unsigned reads in bucket releases that match public-zips then get access without authentication; before, deny-bad-ips refused them. The change applies to the next request',
+        'Unsigned reads and listings in bucket releases that match public-zips then get access without authentication; before, deny-bad-ips refused them. The change applies to the next request',
     );
     const deny = block('deny-secrets', { bucket: 'secrets' }, 'deny');
     const all = block('open', { path_glob: '**' }, 'allow-anonymous');
     expect(deleteText([deny, all], deny, [])).toBe(
       'Requests that match it then get access without authentication through open, or go to authentication. ' +
-        'Unsigned reads in bucket secrets that match open then get access without authentication; before, deny-secrets refused them. ' +
+        'Unsigned reads and listings in bucket secrets that match open then get access without authentication; before, deny-secrets refused them. ' +
         'The change applies to the next request',
     );
   });
@@ -200,7 +202,7 @@ describe('the words of a dangerous change', () => {
 
   test('delete a rule that decides nothing: rules above it decide', () => {
     const c = block('c', { bucket: 'builds' }, 'continue');
-    expect(deleteText([block('all', {}, 'deny'), c], c, [])).toBe('No request gets another answer: rules above it decide every request it matches. The change applies to the next request');
+    expect(deleteText([block('all', {}, 'deny'), c], c, [])).toBe('No request gets another answer. The change applies to the next request');
   });
 
   test('a move asks when a request can match both rules and they do different things, and names what gets readable', () => {
@@ -208,7 +210,7 @@ describe('the words of a dangerous change', () => {
     const denyAll = block('deny-all', {}, 'deny');
     expect(moveText([denyAll, allowAll], allowAll, denyAll, 'up', [])).toBe(
       'A request that matches both allow-all and deny-all then gets access as the anonymous user, without authentication (allow-all), not a 403 Access Denied answer (deny-all). ' +
-        'Unsigned reads in every bucket that no rule names that match allow-all then get access without authentication; before, deny-all refused them. ' +
+        'Unsigned reads and listings in every bucket that no rule names that match allow-all then get access without authentication; before, deny-all refused them. ' +
         'The change applies to the next request',
     );
     expect(moveText([denyAll, allowAll], denyAll, allowAll, 'down', [])).toMatch(/^A request that matches both allow-all and deny-all then gets access as the anonymous user/);
@@ -223,5 +225,26 @@ describe('the words of a dangerous change', () => {
     const p = block('p', { method: ['POST'] }, 'deny');
     const q = block('q', { method: ['PUT'] }, 'continue');
     expect(moveText([q, p], p, q, 'up', [])).not.toBeNull();
+  });
+});
+
+describe('the effect a write checks again', () => {
+  test('two effects with the same words but other addresses are not the same effect', () => {
+    const d = block('d', { bucket: 's' }, 'deny');
+    const narrow = block('x', { bucket: 's', source_ip_list: ['10.0.0.0/8'] }, 'allow-anonymous');
+    const wide = block('x', { bucket: 's', source_ip_list: ['192.168.0.0/16'] }, 'allow-anonymous');
+    const a = deleteEffect([d, narrow], d, []);
+    const b = deleteEffect([d, wide], d, []);
+    expect(a.text).toBe(b.text);
+    expect(a.key).not.toBe(b.key);
+  });
+  test('the order of unrelated rules does not change the effect', () => {
+    const pub = [{ name: 'public-prefix:docs', bucket: 'docs' }];
+    expect(deleteEffect(LIST, BAD_IPS, pub).key).toBe(deleteEffect([BAD_IPS, ZIPS, MAINT], BAD_IPS, pub).key);
+    // A signed-only deny and an unsigned-only allow never compete: their order changes no answer.
+    const d = block('d', { bucket: 's' }, 'deny');
+    const sig = block('sig', { authenticated: true, source_ip_list: ['10.0.0.0/8'] }, 'deny');
+    const zip = block('zip', { path_glob: '*.zip' }, 'allow-anonymous');
+    expect(deleteEffect([d, sig, zip], d, []).key).toBe(deleteEffect([d, zip, sig], d, []).key);
   });
 });
