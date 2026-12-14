@@ -1993,6 +1993,120 @@ test.describe('Buckets', () => {
   });
 });
 
+test.describe('Migrate', () => {
+  // A second filesystem backend and a bucket of its own; both removed in afterAll.
+  const FS = `rc-mg-fs-${Date.now().toString(36)}`;
+  const OWN = `rc-mg-${Date.now().toString(36)}`;
+  const bucketPage = `/_/admin/storage/buckets/${OWN}?ui=next`;
+  // A running job, shown through the jobs listing: a real one-object migrate ends too fast to see.
+  const running = {
+    id: 'maintenance:999', kind: 'migrate', name: OWN, scope: { bucket: OWN, target: FS }, trigger: 'oneoff',
+    status: 'running', phase: 'copy', percent: 40, progress: { processed: 40, total: 100, bytes: 0, failed: 0, skipped: 0 }, detail: {},
+  };
+
+  async function openDialog(page: Page) {
+    await page.getByRole('button', { name: 'Migrate Bucket…' }).click({ timeout: 30_000 });
+    const dialog = page.getByRole('dialog', { name: `Migrate Bucket ${OWN}` });
+    await dialog.locator('label.kit-row').filter({ has: page.getByRole('radio', { name: new RegExp(`^${FS}\\b`) }) }).click();
+    return dialog;
+  }
+
+  test.beforeAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    const res = await ctx.post('/_/api/admin/backends', { data: { name: FS, type: 'filesystem', path: mkdtempSync(join(tmpdir(), 'rc-mg-')), set_default: false } });
+    expect(res.ok(), await res.text()).toBe(true);
+    await ctx.dispose();
+    const api = await request.newContext({ baseURL });
+    expect((await api.put(`/${OWN}`)).ok()).toBe(true);
+    expect((await api.put(`/${OWN}/a.txt`, { data: 'migrate me\n' })).ok()).toBe(true);
+    await api.dispose();
+  });
+
+  test.afterAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    // A started migrate ends before the bucket and the backend go.
+    await expect.poll(async () => {
+      const jobs = ((await (await ctx.get('/_/api/admin/jobs')).json()) as { jobs: { name: string; kind: string; status: string }[] }).jobs;
+      return jobs.filter((j) => j.kind === 'migrate' && j.name === OWN && ['queued', 'running', 'cancelling'].includes(j.status)).length;
+    }, { timeout: 60_000 }).toBe(0);
+    const api = await request.newContext({ baseURL });
+    await api.delete(`/${OWN}/a.txt`);
+    await api.delete(`/${OWN}`);
+    await api.dispose();
+    await ctx.put('/_/api/admin/config/section/storage', { data: { buckets: { [OWN]: null } } });
+    const res = await ctx.delete(`/_/api/admin/backends/${FS}`);
+    expect.soft(res.ok(), await res.text()).toBe(true);
+    await ctx.dispose();
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Migrate renders cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+
+        // 1. The dialog: Esc gives focus back to its button.
+        await signIn(page, bucketPage);
+        await expect(page.getByRole('heading', { level: 1, name: OWN })).toBeVisible({ timeout: 30_000 });
+        const open = page.getByRole('button', { name: 'Migrate Bucket…' });
+        await open.click({ timeout: 30_000 });
+        const dialog = page.getByRole('dialog', { name: `Migrate Bucket ${OWN}` });
+        await expect(dialog.getByRole('button', { name: 'Migrate Bucket' })).toBeDisabled();
+        await dialog.locator('label.kit-row').filter({ has: page.getByRole('radio', { name: new RegExp(`^${FS}\\b`) }) }).click();
+        await expect(dialog.getByRole('button', { name: 'Migrate Bucket' })).toBeEnabled();
+        await check(page, testInfo, `migrate-${tag}`);
+        expect.soft(await keyboardDefects(page, 20), `${tag}: Migrate dialog tab stops`).toEqual([]);
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+        await expectFocused(open, 'Migrate Bucket');
+
+        // 2. A running job: progress and Stop; Esc on the stop question gives focus back.
+        await page.route((url) => url.pathname === '/_/api/admin/jobs', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { jobs: [running] } }) : route.fallback());
+        await page.reload();
+        await expect(page.getByRole('heading', { level: 2, name: `Migration to ${FS}` })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('progressbar', { name: `Migration to ${FS} progress` })).toBeVisible();
+        await expect(open).toBeDisabled();
+        await check(page, testInfo, `migrate-job-${tag}`);
+        const stop = page.getByRole('button', { name: 'Stop Migration…' });
+        await stop.click();
+        const ask = page.getByRole('alertdialog', { name: `Stop the Migration of ${OWN}?` });
+        await expect(ask.getByRole('button', { name: 'Stop Migration' })).toBeVisible();
+        await check(page, testInfo, `migrate-stop-${tag}`);
+        await page.keyboard.press('Escape');
+        await expectFocused(stop, 'Stop Migration');
+      });
+    }
+  }
+
+  test('Migrate: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await signIn(page, bucketPage);
+    await expect(page.getByRole('heading', { level: 1, name: OWN })).toBeVisible({ timeout: 30_000 });
+    await openDialog(page);
+    expect.soft(await smallTouchTargets(page), 'Migrate').toEqual([]);
+    await ctx.close();
+  });
+
+  test('Migrate: a refused, a doubled and a slow write', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, bucketPage);
+    await expect(page.getByRole('heading', { level: 1, name: OWN })).toBeVisible({ timeout: 30_000 });
+    // The slow write starts the real migrate; it runs last.
+    await writeChecks(page, {
+      name: 'Migrate Bucket',
+      path: /\/api\/admin\/jobs$/,
+      open: async (p) => {
+        await p.goto(bucketPage);
+        const dialog = await openDialog(p);
+        return { dialog, press: dialog.getByRole('button', { name: 'Migrate Bucket' }) };
+      },
+    });
+  });
+});
+
 test.describe('Dashboard', () => {
   const DASHBOARD = '/_/admin/dashboard?ui=next';
   /** Serve METRICS_FIXTURE with counters that grow at each scrape, so the charts have changes to draw. */
