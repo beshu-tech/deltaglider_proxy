@@ -4,7 +4,7 @@
  * `?ui=next`; a user who chose the new interface is sent there from the
  * classic URL of every migrated screen. Pure except the two storage helpers.
  */
-import { readStorage, writeStorage } from './safeStorage';
+import { readStorage, removeStorage, writeStorage } from './safeStorage';
 
 const UI_PARAM = 'ui';
 const UI_NEXT = 'next';
@@ -131,10 +131,16 @@ const UI_CHOICE_STORAGE = 'dg-ui';
 
 /** True when the user last chose the new interface. The classic one stays the default. */
 export function prefersNextUi(): boolean {
-  return readStorage(UI_CHOICE_STORAGE) === UI_NEXT;
+  return readStorage(UI_CHOICE_STORAGE, 'session') !== UI_CLASSIC && readStorage(UI_CHOICE_STORAGE) === UI_NEXT;
 }
 
-/** Remember the interface the user is on. */
+/** Remember the interface the user is on; it also ends a visit of the classic one. */
 export function rememberInterface(choice: 'next' | 'classic'): void {
   writeStorage(UI_CHOICE_STORAGE, choice === 'next' ? UI_NEXT : 'classic');
+  removeStorage(UI_CHOICE_STORAGE, 'session');
+}
+
+/** A link of the new interface opened a classic page: this tab stays classic, the remembered choice does not change. */
+export function visitClassic(): void {
+  writeStorage(UI_CHOICE_STORAGE, UI_CLASSIC, 'session');
 }
