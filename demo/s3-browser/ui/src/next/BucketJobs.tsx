@@ -9,14 +9,15 @@ import { useBucketMaintenance } from '../queries/maintenance';
 import { ActionRow, BoxedGroup, PropertyRow } from '../kit/BoxedList';
 import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
-import { jobProgressText, jobStateText, jobTitle, jobTone, jobWritesText } from './bucketJobsView';
+import { jobProgressText, jobStateText, jobTitle, jobWritesText, lastJobNote, lastJobTone, staleJobText } from './bucketJobsView';
 import { failureText } from './errorText';
 import type { useBucketJob } from './useBucketJob';
 import { fieldSentence } from './usersView';
 
 /** The job group of the bucket page: progress and Stop of the active job, else how the last one ended. */
-export function BucketJobGroup({ name, active, last, onSessionExpired }: {
+export function BucketJobGroup({ name, active, last, stale = false, onSessionExpired }: {
   name: string;
+  stale?: boolean;
   active: ReturnType<typeof useBucketJob>['active'];
   last: ReturnType<typeof useBucketJob>['last'];
   onSessionExpired: () => void;
@@ -32,8 +33,8 @@ export function BucketJobGroup({ name, active, last, onSessionExpired }: {
       <BoxedGroup level={2} title="Last Job">
         <PropertyRow
           label={jobTitle(last)}
-          value={<StatusText tone={jobTone(last)}>{jobStatusLabel(last)}</StatusText>}
-          below={last.last_error ? fieldSentence(last.last_error) : undefined}
+          value={<StatusText tone={lastJobTone(last)}>{jobStatusLabel(last)}</StatusText>}
+          below={lastJobNote(last)}
         />
       </BoxedGroup>
     );
@@ -56,10 +57,10 @@ export function BucketJobGroup({ name, active, last, onSessionExpired }: {
       <BoxedGroup level={2} title={jobTitle(active)} caption={jobWritesText(active, writesBlocked)}>
         <PropertyRow
           label="Status"
-          value={<span role="status"><StatusText tone="neutral">{jobStateText(active)}</StatusText></span>}
-          below={jobProgressText(active)}
+          value={<span role="status"><StatusText tone={stale ? 'warn' : 'neutral'}>{stale ? 'Not current' : jobStateText(active)}</StatusText></span>}
+          below={stale ? `${staleJobText()}. Last known: ${jobStateText(active)}, ${jobProgressText(active)}` : jobProgressText(active)}
         />
-        <PropertyRow label="Progress" value={<progress className="next-progress" max={100} value={active.percent ?? undefined} aria-label={`${jobTitle(active)} progress`} />} />
+        {!stale && <PropertyRow label="Progress" value={<progress className="next-progress" max={100} value={active.percent ?? undefined} aria-label={`${jobTitle(active)} progress`} />} />}
         {active.status !== 'cancelling' && <ActionRow label={migrate ? 'Stop Migration…' : 'Stop Job…'} destructive onPress={() => setStopping(true)} />}
       </BoxedGroup>
       <Dialog

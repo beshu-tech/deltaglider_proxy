@@ -94,7 +94,7 @@ describe('the request equals the classic dialog’s', () => {
     const classic = await classicRequest({ target: /^local-disk \(filesystem\)/, ack: c.ack, deleteSource: c.deleteSource, mirror: c.mirror });
     const { user, dialog } = await openDialog();
     await user.click(within(dialog).getByRole('radio', { name: /^local-disk/ }));
-    if (c.ack) await user.click(within(dialog).getByRole('checkbox', { name: /stored unencrypted on local-disk/ }));
+    if (c.ack) await user.click(within(dialog).getByRole('checkbox', { name: /copies on local-disk are stored unencrypted/ }));
     if (c.deleteSource) await user.click(within(dialog).getByRole('checkbox', { name: /Delete the source objects/ }));
     if (c.mirror) await user.click(within(dialog).getByRole('checkbox', { name: /exact mirror/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Migrate Bucket' }));
@@ -112,11 +112,23 @@ describe('Migrate Bucket', () => {
     const go = within(dialog).getByRole('button', { name: 'Migrate Bucket' });
     expect(go).toBeDisabled();
     fireEvent.submit(dialog.querySelector('form') as HTMLFormElement);
-    await user.click(within(dialog).getByRole('checkbox', { name: /stored unencrypted on local-disk/ }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /copies on local-disk are stored unencrypted/ }));
     expect(go).toBeEnabled();
     expect(go.className).toMatch(/destructive/);
     await user.keyboard('{Enter}');
     expect(starts()).toHaveLength(0);
+  });
+
+  test('the downgrade acknowledgement follows the delete switch', async () => {
+    serve([backend('hetzner-fsn1', AES), backend('local-disk', PLAIN)], inheritedAesEff('hetzner-fsn1', 'k1'));
+    const { user, dialog } = await openDialog();
+    await user.click(within(dialog).getByRole('radio', { name: /^local-disk/ }));
+    const ack = () => within(dialog).getByRole('checkbox', { name: /copies on local-disk are stored unencrypted/ });
+    expect(ack().closest('label')).toHaveTextContent('The encrypted originals stay on hetzner-fsn1');
+    await user.click(within(dialog).getByRole('checkbox', { name: /Delete the source objects/ }));
+    expect(ack().closest('label')).toHaveTextContent('the job deletes the encrypted originals on hetzner-fsn1: only the plaintext copies stay');
+    expect(dialog).not.toHaveTextContent('keep their encryption');
+    expect(dialog).toHaveTextContent('After a failure the copies can stay on the target');
   });
 
   test('a gated target cannot be chosen and says why', async () => {
@@ -156,6 +168,7 @@ describe('Migrate Bucket', () => {
     expect(alert).toHaveTextContent('The migration did not start');
     expect(alert).toHaveTextContent('Make the destination an exact mirror of the source');
     expect(alert).not.toHaveTextContent('API:');
+    expect(alert).toHaveTextContent('To go on, turn on “Make the destination an exact mirror of the source” in Options');
     expect(within(dialog).getByRole('button', { name: 'Migrate Bucket' })).toBeEnabled();
     expect(screen.queryByRole('heading', { name: /Migration to/ })).toBeNull();
   });
@@ -193,13 +206,36 @@ describe('the job group', () => {
     await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs/maintenance%3A7/cancel')).toHaveLength(1));
   });
 
+  test('any one-off job on the bucket shows, and Migrate waits for it', async () => {
+    serve([backend('hetzner-fsn1', PLAIN), backend('local-disk', PLAIN)], eff());
+    jobs = [migrateRow({ id: 'maintenance:8', kind: 'copy', scope: { bucket: 'releases' }, phase: null })];
+    page();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Copy' })).toBeInTheDocument();
+    const migrate = screen.getByRole('button', { name: 'Migrate Bucket…' });
+    expect(migrate).toBeDisabled();
+    expect(migrate).toHaveAccessibleDescription(/A job runs on this bucket/);
+    expect(screen.getByRole('button', { name: 'Stop Job…' })).toBeInTheDocument();
+  });
+
+  test('a failed jobs poll: the page says the status is not current, not the old progress as live', async () => {
+    serve([backend('hetzner-fsn1', PLAIN), backend('local-disk', PLAIN)], eff());
+    jobs = [migrateRow()];
+    page();
+    expect(await screen.findByRole('progressbar', { name: 'Migration to local-disk progress' })).toBeInTheDocument();
+    http.on('GET', JOBS, () => Promise.reject(new TypeError('Failed to fetch')));
+    // The poll runs every 2 s while a job is active.
+    expect(await screen.findByText('Not current')).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByText(/This status is not current: the proxy did not answer\. The page tries again\. Last known: Running: copying, 40 \/ 100 objects/)).toBeInTheDocument();
+  });
+
   test('a migration that ended in a failure says how, with the server’s reason', async () => {
     serve([backend('hetzner-fsn1', PLAIN), backend('local-disk', PLAIN)], eff());
     jobs = [migrateRow({ status: 'failed', phase: 'copy', finished_at: NOW, last_error: 'copy of obj-1 failed: disk full' })];
     page();
     expect(await screen.findByRole('heading', { name: 'Last Job' })).toBeInTheDocument();
     expect(screen.getByText('failed')).toBeInTheDocument();
-    expect(screen.getByText('copy of obj-1 failed: disk full')).toBeInTheDocument();
+    expect(screen.getByText('Copy of obj-1 failed: disk full')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Migrate Bucket…' })).toBeEnabled();
   });
 

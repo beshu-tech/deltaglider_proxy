@@ -11,6 +11,7 @@ import { bucketKeyEff, eff } from '../test/encryption';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import { classicPage } from '../next/settingsNav';
+import { REENCRYPT_CHANGE } from '../reencryptWords';
 
 const JOBS = '/_/api/admin/jobs';
 let http: ReturnType<typeof mockFetch>;
@@ -61,7 +62,7 @@ describe('Re-Encrypt Bucket', () => {
     document.body.innerHTML = '';
 
     const { user, dialog } = await openDialog();
-    expect(within(dialog).getByText(/Objects stored before stay under the older key/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Objects stored before stay encrypted under the older key/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Re-Encrypt Bucket' }));
     await waitFor(() => expect(starts()).toHaveLength(2));
     const next = starts()[1];
@@ -100,6 +101,19 @@ describe('Re-Encrypt Bucket', () => {
     await waitFor(() => expect(starts()).toHaveLength(2));
   });
 
+  test('the refusal for missing atomic writes keeps its doc link, as on the classic page', async () => {
+    serve(bucketKeyEff());
+    const url = 'https://deltaglider.com/docs/reference/atomic-writes';
+    http.on('POST', JOBS, json({ started: [], errors: [{ bucket: 'releases', error: `Backend hetzner-fsn1 has no atomic writes. See ${url}`, atomic_writes: { backend: 'hetzner-fsn1' } }] }, 409));
+    const { user, dialog } = await openDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Re-Encrypt Bucket' }));
+    const alert = await within(dialog).findByRole('alert');
+    const link = within(alert).getByRole('link');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link.getAttribute('href')).toBeTruthy();
+    expect(alert).toHaveTextContent('The re-encryption did not start. Backend hetzner-fsn1 has no atomic writes. See');
+  });
+
   test('a dropped connection says so and keeps the dialog', async () => {
     serve(bucketKeyEff());
     http.on('POST', JOBS, () => Promise.reject(new TypeError('Failed to fetch')));
@@ -136,5 +150,23 @@ describe('Re-Encrypt Bucket', () => {
     page();
     const link = await screen.findByRole('link', { name: /^Change Encryption/ });
     expect(link).toHaveAttribute('href', classicPage('storage/buckets').href);
+  });
+
+  test.each([
+    ['encrypt', bucketKeyEff()],
+    ['rotate', bucketKeyEff({ legacy_key_id: 'old' })],
+    ['decrypt', eff({ source: 'bucket', reencrypt: true, legacy_key_id: 'old' })],
+  ] as const)('both interfaces say the same about stored objects: %s', async (transition, effective) => {
+    renderWithQuery(<ReencryptProposalModal open transition={transition} buckets={['releases']} onClose={() => {}} />);
+    await screen.findByRole('button', { name: /Start now/ });
+    expect(document.body.textContent).toContain(REENCRYPT_CHANGE[transition]);
+    document.body.innerHTML = '';
+    serve(effective);
+    const { dialog } = await openDialog();
+    expect(dialog.textContent).toContain(REENCRYPT_CHANGE[transition]);
+  });
+
+  test('a decrypt keeps the classic warning about the legacy key shim', () => {
+    expect(REENCRYPT_CHANGE.decrypt).toMatch(/read only while the legacy key shim is configured/);
   });
 });

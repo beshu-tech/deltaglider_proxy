@@ -1,7 +1,9 @@
 // Pure words of the bucket jobs on the new interface: the Migrate Bucket dialog and the job group of the bucket page.
 import type { EffectiveEncryption } from '../adminApi';
 import { describeBucketEncryption, type ReencryptTransition } from '../bucketEncryption';
-import { isActiveJobStatus, jobStatusLabel, kindLabel, phaseWord, progressLabel, type JobRow } from '../jobsView';
+import { REENCRYPT_CHANGE } from '../reencryptWords';
+import { MIRROR_OPTION_LABEL, migrateErrorInModalWords } from '../backendFacts';
+import { busyJobForBucket, isActiveJobStatus, jobStatusLabel, kindLabel, phaseWord, progressLabel, type JobRow } from '../jobsView';
 import type { MigrateTarget } from '../migratePlan';
 import { formatBytes } from '../utils';
 import type { BucketRow } from './bucketsView';
@@ -34,11 +36,11 @@ export function whileMigratingText(readOnly: string | null): string {
   return 'Reads keep working. Uploads and deletes get a temporary 503 until the switch-over, and S3 clients retry them';
 }
 
-/** The jobs of one bucket: the active one, else the newest that ended (re-encrypt and migrate). */
+/** The one-off jobs of one bucket: the active one (the classic rule, busyJobForBucket), else the newest that ended. */
 export function bucketJobs(rows: readonly JobRow[], bucket: string): { active: JobRow | null; last: JobRow | null } {
   const key = bucket.toLowerCase();
-  const mine = rows.filter((r) => r.trigger === 'oneoff' && r.scope.bucket.toLowerCase() === key && (r.kind === 'migrate' || r.kind === 'reencrypt'));
-  const active = mine.find((r) => isActiveJobStatus(r.status)) ?? null;
+  const mine = rows.filter((r) => r.trigger === 'oneoff' && r.scope.bucket.toLowerCase() === key);
+  const active = busyJobForBucket([...rows], bucket);
   const when = (r: JobRow) => r.finished_at ?? r.started_at ?? r.created_at ?? 0;
   const ended = mine.filter((r) => !isActiveJobStatus(r.status));
   const last = active ? null : ended.reduce<JobRow | null>((best, r) => (best && when(best) >= when(r) ? best : r), null);
@@ -48,7 +50,8 @@ export function bucketJobs(rows: readonly JobRow[], bucket: string): { active: J
 /** The heading of the job group, by kind. */
 export function jobTitle(row: Pick<JobRow, 'kind' | 'scope'>): string {
   if (row.kind === 'migrate') return row.scope.target ? `Migration to ${row.scope.target}` : 'Migration';
-  return row.kind === 'reencrypt' ? 'Re-Encryption' : kindLabel(row.kind);
+  if (row.kind === 'reencrypt') return 'Re-Encryption';
+  return kindLabel(row.kind).replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 /** The status of a job in words: its status, then its phase. */
@@ -80,11 +83,9 @@ export function jobWritesText(row: Pick<JobRow, 'kind'>, writesBlocked: boolean)
     : 'Reads work. Uploads and deletes are refused for a short time while the job rewrites the bucket';
 }
 
-/** What a re-encrypt does after a setting change: new writes follow it, stored objects wait for the job. */
+/** What a re-encrypt does after a setting change: the classic dialog's words (reencryptWords.ts). */
 export function reencryptChangeText(transition: ReencryptTransition): string {
-  if (transition === 'encrypt') return 'New writes are encrypted. Objects stored before stay plaintext until the job rewrites them';
-  if (transition === 'rotate') return 'New writes use the current key. Objects stored before stay under the older key until the job rewrites them';
-  return 'New writes are stored as plaintext. Objects stored before stay encrypted until the job rewrites them';
+  return REENCRYPT_CHANGE[transition];
 }
 
 /** Writes during a re-encrypt: only a decrypt on a backend without atomic writes holds the write gate. */
@@ -99,4 +100,49 @@ export function reencryptWhileText(transition: ReencryptTransition): string {
 export function reencryptRefusalText(reason: string | undefined): string {
   const why = fieldSentence(reason?.trim() || 'The proxy gave no reason. Try again');
   return `The re-encryption did not start. ${why.charAt(0).toUpperCase()}${why.slice(1)}`;
+}
+
+/** The acknowledgement of a move to plaintext; the originals stay only while Delete is off. */
+export function downgradeAckText({ target, source, sourceEncryption, deleteSource }: { target: string; source: string; sourceEncryption: string; deleteSource: boolean }): { title: string; subtitle: string } {
+  const title = `I understand that the copies on ${target} are stored unencrypted`;
+  const subtitle = deleteSource
+    ? `The bucket is encrypted at rest now (${sourceEncryption}). After the switch-over the job deletes the encrypted originals on ${source}: only the plaintext copies stay`
+    : `The bucket is encrypted at rest now (${sourceEncryption}). The encrypted originals stay on ${source} as a safety copy until you delete them`;
+  return { title, subtitle };
+}
+
+/** What a stop and a failure leave on the target (migrate.rs: a transient failure keeps the copies). */
+export function migrateStopText(): string {
+  return 'A stop before the switch-over deletes the copies on the target, and the bucket stays where it is. After a failure the copies can stay on the target; the error of the job says so';
+}
+
+const HOLDS = /^destination bucket '(.+?)' on backend '(.+?)' already holds (at least )?(\d+) object\(s\)/;
+
+/** A refused start in the dialog's words; a destination that holds objects gets the next steps. */
+export function migrateRefusalText(detail: string): string {
+  const m = HOLDS.exec(detail);
+  if (!m) return `The migration did not start. ${fieldSentence(migrateErrorInModalWords(detail))}`;
+  const [, bucket, backend, atLeast, n] = m;
+  const count = `${atLeast ? 'at least ' : ''}${n} ${n === '1' ? 'object' : 'objects'}`;
+  return `The migration did not start. Bucket ${bucket} on ${backend} already holds ${count}, for example the safety copy of an earlier move. A copy on top of them brings back objects deleted since. To go on, turn on “${MIRROR_OPTION_LABEL}” in Options, which deletes the extra objects there, or empty bucket ${bucket} on ${backend}`;
+}
+
+/** A failed jobs poll: the progress on the page is not live. */
+export function staleJobText(): string {
+  return 'This status is not current: the proxy did not answer. The page tries again';
+}
+
+const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** Under the last job: the server's error, else the objects it could not process (a re-encrypt can complete with some). */
+export function lastJobNote(row: Pick<JobRow, 'last_error' | 'progress'>): string | undefined {
+  if (row.last_error) return capital(fieldSentence(row.last_error));
+  const n = row.progress.failed;
+  if (n > 0) return `${plural(n, 'object')} ${n === 1 ? 'was' : 'were'} not processed. Start the job again to retry ${n === 1 ? 'it' : 'them'}`;
+  return undefined;
+}
+
+/** The tone of the last job: a completed job with failed objects is a warning. */
+export function lastJobTone(row: Pick<JobRow, 'status' | 'progress'>): 'ok' | 'warn' | 'bad' | 'neutral' {
+  return row.status === 'completed' && row.progress.failed > 0 ? 'warn' : jobTone(row);
 }

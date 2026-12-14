@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { createMigrateJob, type BackendInfo } from '../adminApi';
-import { MIRROR_OPTION_LABEL, migrateErrorInModalWords } from '../backendFacts';
+import { MIRROR_OPTION_LABEL } from '../backendFacts';
 import { describeBucketEncryption } from '../bucketEncryption';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { migrateDropsEncryption, migrateStartArgs, migrateTargets } from '../migratePlan';
@@ -10,7 +10,7 @@ import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, CheckRow, EmptyRow, PropertyRow, RadioRows } from '../kit/BoxedList';
 import { NO_VALUE } from '../kit/logic';
 import { StatusText } from '../kit/Status';
-import { migrateEncryptionText, movesText, targetSubtitle, whileMigratingText } from './bucketJobsView';
+import { downgradeAckText, migrateEncryptionText, migrateRefusalText, migrateStopText, movesText, targetSubtitle, whileMigratingText } from './bucketJobsView';
 import type { BucketRow } from './bucketsView';
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
@@ -63,7 +63,7 @@ export function MigrateDialog({ bucket, backends, onClose, onStarted, onSessionE
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
       // A refusal names its reason; the dialog says it in its own words, next to the options that change it.
-      else if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.detail) setError(`The migration did not start. ${fieldSentence(migrateErrorInModalWords(e.detail))}`);
+      else if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.detail) setError(migrateRefusalText(e.detail));
       else setError(fieldSentence(failureText(e, 'The proxy did not start the migration')));
       sending.current = false;
       setBusy(false);
@@ -104,8 +104,7 @@ export function MigrateDialog({ bucket, backends, onClose, onStarted, onSessionE
       {drops && picked && (
         <BoxedGroup>
           <CheckRow
-            title={`I understand that the objects are stored unencrypted on ${picked.name}`}
-            subtitle={`The bucket is encrypted at rest now (${source}). Objects already stored keep their encryption on ${bucket.backend ?? 'the source'}`}
+            {...downgradeAckText({ target: picked.name, source: bucket.backend ?? 'the source', sourceEncryption: source, deleteSource })}
             isSelected={ack}
             onChange={(on) => change(() => setAck(on))}
           />
@@ -121,7 +120,7 @@ export function MigrateDialog({ bucket, backends, onClose, onStarted, onSessionE
         <CheckRow title={MIRROR_OPTION_LABEL} subtitle="Allows a destination that holds objects" isSelected={mirror} onChange={(on) => change(() => setMirror(on))} />
       </BoxedGroup>
       {mirror && <Callout>Objects in the destination bucket that the source does not hold are deleted before the switch-over. Each delete is in the audit log</Callout>}
-      <p className="next-dialog-note">{`${whileMigratingText(bucket.readOnly)}. A stop or a failure before the switch-over deletes the copies on the target, and the bucket stays where it is`}</p>
+      <p className="next-dialog-note">{`${whileMigratingText(bucket.readOnly)}. ${migrateStopText()}`}</p>
       <DialogStatus busy={busy} busyText="Starting the migration…" error={error} />
     </ActionDialog>
   );

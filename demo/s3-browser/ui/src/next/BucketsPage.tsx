@@ -529,7 +529,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
         </BoxedGroup>
       )}
 
-      <BucketJobGroup name={name} active={job.active} last={job.last} onSessionExpired={onSessionExpired} />
+      <BucketJobGroup name={name} active={job.active} last={job.last} stale={job.stale} onSessionExpired={onSessionExpired} />
 
       <BoxedGroup level={2} title="Storage" captionId={notes.quota} caption={<Caption problem={problems.quota} note={quotaUseText(s.quota_bytes, row.usage) ?? 'With a quota, an upload that goes past it is refused'} />}>
         <PropertyRow label="Backend" mono value={row.backend ?? NO_VALUE} />
