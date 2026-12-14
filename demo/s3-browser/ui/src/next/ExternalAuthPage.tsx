@@ -290,7 +290,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           </BoxedGroup>
 
           <BoxedGroup level={2} title={`Sign-Ins (${people.length})`} caption="A person who matches a rule gets a user at the first sign-in">
-            {people.length === 0 && <EmptyRow>No external sign-ins yet</EmptyRow>}
+            {people.length === 0 && <EmptyRow>No external sign-ins</EmptyRow>}
             {people.map((i) => {
               const row = identityRow(i, all);
               return <PropertyRow key={i.id} label={row.title} below={row.subtitle} />;

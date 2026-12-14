@@ -125,7 +125,12 @@ export function CredentialsView({ onSessionExpired }: { onSessionExpired: () => 
       <BoxedGroup
         level={2}
         title="Admin Password"
-        caption="It opens the admin settings and signs their sessions. It is not the S3 secret, and it does not encrypt the IAM database. Reset a lost password with the CLI flag --set-bootstrap-password; the IAM database stays"
+        caption={
+          <>
+            It opens the admin settings and signs their sessions. It is not the S3 secret, and it does not encrypt the IAM database. Reset a lost password with the CLI flag{' '}
+            <code className="kit-mono">--set-bootstrap-password</code>; the IAM database stays
+          </>
+        }
       >
         <ActionRow label="Change Admin Password…" onPress={() => setOpen('password')} />
       </BoxedGroup>
