@@ -224,11 +224,7 @@ export function catchAllText(b: AdmissionBlock, below: string[], publicCount: nu
       break;
     case 'allow-anonymous':
       // grant.rs: a read or a listing of the requested bucket and key, never a write; auth.rs: no signature check on this path, and open access returns first.
-      out.push(
-        signed === 'signed'
-          ? `${who} runs as the anonymous user, and the proxy does not check its signature: anyone who sends any Authorization header can read and list every object of every bucket. The rule grants no write. With open access the rule changes nothing`
-          : `${who} runs as the anonymous user: anyone can read and list every object of every bucket without credentials. The rule grants no write`,
-      );
+      out.push(`${who} runs as the anonymous user: anyone can read and list every object of every bucket without credentials. The rule grants no write`);
       break;
     default:
       out.push(`${who} goes to authentication`);
@@ -244,7 +240,7 @@ function noBucketText(b: AdmissionBlock): string | null {
   const m = b.match;
   const methods = m.method?.map((x) => x.toUpperCase());
   if (actionKind(b.action) !== 'allow-anonymous' || has(m.bucket) || m.source_ip_list?.length === 0 || isCatchAll(b) || (methods && !methods.some((x) => x === 'GET' || x === 'HEAD'))) return null;
-  const who = effectiveSigned(b) === 'signed' ? 'signed reads (the proxy does not check their signature)' : 'unsigned reads';
+  const who = 'unsigned reads';
   const keys = has(m.path_glob) && !matchesAllKeys(m.path_glob) ? ` of keys that match ${m.path_glob}` : '';
   const from = has(m.source_ip_list) && !matchesEveryAddress(m.source_ip_list) ? ' from its source addresses' : '';
   return `This rule names no bucket: in every bucket, ${who}${keys}${from} get access without authentication`;

@@ -86,7 +86,6 @@ test.beforeAll(async () => {
     data: {
       blocks: [
         { name: 'qa-open-anon', match: { bucket: BUCKET, path_glob: 'open/*' }, action: 'allow-anonymous' },
-        { name: 'qa-open-signed', match: { bucket: BUCKET, path_glob: 'shared/*', authenticated: true }, action: 'allow-anonymous' },
       ],
     },
   });
@@ -109,7 +108,7 @@ test('under open access the tester agrees with real requests', async ({ page }) 
     // The anonymous user may not write; open access never makes one.
     { name: 'an unsigned write an allow rule matches', real: () => unsigned('PUT', `/${BUCKET}/open/w.txt`, 'w'), status: 200, q: { method: 'PUT', key: 'open/w.txt', sender: 'Without a signature' }, has: ['qa-open-anon', 'Goes on', 'Open access is on', 'No signature check'], hasNot: ['Refused', 'Admitted as the anonymous user'] },
     { name: 'an unsigned write no rule matches', real: () => unsigned('PUT', `/${BUCKET}/other/w.txt`, 'w'), status: 200, q: { method: 'PUT', key: 'other/w.txt', sender: 'Without a signature' }, has: ['No signature check'], hasNot: ['Refused'] },
-    { name: 'a signed read an allow rule matches', real: () => signedGet('shared/c.txt'), status: 200, q: { method: 'GET', key: 'shared/c.txt', sender: 'With a signature (no user chosen)' }, has: ['qa-open-signed', 'Open access is on', 'Signature: test pair only'], hasNot: ['Refused', 'runs as the anonymous user', 'checks no signature'] },
+    { name: 'a signed read with the test pair', real: () => signedGet('shared/c.txt'), status: 200, q: { method: 'GET', key: 'shared/c.txt', sender: 'With a signature (no user chosen)' }, has: ['Signature: test pair only'], hasNot: ['Refused', 'runs as the anonymous user', 'checks no signature'] },
     { name: 'a signed read with a secret that is not the access key', real: () => signedGet('shared/c.txt', 'qa-open-other-secret'), status: 403, q: { method: 'GET', key: 'shared/c.txt', sender: 'With a signature (no user chosen)' }, has: ['Signature: test pair only', 'SignatureDoesNotMatch'], hasNot: ['checks no signature'] },
   ];
   for (const c of cases) {

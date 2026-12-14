@@ -149,14 +149,10 @@ describe('the words of a dangerous change', () => {
     expect(catchAllText(block('r', { authenticated: true }, { type: 'reject', status: 503 }), ['zips'], 1)).toMatch(/^Every signed S3 request gets a 503 answer: .*For a signed request these rules never match: zips$/);
   });
 
-  test('allow everything: every object readable without credentials (grant.rs), no write; a signed one skips the signature check (auth.rs)', () => {
+  test('allow everything: every object readable without credentials (grant.rs), no write', () => {
     expect(catchAllText(block('open', { path_glob: '**' }, 'allow-anonymous'), [], 1)).toBe(
       'Every unsigned S3 request runs as the anonymous user: anyone can read and list every object of every bucket without credentials. The rule grants no write. ' +
         'For an unsigned request these rules never match: 1 public-access rule',
-    );
-    expect(catchAllText(block('open', { authenticated: true }, 'allow-anonymous'), [], 1)).toBe(
-      'Every signed S3 request runs as the anonymous user, and the proxy does not check its signature: anyone who sends any Authorization header can read and list every object of every bucket. ' +
-        'The rule grants no write. With open access the rule changes nothing',
     );
   });
 
@@ -199,9 +195,6 @@ describe('the words of a dangerous change', () => {
     expect(deleteText(LIST, ZIPS, [{ name: 'public-prefix:releases', bucket: 'releases' }])).toBe(
       'Unsigned reads that match it then get access without authentication through public-prefix:releases, or go to authentication, which refuses an unsigned request unless the proxy has open access. The change applies to the next request',
     );
-    // A signed-only allow: the reads are signed, and authentication checks them.
-    const signed = block('sig', { authenticated: true, bucket: 'b' }, 'allow-anonymous');
-    expect(deleteText([signed], signed, [])).toBe('Signed reads that match it then go to authentication. The change applies to the next request');
   });
 
   test('delete a rule that decides nothing: rules above it decide', () => {

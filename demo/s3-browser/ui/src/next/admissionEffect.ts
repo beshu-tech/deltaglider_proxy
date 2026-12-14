@@ -186,10 +186,7 @@ function beforeText(o: Outcome): string {
 
 export const UNCERTAIN = 'The page cannot work out this change for so many rules and conditions: it may give access without authentication, or refuse requests';
 
-/**
- * The sentences of what becomes readable without credentials, and what becomes refused; empty: neither.
- * A signed read that an allow rule admits counts: the proxy does not check its signature (auth.rs, the anonymous branch).
- */
+/** The sentences of what becomes readable without credentials, and what becomes refused; empty: neither. */
 export function exposureLines(cmp: Comparison): string[] {
   if (cmp.uncertain) return [UNCERTAIN];
   const groups = new Map<string, { buckets: Set<string>; was: Set<string>; what: Set<string> }>();
@@ -213,7 +210,7 @@ export function exposureLines(cmp: Comparison): string[] {
     const what = ['reads', 'listings'].filter((w) => g.what.has(w)).join(' and ');
     if (kind === 'open') return `With open access, requests in ${where} that ${rule} refused then get full access without credentials: read, write and delete`;
     return kind === 'public'
-      ? `${who} ${what} in ${where} that match ${rule} then get access without authentication${who === 'Signed' ? ' (the proxy does not check their signature)' : ''}; before, ${was}`
+      ? `${who} ${what} in ${where} that match ${rule} then get access without authentication; before, ${was}`
       : `Requests in ${where} that match ${rule} then get refused; before, ${was}`;
   });
 }

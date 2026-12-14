@@ -137,7 +137,6 @@ test.beforeAll(async () => {
         // A real request from this host comes from loopback.
         { name: 'qa-deny-loopback', match: { bucket: BUCKET, path_glob: 'blocked/*', source_ip_list: ['127.0.0.0/8', '::1/128'] }, action: 'deny' },
         { name: 'qa-open-read', match: { bucket: BUCKET, path_glob: 'open/*' }, action: 'allow-anonymous' },
-        { name: 'qa-signed-anon', match: { bucket: BUCKET, path_glob: 'shared/*', authenticated: true }, action: 'allow-anonymous' },
         { name: 'qa-anon-bucket', match: { bucket: ANON_BUCKET }, action: 'allow-anonymous' },
       ],
     },
@@ -175,7 +174,7 @@ test('the tester agrees with real requests', async ({ page }) => {
   }
 });
 
-test('not covered by the trace: a request with no address, and a signed request an allow rule admits; the page says so', async ({ page }) => {
+test('not covered by the trace: a request with no address; the page says so', async ({ page }) => {
   await signIn(page);
   // Real: the rule on the address refuses it. The trace with no address and no user: the rule does not match, and the page says why.
   expect(await signedGet(READER, 'blocked/d.txt')).toBe(403);
@@ -183,15 +182,6 @@ test('not covered by the trace: a request with no address, and a signed request 
   expect(noIp).toContain('Goes on');
   expect(noIp).toContain('rules that name addresses did not match. A real request always has one');
   expect(noIp).not.toContain('Allowed');
-
-  // Real: a user with no rules reads it, as the anonymous user. The trace's IAM answer says Denied; the page does not show it.
-  expect(await signedGet(NOBODY, 'shared/c.txt')).toBe(200);
-  const shared = await ask(page, { key: 'shared/c.txt', sender: `Signed by ${NOBODY.name}`, ip: '127.0.0.1' });
-  expect(shared).toContain('Admitted as the anonymous user');
-  expect(shared).toContain('Passes');
-  expect(shared).toContain('runs as the anonymous user: the signer’s own rules do not apply');
-  expect(shared).not.toContain(`Rules of ${NOBODY.name}`);
-  expect(shared).not.toContain('No rule allows it');
 });
 
 test('the anonymous user, a public-prefix listing and a form upload: the page never contradicts the real request', async ({ page }) => {

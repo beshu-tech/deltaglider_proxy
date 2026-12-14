@@ -139,7 +139,6 @@ export function answerWords(a: TraceAnswer, mode: WhoamiResponse['mode'] | null,
   if (a.resolved.method === 'OPTIONS') return { rules: OPTIONS_LINE, next: null, notes: [] };
   const notes: AnswerWords['notes'] = [];
   const d = a.admission;
-  const signed = a.resolved.authenticated;
   let rules: AnswerLine;
   let next: AnswerLine | null = null;
   switch (d.decision) {
@@ -167,7 +166,6 @@ export function answerWords(a: TraceAnswer, mode: WhoamiResponse['mode'] | null,
         rules = { label: 'Request Rules', title: 'Admitted as the anonymous user', tone: 'neutral', text: `The rule ${d.matched} admits it as the anonymous user, with no signature check. ${grantText(a.anonymous_grant)}` };
       }
       next = anonymousStep(a, mode, query);
-      if (signed && mode !== null) notes.push({ label: 'Signer', text: 'The request is signed, but it runs as the anonymous user: the signer’s own rules do not apply' });
       break;
     case 'continue':
       rules = {

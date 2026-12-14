@@ -51,7 +51,6 @@ const ROWS: Row[] = [
   ['add an allow above a deny', [DENY_SECRETS], [b('peek', { bucket: 'secrets' }, 'allow-anonymous'), DENY_SECRETS], [], true, false, /^Unsigned reads and listings in bucket secrets that match peek .*before, deny-secrets refused them$/],
   ['add an allow below a deny of its bucket', [DENY_SECRETS], [DENY_SECRETS, b('peek', { bucket: 'secrets' }, 'allow-anonymous')], [], false, false, null],
   ['add an allow to an empty list', [], [REL], [], true, false, /^Unsigned reads and listings in bucket releases that match pub-rel .*before, they needed authentication$/],
-  ['add a signed-only allow', [], [b('sig', { bucket: 'x', authenticated: true }, 'allow-anonymous')], [], true, true, /^Signed reads and listings in bucket x that match sig then get access without authentication \(the proxy does not check their signature\)/],
   ['add an allow for writes only', [], [b('w', { method: ['PUT'] }, 'allow-anonymous')], [], false, false, null],
   ['add a deny', [], [DENY_SECRETS], [], false, true, /^Requests in bucket secrets that match deny-secrets then get refused; before, they needed authentication$/],
   ['add a continue above a public-access rule', [], [b('c', { bucket: 'site' }, 'continue')], PUB, false, false, null],
