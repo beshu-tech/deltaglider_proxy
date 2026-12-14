@@ -106,7 +106,7 @@ function privateIp(host: string): boolean {
 }
 
 /** Does the server refuse this URL without allow_local (security.rs check_host)? Close to its rule; the server decides. */
-export function needsAllowLocal(raw: string): boolean {
+function needsAllowLocal(raw: string): boolean {
   let u: URL;
   try {
     u = new URL(raw.trim());
