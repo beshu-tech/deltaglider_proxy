@@ -1803,6 +1803,196 @@ test.describe('Settings', () => {
   });
 });
 
+test.describe('Buckets', () => {
+  const BUCKETS = '/_/admin/storage/buckets?ui=next';
+  const bucketPage = (name: string) => `/_/admin/storage/buckets/${name}?ui=next`;
+  // A bucket of its own with one object, a public prefix and a quota; removed in afterAll.
+  const OWN = `rc-bk-${Date.now().toString(36)}`;
+  const GiB = 1024 ** 3;
+  const made: string[] = [];
+
+  async function setPolicy(baseURL: string | undefined, name: string, policy: unknown) {
+    const ctx = await admin(baseURL);
+    const res = await ctx.put('/_/api/admin/config/section/storage', { data: { buckets: { [name]: policy } } });
+    expect(res.ok(), await res.text()).toBe(true);
+    await ctx.dispose();
+  }
+
+  /** An empty bucket of its own (S3 CreateBucket, open auth). */
+  async function makeBucket(baseURL: string | undefined, prefix: string): Promise<string> {
+    const name = `${prefix}-${Date.now().toString(36)}`;
+    const api = await request.newContext({ baseURL });
+    expect((await api.put(`/${name}`)).ok()).toBe(true);
+    await api.dispose();
+    made.push(name);
+    return name;
+  }
+
+  test.beforeAll(async ({ baseURL }) => {
+    const api = await request.newContext({ baseURL });
+    expect((await api.put(`/${OWN}`)).ok()).toBe(true);
+    expect((await api.put(`/${OWN}/docs/readme.md`, { data: Buffer.alloc(4_000, 7) })).ok()).toBe(true);
+    await api.dispose();
+    await setPolicy(baseURL, OWN, { public_prefixes: ['docs/'], quota_bytes: 10 * GiB });
+  });
+
+  test.afterAll(async ({ baseURL }) => {
+    const api = await request.newContext({ baseURL });
+    await api.delete(`/${OWN}/docs/readme.md`);
+    for (const name of [OWN, ...made]) await api.delete(`/${name}`);
+    await api.dispose();
+    const ctx = await admin(baseURL);
+    const read = await ctx.get('/_/api/admin/config/section/storage');
+    const names = Object.keys(((await read.json()) as { buckets?: Record<string, unknown> }).buckets ?? {}).filter((n) => n.startsWith('rc-b'));
+    if (names.length) await ctx.put('/_/api/admin/config/section/storage', { data: { buckets: Object.fromEntries(names.map((n) => [n, null])) } });
+    await ctx.dispose();
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Buckets screens render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+
+        // 1. The list, the filter, and a filter that matches nothing.
+        await signIn(page, BUCKETS);
+        await expect(page.getByRole('heading', { level: 1, name: 'Buckets' })).toBeVisible({ timeout: 30_000 });
+        const table = page.getByRole('table', { name: 'Buckets' });
+        await expect(table.getByRole('link', { name: OWN })).toBeVisible();
+        await check(page, testInfo, `buckets-${tag}`);
+        const filter = page.getByRole('searchbox', { name: 'Filter buckets' });
+        await filter.fill('no-such-bucket');
+        await expect(page.getByText('No Buckets Match')).toBeVisible();
+        await check(page, testInfo, `buckets-no-match-${tag}`);
+        await page.getByRole('button', { name: 'Clear Filter' }).click();
+        await expect(table.getByRole('link', { name: OWN })).toBeVisible();
+
+        // 2. New Bucket: Create waits for a valid, free name; Esc gives focus back.
+        const newButton = page.getByRole('button', { name: 'New Bucket' });
+        await newButton.click();
+        const dialog = page.getByRole('dialog', { name: 'New Bucket' });
+        await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused();
+        await expect(dialog.getByRole('button', { name: 'Create Bucket' })).toBeDisabled();
+        await dialog.getByRole('textbox', { name: 'Name' }).fill(OWN);
+        await expect(dialog.getByRole('button', { name: 'Create Bucket' })).toBeDisabled();
+        await check(page, testInfo, `new-bucket-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+        await expectFocused(newButton, 'New Bucket');
+
+        // 3. The detail, its tab stops, then each of its dialogs.
+        await table.getByRole('link', { name: OWN }).click();
+        await expect(page.getByRole('heading', { level: 1, name: OWN })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 2, name: 'Public Prefixes' })).toBeVisible();
+        await check(page, testInfo, `bucket-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: bucket detail tab stops`).toEqual([]);
+        const add = page.getByRole('button', { name: 'Add Prefix…' });
+        await add.click();
+        const addDialog = page.getByRole('dialog', { name: `Add Public Prefix to ${OWN}` });
+        await addDialog.getByRole('textbox', { name: 'Prefix' }).fill('docs');
+        await expect(addDialog.getByRole('button', { name: 'Add Prefix' })).toBeDisabled();
+        await check(page, testInfo, `add-prefix-${tag}`);
+        await page.keyboard.press('Escape');
+        await expectFocused(add, 'Add Prefix');
+        const del = page.getByRole('button', { name: 'Delete Bucket…' });
+        await del.click();
+        const ask = page.getByRole('alertdialog', { name: `Delete Bucket ${OWN}?` });
+        await expect(ask).toContainText('1 object', { timeout: 15_000 });
+        await expect(ask.getByRole('button', { name: 'Delete Bucket' })).toBeDisabled();
+        await check(page, testInfo, `delete-bucket-${tag}`);
+        await page.keyboard.press('Escape');
+        await expectFocused(del, 'Delete Bucket');
+      });
+    }
+  }
+
+  test('Buckets: an instant setting applies and survives a reload; Esc puts the stored quota back', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, bucketPage(OWN));
+    const quota = page.getByRole('textbox', { name: 'Quota in GiB' });
+    await expect(quota).toHaveValue('10', { timeout: 30_000 });
+    await quota.fill('lots');
+    await expect(quota).toHaveAttribute('aria-invalid', 'true');
+    await page.keyboard.press('Escape');
+    await expect(quota).toHaveValue('10');
+    await quota.fill('12');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Saved')).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('combobox', { name: 'Compression' }).selectOption('off');
+    await expect(page.getByRole('textbox', { name: 'Delta Size Cutoff' })).toHaveCount(0, { timeout: 15_000 });
+    await page.reload();
+    await expect(page.getByRole('textbox', { name: 'Quota in GiB' })).toHaveValue('12', { timeout: 30_000 });
+    await expect(page.getByRole('combobox', { name: 'Compression' })).toHaveValue('off');
+  });
+
+  test('Buckets: a refused, a doubled and a slow write', async ({ page, baseURL }) => {
+    test.setTimeout(300_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const sites: WriteSite[] = [
+      {
+        name: 'New Bucket',
+        path: /(\/api\/admin\/buckets|\/rc-bn-[a-z0-9-]+\/?)$/,
+        open: async (p, run) => {
+          await p.goto(BUCKETS);
+          await p.getByRole('button', { name: 'New Bucket' }).click({ timeout: 30_000 });
+          const dialog = p.getByRole('dialog', { name: 'New Bucket' });
+          const field = dialog.getByRole('textbox', { name: 'Name' });
+          const name = `rc-bn-${run}-${Date.now().toString(36)}`;
+          made.push(name);
+          await field.fill(name);
+          const press = dialog.getByRole('button', { name: 'Create Bucket' });
+          await expect(press).toBeEnabled({ timeout: 15_000 });
+          return { dialog, press, field };
+        },
+      },
+      {
+        name: 'Add Prefix',
+        path: /\/api\/admin\/config\/section\/storage$/,
+        open: async (p, run) => {
+          await p.goto(bucketPage(OWN));
+          await p.getByRole('button', { name: 'Add Prefix…' }).click({ timeout: 30_000 });
+          const dialog = p.getByRole('dialog', { name: `Add Public Prefix to ${OWN}` });
+          const field = dialog.getByRole('textbox', { name: 'Prefix' });
+          await field.fill(`w-${run}-${Date.now().toString(36)}/`);
+          return { dialog, press: dialog.getByRole('button', { name: 'Add Prefix' }), field };
+        },
+      },
+      {
+        name: 'Delete Bucket',
+        path: /\/rc-bd-[a-z0-9-]+\/?$/,
+        open: async (p, run) => {
+          const name = await makeBucket(baseURL, `rc-bd-${run}`);
+          await p.goto(bucketPage(name));
+          await p.getByRole('button', { name: 'Delete Bucket…' }).click({ timeout: 30_000 });
+          const dialog = p.getByRole('alertdialog', { name: `Delete Bucket ${name}?` });
+          const press = dialog.getByRole('button', { name: 'Delete Bucket' });
+          await expect(press).toBeEnabled({ timeout: 15_000 });
+          return { dialog, press };
+        },
+      },
+    ];
+    await signIn(page, BUCKETS);
+    await expect(page.getByRole('heading', { level: 1, name: 'Buckets' })).toBeVisible({ timeout: 30_000 });
+    for (const site of sites) await writeChecks(page, site);
+  });
+
+  test('Buckets: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await signIn(page, BUCKETS);
+    await expect(page.getByRole('table', { name: 'Buckets' }).getByRole('link', { name: OWN })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'buckets').toEqual([]);
+    await page.goto(bucketPage(OWN));
+    await expect(page.getByRole('heading', { level: 1, name: OWN })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'bucket').toEqual([]);
+    await page.getByRole('button', { name: 'Add Prefix…' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    expect.soft(await smallTouchTargets(page), 'Add Prefix').toEqual([]);
+    await ctx.close();
+  });
+});
+
 test.describe('Dashboard', () => {
   const DASHBOARD = '/_/admin/dashboard?ui=next';
   /** Serve METRICS_FIXTURE with counters that grow at each scrape, so the charts have changes to draw. */
