@@ -2387,12 +2387,12 @@ mod wrapper_tests {
 
         // Another op holds the whole budget.
         let other = sd.acquire(4 * MIB as u64).await.unwrap();
-        let r = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
+        let r = crate::deltaglider::spool::without_waiting(
+            &sd,
+            "a storage write must not wait for spool budget",
             wrapper.put_passthrough_file("b", "p", "o", &src, &meta_of(2 * MIB), unheld(&sd)),
         )
-        .await
-        .expect("a storage write must not wait for spool budget");
+        .await;
         assert!(matches!(r, Err(StorageError::Throttled(_))), "got {r:?}");
         drop(other);
 

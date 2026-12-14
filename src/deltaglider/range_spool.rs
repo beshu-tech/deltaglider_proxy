@@ -1037,9 +1037,12 @@ mod tests {
             cache.get_or_fill(key(k), || sd.acquire(MIB)).await.unwrap();
         }
         assert_eq!(sd.free_mib(), 1);
-        let big = tokio::time::timeout(Duration::from_secs(5), sd.acquire(3 * MIB))
-            .await
-            .expect("waited for budget that cached spools held");
+        let big = crate::deltaglider::spool::without_waiting(
+            &sd,
+            "waited for budget that cached spools held",
+            sd.acquire(3 * MIB),
+        )
+        .await;
         assert!(big.is_ok());
         assert_eq!(cache.len(), 1, "two entries went, the newest stays");
         // The no-wait path evicts too.

@@ -688,3 +688,37 @@ fn log_capture_goes_through_the_one_helper() {
         offenders.join("\n")
     );
 }
+
+/// "Never waits for spool budget" is proved with `spool::without_waiting`
+/// (the budget's queue), never with a deadline: a deadline around delta or
+/// file work fails on a slow or loaded host, and passes a short wait.
+#[test]
+fn spool_budget_waits_are_proved_by_the_queue_not_a_deadline() {
+    let mut offenders = Vec::new();
+    for path in rust_files("src") {
+        let rel = rel_path(&path);
+        if rel.starts_with("src/guards/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains("time::timeout(") {
+                continue;
+            }
+            let window = lines[i..lines.len().min(i + 7)].join("\n");
+            let claims_no_wait = window.contains(".expect(\"")
+                && ["wait for spool budget", "waited for budget"]
+                    .iter()
+                    .any(|w| window.contains(w));
+            if claims_no_wait {
+                offenders.push(format!("{rel}:{}", i + 1));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "prove a no-wait with crate::deltaglider::spool::without_waiting:\n{}",
+        offenders.join("\n")
+    );
+}

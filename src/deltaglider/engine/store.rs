@@ -3482,7 +3482,6 @@ mod review2_tests {
         let v1: Vec<u8> = (0..300_000u32).map(|n| (n % 251) as u8).collect();
         let mut v2 = v1.clone();
         v2[1000] ^= 0xff;
-        let v2_put = v2.clone();
         engine
             .store(
                 crate::maintenance::gate::Admitted::for_test(),
@@ -3496,29 +3495,19 @@ mod review2_tests {
             .unwrap();
 
         let full = engine.spool_acquire_ungated(4 * 1024 * 1024).await.unwrap();
-        let e = engine.clone();
-        let mut put = tokio::spawn(async move {
-            e.store(
+        let r = crate::deltaglider::spool::without_waiting(
+            &spool,
+            "a buffered PUT must not wait for spool budget under the lock",
+            engine.store(
                 crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 "rel/b.zip",
-                &v2_put,
+                &v2,
                 None,
                 HashMap::new(),
-            )
-            .await
-        });
-        // Proof by the budget's queue, not a clock: a waiting PUT shows there.
-        let r = loop {
-            tokio::select! {
-                r = &mut put => break r.unwrap(),
-                _ = tokio::time::sleep(std::time::Duration::from_millis(5)) => assert_eq!(
-                    spool.waiters(),
-                    0,
-                    "a buffered PUT must not wait for spool budget under the lock"
-                ),
-            }
-        };
+            ),
+        )
+        .await;
         assert!(matches!(r, Err(EngineError::Overloaded(_))), "got {r:?}");
         drop(full);
         engine
@@ -3581,9 +3570,12 @@ mod review2_tests {
                 .await
         };
         let full = engine.spool_acquire_ungated(4 * 1024 * 1024).await.unwrap();
-        let r = tokio::time::timeout(std::time::Duration::from_secs(5), store())
-            .await
-            .expect("a relayed store must not wait for spool budget");
+        let r = crate::deltaglider::spool::without_waiting(
+            &engine.spool,
+            "a relayed store must not wait for spool budget",
+            store(),
+        )
+        .await;
         assert!(matches!(r, Err(EngineError::Overloaded(_))), "got {r:?}");
         drop(full);
         store().await.unwrap();
