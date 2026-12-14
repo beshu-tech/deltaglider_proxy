@@ -48,7 +48,8 @@ export function streamLogs(
   filters: LogFilters,
   onEntry: (entry: LogEntry) => void,
   onLagged?: (msg: string) => void,
-  onError?: () => void,
+  onError?: (closed: boolean) => void,
+  onOpen?: () => void,
 ): () => void {
   const p = filterParams(filters);
   const es = new EventSource(`${BASE}/api/admin/logs/stream?${p}`, { withCredentials: true });
@@ -63,10 +64,12 @@ export function streamLogs(
   es.addEventListener('lagged', (ev) => {
     onLagged?.((ev as MessageEvent).data as string);
   });
+  es.onopen = () => onOpen?.();
   es.onerror = () => {
     // EventSource auto-reconnects; surface the blip but don't tear down unless
     // the caller wants to. Closing here would disable the built-in retry.
-    onError?.();
+    // `closed`: the browser gave up (the server answered with an error status).
+    onError?.(es.readyState === EventSource.CLOSED);
   };
 
   return () => es.close();
