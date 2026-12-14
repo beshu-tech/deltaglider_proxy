@@ -161,3 +161,17 @@ test('Change Admin Password: the effect is said in the dialog; a refusal stays i
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(http.callsTo('PUT', '/_/api/admin/password')[1].body).toEqual({ current_password: 'old-password-1', new_password: 'short-but-long-now' });
 });
+
+test('an apply that the server refuses after a passed dry run (the no-authentication rule) stays in the dialog with the reason', async () => {
+  http.on('GET', SECTION, versioned({ authentication: 'none' }));
+  http.on('PUT', SECTION, json({ ok: false, error: 'this change leaves the proxy without authentication: create an IAM user or set a bootstrap pair first' }, 400));
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Change Authentication Mode…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('radio', { name: /^Auto-detect/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  await user.click(await within(dialog).findByRole('button', { name: 'Use Auto-Detect' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(/leaves the proxy without authentication/);
+  expect(screen.queryByText('Auto-detect on')).toBeNull();
+});
