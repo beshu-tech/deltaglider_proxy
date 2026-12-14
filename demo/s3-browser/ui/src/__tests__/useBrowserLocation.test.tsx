@@ -108,6 +108,20 @@ describe('search', () => {
     expect(navigateUrl).toHaveBeenCalledWith('/_/browse/releases/nightly/?q=x', { replace: true });
   });
 
+  test('a write still pending when the user leaves the browser is dropped (Esc in the filter, then Ctrl+/)', () => {
+    vi.useFakeTimers();
+    const start = window.location.href;
+    window.history.replaceState(null, '', '/_/browse/releases/');
+    const { result, navigateUrl } = mount({ bucket: 'releases', prefix: '', q: '', object: '' });
+    act(() => result.current.setSearchQuery(''));
+    window.history.pushState(null, '', '/_/docs');
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    window.history.replaceState(null, '', start);
+    expect(navigateUrl).not.toHaveBeenCalled();
+  });
+
   test('an external ?q= change resets the box when the user is not typing', () => {
     const { result, setLoc } = mount({ bucket: 'releases', prefix: '', q: 'old', object: '' });
     expect(result.current.searchQuery).toBe('old');

@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { getBucket, setBucket } from '../s3client';
-import { buildBrowserUrl } from '../urlState';
+import { buildBrowserUrl, parseViewLocation } from '../urlState';
 import { useOverlayClose } from '../hooks/useOverlayClose';
 
 /** Low-level URL navigation from the router (push by default, {replace} to swap). */
@@ -106,6 +106,8 @@ export function useBrowserLocation({ bucket, prefix, q, object, navigateUrl }: L
     if (qDebounce.current !== null) window.clearTimeout(qDebounce.current);
     qDebounce.current = window.setTimeout(() => {
       qDebounce.current = null;
+      // The user left the browser (Docs, Settings) inside the window: the replace would send them back.
+      if (parseViewLocation(window.location.pathname).view !== 'browser') return;
       // Read bucket/prefix/object from refs (latest values), not from the
       // closure captured when the keystroke was typed. Otherwise a bucket/
       // prefix change during the 200ms window would write a stale URL — and if

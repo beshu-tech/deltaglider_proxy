@@ -704,6 +704,24 @@ test('Objects screen: every key the shortcuts dialog lists works', async ({ page
   await expect(page).toHaveURL(/\/_\/admin/);
 });
 
+test('Objects screen: Ctrl+/ at once after Esc in the filter stays on Help', async ({ page }) => {
+  // The filter writes ?q= 200 ms after Esc; the fake clock fires that write after Ctrl+/.
+  await page.clock.install();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  const table = page.getByRole('table', { name: `Objects in ${BUCKET}` });
+  await expect(table.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+  await page.locator('#objects-main').focus();
+  await page.keyboard.press('/');
+  await expect(page.getByRole('searchbox', { name: 'Filter objects in this folder' })).toBeFocused();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+/');
+  await expect(page).toHaveURL(/\/_\/docs/);
+  await page.clock.runFor(1000);
+  await expect(page).toHaveURL(/\/_\/docs/);
+});
+
 test('Objects screen: a menu opened with the pointer has no ring around it; no Sign Out without a session', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/_/browse/${BUCKET}/?ui=next`);
