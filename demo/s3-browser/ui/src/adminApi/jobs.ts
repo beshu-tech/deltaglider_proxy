@@ -257,8 +257,10 @@ export async function getJob(id: string): Promise<JobRow> {
   return adminJson(`/api/admin/jobs/${encodeURIComponent(id)}`, { context: 'Job' });
 }
 
-export async function getJobRuns(id: string): Promise<{ runs: JobRunEntry[] }> {
-  return adminJson(`/api/admin/jobs/${encodeURIComponent(id)}/runs`, { context: 'Job runs' });
+/** The newest runs first; `limit` 1 to 100 (the server's default is 20). */
+export async function getJobRuns(id: string, limit?: number): Promise<{ runs: JobRunEntry[] }> {
+  const q = limit === undefined ? '' : `?limit=${limit}`;
+  return adminJson(`/api/admin/jobs/${encodeURIComponent(id)}/runs${q}`, { context: 'Job runs' });
 }
 
 /** `total`: all failures recorded (the list holds the most recent ones).
