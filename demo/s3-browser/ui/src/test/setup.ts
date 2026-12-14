@@ -6,7 +6,7 @@ import { ConfigProvider, Modal, message, notification } from 'antd';
 import { createElement } from 'react';
 import { takeUnmatchedRequests } from './fetchMock';
 import { ASYNC_WAIT_MS, NO_MOTION } from './render';
-import { afterEach, vi } from 'vitest';
+import { afterAll, afterEach, vi } from 'vitest';
 
 configure({ asyncUtilTimeout: ASYNC_WAIT_MS });
 
@@ -31,6 +31,14 @@ afterEach(async () => {
   });
   const unmatched = takeUnmatchedRequests();
   if (unmatched.length > 0) throw new Error(`requests with no mock route (a component may have caught the error): ${[...new Set(unmatched)].join(', ')}`);
+});
+
+// A loaded machine can still hold scheduled React work (AntD motion timers,
+// late promise settles) when the last test ends; drain it before jsdom goes.
+afterAll(async () => {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 100));
+  });
 });
 
 // The test browser asks for reduced motion: a count-up (useTweenedCount)
