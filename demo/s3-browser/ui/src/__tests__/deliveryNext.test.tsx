@@ -10,7 +10,7 @@ import { renderWithQuery } from '../test/render';
 const ADVANCED = '/_/api/admin/config/section/advanced';
 const STORAGE = '/_/api/admin/config/section/storage';
 const MASK = '__redacted__';
-const HOOK = { name: 'ci-hook', type: 'webhook', url: 'https://hooks.example.com/dg?token=abc', headers: { Authorization: MASK } };
+const HOOK = { name: 'ci-hook', type: 'webhook', url: MASK, headers: { Authorization: MASK } };
 const BOT = { name: 'ops-bot', type: 'slack', channel: '#deploys', bot_token: MASK };
 
 let http: ReturnType<typeof mockFetch>;
@@ -57,12 +57,12 @@ const openMenu = async (name: string) => {
 };
 const puts = () => http.callsTo('PUT', ADVANCED);
 
-test('the list shows no URL token, no stored secret, and says what a receiver gets and that requests are not signed', async () => {
+test('the list shows no stored secret, and says what a receiver gets and that requests are not signed', async () => {
   view();
-  expect(await screen.findByText('Webhook https://hooks.example.com/…')).toBeInTheDocument();
+  expect(await screen.findByText('Webhook with a stored URL')).toBeInTheDocument();
   expect(screen.getByText('Headers Authorization (values hidden)')).toBeInTheDocument();
   expect(screen.getByText('Slack channel #deploys')).toBeInTheDocument();
-  expect(document.body.textContent).not.toMatch(/token=abc|__redacted__/);
+  expect(document.body.textContent).not.toMatch(/__redacted__/);
   expect(screen.getByText(/2 waiting · 1 failed/)).toBeInTheDocument();
   expect(screen.getByText(/answered with a 2xx status, and a Slack bot token post got "ok": true/)).toBeInTheDocument();
   expect(screen.getByText(/receivers should ignore a repeated event id\. Requests carry no signature/)).toBeInTheDocument();
@@ -116,11 +116,11 @@ test('a save after a change elsewhere is refused, keeps the dialog, and writes n
   view();
   await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Edit Destination…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Edit Destination ci-hook' });
-  stored = { body: { event_delivery: { enabled: true, destinations: [{ ...HOOK, url: 'https://changed.example/' }, BOT] } }, version: 2 };
+  stored = { body: { event_delivery: { enabled: true, destinations: [{ ...HOOK, events: ['ObjectDeleted'] }, BOT] } }, version: 2 };
   await user.type(within(dialog).getByRole('textbox', { name: 'Prefix' }), 'app/');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   expect(await within(dialog).findByText(/The advanced settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved/)).toBeInTheDocument();
-  expect((stored.body.event_delivery as { destinations: Array<{ url?: string }> }).destinations[0].url).toBe('https://changed.example/');
+  expect((stored.body.event_delivery as { destinations: Array<{ events?: string[] }> }).destinations[0].events).toEqual(['ObjectDeleted']);
 });
 
 test('Delete says what is lost; the list goes without it', async () => {
@@ -259,7 +259,9 @@ test('delivery on with no receiver says that nothing is sent', async () => {
 });
 
 test('Allow Local Receivers cannot go off while a destination needs it, and says which', async () => {
-  stored = { body: { event_delivery: { enabled: true, allow_local: true, destinations: [{ ...HOOK, name: 'lan', url: 'http://10.0.0.5/hook' }, BOT] } }, version: 1 };
+  // The GET masks every URL: the server names the destinations that need the setting.
+  stored = { body: { event_delivery: { enabled: true, allow_local: true, destinations: [{ ...HOOK, name: 'lan', url: MASK }, BOT] } }, version: 1 };
+  http.on('GET', /\/_\/api\/admin\/event-outbox/, () => outbox({ needs_allow_local: ['lan'] }));
   view();
   expect(await screen.findByText(/lan posts to http:\/\/ or a local address: change or remove it before you turn this off/)).toBeInTheDocument();
   expect(screen.getByRole('switch', { name: /Allow Local Receivers/ })).toBeDisabled();

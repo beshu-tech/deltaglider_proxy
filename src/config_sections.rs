@@ -1270,6 +1270,21 @@ impl EventDeliveryConfig {
             .collect()
     }
 
+    /// The destination names whose URL turning `allow_local` off would refuse
+    /// (the strict policy refuses it, the local one does not). Names only: a URL is a secret.
+    pub fn needs_allow_local(&self) -> Vec<String> {
+        use crate::security::{validate_outbound_url, UrlKind};
+        self.destinations
+            .iter()
+            .filter_map(|d| non_blank(&d.url).map(|u| (d, u)))
+            .filter(|(_, u)| {
+                validate_outbound_url(u, UrlKind::Webhook).is_err()
+                    && validate_outbound_url(u, UrlKind::BackendDev).is_ok()
+            })
+            .map(|(d, _)| d.name.clone())
+            .collect()
+    }
+
     /// The refused URLs of [`Self::refused_urls`] as `(yaml path, reason)`.
     /// The dispatcher refuses them at delivery time; an apply that adds one is
     /// refused (see `apply_config_transition`).
@@ -2694,6 +2709,34 @@ mod tests {
             !w.iter().any(|m| m.contains("destinations[c]")),
             "a valid https URL is fine: {w:?}"
         );
+    }
+
+    /// The names whose URL turning `allow_local` off would refuse: the strict policy
+    /// refuses it, the local one does not. A URL both refuse, or a blank one, is not listed.
+    #[test]
+    fn needs_allow_local_names_what_turning_it_off_refuses() {
+        let cfg = EventDeliveryConfig {
+            enabled: true,
+            allow_local: true,
+            destinations: vec![
+                webhook("plain", "http://hooks.example.com/x"),
+                webhook("lan", "https://10.0.0.5/x"),
+                webhook("public", "https://hooks.example.com/ok"),
+                webhook("imds", "http://169.254.169.254/latest"),
+                webhook("blank", ""),
+                EventDestination {
+                    url: Some("http://127.0.0.1/slack".into()),
+                    ..EventDestination::new("local-slack", DestinationType::Slack)
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(cfg.needs_allow_local(), ["plain", "lan", "local-slack"]);
+        let off = EventDeliveryConfig {
+            allow_local: false,
+            ..cfg.clone()
+        };
+        assert_eq!(off.needs_allow_local(), cfg.needs_allow_local());
     }
 
     /// Each destination fault is named; a changed list with one is refused,

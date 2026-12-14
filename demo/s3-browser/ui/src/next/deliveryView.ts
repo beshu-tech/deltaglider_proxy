@@ -100,11 +100,6 @@ const ENV_REF = /^\$\{env:([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$/;
 /** The variable name of a `${env:NAME}` value, or null. The GET does not mask such a value (config/mod.rs redact). */
 const envRefName = (v: string | undefined) => ENV_REF.exec((v ?? '').trim())?.[1] ?? null;
 
-/** The destinations whose URL needs Allow Local Receivers; a masked Slack URL is not known, so the server checks it. */
-export function localReceivers(ds: readonly Destination[]): string[] {
-  return ds.filter((d) => d.url && d.url !== SECRET_MASK && envRefName(d.url) === null && needsAllowLocal(d.url)).map((d) => d.name);
-}
-
 // ── Rows ─────────────────────────────────────────────────────────
 
 /** A URL for a list: scheme, host and port; a path or query can hold a token, so it shows as "/…". Credentials in the URL never show. */

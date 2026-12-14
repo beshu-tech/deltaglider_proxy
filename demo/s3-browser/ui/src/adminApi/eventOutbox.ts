@@ -56,6 +56,8 @@ interface EventOutboxResponse {
   /** `failing` = active, but the newest delivery failed. */
   delivery_state?: DeliveryState;
   last_delivery_error?: string | null;
+  /** Destinations whose URL needs allow_local, by name (the section GET masks every URL). */
+  needs_allow_local?: string[];
 }
 
 export type DeliveryState = 'disabled' | 'no-endpoint' | 'active' | 'failing';

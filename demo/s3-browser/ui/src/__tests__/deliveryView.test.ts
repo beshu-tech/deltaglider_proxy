@@ -14,7 +14,6 @@ import {
   isActive,
   keptSecrets,
   ATTEMPTS_CAPTION,
-  localReceivers,
   maskedUrl,
   offEffect,
   onEffect,
@@ -32,6 +31,7 @@ import {
   type DeliveryContext,
   type Destination,
 } from '../next/deliveryView';
+import { needsAllowLocal } from '../next/outboundAddress';
 
 /**
  * The server facts every text of the Event Delivery page comes from (checked in the source, file:line).
@@ -375,7 +375,7 @@ describe('deliveryView: review fixes', () => {
 
   test('every range the server refuses needs Allow Local Receivers, and no other', () => {
     holds('ssrf');
-    const needs = (url: string) => localReceivers([hook({ name: 'x', url })]).length === 1;
+    const needs = needsAllowLocal;
     for (const u of [
       'https://100.64.0.1/', 'https://100.101.102.103/', 'https://100.127.255.254/', 'https://198.18.0.1/', 'https://198.19.255.1/',
       'https://192.0.0.8/', 'https://192.0.2.1/', 'https://198.51.100.7/', 'https://203.0.113.9/', 'https://224.0.0.1/', 'https://239.1.2.3/',
@@ -388,12 +388,6 @@ describe('deliveryView: review fixes', () => {
       expect(needs(u), u).toBe(true);
     for (const u of ['https://[fc1::1]/', 'https://100.128.0.1/', 'https://100.63.0.1/', 'https://198.20.0.1/', 'https://8.8.8.8/', 'https://[2001:db8::1]/', 'https://[2002:808:808::]/', 'https://1.2.3.example.com/', 'https://app-10-0-0-5.example.com/', 'https://0a000005.example.com/', 'https://hooks.example.com/'])
       expect(needs(u), u).toBe(false);
-  });
-
-  test('the destinations that need Allow Local Receivers, by name', () => {
-    holds('ssrf');
-    const list = [hook(), hook({ name: 'lan', url: 'http://10.0.0.5/hook' }), slackHook(), slackHook({ name: 'local-slack', url: 'https://localhost/slack' }), slackBot()];
-    expect(localReceivers(list)).toEqual(['lan', 'local-slack']);
   });
 
   test('a list edit that no longer applies names its reason', () => {

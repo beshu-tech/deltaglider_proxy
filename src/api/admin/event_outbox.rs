@@ -61,6 +61,8 @@ pub struct EventOutboxResponse {
     pub delivery_state: crate::event_delivery::DeliveryState,
     /// The newest delivery error on this node while `failing` (URLs redacted).
     pub last_delivery_error: Option<String>,
+    /// Destinations whose URL needs `allow_local`, by name (the section GET masks every URL).
+    pub needs_allow_local: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,6 +161,7 @@ pub async fn list(
         delivery_active: delivery.is_active(),
         delivery_state: crate::event_delivery::delivery_state(&delivery, last.as_ref()),
         last_delivery_error: last.filter(|o| !o.ok).and_then(|o| o.error),
+        needs_allow_local: delivery.needs_allow_local(),
     }))
 }
 

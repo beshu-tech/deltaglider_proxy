@@ -20,7 +20,6 @@ import {
   deleteEffect,
   destinationLines,
   hasTarget,
-  localReceivers,
   offEffect,
   onEffect,
   sendSubtitle,
@@ -184,7 +183,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
   };
 
   const live = destinations.some(hasTarget);
-  const needLocal = localReceivers(destinations);
+  const needLocal = outbox.data?.needs_allow_local ?? [];
   const localSubtitle = !localSetting.value
     ? 'Only https:// URLs on public addresses'
     : needLocal.length > 0

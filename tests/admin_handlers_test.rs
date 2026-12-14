@@ -2281,6 +2281,8 @@ async fn event_outbox_list_filters_requeue_and_purge() {
     assert_eq!(v["delivery_enabled"], true);
     assert_eq!(v["delivery_active"], true);
     assert_eq!(v["total"], 3, "{v}");
+    // allow_local is off: the http:// receiver is named, its URL is not.
+    assert_eq!(v["needs_allow_local"], serde_json::json!(["local"]), "{v}");
 
     // Filters, sort, pagination and the per-endpoint view.
     let (code, page) = outbox(
