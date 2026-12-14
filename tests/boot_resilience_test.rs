@@ -622,3 +622,76 @@ async fn a_restart_after_sigkill_sweeps_the_stale_temp_file() {
         "LIST shows a temp file: {listing}"
     );
 }
+
+/// While the IAM database is unconfirmed, a trace of an IAM user answers 503,
+/// as the live path refuses that user; the operator override serves it again.
+#[tokio::test]
+async fn a_user_trace_answers_503_while_the_iam_database_is_unconfirmed() {
+    skip_unless_minio!();
+    common::expect_server_errors("the coordination store is down during this test");
+    let key = format!(".deltaglider/trace-outage-ci-{}.db", uuid::Uuid::new_v4());
+    let mut server = TestServer::builder()
+        .auth("bootstrap_key", "bootstrap_secret")
+        .s3_endpoint(&common::minio_endpoint_url())
+        .bucket(common::MINIO_BUCKET)
+        .config_sync_bucket(common::MINIO_BUCKET)
+        .config_sync_object_key(&key)
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = common::admin_http_client(&ep).await;
+    let user: serde_json::Value = admin
+        .post(format!("{ep}/_/api/admin/users"))
+        .json(&serde_json::json!({
+            "name": "tess",
+            "permissions": [{ "actions": ["read"], "resources": ["b/*"] }]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let trace = serde_json::json!({
+        "method": "GET", "path": "/b/k", "user_id": user["id"], "source_ip": "192.0.2.1",
+    });
+
+    let down = dropping_endpoint();
+    let outage = [
+        ("DGP_S3_ENDPOINT", down.as_str()),
+        ("DGP_BOOT_BACKEND_PROBE", "warn"),
+        ("DGP_BE_AWS_ACCESS_KEY_ID", common::MINIO_ACCESS_KEY),
+        ("DGP_BE_AWS_SECRET_ACCESS_KEY", common::MINIO_SECRET_KEY),
+    ];
+    server.respawn_with_env(&outage).await;
+    let admin = common::admin_http_client(&ep).await;
+    let refused = admin
+        .post(format!("{ep}/_/api/admin/config/trace"))
+        .json(&trace)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status().as_u16(), 503);
+    // A trace with no user reads no IAM database and still answers.
+    let anonymous = admin
+        .post(format!("{ep}/_/api/admin/config/trace"))
+        .json(&serde_json::json!({ "method": "GET", "path": "/b/k" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status().as_u16(), 200);
+
+    let mut served = outage.to_vec();
+    served.push(("DGP_IAM_SERVE_UNCONFIRMED", "true"));
+    server.respawn_with_env(&served).await;
+    let admin = common::admin_http_client(&ep).await;
+    let ok = admin
+        .post(format!("{ep}/_/api/admin/config/trace"))
+        .json(&trace)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status().as_u16(), 200);
+    let body: serde_json::Value = ok.json().await.unwrap();
+    assert_eq!(body["iam"]["allowed"], true, "{body}");
+}
