@@ -388,9 +388,10 @@ export function missingRuleRun(runs: ReadonlyArray<{ id: number }>, runId: numbe
   };
 }
 
-/** The Failures group: failed objects, and the kept objects of a delete job; other skips have no failure row (delete.rs:479-490). */
+/** The Failures group: failed objects, a delete job's kept objects, a re-encrypt's adopted ones; other skips have no row (delete.rs:479-490). */
 export function showsFailures(run: Pick<RunEntry, 'kind' | 'progress'>): boolean {
-  return run.progress.failed > 0 || (run.kind === 'delete' && run.progress.skipped > 0);
+  // A re-encrypt also keeps rows of objects it adopted, which `failed` does not count (oneoffs.rs:671-684).
+  return run.progress.failed > 0 || (run.kind === 'delete' && run.progress.skipped > 0) || run.kind === 'reencrypt';
 }
 
 /** The failures caption of a delete job: the kept objects show there too (delete.rs:479-490). */

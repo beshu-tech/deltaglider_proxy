@@ -313,6 +313,8 @@ describe('records and links', () => {
     expect(showsFailures({ kind: 'replication', progress: p(1, 0) })).toBe(true);
     expect(showsFailures({ kind: 'delete', progress: p(0, 2) })).toBe(true);
     expect(showsFailures({ kind: 'copy', progress: p(0, 2) })).toBe(false);
+    // A re-encrypt keeps up to 100 rows of objects it adopted, outside `failed` (oneoffs.rs:671-684, maintenance/worker.rs:1860-1864).
+    expect(showsFailures({ kind: 'reencrypt', progress: p(0, 0) })).toBe(true);
   });
 
   test('a rule run record maps the run counters', () => {
@@ -365,7 +367,9 @@ describe('records and links', () => {
     const oneOffDays = days(rs('config_db/job_store/oneoffs.rs'), 'ONEOFF_RETENTION_SECS');
     const noopDays = days(rules, 'RUN_NOOP_RETENTION_SECS');
     const perRule = Number(/RUN_HISTORY_MAX_PER_RULE: i64 = ([\d_]+);/.exec(rules)?.[1].replace(/_/g, ''));
-    const read = Number(/fn job_runs\([\s\S]*?\.clamp\(1, (\d+)\)/.exec(rs('api/admin/jobs.rs'))?.[1]);
+    // Only the body of `job_runs`: the next handler has a clamp of its own.
+    const body = /pub async fn job_runs\([\s\S]*?\n}\n/.exec(rs('api/admin/jobs.rs'))?.[0] ?? '';
+    const read = Number(/\.clamp\(1, (\d+)\)/.exec(body)?.[1]);
     expect([oneOffDays, noopDays, perRule, read].every(Number.isFinite)).toBe(true);
     expect(RETENTION_NOTE).toBe(
       `The proxy keeps an ended one-off job for ${oneOffDays} days. It keeps up to ${perRule.toLocaleString('en-US')} runs per rule, and a rule run that changed and failed nothing for ${noopDays} days. The runs of a deleted rule are not listed`,
