@@ -2079,6 +2079,60 @@ test.describe('Migrate', () => {
     }
   }
 
+  // The server offers Re-Encrypt only for a bucket whose stored objects may not match its setting: the listing says so here.
+  async function withReencrypt(page: Page) {
+    await page.route((url) => url.pathname === '/_/api/admin/buckets', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const res = await route.fetch();
+      const body = (await res.json()) as { buckets: Array<{ name: string; effective_encryption?: Record<string, unknown> | null }> };
+      for (const b of body.buckets) {
+        if (b.name === OWN && b.effective_encryption) Object.assign(b.effective_encryption, { mode: 'aes256-gcm-proxy', source: 'bucket', has_key: true, encrypts: true, reencrypt: true, key_id: 'rc-k2', legacy_key_id: 'rc-k1' });
+      }
+      return route.fulfill({ response: res, json: body });
+    });
+  }
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Re-Encrypt renders cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        await withReencrypt(page);
+        await signIn(page, bucketPage);
+        const open = page.getByRole('button', { name: 'Re-Encrypt Bucket…' });
+        await open.click({ timeout: 30_000 });
+        const dialog = page.getByRole('dialog', { name: `Re-Encrypt Bucket ${OWN}` });
+        await expect(dialog.getByRole('button', { name: 'Re-Encrypt Bucket' })).toBeEnabled();
+        await check(page, testInfo, `reencrypt-${theme}-${width}`);
+        expect.soft(await keyboardDefects(page, 10), `${theme}-${width}: Re-Encrypt dialog tab stops`).toEqual([]);
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+        await expectFocused(open, 'Re-Encrypt Bucket');
+      });
+    }
+  }
+
+  test('Re-Encrypt: a refused, a doubled and a slow write', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await withReencrypt(page);
+    await signIn(page, bucketPage);
+    await expect(page.getByRole('heading', { level: 1, name: OWN })).toBeVisible({ timeout: 30_000 });
+    // The slow write reaches the real server, which finds nothing to change in a plaintext bucket.
+    await writeChecks(page, {
+      name: 'Re-Encrypt Bucket',
+      path: /\/api\/admin\/jobs$/,
+      open: async (p) => {
+        await p.goto(bucketPage);
+        await p.getByRole('button', { name: 'Re-Encrypt Bucket…' }).click({ timeout: 30_000 });
+        const dialog = p.getByRole('dialog', { name: `Re-Encrypt Bucket ${OWN}` });
+        return { dialog, press: dialog.getByRole('button', { name: 'Re-Encrypt Bucket' }) };
+      },
+    });
+    // A job that the slow write started ends before the Migrate tests.
+    await expect.poll(async () => ((await (await page.request.get(`/_/api/admin/jobs/bucket/${OWN}`)).json()) as { active: unknown }).active, { timeout: 60_000 }).toBeNull();
+  });
+
   test('Migrate: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
     const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
     const page = await ctx.newPage();

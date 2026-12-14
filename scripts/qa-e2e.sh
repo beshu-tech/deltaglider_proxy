@@ -5,7 +5,7 @@
 #
 # Each spec gets its OWN proxy with a fresh data dir, so the order of the
 # specs does not matter (a job that one spec creates never shows up in
-# another spec's "No jobs yet" step). qa-jobs-maintenance and qa-jobs-migrate-next need two named
+# another spec's "No jobs yet" step). qa-jobs-maintenance and the *-next specs run on two named
 # backends (mode qa-jobs); the others run in bootstrap mode. A failed spec
 # does not stop the others; the script fails when any spec failed.
 #
@@ -18,7 +18,7 @@ UI="$ROOT/demo/s3-browser/ui"
 
 mode_for() {
   case "$1" in
-    qa-jobs-maintenance|qa-jobs-migrate-next) echo qa-jobs ;;
+    qa-jobs-maintenance|qa-jobs-migrate-next|qa-jobs-reencrypt-next) echo qa-jobs ;;
     *) echo bootstrap ;;
   esac
 }
