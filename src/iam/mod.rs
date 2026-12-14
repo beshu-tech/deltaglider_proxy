@@ -509,6 +509,9 @@ pub struct CannedPolicy {
 }
 
 #[cfg(test)]
+mod oracle_cases_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
