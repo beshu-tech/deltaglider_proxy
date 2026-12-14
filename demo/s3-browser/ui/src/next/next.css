@@ -186,7 +186,7 @@
   align-self: center;
   appearance: none;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--kit-radius);
   overflow: hidden;
   background: var(--kit-active);
 }
