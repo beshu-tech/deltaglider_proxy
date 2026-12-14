@@ -25,6 +25,7 @@ import { BucketDetail, BucketsList } from './BucketsPage';
 import { CredentialsView } from './CredentialsPage';
 import { ExternalAuthView } from './ExternalAuthPage';
 import { AdmissionView } from './AdmissionPage';
+import { LifecycleView, ReplicationView } from './RulesPage';
 import { GroupDetail, GroupsList } from './GroupsPage';
 import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from './UsersPage';
 import { useOpenGoTo } from './frameContext';
@@ -161,6 +162,8 @@ export default function SettingsPage({ route, search = '', version, navigate, on
               {route.page === 'credentials' && <CredentialsView onSessionExpired={onSessionExpired} />}
               {route.page === 'externalAuth' && <ExternalAuthView onSessionExpired={onSessionExpired} />}
               {route.page === 'admission' && <AdmissionView onSessionExpired={onSessionExpired} />}
+              {route.page === 'replication' && <ReplicationView key="replication" onSessionExpired={onSessionExpired} />}
+              {route.page === 'lifecycle' && <LifecycleView key="lifecycle" onSessionExpired={onSessionExpired} />}
               {route.page === 'sessions' && <SessionsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'audit' && <AuditLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'events' && <EventLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}

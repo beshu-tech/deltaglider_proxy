@@ -338,6 +338,12 @@
   margin: 0;
   padding-inline-start: 16px;
 }
+/* The keys a lifecycle preview lists: wrapped anywhere so a long key never widens the dialog. */
+.next-keylist {
+  margin: 0;
+  padding-inline-start: 16px;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 599px) {
   .kit-banner > .next-banner-actions {
     grid-column: 2;

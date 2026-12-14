@@ -2,7 +2,7 @@
 import { ADMIN_IA, type SidebarEntry } from '../components/adminNavigation';
 import type { SwitcherView } from '../kit/Shell';
 import type { TreeGroup } from '../kit/SidebarTree';
-import { settingsPath, settingsRoute, withNextFlag, type SettingsRoute } from '../nextUi';
+import { settingsPath, settingsRoute, withClassicFlag, withNextFlag, type SettingsRoute } from '../nextUi';
 import { buildViewUrl } from '../urlState';
 
 /** The URL of a Settings page of the new interface. */
@@ -16,9 +16,13 @@ export const SETTINGS_HOME = settingsHref({ page: 'backends' });
 /** The note of every link that leaves the new interface (with the kit's leave mark). */
 export const CLASSIC_NOTE = 'opens the classic interface';
 
-/** THE way src/next links a classic admin page: its URL and the note its link shows. */
-export function classicPage(path: string): { href: string; leaves: string } {
-  return { href: buildViewUrl('admin', path), leaves: CLASSIC_NOTE };
+/**
+ * THE way src/next links a classic admin page: its URL and the note its link shows. A migrated page
+ * carries `ui=classic`, or a user who chose the new interface is sent back to it.
+ */
+export function classicPage(path: string, query?: Record<string, string>): { href: string; leaves: string } {
+  const url = buildViewUrl('admin', path, query);
+  return { href: settingsRoute(path) ? withClassicFlag(url) : url, leaves: CLASSIC_NOTE };
 }
 
 /** The views of the switcher (admins): one place per destination, so the Settings sidebar leaves them out. Pure. */

@@ -33,7 +33,7 @@ import { canRequestPrefixUsageScan, canUse, writablePrefixesForBucket } from './
 import { useUrlRouter } from './useUrlRouter';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
-import { isNextSearch, prefersNextUi, rememberInterface, settingsItemName, settingsRoute, withNextFlag } from './nextUi';
+import { isClassicSearch, isNextSearch, prefersNextUi, rememberInterface, settingsItemName, settingsRoute, withNextFlag } from './nextUi';
 import { writeStorage } from './safeStorage';
 import { pageTitle } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
@@ -70,10 +70,11 @@ export default function App() {
   useEffect(() => {
     if (!onMigratedScreen) return;
     if (nextFlag) rememberInterface('next');
+    else if (isClassicSearch(search)) rememberInterface('classic');
     else if (prefersNextUi()) {
       navigate(view === 'browser' ? toObjectsUrl(buildBrowserUrl(browser)) : withNextFlag(window.location.pathname + window.location.search), { replace: true });
     }
-  }, [nextFlag, onMigratedScreen, view, browser, navigate]);
+  }, [nextFlag, onMigratedScreen, view, browser, navigate, search]);
   const [siderOpen, setSiderOpen] = useState(false);
   const [needsConnect, setNeedsConnect] = useState(true); // start true, resolved in useEffect
   const [sessionLoading, setSessionLoading] = useState(true);

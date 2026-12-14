@@ -1,0 +1,322 @@
+import { useEffect, useId, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { getJobRuns, previewLifecycleJob, type LifecyclePreview, type LifecycleRuleConfig, type ReplicationRuleConfig } from '../adminApi';
+import { isSessionExpired } from '../errorHandling';
+import { useLifecyclePreviewProgress } from '../queries/jobs';
+import { qk } from '../queries/keys';
+import { ActionDialog } from '../kit/ActionDialog';
+import { BoxedGroup, EmptyRow, EntryRow, LinkRow, PropertyRow, RadioRows, SwitchRow, TextAreaRow } from '../kit/BoxedList';
+import { Dialog } from '../kit/Dialog';
+import { StatusText } from '../kit/Status';
+import { useTouched } from '../kit/useTouched';
+import { relativeTime } from '../utils';
+import { Callout, DialogStatus } from './DialogParts';
+import { failureText } from './errorText';
+import { endedText, endedTone } from './ruleRun';
+import {
+  carryUnknown,
+  effectiveTick,
+  lifecycleEffect,
+  lifecycleErrors,
+  lifecycleFormOf,
+  lifecycleRuleOf,
+  previewEffect,
+  replicationEffect,
+  replicationErrors,
+  replicationFormOf,
+  replicationRuleOf,
+  type Conflict,
+  type Effect,
+  type LcAction,
+  type LifecycleField,
+  type LifecycleForm,
+  type ReplicationField,
+  type ReplicationForm,
+  type RuleContext,
+  type RuleKind,
+} from './rulesView';
+import { classicPage } from './settingsNav';
+import { fieldSentence } from './usersView';
+
+const CONFLICTS: Array<{ value: Conflict; label: string; subtitle: string }> = [
+  { value: 'newer-wins', label: 'Replace when the source is newer', subtitle: 'By creation time; an equal time keeps the destination object' },
+  { value: 'content-diff', label: 'Replace when the content differs', subtitle: 'Also when the destination object is newer' },
+  { value: 'skip-if-dest-exists', label: 'Never replace', subtitle: 'Only keys that the destination does not hold are copied' },
+];
+const ACTIONS: Array<{ value: LcAction; label: string; subtitle: string }> = [
+  { value: 'delete', label: 'Delete by age', subtitle: 'Deletes each object older than the age you set' },
+  { value: 'transition', label: 'Copy or move by age', subtitle: 'Copies each object older than the age to another bucket' },
+  { value: 'retain-newest', label: 'Keep the newest', subtitle: 'Keeps a number of the newest objects and deletes the others' },
+];
+
+/** The effect of a save, shown before it: one warning with its sentences. */
+function EffectNote({ id, effect }: { id: string; effect: Effect | null }) {
+  if (!effect || effect.lines.length === 0) return null;
+  return effect.destructive ? <Callout id={id}>{effect.lines.join('. ')}</Callout> : <p id={id} className="next-dialog-note">{effect.lines.join('. ')}</p>;
+}
+
+interface RuleDialogProps<R> {
+  /** The rule as it was when the dialog opened; null: a new rule (or a duplicate in `start`). */
+  held: R | null;
+  /** The form's first values: a duplicate starts from its source. */
+  start?: R;
+  rules: readonly R[];
+  ctx: RuleContext;
+  /** Throws on failure; the dialog shows it. */
+  save: (rule: R) => Promise<void>;
+  onClose: () => void;
+  onSessionExpired: () => void;
+}
+
+function useSave(save: () => Promise<void>, onSessionExpired: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await save();
+    } catch (e) {
+      if (isSessionExpired(e)) onSessionExpired();
+      else setError(fieldSentence(failureText(e, 'The proxy did not save the rule')));
+      setBusy(false);
+    }
+  };
+  return { busy, error, setError, submit };
+}
+
+const bad = (text: string | undefined) => (text ? <StatusText tone="bad">{text}</StatusText> : undefined);
+
+/** Add Rule and Edit Rule of replication. A save that deletes, replaces or writes unencrypted says so first. */
+export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, onSessionExpired }: RuleDialogProps<ReplicationRuleConfig>) {
+  const warning = useId();
+  const [form, setForm] = useState<ReplicationForm>(() => replicationFormOf(held ?? start ?? null, rules));
+  const { touch, shown } = useTouched<ReplicationField>();
+  const errors = replicationErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name));
+  const valid = Object.keys(errors).length === 0;
+  const rule = carryUnknown('replication', held, replicationRuleOf(form));
+  const effect = valid ? replicationEffect(held, rule, ctx) : null;
+  const s = useSave(() => save(rule), onSessionExpired);
+  const set = <K extends keyof ReplicationForm>(k: K, field?: ReplicationField) => (value: ReplicationForm[K]) => {
+    setForm((f) => ({ ...f, [k]: value }));
+    if (field) touch(field);
+    s.setError(null);
+  };
+  return (
+    <ActionDialog
+      title={held ? 'Edit Rule' : 'Add Rule'}
+      onEscape={onClose}
+      cancel={{ label: 'Cancel', onPress: onClose }}
+      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}
+      describedBy={effect && effect.lines.length > 0 ? warning : undefined}
+    >
+      <BoxedGroup caption={bad(shown('name', errors.name)) ?? 'Letters, digits and - _ . only. The runs of the rule carry it'}>
+        <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} isInvalid={Boolean(shown('name', errors.name))} />
+        <SwitchRow title="Enabled" subtitle="Off: the rule does not run on schedule nor copy new writes; Run Once still runs it" isSelected={form.enabled} onChange={set('enabled')} />
+      </BoxedGroup>
+      <BoxedGroup title="Source" caption={bad(shown('source', errors.source)) ?? 'The objects under the prefix are copied. An empty prefix is the whole bucket'}>
+        <EntryRow label="Bucket" mono isRequired value={form.srcBucket} onChange={set('srcBucket', 'source')} onBlur={() => touch('source')} isInvalid={Boolean(shown('source', errors.source))} />
+        <EntryRow label="Prefix" mono value={form.srcPrefix} onChange={set('srcPrefix')} placeholder="The whole bucket" />
+      </BoxedGroup>
+      <BoxedGroup title="Destination" caption={bad(shown('destination', errors.destination)) ?? 'A key keeps its path below the source prefix, under the destination prefix'}>
+        <EntryRow label="Bucket" mono isRequired value={form.dstBucket} onChange={set('dstBucket', 'destination')} onBlur={() => touch('destination')} isInvalid={Boolean(shown('destination', errors.destination))} />
+        <EntryRow label="Prefix" mono value={form.dstPrefix} onChange={set('dstPrefix')} placeholder="The top of the bucket" />
+      </BoxedGroup>
+      <BoxedGroup title="When the Destination Holds the Key">
+        <RadioRows label="When the Destination Holds the Key" value={form.conflict} onChange={set('conflict')} options={CONFLICTS} />
+      </BoxedGroup>
+      <BoxedGroup caption="On: each object in the destination scope that the source does not hold is deleted, also objects other tools wrote. Nothing is deleted when the source lists no object">
+        <SwitchRow title="Delete on Destination" isSelected={form.deletes} onChange={set('deletes')} />
+      </BoxedGroup>
+      <BoxedGroup title="Filters" caption={bad(shown('include', errors.include) ?? shown('exclude', errors.exclude)) ?? 'One pattern per line, such as **/*.log. With no include pattern, every key is in scope'}>
+        <TextAreaRow label="Include" mono value={form.include} onChange={set('include', 'include')} onBlur={() => touch('include')} isInvalid={Boolean(shown('include', errors.include))} />
+        <TextAreaRow label="Exclude" mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(shown('exclude', errors.exclude))} />
+      </BoxedGroup>
+      <BoxedGroup title="Schedule" caption={bad(shown('interval', errors.interval) ?? shown('batch_size', errors.batch_size)) ?? 'A full pass runs this long after the last one. New writes through this proxy are copied at each check'}>
+        <EntryRow label="Interval" mono isRequired value={form.interval} onChange={set('interval', 'interval')} onBlur={() => touch('interval')} isInvalid={Boolean(shown('interval', errors.interval))} placeholder="24h" />
+        <EntryRow label="Batch Size" mono isRequired value={form.batch} onChange={set('batch', 'batch_size')} onBlur={() => touch('batch_size')} isInvalid={Boolean(shown('batch_size', errors.batch_size))} placeholder="100" />
+      </BoxedGroup>
+      <EffectNote id={warning} effect={effect} />
+      <DialogStatus busy={s.busy} busyText="Saving the rule…" error={s.error} />
+    </ActionDialog>
+  );
+}
+
+/** Add Rule and Edit Rule of lifecycle. A save of a rule that deletes or copies says what and when first. */
+export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, onSessionExpired }: RuleDialogProps<LifecycleRuleConfig>) {
+  const warning = useId();
+  const [form, setForm] = useState<LifecycleForm>(() => lifecycleFormOf(held ?? start ?? null, rules));
+  const { touch, shown } = useTouched<LifecycleField>();
+  const errors = lifecycleErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name));
+  const valid = Object.keys(errors).length === 0;
+  const rule = carryUnknown('lifecycle', held, lifecycleRuleOf(form));
+  const effect = valid ? lifecycleEffect(held, rule, ctx) : null;
+  const s = useSave(() => save(rule), onSessionExpired);
+  const set = <K extends keyof LifecycleForm>(k: K, field?: LifecycleField) => (value: LifecycleForm[K]) => {
+    setForm((f) => ({ ...f, [k]: value }));
+    if (field) touch(field);
+    s.setError(null);
+  };
+  const err = (f: LifecycleField) => shown(f, errors[f]);
+  return (
+    <ActionDialog
+      title={held ? 'Edit Rule' : 'Add Rule'}
+      onEscape={onClose}
+      cancel={{ label: 'Cancel', onPress: onClose }}
+      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}
+      describedBy={effect && effect.lines.length > 0 ? warning : undefined}
+    >
+      <BoxedGroup caption={bad(err('name')) ?? 'Letters, digits and - _ . only. The runs of the rule carry it'}>
+        <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} isInvalid={Boolean(err('name'))} />
+        <SwitchRow title="Enabled" subtitle="Off: the rule does not run, and Run Now is refused" isSelected={form.enabled} onChange={set('enabled')} />
+      </BoxedGroup>
+      <BoxedGroup title="Scope" caption={bad(err('bucket')) ?? 'The objects under the prefix. An empty prefix is the whole bucket'}>
+        <EntryRow label="Bucket" mono isRequired value={form.bucket} onChange={set('bucket', 'bucket')} onBlur={() => touch('bucket')} isInvalid={Boolean(err('bucket'))} />
+        <EntryRow label="Prefix" mono value={form.prefix} onChange={set('prefix')} placeholder="The whole bucket" />
+      </BoxedGroup>
+      <BoxedGroup title="Action">
+        <RadioRows label="Action" value={form.action} onChange={set('action')} options={ACTIONS} />
+      </BoxedGroup>
+      {form.action !== 'retain-newest' && (
+        <BoxedGroup caption={bad(err('expire_after')) ?? 'Age counts from when the object was written through the proxy, else from its modification time. A duration such as 30d or 12h'}>
+          <EntryRow label="Older Than" mono isRequired value={form.expireAfter} onChange={set('expireAfter', 'expire_after')} onBlur={() => touch('expire_after')} isInvalid={Boolean(err('expire_after'))} placeholder="30d" />
+        </BoxedGroup>
+      )}
+      {form.action === 'transition' && (
+        <BoxedGroup title="Destination" caption={bad(err('destination')) ?? 'A copy replaces an object with the same key there, unless it holds the same content'}>
+          <EntryRow label="Bucket" mono isRequired value={form.dstBucket} onChange={set('dstBucket', 'destination')} onBlur={() => touch('destination')} isInvalid={Boolean(err('destination'))} />
+          <EntryRow label="Prefix" mono value={form.dstPrefix} onChange={set('dstPrefix')} />
+          <SwitchRow title="Delete Original" subtitle="After its copy succeeded" isSelected={form.deleteSource} onChange={set('deleteSource')} />
+        </BoxedGroup>
+      )}
+      {form.action === 'retain-newest' && (
+        <BoxedGroup caption={bad(err('count') ?? err('min_size_bytes') ?? err('min_age') ?? err('protect_younger_than')) ?? 'An ignored object is never kept nor deleted; empty is no limit. A protected object counts, but this rule does not delete it'}>
+          <EntryRow label="Keep" mono isRequired value={form.count} onChange={set('count', 'count')} onBlur={() => touch('count')} isInvalid={Boolean(err('count'))} placeholder="2" />
+          <EntryRow label="Ignore Smaller Than (Bytes)" mono value={form.minSize} onChange={set('minSize', 'min_size_bytes')} onBlur={() => touch('min_size_bytes')} isInvalid={Boolean(err('min_size_bytes'))} />
+          <EntryRow label="Ignore Younger Than" mono value={form.minAge} onChange={set('minAge', 'min_age')} onBlur={() => touch('min_age')} isInvalid={Boolean(err('min_age'))} />
+          <EntryRow label="Protect Younger Than" mono value={form.protect} onChange={set('protect', 'protect_younger_than')} onBlur={() => touch('protect_younger_than')} isInvalid={Boolean(err('protect_younger_than'))} />
+        </BoxedGroup>
+      )}
+      <BoxedGroup title="Filters" caption={bad(err('include') ?? err('exclude')) ?? 'One pattern per line, such as **/*.log. With no include pattern, every key is in scope'}>
+        <TextAreaRow label="Include" mono value={form.include} onChange={set('include', 'include')} onBlur={() => touch('include')} isInvalid={Boolean(err('include'))} />
+        <TextAreaRow label="Exclude" mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(err('exclude'))} />
+      </BoxedGroup>
+      <BoxedGroup caption={bad(err('batch_size')) ?? 'Objects per request'}>
+        <EntryRow label="Batch Size" mono isRequired value={form.batch} onChange={set('batch', 'batch_size')} onBlur={() => touch('batch_size')} isInvalid={Boolean(err('batch_size'))} placeholder="100" />
+      </BoxedGroup>
+      <EffectNote id={warning} effect={effect} />
+      <DialogStatus busy={s.busy} busyText="Saving the rule…" error={s.error} />
+    </ActionDialog>
+  );
+}
+
+const TICK_TEXT: Record<RuleKind, { title: string; caption: string }> = {
+  replication: { title: 'Check Every', caption: 'How often the proxy looks for due rules and copies new writes. A duration such as 30s. Below 5s the proxy uses 5s' },
+  lifecycle: { title: 'Run Each Rule Every', caption: 'A rule runs again this long after its last run ended. A duration such as 1h or 1d. Below 1m the proxy uses 1m' },
+};
+
+/** The tick of a kind: a duration, sent alone. */
+export function TickDialog({ kind, value, save, onClose, onSessionExpired }: { kind: RuleKind; value: string; save: (tick: string) => Promise<void>; onClose: () => void; onSessionExpired: () => void }) {
+  const note = useId();
+  const [text, setText] = useState(value);
+  const { touch, shown } = useTouched<'tick'>();
+  const t = text.trim();
+  const eff = effectiveTick(kind, t);
+  const error = t === '' ? 'Enter a duration' : eff !== t ? `The proxy would use ${eff}` : undefined;
+  const s = useSave(() => save(t), onSessionExpired);
+  return (
+    <ActionDialog
+      title={TICK_TEXT[kind].title}
+      onEscape={onClose}
+      cancel={{ label: 'Cancel', onPress: onClose }}
+      action={{ label: 'Save', onPress: () => void s.submit(), isDisabled: Boolean(error) || t === value, isPending: s.busy }}
+    >
+      <BoxedGroup captionId={note} caption={bad(shown('tick', error)) ?? TICK_TEXT[kind].caption}>
+        <EntryRow label="Interval" mono isRequired autoFocus value={text} onChange={(v) => { setText(v); touch('tick'); s.setError(null); }} describedBy={note} isInvalid={Boolean(shown('tick', error))} />
+      </BoxedGroup>
+      <DialogStatus busy={s.busy} busyText="Saving…" error={s.error} />
+    </ActionDialog>
+  );
+}
+
+const SHOWN_KEYS = 20;
+
+/** Preview of a saved lifecycle rule, from a new walk; with `onRun`, Run Now asks with its counts. */
+export function LifecyclePreviewDialog({ id, name, onRun, onClose, onSessionExpired }: { id: string; name: string; onRun?: () => Promise<void>; onClose: () => void; onSessionExpired: () => void }) {
+  const [preview, setPreview] = useState<LifecyclePreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const loading = preview === null && error === null;
+  const progress = useLifecyclePreviewProgress(id, loading);
+  useEffect(() => {
+    let live = true;
+    previewLifecycleJob(id, true).then(
+      (p) => live && setPreview(p),
+      (e: unknown) => {
+        if (!live) return;
+        if (isSessionExpired(e)) onSessionExpired();
+        else setError(fieldSentence(failureText(e, 'The proxy did not count the objects')));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, attempt, onSessionExpired]);
+  const effect = preview ? previewEffect(preview) : null;
+  const scanned = progress.data?.objects_scanned;
+  const retry = () => {
+    setError(null);
+    setAttempt((a) => a + 1);
+  };
+  return (
+    <Dialog
+      isOpen
+      title={onRun ? `Run ${name} Now?` : `Preview of ${name}`}
+      onCancel={onClose}
+      actionLabel={onRun ? 'Run Now' : error ? 'Retry' : undefined}
+      busyLabel={onRun ? 'Starting…' : undefined}
+      isActionDisabled={onRun ? effect === null : false}
+      destructive={onRun ? (effect?.destructive ?? true) : false}
+      onAction={onRun ? async () => { await onRun(); } : error ? retry : undefined}
+    >
+      {loading && <p role="status" className="next-dialog-note">{scanned ? `Counting the objects of the saved rule: ${scanned.toLocaleString('en-US')} read` : 'Counting the objects of the saved rule…'}</p>}
+      {error && <p role="alert" className="next-dialog-note kit-dialog__error">{error}</p>}
+      {effect && (effect.destructive ? <Callout>{effect.lines.join('. ')}</Callout> : <p>{effect.lines.join('. ')}</p>)}
+      {preview && preview.candidates.length > 0 && (
+        <>
+          <p className="next-caption">{effect && effect.total > Math.min(SHOWN_KEYS, effect.shown) ? `The first ${Math.min(SHOWN_KEYS, effect.shown)} of ${effect.total.toLocaleString('en-US')}` : 'The objects'}</p>
+          <ul className="next-keylist">
+            {preview.candidates.slice(0, SHOWN_KEYS).map((c) => (
+              <li key={`${c.bucket}/${c.key}`}><code className="kit-mono">{c.key}</code></li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+const HISTORY_RUNS = 10;
+
+/** The newest runs of a rule, and the classic views that go deeper. */
+export function RuleHistoryDialog({ kind, id, name, onClose }: { kind: RuleKind; id: string; name: string; onClose: () => void }) {
+  const runs = useQuery({ queryKey: [...qk.jobs.runs(id), HISTORY_RUNS], queryFn: () => getJobRuns(id, HISTORY_RUNS) });
+  const list = runs.data?.runs ?? [];
+  return (
+    <Dialog isOpen title={`Runs of ${name}`} onCancel={onClose}>
+      <BoxedGroup title="Newest Runs">
+        {runs.isLoading && <EmptyRow>Loading the runs</EmptyRow>}
+        {runs.error && <EmptyRow>{fieldSentence(failureText(runs.error, 'The proxy did not send the runs'))}</EmptyRow>}
+        {runs.data && list.length === 0 && <EmptyRow>No runs</EmptyRow>}
+        {list.map((r) => (
+          <PropertyRow key={r.id} label={relativeTime(r.started_at * 1000)} value={<StatusText tone={endedTone(r)}>{r.status === 'running' || r.status === 'queued' || r.status === 'cancelling' ? 'Running' : endedText(kind, r)}</StatusText>} below={r.triggered_by === 'run-now' ? 'Started by Run Now' : 'Started by the schedule'} />
+        ))}
+      </BoxedGroup>
+      <BoxedGroup>
+        <LinkRow href={classicPage('jobs', { rule: id }).href} leaves={classicPage('jobs').leaves} title="All Runs and Failures" />
+        {kind === 'replication' && <LinkRow href={classicPage('storage/replication', { job: id, tab: 'verify' }).href} leaves={classicPage('jobs').leaves} title="Verify the Copies" />}
+      </BoxedGroup>
+    </Dialog>
+  );
+}

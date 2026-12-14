@@ -1,6 +1,7 @@
 // The Run Now state machine of a replication or lifecycle rule: it says only what the server said. Pure.
 // Server: api/admin/{lifecycle,replication}.rs run_now (202; lifecycle names its run id, replication sends 0), jobs.rs job_runs.
 import type { JobRunEntry } from '../adminApi';
+import { ApiError } from '../errorHandling';
 import { isActiveJobStatus } from '../jobsView';
 import { endedWord, type RuleKind } from './rulesView';
 
@@ -48,6 +49,18 @@ export function stepRun(s: RunState | null, e: RunEvent): RunState | null {
   if (run) return isActiveJobStatus(run.status) ? { phase: 'running', runId: run.id } : { phase: 'ended', run };
   if (s.phase === 'started' && e.now - s.at > FIND_WINDOW_MS) return { phase: 'lost', baseline: s.baseline, runId: s.runId, at: s.at };
   return s;
+}
+
+/** The event of a failed POST: a 4xx or a 503 is the server saying no; anything else may have started the run. */
+export function failedRunEvent(e: unknown, text: string): RunEvent {
+  if (e instanceof ApiError && ((e.status >= 400 && e.status < 500) || e.status === 503)) return { type: 'refused', reason: text };
+  return { type: 'no-answer' };
+}
+
+/** The run id a 202 names: lifecycle sends one; replication sends 0, which names none. */
+export function acceptedRunId(body: unknown): number | null {
+  const id = (body as { run_id?: unknown } | null)?.run_id;
+  return typeof id === 'number' && id > 0 ? id : null;
 }
 
 /** The page reads the runs while a run may come or goes on. */

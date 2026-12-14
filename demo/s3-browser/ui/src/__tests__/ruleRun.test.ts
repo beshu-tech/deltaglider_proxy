@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { JobRunEntry } from '../adminApi';
-import { endedText, FIND_WINDOW_MS, runCountsText, runStateText, runWatched, stepRun, type RunEvent, type RunState } from '../next/ruleRun';
+import { ApiError } from '../errorHandling';
+import { acceptedRunId, endedText, failedRunEvent, FIND_WINDOW_MS, runCountsText, runStateText, runWatched, stepRun, type RunEvent, type RunState } from '../next/ruleRun';
 
 const run = (id: number, status: JobRunEntry['status'], more: Partial<JobRunEntry> = {}): JobRunEntry => ({
   id,
@@ -81,5 +82,23 @@ describe('ruleRun: run words', () => {
     ['cancelled', 'Stopped by Stop Run: no object changed'],
   ] as const)('%s', (status, text) => {
     expect(endedText('replication', run(1, status))).toBe(text);
+  });
+});
+
+describe('ruleRun: the answer of the POST', () => {
+  test.each([
+    ['409 refusal', new ApiError('x', 409), 'refused'],
+    // replication.rs:92: a closed backend is 503 with a reason.
+    ['503 refusal', new ApiError('x', 503), 'refused'],
+    ['500: may have started', new ApiError('x', 500), 'no-answer'],
+    ['502 from a gateway: not known', new ApiError('x', 502), 'no-answer'],
+    ['network error', new TypeError('Failed to fetch'), 'no-answer'],
+  ] as const)('%s', (_n, e, type) => {
+    expect(failedRunEvent(e, 'why').type).toBe(type);
+  });
+  test('run ids', () => {
+    expect(acceptedRunId({ run_id: 12 })).toBe(12);
+    expect(acceptedRunId({ run_id: 0 })).toBeNull();
+    expect(acceptedRunId(null)).toBeNull();
   });
 });

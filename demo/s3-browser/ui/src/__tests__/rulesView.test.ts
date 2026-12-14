@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { LifecycleRuleConfig, ReplicationRuleConfig } from '../adminApi';
 import {
+  carryUnknown,
   deleteRuleText,
   duplicateOf,
   effectiveTick,
@@ -22,7 +23,6 @@ import {
   runLabel,
   stopText,
   switchOnEffect,
-  withoutRule,
   withRule,
   type RuleContext,
 } from '../next/rulesView';
@@ -150,8 +150,13 @@ describe('rulesView: list edits', () => {
     expect(withRule([a, b], a, { ...a, name: 'b' })).toBeNull();
     expect(withRule([a], null, b)).toEqual([a, b]);
     expect(withRule([a, b], null, b)).toBeNull();
-    expect(withoutRule([a, b], a)).toEqual([b]);
-    expect(withoutRule([{ ...a, enabled: false }, b], a)).toBeNull();
+  });
+  test('a save keeps the stored fields the form does not show, and drops what the form removed', () => {
+    const held = { ...lc({ expire_after: '30d' }), strict: true } as LifecycleRuleConfig;
+    const retain = lc({ action: { type: 'retain-newest', count: 2 }, expire_after: undefined });
+    delete retain.expire_after;
+    expect(carryUnknown('lifecycle', held, retain)).toEqual({ ...retain, strict: true });
+    expect(carryUnknown('replication', { ...repl(), strict_content_diff: true } as ReplicationRuleConfig, repl({ interval: '1h' }))).toEqual({ ...repl({ interval: '1h' }), strict_content_diff: true });
   });
   test('a duplicate takes the first free copy name', () => {
     expect(duplicateOf(a, [a, { name: 'a-copy' }]).name).toBe('a-copy-2');

@@ -8,6 +8,7 @@ import { readStorage, writeStorage } from './safeStorage';
 
 const UI_PARAM = 'ui';
 const UI_NEXT = 'next';
+const UI_CLASSIC = 'classic';
 const BACKENDS_PATH = 'storage/backends';
 
 function params(search: string): URLSearchParams {
@@ -32,9 +33,19 @@ export function isNextSearch(search: string): boolean {
   return params(search).get(UI_PARAM) === UI_NEXT;
 }
 
+/** True when a link of the new interface asks for the classic one: the choice moves back to it. */
+export function isClassicSearch(search: string): boolean {
+  return params(search).get(UI_PARAM) === UI_CLASSIC;
+}
+
 /** `url` on the new interface. */
 export function withNextFlag(url: string): string {
   return withParams(url, { [UI_PARAM]: UI_NEXT });
+}
+
+/** `url` on the classic interface, also for a user who chose the new one. */
+export function withClassicFlag(url: string): string {
+  return withParams(url, { [UI_PARAM]: UI_CLASSIC });
 }
 
 /** `url` on the classic interface. */
@@ -51,6 +62,8 @@ const LIST_PATHS = {
   credentials: 'access/credentials',
   externalAuth: 'access/external-auth',
   admission: 'access/admission',
+  replication: 'storage/replication',
+  lifecycle: 'storage/lifecycle',
   sessions: 'access/sessions',
   audit: 'diagnostics/audit',
   events: 'integrations/event-outbox',

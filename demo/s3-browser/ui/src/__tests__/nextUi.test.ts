@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { classicAdminPath, isNextSearch, settingsItemName, settingsLeaf, settingsPath, settingsRoute, withNextFlag, withoutNextFlag } from '../nextUi';
+import { classicAdminPath, isClassicSearch, isNextSearch, settingsItemName, settingsLeaf, settingsPath, settingsRoute, withClassicFlag, withNextFlag, withoutNextFlag } from '../nextUi';
 
 describe('nextUi', () => {
   test('the ui flag selects the new interface', () => {
@@ -7,6 +7,13 @@ describe('nextUi', () => {
     expect(isNextSearch('q=x&ui=next')).toBe(true);
     expect(isNextSearch('?ui=classic')).toBe(false);
     expect(isNextSearch('')).toBe(false);
+  });
+
+  test('the classic flag asks for the classic interface and replaces the new one', () => {
+    expect(isClassicSearch('?ui=classic')).toBe(true);
+    expect(isClassicSearch('?ui=next')).toBe(false);
+    expect(isClassicSearch('')).toBe(false);
+    expect(withClassicFlag('/_/admin/jobs?rule=a&ui=next')).toBe('/_/admin/jobs?rule=a&ui=classic');
   });
 
   test('the flag is added and removed; other parameters keep their order', () => {
@@ -24,7 +31,9 @@ describe('nextUi', () => {
     expect(settingsRoute('access/credentials')).toEqual({ page: 'credentials' });
     expect(settingsRoute('access/external-auth')).toEqual({ page: 'externalAuth' });
     expect(settingsRoute('access/admission')).toEqual({ page: 'admission' });
-    expect(settingsRoute('storage/replication')).toBeNull();
+    expect(settingsRoute('storage/replication')).toEqual({ page: 'replication' });
+    expect(settingsRoute('storage/lifecycle')).toEqual({ page: 'lifecycle' });
+    expect(settingsRoute('jobs')).toBeNull();
     expect(settingsLeaf({ page: 'user', name: 'dana' })).toBe('access/users');
     expect(settingsItemName({ page: 'user', name: 'dana' })).toBe('dana');
     expect(settingsItemName({ page: 'users' })).toBeNull();
@@ -52,7 +61,7 @@ describe('nextUi', () => {
     expect(settingsRoute('storage/backends/hetzner-fsn1')).toEqual({ page: 'backend', name: 'hetzner-fsn1' });
     expect(settingsRoute('storage/backends/a%20b')).toEqual({ page: 'backend', name: 'a b' });
     expect(settingsRoute('storage/backends/a/b')).toBeNull();
-    expect(settingsRoute('storage/replication')).toBeNull();
+    expect(settingsRoute('storage/replication/x')).toBeNull();
     expect(settingsRoute('')).toBeNull();
   });
 

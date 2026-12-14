@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { ADMIN_IA } from '../components/adminNavigation';
-import { CLASSIC_NOTE, leafCaption, settingsGroups, settingsHref, SETTINGS_HOME, switcherViews } from '../next/settingsNav';
+import { classicPage, CLASSIC_NOTE, leafCaption, settingsGroups, settingsHref, SETTINGS_HOME, switcherViews } from '../next/settingsNav';
 
 describe('settingsNav', () => {
   test('the sidebar is the admin IA: every group as a category, every leaf in order, but a view of the switcher', () => {
@@ -19,7 +19,9 @@ describe('settingsNav', () => {
 
   test('a row or a view that opens the classic interface says so; a migrated one does not', () => {
     const rows = settingsGroups().flatMap((g) => g.rows);
-    expect(rows.find((r) => r.id === 'storage/replication')?.leaves).toBe(CLASSIC_NOTE);
+    expect(rows.find((r) => r.id === 'jobs')?.leaves).toBe(CLASSIC_NOTE);
+    expect(rows.find((r) => r.id === 'storage/replication')?.leaves).toBeUndefined();
+    expect(rows.find((r) => r.id === 'storage/lifecycle')?.leaves).toBeUndefined();
     expect(rows.find((r) => r.id === 'access/admission')?.leaves).toBeUndefined();
     expect(rows.find((r) => r.id === 'access/credentials')?.leaves).toBeUndefined();
     expect(rows.find((r) => r.id === 'access/groups')?.leaves).toBeUndefined();
@@ -28,6 +30,12 @@ describe('settingsNav', () => {
     const views = switcherViews('/_/browse/?ui=next', SETTINGS_HOME);
     expect(views.map((v) => v.leaves)).toEqual([undefined, undefined, undefined]);
     expect(views.find((v) => v.id === 'dashboard')?.href).toBe('/_/admin/dashboard?ui=next');
+  });
+
+  test('a classic link to a migrated page asks for the classic interface, or a user who chose the new one is sent back', () => {
+    expect(classicPage('storage/buckets').href).toBe('/_/admin/storage/buckets?ui=classic');
+    expect(classicPage('storage/replication', { job: 'replication:a', tab: 'verify' }).href).toBe('/_/admin/storage/replication?job=replication%3Aa&tab=verify&ui=classic');
+    expect(classicPage('jobs', { kind: 'lifecycle' }).href).toBe('/_/admin/jobs?kind=lifecycle');
   });
 
   test('a migrated leaf opens its new page; every other leaf its classic page', () => {
@@ -39,7 +47,9 @@ describe('settingsNav', () => {
     expect(rows.find((r) => r.id === 'access/credentials')?.href).toBe('/_/admin/access/credentials?ui=next');
     expect(rows.find((r) => r.id === 'access/external-auth')?.href).toBe('/_/admin/access/external-auth?ui=next');
     expect(rows.find((r) => r.id === 'access/admission')?.href).toBe('/_/admin/access/admission?ui=next');
-    expect(rows.find((r) => r.id === 'storage/replication')?.href).toBe('/_/admin/storage/replication');
+    expect(rows.find((r) => r.id === 'storage/replication')?.href).toBe('/_/admin/storage/replication?ui=next');
+    expect(rows.find((r) => r.id === 'storage/lifecycle')?.href).toBe('/_/admin/storage/lifecycle?ui=next');
+    expect(rows.find((r) => r.id === 'jobs')?.href).toBe('/_/admin/jobs');
     expect(rows.find((r) => r.id === 'access/sessions')?.href).toBe('/_/admin/access/sessions?ui=next');
     expect(rows.find((r) => r.id === 'diagnostics/audit')?.href).toBe('/_/admin/diagnostics/audit?ui=next');
     expect(rows.find((r) => r.id === 'integrations/event-outbox')?.href).toBe('/_/admin/integrations/event-outbox?ui=next');
@@ -54,6 +64,8 @@ describe('settingsNav', () => {
       'integrations/event-outbox',
       'storage/backends',
       'storage/buckets',
+      'storage/lifecycle',
+      'storage/replication',
     ]);
   });
 

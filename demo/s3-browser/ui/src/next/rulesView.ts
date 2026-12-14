@@ -208,11 +208,16 @@ export function withRule<R extends Named>(cur: readonly R[], held: R | null, nex
   return cur.map((r, j) => (j === i ? next : r));
 }
 
-/** The list without `held`; null when it changed or is gone. */
-export function withoutRule<R extends Named>(cur: readonly R[], held: R): R[] | null {
-  const i = cur.findIndex((r) => r.name === held.name);
-  if (i < 0 || !same(cur[i], held)) return null;
-  return cur.filter((_, j) => j !== i);
+const FORM_KEYS: Record<RuleKind, readonly string[]> = {
+  replication: ['name', 'enabled', 'source', 'destination', 'interval', 'batch_size', 'replicate_deletes', 'conflict', 'include_globs', 'exclude_globs'],
+  lifecycle: ['name', 'enabled', 'bucket', 'prefix', 'action', 'expire_after', 'include_globs', 'exclude_globs', 'batch_size'],
+};
+
+/** The form's rule with the stored fields the form does not show (strict_content_diff), so a save keeps them. */
+export function carryUnknown<R extends object>(kind: RuleKind, held: R | null, rule: R): R {
+  if (!held) return rule;
+  const extra = Object.fromEntries(Object.entries(held).filter(([k]) => !FORM_KEYS[kind].includes(k)));
+  return { ...extra, ...rule };
 }
 
 /** A copy of `rule` under the first free `<name>-copy` name. */
@@ -232,10 +237,9 @@ const CONFLICT_TEXT: Record<Conflict, string> = {
   'content-diff': 'It replaces an object on the destination whenever the content differs, also when the destination object is newer',
   'skip-if-dest-exists': 'It never replaces an object on the destination',
 };
-export const conflictText = (c: Conflict) => CONFLICT_TEXT[c];
 
 /** What a replication rule does when it runs, in sentences. */
-export function replicationDoes(r: ReplicationRuleConfig): string[] {
+function replicationDoes(r: ReplicationRuleConfig): string[] {
   const src = place(r.source.bucket, r.source.prefix);
   const dst = place(r.destination.bucket, r.destination.prefix);
   const out = [`It copies the objects in ${src}${filtered(r)} to ${dst}`, CONFLICT_TEXT[r.conflict]];
@@ -244,12 +248,13 @@ export function replicationDoes(r: ReplicationRuleConfig): string[] {
 }
 
 /** What a lifecycle rule does when it runs. */
-export function lifecycleDoes(r: LifecycleRuleConfig): string {
+function lifecycleDoes(r: LifecycleRuleConfig): string {
   const scope = place(r.bucket, r.prefix);
   const a = r.action;
   if (typeof a === 'object' && a.type === 'retain-newest') {
     const protect = a.protect_younger_than ? `, but not one created less than ${a.protect_younger_than} ago` : '';
-    return `It keeps the newest ${n(a.count)} objects in ${scope}${filtered(r)} and deletes the others${protect}`;
+    const q = a.qualify && (a.qualify.min_size_bytes || a.qualify.min_age) ? ' that its size and age limits count' : '';
+    return `It keeps the newest ${n(a.count)} objects in ${scope}${filtered(r)}${q} and deletes the others${protect}`;
   }
   const due = `the objects in ${scope}${filtered(r)} created more than ${r.expire_after ?? ''} ago`;
   if (typeof a === 'object') {
