@@ -2,7 +2,8 @@
  * Render check of the opt-in screens (src/next/, `?ui=next`): each state of
  * Objects (listing, selection mode, details pane) and Settings (Backends list,
  * backend detail, Edit Connection dialog, narrow sidebar; Users list, user
- * detail, New User dialog and its secret step, Add Permission Rule dialog) at 390, 730 and 1280 px,
+ * detail, New User dialog and its secret step, Add Permission Rule dialog; Groups list, group
+ * detail, its dialogs and a rule-list conflict) at 390, 730 and 1280 px,
  * in the light and the dark theme. A state fails on horizontal page overflow,
  * a clipped cell, row or button (unless it is marked `data-truncate`),
  * overlapping siblings in a bar or row, a visible `hidden` element, a row menu
@@ -781,8 +782,15 @@ async function smallTouchTargets(page: Page): Promise<string[]> {
       const cy = r.top + r.height / 2;
       const top = document.elementFromPoint(cx, cy);
       if (!top || !(target.contains(top) || top.contains(target))) continue;
+      // The visible box: the viewport cut by each scrolling ancestor (a point past the fold of <main> is not a miss).
+      let view = { l: 0, t: 0, r: innerWidth, b: innerHeight };
+      for (let a = target.parentElement; a && a !== document.body; a = a.parentElement) {
+        if (!/(auto|scroll)/.test(getComputedStyle(a).overflow)) continue;
+        const c = a.getBoundingClientRect();
+        view = { l: Math.max(view.l, c.left), t: Math.max(view.t, c.top), r: Math.min(view.r, c.right), b: Math.min(view.b, c.bottom) };
+      }
       const miss = [[cx - 21, cy], [cx + 21, cy], [cx, cy - 21], [cx, cy + 21]].filter(([x, y]) => {
-        if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
+        if (x < view.l || y < view.t || x > view.r || y > view.b) return false;
         const hit = document.elementFromPoint(x, y);
         return !hit || !target.contains(hit);
       });
@@ -1570,6 +1578,9 @@ test.describe('Settings', () => {
         await signIn(page, '/_/admin/access/users?ui=next');
         await expect(page.getByRole('main').getByText(/^No Users/)).toBeVisible({ timeout: 30_000 });
         await check(page, testInfo, `users-empty-${tag}`);
+        await page.goto('/_/admin/access/groups?ui=next');
+        await expect(page.getByRole('main').getByText(/^No Groups/)).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `groups-empty-${tag}`);
 
         // Add Backend: a filesystem backend, then an S3 one; Add waits for valid fields.
         await page.goto(LIST);
@@ -1723,7 +1734,7 @@ test.describe('Users', () => {
     const ctx = await admin(baseURL);
     for (const u of (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number }>) await ctx.delete(`/_/api/admin/users/${u.id}`);
     for (const g of (await (await ctx.get('/_/api/admin/groups')).json()) as Array<{ id: number; name: string }>) {
-      if (g.name === GROUP) await ctx.delete(`/_/api/admin/groups/${g.id}`);
+      if (g.name.startsWith('rc-')) await ctx.delete(`/_/api/admin/groups/${g.id}`);
     }
     expect((await (await ctx.get('/_/api/whoami')).json()).mode).toBe('open');
     await ctx.dispose();
@@ -2115,6 +2126,294 @@ test.describe('Users', () => {
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete User' }).click();
     await expect(page.getByRole('link', { name, exact: true })).toHaveCount(0, { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => (document.activeElement?.getAttribute('aria-label') ?? '').endsWith(' Menu'))).toBe(true);
+  });
+
+  const GROUPS = '/_/admin/access/groups?ui=next';
+  const groupPage = (name: string) => `/_/admin/access/groups/${name}?ui=next`;
+  /** A group of its own (made through the API, removed in afterAll by its rc- prefix); returns its id. */
+  async function makeGroup(baseURL: string | undefined, name: string): Promise<number> {
+    const ctx = await admin(baseURL);
+    const res = await ctx.post('/_/api/admin/groups', { data: { name, description: '', permissions: [] } });
+    expect(res.ok(), await res.text()).toBe(true);
+    const id = (await res.json()).id as number;
+    await ctx.dispose();
+    return id;
+  }
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Groups screens render cleanly: ${theme}, ${width}px`, async ({ page, baseURL }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+
+        // 1. The list, the filter, and a filter that matches nothing.
+        await signInWithKeys(page, GROUPS);
+        await expect(page.getByRole('heading', { level: 1, name: 'Groups' })).toBeVisible({ timeout: 30_000 });
+        const table = page.getByRole('table', { name: 'Groups' });
+        await expect(table.getByRole('link', { name: GROUP })).toBeVisible();
+        await check(page, testInfo, `groups-${tag}`);
+        const filter = page.getByRole('searchbox', { name: 'Filter groups' });
+        await filter.focus();
+        expect.soft(await focusRings(page), `${tag}: the filter's focus rings`).toEqual(['next-filter']);
+        await filter.fill('no-such-group');
+        await expect(page.getByText('No Groups Match')).toBeVisible();
+        await check(page, testInfo, `groups-no-match-${tag}`);
+        await page.getByRole('button', { name: 'Clear Filter' }).click();
+        await expect(table.getByRole('link', { name: GROUP })).toBeVisible();
+
+        // 2. New Group: Create waits for a valid name.
+        await page.getByRole('button', { name: 'New Group' }).click();
+        const dialog = page.getByRole('dialog', { name: 'New Group' });
+        await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused();
+        await expect(dialog.getByRole('button', { name: 'Create Group' })).toBeDisabled();
+        await dialog.getByRole('textbox', { name: 'Name' }).fill(GROUP);
+        await expect(dialog.getByText('A group with this name exists')).toBeVisible();
+        await expect(dialog.getByRole('button', { name: 'Create Group' })).toBeDisabled();
+        await check(page, testInfo, `new-group-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        // 3. The detail, then each of its dialogs.
+        await table.getByRole('link', { name: GROUP }).click();
+        await expect(page.getByRole('heading', { level: 1, name: GROUP })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 2, name: 'Members' })).toBeVisible();
+        await check(page, testInfo, `group-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: group detail tab stops`).toEqual([]);
+        const dialogs: [string, RegExp][] = [
+          ['Add Permission Rule…', /^Add Permission Rule$/],
+          ['Rename Group…', /^Rename Group /],
+          ['Add Members…', /^Add Members to /],
+        ];
+        for (const [button, title] of dialogs) {
+          await page.getByRole('button', { name: button }).click();
+          await expect(page.getByRole('dialog', { name: title })).toBeVisible();
+          await check(page, testInfo, `${button.split(' ')[0].toLowerCase()}-${button.split(' ')[1].toLowerCase().replace('…', '')}-group-${tag}`);
+          await page.keyboard.press('Escape');
+          await expect(page.getByRole('dialog')).toHaveCount(0);
+        }
+        await page.getByRole('button', { name: 'Delete Group…' }).click();
+        await expect(page.getByRole('alertdialog', { name: `Delete Group ${GROUP}?` })).toBeVisible();
+        await check(page, testInfo, `delete-group-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
+
+        // 4. A rule list that changed while the dialog was open: the banner offers Reload and Apply.
+        const name = `rc-g-${tag}`;
+        const id = await makeGroup(baseURL, name);
+        await page.goto(groupPage(name));
+        await page.getByRole('button', { name: 'Add Permission Rule…' }).click({ timeout: 30_000 });
+        const rule = page.getByRole('dialog', { name: 'Add Permission Rule' });
+        await rule.getByRole('textbox', { name: 'Bucket and Prefix' }).fill('releases/*');
+        await rule.getByRole('checkbox', { name: /^Read/ }).focus();
+        await page.keyboard.press('Space');
+        const ctx = await admin(baseURL);
+        const other = await ctx.put(`/_/api/admin/groups/${id}`, { data: { permissions: [{ id: 0, effect: 'Allow', actions: ['list'], resources: ['*'] }] } });
+        expect(other.ok(), await other.text()).toBe(true);
+        await ctx.dispose();
+        await rule.getByRole('button', { name: 'Add Rule' }).click();
+        const reapply = page.getByRole('button', { name: 'Reload and Apply' });
+        await expect(reapply).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `group-conflict-${tag}`);
+        await reapply.click();
+        await expect(page.getByText('Change applied')).toBeVisible({ timeout: 30_000 });
+        await expect(reapply).toHaveCount(0);
+        await expect(page.getByRole('button', { name: /^Allow releases\/\*/ })).toBeVisible();
+      });
+    }
+  }
+
+  test('Groups: the URL holds the view, Back works, and a closed dialog gives focus back', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signInWithKeys(page, `${GROUPS}&q=rc-eng&sort=members-desc`);
+    const table = page.getByRole('table', { name: 'Groups' });
+    await expect(table.getByRole('link', { name: GROUP })).toBeVisible({ timeout: 30_000 });
+    const filter = page.getByRole('searchbox', { name: 'Filter groups' });
+    await expect(filter).toHaveValue('rc-eng');
+    await expect(table.getByRole('columnheader', { name: /^Members/ })).toHaveAttribute('aria-sort', 'descending');
+
+    await table.getByRole('link', { name: GROUP }).click();
+    await expect(page.getByRole('heading', { level: 1, name: GROUP })).toBeVisible();
+    await page.getByRole('navigation', { name: 'Location' }).getByRole('link', { name: 'Groups' }).click();
+    await expect(page).toHaveURL(/\/_\/admin\/access\/groups\?ui=next$/);
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1, name: GROUP })).toBeVisible();
+    await page.goBack();
+    await expect(filter).toHaveValue('rc-eng');
+
+    // A group the server does not know is a page, not a crash.
+    await page.goto(groupPage('no-such-group'));
+    await expect(page.getByText('No Group Named “no-such-group”')).toBeVisible({ timeout: 30_000 });
+
+    // New Group: Esc returns to its button; a created group opens its page with focus on the heading.
+    await page.goto(GROUPS);
+    const newGroup = page.getByRole('button', { name: 'New Group' });
+    await newGroup.focus({ timeout: 30_000 });
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'New Group' });
+    await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expectFocused(newGroup, 'New Group, Esc');
+    await page.keyboard.press('Enter');
+    const name = 'rc-focus-group';
+    await page.keyboard.type(name);
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`/_/admin/access/groups/${name}\\?ui=next$`), { timeout: 30_000 });
+    await expectFocused(page.getByRole('heading', { level: 1, name }), 'created group');
+
+    // The dialogs of the detail return to their buttons.
+    for (const button of ['Add Permission Rule…', 'Rename Group…', 'Add Members…', 'Delete Group…']) {
+      const opener = page.getByRole('button', { name: button });
+      await opener.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('[role="dialog"], [role="alertdialog"]')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('[role="dialog"], [role="alertdialog"]')).toHaveCount(0);
+      await expectFocused(opener, button);
+    }
+
+    // Delete from the list: focus goes to the next row's menu.
+    await page.goto(GROUPS);
+    const rowMenu = page.getByRole('button', { name: `${name} Menu` });
+    await rowMenu.focus({ timeout: 30_000 });
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Delete Group…' }).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete Group' }).click();
+    await expect(page.getByRole('link', { name, exact: true })).toHaveCount(0, { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => (document.activeElement?.getAttribute('aria-label') ?? '').endsWith(' Menu'))).toBe(true);
+  });
+
+  test('Groups: a member removed and added back with Undo; a removed rule comes back with Undo', async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const name = 'rc-undo-group';
+    const id = await makeGroup(baseURL, name);
+    const ctx = await admin(baseURL);
+    const users = (await (await ctx.get('/_/api/admin/users')).json()) as Array<{ id: number; name: string }>;
+    const ci = users.find((u) => u.name === CI)!;
+    expect((await ctx.put(`/_/api/admin/groups/${id}`, { data: { add_member_ids: [ci.id], permissions: [{ id: 0, effect: 'Allow', actions: ['read'], resources: ['undo/*'] }] } })).ok()).toBe(true);
+    await ctx.dispose();
+
+    await signInWithKeys(page, groupPage(name));
+    const remove = page.getByRole('button', { name: `Remove ${CI}` });
+    await expect(remove).toBeVisible({ timeout: 30_000 });
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(remove).toBeVisible({ timeout: 30_000 });
+
+    // The rule row opens its dialog; Remove Rule applies at once, and Ctrl+Z runs the notice's Undo.
+    const ruleRow = page.getByRole('button', { name: /undo\/\*/ });
+    await ruleRow.click();
+    await page.getByRole('dialog', { name: /Permission Rule/ }).getByRole('button', { name: 'Remove Rule' }).click();
+    await expect(ruleRow).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.keyboard.press('Control+z');
+    await expect(ruleRow).toBeVisible({ timeout: 30_000 });
+  });
+
+  test('Groups: a refused, a doubled and a slow write', async ({ page, baseURL }) => {
+    test.setTimeout(300_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    /** A group of its own for each run (a slow write goes through). */
+    const throwaway = async (run: string) => {
+      const name = `rc-gw-${run}-${Date.now().toString(36)}`;
+      await makeGroup(baseURL, name);
+      await page.goto(groupPage(name));
+      await expect(page.getByRole('heading', { level: 1, name })).toBeVisible({ timeout: 30_000 });
+      return name;
+    };
+    const sites: WriteSite[] = [
+      {
+        name: 'New Group',
+        path: /\/api\/admin\/groups$/,
+        open: async (p, run) => {
+          await p.goto(GROUPS);
+          await p.getByRole('button', { name: 'New Group' }).click({ timeout: 30_000 });
+          const dialog = p.getByRole('dialog', { name: 'New Group' });
+          const field = dialog.getByRole('textbox', { name: 'Name' });
+          await field.fill(`rc-gn-${run}-${Date.now().toString(36)}`);
+          return { dialog, press: dialog.getByRole('button', { name: 'Create Group' }), field };
+        },
+      },
+      {
+        name: 'Add Permission Rule',
+        path: /\/api\/admin\/groups\/\d+$/,
+        open: async (p, run) => {
+          await throwaway(run);
+          await p.getByRole('button', { name: 'Add Permission Rule…' }).click();
+          const dialog = p.getByRole('dialog', { name: 'Add Permission Rule' });
+          const field = dialog.getByRole('textbox', { name: 'Bucket and Prefix' });
+          await field.fill('releases/write-test/*');
+          await dialog.getByRole('checkbox', { name: /^Read/ }).focus();
+          await p.keyboard.press('Space');
+          return { dialog, press: dialog.getByRole('button', { name: 'Add Rule' }), field };
+        },
+      },
+      {
+        name: 'Add Members',
+        path: /\/api\/admin\/groups\/\d+$/,
+        open: async (p, run) => {
+          await throwaway(run);
+          await p.getByRole('button', { name: 'Add Members…' }).click();
+          const dialog = p.getByRole('dialog', { name: /^Add Members to / });
+          await dialog.getByText(CI, { exact: true }).click();
+          return { dialog, press: dialog.getByRole('button', { name: 'Add Member' }) };
+        },
+      },
+      {
+        name: 'Rename Group',
+        path: /\/api\/admin\/groups\/\d+$/,
+        open: async (p, run) => {
+          await throwaway(run);
+          await p.getByRole('button', { name: 'Rename Group…' }).click();
+          const dialog = p.getByRole('dialog', { name: /^Rename Group / });
+          const field = dialog.getByRole('textbox', { name: 'Name' });
+          await field.fill(`rc-gr-${run}-${Date.now().toString(36)}`);
+          return { dialog, press: dialog.getByRole('button', { name: 'Rename' }), field };
+        },
+      },
+      {
+        name: 'Delete Group',
+        path: /\/api\/admin\/groups\/\d+$/,
+        open: async (p, run) => {
+          await throwaway(run);
+          await p.getByRole('button', { name: 'Delete Group…' }).click();
+          const dialog = p.getByRole('alertdialog', { name: /^Delete Group/ });
+          return { dialog, press: dialog.getByRole('button', { name: 'Delete Group' }) };
+        },
+      },
+    ];
+    await signInWithKeys(page, GROUPS);
+    await expect(page.getByRole('heading', { level: 1, name: 'Groups' })).toBeVisible({ timeout: 30_000 });
+    for (const site of sites) await writeChecks(page, site);
+  });
+
+  test('Users and Groups: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await signInWithKeys(page, LIST);
+    await expect(page.getByRole('table', { name: 'Users' }).getByRole('link', { name: CI })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'users').toEqual([]);
+    await page.goto(`/_/admin/access/users/${CI}?ui=next`);
+    await expect(page.getByRole('heading', { level: 1, name: CI })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'user').toEqual([]);
+    await page.goto(GROUPS);
+    await expect(page.getByRole('table', { name: 'Groups' }).getByRole('link', { name: GROUP })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'groups').toEqual([]);
+    await page.goto(groupPage(GROUP));
+    await expect(page.getByRole('heading', { level: 1, name: GROUP })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'group').toEqual([]);
+    for (const button of ['Rename Group…', 'Add Members…']) {
+      await page.getByRole('button', { name: button }).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      expect.soft(await smallTouchTargets(page), button).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+    await ctx.close();
   });
 });
 
