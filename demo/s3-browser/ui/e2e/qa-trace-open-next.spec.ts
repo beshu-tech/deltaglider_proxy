@@ -6,7 +6,7 @@
  * requests the anonymous user may not run pass, and the page must say so, not "Refused". It still checks a signature
  * (the secret must be the access key), and an allow rule still filters a listing.
  */
-import { test, expect, request, type Page } from '@playwright/test';
+import { test, expect, request, type Page } from './fixtures';
 import { S3Client, CreateBucketCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';

@@ -10,7 +10,7 @@
  * form upload is checked by its own signature: real requests show each, and the page must not contradict them.
  */
 import { createHmac } from 'node:crypto';
-import { test, expect, request, type Page } from '@playwright/test';
+import { test, expect, request, type Page } from './fixtures';
 import { S3Client, CreateBucketCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
