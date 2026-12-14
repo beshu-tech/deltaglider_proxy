@@ -253,7 +253,6 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
                 <PropertyRow
                   key={r.id}
                   label={row.title}
-                  mono
                   below={row.subtitle}
                   action={
                     readOnly ? undefined : (
