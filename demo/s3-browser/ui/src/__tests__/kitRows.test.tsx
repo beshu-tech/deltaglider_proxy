@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';
-import { ActionRow, BoxedGroup, EntryRow, LinkRow, RadioRows, SwitchRow } from '../kit/BoxedList';
+import { ActionRow, BoxedGroup, CheckRow, EntryRow, LinkRow, RadioRows, SwitchRow } from '../kit/BoxedList';
 import { Drawer } from '../kit/Drawer';
 import { SidebarTree } from '../kit/SidebarTree';
 import { StatusText } from '../kit/Status';
@@ -46,6 +46,38 @@ describe('boxed-list rows', () => {
     expect(link).toHaveAttribute('href', '/x');
     expect(link).toHaveTextContent('S3-compatible');
     expect(link).toHaveTextContent('Unreachable');
+  });
+
+  test('a disabled radio option cannot be chosen; its subtitle says why', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <RadioRows
+        label="Target Backend"
+        value="a"
+        onChange={onChange}
+        options={[{ value: 'a', label: 'a' }, { value: 'b', label: 'b', subtitle: 'Unavailable: unreachable', isDisabled: true }]}
+      />,
+    );
+    const b = screen.getByRole('radio', { name: /^b/ });
+    expect(b).toBeDisabled();
+    await user.click(screen.getByText('Unavailable: unreachable'));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test('a check row toggles on a press anywhere on it and by Space', async () => {
+    const user = userEvent.setup();
+    function Row() {
+      const [on, setOn] = useState(false);
+      return <CheckRow title="Delete the source objects" subtitle="After the switch-over" isSelected={on} onChange={setOn} />;
+    }
+    render(<Row />);
+    const box = screen.getByRole('checkbox', { name: /Delete the source objects/ });
+    expect(box).not.toBeChecked();
+    await user.click(screen.getByText('After the switch-over'));
+    expect(box).toBeChecked();
+    await user.keyboard(' ');
+    expect(box).not.toBeChecked();
   });
 
   test('a group title is a heading at the level the view asks for', () => {

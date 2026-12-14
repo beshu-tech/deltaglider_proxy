@@ -28,6 +28,7 @@ const RULES: Record<string, Record<string, Case>> = {
   RadioRows: { label: 'header' },
   // Sentence: checkbox and radio labels, dropdown labels and items.
   SelectRow: { title: 'sentence' },
+  CheckRow: { title: 'sentence' },
   Checkbox: { 'aria-label': 'sentence' },
 };
 

@@ -275,7 +275,8 @@ export function RadioRows<V extends string>({ label, value, onChange, options, a
   label: string;
   value: V;
   onChange: (value: V) => void;
-  options: Array<{ value: V; label: string; subtitle?: string }>;
+  /** A disabled option says why in its subtitle. */
+  options: Array<{ value: V; label: string; subtitle?: string; isDisabled?: boolean }>;
   /** The selected option takes focus when the dialog opens. */
   autoFocus?: boolean;
   /** A change saves: the group keeps focus but does not move. */
@@ -284,12 +285,34 @@ export function RadioRows<V extends string>({ label, value, onChange, options, a
   return (
     <RadioGroup aria-label={label} value={value} onChange={(v) => onChange(v as V)} isReadOnly={isPending} aria-busy={isPending || undefined} className="kit-box">
       {options.map((o) => (
-        <Radio key={o.value} value={o.value} autoFocus={autoFocus && o.value === value} className="kit-row kit-row--choice">
+        <Radio key={o.value} value={o.value} isDisabled={o.isDisabled} autoFocus={autoFocus && o.value === value} className="kit-row kit-row--choice">
           <span className="kit-radio__dot" aria-hidden="true" />
           <RowText title={o.label} subtitle={o.subtitle} />
         </Radio>
       ))}
     </RadioGroup>
+  );
+}
+
+/** One on/off option of a form as a row: a checkbox, because a switch would apply at once. */
+export function CheckRow({ title, subtitle, isSelected, onChange, isDisabled }: {
+  title: string;
+  subtitle?: ReactNode;
+  isSelected: boolean;
+  onChange: (on: boolean) => void;
+  isDisabled?: boolean;
+}) {
+  return (
+    <RacCheckbox isSelected={isSelected} onChange={onChange} isDisabled={isDisabled} className="kit-row kit-row--choice">
+      {({ isSelected: on }) => (
+        <>
+          <span className="kit-checkbox__box" aria-hidden="true">
+            {on && <Icon name="check" />}
+          </span>
+          <RowText title={title} subtitle={subtitle} />
+        </>
+      )}
+    </RacCheckbox>
   );
 }
 
