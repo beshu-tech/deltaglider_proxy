@@ -2051,6 +2051,14 @@ test.describe('Credentials and External Authentication', () => {
         await expect(add.getByRole('textbox', { name: 'Display Name' })).toBeFocused();
         await expect(add.getByRole('button', { name: 'Add Provider' })).toBeDisabled();
         await check(page, testInfo, `add-provider-${tag}`);
+        // The focused edge row takes the box's corners, so the box does not cut its inset ring.
+        const corners = await add.getByRole('textbox', { name: 'Display Name' }).evaluate((input) => {
+          const row = input.closest('.kit-row')!;
+          const px = (el: Element, side: string) => parseFloat(getComputedStyle(el).getPropertyValue(`border-top-${side}-radius`));
+          return { row: [px(row, 'left'), px(row, 'right')], box: [px(row.parentElement!, 'left'), px(row.parentElement!, 'right')] };
+        });
+        expect(corners.box[0], `${tag}: the box has round corners`).toBeGreaterThan(0);
+        expect(corners.row, `${tag}: focused first row corners`).toEqual(corners.box.map((r) => r - 1));
         await page.keyboard.press('Escape');
         await expect(add).toBeHidden();
         await page.getByRole('button', { name: 'Render Check IdP Menu' }).click();

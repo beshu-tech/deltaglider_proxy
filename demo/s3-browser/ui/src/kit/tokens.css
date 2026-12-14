@@ -24,7 +24,7 @@
    --kit-font           --font-ui                 all kit text
    --kit-font-spacing   --font-ui-spacing         word spacing of --kit-font (a metric of the face)
    --kit-font-mono      --font-mono               names, keys, paths
-   --kit-radius         6px                       controls; -sm 4px, -lg 12px (cards, dialogs);
+   --kit-radius         4px                       controls; -sm 2.7px, -lg 8px (cards, dialogs);
                                                   -pill follows it (0 = square pills), -round is 50% */
 :root {
   /* Base handles, mapped to this application's palette. */
@@ -48,7 +48,7 @@
   --kit-font: var(--font-ui);
   --kit-font-spacing: var(--font-ui-spacing);
   --kit-font-mono: var(--font-mono);
-  --kit-radius: 6px;
+  --kit-radius: 4px;
 
   /* Derived: never set these in an application. */
   --kit-hover: color-mix(in srgb, var(--kit-text) 7%, transparent);
@@ -66,6 +66,8 @@
   --kit-scrim-light: color-mix(in srgb, var(--kit-bg) 50%, transparent);
   --kit-radius-sm: calc(var(--kit-radius) * 2 / 3);
   --kit-radius-lg: calc(var(--kit-radius) * 2);
+  /* The corner of a row at the edge of a bordered box: the box radius less its 1px border. */
+  --kit-radius-inner: calc(var(--kit-radius-lg) - 1px);
   --kit-radius-pill: calc(var(--kit-radius) * 999);
   --kit-radius-round: 50%;
 }

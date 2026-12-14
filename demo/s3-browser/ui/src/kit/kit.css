@@ -736,6 +736,11 @@
   outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
   outline-offset: -2px;
 }
+/* The field sits at the palette's top corners: it takes them, so its ring is not cut. */
+.kit-palette__field {
+  border-start-start-radius: var(--kit-radius-inner);
+  border-start-end-radius: var(--kit-radius-inner);
+}
 .kit-palette__list {
   flex: 1;
   min-height: 0;
@@ -883,6 +888,17 @@
 .kit-box > :last-child,
 .kit-box > :last-child .kit-row--button {
   border-bottom: 0;
+}
+/* An edge row takes the box's corners, so its inset focus ring is not cut by them. */
+.kit-box > :first-child,
+.kit-box > :first-child > .kit-row:first-child {
+  border-start-start-radius: var(--kit-radius-inner);
+  border-start-end-radius: var(--kit-radius-inner);
+}
+.kit-box > :last-child,
+.kit-box > :last-child > .kit-row:last-child {
+  border-end-start-radius: var(--kit-radius-inner);
+  border-end-end-radius: var(--kit-radius-inner);
 }
 .kit-row--button {
   width: 100%;
