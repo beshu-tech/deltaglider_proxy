@@ -6,7 +6,8 @@ import { BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } from '../kit/
 import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { METHODS } from '../schemas/admissionSchema';
-import { blockOf, catchAllText, ruleErrors, ruleFormOf, type ActionKind, type RuleField, type RuleForm, type Signed } from './admissionView';
+import type { PublicGrant } from './admissionEffect';
+import { blockOf, ruleChangeText, ruleErrors, ruleFormOf, type ActionKind, type RuleField, type RuleForm, type Signed } from './admissionView';
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
 import { fieldSentence } from './usersView';
@@ -18,15 +19,14 @@ const ACTIONS: Array<{ value: ActionKind; label: string; subtitle: string }> = [
   { value: 'continue', label: 'Go to authentication', subtitle: 'The rules below it are not checked' },
 ];
 
-/** Add Rule and Edit Rule. `save` gets the rule; a failure stays in the dialog. A rule that matches every request says what it does before the save. */
-export function RuleDialog({ held, otherNames, below, publicCount, save, onClose, onSessionExpired }: {
+/** Add Rule and Edit Rule. `save` gets the rule and the warning the user saw; a failure stays in the dialog. A change that gives access or refuses requests says so before the save. */
+export function RuleDialog({ held, list, pub, save, onClose, onSessionExpired }: {
   /** The rule as it was when the dialog opened; null: a new rule. */
   held: AdmissionBlock | null;
-  otherNames: string[];
-  /** The names of the rules after it (a new rule goes last). */
-  below: string[];
-  publicCount: number;
-  save: (block: AdmissionBlock) => Promise<void>;
+  /** The rules now; a new rule goes last. */
+  list: AdmissionBlock[];
+  pub: PublicGrant[];
+  save: (block: AdmissionBlock, risk: string | null) => Promise<void>;
   onClose: () => void;
   onSessionExpired: () => void;
 }) {
@@ -38,11 +38,10 @@ export function RuleDialog({ held, otherNames, below, publicCount, save, onClose
   const { touch, shown } = useTouched<RuleField>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const errors = ruleErrors(form, otherNames);
+  const errors = ruleErrors(form, list.filter((b) => b.name !== held?.name).map((b) => b.name));
   const valid = Object.keys(errors).length === 0;
   const block = blockOf(form);
-  // Said once more only when the effect is new: an unchanged catch-all rule saves quietly.
-  const risk = valid && !(held && JSON.stringify(held) === JSON.stringify(block)) ? catchAllText(block, below, publicCount) : null;
+  const risk = valid ? ruleChangeText(list, held, block, pub) : null;
   const set = <K extends keyof RuleForm>(k: K) => (value: RuleForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (k === 'name' || k === 'ips' || k === 'status') touch(k as RuleField);
@@ -53,7 +52,7 @@ export function RuleDialog({ held, otherNames, below, publicCount, save, onClose
     setBusy(true);
     setError(null);
     try {
-      await save(block);
+      await save(block, risk);
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
       else setError(fieldSentence(failureText(e, 'The proxy did not save the rule')));
@@ -65,8 +64,8 @@ export function RuleDialog({ held, otherNames, below, publicCount, save, onClose
   const statusError = shown('status', errors.status);
   const signedOptions: Array<{ value: Signed; label: string; subtitle?: string }> = [
     { value: 'any', label: 'Signed or unsigned', subtitle: form.action === 'allow-anonymous' ? 'With this action: unsigned only' : undefined },
-    { value: 'signed', label: 'Signed only' },
-    { value: 'unsigned', label: 'Unsigned only' },
+    { value: 'signed', label: 'Signed only', subtitle: form.action === 'allow-anonymous' ? 'Any Authorization header or presigned URL; the proxy does not check the signature of a request this rule admits' : 'Any Authorization header or presigned URL' },
+    { value: 'unsigned', label: 'Unsigned only', subtitle: 'Neither; a browser form upload (POST) counts as unsigned' },
   ];
   return (
     <ActionDialog
@@ -80,7 +79,7 @@ export function RuleDialog({ held, otherNames, below, publicCount, save, onClose
         <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name')} onBlur={() => touch('name')} describedBy={note} isInvalid={Boolean(nameError)} placeholder="deny-known-bad-ips" />
       </BoxedGroup>
 
-      <BoxedGroup title="When a Request Matches" caption="Every condition must match. An empty condition matches any value">
+      <BoxedGroup title="When a Request Matches" caption="Every condition must match. An empty condition matches any value. The bucket is an exact name: * is a bucket named *">
         <EntryRow label="Bucket" mono value={form.bucket} onChange={set('bucket')} placeholder="Any bucket" />
         <EntryRow label="Key Pattern" mono value={form.glob} onChange={set('glob')} placeholder="Any key, or a pattern such as builds/**" />
       </BoxedGroup>
@@ -96,7 +95,7 @@ export function RuleDialog({ held, otherNames, below, publicCount, save, onClose
             <StatusText tone="bad">{ipError}</StatusText>
           ) : (
             <>
-              One IP address or network per line, up to 4096. Behind a reverse proxy this is the proxy’s address, unless <code className="kit-mono">DGP_TRUST_PROXY_HEADERS</code> is on
+              One IP address or network per line, up to 4096. Behind a reverse proxy this is the proxy’s address, unless <code className="kit-mono">DGP_TRUST_PROXY_HEADERS</code> is on and the proxy’s address is in <code className="kit-mono">DGP_TRUSTED_PROXY_CIDRS</code>
             </>
           )
         }

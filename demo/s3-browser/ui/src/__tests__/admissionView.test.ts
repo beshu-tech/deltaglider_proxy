@@ -9,6 +9,7 @@ import {
   moved,
   moveText,
   publicRules,
+  ruleChangeText,
   ruleErrors,
   ruleFormOf,
   ruleRow,
@@ -95,42 +96,62 @@ describe('list edits keep the order and touch only the rule the user saw', () =>
 });
 
 describe('the words of a dangerous change', () => {
-  test('a rule with no method, address, bucket or key matches every request of its kind', () => {
-    expect(isCatchAll(block('a', {}, 'deny'))).toBe(true);
-    expect(isCatchAll(block('a', { authenticated: true }, 'deny'))).toBe(true);
-    expect(isCatchAll(BAD_IPS)).toBe(false);
-    expect(isCatchAll(block('a', { method: ['PUT'] }, 'deny'))).toBe(false);
-    expect(isCatchAll(block('a', { bucket: 'x' }, 'deny'))).toBe(false);
-    expect(isCatchAll(block('a', { path_glob: '*' }, 'deny'))).toBe(false);
+  const ALL7 = ['GET', 'HEAD', 'PUT', 'POST', 'DELETE', 'PATCH', 'OPTIONS'];
+  // Each condition that covers all counts as none: every key (globset), both /0 networks, every method (or a read, for allow).
+  test.each([
+    [{}, 'deny', true],
+    [{ authenticated: true }, 'deny', true],
+    [{ path_glob: '*' }, 'deny', true],
+    [{ path_glob: '**' }, 'allow-anonymous', true],
+    [{ path_glob: '*' }, 'allow-anonymous', true],
+    [{ path_glob: '**/*' }, 'allow-anonymous', true],
+    [{ path_glob: '*/**' }, 'allow-anonymous', false],
+    [{ path_glob: '/**' }, 'deny', false],
+    [{ method: ['GET', 'HEAD'] }, 'allow-anonymous', true],
+    [{ method: ['GET'] }, 'allow-anonymous', true],
+    [{ method: ['PUT'] }, 'allow-anonymous', false],
+    [{ method: ALL7 }, 'deny', true],
+    [{ method: ALL7.slice(1) }, 'deny', false],
+    [{ method: ['GET', 'HEAD'] }, 'deny', false],
+    [{ source_ip_list: ['0.0.0.0/0', '::/0'] }, 'deny', true],
+    [{ source_ip_list: ['0.0.0.0/0'] }, 'deny', false],
+    [{ source_ip_list: ['203.0.113.5', '198.51.100.0/24'] }, 'deny', false],
+    [{ bucket: 'x' }, 'deny', false],
+    [{ bucket: '*' }, 'deny', false],
+  ] as const)('isCatchAll(%j, %s) is %s', (match, action, want) => {
+    expect(isCatchAll(block('a', match as AdmissionBlock['match'], action))).toBe(want);
+  });
+
+  test('which requests a rule can match by signature', () => {
     expect(effectiveSigned(block('a', {}, 'allow-anonymous'))).toBe('unsigned');
     expect(effectiveSigned(block('a', { authenticated: true }, 'allow-anonymous'))).toBe('signed');
   });
 
-  test('deny everything: who gets 403, that Settings stays open, and which rules never match', () => {
+  test('deny everything: who gets 403, what skips the rules, that Settings stays open, and which rules never match', () => {
     const t = catchAllText(block('stop', {}, 'deny'), ['maint', 'public-zips'], 2);
     expect(t).toBe(
-      'Every S3 request gets a 403 Access Denied answer, the requests of the Objects view and of every S3 client included. ' +
+      'Every S3 request gets a 403 Access Denied answer: S3 clients, presigned and share links, and the Objects view included. ' +
+        'Only the bulk copy, move and delete, ZIP download and search of an admin session skip the rules. ' +
         'Settings stay open: request rules do not check the admin pages, so you can change the rule here. ' +
         'These rules never match: maint, public-zips, 2 public-access rules',
     );
     expect(catchAllText(BAD_IPS, [], 0)).toBeNull();
+    expect(catchAllText(block('stop', { method: ALL7, source_ip_list: ['0.0.0.0/0', '::/0'] }, 'deny'), [], 0)).toMatch(/^Every S3 request gets a 403/);
   });
 
-  test('reject every signed request: the status, and that the rules below still see unsigned ones', () => {
-    expect(catchAllText(block('r', { authenticated: true }, { type: 'reject', status: 503 }), ['zips'], 1)).toBe(
-      'Every signed S3 request gets a 503 answer, the requests of the Objects view and of every S3 client included. ' +
-        'Settings stay open: request rules do not check the admin pages, so you can change the rule here. ' +
-        'For a signed request these rules never match: zips',
-    );
+  test('reject every signed request: the status, and that the public-access rules still see unsigned ones', () => {
+    expect(catchAllText(block('r', { authenticated: true }, { type: 'reject', status: 503 }), ['zips'], 1)).toMatch(/^Every signed S3 request gets a 503 answer: .*For a signed request these rules never match: zips$/);
   });
 
-  test('allow everything: every object readable without credentials (grant.rs), no write granted', () => {
-    const t = catchAllText(block('open', {}, 'allow-anonymous'), [], 1);
-    expect(t).toBe(
+  test('allow everything: every object readable without credentials (grant.rs), no write; a signed one skips the signature check (auth.rs)', () => {
+    expect(catchAllText(block('open', { path_glob: '**' }, 'allow-anonymous'), [], 1)).toBe(
       'Every unsigned S3 request runs as the anonymous user: anyone can read and list every object of every bucket without credentials. The rule grants no write. ' +
         'For an unsigned request these rules never match: 1 public-access rule',
     );
-    expect(catchAllText(block('open', { authenticated: true }, 'allow-anonymous'), [], 1)).toMatch(/^Every signed S3 request runs as the anonymous user instead of its own user.*With open access the rule changes nothing$/);
+    expect(catchAllText(block('open', { authenticated: true }, 'allow-anonymous'), [], 1)).toBe(
+      'Every signed S3 request runs as the anonymous user, and the proxy does not check its signature: anyone who sends any Authorization header can read and list every object of every bucket. ' +
+        'The rule grants no write. With open access the rule changes nothing',
+    );
   });
 
   test('go to authentication for everything: the public-access rules no longer admit anyone', () => {
@@ -138,30 +159,69 @@ describe('the words of a dangerous change', () => {
     expect(catchAllText(block('auth', {}, 'continue'), [], 0)).toBe('Every S3 request goes to authentication');
   });
 
-  test('delete: what the requests the rule matched get after it', () => {
-    expect(deleteText(LIST, BAD_IPS, 0)).toBe('Requests that match it are no longer refused here. They go on to the 2 rules below it, then authentication. The change applies to the next request');
-    expect(deleteText(LIST, ZIPS, 0)).toBe(
-      'Unsigned requests that match it no longer get access without authentication. They go on to authentication, which refuses them unless the proxy has open access. No rule then admits unsigned requests. The change applies to the next request',
+  test('an allow rule with no bucket always says that every bucket gets readable', () => {
+    expect(ruleChangeText([], null, block('zips', { path_glob: '*.zip' }, 'allow-anonymous'), [])).toMatch(
+      /^This rule names no bucket: in every bucket, unsigned reads of keys that match \*\.zip get access without authentication\. /,
     );
-    expect(deleteText(LIST, ZIPS, 1)).toBe(
-      'Unsigned requests that match it no longer get access without authentication. They go on to the public-access rules, then authentication, which refuses them unless the proxy has open access. The change applies to the next request',
-    );
-    expect(deleteText([block('c', {}, 'continue'), MAINT], block('c', {}, 'continue'), 1)).toBe('Requests that match it are checked against the 1 rule below it and the public-access rules too. The change applies to the next request');
+    expect(ruleChangeText([], null, block('w', { method: ['PUT'] }, 'allow-anonymous'), [])).toBeNull();
+    // An unchanged rule saves quietly.
+    const all = block('all', {}, 'allow-anonymous');
+    expect(ruleChangeText([all], all, all, [])).toBeNull();
   });
 
-  test('a move asks only when a request can match both rules and they do different things', () => {
+  test('delete a deny: where its requests go, and what then gets readable', () => {
+    expect(deleteText(LIST, BAD_IPS, [])).toBe(
+      'Requests that match it then get access without authentication through public-zips, or are refused by maint, or go to authentication. ' +
+        'Unsigned reads in bucket releases that match public-zips then get access without authentication; before, deny-bad-ips refused them. The change applies to the next request',
+    );
+    const deny = block('deny-secrets', { bucket: 'secrets' }, 'deny');
+    const all = block('open', { path_glob: '**' }, 'allow-anonymous');
+    expect(deleteText([deny, all], deny, [])).toBe(
+      'Requests that match it then get access without authentication through open, or go to authentication. ' +
+        'Unsigned reads in bucket secrets that match open then get access without authentication; before, deny-secrets refused them. ' +
+        'The change applies to the next request',
+    );
+  });
+
+  test('delete an allow: refused only when nothing later admits the reads; a later rule is named', () => {
+    const rel = block('pub-rel', { bucket: 'releases' }, 'allow-anonymous');
+    const all = block('pub-all', { path_glob: '**' }, 'allow-anonymous');
+    expect(deleteText([rel, all], rel, [])).toBe('Unsigned reads that match it then get access without authentication through pub-all. The change applies to the next request');
+    expect(deleteText(LIST, ZIPS, [])).toBe(
+      'Unsigned reads that match it then go to authentication, which refuses an unsigned request unless the proxy has open access. The change applies to the next request',
+    );
+    expect(deleteText(LIST, ZIPS, [{ name: 'public-prefix:releases', bucket: 'releases' }])).toBe(
+      'Unsigned reads that match it then get access without authentication through public-prefix:releases, or go to authentication, which refuses an unsigned request unless the proxy has open access. The change applies to the next request',
+    );
+    // A signed-only allow: the reads are signed, and authentication checks them.
+    const signed = block('sig', { authenticated: true, bucket: 'b' }, 'allow-anonymous');
+    expect(deleteText([signed], signed, [])).toBe('Signed reads that match it then go to authentication. The change applies to the next request');
+  });
+
+  test('delete a rule that decides nothing: rules above it decide', () => {
+    const c = block('c', { bucket: 'builds' }, 'continue');
+    expect(deleteText([block('all', {}, 'deny'), c], c, [])).toBe('No request gets another answer: rules above it decide every request it matches. The change applies to the next request');
+  });
+
+  test('a move asks when a request can match both rules and they do different things, and names what gets readable', () => {
     const allowAll = block('allow-all', {}, 'allow-anonymous');
     const denyAll = block('deny-all', {}, 'deny');
-    expect(moveText(allowAll, denyAll, 'up')).toBe(
-      'A request that matches both allow-all and deny-all then gets access as the anonymous user, without authentication (allow-all), not a 403 Access Denied answer (deny-all). The change applies to the next request',
+    expect(moveText([denyAll, allowAll], allowAll, denyAll, 'up', [])).toBe(
+      'A request that matches both allow-all and deny-all then gets access as the anonymous user, without authentication (allow-all), not a 403 Access Denied answer (deny-all). ' +
+        'Unsigned reads in every bucket that no rule names that match allow-all then get access without authentication; before, deny-all refused them. ' +
+        'The change applies to the next request',
     );
-    expect(moveText(denyAll, allowAll, 'down')).toMatch(/^A request that matches both allow-all and deny-all then gets access as the anonymous user/);
+    expect(moveText([denyAll, allowAll], denyAll, allowAll, 'down', [])).toMatch(/^A request that matches both allow-all and deny-all then gets access as the anonymous user/);
     // Same action: the order changes no answer.
-    expect(moveText(BAD_IPS, block('d2', { bucket: 'x' }, 'deny'), 'up')).toBeNull();
+    const d2 = block('d2', { bucket: 'x' }, 'deny');
+    expect(moveText([BAD_IPS, d2], d2, BAD_IPS, 'up', [])).toBeNull();
     // Other buckets, or signed against unsigned: no request matches both.
-    expect(moveText(MAINT, ZIPS, 'down')).toBeNull();
-    expect(moveText(block('s', { authenticated: true }, 'deny'), allowAll, 'up')).toBeNull();
+    expect(moveText(LIST, MAINT, ZIPS, 'down', [])).toBeNull();
+    const s = block('s', { authenticated: true }, 'deny');
+    expect(moveText([allowAll, s], s, allowAll, 'up', [])).toBeNull();
     // Methods are not compared: a form POST is a POST and a PUT.
-    expect(moveText(block('p', { method: ['POST'] }, 'deny'), block('q', { method: ['PUT'] }, 'continue'), 'up')).not.toBeNull();
+    const p = block('p', { method: ['POST'] }, 'deny');
+    const q = block('q', { method: ['PUT'] }, 'continue');
+    expect(moveText([q, p], p, q, 'up', [])).not.toBeNull();
   });
 });

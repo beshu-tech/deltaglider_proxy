@@ -10,7 +10,7 @@ import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { useToast } from '../kit/toastContext';
-import { deleteText, moved, moveText, publicRules, ruleRow, withoutRule, withRule } from './admissionView';
+import { deleteText, exposes, moved, moveText, publicRules, ruleChangeText, ruleRow, withoutRule, withRule } from './admissionView';
 import { RuleDialog } from './AdmissionDialogs';
 import { failureText } from './errorText';
 import { leafCaption, settingsHref } from './settingsNav';
@@ -22,10 +22,20 @@ import { WriteBanner } from './WriteBanner';
 type Wire = { blocks?: AdmissionBlock[] } | null;
 // A dialog holds the rule from when it opened (null: a new one).
 type Edit = { held: AdmissionBlock | null } | null;
-type Ask = { kind: 'delete'; b: AdmissionBlock } | { kind: 'move'; b: AdmissionBlock; n: AdmissionBlock; dir: 'up' | 'down'; text: string } | null;
+type Change = (cur: AdmissionBlock[]) => AdmissionBlock[] | null;
+/** One change: the list after it, and the words of its effect on a given list (null: nothing to confirm). */
+interface Op {
+  change: Change;
+  effect: (cur: AdmissionBlock[], next: AdmissionBlock[]) => string | null;
+  failText: string;
+  saved: string;
+  after?: () => void;
+}
+/** A confirmation: the op and the words the user sees, which the write checks again on the list it changes. */
+type Ask = { op: Op; title: string; verb: string; busy: string; text: string; destructive: boolean } | null;
 
 const CONFLICT = 'This change is not saved: the request rules changed in another tab or by another admin';
-const GONE = 'The rule changed or was removed in the meantime, so nothing was saved';
+const GONE = 'The rules changed in the meantime, so nothing was saved';
 
 /** Settings › Request Rules: the rules that allow, deny or reject an S3 request before authentication, in the order the proxy checks them. */
 export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => void }) {
@@ -65,35 +75,64 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
   const pub = publicRules(config.data.bucket_policies);
   const target = sectionListTarget<AdmissionBlock[], Wire>(qc, 'admission', (body) => body?.blocks ?? [], (blocks) => ({ blocks }));
   const done = () => qc.invalidateQueries({ queryKey: qk.config() });
-  const write = (change: (cur: AdmissionBlock[]) => AdmissionBlock[] | null, failText: string, inDialog = false): Promise<boolean> => {
-    const run = queue.current.then(() => page.list(target, qc.getQueryData<typeof seen>(ADMISSION_RULES_KEY) ?? seen, change, { failText, conflictText: CONFLICT, goneText: GONE, done, inDialog }));
+  /**
+   * Runs `op` on the list the write starts from (also after Reload and Apply). When its effect there is not the one
+   * the user confirmed (`seenText`), nothing is saved and the page asks again with the new words.
+   */
+  const write = async (op: Op, seenText: string | null, ask: Omit<NonNullable<Ask>, 'op' | 'text' | 'destructive'>, inDialog = false): Promise<boolean> => {
+    const guarded: Change = (cur) => {
+      const next = op.change(cur);
+      if (!next) return null;
+      const now = op.effect(cur, next);
+      if (now === null || now === seenText) return next;
+      setAsk({ ...ask, op, text: now, destructive: true });
+      return null;
+    };
+    const run = queue.current.then(() => page.list(target, qc.getQueryData<typeof seen>(ADMISSION_RULES_KEY) ?? seen, guarded, { failText: op.failText, conflictText: CONFLICT, goneText: GONE, done, inDialog }));
     queue.current = run.catch(() => undefined);
-    return run;
+    const ok = await run;
+    if (ok) {
+      toast({ title: op.saved });
+      op.after?.();
+    }
+    return ok;
   };
 
-  const move = async (b: AdmissionBlock, n: AdmissionBlock, dir: 'up' | 'down') => {
-    if (!(await write((cur) => moved(cur, b, n, dir), 'The proxy did not move the rule'))) return;
-    toast({ title: `${b.name} moved ${dir}` });
+  const moveOp = (b: AdmissionBlock, n: AdmissionBlock, dir: 'up' | 'down'): Op => ({
+    change: (cur) => moved(cur, b, n, dir),
+    effect: (cur) => moveText(cur, b, n, dir, pub),
+    failText: 'The proxy did not move the rule',
+    saved: `${b.name} moved ${dir}`,
     // The browser drops focus from a row that React moves: the moved rule's menu button takes it back.
-    requestAnimationFrame(() => {
-      const a = document.activeElement;
-      if (a === null || a === document.body) document.querySelector<HTMLElement>(`button[aria-label="${CSS.escape(`${b.name} Menu`)}"]`)?.focus();
-    });
-  };
+    after: () =>
+      requestAnimationFrame(() => {
+        const a = document.activeElement;
+        if (a === null || a === document.body) document.querySelector<HTMLElement>(`button[aria-label="${CSS.escape(`${b.name} Menu`)}"]`)?.focus();
+      }),
+  });
+  const moveAsk = (b: AdmissionBlock, dir: 'up' | 'down') => ({ title: `Move ${b.name} ${dir === 'up' ? 'Up' : 'Down'}?`, verb: 'Move Rule', busy: 'Moving…' });
   const askMove = (b: AdmissionBlock, dir: 'up' | 'down') => {
     const i = list.indexOf(b);
     const n = list[dir === 'up' ? i - 1 : i + 1];
     if (!n) return;
-    const text = moveText(b, n, dir);
-    if (text) setAsk({ kind: 'move', b, n, dir, text });
-    else void move(b, n, dir);
+    const op = moveOp(b, n, dir);
+    const text = moveText(list, b, n, dir, pub);
+    if (text) setAsk({ ...moveAsk(b, dir), op, text, destructive: exposes(list, op.change(list) ?? list, pub) });
+    else void write(op, null, moveAsk(b, dir));
   };
-  /** The work of a confirmation: busy while it runs, then the dialog closes and the page says how it went. */
+  const deleteOp = (b: AdmissionBlock): Op => ({
+    change: (cur) => withoutRule(cur, b),
+    effect: (cur) => deleteText(cur, b, pub),
+    failText: 'The proxy did not delete the rule',
+    saved: `Rule ${b.name} deleted`,
+  });
+  const askDelete = (b: AdmissionBlock) => setAsk({ op: deleteOp(b), title: `Delete Rule ${b.name}?`, verb: 'Delete Rule', busy: 'Deleting…', text: deleteText(list, b, pub), destructive: true });
+  /** The work of a confirmation: busy while it runs, then the dialog closes (or asks again) and the page says how it went. */
   const confirm = async (): Promise<null> => {
     if (!ask) return null;
-    if (ask.kind === 'move') await move(ask.b, ask.n, ask.dir);
-    else if (await write((cur) => withoutRule(cur, ask.b), 'The proxy did not delete the rule')) toast({ title: `Rule ${ask.b.name} deleted` });
-    setAsk(null);
+    await write(ask.op, ask.text, { title: ask.title, verb: ask.verb, busy: ask.busy });
+    // A write that asks again leaves the new question open.
+    setAsk((a) => (a === ask ? null : a));
     return null;
   };
 
@@ -103,11 +142,10 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
       { id: 'up', label: 'Move Up', isDisabled: i === 0, onAction: () => askMove(b, 'up') },
       { id: 'down', label: 'Move Down', isDisabled: i === list.length - 1, onAction: () => askMove(b, 'down') },
     ],
-    [{ id: 'delete', label: 'Delete Rule…', onAction: () => setAsk({ kind: 'delete', b }) }],
+    [{ id: 'delete', label: 'Delete Rule…', onAction: () => askDelete(b) }],
   ];
 
   const held = edit?.held ?? null;
-  const heldAt = held ? list.findIndex((b) => b.name === held.name) : list.length;
   return (
     <>
       <WriteBanner page={page} />
@@ -140,34 +178,38 @@ export function AdmissionView({ onSessionExpired }: { onSessionExpired: () => vo
         </>
       )}
       <p className="next-caption">
-        Rules check every S3 request, the requests of the Objects view included, but not Settings: a rule cannot lock you out of this page. A change applies to the next request, also on open connections, on this proxy only: other instances keep their own rules
+        Rules check every S3 request: S3 clients, presigned and share links (signed requests), and the Objects view. They do not check Settings, so a rule cannot lock you out of this page, nor the bulk copy, move and delete, ZIP download and search of an admin session. A change applies to the next request, also on open connections, on this proxy only: other instances keep their own rules
       </p>
 
       {edit && (
         <RuleDialog
           held={held}
-          otherNames={list.filter((b) => b.name !== held?.name).map((b) => b.name)}
-          below={list.slice(heldAt + 1).map((b) => b.name)}
-          publicCount={pub.length}
+          list={list}
+          pub={pub}
           onClose={() => setEdit(null)}
           onSessionExpired={onSessionExpired}
-          save={async (block) => {
-            const ok = await write((cur) => withRule(cur, held, block), 'The proxy did not save the rule', true);
+          save={async (block, risk) => {
+            const op: Op = {
+              change: (cur) => withRule(cur, held, block),
+              effect: (cur) => ruleChangeText(cur, held, block, pub),
+              failText: 'The proxy did not save the rule',
+              saved: held ? `Rule ${block.name} saved` : `Rule ${block.name} added`,
+            };
+            await write(op, risk, held ? { title: `Save Rule ${block.name}?`, verb: 'Save Rule', busy: 'Saving…' } : { title: `Add Rule ${block.name}?`, verb: 'Add Rule', busy: 'Adding…' }, true);
             setEdit(null);
-            if (ok) toast({ title: held ? `Rule ${block.name} saved` : `Rule ${block.name} added` });
           }}
         />
       )}
       <Dialog
         isOpen={ask !== null}
-        title={ask === null ? '' : ask.kind === 'delete' ? `Delete Rule ${ask.b.name}?` : `Move ${ask.b.name} ${ask.dir === 'up' ? 'Up' : 'Down'}?`}
-        actionLabel={ask?.kind === 'move' ? 'Move Rule' : 'Delete Rule'}
-        destructive={ask?.kind === 'delete'}
-        busyLabel={ask?.kind === 'move' ? 'Moving…' : 'Deleting…'}
+        title={ask?.title ?? ''}
+        actionLabel={ask?.verb ?? ''}
+        destructive={ask?.destructive ?? false}
+        busyLabel={ask?.busy ?? ''}
         onCancel={() => setAsk(null)}
         onAction={confirm}
       >
-        <p>{ask === null ? '' : ask.kind === 'delete' ? deleteText(list, ask.b, pub.length) : ask.text}</p>
+        <p>{ask?.text ?? ''}</p>
       </Dialog>
     </>
   );

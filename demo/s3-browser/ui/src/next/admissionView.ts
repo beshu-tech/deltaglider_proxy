@@ -3,6 +3,7 @@
 import type { AdmissionBlock, AdminConfig } from '../adminApi';
 import { METHODS } from '../schemas/admissionSchema';
 import { sourceIpMatch, sourceIpProblem, sourceIpText } from '../sourceIpField';
+import { compare, exposureLines, fateLines, matchesAllKeys, matchesEveryAddress, type PublicGrant } from './admissionEffect';
 import { fieldSentence } from './usersView';
 
 type Action = AdmissionBlock['action'];
@@ -164,13 +165,25 @@ export function moved(list: AdmissionBlock[], held: AdmissionBlock, neighbour: A
 
 // ── The words of a change ─────────────────────────────────────────
 
-/** A rule with no method, address, bucket or key: it matches every request of its kind (signed, unsigned, or both). */
+const ALL_METHODS = METHODS.length;
+
+/**
+ * A rule that matches every request of its kind (signed, unsigned, or both): no bucket, and each other condition
+ * absent or covering all (every method, or for an allow rule a read; every address; every key).
+ */
 export function isCatchAll(b: AdmissionBlock): boolean {
   const m = b.match;
-  return !m.method?.length && !m.source_ip_list?.length && !m.bucket && !m.path_glob;
+  const methods = m.method?.map((x) => x.toUpperCase()) ?? [];
+  const allow = actionKind(b.action) === 'allow-anonymous';
+  const everyMethod = methods.length === 0 || new Set(methods).size >= ALL_METHODS || (allow && (methods.includes('GET') || methods.includes('HEAD')));
+  const everyone = !m.source_ip_list?.length || matchesEveryAddress(m.source_ip_list);
+  const everyKey = !m.path_glob || matchesAllKeys(m.path_glob);
+  return !m.bucket && everyMethod && everyone && everyKey;
 }
 
 const WHO: Record<Signed, string> = { any: 'Every S3 request', signed: 'Every signed S3 request', unsigned: 'Every unsigned S3 request' };
+/** What the rules check, and what they skip (demo.rs:385-401, objects.rs BulkActor::for_session: an admin session is Unrestricted). */
+const SCOPE = 'S3 clients, presigned and share links, and the Objects view included. Only the bulk copy, move and delete, ZIP download and search of an admin session skip the rules';
 const SETTINGS_OPEN = 'Settings stay open: request rules do not check the admin pages, so you can change the rule here';
 
 /** What a matching request gets. */
@@ -199,13 +212,13 @@ export function catchAllText(b: AdmissionBlock, below: string[], publicCount: nu
   switch (actionKind(b.action)) {
     case 'deny':
     case 'reject':
-      out.push(`${who} gets ${effectText(b.action)}, the requests of the Objects view and of every S3 client included`, SETTINGS_OPEN);
+      out.push(`${who} gets ${effectText(b.action)}: ${SCOPE}`, SETTINGS_OPEN);
       break;
     case 'allow-anonymous':
-      // grant.rs: a read or a listing of the requested bucket and key, never a write; open access skips the rule (auth.rs).
+      // grant.rs: a read or a listing of the requested bucket and key, never a write; auth.rs: no signature check on this path, and open access returns first.
       out.push(
         signed === 'signed'
-          ? `${who} runs as the anonymous user instead of its own user: it can read and list every object of every bucket and write nothing. With open access the rule changes nothing`
+          ? `${who} runs as the anonymous user, and the proxy does not check its signature: anyone who sends any Authorization header can read and list every object of every bucket. The rule grants no write. With open access the rule changes nothing`
           : `${who} runs as the anonymous user: anyone can read and list every object of every bucket without credentials. The rule grants no write`,
       );
       break;
@@ -218,32 +231,53 @@ export function catchAllText(b: AdmissionBlock, below: string[], publicCount: nu
   return out.join('. ');
 }
 
-/** The confirmation of Delete Rule: what the requests it matched get after it. */
-export function deleteText(list: AdmissionBlock[], held: AdmissionBlock, publicCount: number): string {
-  const i = list.findIndex((b) => b.name === held.name);
-  const rest = list.length - i - 1;
-  const next = [rest > 0 ? `the ${plural(rest, 'rule')} below it` : '', publicCount > 0 ? 'the public-access rules' : ''].filter(Boolean);
-  const onward = next.length > 0 ? `${next.join(' and ')}, then authentication` : 'authentication';
-  const out: string[] = [];
-  switch (actionKind(held.action)) {
-    case 'deny':
-    case 'reject':
-      out.push(`Requests that match it are no longer refused here. They go on to ${onward}`);
-      break;
-    case 'allow-anonymous': {
-      out.push(`Unsigned requests that match it no longer get access without authentication. They go on to ${onward}, which refuses them unless the proxy has open access`);
-      const lastAllow = !list.some((b) => b.name !== held.name && actionKind(b.action) === 'allow-anonymous');
-      if (lastAllow && publicCount === 0) out.push('No rule then admits unsigned requests');
-      break;
-    }
-    default:
-      out.push(`Requests that match it are checked against ${next.length > 0 ? next.join(' and ') : 'no other rule'} too`);
-  }
-  out.push('The change applies to the next request');
+/** An allow rule with no bucket reaches every bucket: said on every add or edit of one, or null. */
+function noBucketText(b: AdmissionBlock): string | null {
+  const m = b.match;
+  const methods = m.method?.map((x) => x.toUpperCase());
+  if (actionKind(b.action) !== 'allow-anonymous' || m.bucket || isCatchAll(b) || (methods && !methods.some((x) => x === 'GET' || x === 'HEAD'))) return null;
+  const who = effectiveSigned(b) === 'signed' ? 'signed reads (the proxy does not check their signature)' : 'unsigned reads';
+  const keys = m.path_glob && !matchesAllKeys(m.path_glob) ? ` of keys that match ${m.path_glob}` : '';
+  const from = m.source_ip_list?.length && !matchesEveryAddress(m.source_ip_list) ? ' from its source addresses' : '';
+  return `This rule names no bucket: in every bucket, ${who}${keys}${from} get access without authentication`;
+}
+
+/** The effect of `after` replacing `before`: the sentences to confirm, or null when it gives no access and refuses nothing new. */
+function changeText(before: AdmissionBlock[], after: AdmissionBlock[], pub: PublicGrant[], block: AdmissionBlock | null): string | null {
+  const i = block ? after.findIndex((b) => b.name === block.name) : -1;
+  const lines = [
+    block ? catchAllText(block, after.slice(i + 1).map((b) => b.name), pub.length) : null,
+    block ? noBucketText(block) : null,
+    ...exposureLines(compare(before, after, pub)),
+  ].filter((x): x is string => Boolean(x));
+  return lines.length > 0 ? lines.join('. ') : null;
+}
+
+/** The warning of Add Rule or Edit Rule on `list`, or null; an unchanged rule saves quietly. */
+export function ruleChangeText(list: AdmissionBlock[], held: AdmissionBlock | null, block: AdmissionBlock, pub: PublicGrant[]): string | null {
+  if (held && same(held, block)) return null;
+  const next = withRule(list, held, block);
+  return next ? changeText(list, next, pub, block) : null;
+}
+
+/** True when the change gives access without authentication, or refuses requests that were not refused. */
+export function exposes(before: AdmissionBlock[], after: AdmissionBlock[], pub: PublicGrant[]): boolean {
+  return exposureLines(compare(before, after, pub)).length > 0;
+}
+
+/** The confirmation of Delete Rule: where the requests it decided go next, and what that gives access to. */
+export function deleteText(list: AdmissionBlock[], held: AdmissionBlock, pub: PublicGrant[]): string {
+  const after = withoutRule(list, held) ?? list;
+  const cmp = compare(list, after, pub);
+  const who = { any: 'Requests', signed: 'Signed requests', unsigned: 'Unsigned requests' }[effectiveSigned(held)];
+  const allow = actionKind(held.action) === 'allow-anonymous';
+  const fate = fateLines(cmp, held);
+  const out = [fate.length > 0 ? `${allow ? who.replace('requests', 'reads') : who} that match it then ${fate.join(', or ')}` : 'No request gets another answer: rules above it decide every request it matches'];
+  out.push(...exposureLines(cmp), 'The change applies to the next request');
   return out.join('. ');
 }
 
-/** True when no request can match both rules: other buckets, or one signed and one unsigned. Methods and addresses are not compared (a form POST matches PUT and POST). */
+/** True when no request can match both rules: other buckets (an exact name each), or one signed and one unsigned. Methods and addresses are not compared (a form POST matches PUT and POST). */
 function disjoint(a: AdmissionBlock, b: AdmissionBlock): boolean {
   const ba = a.match.bucket?.toLowerCase();
   const bb = b.match.bucket?.toLowerCase();
@@ -253,9 +287,13 @@ function disjoint(a: AdmissionBlock, b: AdmissionBlock): boolean {
   return sa !== 'any' && sb !== 'any' && sa !== sb;
 }
 
-/** The confirmation of a move that can change the first match, or null when the order does not change what any request gets. */
-export function moveText(held: AdmissionBlock, neighbour: AdmissionBlock, dir: 'up' | 'down'): string | null {
-  if (same({ ...held, name: '' }, { ...neighbour, name: '' }) || JSON.stringify(held.action) === JSON.stringify(neighbour.action) || disjoint(held, neighbour)) return null;
+/** The confirmation of a move: the first match it changes, and what that gives access to or refuses; null when no answer changes. */
+export function moveText(list: AdmissionBlock[], held: AdmissionBlock, neighbour: AdmissionBlock, dir: 'up' | 'down', pub: PublicGrant[]): string | null {
+  const after = moved(list, held, neighbour, dir);
+  const lines = after ? exposureLines(compare(list, after, pub)) : [];
+  const differ = !(same({ ...held, name: '' }, { ...neighbour, name: '' }) || JSON.stringify(held.action) === JSON.stringify(neighbour.action) || disjoint(held, neighbour));
+  if (!differ && lines.length === 0) return null;
   const [first, second] = dir === 'up' ? [held, neighbour] : [neighbour, held];
-  return `A request that matches both ${first.name} and ${second.name} then gets ${effectText(first.action)} (${first.name}), not ${effectText(second.action)} (${second.name}). The change applies to the next request`;
+  const head = differ ? [`A request that matches both ${first.name} and ${second.name} then gets ${effectText(first.action)} (${first.name}), not ${effectText(second.action)} (${second.name})`] : [];
+  return [...head, ...lines, 'The change applies to the next request'].join('. ');
 }
