@@ -547,8 +547,8 @@ pub(super) fn preserve_event_delivery_secrets(
             }
             if twins.contains(&name) {
                 return Err(format!(
-                    "event destination '{name}' appears twice and its {field} is still \
-                     masked ({sentinel:?}): rename one copy or enter the value, then save again"
+                    "two event destinations have the name '{name}', and {field} of one is \
+                     still masked ({sentinel:?}): enter every masked value of '{name}' in this write"
                 ));
             }
             match (saved.get(&field), changed) {
@@ -572,7 +572,7 @@ pub(super) fn preserve_event_delivery_secrets(
 }
 
 /// Pure: why `new` posts to another receiver than `stored`, or `None`. The
-/// deciding fields are those of `env_template::CREDENTIAL_DESTINATIONS`.
+/// deciding fields are `type` and `url`; `allow_local` names no receiver.
 fn receiver_change(
     stored: &crate::config_sections::EventDestination,
     new: &crate::config_sections::EventDestination,
@@ -1366,7 +1366,7 @@ mod preserve_tests {
         assert!(
             refused
                 .as_ref()
-                .is_err_and(|e| e.contains("'ops'") && e.contains("twice")),
+                .is_err_and(|e| e.contains("two event destinations have the name 'ops'")),
             "{refused:?}"
         );
     }
@@ -1381,7 +1381,7 @@ mod preserve_tests {
         assert!(
             refused
                 .as_ref()
-                .is_err_and(|e| e.contains("'ops'") && e.contains("twice")),
+                .is_err_and(|e| e.contains("two event destinations have the name 'ops'")),
             "{refused:?}"
         );
     }

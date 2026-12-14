@@ -860,10 +860,31 @@ fn try_edit(running: &Config, edit: &Edit) -> Option<Config> {
     // The masked secrets that an export hides come back from the running
     // config, as the write pipeline does.
     new.bootstrap_password_hash = running.bootstrap_password_hash.clone();
+    for d in &mut new.event_delivery.destinations {
+        let stored = running.event_delivery.destinations.iter();
+        let saved: BTreeMap<String, String> = stored
+            .filter(|o| o.name == d.name)
+            .flat_map(|o| o.secrets())
+            .collect();
+        for (field, value) in d.secrets_mut() {
+            if value == crate::config::REDACTED_SENTINEL {
+                if let Some(prev) = saved.get(&field) {
+                    *value = prev.clone();
+                }
+            }
+        }
+    }
     if frozen_violation(&running.env_refs, &tree_of(running), &tree_of(&new), false).is_some() {
         return None;
     }
     Some(new)
+}
+
+/// Keeps the edit proptest honest: `try_edit` accepts a harmless edit.
+#[test]
+fn try_edit_accepts_a_harmless_edit() {
+    let boot = Config::from_template_with(BOOT, &boot_env).unwrap();
+    assert!(try_edit(&boot, &Edit::Set(7, 0)).is_some());
 }
 
 fn edit_strategy() -> impl Strategy<Value = Edit> {

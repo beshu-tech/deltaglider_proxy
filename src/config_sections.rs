@@ -1285,7 +1285,7 @@ impl EventDeliveryConfig {
             .collect()
     }
 
-    /// The refused URLs of [`Self::refused_urls`] as `(yaml path, reason)`.
+    /// The refused URLs of `refused_urls` as `(yaml path, reason)`.
     /// The dispatcher refuses them at delivery time; an apply that adds one is
     /// refused (see `apply_config_transition`).
     pub fn refused_webhook_urls(&self) -> Vec<(String, String)> {

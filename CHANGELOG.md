@@ -51,7 +51,7 @@ Each item names the replacement. The sections below have the details.
 - The audit actions `bulk_copy` and `bulk_move` → `bulk_copy_job_started` and `bulk_move_job_started`.
 - A verify start while a verify of the rule runs answered `202` → `409`; verify status `done` → `completed`.
 - `secrets.json` of a backup with `storage` and `backend_encryption` → `storage_backends.default` and `backend_encryption_named.default`; event secrets → `event_destinations`.
-- The `url` of a webhook destination in the export, the section GET and the diff of an apply → `__redacted__`, as for a Slack URL; an unchanged round trip keeps the saved URL.
+- The `url` of a webhook destination in the export and the section GET → `__redacted__`, as for a Slack URL; the diff of an apply shows a fingerprint (`fp:…`); an unchanged round trip keeps the saved URL.
 - A config write that changes the `type` or the `url` of a destination and leaves a secret of that destination masked → refused with the field and the reason (it put the saved value back); type the secret again in the same write.
 
 **Command line**
