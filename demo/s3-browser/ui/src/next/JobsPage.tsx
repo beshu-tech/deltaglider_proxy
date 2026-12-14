@@ -25,6 +25,7 @@ import { fieldSentence } from './usersView';
 import {
   ALL,
   bucketChoices,
+  canRemove,
   dataText,
   failureObject,
   failuresCaption,
@@ -32,12 +33,14 @@ import {
   INSTANCE_NOTE,
   jobsParams,
   kindChoices,
+  missingRuleRun,
   oneOffRecord,
   parseJobsQuery,
   removeAsk,
+  oldRuleFilter,
   RETENTION_NOTE,
   ruleFilterText,
-  rulePageOf,
+  RULE_RUNS_READ,
   ruleRunRecord,
   runActions,
   runCountsText,
@@ -48,6 +51,7 @@ import {
   runSubjectText,
   runTimeText,
   scopeLine,
+  showsFailures,
   splitRunId,
   startedByText,
   STATUS_CHOICES,
@@ -90,18 +94,18 @@ function RunSummary({ run, now }: { run: RunEntry; now: number }) {
 /** Settings › Jobs: every run of this instance (rule runs and one-off jobs), with filters; a run opens its detail. */
 export function JobsList({ search, navigate, onSessionExpired }: PageProps) {
   const q = parseJobsQuery(search);
-  const oldRuleLink = q.job ? rulePageOf(q.job) : null;
+  const oldRule = q.job ? oldRuleFilter(q.job) : null;
   const runs = useRunList(q.filters);
   useSessionExpiredOn(runs.error, onSessionExpired);
   const buckets = useBucketNames();
   const rows = useMemo(() => (runs.data?.pages ?? []).flatMap((p) => p.runs), [runs.data]);
   const now = runs.dataUpdatedAt || Date.now();
 
-  // An old link to a rule (`jobs?job=replication:<rule>`) opens the rule page.
+  // An old link to a rule (`jobs?job=replication:<rule>`) lists the runs of that rule.
   useEffect(() => {
-    if (oldRuleLink) navigate(settingsHref({ page: oldRuleLink }), { replace: true });
-  }, [oldRuleLink, navigate]);
-  if (oldRuleLink) return null;
+    if (oldRule) navigate(withParams(LIST_HREF, jobsParams({ filters: { rule: oldRule }, job: null })), { replace: true });
+  }, [oldRule, navigate]);
+  if (oldRule) return null;
 
   const go = (next: Partial<JobsQuery>, replace = true) => navigate(withParams(LIST_HREF, jobsParams({ ...q, ...next })), { replace });
   const setFilter = (next: Partial<JobsQuery['filters']>) => go({ filters: { ...q.filters, ...next }, job: null });
@@ -113,6 +117,7 @@ export function JobsList({ search, navigate, onSessionExpired }: PageProps) {
         id={q.job}
         listed={rows.find((r) => r.id === q.job)}
         listReady={runs.data !== undefined}
+        listUpdatedAt={runs.dataUpdatedAt}
         backHref={withParams(LIST_HREF, jobsParams({ ...q, job: null }))}
         onRefreshList={() => void runs.refetch()}
         navigate={navigate}
@@ -172,6 +177,8 @@ interface DetailProps {
   listed: RunEntry | undefined;
   /** The list answered: only then does a run it does not hold get a read of its own. */
   listReady: boolean;
+  /** When the list answered last: the clock of the times the detail shows. */
+  listUpdatedAt: number;
   backHref: string;
   onRefreshList: () => void;
   navigate: PageProps['navigate'];
@@ -179,7 +186,7 @@ interface DetailProps {
 }
 
 /** One run: what it did, its failures, and Stop or Remove. */
-function JobDetail({ id, listed, listReady, backHref, onRefreshList, navigate, onSessionExpired }: DetailProps) {
+function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshList, navigate, onSessionExpired }: DetailProps) {
   const toast = useToast();
   const qc = useQueryClient();
   const { jobId, runId } = splitRunId(id);
@@ -192,7 +199,7 @@ function JobDetail({ id, listed, listReady, backHref, onRefreshList, navigate, o
   const oneOff = useJob(own && !rule ? jobId : null);
   const ruleRuns = useQuery({
     queryKey: [...qk.jobs.runs(jobId), 'detail'],
-    queryFn: () => getJobRuns(jobId, 100),
+    queryFn: () => getJobRuns(jobId, RULE_RUNS_READ),
     enabled: own && rule,
     retry: false,
     refetchInterval: (query) => {
@@ -202,12 +209,14 @@ function JobDetail({ id, listed, listReady, backHref, onRefreshList, navigate, o
   });
   useSessionExpiredOn(oneOff.error ?? ruleRuns.error, onSessionExpired);
   const ruleEntry = ruleRuns.data?.runs.find((r) => r.id === runId);
-  const record: RunEntry | undefined =
-    listed ?? (oneOff.data ? oneOffRecord(oneOff.data, last.current) : ruleEntry ? ruleRunRecord(ruleEntry, jobId, last.current) : undefined);
+  // One record per answer: a new object on each render loops every effect that reads it.
+  const record = useMemo<RunEntry | undefined>(
+    () => listed ?? (oneOff.data ? oneOffRecord(oneOff.data, last.current) : ruleEntry ? ruleRunRecord(ruleEntry, jobId, last.current) : undefined),
+    [listed, oneOff.data, ruleEntry, jobId],
+  );
   if (record) last.current = record;
-  const gone =
-    !record &&
-    ((oneOff.error instanceof ApiError && oneOff.error.status === 404) || (ruleRuns.data !== undefined && !ruleEntry));
+  const missing = !record && ruleRuns.data !== undefined && !ruleEntry && runId !== null ? missingRuleRun(ruleRuns.data.runs, runId) : null;
+  const gone = !record && ((oneOff.error instanceof ApiError && oneOff.error.status === 404) || missing !== null);
   const loading = !record && !gone && (!listReady || oneOff.isLoading || ruleRuns.isLoading);
   const readError = !record && !gone && !loading ? (oneOff.error ?? ruleRuns.error) : null;
 
@@ -215,10 +224,13 @@ function JobDetail({ id, listed, listReady, backHref, onRefreshList, navigate, o
   const maintenanceId = !rule ? Number(jobId.replace(/^maintenance:/, '')) : NaN;
   const queuedBulk = record?.status === 'queued' && BULK_KINDS.has(record.kind) && Number.isInteger(maintenanceId);
   const bulk = useQuery({ queryKey: ['jobs', 'bulk', maintenanceId], queryFn: () => getBulkJob(maintenanceId), enabled: queuedBulk, retry: false, staleTime: Infinity });
-  const notBefore = bulk.data?.job.not_before ?? null;
+  // Read: a time or null (none); undefined: not known (no read, or it failed).
+  const notBefore = bulk.data ? (bulk.data.job.not_before ?? null) : undefined;
 
-  const failures = useJobFailures(record && record.progress.failed + record.progress.skipped > 0 ? jobId : null, runId ?? undefined);
-  const failedCount = record?.progress.failed;
+  // A refetch of a disabled query still fetches (TanStack v5), so every refetch checks `withFailures`.
+  const withFailures = record !== undefined && showsFailures(record);
+  const failures = useJobFailures(withFailures ? jobId : null, runId ?? undefined);
+  const failedCount = withFailures ? record.progress.failed + record.progress.skipped : undefined;
   const refetchFailures = failures.refetch;
   useEffect(() => {
     if (failedCount !== undefined) void refetchFailures();
@@ -226,21 +238,48 @@ function JobDetail({ id, listed, listReady, backHref, onRefreshList, navigate, o
 
   const [stop, setStop] = useState<StopState | null>(null);
   const step = (e: StopEvent) => setStop((s) => stepStop(s, e));
-  const readStatus = record ? record.status : gone ? null : undefined;
+  // An older run is not gone: no read says anything about it.
+  const readStatus = record ? record.status : gone && !missing?.older ? null : undefined;
   useEffect(() => {
     if (readStatus !== undefined) setStop((s) => stepStop(s, { type: 'read', status: readStatus }));
   }, [readStatus]);
 
   const [asking, setAsking] = useState<'stop' | 'remove' | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => setNow(Date.now()), [record]);
+  // The clock of the times shown: when the record's read answered.
+  const [mountedAt] = useState(() => Date.now());
+  const now = (listed ? listUpdatedAt : oneOff.dataUpdatedAt || ruleRuns.dataUpdatedAt) || mountedAt;
+
+  // Focus: the heading once the run shows, and again when the Stop row goes away under the focus.
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  const shown = record !== undefined;
+  useEffect(() => {
+    if (shown) heading.current?.focus();
+  }, [shown]);
+  const canStop = record !== undefined && runActions(record).includes('stop');
+  const couldStop = useRef(canStop);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (couldStop.current && !canStop) {
+      refocus.current = true;
+      // The run ended under an open Stop dialog: its text no longer holds.
+      setAsking((a) => (a === 'stop' ? null : a));
+    }
+    couldStop.current = canStop;
+  }, [canStop]);
+  useEffect(() => {
+    if (!refocus.current || asking !== null) return;
+    refocus.current = false;
+    // After the closed dialog gave focus back (a microtask): a focus left on <body> goes to the heading.
+    queueMicrotask(() => {
+      const active = document.activeElement;
+      if (active === null || active === document.body) heading.current?.focus();
+    });
+  }, [asking, canStop]);
 
   const checkAgain = () => {
     onRefreshList();
     if (own) void (rule ? ruleRuns.refetch() : oneOff.refetch());
-    void failures.refetch();
+    if (withFailures) void failures.refetch();
   };
 
   /** Sends the stop: a kill only to the newest run of its rule while it runs; the line below says what came back. */
@@ -268,6 +307,8 @@ function JobDetail({ id, listed, listReady, backHref, onRefreshList, navigate, o
     return null;
   };
   const remove = async (): Promise<string | null> => {
+    // On a rule id the same verb deletes the rule itself.
+    if (!canRemove(jobId)) return 'Only a one-off job can be removed from the list';
     try {
       await runJobAction(jobId, 'delete');
       setAsking(null);
@@ -286,25 +327,41 @@ function JobDetail({ id, listed, listReady, backHref, onRefreshList, navigate, o
   const what = rule ? 'run' : 'job';
   const line = stopLine(stop, what, (s) => runStatusWord({ status: s as RunEntry['status'], kind: record?.kind ?? '', progress: record?.progress ?? { processed: 0, bytes: 0, failed: 0, skipped: 0 } }).text);
 
+  // One live region for the whole detail: it is there before its first message (a new region is not read out).
+  const head = (
+    <header className="next-pagehead">
+      <PathBar crumbs={crumbs} />
+      {record && (
+        <>
+          <div className="next-viewhead">
+            <h1 ref={heading} className="next-title" tabIndex={-1}>{runHeading(record)}</h1>
+            <Button onPress={checkAgain}>Check Again</Button>
+          </div>
+          <p className="next-caption">{INSTANCE_NOTE}</p>
+        </>
+      )}
+      <p role="status" aria-label="Stop Progress" className="next-caption">{line}</p>
+    </header>
+  );
+
   if (!record) {
-    if (loading) return <LoadingState label="Loading the job" />;
+    let body;
+    if (loading) body = <LoadingState label="Loading the job" />;
+    else if (readError) body = <LoadFailed title="The Job Cannot Be Loaded" error={readError} onRetry={checkAgain} />;
+    else
+      body = (
+        <Placeholder
+          level={1}
+          icon="warning"
+          title={missing?.title ?? 'This Job Is No Longer Listed'}
+          description={missing?.description ?? 'The proxy does not list it now, so this page cannot tell its state. It was removed, or the proxy no longer keeps it'}
+          action={<Link className="kit-btn kit-btn--pill" href={backHref}>Show All Jobs</Link>}
+        />
+      );
     return (
       <>
-        <header className="next-pagehead">
-          <PathBar crumbs={crumbs} />
-        </header>
-        {line && <p role="status" className="next-caption">{line}</p>}
-        {readError ? (
-          <LoadFailed title="The Job Cannot Be Loaded" error={readError} onRetry={checkAgain} />
-        ) : (
-          <Placeholder
-            level={1}
-            icon="warning"
-            title="This Job Is No Longer Listed"
-            description="The proxy does not list it now, so this page cannot tell its state. It was removed, or the proxy no longer keeps it"
-            action={<Link className="kit-btn kit-btn--pill" href={backHref}>Show All Jobs</Link>}
-          />
-        )}
+        {head}
+        {body}
       </>
     );
   }
@@ -321,16 +378,8 @@ function JobDetail({ id, listed, listReady, backHref, onRefreshList, navigate, o
 
   return (
     <>
-      <header className="next-pagehead">
-        <PathBar crumbs={crumbs} />
-        <div className="next-viewhead">
-          <h1 ref={heading} className="next-title" tabIndex={-1}>{runHeading(record)}</h1>
-          <Button onPress={checkAgain}>Check Again</Button>
-        </div>
-        <p className="next-caption">{INSTANCE_NOTE}</p>
-      </header>
+      {head}
       <div className="next-stack">
-        {line && <p role="status" className="next-caption">{line}</p>}
         <BoxedGroup level={2} title="Run">
           <PropertyRow label="Status" value={<StatusText tone={status.tone}>{status.text}</StatusText>} below={wait ?? stopped ?? undefined} />
           {note && <PropertyRow label="Note" below={<StatusText tone={note.tone}>{note.text}</StatusText>} />}
@@ -344,9 +393,9 @@ function JobDetail({ id, listed, listReady, backHref, onRefreshList, navigate, o
           {actions.includes('stop') && <ActionRow label={`${stopVerb(record)}…`} isDisabled={stop?.phase === 'sending'} onPress={() => setAsking('stop')} />}
           {stopRetryable(stop) && <ActionRow label="Retry Stop" onPress={() => void sendStop()} />}
           {isRuleRun(record) && <LinkRow href={settingsHref({ page: record.kind as 'replication' | 'lifecycle' })} title="Open Rule" />}
-          {actions.includes('remove') && <ActionRow label="Remove From List…" destructive onPress={() => setAsking('remove')} />}
+          {actions.includes('remove') && canRemove(jobId) && <ActionRow label="Remove From List…" destructive onPress={() => setAsking('remove')} />}
         </BoxedGroup>
-        {record.progress.failed + record.progress.skipped > 0 && (
+        {withFailures && (
           <BoxedGroup level={2} title="Failures" caption={failuresCaption(record)}>
             {failures.isLoading && <EmptyRow>Loading the failures</EmptyRow>}
             {failures.error && <EmptyRow>{fieldSentence(failureText(failures.error, 'The proxy did not send the failures'))}</EmptyRow>}
