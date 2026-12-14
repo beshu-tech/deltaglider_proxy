@@ -1,0 +1,522 @@
+import { useId, useMemo, useState } from 'react';
+import { Link } from 'react-aria-components';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { createGroup, deleteGroup, getGroups, updateGroup, type IamGroup, type IamPermission } from '../adminApi';
+import { BREAKPOINT } from '../components/shared-styles';
+import { isSessionExpired } from '../errorHandling';
+import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
+import { withParams } from '../nextUi';
+import { useIamMode } from '../queries/config';
+import { useGroups } from '../queries/groups';
+import { qk } from '../queries/keys';
+import { useUsers } from '../queries/users';
+import { useIsNarrow } from '../useIsNarrow';
+import { relativeTime } from '../utils';
+import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, EntryRow, PropertyRow } from '../kit/BoxedList';
+import { Button, IconButton } from '../kit/Button';
+import { DataTable, type Column } from '../kit/DataTable';
+import { Dialog } from '../kit/Dialog';
+import { Icon } from '../kit/Icon';
+import { NO_VALUE, type MenuEntry } from '../kit/logic';
+import { MenuButton } from '../kit/Menu';
+import { PathBar } from '../kit/PathBar';
+import { LoadingState, Placeholder } from '../kit/StatePage';
+import { Badge } from '../kit/Status';
+import { useToast } from '../kit/toastContext';
+import { failureText } from './errorText';
+import { AddMembersDialog, NewGroupDialog, RenameGroupDialog } from './GroupDialogs';
+import {
+  deleteGroupText,
+  groupSortValue,
+  membersOf,
+  nonMembersOf,
+  parseGroupsQuery,
+  rulesSummary,
+  visibleGroups,
+  type GroupColumn,
+} from './groupsView';
+import { IamReadOnlyBanner } from './IamReadOnlyBanner';
+import type { ListTarget } from './settingWrite';
+import { leafCaption, settingsHref } from './settingsNav';
+import { PermissionRuleDialog } from './UserDialogs';
+import { useInstantSetting, usePageWrites } from './useSettingWrite';
+import { fieldSentence, ruleActionsText, ruleIndex, sameRules, sqliteUtc, withoutRule, withRule, withRuleAt } from './usersView';
+import { WriteBanner } from './WriteBanner';
+
+interface PageProps {
+  navigate: (url: string, opts?: { replace?: boolean }) => void;
+  onSessionExpired: () => void;
+}
+
+const LIST_HREF = settingsHref({ page: 'groups' });
+const USERS_HREF = settingsHref({ page: 'users' });
+const groupHref = (name: string) => settingsHref({ page: 'group', name });
+
+/** Refetch both IAM lists: a group write changes the users' inherited rules too. */
+const refetchIam = (qc: QueryClient) =>
+  Promise.all([qc.invalidateQueries({ queryKey: qk.users.list() }), qc.invalidateQueries({ queryKey: qk.groups.list() })]);
+
+function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => void; level?: 1 | 2 }) {
+  return (
+    <Placeholder
+      level={level}
+      icon="warning"
+      title="Groups Cannot Be Loaded"
+      description={fieldSentence(failureText(error, 'The proxy did not answer'))}
+      action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
+    />
+  );
+}
+
+/** Delete Group asks first: the members lose its rules, and a new group would have another id. */
+function DeleteGroupDialog({ group, onCancel, onDelete }: { group: IamGroup | null; onCancel: () => void; onDelete: (g: IamGroup) => Promise<string | null> }) {
+  return (
+    <Dialog
+      isOpen={group !== null}
+      title={`Delete Group ${group?.name ?? ''}?`}
+      actionLabel="Delete Group"
+      busyLabel="Deleting…"
+      destructive
+      onCancel={onCancel}
+      onAction={() => (group ? onDelete(group) : undefined)}
+    >
+      <p>{group ? deleteGroupText(group) : ''}</p>
+    </Dialog>
+  );
+}
+
+/** The work of Delete Group: null when done, else what went wrong (the dialog stays open with it). */
+function useDeleteGroupWork(onSessionExpired: () => void, after: (g: IamGroup) => void) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  return async (g: IamGroup): Promise<string | null> => {
+    try {
+      await deleteGroup(g.id);
+      after(g);
+      void refetchIam(qc);
+      toast({ title: `Group ${g.name} deleted` });
+      return null;
+    } catch (e) {
+      if (!isSessionExpired(e)) return fieldSentence(failureText(e, 'The proxy did not delete the group'));
+      onSessionExpired();
+      return null;
+    }
+  };
+}
+
+/** Settings › Groups: a filtered, sorted table of the groups; New Group… is in the top bar. */
+export function GroupsList({ search, navigate, onSessionExpired, creating, onCreatingChange }: PageProps & {
+  search: string;
+  creating: boolean;
+  onCreatingChange: (open: boolean) => void;
+}) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const groups = useGroups();
+  const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
+  useSessionExpiredOn(groups.error, onSessionExpired);
+  const phone = useIsNarrow(BREAKPOINT.phone);
+  const [deleting, setDeleting] = useState<IamGroup | null>(null);
+  const remove = useDeleteGroupWork(onSessionExpired, () => setDeleting(null));
+  const { q, sort } = parseGroupsQuery(search);
+  const all = useMemo(() => groups.data ?? [], [groups.data]);
+  const rows = useMemo(() => visibleGroups(all, q, sort), [all, q, sort]);
+
+  const setQuery = (next: { q?: string; sort?: typeof sort }) =>
+    navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: groupSortValue(next.sort ?? sort) || null }), { replace: true });
+
+  const columns: Column<IamGroup, GroupColumn | 'description' | 'rules' | 'menu'>[] = [
+    {
+      id: 'name',
+      label: 'Name',
+      sortable: true,
+      grow: true,
+      render: (g) => {
+        const name = (
+          <Link href={groupHref(g.name)} className="next-name">
+            <span className="kit-mono kit-truncate" data-truncate="" title={g.name}>{g.name}</span>
+          </Link>
+        );
+        // On a phone the rules go under the name: as columns they left the name no room.
+        return phone ? (
+          <span className="next-lines">
+            {name}
+            <span className="next-quiet kit-truncate" data-truncate="" title={rulesSummary(g.permissions)}>{rulesSummary(g.permissions)}</span>
+          </span>
+        ) : name;
+      },
+    },
+    ...(phone
+      ? []
+      : [
+          {
+            id: 'description' as const,
+            label: 'Description',
+            render: (g: IamGroup) => (
+              <span className="next-quiet kit-truncate next-cell-text" data-truncate="" title={g.description || NO_VALUE}>{g.description || NO_VALUE}</span>
+            ),
+          },
+          { id: 'rules' as const, label: 'Rules', render: (g: IamGroup) => <span className="next-quiet">{rulesSummary(g.permissions)}</span> },
+        ]),
+    { id: 'members', label: 'Members', sortable: true, align: 'end', render: (g) => g.member_ids.length },
+    ...(readOnly
+      ? []
+      : [
+          {
+            id: 'menu' as const,
+            label: 'Actions',
+            labelHidden: true,
+            control: true,
+            render: (g: IamGroup) => {
+              const sections: MenuEntry[][] = [[{ id: 'delete', label: 'Delete Group…', onAction: () => setDeleting(g) }]];
+              return <MenuButton label={`${g.name} Menu`} icon="more" sections={sections} />;
+            },
+          },
+        ]),
+  ];
+
+  let content;
+  if (groups.isLoading) content = <LoadingState label="Loading the groups" />;
+  else if (!groups.data) content = <LoadFailed error={groups.error} onRetry={() => void groups.refetch()} />;
+  else if (all.length === 0)
+    content =
+      iamMode === 'declarative' ? (
+        <Placeholder icon="empty" title="No Groups Declared" description="Add them under access.iam_groups in the YAML configuration, and apply it" />
+      ) : (
+        <Placeholder
+          icon="empty"
+          title="No Groups"
+          description="A group gives its permission rules to every user in it"
+          action={readOnly ? undefined : <Button variant="pill" onPress={() => onCreatingChange(true)}>New Group…</Button>}
+        />
+      );
+  else
+    content = (
+      <>
+        <div className="next-filter" role="search">
+          <Icon name="search" />
+          <input type="search" data-focus-ring="parent" aria-label="Filter groups" placeholder="Filter groups…" value={q} onChange={(e) => setQuery({ q: e.target.value })} />
+        </div>
+        {rows.length === 0 ? (
+          <Placeholder
+            icon="search"
+            title="No Groups Match"
+            description={`No name or description contains “${q}”`}
+            action={<Button onPress={() => setQuery({ q: '' })}>Clear Filter</Button>}
+          />
+        ) : (
+          <>
+            <DataTable label="Groups" columns={columns} rows={rows} rowKey={(g) => String(g.id)} sort={sort} onSort={(next) => setQuery({ sort: next as typeof sort })} />
+            <p className="next-caption next-caption--list">{rows.length === all.length ? `${all.length} ${all.length === 1 ? 'group' : 'groups'}` : `${rows.length} of ${all.length} groups`}</p>
+          </>
+        )}
+      </>
+    );
+
+  return (
+    <>
+      <IamReadOnlyBanner subject="groups" declarative={iamMode === 'declarative'} loadError={loadError} />
+      <header className="next-pagehead">
+        <div className="next-viewhead">
+          <h1 className="next-title" tabIndex={-1}>Groups</h1>
+        </div>
+        <p className="next-caption">{leafCaption('access/groups')}</p>
+      </header>
+      <div className="next-stack">{content}</div>
+      {creating && !readOnly && groups.data && (
+        <NewGroupDialog
+          groups={all}
+          onClose={() => onCreatingChange(false)}
+          onSessionExpired={onSessionExpired}
+          create={async (req) => {
+            const created = await createGroup(req);
+            await refetchIam(qc);
+            onCreatingChange(false);
+            toast({ title: `Group ${created.name} created` });
+            navigate(groupHref(created.name));
+          }}
+        />
+      )}
+      <DeleteGroupDialog group={deleting} onCancel={() => setDeleting(null)} onDelete={remove} />
+    </>
+  );
+}
+
+/** The description applies on Enter or when the field is left; Esc puts the stored text back. */
+function DescriptionRow({ stored, setting, isDisabled }: { stored: string; setting: ReturnType<typeof useInstantSetting<string>>; isDisabled: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const next = draft.trim();
+    setDraft(null);
+    if (next !== stored) void setting.set(next);
+  };
+  return (
+    <EntryRow
+      label="Description"
+      value={draft ?? setting.value}
+      onChange={setDraft}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit();
+        else if (e.key === 'Escape' && draft !== null) {
+          e.stopPropagation();
+          setDraft(null);
+        }
+      }}
+      isDisabled={isDisabled}
+      placeholder="What the group is for"
+      end={<span className="kit-row__status" role="status">{setting.status}</span>}
+    />
+  );
+}
+
+// The rule as it was when its dialog opened (null: a new rule).
+type RuleEdit = { held: IamPermission | null } | null;
+
+/** The rules of a group as a list write: no version in the IAM API, so a fresh read must equal what the page showed. */
+function rulesTarget(groupId: number): ListTarget<IamPermission[]> {
+  return {
+    load: async () => {
+      const g = (await getGroups()).find((x) => x.id === groupId);
+      if (!g) throw new Error('The group was deleted');
+      return { value: g.permissions, version: null };
+    },
+    put: async (perms) => void (await updateGroup(groupId, { permissions: perms })),
+    same: sameRules,
+  };
+}
+
+/** Settings › Groups › one group: Group, Permissions, Members, Delete. */
+export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { name: string }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const groups = useGroups();
+  const users = useUsers();
+  const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
+  useSessionExpiredOn(groups.error, onSessionExpired);
+  useSessionExpiredOn(users.error, onSessionExpired);
+  const page = usePageWrites(onSessionExpired);
+  const [ruleEdit, setRuleEdit] = useState<RuleEdit>(null);
+  const [adding, setAdding] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [hidden, setHidden] = useState<Set<number>>(() => new Set());
+  const memberNote = useId();
+  const group = groups.data?.find((g) => g.name === name);
+  const description = useInstantSetting(
+    group?.description ?? '',
+    page,
+    async (text) => {
+      if (!group) return null;
+      await updateGroup(group.id, { description: text });
+      await qc.invalidateQueries({ queryKey: qk.groups.list() });
+    },
+    'The proxy did not save the description',
+  );
+  const remove = useDeleteGroupWork(onSessionExpired, () => {
+    setDeleting(false);
+    // Back must not land on the page of a deleted group.
+    navigate(LIST_HREF, { replace: true });
+  });
+
+  if (groups.isLoading) return <LoadingState label="Loading the group" heading={name} />;
+  if (!groups.data) return <LoadFailed level={1} error={groups.error} onRetry={() => void groups.refetch()} />;
+  if (!group) {
+    return (
+      <Placeholder
+        level={1}
+        icon="warning"
+        title={`No Group Named “${name}”`}
+        description="It does not exist, or it was deleted"
+        action={<Link className="kit-btn kit-btn--pill" href={LIST_HREF}>Show All Groups</Link>}
+      />
+    );
+  }
+  const userList = users.data ?? [];
+  const members = membersOf(group, userList).filter((u) => !hidden.has(u.id));
+  const others = nonMembersOf(group, userList);
+  const subject = `Members of ${group.name}`;
+  const done = () => refetchIam(qc);
+  const target = rulesTarget(group.id);
+  const seen = { value: group.permissions, version: null };
+  const conflictText = `This change is not saved: the permission rules of ${group.name} changed in another tab or by another admin`;
+
+  const removeRule = async (held: IamPermission) => {
+    setRuleEdit(null);
+    const index = ruleIndex(group.permissions, held);
+    if (index === -1) {
+      toast({ title: 'The rule changed or was removed since the dialog opened, so nothing was removed' });
+      return;
+    }
+    const after = withoutRule(group.permissions, index);
+    const ok = await page.list(target, seen, (cur) => (ruleIndex(cur, held) === -1 ? null : withoutRule(cur, ruleIndex(cur, held))), { failText: 'The proxy did not remove the rule', conflictText, done });
+    if (!ok) return;
+    toast({
+      title: 'Permission rule removed',
+      action: {
+        label: 'Undo',
+        undo: true,
+        onAction: () =>
+          void page
+            .list(target, { value: after, version: null }, (cur) => withRuleAt(cur, index, held), {
+              failText: 'The proxy did not restore the rule',
+              conflictText: `The permission rules of ${group.name} changed since the removal, so the rule is not restored yet`,
+              done,
+            })
+            .then((restored) => restored && toast({ title: 'Permission rule restored' })),
+      },
+    });
+  };
+
+  // Applies at once (the row goes); a refusal brings it back. Undo adds the member again.
+  const removeMember = async (userId: number, userName: string) => {
+    setHidden((s) => new Set(s).add(userId));
+    const show = () => setHidden((s) => new Set([...s].filter((id) => id !== userId)));
+    const ok = await page.run(
+      async () => {
+        await updateGroup(group.id, { remove_member_ids: [userId] });
+        await refetchIam(qc);
+      },
+      { failText: 'The proxy did not remove the member', retry: () => void removeMember(userId, userName) },
+    );
+    show();
+    if (ok) toast({ title: `${userName} removed from ${group.name}`, action: { label: 'Undo', undo: true, onAction: () => void addMembers([userId], false) } });
+  };
+
+  // From the dialog (a refusal stays in it) and from an Undo (a refusal is a toast with Retry).
+  const addMembers = async (ids: number[], inDialog: boolean) => {
+    const write = async () => {
+      await updateGroup(group.id, { add_member_ids: ids });
+      await refetchIam(qc);
+    };
+    if (inDialog) await write();
+    else if (!(await page.run(write, { failText: 'The proxy did not add the member', retry: () => void addMembers(ids, false) }))) return;
+    setAdding(false);
+    const added = userList.filter((u) => ids.includes(u.id)).map((u) => u.name);
+    toast({
+      title: added.length === 1 ? `${added[0]} added to ${group.name}` : `${added.length} members added to ${group.name}`,
+      action: inDialog ? { label: 'Undo', undo: true, onAction: () => void removeAdded(ids) } : undefined,
+    });
+  };
+  const removeAdded = (ids: number[]) =>
+    page.run(
+      async () => {
+        await updateGroup(group.id, { remove_member_ids: ids });
+        await refetchIam(qc);
+      },
+      { failText: 'The proxy did not remove the members', retry: () => void removeAdded(ids) },
+    );
+
+  const created = sqliteUtc(group.created_at);
+  return (
+    <>
+      <IamReadOnlyBanner subject="groups" declarative={iamMode === 'declarative'} loadError={loadError} />
+      <WriteBanner page={page} />
+      <header className="next-pagehead">
+        <PathBar crumbs={[{ label: 'Groups', href: LIST_HREF }, { label: group.name, href: groupHref(group.name) }]} />
+        <div className="next-viewhead">
+          <h1 className="next-title kit-mono" tabIndex={-1}>{group.name}</h1>
+        </div>
+        {created && <p className="next-caption"><span title={new Date(created).toLocaleString()}>{`Created ${relativeTime(created)}`}</span></p>}
+      </header>
+
+      <BoxedGroup level={2} title="Group">
+        <DescriptionRow stored={group.description} setting={description} isDisabled={readOnly} />
+        {!readOnly && <ActionRow label="Rename Group…" onPress={() => setRenaming(true)} />}
+      </BoxedGroup>
+
+      <BoxedGroup level={2} title="Permissions" caption={group.permissions.some((p) => p.effect === 'Deny') ? 'A deny rule wins over an allow rule' : 'Every member gets these rules, added to its own'}>
+        {group.permissions.length === 0 && <EmptyRow>No rules</EmptyRow>}
+        {group.permissions.map((p, i) => {
+          const deny = p.effect === 'Deny';
+          const where = p.resources.join(', ');
+          return (
+            <ButtonRow
+              key={`${i}-${where}`}
+              leading={<Badge tone={deny ? 'bad' : 'ok'}>{deny ? 'Deny' : 'Allow'}</Badge>}
+              title={<span className="kit-mono">{where}</span>}
+              subtitle={ruleActionsText(p)}
+              onPress={() => setRuleEdit({ held: p })}
+              isDisabled={readOnly}
+            />
+          );
+        })}
+        {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => setRuleEdit({ held: null })} />}
+      </BoxedGroup>
+
+      <BoxedGroup
+        level={2}
+        title="Members"
+        captionId={memberNote}
+        caption={
+          readOnly || others.length > 0 || !users.data ? undefined : userList.length === 0 ? (
+            <>
+              There are no users. Create one on the <Link href={USERS_HREF}>Users page</Link>
+            </>
+          ) : (
+            'Every user is a member'
+          )
+        }
+      >
+        {members.length === 0 && <EmptyRow>No members</EmptyRow>}
+        {members.map((u) => (
+          <PropertyRow
+            key={u.id}
+            label={u.name}
+            mono
+            value={u.enabled ? undefined : 'Disabled'}
+            action={readOnly ? undefined : <IconButton label={`Remove ${u.name}`} icon="dash" onPress={() => void removeMember(u.id, u.name)} />}
+          />
+        ))}
+        {!readOnly && (
+          <ActionRow icon="add" label="Add Members…" onPress={() => setAdding(true)} isDisabled={others.length === 0} describedBy={others.length === 0 ? memberNote : undefined} />
+        )}
+      </BoxedGroup>
+
+      {!readOnly && (
+        <BoxedGroup level={2}>
+          <ActionRow label="Delete Group…" destructive onPress={() => setDeleting(true)} />
+        </BoxedGroup>
+      )}
+
+      {ruleEdit && (
+        <PermissionRuleDialog
+          subject={subject}
+          initial={ruleEdit.held}
+          onCancel={() => setRuleEdit(null)}
+          onSessionExpired={onSessionExpired}
+          onRemove={ruleEdit.held === null ? undefined : () => void removeRule(ruleEdit.held as IamPermission)}
+          save={async (rule) => {
+            const held = ruleEdit.held;
+            const edit = (cur: IamPermission[]) => {
+              const at = held === null ? null : ruleIndex(cur, held);
+              return at === -1 ? null : withRule(cur, at, rule);
+            };
+            const ok = await page.list(target, seen, edit, { failText: 'The proxy did not save the rule', conflictText, done, inDialog: true });
+            setRuleEdit(null);
+            if (ok) toast({ title: held === null ? 'Permission rule added' : 'Permission rule saved' });
+          }}
+        />
+      )}
+      {adding && <AddMembersDialog group={group} users={others} onClose={() => setAdding(false)} onSessionExpired={onSessionExpired} add={(ids) => addMembers(ids, true)} />}
+      {renaming && (
+        <RenameGroupDialog
+          group={group}
+          groups={groups.data}
+          onClose={() => setRenaming(false)}
+          onSessionExpired={onSessionExpired}
+          rename={async (next) => {
+            await updateGroup(group.id, { name: next });
+            await refetchIam(qc);
+            setRenaming(false);
+            toast({ title: `Group renamed to ${next}` });
+            navigate(groupHref(next), { replace: true });
+          }}
+        />
+      )}
+      <DeleteGroupDialog group={deleting ? group : null} onCancel={() => setDeleting(false)} onDelete={remove} />
+    </>
+  );
+}
+

@@ -17,6 +17,7 @@ import { MenuButton } from '../kit/Menu';
 import { TopBar, ViewSwitcher } from '../kit/Shell';
 import { SidebarTree } from '../kit/SidebarTree';
 import { BackendDetail, BackendsList } from './BackendsPage';
+import { GroupDetail, GroupsList } from './GroupsPage';
 import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from './UsersPage';
 import { useOpenGoTo } from './frameContext';
 import { classicPage, settingsGroups, settingsHref, switcherViews } from './settingsNav';
@@ -35,10 +36,15 @@ export interface SettingsPageProps {
 }
 
 
-/** Only on the Users page, so other pages do not load the IAM mode; none while the YAML owns users. */
-function NewUserButton({ textHidden, onPress }: { textHidden: boolean; onPress: () => void }) {
+/** Only on the Users and Groups pages, so other pages do not load the IAM mode; none while the YAML owns them. */
+function NewIamButton({ what, textHidden, onPress }: { what: 'User' | 'Group'; textHidden: boolean; onPress: () => void }) {
   const { readOnly } = useIamMode();
-  return readOnly ? null : <IconButton label="New User" icon="add" text="New User…" textHidden={textHidden} onPress={onPress} />;
+  if (readOnly) return null;
+  return what === 'User' ? (
+    <IconButton label="New User" icon="add" text="New User…" textHidden={textHidden} onPress={onPress} />
+  ) : (
+    <IconButton label="New Group" icon="add" text="New Group…" textHidden={textHidden} onPress={onPress} />
+  );
 }
 
 /** Settings on the new interface: the admin IA as a sidebar, a migrated page in the content. NextFrame is around it. */
@@ -49,6 +55,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const [about, setAbout] = useState(false);
   const [creatingUser, setCreatingUser] = useState(false);
+  const [creatingGroup, setCreatingGroup] = useState(false);
   const [selectedUsers, setSelectedUsers] = useState<Set<number>>(() => new Set());
   const selecting = route.page === 'users' && selectedUsers.size > 0;
   const mainRef = useRef<HTMLElement>(null);
@@ -63,6 +70,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
     lastPlace.current = place;
     setDrawerOpen(false);
     setCreatingUser(false);
+    setCreatingGroup(false);
     setSelectedUsers(new Set());
     setAbout(false);
     (mainRef.current?.querySelector<HTMLElement>('h1') ?? mainRef.current)?.focus();
@@ -101,7 +109,8 @@ export default function SettingsPage({ route, search = '', version, navigate, on
             start={
               <>
                 {narrow && <IconButton label="Settings Sections" icon="side" onPress={() => setDrawerOpen(true)} />}
-                {route.page === 'users' && <NewUserButton textHidden={phone} onPress={() => setCreatingUser(true)} />}
+                {route.page === 'users' && <NewIamButton what="User" textHidden={phone} onPress={() => setCreatingUser(true)} />}
+                {route.page === 'groups' && <NewIamButton what="Group" textHidden={phone} onPress={() => setCreatingGroup(true)} />}
               </>
             }
             center={phone ? <span className="kit-topbar__title">Settings</span> : <ViewSwitcher views={views} current="settings" />}
@@ -127,6 +136,10 @@ export default function SettingsPage({ route, search = '', version, navigate, on
                 />
               )}
               {route.page === 'user' && <UserDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'groups' && (
+                <GroupsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} creating={creatingGroup} onCreatingChange={setCreatingGroup} />
+              )}
+              {route.page === 'group' && <GroupDetail key={route.name} name={route.name} navigate={navigate} onSessionExpired={onSessionExpired} />}
             </div>
           </main>
         </div>

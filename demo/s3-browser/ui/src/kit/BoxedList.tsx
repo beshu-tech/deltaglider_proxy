@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   Button as RacButton,
   Checkbox as RacCheckbox,
@@ -173,12 +173,14 @@ export function ButtonRow({ leading, title, subtitle, onPress, isDisabled }: {
  * the box (validation, help) names its id in `describedBy`. `reveal` gives a
  * password field a Show button.
  */
-export function EntryRow({ label, value, onChange, onBlur, mono, describedBy, isInvalid, isRequired, autoFocus, initialSelection, password, isDisabled, placeholder, end }: {
+export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, describedBy, isInvalid, isRequired, autoFocus, initialSelection, password, isDisabled, placeholder, end }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   /** The user left the field (it counts as touched). */
   onBlur?: () => void;
+  /** Enter applies and Esc restores a field that applies at once. */
+  onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
   mono?: boolean;
   describedBy?: string;
   isInvalid?: boolean;
@@ -214,6 +216,7 @@ export function EntryRow({ label, value, onChange, onBlur, mono, describedBy, is
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onBlur={onBlur}
+          onKeyDown={onKeyDown}
           aria-describedby={describedBy}
           aria-invalid={isInvalid || undefined}
           aria-required={isRequired || undefined}

@@ -21,6 +21,8 @@ interface ListWriteOptions {
   goneText?: string;
   /** Refetch what the page shows (after a write and after a conflict). */
   done?: () => Promise<unknown> | void;
+  /** A dialog sent it: a failure is thrown for the dialog to show, not a toast (the page is inert behind it). */
+  inDialog?: boolean;
 }
 
 /** The writes of one Settings page: failures as a toast with Retry, server answers and a waiting edit in its banner. */
@@ -98,6 +100,7 @@ export function usePageWrites(onSessionExpired: () => void): PageWrites {
             await opts.done?.();
           } else {
             setConflict(null);
+            if (opts.inDialog && !isSessionExpired(e)) throw e;
             fail(e, opts.failText, () => void attempt(base));
           }
           return false;

@@ -42,14 +42,16 @@ export function withoutNextFlag(url: string): string {
   return withParams(url, { [UI_PARAM]: null });
 }
 
-/** The Settings pages of the new interface: a list and one item, for Backends and for Users. */
-export type SettingsRoute =
-  | { page: 'backends' }
-  | { page: 'backend'; name: string }
-  | { page: 'users' }
-  | { page: 'user'; name: string };
+/** The list pages of the new interface, by their admin path. */
+const LIST_PATHS = { backends: BACKENDS_PATH, users: 'access/users', groups: 'access/groups' } as const;
+/** The item pages and their list page. */
+const ITEM_LISTS = { backend: 'backends', user: 'users', group: 'groups' } as const;
 
-const USERS_PATH = 'access/users';
+type ListPage = keyof typeof LIST_PATHS;
+type ItemPage = keyof typeof ITEM_LISTS;
+
+/** The Settings pages of the new interface: a list, or one item of it. */
+export type SettingsRoute = { page: ListPage } | { page: ItemPage; name: string };
 
 function safeDecode(segment: string): string {
   try {
@@ -69,22 +71,22 @@ function childName(path: string, base: string): string | null {
 /** The new-interface page of an admin sub-path (raw, as in the URL), or null when it has none. */
 export function settingsRoute(subPath: string): SettingsRoute | null {
   const path = subPath.replace(/^\/+|\/+$/g, '');
-  if (path === BACKENDS_PATH) return { page: 'backends' };
-  if (path === USERS_PATH) return { page: 'users' };
-  const backend = childName(path, BACKENDS_PATH);
-  if (backend !== null) return { page: 'backend', name: backend };
-  const user = childName(path, USERS_PATH);
-  return user !== null ? { page: 'user', name: user } : null;
+  for (const [page, base] of Object.entries(LIST_PATHS) as Array<[ListPage, string]>) if (path === base) return { page };
+  for (const [page, list] of Object.entries(ITEM_LISTS) as Array<[ItemPage, ListPage]>) {
+    const name = childName(path, LIST_PATHS[list]);
+    if (name !== null) return { page, name };
+  }
+  return null;
 }
 
 /** The admin IA leaf of a Settings page (its sidebar row and its list page). */
 export function settingsLeaf(route: SettingsRoute): string {
-  return route.page === 'backends' || route.page === 'backend' ? BACKENDS_PATH : USERS_PATH;
+  return 'name' in route ? LIST_PATHS[ITEM_LISTS[route.page]] : LIST_PATHS[route.page];
 }
 
 /** The name of the one item a Settings page shows, or null on a list page. */
 export function settingsItemName(route: SettingsRoute): string | null {
-  return route.page === 'backend' || route.page === 'user' ? route.name : null;
+  return 'name' in route ? route.name : null;
 }
 
 /** The admin sub-path of a Settings page (the name is encoded). */

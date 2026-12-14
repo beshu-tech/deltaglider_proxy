@@ -83,7 +83,8 @@ test('an admin goes to settings pages; a classic page has the leave mark', async
   await screen.findByRole('table');
   await user.keyboard('{Control>}k{/Control}');
   const settings = within(palette()).getByRole('group', { name: 'Settings' });
-  expect(within(settings).getByRole('option', { name: /^Groups/ })).toHaveTextContent('opens the classic interface');
+  expect(within(settings).getByRole('option', { name: /^Buckets/ })).toHaveTextContent('opens the classic interface');
+  expect(within(settings).getByRole('option', { name: /^Groups/ })).not.toHaveTextContent('opens the classic interface');
   expect(within(settings).getByRole('option', { name: /^Backends/ })).not.toHaveTextContent('opens the classic interface');
   await user.keyboard('backends{Enter}');
   expect(navigate).toHaveBeenCalledWith('/_/admin/storage/backends?ui=next');
@@ -125,10 +126,12 @@ test('Settings: Ctrl+K and the main menu item open the same Go To', async () => 
 
 const USER = { id: 4, name: 'ann', access_key_id: 'AKANN', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [], group_ids: [] };
 const BACKENDS = { backends: [{ name: 'hot-store', backend_type: 'filesystem', path: '/data' }], default_backend: 'hot-store' };
-const adminCalls = () => http.calls.filter((c) => /^\/_\/api\/admin\/(users|backends)$/.test(c.path.split('?')[0]));
+const GROUP = { id: 2, name: 'release-team', description: '', permissions: [], member_ids: [], created_at: '' };
+const adminCalls = () => http.calls.filter((c) => /^\/_\/api\/admin\/(users|groups|backends)$/.test(c.path.split('?')[0]));
 
-test('an admin session finds users and backends; they are asked for only when Go To opens', async () => {
+test('an admin session finds users, groups and backends; they are asked for only when Go To opens', async () => {
   http.on('GET', '/_/api/admin/users', json([USER]));
+  http.on('GET', '/_/api/admin/groups', json([GROUP]));
   http.on('GET', '/_/api/admin/backends', json(BACKENDS));
   http.on('GET', '/_/api/admin/usage', json({ buckets: [] }));
   const navigate = vi.fn();
@@ -151,6 +154,11 @@ test('an admin session finds users and backends; they are asked for only when Go
   await within(palette()).findByRole('group', { name: 'Backends' });
   await user.keyboard('{Enter}');
   expect(navigate).toHaveBeenCalledWith('/_/admin/storage/backends/hot-store?ui=next');
+  await user.keyboard('{Control>}k{/Control}');
+  await user.keyboard('release-t');
+  await within(palette()).findByRole('group', { name: 'Groups' });
+  await user.keyboard('{Enter}');
+  expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups/release-team?ui=next');
 });
 
 test('a session that is not an administrator sends no users or backends request, and lists none', async () => {
@@ -167,6 +175,7 @@ test('a session that is not an administrator sends no users or backends request,
 
 test('a refused users listing (403) shows Sign In to Settings, which opens the sign-in', async () => {
   http.on('GET', '/_/api/admin/users', json({ error: 'forbidden' }, 403));
+  http.on('GET', '/_/api/admin/groups', json([GROUP]));
   http.on('GET', '/_/api/admin/backends', json(BACKENDS));
   const navigate = vi.fn();
   renderWithQuery(

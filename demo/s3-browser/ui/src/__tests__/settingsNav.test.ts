@@ -19,7 +19,8 @@ describe('settingsNav', () => {
 
   test('a row or a view that opens the classic interface says so; a migrated one does not', () => {
     const rows = settingsGroups().flatMap((g) => g.rows);
-    expect(rows.find((r) => r.id === 'access/groups')?.leaves).toBe(CLASSIC_NOTE);
+    expect(rows.find((r) => r.id === 'access/credentials')?.leaves).toBe(CLASSIC_NOTE);
+    expect(rows.find((r) => r.id === 'access/groups')?.leaves).toBeUndefined();
     expect(rows.find((r) => r.id === 'storage/backends')?.leaves).toBeUndefined();
     for (const r of rows) expect(r.leaves === undefined).toBe(r.href.includes('ui=next'));
     const views = switcherViews('/_/browse/?ui=next', SETTINGS_HOME);
@@ -30,14 +31,16 @@ describe('settingsNav', () => {
     const rows = settingsGroups().flatMap((g) => g.rows);
     expect(rows.find((r) => r.id === 'storage/backends')?.href).toBe('/_/admin/storage/backends?ui=next');
     expect(rows.find((r) => r.id === 'access/users')?.href).toBe('/_/admin/access/users?ui=next');
-    expect(rows.find((r) => r.id === 'access/groups')?.href).toBe('/_/admin/access/groups');
-    expect(rows.filter((r) => r.href.includes('ui=next')).map((r) => r.id).sort()).toEqual(['access/users', 'storage/backends']);
+    expect(rows.find((r) => r.id === 'access/groups')?.href).toBe('/_/admin/access/groups?ui=next');
+    expect(rows.find((r) => r.id === 'access/credentials')?.href).toBe('/_/admin/access/credentials');
+    expect(rows.filter((r) => r.href.includes('ui=next')).map((r) => r.id).sort()).toEqual(['access/groups', 'access/users', 'storage/backends']);
   });
 
   test('page URLs carry the flag; a backend name is encoded', () => {
     expect(SETTINGS_HOME).toBe('/_/admin/storage/backends?ui=next');
     expect(settingsHref({ page: 'backend', name: 'a b' })).toBe('/_/admin/storage/backends/a%20b?ui=next');
     expect(settingsHref({ page: 'user', name: 'ci+bot@x' })).toBe('/_/admin/access/users/ci%2Bbot%40x?ui=next');
+    expect(settingsHref({ page: 'group', name: 'eng team' })).toBe('/_/admin/access/groups/eng%20team?ui=next');
   });
 
   test('a leaf description becomes a caption with no final period', () => {

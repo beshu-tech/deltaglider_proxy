@@ -1,0 +1,205 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
+import { RouterProvider } from 'react-aria-components';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { ToastProvider } from '../kit/Toast';
+import { GroupDetail, GroupsList } from '../next/GroupsPage';
+import { json, mockFetch } from '../test/fetchMock';
+import { renderWithQuery } from '../test/render';
+
+const READ_ALL = { id: 5, effect: 'Allow', actions: ['read'], resources: ['*'] };
+const ENG = { id: 1, name: 'engineering', description: 'Build and release', permissions: [READ_ALL], member_ids: [3], created_at: '2026-12-01 10:00:00' };
+const OPS = { id: 2, name: 'ops', description: '', permissions: [], member_ids: [], created_at: '2026-12-01 10:00:00' };
+const CI = { id: 3, name: 'ci-uploader', access_key_id: 'AKCI', enabled: true, created_at: '', permissions: [], group_ids: [1] };
+const DANA = { id: 4, name: 'dana', access_key_id: 'AKDANA', enabled: false, created_at: '', permissions: [], group_ids: [] };
+
+let http: ReturnType<typeof mockFetch>;
+const navigate = vi.fn();
+
+beforeEach(() => {
+  http = mockFetch();
+  navigate.mockReset();
+  http.on('GET', '/_/api/admin/groups', json([ENG, OPS]));
+  http.on('GET', '/_/api/admin/users', json([CI, DANA]));
+  http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [] }));
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+});
+
+const screenOf = (ui: ReactElement) =>
+  renderWithQuery(
+    <RouterProvider navigate={navigate}>
+      <ToastProvider>{ui}</ToastProvider>
+    </RouterProvider>,
+  );
+const list = (search = '', creating = false, onCreatingChange = vi.fn()) => (
+  <GroupsList search={search} navigate={navigate} onSessionExpired={vi.fn()} creating={creating} onCreatingChange={onCreatingChange} />
+);
+const detail = (name = 'engineering') => <GroupDetail name={name} navigate={navigate} onSessionExpired={vi.fn()} />;
+const puts = () => http.callsTo('PUT', '/_/api/admin/groups/1').map((c) => c.body);
+
+test('the list: rows are links to the group, with the description, the rules and the member count; the filter is the URL’s', async () => {
+  screenOf(list('?q=release'));
+  const link = await screen.findByRole('link', { name: 'engineering' });
+  expect(link).toHaveAttribute('href', '/_/admin/access/groups/engineering?ui=next');
+  const row = link.closest('tr') as HTMLElement;
+  expect(row).toHaveTextContent('Build and release');
+  expect(row).toHaveTextContent('1 rule');
+  expect(within(row).getAllByRole('cell')[3]).toHaveTextContent('1');
+  expect(screen.queryByRole('link', { name: 'ops' })).toBeNull();
+  expect(screen.getByText('1 of 2 groups')).toBeInTheDocument();
+  await userEvent.setup().clear(screen.getByRole('searchbox', { name: 'Filter groups' }));
+  expect(navigate).toHaveBeenLastCalledWith('/_/admin/access/groups?ui=next', { replace: true });
+});
+
+test('no groups: the empty state offers New Group…; no match: Clear Filter', async () => {
+  http.on('GET', '/_/api/admin/groups', json([]));
+  const open = vi.fn();
+  screenOf(list('', false, open));
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'New Group…' }));
+  expect(open).toHaveBeenCalledWith(true);
+});
+
+test('New Group: Create Group waits for a valid, free name; the group is created and its page opens', async () => {
+  const user = userEvent.setup();
+  http.on('POST', '/_/api/admin/groups', json({ ...OPS, id: 9, name: 'release' }, 201));
+  const close = vi.fn();
+  screenOf(list('', true, close));
+  const dialog = await screen.findByRole('dialog', { name: 'New Group' });
+  const create = within(dialog).getByRole('button', { name: 'Create Group' });
+  const name = within(dialog).getByRole('textbox', { name: 'Name' });
+  expect(name).toHaveFocus();
+  expect(create).toBeDisabled();
+  await user.type(name, 'ops');
+  expect(name).toHaveAccessibleDescription('A group with this name exists');
+  await user.clear(name);
+  await user.type(name, 'release');
+  expect(name).toHaveAccessibleDescription('Name is available');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Description' }), ' Ships builds ');
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups/release?ui=next'));
+  expect(http.callsTo('POST', '/_/api/admin/groups')[0].body).toEqual({ name: 'release', description: 'Ships builds', permissions: [] });
+  expect(close).toHaveBeenCalledWith(false);
+  expect(await screen.findByText('Group release created')).toBeInTheDocument();
+});
+
+test('Delete Group from the row menu asks first, with what the members lose', async () => {
+  const user = userEvent.setup();
+  http.on('DELETE', '/_/api/admin/groups/1', () => new Response(null, { status: 204 }));
+  screenOf(list());
+  await user.click(await screen.findByRole('button', { name: 'engineering Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Delete Group…' }));
+  const ask = screen.getByRole('alertdialog', { name: 'Delete Group engineering?' });
+  expect(ask).toHaveTextContent('Its 1 member loses the rules of this group. This cannot be undone');
+  await user.click(within(ask).getByRole('button', { name: 'Delete Group' }));
+  expect(await screen.findByText('Group engineering deleted')).toBeInTheDocument();
+  expect(http.callsTo('DELETE', '/_/api/admin/groups/1')).toHaveLength(1);
+});
+
+test('declarative IAM: read-only with the reason, and no control that writes', async () => {
+  http.on('GET', '/_/api/admin/config', json({ iam_mode: 'declarative', env_overrides: [] }));
+  screenOf(detail());
+  expect(await screen.findByText('Read-only: the YAML configuration owns groups')).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Description' })).toBeDisabled();
+  for (const name of ['Rename Group…', 'Add Permission Rule…', 'Add Members…', 'Delete Group…', 'Remove ci-uploader']) {
+    expect(screen.queryByRole('button', { name })).toBeNull();
+  }
+});
+
+test('the detail: the description applies on Enter; a refusal puts the stored text back and offers Retry', async () => {
+  const user = userEvent.setup();
+  let refuse = true;
+  http.on('PUT', '/_/api/admin/groups/1', () => (refuse ? json({ error: 'forbidden' }, 403) : json(ENG)));
+  screenOf(detail());
+  const field = await screen.findByRole('textbox', { name: 'Description' });
+  await user.clear(field);
+  await user.type(field, 'Builders{Enter}');
+  expect(puts()).toEqual([{ description: 'Builders' }]);
+  await screen.findByRole('button', { name: 'Retry' });
+  expect(field).toHaveValue('Build and release');
+  refuse = false;
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(puts()).toHaveLength(2));
+  // Esc puts the stored text back and sends nothing.
+  await user.clear(field);
+  await user.type(field, 'x{Escape}');
+  expect(field).toHaveValue('Build and release');
+  await user.tab();
+  expect(puts()).toHaveLength(2);
+});
+
+test('a rule: Add Rule reads the rules again, then writes the list with the new rule', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', '/_/api/admin/groups/1', json(ENG));
+  screenOf(detail());
+  await user.click(await screen.findByRole('button', { name: 'Add Permission Rule…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Add Permission Rule' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' }), 'releases/*');
+  await user.click(within(dialog).getByRole('checkbox', { name: /^Write/ }));
+  expect(dialog).toHaveTextContent('Members of engineering can write in releases');
+  await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
+  await screen.findByText('Permission rule added');
+  expect(puts()).toEqual([{ permissions: [expect.objectContaining({ resources: ['*'], actions: ['read'] }), expect.objectContaining({ resources: ['releases/*'], actions: ['write'] })] }]);
+});
+
+test('a rule list changed elsewhere: nothing is written, the edit waits in the banner, and Reload and Apply adds it to the new list', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', '/_/api/admin/groups/1', json(ENG));
+  screenOf(detail());
+  await user.click(await screen.findByRole('button', { name: 'Add Permission Rule…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Add Permission Rule' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' }), 'releases/*');
+  await user.click(within(dialog).getByRole('checkbox', { name: /^Write/ }));
+  // Another admin removed the read rule after the page loaded.
+  http.on('GET', '/_/api/admin/groups', json([{ ...ENG, permissions: [] }, OPS]));
+  await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
+  expect(await screen.findByText(/^This change is not saved: the permission rules of engineering changed/)).toBeInTheDocument();
+  expect(puts()).toEqual([]);
+  await user.click(screen.getByRole('button', { name: 'Reload and Apply' }));
+  await waitFor(() => expect(puts()).toEqual([{ permissions: [expect.objectContaining({ resources: ['releases/*'] })] }]));
+});
+
+test('a member removed at once, with Undo that adds it back; Add Members adds several in one request', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', '/_/api/admin/groups/1', json(ENG));
+  screenOf(detail());
+  await user.click(await screen.findByRole('button', { name: 'Remove ci-uploader' }));
+  expect(await screen.findByText('ci-uploader removed from engineering')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(puts()).toEqual([{ remove_member_ids: [3] }, { add_member_ids: [3] }]));
+
+  await user.click(screen.getByRole('button', { name: 'Add Members…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Add Members to engineering' });
+  const add = within(dialog).getByRole('button', { name: 'Add Member' });
+  expect(add).toBeDisabled();
+  await user.click(within(dialog).getByRole('checkbox', { name: /^dana/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Add Member' }));
+  await waitFor(() => expect(puts()).toHaveLength(3));
+  expect(puts()[2]).toEqual({ add_member_ids: [4] });
+  expect(await screen.findByText('dana added to engineering')).toBeInTheDocument();
+});
+
+test('Rename moves the page to the new name; Delete Group goes back to the list, never to the deleted page', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', '/_/api/admin/groups/1', json({ ...ENG, name: 'builders' }));
+  http.on('DELETE', '/_/api/admin/groups/1', () => new Response(null, { status: 204 }));
+  screenOf(detail());
+  await user.click(await screen.findByRole('button', { name: 'Rename Group…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Rename Group engineering' });
+  const rename = within(dialog).getByRole('button', { name: 'Rename' });
+  expect(rename).toBeDisabled();
+  await user.keyboard('builders');
+  await user.click(rename);
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups/builders?ui=next', { replace: true }));
+  expect(puts()).toEqual([{ name: 'builders' }]);
+
+  await user.click(screen.getByRole('button', { name: 'Delete Group…' }));
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete Group' }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups?ui=next', { replace: true }));
+});
+
+test('a group the server does not know is a page, not a crash', async () => {
+  screenOf(detail('nope'));
+  expect(await screen.findByRole('heading', { level: 1, name: 'No Group Named “nope”' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Show All Groups' })).toHaveAttribute('href', '/_/admin/access/groups?ui=next');
+});

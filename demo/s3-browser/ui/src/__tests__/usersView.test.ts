@@ -30,6 +30,7 @@ import {
   userSortValue,
   visibleUsers,
   withoutRule,
+  withRuleAt,
   withRule,
   type NewUserForm,
 } from '../next/usersView';
@@ -150,6 +151,10 @@ describe('rules in words', () => {
     expect(added.map((p) => [p.effect, p.resources])).toEqual([['Allow', ['a/*']], ['Deny', ['a/x']]]);
     expect(withRule(perms, 0, { id: 0, effect: 'Allow', actions: ['list'], resources: ['b'] })[0].resources).toEqual(['b']);
     expect(withoutRule(added, 0)).toEqual([{ id: 0, effect: 'Deny', actions: ['delete'], resources: ['a/x'] }]);
+    // Undo of a removal puts the rule back at its place.
+    expect(sameRules(withRuleAt(withoutRule(added, 0), 0, perms[0]), added)).toBe(true);
+    expect(withRuleAt(withoutRule(added, 0), 0, perms[0]).map((p) => p.effect)).toEqual(['Allow', 'Deny']);
+    expect(withRuleAt([], 5, perms[0])).toHaveLength(1);
     expect(sameRules([{ id: 1, actions: ['read', 'list'], resources: ['*'] }], [{ id: 9, effect: 'Allow', actions: ['list', 'read'], resources: ['*'] }])).toBe(true);
   });
 });

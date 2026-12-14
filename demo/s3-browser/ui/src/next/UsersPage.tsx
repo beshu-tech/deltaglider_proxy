@@ -23,16 +23,17 @@ import { Checkbox } from '../kit/Checkbox';
 import { DataTable, type Column } from '../kit/DataTable';
 import { Dialog } from '../kit/Dialog';
 import { focusOpener, returnFocus } from '../kit/focus';
-import { Icon, LeaveMark } from '../kit/Icon';
+import { Icon } from '../kit/Icon';
 import { NO_VALUE, type MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
-import { ActionBar, Banner, TopBar } from '../kit/Shell';
+import { ActionBar, TopBar } from '../kit/Shell';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { Badge, StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
+import { IamReadOnlyBanner } from './IamReadOnlyBanner';
 import { selectedTitle } from './objectsView';
-import { classicPage, leafCaption, settingsHref } from './settingsNav';
+import { leafCaption, settingsHref } from './settingsNav';
 import { EffectiveAccess } from './EffectiveAccess';
 import { AddToGroupDialog, NewUserDialog, PermissionRuleDialog, SecretDialog, type CreatedKeys } from './UserDialogs';
 import { useCopy } from './useObjectActions';
@@ -69,7 +70,7 @@ interface PageProps {
 }
 
 const LIST_HREF = settingsHref({ page: 'users' });
-const CLASSIC_GROUPS = classicPage('access/groups');
+const GROUPS_HREF = settingsHref({ page: 'groups' });
 const userHref = (name: string) => settingsHref({ page: 'user', name });
 
 /** The page states that are not the content: loading, a failed load. */
@@ -83,13 +84,6 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
       action={<Button variant="pill" onPress={onRetry}>Retry</Button>}
     />
   );
-}
-
-/** Read-only users: the YAML owns them, or the IAM mode did not load. */
-function ReadOnlyBanner({ declarative, loadError }: { declarative: boolean; loadError: string }) {
-  if (declarative) return <Banner>Read-only: the YAML configuration owns users</Banner>;
-  if (loadError) return <Banner>{`Read-only: the IAM mode did not load. ${fieldSentence(loadError)}`}</Banner>;
-  return null;
 }
 
 /** A write that failed: a toast with the reason, and Retry. */
@@ -341,7 +335,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 
   return (
     <>
-      <ReadOnlyBanner declarative={iamMode === 'declarative'} loadError={loadError} />
+      <IamReadOnlyBanner subject="users" declarative={iamMode === 'declarative'} loadError={loadError} />
       <header className="next-pagehead">
         <div className="next-viewhead">
           <h1 className="next-title" tabIndex={-1}>Users</h1>
@@ -649,7 +643,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const created = sqliteUtc(user.created_at);
   return (
     <>
-      <ReadOnlyBanner declarative={iamMode === 'declarative'} loadError={loadError} />
+      <IamReadOnlyBanner subject="users" declarative={iamMode === 'declarative'} loadError={loadError} />
       <WriteBanner page={page} />
       <header className="next-pagehead">
         <PathBar crumbs={[{ label: 'Users', href: LIST_HREF }, { label: user.name, href: userHref(user.name) }]} />
@@ -707,11 +701,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         caption={
           readOnly || others.length > 0 ? undefined : groupList.length === 0 ? (
             <>
-              There are no groups. Create one on the{' '}
-              <Link href={CLASSIC_GROUPS.href}>
-                Groups page
-                <LeaveMark note={CLASSIC_GROUPS.leaves} />
-              </Link>
+              There are no groups. Create one on the <Link href={GROUPS_HREF}>Groups page</Link>
             </>
           ) : (
             'The user is in every group'

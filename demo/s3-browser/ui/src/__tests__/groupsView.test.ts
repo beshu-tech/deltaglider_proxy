@@ -1,0 +1,80 @@
+import { describe, expect, test } from 'vitest';
+import type { IamGroup, IamUser } from '../adminApi';
+import { FULL_ACCESS_PRESET } from '../userPresets';
+import {
+  createGroupRequest,
+  deleteGroupText,
+  groupSortValue,
+  membersOf,
+  newGroupErrors,
+  nonMembersOf,
+  parseGroupsQuery,
+  renameError,
+  rulesSummary,
+  visibleGroups,
+} from '../next/groupsView';
+
+const group = (id: number, name: string, over: Partial<IamGroup> = {}): IamGroup => ({ id, name, description: '', permissions: [], member_ids: [], created_at: '', ...over });
+const user = (id: number, name: string, over: Partial<IamUser> = {}): IamUser => ({ id, name, access_key_id: `AK${id}`, enabled: true, created_at: '', permissions: [], group_ids: [], ...over });
+
+const ENG = group(1, 'engineering', { description: 'Build and release', member_ids: [3, 4], permissions: [{ id: 1, effect: 'Allow', actions: ['read'], resources: ['*'] }] });
+const OPS = group(2, 'ops', { member_ids: [4] });
+const ADMINS = group(3, 'admins', { permissions: [{ id: 2, effect: 'Allow', actions: ['*'], resources: ['*'] }] });
+
+describe('the Groups list', () => {
+  test('the filter and the sort live in the query string; the default sort leaves no trace', () => {
+    expect(parseGroupsQuery('')).toEqual({ q: '', sort: { column: 'name', order: 'ascend' } });
+    expect(parseGroupsQuery('?q=eng&sort=members-desc')).toEqual({ q: 'eng', sort: { column: 'members', order: 'descend' } });
+    expect(parseGroupsQuery('?sort=bogus-desc').sort).toEqual({ column: 'name', order: 'ascend' });
+    expect(groupSortValue({ column: 'name', order: 'ascend' })).toBe('');
+    expect(groupSortValue({ column: 'members', order: 'ascend' })).toBe('members-asc');
+  });
+
+  test('the filter matches the name or the description; members sort by count, then by name', () => {
+    expect(visibleGroups([OPS, ENG, ADMINS], 'release', { column: 'name', order: 'ascend' }).map((g) => g.name)).toEqual(['engineering']);
+    expect(visibleGroups([OPS, ENG, ADMINS], '', { column: 'name', order: 'ascend' }).map((g) => g.name)).toEqual(['admins', 'engineering', 'ops']);
+    expect(visibleGroups([OPS, ENG, ADMINS], '', { column: 'members', order: 'ascend' }).map((g) => g.name)).toEqual(['admins', 'ops', 'engineering']);
+    expect(visibleGroups([OPS, ENG, ADMINS], '', { column: 'members', order: 'descend' }).map((g) => g.name)).toEqual(['engineering', 'ops', 'admins']);
+  });
+
+  test('the rules of a group in a few words', () => {
+    expect(rulesSummary([])).toBe('No rules');
+    expect(rulesSummary(ENG.permissions)).toBe('1 rule');
+    expect(rulesSummary(ADMINS.permissions)).toBe(FULL_ACCESS_PRESET);
+  });
+});
+
+describe('members', () => {
+  const users = [user(4, 'dana'), user(3, 'ci', { group_ids: [1] }), user(5, 'eve', { group_ids: [2] })];
+
+  test('the members by name, from the group or from the user; the others are the ones to add', () => {
+    expect(membersOf(ENG, users).map((u) => u.name)).toEqual(['ci', 'dana']);
+    expect(membersOf(OPS, users).map((u) => u.name)).toEqual(['dana', 'eve']);
+    expect(nonMembersOf(ENG, users).map((u) => u.name)).toEqual(['eve']);
+  });
+});
+
+describe('New Group and Rename', () => {
+  test('the name follows the IAM rule and must be free', () => {
+    expect(newGroupErrors({ name: '', description: '' }, [ENG])).toEqual({ name: 'Enter a name' });
+    expect(newGroupErrors({ name: 'eng team', description: '' }, [ENG]).name).toMatch(/^Remove the spaces/);
+    expect(newGroupErrors({ name: 'engineering', description: '' }, [ENG])).toEqual({ name: 'A group with this name exists' });
+    expect(newGroupErrors({ name: ' release ', description: '' }, [ENG])).toEqual({});
+  });
+
+  test('the create request trims, and starts with no rules', () => {
+    expect(createGroupRequest({ name: ' release ', description: ' Ships builds ' })).toEqual({ name: 'release', description: 'Ships builds', permissions: [] });
+  });
+
+  test('a rename needs a new, free, valid name', () => {
+    expect(renameError('engineering', ENG, [ENG, OPS])).toBe('Enter a new name');
+    expect(renameError('ops', ENG, [ENG, OPS])).toBe('A group with this name exists');
+    expect(renameError('eng-2', ENG, [ENG, OPS])).toBeNull();
+  });
+});
+
+test('Delete Group says what members lose', () => {
+  expect(deleteGroupText(ENG)).toBe('Its 2 members lose the rules of this group. This cannot be undone');
+  expect(deleteGroupText(group(9, 'x', { member_ids: [1] }))).toBe('Its 1 member loses the rules of this group. This cannot be undone');
+  expect(deleteGroupText(group(9, 'x'))).toBe('The group has no members. This cannot be undone');
+});

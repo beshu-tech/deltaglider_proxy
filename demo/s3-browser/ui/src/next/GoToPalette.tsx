@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { Palette } from '../kit/Palette';
 import { useBackends } from '../queries/backends';
+import { useGroups } from '../queries/groups';
 import { useUsers } from '../queries/users';
 import { parseSort, toObjectsUrl } from '../objectsUrl';
 import { listCommonPrefixes } from '../s3client';
@@ -47,11 +48,12 @@ export default function GoToPalette({ canAdmin, adminSession, includeOrigins, on
   );
   const admin = canAdmin && adminSession;
   const users = useUsers({ enabled: admin });
+  const groups = useGroups({ enabled: admin });
   const backends = useBackends({ enabled: admin });
-  const adminSignIn = admin && (refused(users.error) || refused(backends.error));
+  const adminSignIn = admin && (refused(users.error) || refused(groups.error) || refused(backends.error));
   const items = useMemo(
-    () => goToItems({ buckets: buckets ?? [], canAdmin, users: users.data, backends: backends.data?.backends, adminSignIn, objectsHref }),
-    [buckets, canAdmin, users.data, backends.data, adminSignIn, objectsHref],
+    () => goToItems({ buckets: buckets ?? [], canAdmin, users: users.data, groups: groups.data, backends: backends.data?.backends, adminSignIn, objectsHref }),
+    [buckets, canAdmin, users.data, groups.data, backends.data, adminSignIn, objectsHref],
   );
   const names = useMemo(() => (buckets ?? []).map((b) => b.name), [buckets]);
   const path = parsePathQuery(query, names);
@@ -71,7 +73,7 @@ export default function GoToPalette({ canAdmin, adminSession, includeOrigins, on
   return (
     <Palette
       label="Go To"
-      placeholder={admin ? 'Bucket, path, page, user, backend…' : 'Bucket, folder path or page…'}
+      placeholder={admin ? 'Bucket, path, page, user, group, backend…' : 'Bucket, folder path or page…'}
       query={query}
       onQueryChange={setQuery}
       sections={sections}

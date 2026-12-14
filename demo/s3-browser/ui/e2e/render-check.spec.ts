@@ -2354,10 +2354,10 @@ test.describe('Go To', () => {
     }
   }
 
-  test('a session that is not an administrator sends no users or backends request from Go To', async ({ page }) => {
+  test('a session that is not an administrator sends no users, groups or backends request from Go To', async ({ page }) => {
     const admin: string[] = [];
     page.on('request', (r) => {
-      if (/^\/_\/api\/admin\/(users|backends)\b/.test(new URL(r.url()).pathname)) admin.push(r.url());
+      if (/^\/_\/api\/admin\/(users|groups|backends)\b/.test(new URL(r.url()).pathname)) admin.push(r.url());
     });
     await page.goto(`/_/browse/${BUCKET}/?ui=next`);
     await expect(page.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });

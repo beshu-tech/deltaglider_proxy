@@ -299,3 +299,8 @@
     grid-column: 2;
   }
 }
+/* A free-text cell (a description) is cut at a reading width; the title shows the rest. */
+.next-cell-text {
+  display: block;
+  max-width: 28ch;
+}

@@ -28,6 +28,7 @@ export interface GoToSources {
   canAdmin: boolean;
   /** Admin session only; undefined until loaded. */
   users?: readonly { name: string }[];
+  groups?: readonly { name: string }[];
   backends?: readonly { name: string }[];
   /** The users or backends listing was refused (401 or 403): only a sign-in cures it. */
   adminSignIn?: boolean;
@@ -50,6 +51,7 @@ export function goToItems(src: GoToSources): GoToItem[] {
     for (const r of g.rows) out.push(item(`settings:${r.id}`, { label: r.label, detail: g.category, href: r.href ?? '', leaves: r.leaves, icon: 'settings' }));
   }
   for (const u of src.users ?? []) out.push(item(`user:${u.name}`, { label: u.name, href: settingsHref({ page: 'user', name: u.name }), icon: 'settings' }));
+  for (const g of src.groups ?? []) out.push(item(`group:${g.name}`, { label: g.name, href: settingsHref({ page: 'group', name: g.name }), icon: 'settings' }));
   for (const b of src.backends ?? []) out.push(item(`backend:${b.name}`, { label: b.name, href: settingsHref({ page: 'backend', name: b.name }), icon: 'server' }));
   if (src.adminSignIn) out.push(item('signin:settings', { label: 'Sign In to Settings', href: SETTINGS_HOME, icon: 'lock' }));
   return out;
@@ -90,6 +92,7 @@ const SECTIONS: Array<{ id: string; title: string; prefix: string }> = [
   { id: 'buckets', title: 'Buckets', prefix: 'bucket:' },
   { id: 'settings', title: 'Settings', prefix: 'settings:' },
   { id: 'users', title: 'Users', prefix: 'user:' },
+  { id: 'groups', title: 'Groups', prefix: 'group:' },
   { id: 'backends', title: 'Backends', prefix: 'backend:' },
 ];
 
@@ -108,7 +111,7 @@ export function goToSections(query: string, items: GoToItem[], recentIds: readon
   }
   const matched: Array<{ section: GoToSection; best: number }> = [];
   for (const s of SECTIONS) {
-    if (!q && (s.id === 'users' || s.id === 'backends')) continue;
+    if (!q && (s.id === 'users' || s.id === 'groups' || s.id === 'backends')) continue;
     const mine = items.filter((i) => i.id.startsWith(s.prefix));
     const scored = !q
       ? mine.slice(0, s.id === 'buckets' ? PER_SECTION : undefined).map((i) => ({ i, score: 1 }))
@@ -123,7 +126,7 @@ export function goToSections(query: string, items: GoToItem[], recentIds: readon
   out.push(...matched.sort((a, b) => b.best - a.best).map((m) => m.section));
   // A refused listing says so under any query: an empty list would read as "no users".
   const signIn = items.filter((i) => i.id.startsWith('signin:'));
-  if (signIn.length > 0) out.push({ id: 'signin', title: 'Users and Backends', items: signIn });
+  if (signIn.length > 0) out.push({ id: 'signin', title: 'Users, Groups and Backends', items: signIn });
   return out;
 }
 

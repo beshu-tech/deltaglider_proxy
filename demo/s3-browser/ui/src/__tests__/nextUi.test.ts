@@ -21,11 +21,20 @@ describe('nextUi', () => {
     expect(settingsRoute('access/users/ci-uploader')).toEqual({ page: 'user', name: 'ci-uploader' });
     expect(settingsRoute('access/users/ci%2Bbot%40x')).toEqual({ page: 'user', name: 'ci+bot@x' });
     expect(settingsRoute('access/users/a/b')).toBeNull();
-    expect(settingsRoute('access/groups')).toBeNull();
+    expect(settingsRoute('access/credentials')).toBeNull();
     expect(settingsLeaf({ page: 'user', name: 'dana' })).toBe('access/users');
     expect(settingsItemName({ page: 'user', name: 'dana' })).toBe('dana');
     expect(settingsItemName({ page: 'users' })).toBeNull();
     expect(classicAdminPath('access/users/dana')).toBe('access/users');
+  });
+
+  test('Settings routes: the Groups list and one group', () => {
+    expect(settingsRoute('access/groups')).toEqual({ page: 'groups' });
+    expect(settingsRoute('access/groups/eng%20team')).toEqual({ page: 'group', name: 'eng team' });
+    expect(settingsRoute('access/groups/a/b')).toBeNull();
+    expect(settingsLeaf({ page: 'group', name: 'ops' })).toBe('access/groups');
+    expect(settingsItemName({ page: 'group', name: 'ops' })).toBe('ops');
+    expect(classicAdminPath('access/groups/ops')).toBe('access/groups');
   });
 
   test('Settings routes: the Backends list and one backend; nothing else is migrated', () => {
@@ -39,7 +48,7 @@ describe('nextUi', () => {
   });
 
   test('a route round-trips through its path; a backend has no classic page of its own', () => {
-    for (const r of [{ page: 'backends' } as const, { page: 'backend', name: 'a b/c' } as const, { page: 'users' } as const, { page: 'user', name: 'ci+bot@x' } as const]) {
+    for (const r of [{ page: 'backends' } as const, { page: 'backend', name: 'a b/c' } as const, { page: 'users' } as const, { page: 'user', name: 'ci+bot@x' } as const, { page: 'groups' } as const, { page: 'group', name: 'a+b c' } as const]) {
       expect(settingsRoute(settingsPath(r))).toEqual(r);
     }
     expect(classicAdminPath('storage/backends/aws-dr')).toBe('storage/backends');

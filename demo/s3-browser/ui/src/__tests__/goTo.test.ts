@@ -20,7 +20,8 @@ describe('Go To items', () => {
     const backends = items.find((i) => i.id === 'settings:storage/backends');
     expect(backends?.href).toContain('ui=next');
     expect(backends?.leaves).toBeUndefined();
-    expect(items.find((i) => i.id === 'settings:access/groups')?.leaves).toBe(CLASSIC_NOTE);
+    expect(items.find((i) => i.id === 'settings:access/groups')?.leaves).toBeUndefined();
+    expect(items.find((i) => i.id === 'settings:access/credentials')?.leaves).toBe(CLASSIC_NOTE);
     expect(items.find((i) => i.id === 'settings:dashboard')).toMatchObject({ leaves: CLASSIC_NOTE, detail: 'Observability' });
   });
 
@@ -29,8 +30,9 @@ describe('Go To items', () => {
     expect(items.map((i) => i.id)).toEqual(['bucket:photos', 'bucket:releases']);
   });
 
-  test('users and backends open their page of the new interface', () => {
-    const items = goToItems(src({ users: [{ name: 'ann' }], backends: [{ name: 'hot store' }] }));
+  test('users, groups and backends open their page of the new interface', () => {
+    const items = goToItems(src({ users: [{ name: 'ann' }], groups: [{ name: 'eng team' }], backends: [{ name: 'hot store' }] }));
+    expect(items.find((i) => i.id === 'group:eng team')?.href).toBe('/_/admin/access/groups/eng%20team?ui=next');
     expect(items.find((i) => i.id === 'user:ann')?.href).toBe('/_/admin/access/users/ann?ui=next');
     expect(items.find((i) => i.id === 'backend:hot store')?.href).toBe('/_/admin/storage/backends/hot%20store?ui=next');
   });
@@ -42,7 +44,7 @@ describe('Go To sections', () => {
     expect(items.find((i) => i.id === 'signin:settings')).toMatchObject({ label: 'Sign In to Settings', href: '/_/admin/storage/backends?ui=next' });
     for (const q of ['', 'ann', 'zzzz']) {
       const s = goToSections(q, items, []);
-      expect(s[s.length - 1]).toMatchObject({ title: 'Users and Backends', items: [expect.objectContaining({ label: 'Sign In to Settings' })] });
+      expect(s[s.length - 1]).toMatchObject({ title: 'Users, Groups and Backends', items: [expect.objectContaining({ label: 'Sign In to Settings' })] });
     }
     expect(goToItems(src({ canAdmin: false, adminSignIn: true })).some((i) => i.id === 'signin:settings')).toBe(false);
   });
@@ -63,6 +65,9 @@ describe('Go To sections', () => {
     expect(s[0].items).toHaveLength(8);
     expect(labels(s, 'Settings')).toEqual(['Audit log', 'Event log', 'System logs']);
     expect(titles(goToSections('ann', items, []))[0]).toBe('Users');
+    const withGroups = goToItems(src({ groups: [{ name: 'release-team' }] }));
+    expect(labels(goToSections('release-t', withGroups, []), 'Groups')).toEqual(['release-team']);
+    expect(titles(goToSections('', withGroups, []))).not.toContain('Groups');
     expect(goToSections('zzzz', items, [])).toEqual([]);
   });
 

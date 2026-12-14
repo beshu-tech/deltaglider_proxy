@@ -29,7 +29,7 @@ function joinAnd(words: string[]): string {
 const isDeny = (p: Pick<IamPermission, 'effect'>) => (p.effect ?? 'Allow').toLowerCase() === 'deny';
 
 /** An Allow of every action on every resource: the user is an administrator. */
-function grantsFullAdmin(perms: IamPermission[]): boolean {
+export function grantsFullAdmin(perms: IamPermission[]): boolean {
   return perms.some((p) => !isDeny(p) && p.actions.includes('*') && p.resources.includes('*'));
 }
 
@@ -160,6 +160,12 @@ export function normalizeRules(perms: IamPermission[]): IamPermission[] {
 /** The rule list without rule `index`. */
 export function withoutRule(perms: IamPermission[], index: number): IamPermission[] {
   return normalizeRules(perms.filter((_, i) => i !== index));
+}
+
+/** The rule list with `rule` back at `index` (the inverse of withoutRule). */
+export function withRuleAt(perms: IamPermission[], index: number, rule: IamPermission): IamPermission[] {
+  const at = Math.min(Math.max(index, 0), perms.length);
+  return normalizeRules([...perms.slice(0, at), rule, ...perms.slice(at)]);
 }
 
 /** True when two rule lists grant the same (ids ignored). */

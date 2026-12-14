@@ -27,10 +27,11 @@ import type { IamPermission } from '../adminApi';
 import { qk } from './keys';
 import { useInvalidateIamLists } from './users';
 
-export function useGroups() {
+export function useGroups(opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: qk.groups.list(),
     queryFn: getGroups,
+    enabled: opts?.enabled ?? true,
   });
 }
 
