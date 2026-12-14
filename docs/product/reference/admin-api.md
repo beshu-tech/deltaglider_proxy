@@ -319,6 +319,7 @@ Server-side helpers behind the embedded S3 browser's bulk actions.
 | `GET` | `/_/api/admin/objects/jobs/:id` | One delete, copy or move job of the session's user, and its first 100 failures (`key`, `detail` = the destination of a copy or move, `error`) |
 | `POST` | `/_/api/admin/objects/jobs/:id/cancel` | Stop a delete, copy or move job of the session's user after its current page |
 | `GET` | `/_/api/admin/objects/zip` | Stream selected objects as a ZIP |
+| `GET` | `/_/api/admin/objects/search` | Find keys under a folder whose names hold a text |
 
 When the disk of the destination is full (see [Disk watermarks](capacity-planning.md#disk-watermarks)), the start of a copy or move job answers `503` with the fixed message "Uploads are paused because the server's disk is full. Retry later.", the field `reason: "uploads-paused"` in the JSON body, and the header `x-deltaglider-reason: uploads-paused`. When the disk is full at the start of a page of a running job, the job waits and runs that page later. When the disk becomes full during a page, each item that the proxy could not copy is a failure of the job with the same message. The message names no path.
 
@@ -388,6 +389,43 @@ The archive uses these format choices:
 Before the proxy sends the response headers, it checks every key against the caller's permissions and opens the first readable object. When no selected object can be read, the request fails with an error status instead of an empty archive: `404` when every object is missing, `403` when access to any object was denied, `413` when an object is too large to read, `503` when the proxy or the backend sheds load, and `502` for other backend failures. After the headers are sent, an object that cannot be opened is left out and named in a `_deltaglider-skipped-files.txt` entry at the end of the archive. An object that fails after some of its bytes are sent, or that ends with fewer bytes than its size, stops the response before the archive's central directory. The client then sees a failed or incomplete download, and never an archive that looks complete but lacks bytes. When the client closes the connection, the proxy stops at once: it opens and reads no more objects for the archive.
 
 When the download starts, the proxy writes a `bulk_zip` audit entry. Its target names the buckets, the number of selected keys, and the number of keys that the caller's permissions denied. The entry also records the client IP address and User-Agent, like the audit entries of a bulk copy, move, or delete.
+
+### `GET /_/api/admin/objects/search`
+
+The file browser uses this request for **Search Bucket…**. It finds every key under a folder, subfolders included, whose name holds a text. The scan can take many requests on a large bucket, so each request scans a bounded part of the bucket and returns a cursor for the next part.
+
+| Parameter | Meaning |
+|---|---|
+| `bucket` | The bucket to search. |
+| `prefix` | The folder to search, for example `releases/`. An empty value searches the whole bucket. |
+| `q` | The text to find, at most 1024 bytes. An empty text is refused with `400`. |
+| `cursor` | Leave it out in the first request. In each next request, send the `cursor` of the previous response unchanged. |
+
+A key matches when the part of its name after `prefix` contains `q`, after both are converted to lower case (Unicode lower case, so `LINUX` finds `app-linux.tar`). The text is a plain substring: `*`, `?` and `/` have no special meaning. The prefix itself is not part of the match, so a search for `rel` in the folder `releases/` does not match every key of that folder.
+
+The response is `200` with this JSON body:
+
+```json
+{
+  "matches": [
+    { "key": "releases/v1/app-linux.tar", "size": 1048576, "last_modified": "2026-12-01T10:00:00.000Z" }
+  ],
+  "scanned": 20000,
+  "cursor": "dgs1.…",
+  "complete": false
+}
+```
+
+- `matches` holds the keys that matched in this request, in key order. A request returns at most 500 matches.
+- `size` is the size that the backend stores for the object. For a delta-stored object it is the size of the delta, not the size that a download returns, because the search reads the same listing as an S3 `LIST` without a `HEAD` request per key.
+- `last_modified` is the time that the listing gives for the object.
+- `scanned` is the number of keys that the caller can see and that this request examined. Keys that the caller may not see are not counted, so the number does not show that hidden keys exist.
+- `complete` is `true` when the scan reached the end of the folder. While it is `false`, the search is partial: a key that is not in the results so far can still be found by the next requests.
+- `cursor` is `null` when `complete` is `true`. Otherwise it is an opaque, sealed value that continues the scan after the last examined key. A cursor is valid only for the same bucket, prefix and text. A cursor that was changed, or that is sent with another bucket, prefix or text, is refused with `400`.
+
+Each request stops at the first of three limits: 20,000 keys read from the backend, 2 seconds, or 500 matches. The proxy always reads at least one backend page, so a slow backend can make a request take longer than 2 seconds by the time of one page. The limits are fixed and cannot be configured. A request can return no matches and `complete: false`, for example when a part of the bucket holds only keys that the caller may not see; the client sends the next request with the new cursor. The proxy stops the scan when the client closes the connection.
+
+The search sees exactly the keys that an S3 `LIST` by the same caller sees. The proxy first makes the same decision as for a `LIST` of the folder, so a caller that may not list the folder gets `403`. Then it filters each key with the same rule as a filtered S3 `LIST`, so a key outside the caller's prefixes, or a key that a `Deny` rule hides, never appears. The search reads only the prefixes that the caller's policy can reach. The request accepts the same sessions as the other object operations. A failure of the backend answers `500` with the error, and the client can send the same cursor again.
 
 ## Jobs — one surface for everything background
 

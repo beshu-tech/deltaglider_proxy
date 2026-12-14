@@ -226,6 +226,7 @@ Each item names the replacement. The sections below have the details.
 
 ### Added
 
+- **Search Bucket… in the new file browser (`?ui=next`).** The folder menu and Go To… open a search of every key under the current folder, subfolders included, whose name holds a text (case ignored). The scan starts on Enter, shows how many keys it scanned and how many matched, and can be stopped and continued. The view is in the URL, so a reload shows the same search again without starting the scan. The new request `GET /_/api/admin/objects/search` scans a bounded part of the bucket per request and returns a sealed cursor for the rest; it shows exactly the keys that an S3 `LIST` by the same user shows. See [Admin API](docs/product/reference/admin-api.md#object-operations-browse-panel).
 - **A best-vs-worst figure on the file formats page.** The top of [File formats and delta compression](docs/product/reference/file-formats.md) shows what four versions cost to store (one full copy plus the changes for a `.tar`, four full copies for a `.tar.xz`) and the typical formats on each side. A test checks every extension in the figure against its row in the table. The home page shows the same figure under the workload table.
 
 ### Fixed
