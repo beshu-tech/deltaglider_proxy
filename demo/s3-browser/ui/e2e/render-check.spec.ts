@@ -2393,6 +2393,9 @@ test.describe('Replication and Lifecycle', () => {
         await page.getByRole('button', { name: 'Add Rule…' }).click();
         const lc = page.getByRole('dialog', { name: 'Add Rule' });
         await lc.getByRole('textbox', { name: 'Bucket' }).fill('rc-lc-none');
+        // A new rule is off, as on the server: it asks nothing until it is turned on.
+        await expect(lc.getByText(/A deleted object cannot be restored/)).toHaveCount(0);
+        await lc.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: 'Enabled' }) }).click();
         await expect(lc.getByText(/A deleted object cannot be restored/)).toBeVisible();
         await check(page, testInfo, `add-lifecycle-rule-${tag}`);
         await lc.locator('label.kit-row').filter({ has: page.getByRole('radio', { name: /Keep the newest/ }) }).click();

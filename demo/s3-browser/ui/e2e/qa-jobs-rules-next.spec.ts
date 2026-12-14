@@ -5,12 +5,14 @@
  *
  * Lifecycle: the Run Now question counts the due objects from a new preview, and the run deletes
  * exactly those; the row then says so from the run record. Replication: Run Now copies, and the
- * row shows the count the run stored. Delete Rule removes the rule and leaves the copies.
+ * row shows the count the run stored. Delete Rule removes the rule and leaves the copies. Delete on
+ * Destination removes a copy after a source delete; a paused rule refuses a rename; Resume asks, then
+ * the next pass removes the copy of an object deleted during the pause.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
-import { S3Client, CreateBucketCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, CreateBucketCommand, DeleteObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
@@ -68,6 +70,8 @@ test('lifecycle: the Run Now question counts the due objects, and the run delete
     await d.getByRole('textbox', { name: 'Name' }).fill(rule);
     await d.getByRole('textbox', { name: 'Bucket' }).fill(bucket);
     await d.getByRole('textbox', { name: 'Prefix' }).fill('logs/');
+    // A new rule is off, as on the server: turn it on.
+    await d.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: 'Enabled' }) }).click();
     // Lifecycle is off: the save says so, and the count is not known before the save.
     await expect(d.getByText(/Lifecycle is off, so no rule runs until you turn it on/)).toBeVisible();
   });
@@ -119,4 +123,63 @@ test('replication: Run Now copies, the row shows the stored count, and Delete Ru
   await page.getByRole('alertdialog', { name: `Delete Rule ${rule}?` }).getByRole('button', { name: 'Delete Rule' }).click();
   await expect(page.getByText(rule, { exact: true })).toBeHidden({ timeout: 15_000 });
   expect(await count(dst, 'a/')).toBe(3);
+});
+
+test('replication: Delete on Destination follows a source delete; a paused rule refuses a rename; Resume asks, then makes up the skipped delete', async ({ page }) => {
+  test.setTimeout(300_000);
+  const src = `qa-msrc-${SUFFIX}`;
+  const dst = `qa-mdst-${SUFFIX}`;
+  const rule = `qa-mirror-${SUFFIX}`;
+  await s3.send(new CreateBucketCommand({ Bucket: src }));
+  await s3.send(new CreateBucketCommand({ Bucket: dst }));
+  for (let i = 0; i < 3; i += 1) await s3.send(new PutObjectCommand({ Bucket: src, Key: `m/${i}.txt`, Body: `mirror ${i}\n` }));
+
+  await signIn(page, '/_/admin/storage/replication?ui=next');
+  await expect(page.getByRole('heading', { level: 1, name: 'Replication' })).toBeVisible({ timeout: 30_000 });
+  // A short check: the test waits for a few of them.
+  await page.getByRole('button', { name: /^Check Every/ }).click();
+  const tick = page.getByRole('dialog', { name: 'Check Every' });
+  await tick.getByRole('textbox', { name: 'Interval' }).fill('5s');
+  await tick.getByRole('button', { name: 'Save' }).click();
+  await expect(tick).toBeHidden({ timeout: 15_000 });
+
+  await page.getByRole('button', { name: 'Add Rule…' }).click();
+  const add = page.getByRole('dialog', { name: 'Add Rule' });
+  await add.getByRole('textbox', { name: 'Name' }).fill(rule);
+  await add.getByRole('textbox', { name: 'Bucket' }).first().fill(src);
+  await add.getByRole('textbox', { name: 'Bucket' }).last().fill(dst);
+  await add.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: 'Delete on Destination' }) }).click();
+  await expect(add.getByText(/also objects that other tools wrote there.*not known: the proxy has no dry run/)).toBeVisible();
+  await add.getByRole('button', { name: 'Add Rule' }).click();
+  await expect(add).toBeHidden({ timeout: 15_000 });
+  await expect.poll(() => count(dst, 'm/'), { timeout: 60_000 }).toBe(3);
+
+  // A delete through the proxy on the source deletes the copy at the next check.
+  await s3.send(new DeleteObjectCommand({ Bucket: src, Key: 'm/0.txt' }));
+  await expect.poll(() => count(dst, 'm/'), { timeout: 60_000 }).toBe(2);
+
+  await page.getByRole('button', { name: `${rule} Menu` }).click();
+  await page.getByRole('menuitem', { name: 'Pause' }).click();
+  await expect(page.getByText('Paused', { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  // A rename would drop the pause: the dialog refuses it.
+  await page.getByRole('button', { name: `${rule} Menu` }).click();
+  await page.getByRole('menuitem', { name: 'Edit Rule…' }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit Rule' });
+  await edit.getByRole('textbox', { name: 'Name' }).fill(`${rule}-x`);
+  await expect(edit.getByText('Resume the rule first: a rename drops its pause')).toBeVisible();
+  await expect(edit.getByRole('button', { name: 'Save Rule' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  // Paused: the delete event is dropped, so the copy stays.
+  await s3.send(new DeleteObjectCommand({ Bucket: src, Key: 'm/1.txt' }));
+  await page.waitForTimeout(12_000);
+  expect(await count(dst, 'm/')).toBe(2);
+
+  await page.getByRole('button', { name: `${rule} Menu` }).click();
+  await page.getByRole('menuitem', { name: 'Resume…' }).click();
+  const resume = page.getByRole('alertdialog', { name: `Resume ${rule}?` });
+  await expect(resume.getByText(/the copies of objects deleted on the source during the pause/)).toBeVisible();
+  await resume.getByRole('button', { name: 'Resume' }).click();
+  await expect.poll(() => count(dst, 'm/'), { timeout: 60_000 }).toBe(1);
 });
