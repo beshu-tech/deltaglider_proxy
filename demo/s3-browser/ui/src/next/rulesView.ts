@@ -296,14 +296,11 @@ function plaintextLine(src: string, dst: string | null, encrypts: RuleContext['e
 
 const isActive = (row: RuleContext['row']) => row !== null && (row.status === 'running' || row.status === 'cancelling' || row.status === 'queued');
 
-/**
- * Why a rename is refused now; null: allowed. A rename drops every row of the old name, its pause too
- * (config_apply.rs:61-90, rules_reconcile), and Stop Run looks a run up by the new name (jobs.rs ReplicationKill).
- */
+/** Why a rename is refused now; null: allowed. A rename drops every local row of the old name: pause, run record and local lease. */
 export function renameBlock(held: { name: string } | null, nextName: string, row: RuleContext['row']): string | null {
   if (!held || held.name === nextName.trim() || !row) return null;
   if (row.paused) return 'Resume the rule first: a rename drops its pause';
-  if (isActive(row)) return 'Stop the run first: a rename leaves it running where Stop Run and Pause cannot reach it';
+  if (isActive(row)) return 'Stop the run first: after a rename, Stop Run and Pause cannot reach the run. It stops at its next lease renewal, or with a coordination bucket it can go on to its end';
   return null;
 }
 
@@ -322,19 +319,24 @@ function replicationWhen(held: ReplicationRuleConfig | null, next: ReplicationRu
   return fresh ? `It runs at the next check, within ${ctx.tick}` : `Saving does not start a run: ${dueIn(ctx, ctx.tick)}`;
 }
 
+/** A bucket and prefix as one value; the separator cannot be in a bucket name. */
+const spot = (s: { bucket: string; prefix: string }) => JSON.stringify([s.bucket, s.prefix]);
+const renameLine = (old: string) => `The proxy takes it as a new rule: the run history of ${old} is removed. A pause or a run of ${old} on another proxy instance cannot be seen from here`;
+
 /** What saving `next` over `held` (null: a new rule) does to objects. */
 export function replicationEffect(held: ReplicationRuleConfig | null, next: ReplicationRuleConfig, ctx: RuleContext): Effect {
   const reaches = held === null || reach(held) !== reach(next) || (!held.enabled && next.enabled);
   const renamed = held !== null && held.name !== next.name;
-  const newDest = held === null || held.destination.bucket + held.destination.prefix !== next.destination.bucket + next.destination.prefix;
+  const newDest = held === null || spot(held.destination) !== spot(next.destination);
+  const newSrc = held !== null && spot(held.source) !== spot(next.source);
   const lines: string[] = [];
   let destructive = false;
   if (reaches && next.replicate_deletes) {
     destructive = true;
     lines.push(replicationDoes(next)[2], 'How many objects it deletes is not known: the proxy has no dry run for replication. A deleted object cannot be restored');
   }
-  // planner.rs:259-325: each policy decides when an object on the destination is replaced.
-  if (newDest || held.conflict !== next.conflict) {
+  // planner.rs:259-325: each policy decides when an object on the destination is replaced; a new source brings new objects to compare.
+  if (newDest || newSrc || held.conflict !== next.conflict) {
     lines.push(CONFLICT_TEXT[next.conflict]);
     if (next.conflict !== 'skip-if-dest-exists') destructive = true;
   }
@@ -344,7 +346,7 @@ export function replicationEffect(held: ReplicationRuleConfig | null, next: Repl
     lines.push(plain);
   }
   if (held && newDest) lines.push(`The copies in ${place(held.destination.bucket, held.destination.prefix)} stay there: the proxy does not delete them`);
-  if (renamed) lines.push(`The proxy takes it as a new rule: the run history of ${held.name} is removed`);
+  if (renamed) lines.push(renameLine(held.name));
   // A run reads its rule once, at its start: an edit does not reach it.
   if (held && reaches && isActive(ctx.row)) lines.push('The run in progress goes on with the rule as it was, also its deletes: Stop Run ends it');
   if (destructive || renamed) lines.push(replicationWhen(held, next, ctx));
@@ -363,7 +365,7 @@ function lifecycleWhen(held: LifecycleRuleConfig | null, next: LifecycleRuleConf
 export function lifecycleEffect(held: LifecycleRuleConfig | null, next: LifecycleRuleConfig, ctx: RuleContext): Effect {
   const lines: string[] = [];
   const renamed = held !== null && held.name !== next.name;
-  if (renamed) lines.push(`The proxy takes it as a new rule: the run history of ${held.name} is removed`);
+  if (renamed) lines.push(renameLine(held.name));
   // A rule that is off never runs, not even by Run Now (api/admin/lifecycle.rs:159-172).
   if (!next.enabled) return { lines, destructive: false };
   const reaches = held === null || !held.enabled || reach(held) !== reach(next);
@@ -460,8 +462,8 @@ const ENDED: Record<string, string> = {
 const DEFERRED: Record<RuleKind, string> = {
   // lifecycle/worker.rs:1085-1098.
   lifecycle: 'Stopped by the proxy: a job, an unhealthy backend or a full disk held a bucket. The rule runs again later',
-  // replication/worker.rs:925-938: a pass also ends deferred at its page limit.
-  replication: 'Stopped early: the pass reached its page limit, or a job or an unhealthy backend held a bucket. The rule goes on at its next run',
+  // replication/worker.rs:924-946, 1040; worker/driver.rs:510-527.
+  replication: 'Stopped early: the pass reached its page limit, a job or an unhealthy backend held a bucket, the destination disk was full, or the encryption check refused a write. The rule goes on at its next run',
 };
 /** The words of a settled run status. */
 export const endedWord = (status: string, kind: RuleKind) => (status === 'deferred' ? DEFERRED[kind] : (ENDED[status] ?? fieldSentence(status)));
@@ -549,18 +551,18 @@ export function pauseText(kind: RuleKind, running: boolean): string {
 }
 
 /**
- * What Resume of a replication rule asks; null: nothing to ask. Resume makes a paused rule due at once (rules.rs:204-213),
- * and a pause skipped the events (event_consumer.rs:529-531), so the next pass makes up for the deletes it missed.
+ * What Resume of a replication rule asks; null: nothing to ask. `last`: the status of the last run. Resume makes the rule due
+ * at once (rules.rs:204-213); a pause skipped the events (event_consumer.rs:529-541), so a full pass makes up the deletes.
  */
-export function resumeAsk(r: ReplicationRuleConfig, ctx: Pick<RuleContext, 'on' | 'tick'>): Effect | null {
+export function resumeAsk(r: ReplicationRuleConfig, ctx: Pick<RuleContext, 'on' | 'tick'> & { last: string }): Effect | null {
   if (!r.replicate_deletes || !r.enabled || !ctx.on) return null;
+  const when = `It runs at the next check, within ${ctx.tick}`;
+  // A clean end clears the cursor (worker.rs:924-946; a failed run keeps it only on a fatal error); after a pause stop the rule is due again at once (664-669).
+  const full = ctx.last === 'completed' || ctx.last === 'idle';
+  const start = full ? `${when}, a full pass` : ctx.last === 'paused' ? `${when}. It goes on from where the pause stopped it, then makes a full pass at once` : `${when}. It can go on from where the last run stopped`;
+  const catches = full || ctx.last === 'paused' ? 'This includes the copies of objects deleted on the source during the pause' : 'The next full pass deletes the copies of objects deleted on the source during the pause';
   return {
-    lines: [
-      `It runs at the next check, within ${ctx.tick}, a full pass`,
-      replicationDoes(r)[2],
-      'This includes the copies of objects deleted on the source during the pause',
-      'How many objects it deletes is not known: the proxy has no dry run for replication. A deleted object cannot be restored',
-    ],
+    lines: [start, replicationDoes(r)[2], catches, 'How many objects it deletes is not known: the proxy has no dry run for replication. A deleted object cannot be restored'],
     destructive: true,
   };
 }

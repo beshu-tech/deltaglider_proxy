@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ConfigConflictError, getJobRuns, getSectionVersioned, runJobAction, type LifecycleRuleConfig, type ReplicationRuleConfig, type StorageSectionBody } from '../adminApi';
+import { ConfigConflictError, getJob, getJobRuns, getSectionVersioned, runJobAction, type LifecycleRuleConfig, type ReplicationRuleConfig, type StorageSectionBody } from '../adminApi';
 import { applySection } from '../applySection';
-import { isSessionExpired } from '../errorHandling';
+import { ApiError, isSessionExpired } from '../errorHandling';
 import type { JobRow } from '../jobsView';
 import { useBucketOrigins } from '../queries/backends';
 import { useJobs } from '../queries/jobs';
@@ -27,6 +27,7 @@ import {
   liveCopiesText,
   nextRunLine,
   pauseText,
+  renameBlock,
   replicationRunAsk,
   replicationSummary,
   resumeAsk,
@@ -103,12 +104,15 @@ function RunLine({ kind, id, state, onEvent }: { kind: RuleKind; id: string; sta
   return <span role="status"><StatusText tone={tone}>{text}</StatusText></span>;
 }
 
-/** The state words of a rule; a paused rule that runs asks whether Run Now started that run (a pause does not stop it). */
-function RuleStateText({ kind, row, on, mine }: { kind: RuleKind; row: JobRow | undefined; on: boolean; mine: boolean }) {
-  const ask = !mine && row !== undefined && row.status === 'running' && row.paused === true;
-  const newest = useQuery({ queryKey: [...qk.jobs.runs(jobId(kind, row?.name ?? '')), 'newest'], queryFn: () => getJobRuns(jobId(kind, row?.name ?? ''), 1), enabled: ask });
-  const s = ruleState(row, on, mine || newest.data?.runs[0]?.triggered_by === 'run-now');
-  return <StatusText tone={s.tone}>{s.text}</StatusText>;
+/** The rule state of the jobs API now, as a rename is judged; null: the proxy has no row of it. */
+async function freshRow(kind: RuleKind, name: string): Promise<RuleContext['row']> {
+  try {
+    const r = await getJob(jobId(kind, name));
+    return { next_due_at: r.next_due_at, status: r.status, paused: r.paused };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
 }
 
 /** The rule as stored now, normalised as the page shows it; it throws when it is not `rule` any more. */
@@ -141,12 +145,20 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
   const [preview, setPreview] = useState<{ id: string; name: string; run: boolean; rule: Rule } | null>(null);
   const [history, setHistory] = useState<{ id: string; name: string } | null>(null);
   const [runs, setRuns] = useState<Record<string, RunState | null>>({});
+  // Rules that were paused when this page sent Run Now: the server waives that pause until it sees the rule unpaused (control.rs:28-46).
+  const [waived, setWaived] = useState<Record<string, boolean>>({});
   // One write at a time: the next one starts from the list the last one left.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   const step = useCallback((name: string, e: RunEvent) => setRuns((m) => ({ ...m, [name]: stepRun(m[name] ?? null, e) })), []);
   // The section key is under qk.config(), so this also reads the rules again.
   const done = useCallback(() => Promise.all([qc.invalidateQueries({ queryKey: qk.config() }), qc.invalidateQueries({ queryKey: qk.jobs.all() })]), [qc]);
+
+  // The waiver ends once the rule is seen unpaused.
+  useEffect(() => {
+    const unpaused = (jobs.data?.jobs ?? []).filter((j) => j.kind === kind && !j.paused).map((j) => j.name);
+    setWaived((w) => (unpaused.some((n) => w[n]) ? { ...w, ...Object.fromEntries(unpaused.map((n) => [n, false])) } : w));
+  }, [jobs.data, kind]);
 
   const data = storage.data;
   const section: Section = (data?.body?.[kind] as Section | undefined) ?? {};
@@ -241,8 +253,10 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
     const name = rule.name;
     const id = jobId(kind, name);
     let baseline: number;
+    let pausedAtSend: boolean;
     try {
       await sameAsStored(kind, rule, stored);
+      pausedAtSend = (await freshRow(kind, name))?.paused === true;
       baseline = (await getJobRuns(id, 1)).runs[0]?.id ?? 0;
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
@@ -250,6 +264,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
       await done();
       return;
     }
+    setWaived((w) => ({ ...w, [name]: pausedAtSend }));
     step(name, { type: 'send', baseline, now: Date.now() });
     try {
       step(name, { type: 'accepted', runId: acceptedRunId(await runJobAction(id, 'run-now')) });
@@ -288,7 +303,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
     }, `The proxy did not ${a === 'kill' ? 'stop the run' : a} the rule`);
   const pauseOrResume = (rule: Rule, row: JobRow) => {
     if (row.paused) {
-      const e = kind === 'replication' ? resumeAsk(rule as ReplicationRuleConfig, { on, tick }) : null;
+      const e = kind === 'replication' ? resumeAsk(rule as ReplicationRuleConfig, { on, tick, last: row.status }) : null;
       if (e) setAsk({ title: `Resume ${rule.name}?`, verb: 'Resume', busy: 'Resuming…', text: e.lines.join('. '), destructive: true, work: () => action(rule.name, 'resume', `Rule ${rule.name} resumed`) });
       else void action(rule.name, 'resume', `Rule ${rule.name} resumed`).then((err) => err && toast({ title: err }));
     } else if (row.status === 'running') {
@@ -350,7 +365,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
         { id: 'runs', label: 'Runs…', onAction: () => setHistory({ id, name: rule.name }) },
       ],
       [
-        { id: 'pause', label: row?.paused ? (kind === 'replication' && resumeAsk(rule as ReplicationRuleConfig, { on, tick }) ? 'Resume…' : 'Resume') : 'Pause', isDisabled: !row, onAction: () => row && pauseOrResume(rule, row) },
+        { id: 'pause', label: row?.paused ? (kind === 'replication' && resumeAsk(rule as ReplicationRuleConfig, { on, tick, last: row.status }) ? 'Resume…' : 'Resume') : 'Pause', isDisabled: !row, onAction: () => row && pauseOrResume(rule, row) },
         { id: 'stop', label: 'Stop Run…', isDisabled: !active || row?.status === 'cancelling', onAction: () => askStop(rule) },
       ],
       [{ id: 'delete', label: 'Delete Rule…', onAction: () => askDelete(rule) }],
@@ -374,6 +389,11 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
 
   const held = edit?.held ?? null;
   const saveRule = async (rule: Rule) => {
+    // The server does not refuse a rename: the jobs row can be a poll old, so read it again right before the save.
+    if (held && held.name !== rule.name) {
+      const block = renameBlock(held, rule.name, await freshRow(kind, held.name));
+      if (block) throw new Error(block);
+    }
     await saveInDialog((cur) => withRule(cur, held, rule), held ? `Rule ${rule.name} saved` : `Rule ${rule.name} added`);
     setEdit(null);
   };
@@ -392,8 +412,10 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
         {rules.length === 0 && <EmptyRow>No rules</EmptyRow>}
         {rules.map((rule) => {
           const row = rows.get(rule.name);
-          const mine = runs[rule.name]?.phase === 'started' || runs[rule.name]?.phase === 'running';
-          return <PropertyRow key={rule.name} label={rule.name} value={<RuleStateText kind={kind} row={row} on={on} mine={mine} />} below={ruleBelow(rule, row)} action={<MenuButton label={`${rule.name} Menu`} icon="more" sections={menu(rule, row)} />} />;
+          // Only a run this page started while the rule was paused ignores the pause; the API does not show it for other runs.
+          const ours = runs[rule.name]?.phase === 'started' || runs[rule.name]?.phase === 'running';
+          const s = ruleState(row, on, ours && waived[rule.name] === true);
+          return <PropertyRow key={rule.name} label={rule.name} value={<StatusText tone={s.tone}>{s.text}</StatusText>} below={ruleBelow(rule, row)} action={<MenuButton label={`${rule.name} Menu`} icon="more" sections={menu(rule, row)} />} />;
         })}
         <ActionRow icon="add" label="Add Rule…" onPress={() => setEdit({ held: null })} />
       </BoxedGroup>

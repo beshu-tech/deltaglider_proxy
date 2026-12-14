@@ -58,6 +58,11 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1'), row('lifecycle', 'l1')] }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
   http.on('GET', /\/_\/api\/admin\/jobs\/[^/]+\/runs/, () => json({ runs }));
+  // One rule row, as Run Now and a rename read it again.
+  http.on('GET', /^\/_\/api\/admin\/jobs\/(replication|lifecycle)%3A[^/?]+$/, (req) => {
+    const [kind, name] = decodeURIComponent(req.path.split('/').pop() ?? '').split(':');
+    return json(row(kind as 'replication' | 'lifecycle', name));
+  });
 });
 
 const view = (kind: 'replication' | 'lifecycle') =>
@@ -254,8 +259,89 @@ test('Resume of a paused rule with deletes asks first', async () => {
 });
 
 test('a paused rule that runs: Run Once goes to its end, a scheduled run is pausing', async () => {
-  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1', { paused: true, status: 'running' })] }));
+  // Another admin's run of a paused rule: the jobs API does not say whether the pause is waived, so it is Pausing.
+  let r1 = row('replication', 'r1', { paused: true, status: 'running' });
+  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [r1] }));
+  http.on('GET', '/_/api/admin/jobs/replication%3Ar1', () => json(r1));
   runs = [run(9, 'running')];
+  const { unmount } = view('replication');
+  expect(await screen.findByText('Pausing')).toBeInTheDocument();
+  await expect(screen.findByText('Running once; the rule stays paused', {}, { timeout: 1000 })).rejects.toThrow();
+  unmount();
+
+  // Run Once from this page while the rule is paused: the pause does not stop it.
+  r1 = row('replication', 'r1', { paused: true, status: 'completed' });
+  runs = [run(9, 'completed')];
+  http.on('POST', '/_/api/admin/jobs/replication%3Ar1/run-now', () => {
+    r1 = { ...r1, status: 'running' };
+    runs = [run(10, 'running'), ...runs];
+    return json({ run_id: 0 }, 202);
+  });
+  const user = userEvent.setup();
   view('replication');
-  expect(await screen.findByText('Running once; the rule stays paused')).toBeInTheDocument();
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Run Once' }));
+  expect(await screen.findByText('Running once; the rule stays paused', {}, { timeout: 5000 })).toBeInTheDocument();
+  // Once the rule is seen unpaused the waiver ends: a new pause stops the run.
+  r1 = { ...r1, paused: false };
+  await waitFor(() => expect(screen.queryByText('Running once; the rule stays paused')).toBeNull(), { timeout: 5000 });
+  r1 = { ...r1, paused: true };
+  expect(await screen.findByText('Pausing', {}, { timeout: 5000 })).toBeInTheDocument();
+}, 20_000);
+
+test('Run Now of a rule that was not paused at the send shows Pausing once a pause comes', async () => {
+  let r1 = row('replication', 'r1');
+  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [r1] }));
+  http.on('GET', '/_/api/admin/jobs/replication%3Ar1', () => json(r1));
+  http.on('POST', '/_/api/admin/jobs/replication%3Ar1/run-now', () => {
+    r1 = { ...r1, status: 'running', paused: true };
+    runs = [run(10, 'running'), ...runs];
+    return json({ run_id: 0 }, 202);
+  });
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Run Now' }));
+  expect(await screen.findByText('Pausing', {}, { timeout: 5000 })).toBeInTheDocument();
+});
+
+test('a rename reads the rule state again before the save: a pause set since the last poll refuses it', async () => {
+  http.on('GET', '/_/api/admin/jobs/replication%3Ar1', () => json(row('replication', 'r1', { paused: true })));
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), '-new');
+  expect(within(dialog).getByText(/A pause or a run of r1 on another proxy instance cannot be seen from here/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  expect(await within(dialog).findByText(/Resume the rule first: a rename drops its pause/)).toBeInTheDocument();
+  expect(puts()).toHaveLength(0);
+});
+
+test('a rename with no pause and no run is saved after the fresh read', async () => {
+  http.on('GET', '/_/api/admin/jobs/replication%3Ar1', () => json(row('replication', 'r1')));
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), '-new');
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect(http.callsTo('GET', '/_/api/admin/jobs/replication%3Ar1')).toHaveLength(1);
+});
+
+test('the Delete on Destination caption: a pass that lists no source object deletes nothing', async () => {
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(await screen.findByRole('button', { name: 'Add Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText(/A pass that lists no source object deletes nothing \(deletes through this proxy still apply\)/)).toBeInTheDocument();
+  expect(within(dialog).queryByText(/scheduled pass/)).toBeNull();
+});
+
+test.each([
+  ['replication', 'No rule starts, on schedule or on writes, and Run Now is refused. A run in progress goes on: Stop Run ends it'],
+  ['lifecycle', 'No rule starts, and Run Now is refused. A run in progress goes on: Stop Run ends it'],
+] as const)('with the %s switch off, the page says a run in progress goes on', async (kind, text) => {
+  stored.body[kind] = { ...(stored.body[kind] as object), enabled: false };
+  view(kind);
+  expect(await screen.findByText(text)).toBeInTheDocument();
 });

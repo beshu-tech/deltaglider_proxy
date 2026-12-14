@@ -129,7 +129,7 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
       <BoxedGroup title="When the Destination Holds the Key">
         <RadioRows label="When the Destination Holds the Key" value={form.conflict} onChange={set('conflict')} options={CONFLICTS} />
       </BoxedGroup>
-      <BoxedGroup caption="On: the rule deletes each object in the destination scope and filters that the source does not hold, whoever wrote it. A delete through this proxy on the source deletes the copy at the next check. Only a scheduled pass that finds the source empty deletes nothing; one object left on the source ends that hold">
+      <BoxedGroup caption="On: the rule deletes each object in the destination scope and filters that the source does not hold, whoever wrote it. A delete through this proxy on the source deletes the copy at the next check. A pass that lists no source object deletes nothing (deletes through this proxy still apply)">
         <SwitchRow title="Delete on Destination" isSelected={form.deletes} onChange={set('deletes')} />
       </BoxedGroup>
       <BoxedGroup title="Filters" caption={bad(shown('include', errors.include) ?? shown('exclude', errors.exclude)) ?? 'One pattern per line, such as **/*.log. With no include pattern, every key is in scope'}>
