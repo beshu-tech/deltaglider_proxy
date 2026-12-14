@@ -2104,6 +2104,18 @@ async fn section_put_refuses_a_reset_body_and_a_zero_count() {
     assert_eq!(seed.status(), StatusCode::OK, "seed PUT");
     let before = export().await;
     assert!(before.contains("name: ops"), "seeded: {before}");
+    // A destination URL is a secret: neither the export nor the section GET holds any part of it.
+    let section = admin
+        .get(format!("{ep}/_/api/admin/config/section/advanced"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for (surface, text) in [("export", &before), ("section GET", &section)] {
+        assert!(!text.contains("hooks.example.com"), "{surface}: {text}");
+    }
     for (section, body) in [
         ("storage", json!([])),
         ("storage", json!("none")),
