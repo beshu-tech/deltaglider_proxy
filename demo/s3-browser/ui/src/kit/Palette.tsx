@@ -41,9 +41,8 @@ export function Palette({ label, placeholder, query, onQueryChange, sections, st
   onClose: () => void;
 }) {
   const body = useRef<HTMLElement>(null);
-  // react-aria moves the active row 500 ms after typing, so the typed letter is heard first; meanwhile the field can
-  // name a row that left the list (axe aria-valid-attr-value). Drop that dangling reference; react-aria sets the new one.
-  // The list commits after this component, so watch the DOM rather than the render.
+  // react-aria moves the active row 500 ms after typing; meanwhile the field can name a row that left the list.
+  // Drop that reference (the list commits after this component, so watch the DOM); react-aria sets the new one.
   useLayoutEffect(() => {
     const root = body.current;
     if (!root) return;
