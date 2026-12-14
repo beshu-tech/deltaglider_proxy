@@ -18,6 +18,7 @@ import { basename, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, request, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import { kitThemeCss } from '../src/kit/theme';
+import { METRICS_FIXTURE } from '../src/test/metrics';
 
 test.skip(process.env.E2E_AUTH === 'bootstrap', 'seeds through open auth');
 
@@ -1798,6 +1799,115 @@ test.describe('Settings', () => {
     expect.soft(await smallTouchTargets(page), 'events').toEqual([]);
     await ctx.close();
     await other.dispose();
+  });
+});
+
+test.describe('Dashboard', () => {
+  const DASHBOARD = '/_/admin/dashboard?ui=next';
+  /** Serve METRICS_FIXTURE with counters that grow at each scrape, so the charts have changes to draw. */
+  async function growingMetrics(page: Page) {
+    let n = 0;
+    await page.route('**/_/metrics', (route) => {
+      n += 1;
+      const body = METRICS_FIXTURE.replace('status="200"} 300', `status="200"} ${300 + 7 * n}`)
+        .replace('cache_hits_total 75', `cache_hits_total ${75 + 3 * n}`)
+        .replace('cache_misses_total 25', `cache_misses_total ${25 + (n % 2)}`);
+      return route.fulfill({ status: 200, contentType: 'text/plain', body });
+    });
+  }
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Dashboard renders cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        await growingMetrics(page);
+        await signIn(page, DASHBOARD);
+        await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible({ timeout: 30_000 });
+        // A view of its own: the switcher marks it, and no Settings sidebar or drawer button.
+        await expect(page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
+        await expect(page.getByRole('navigation', { name: 'Settings sections' })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Settings Sections' })).toHaveCount(0);
+        await expect(page.getByText('Waiting for data: the charts start after two more samples')).toBeVisible();
+        await expect(page.getByRole('heading', { level: 2, name: 'Savings by Bucket' }).or(page.getByText(/Usage figures need|^No buckets$/))).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `dashboard-waiting-${tag}`);
+        // Three scrapes at 5 s: the charts and their hidden tables.
+        await expect(page.getByRole('table', { name: 'Cache Lookups' })).toBeAttached({ timeout: 30_000 });
+        await expect(page.getByRole('table', { name: 'Requests' })).toBeAttached();
+        await check(page, testInfo, `dashboard-${tag}`);
+        await page.getByRole('heading', { level: 2, name: 'Responses by Status' }).scrollIntoViewIfNeeded();
+        await check(page, testInfo, `dashboard-meters-${tag}`);
+        await page.getByRole('heading', { level: 2, name: 'Authentication' }).scrollIntoViewIfNeeded();
+        await check(page, testInfo, `dashboard-telemetry-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: dashboard tab stops`).toEqual([]);
+
+        // A failed scrape is one state with Retry; an empty scrape shows no values.
+        await page.unroute('**/_/metrics');
+        await page.route('**/_/metrics', (route) => route.fulfill({ status: 500, body: 'boom' }));
+        await page.reload();
+        await expect(page.getByRole('heading', { name: 'The Metrics Cannot Be Loaded' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `dashboard-failed-${tag}`);
+        await page.unroute('**/_/metrics');
+        await page.route('**/_/metrics', (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: '' }));
+        await page.getByRole('button', { name: 'Retry' }).click();
+        await expect(page.getByRole('heading', { level: 2, name: 'Latency', exact: true })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `dashboard-empty-${tag}`);
+      });
+    }
+  }
+
+  test('Dashboard: the switcher, Go To, Back, the keyboard and the remembered choice', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await growingMetrics(page);
+    await signIn(page, '/_/admin/storage/backends?ui=next');
+    await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
+    const views = page.getByRole('navigation', { name: 'Views' });
+    await views.getByRole('link', { name: 'Dashboard', exact: true }).click();
+    await expect(page).toHaveURL(/\/_\/admin\/dashboard\?ui=next$/);
+    const title = page.getByRole('heading', { level: 1, name: 'Dashboard' });
+    await expect(title).toBeVisible({ timeout: 30_000 });
+    await expectFocused(title, 'a new view focuses its heading');
+    // Settings goes to the first Settings page, and Back returns.
+    await views.getByRole('link', { name: 'Settings', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
+    await page.goBack();
+    await expect(title).toBeVisible({ timeout: 30_000 });
+
+    // The keyboard turns automatic refresh off and loads once with Refresh.
+    const auto = page.getByRole('switch', { name: 'Refresh Automatically' });
+    await auto.focus();
+    await page.keyboard.press('Space');
+    await expect(auto).not.toBeChecked();
+    const refresh = page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true });
+    await refresh.focus();
+    await page.keyboard.press('Enter');
+    await expectFocused(refresh, 'Refresh keeps its focus');
+
+    // Go To finds the Dashboard as a page of the new interface.
+    await page.locator('#settings-main').focus();
+    await page.keyboard.press('Control+k');
+    const dialog = page.getByRole('dialog', { name: 'Go To' });
+    await page.keyboard.type('dashboard');
+    await expect(dialog.getByRole('option', { name: /^Dashboard/ }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(dialog.getByRole('option', { name: /opens the classic interface/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    // The choice is remembered: the classic URL opens the new view.
+    await page.goto('/_/admin/dashboard');
+    await expect(page).toHaveURL(/\?ui=next$/);
+    await expect(title).toBeVisible({ timeout: 30_000 });
+  });
+
+  test('Dashboard: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await growingMetrics(page);
+    await signIn(page, DASHBOARD);
+    await expect(page.getByRole('heading', { level: 2, name: 'Requests', exact: true })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'dashboard').toEqual([]);
+    await ctx.close();
   });
 });
 
