@@ -11,7 +11,7 @@
  * proxy and exports QA_DATA_DIR, the data dir of its filesystem backend).
  * Without QA_REGRESSION=1 the spec skips itself.
  */
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 import { S3Client, CreateBucketCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import * as fs from 'node:fs';
 import * as path from 'node:path';

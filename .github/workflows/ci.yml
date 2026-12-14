@@ -579,6 +579,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: build-bin
     timeout-minutes: 35
+    env:
+      # Three Playwright workers, each with its own proxy (e2e/fixtures.ts).
+      E2E_WORKERS: "3"
     container:
       image: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
       # Raise the open-file limit: the integration suite runs many proxies

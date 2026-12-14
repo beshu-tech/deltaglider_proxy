@@ -30,7 +30,7 @@
  * Run order: scripts/qa-e2e.sh gives each spec its own proxy, so the job
  * this spec starts never shows up in another spec's Jobs list.
  */
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from './fixtures';
 import { S3Client, CreateBucketCommand, PutObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';

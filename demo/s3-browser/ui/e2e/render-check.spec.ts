@@ -18,7 +18,7 @@ import { copyFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, request, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
+import { test, expect, request, type Locator, type Page, type Route, type TestInfo } from './fixtures';
 import { kitThemeCss } from '../src/kit/theme';
 import { METRICS_FIXTURE } from '../src/test/metrics';
 
