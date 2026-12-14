@@ -13,6 +13,7 @@ import {
   destinationErrors,
   destinationFormOf,
   destinationOf,
+  headerErrors,
   tuningEffect,
   tuningErrors,
   tuningFormOf,
@@ -80,6 +81,8 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
 }) {
   const warning = useId();
   const kindsLabel = useId();
+  // One id per caption that can hold an error: the field names it in aria-describedby.
+  const ids = { name: useId(), url: useId(), headers: useId(), slackUrl: useId(), bot: useId(), objects: useId() };
   const others = ctx.settings.destinations.filter((d) => d.name !== held?.name).map((d) => d.name);
   const [form, setForm] = useState<DestinationForm>(() => destinationFormOf(held, others));
   const [seq, setSeq] = useState(0);
@@ -106,6 +109,7 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
   };
   const err = (f: DestinationField) => shown(f, errors[f]);
   const webhook = form.type === 'webhook';
+  const rowErrors = shown('headers', 'shown') ? headerErrors(form.headers) : {};
   return (
     <ActionDialog
       title={held ? `Edit Destination ${held.name}` : 'Add Destination'}
@@ -114,19 +118,19 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
       action={{ label: held ? 'Save' : 'Add Destination', onPress: () => void s.submit(), isDisabled: !valid, isPending: s.busy, variant: effect?.destructive ? 'destructive' : 'suggested' }}
       describedBy={effect && effect.lines.length > 0 ? warning : undefined}
     >
-      <BoxedGroup caption={bad(err('name')) ?? 'Letters, digits and - _ . only. The proxy keeps stored secrets and the delivery state by this name'}>
-        <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} isInvalid={Boolean(err('name'))} />
+      <BoxedGroup captionId={ids.name} caption={bad(err('name')) ?? 'Letters, digits and - _ . only. The proxy keeps stored secrets and the delivery state by this name'}>
+        <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name', 'name')} onBlur={() => touch('name')} describedBy={ids.name} isInvalid={Boolean(err('name'))} />
       </BoxedGroup>
       <BoxedGroup title="Type">
         <RadioRows label="Type" value={form.type} onChange={set('type')} options={TYPES} />
       </BoxedGroup>
       {webhook ? (
         <>
-          <BoxedGroup caption={bad(err('url')) ?? 'An https:// URL. An http:// URL or a private or loopback address needs Allow Local Receivers'}>
-            <EntryRow label="URL" mono isRequired value={form.url} onChange={set('url', 'url')} onBlur={() => touch('url')} isInvalid={Boolean(err('url'))} placeholder="https://hooks.example.com/deltaglider" />
+          <BoxedGroup captionId={ids.url} caption={bad(err('url')) ?? 'An https:// URL. An http:// URL or a private or loopback address needs Allow Local Receivers'}>
+            <EntryRow label="URL" mono isRequired value={form.url} onChange={set('url', 'url')} onBlur={() => touch('url')} describedBy={ids.url} isInvalid={Boolean(err('url'))} placeholder="https://hooks.example.com/deltaglider" />
           </BoxedGroup>
-          <BoxedGroup title="Headers" caption={bad(err('headers')) ?? 'Sent with every request, such as an Authorization token. A stored value is not shown: leave it empty to keep it'}>
-            {form.headers.map((h) =>
+          <BoxedGroup title="Headers" captionId={ids.headers} caption={bad(err('headers')) ?? 'Sent with every request, such as an Authorization token. A stored value is not shown: leave it empty to keep it'}>
+            {form.headers.map((h, i) =>
               h.stored ? (
                 <EntryRow
                   key={h.id}
@@ -135,13 +139,15 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
                   password={{ showLabel: `Show ${h.name}`, hideLabel: `Hide ${h.name}` }}
                   value={h.value}
                   onChange={(value) => setHeader(h.id, { value })}
+                  describedBy={ids.headers}
+                  isInvalid={Boolean(rowErrors[h.id])}
                   placeholder="Unchanged"
                   end={<IconButton label={`Remove Header ${h.name}`} icon="close" onPress={() => removeHeader(h.id)} />}
                 />
               ) : (
                 <Fragment key={h.id}>
-                  <EntryRow label="Header Name" mono value={h.name} onChange={(name) => setHeader(h.id, { name })} placeholder="Authorization" end={<IconButton label="Remove Header" icon="close" onPress={() => removeHeader(h.id)} />} />
-                  <EntryRow label="Header Value" mono password={{ showLabel: 'Show Header Value', hideLabel: 'Hide Header Value' }} value={h.value} onChange={(value) => setHeader(h.id, { value })} />
+                  <EntryRow label={`Header Name ${i + 1}`} mono value={h.name} onChange={(name) => setHeader(h.id, { name })} describedBy={ids.headers} isInvalid={Boolean(rowErrors[h.id])} placeholder="Authorization" end={<IconButton label={`Remove Header ${i + 1}`} icon="close" onPress={() => removeHeader(h.id)} />} />
+                  <EntryRow label={`Header Value ${i + 1}`} mono password={{ showLabel: `Show Header Value ${i + 1}`, hideLabel: `Hide Header Value ${i + 1}` }} value={h.value} onChange={(value) => setHeader(h.id, { value })} describedBy={ids.headers} isInvalid={Boolean(rowErrors[h.id])} />
                 </Fragment>
               ),
             )}
@@ -154,7 +160,10 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
             <RadioRows label="How to Post" value={form.slackConnect} onChange={set('slackConnect')} options={CONNECT} />
           </BoxedGroup>
           {form.slackConnect === 'webhook' ? (
-            <BoxedGroup caption={bad(err('slackUrl')) ?? (form.slackUrlStored ? 'The URL is a secret and is not shown. Leave it empty to keep the stored one' : 'The hooks.slack.com URL that Slack made. It is a secret: the proxy stores it masked')}>
+            <BoxedGroup
+              captionId={ids.slackUrl}
+              caption={bad(err('slackUrl')) ?? (form.slackUrlStored ? 'The URL is a secret and is not shown. Leave it empty to keep the stored one' : 'The hooks.slack.com URL that Slack made. It is a secret: the page does not show it after you save, but the config file on the proxy holds it as typed')}
+            >
               <EntryRow
                 label="Incoming Webhook URL"
                 mono
@@ -163,6 +172,7 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
                 value={form.slackUrl}
                 onChange={set('slackUrl', 'slackUrl')}
                 onBlur={() => touch('slackUrl')}
+                describedBy={ids.slackUrl}
                 isInvalid={Boolean(err('slackUrl'))}
                 placeholder={form.slackUrlStored ? 'Unchanged' : 'https://hooks.slack.com/services/…'}
               />
@@ -170,8 +180,8 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
               <EntryRow label="Icon Emoji" mono value={form.iconEmoji} onChange={set('iconEmoji')} placeholder=":package:" />
             </BoxedGroup>
           ) : (
-            <BoxedGroup caption={bad(err('channel') ?? err('botToken')) ?? 'The xoxb- token needs the scopes chat:write and chat:write.public. A stored token is not shown: leave it empty to keep it'}>
-              <EntryRow label="Channel" mono isRequired value={form.channel} onChange={set('channel', 'channel')} onBlur={() => touch('channel')} isInvalid={Boolean(err('channel'))} placeholder="#deploys or C0123ABC" />
+            <BoxedGroup captionId={ids.bot} caption={bad(err('channel') ?? err('botToken')) ?? 'The xoxb- token needs the scopes chat:write and chat:write.public. A stored token is not shown: leave it empty to keep it'}>
+              <EntryRow label="Channel" mono isRequired value={form.channel} onChange={set('channel', 'channel')} onBlur={() => touch('channel')} describedBy={ids.bot} isInvalid={Boolean(err('channel'))} placeholder="#deploys or C0123ABC" />
               <EntryRow
                 label="Bot Token"
                 mono
@@ -180,6 +190,7 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
                 value={form.botToken}
                 onChange={set('botToken', 'botToken')}
                 onBlur={() => touch('botToken')}
+                describedBy={ids.bot}
                 isInvalid={Boolean(err('botToken'))}
                 placeholder={form.botTokenStored ? 'Unchanged' : 'xoxb-…'}
               />
@@ -192,11 +203,11 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
         <CheckRows labelledBy={kindsLabel} value={form.events} onChange={set('events')} options={EVENT_KINDS.map((k) => ({ value: k, label: KIND_TEXT[k] }))} />
         <p className="kit-group__caption">With none checked, it gets every kind of event</p>
       </section>
-      <BoxedGroup title="Objects" caption={bad(err('include') ?? err('exclude')) ?? 'Empty bucket and prefix: every object. One pattern per line, such as **/*.zip; a key that matches an exclude pattern is never sent'}>
+      <BoxedGroup title="Objects" captionId={ids.objects} caption={bad(err('include') ?? err('exclude')) ?? 'Empty bucket and prefix: every object. One pattern per line, such as **/*.zip; a key that matches an exclude pattern is never sent'}>
         <EntryRow label="Bucket" mono value={form.bucket} onChange={set('bucket')} placeholder="Every bucket" />
         <EntryRow label="Prefix" mono value={form.prefix} onChange={set('prefix')} placeholder="Every key" />
-        <TextAreaRow label="Include" mono value={form.include} onChange={set('include', 'include')} onBlur={() => touch('include')} isInvalid={Boolean(err('include'))} />
-        <TextAreaRow label="Exclude" mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} isInvalid={Boolean(err('exclude'))} />
+        <TextAreaRow label="Include" mono value={form.include} onChange={set('include', 'include')} onBlur={() => touch('include')} describedBy={ids.objects} isInvalid={Boolean(err('include'))} />
+        <TextAreaRow label="Exclude" mono value={form.exclude} onChange={set('exclude', 'exclude')} onBlur={() => touch('exclude')} describedBy={ids.objects} isInvalid={Boolean(err('exclude'))} />
       </BoxedGroup>
       <EffectNote id={warning} effect={effect} />
       <DialogStatus busy={s.busy} busyText="Saving the destination…" error={s.error} />
@@ -208,7 +219,7 @@ const TUNING: Array<{ field: TuningField; label: string; caption: string; placeh
   { field: 'tick', label: 'Check Every', caption: 'How often the proxy looks for events to send. At least 1s', placeholder: '10s' },
   { field: 'batchSize', label: 'Batch Size', caption: 'Events taken per batch, from 1 to 500. A check takes more batches while they come back full', placeholder: '50' },
   { field: 'requestTimeout', label: 'Request Timeout', caption: 'The time each request may take. At least 500ms', placeholder: '5s' },
-  { field: 'maxAttempts', label: 'Attempts', caption: 'Tries before an event fails. A failed event stays in the Event Log', placeholder: '8' },
+  { field: 'maxAttempts', label: 'Attempts', caption: 'Tries before an event fails. While delivery is on, a failed event leaves the Event Log after 24h, or after Keep Delivered Events For when that is longer. Requeue in the Event Log gives it one more try', placeholder: '8' },
   { field: 'retryBase', label: 'First Retry After', caption: 'The wait before the second try. It doubles with each try', placeholder: '5s' },
   { field: 'retryMax', label: 'Longest Retry Wait', caption: 'The wait between tries never grows above this', placeholder: '5m' },
   { field: 'staleClaimAfter', label: 'Take Again After', caption: 'An event that a check took and did not settle in this time is taken again, such as after a crash', placeholder: '60s' },
@@ -226,6 +237,7 @@ export function TuningDialog({ settings, save, onClose, onSessionExpired }: {
   onSessionExpired: () => void;
 }) {
   const note = useId();
+  const captions = useId();
   const [form, setForm] = useState<TuningForm>(() => tuningFormOf(settings));
   const { touch, shown } = useTouched<TuningField>();
   const errors = tuningErrors(form);
@@ -241,7 +253,7 @@ export function TuningDialog({ settings, save, onClose, onSessionExpired }: {
       describedBy={effect && effect.lines.length > 0 ? note : undefined}
     >
       {TUNING.map((t, i) => (
-        <BoxedGroup key={t.field} caption={bad(shown(t.field, errors[t.field])) ?? t.caption}>
+        <BoxedGroup key={t.field} captionId={`${captions}-${t.field}`} caption={bad(shown(t.field, errors[t.field])) ?? t.caption}>
           <EntryRow
             label={t.label}
             mono
@@ -254,6 +266,7 @@ export function TuningDialog({ settings, save, onClose, onSessionExpired }: {
               s.setError(null);
             }}
             onBlur={() => touch(t.field)}
+            describedBy={`${captions}-${t.field}`}
             isInvalid={Boolean(shown(t.field, errors[t.field]))}
             placeholder={t.placeholder}
           />

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+  DESTINATIONS_CAPTION,
   SECRET_MASK,
   allowLocalOnEffect,
   deleteEffect,
@@ -12,15 +13,20 @@ import {
   hasTarget,
   isActive,
   keptSecrets,
+  localReceivers,
   maskedUrl,
   offEffect,
   onEffect,
+  scrubUrls,
   selectsNoMore,
+  sendSubtitle,
   settingsOf,
   shortError,
+  tuningEffect,
   tuningErrors,
   tuningFormOf,
   tuningPatch,
+  whyNotApplied,
   withDestination,
   withoutDestination,
   type DeliveryContext,
@@ -34,7 +40,7 @@ import {
 const FACTS = {
   append: 'event_outbox.rs:1386-1399, 1415: a write appends its event after the write, to a queue that one writer drains; the append is skipped when nothing reads the outbox (delivery active, or replication with an enabled rule, or a listener cursor active in the last hour)',
   queueLoss: 'event_outbox.rs:1390-1396: a crash loses the events still in the append queue (the bound is the 65,536-entry queue, not a time)',
-  atLeastOnce: 'event_delivery.rs:861-866, 1112-1121: a webhook post is settled with its batch; a crash before the settle posts it again after the stale claim (receivers deduplicate on event.id); a Slack success is saved right after its post',
+  atLeastOnce: 'event_delivery.rs:878-882, 1112-1121: a webhook post is settled with its batch; a crash before the settle posts it again after the stale claim (receivers deduplicate on event.id); a Slack success is saved right after its post',
   order: 'event_delivery.rs:803-812, 990-1022: rows are claimed oldest first; the posts of one object run in order; 8 objects at once, 1 post at a time with a Slack destination',
   retry: 'event_delivery.rs:1189-1214: the next try waits retry_base doubled per attempt, at most retry_max; after max_attempts the event is failed',
   permanent: 'event_delivery.rs:362-371, 1094-1098: an SSRF refusal, an invalid URL or header, or a config fault fails the event at once (no retry)',
@@ -44,19 +50,21 @@ const FACTS = {
   byName: 'event_delivery.rs:128-134: the delivery state of an event per destination is kept by destination name',
   secretsByName: 'api/admin/config/mod.rs:514-552: a masked secret is restored by destination name and field; with no stored value the write is refused',
   secretsFields: 'config_sections.rs:1140-1160: the secrets are the header values, the bot token and a Slack URL; a webhook URL is not a secret (the GET sends it as stored)',
-  ssrf: 'config_sections.rs:1191-1199, 1257-1301; event_delivery.rs:253-268; security.rs:565-576: without allow_local an http:// URL and private, loopback and metadata addresses are refused (at apply, and again at each connect); with it, http:// and private and loopback addresses are allowed, metadata stays refused',
+  ssrf: 'config_sections.rs:1191-1199, 1257-1301; security.rs:99-155, 353-365, 412-418, 584-606: without allow_local an http:// URL, private and loopback addresses and the names localhost, *.internal, *.local and *.localdomain are refused (at apply, and again when the name resolves at each connect); with it they are allowed; metadata and link-local addresses stay refused; an apply that turns allow_local off while a destination needs it is refused',
   tls: 'security.rs:565-576: the delivery client is reqwest with its default certificate checks; no setting turns them off',
   noSignature: 'event_delivery.rs:534-571: a webhook request carries the JSON body, user-agent and the static headers; it has no signature',
-  payload: 'event_delivery.rs:65-69, 503-511; event_outbox.rs:174-191; api/handlers/object_helpers.rs:357-375: the body is {schema: deltaglider.event.v1, event} with id, kind, bucket, key, source, times, attempts, the last error, and for a client write the size, storage type and ETag; no user name and no client address',
-  off: 'event_delivery.rs:666-674, 705-743; event_outbox.rs:939-970: while delivery is off a check deletes the events that were never tried (and delivered ones) up to the floor: everything when replication is off, up to the replication cursor when it is on, nothing without an active cursor; tried events stay',
-  failedStay: 'event_delivery.rs:719-743: the inactive prune never deletes a failed or retrying event; event_delivery.rs:936-946: while delivery is on, failed events age out after max(delivered_retention, 24h)',
+  payload: 'event_delivery.rs:65-69, 503-511; event_outbox.rs:174-191; api/handlers/object_helpers.rs:357-375: the body is {schema: deltaglider.event.v1, event} with id, kind, bucket, key, source, times, attempts, claimed_by, the last error (it can name the host of another destination), and for an upload the size, storage type and ETag; a delete has no size or ETag; no user name and no client address',
+  off: 'event_delivery.rs:666-674, 705-743; event_outbox.rs:939-970, 1470-1484: while delivery is off a check deletes the events that were never tried (and delivered ones) up to the floor: with replication off, up to a replication cursor active in the last hour, else everything; with it on, up to its active cursor, nothing without one; tried events stay. A new write appends its event only while a reader exists: delivery active, a replication rule on, or a cursor active in the last hour',
+  failedStay: 'event_delivery.rs:719-743: the inactive prune never deletes a failed or retrying event; event_delivery.rs:62, 936-946: while delivery is on, failed events age out after max(delivered_retention, 24h), unless prune_batch is 0',
   noTest: 'api/admin/mod.rs and demo.rs:316-329: the admin API has no test-delivery route; the event-outbox routes are list, requeue and purge-failed',
   requeue: 'event_outbox.rs:789-829: a requeue sets a failed event pending, due now; it keeps its attempts, so one more failure fails it again; it posts the stored event (same id) to the destinations that did not take it',
-  perNode: 'event_outbox.rs:1307-1335; config_db/jobs_db.rs: the event log is the node-local jobs DB and the settings are the YAML of this instance; each instance sends the events of the writes it served',
+  perNode: 'config_db/jobs_db.rs (deltaglider_jobs.db, never synced) holds the event log; api/admin/config/write.rs applies the YAML of this instance only; each instance appends and sends the events of the writes it served',
   tick: 'event_delivery.rs:1181-1187: the dispatcher checks every tick_interval (default 10s, at least 1s)',
   timeout: 'event_delivery.rs:450-457: each request has request_timeout (default 5s, at least 500ms)',
   targetRule: 'config_sections.rs:1105-1138, 1176-1179: a webhook needs a url; a Slack destination needs a url or a channel with a bot token, and no headers; delivery is active when on with one valid destination',
-  ifMatch: 'api/admin/config/section_level.rs:198-201, 248: a section GET sends its version as ETag; a PUT with If-Match on an older version is refused (409)',
+  ifMatch: 'api/admin/config/section_level.rs:198-201; api/admin/config/write.rs:412-419: a section GET sends its version (of the whole section, config_sections.rs:1606) as ETag; a PUT with If-Match on an older version is refused (409)',
+  prune: 'event_delivery.rs:907, 946-951, 967-984: a check runs at most 50 rounds of prune_batch rows per prune; prune_batch 0 runs none',
+  envRef: 'config/mod.rs:2745-2756: GET masks the secrets of a destination, but not a ${env:NAME} reference; the file keeps every value as written (config/mod.rs:2645)',
   lastError: 'event_delivery.rs:296-325, 423-425: an error is stored with every URL cut to scheme://host/<redacted>, at most 1000 bytes',
 } as const;
 type Fact = keyof typeof FACTS;
@@ -65,18 +73,13 @@ const holds = (...facts: Fact[]) => facts.forEach((f) => used.add(f));
 /** Facts that no text states, with the reason (a page that says nothing about them cannot be wrong about them). */
 const UNSTATED: Partial<Record<Fact, string>> = {
   queueLoss: 'the page makes no claim on crash loss (the Event Log page shows what was written)',
-  atLeastOnce: 'stated in the destinations caption only as "receivers should ignore a repeated event id" (checked in the page test)',
   order: 'the page makes no claim on order',
-  permanent: 'the page makes no claim on which errors skip the retries',
   tls: 'no TLS setting exists, so the page shows none',
   noTest: 'the page has no Test Delivery action (a cut; reported as a server gap)',
   requeue: 'Requeue lives on the Event Log page, which states it',
   lastError: 'the page shows the server text as it came, cut to 300 characters',
-  success: 'stated in the destinations caption (checked in the page test)',
-  noSignature: 'stated in the destinations caption (checked in the page test)',
   perNode: 'stated in the page caption (checked in the page test)',
   ifMatch: 'checked by the list-edit tests below and the write path, not a text',
-  retry: 'the tuning dialog names the fields; the server clamps them',
   timeout: 'the tuning dialog validates the 500ms minimum',
 };
 
@@ -123,6 +126,7 @@ describe('deliveryView: settings and rows', () => {
     expect(maskedUrl('https://hooks.example.com/?token=abc')).toBe('https://hooks.example.com/…');
     expect(maskedUrl(SECRET_MASK)).toBe('Stored URL');
     expect(maskedUrl('not a url')).toBe('Not a valid URL');
+    expect(maskedUrl('${env:HOOK_URL}')).toBe('URL from environment variable HOOK_URL');
     const all = [hook({ headers: { Authorization: SECRET_MASK } }), slackHook(), slackBot()].flatMap(destinationLines).join('\n');
     expect(all).not.toMatch(/token=abc|__redacted__|secret|xoxb/);
     expect(all).toContain('Headers Authorization (values hidden)');
@@ -222,10 +226,14 @@ describe('deliveryView: what a change does (server facts in each row)', () => {
   // [facts, name, effect, warn, destructive, must contain, must not contain]
   const rows: Array<[Fact[], string, () => { lines: string[]; warn: boolean; destructive: boolean }, boolean, boolean, RegExp[], RegExp[]]> = [
     [['delivered', 'payload', 'byName'], 'a new webhook says where events go and what they hold', () => destinationEffect(null, hook({ name: 'new' }), ctx()), true, false,
-      [/Events that wait in the event log now and new events of every kind of event for every object go to Webhook https:\/\/hooks\.example\.com\/…/, /names the bucket and the key of its object, with its size and ETag/], [/token=abc/]],
+      [/Events that wait in the event log now and new events of every kind of event for every object go to Webhook https:\/\/hooks\.example\.com\/…/, /names its kind, bucket and key; the event of an upload adds its size, storage type and ETag/, /last delivery error, which can name the host of another destination/], [/token=abc/]],
     [['payload'], 'a new destination while delivery is off says nothing is sent', () => destinationEffect(null, hook({ name: 'new' }), ctx({}, { enabled: false })), true, false, [/Delivery is off, so nothing is sent until it is on/], []],
     [['secretsByName', 'payload'], 'a URL to a new host with kept headers says the stored values go there', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'https://evil.example/in', headers: { Authorization: SECRET_MASK } }), ctx()), true, false,
-      [/go to Webhook https:\/\/evil\.example\/… from now, also the events that wait for a retry/, /The stored values of Authorization go to evil\.example too/], []],
+      [/go to Webhook https:\/\/evil\.example\/… from now, also the events that wait for a retry/, /The stored values of Authorization go to https:\/\/evil\.example too\. /], []],
+    [['secretsByName'], 'https to http on the same host with kept headers says the values go unencrypted', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'http://hooks.example.com/dg?token=abc', headers: { Authorization: SECRET_MASK } }), ctx()), true, false,
+      [/The stored values of Authorization go to http:\/\/hooks\.example\.com too, without encryption/], []],
+    [['secretsByName'], 'a new port with kept headers says the values go there', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'https://hooks.example.com:8443/dg', headers: { Authorization: SECRET_MASK } }), ctx()), true, false,
+      [/The stored values of Authorization go to https:\/\/hooks\.example\.com:8443 too/], [/without encryption/]],
     [['secretsByName'], 'a URL on the same host with kept headers names no header leak', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'https://hooks.example.com/other', headers: { Authorization: SECRET_MASK } }), ctx()), true, false,
       [/from now/], [/stored values/]],
     [['secretsByName'], 'a new host with a typed header value names no stored value', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'https://new.example/in', headers: { Authorization: 'Bearer typed' } }), ctx()), true, false,
@@ -247,17 +255,25 @@ describe('deliveryView: what a change does (server facts in each row)', () => {
     [['off', 'append'], 'deleting the last destination stops delivery and says what is lost', () => deleteEffect(hook(), ctx()), true, true,
       [/It is the last destination, so delivery stops/, /never tried are deleted from the next check on \(one every 10s\)/, /retrying event gets its next try/], [/counts as delivered/]],
     [['off', 'append', 'failedStay', 'tick'], 'off with replication off deletes never-tried events at the next check', () => offEffect(ctx()), true, true,
-      [/No event is sent while delivery is off/, /never tried are deleted from the next check on \(one every 10s\), and events of new writes are not kept/, /failed event stays in the Event Log/], []],
+      [/No event is sent while delivery is off/, /never tried are deleted from the next check on \(one every 10s\)/, /Events of new writes are not kept, except for an hour after event-driven replication last read the event log/, /a failed event stays in the Event Log while delivery is off/], [/events of new writes are not kept\. /]],
     [['off', 'append', 'failedStay'], 'off with a replication rule on deletes after replication reads them', () => offEffect(ctx({ replication: { enabled: true, ruleOn: true } })), true, true,
       [/deleted after event-driven replication reads them, and so are the events of new writes/], [/next check on/]],
     [['off', 'append', 'failedStay'], 'off with replication on and no rule keeps what waits but not new events', () => offEffect(ctx({ replication: { enabled: true, ruleOn: false } })), true, false,
-      [/Events of new writes are not kept/, /Events that wait now are kept, except those that event-driven replication read in the last hour/], []],
+      [/Events of new writes are kept only until an hour after event-driven replication last read the event log/, /Events that wait now are kept, except those that event-driven replication read in the last hour/], [/Events of new writes are not kept/]],
     [['off', 'append', 'failedStay'], 'off with replication not known covers each branch', () => offEffect(ctx({ replication: null })), true, true,
       [/deleted when no replication rule reads them/, /kept only while a replication rule reads them/], []],
     [['payload', 'delivered'], 'on names the waiting events and the destinations', () => onEffect(ctx({}, { destinations: [hook(), hook({ name: 'broken', url: '' })] })), true, false,
-      [/Delivery sends the 3 events that wait in the event log, and each new event to the destinations that select it: ci-hook$/m, /bucket and the key/], [/broken/]],
+      [/Delivery sends the 3 events that wait in the event log, and each new event to the destinations that select it: ci-hook$/m, /names its kind, bucket and key/], [/broken/]],
     [['payload'], 'on with nothing waiting', () => onEffect(ctx({ pending: 0 })), true, false, [/^Delivery sends each new event to/], [/wait/]],
-    [['ssrf'], 'allow local says what it opens and that metadata stays refused', () => allowLocalOnEffect(), true, false, [/http:\/\/ URLs and to private and loopback addresses/, /Cloud-metadata addresses stay refused/], []],
+    [['ssrf'], 'allow local says what it opens and what stays refused', () => allowLocalOnEffect(), true, false,
+      [/http:\/\/ URLs, to private and loopback addresses, and to localhost and names that end in \.internal, \.local or \.localdomain/, /Cloud-metadata and link-local addresses stay refused/], []],
+    [['success', 'permanent', 'retry', 'atLeastOnce', 'noSignature', 'delivered'], 'the destinations caption', () => ({ lines: [DESTINATIONS_CAPTION], warn: false, destructive: false }), false, false,
+      [/a webhook or a Slack Incoming Webhook answered with a 2xx status, and a Slack bot token post got "ok": true/, /A redirect counts as a failure/, /gets another try later, until Attempts are used up/, /An error that no retry can fix, such as a refused address or an invalid header, fails the event at once/, /ignore a repeated event id/, /no signature/],
+      [/2xx status;/]],
+    [['prune'], 'a lower count limit says how fast a check prunes', () => tuningEffect({ ...tuningFormOf(settingsOf(undefined)), deliveredMaxRows: '500' }, settingsOf(undefined)), false, false,
+      [/Delivered events over 500 leave the Event Log while delivery is on, at most 5,000 per check/], [/from the next check on/]],
+    [['prune'], 'with Prune Batch 0 a count limit does nothing', () => tuningEffect({ ...tuningFormOf(settingsOf({ prune_batch: 0 })), deliveredMaxRows: '500' }, settingsOf({ prune_batch: 0 })), false, false,
+      [/Prune Batch is 0, so this limit does not apply/], []],
   ];
   test.each(rows)('%j %s', (facts, _name, effect, warn, destructive, must, mustNot) => {
     holds(...facts);
@@ -292,11 +308,79 @@ describe('deliveryView: tuning', () => {
     expect(tuningErrors({ ...f, requestTimeout: '500ms' })).toEqual({});
     expect(tuningErrors({ ...f, requestTimeout: '100ms' }).requestTimeout).toMatch(/500ms/);
     expect(tuningErrors({ ...f, batchSize: '501' }).batchSize).toMatch(/1 to 500/);
-    expect(tuningErrors({ ...f, maxAttempts: '0' }).maxAttempts).toMatch(/1 or more/);
+    expect(tuningErrors({ ...f, maxAttempts: '0' }).maxAttempts).toBe('Enter a whole number from 1 to 1,000,000');
+    expect(tuningErrors({ ...f, maxAttempts: '1000001' }).maxAttempts).toBe('Enter a whole number from 1 to 1,000,000');
+    expect(tuningErrors({ ...f, pruneBatch: '-1' }).pruneBatch).toBe('Enter a whole number from 0 to 4,294,967,295');
     expect(tuningErrors({ ...f, tick: 'soon' }).tick).toMatch(/duration/);
     expect(tuningErrors({ ...f, deliveredRetention: '0s' })).toEqual({});
     expect(tuningPatch({ ...f, maxAttempts: '3', tick: ' 1s ' }, s)).toEqual({ max_attempts: 3, tick_interval: '1s' });
     expect(tuningPatch(f, s)).toEqual({});
+  });
+});
+
+describe('deliveryView: review fixes', () => {
+  test('a stored ${env:NAME} value can be kept; a new one is checked as a URL', () => {
+    holds('envRef');
+    const held = hook({ url: '${env:HOOK_URL}' });
+    expect(destinationErrors(destinationFormOf(held), held, [], false).url).toBeUndefined();
+    expect(destinationErrors({ ...destinationFormOf(null), url: '${env:OTHER}' }, null, [], false).url).toMatch(/http/);
+    const slack = slackHook({ url: '${env:SLACK_URL}' });
+    const f = destinationFormOf(slack);
+    expect(f.slackUrlStored).toBe(false);
+    expect(destinationErrors(f, slack, [], false).slackUrl).toBeUndefined();
+    expect(destinationOf(f).url).toBe('${env:SLACK_URL}');
+    expect(destinationLines(held)[0]).toBe('Webhook URL from environment variable HOOK_URL');
+  });
+
+  test('spaces in a field of a stored secret keep the stored secret; spaces in a new header value are no value', () => {
+    holds('secretsByName');
+    const b = { ...destinationFormOf(slackBot()), botToken: '   ' };
+    expect(destinationOf(b).bot_token).toBe(SECRET_MASK);
+    expect(destinationErrors(b, slackBot(), [], false).botToken).toBeUndefined();
+    const h = destinationFormOf(hook({ headers: { Authorization: SECRET_MASK } }));
+    expect(destinationOf({ ...h, headers: [{ ...h.headers[0], value: '  ' }] }).headers).toEqual({ Authorization: SECRET_MASK });
+    expect(keptSecrets({ ...h, headers: [{ ...h.headers[0], value: '  ' }] })).toEqual(['the value of header Authorization']);
+    const n = { ...destinationFormOf(null), url: 'https://a.example', headers: [{ id: 'x', name: 'X-Key', value: '  ', stored: false }] };
+    expect(destinationErrors(n, null, [], false).headers).toMatch(/Enter a value/);
+  });
+
+  test('without Allow Local Receivers the form refuses what the server refuses', () => {
+    holds('ssrf');
+    const errs = (url: string, allow = false) => destinationErrors({ ...destinationFormOf(null), url }, null, [], allow).url;
+    for (const u of ['http://hooks.example.com/x', 'https://localhost/x', 'https://127.0.0.1:8080/x', 'https://10.1.2.3/x', 'https://192.168.1.4/x', 'https://172.20.0.1/x', 'https://[::1]/x', 'https://svc.internal/x', 'https://printer.local/x'])
+      expect(errs(u), u).toMatch(/Allow Local Receivers/);
+    expect(errs('https://hooks.example.com/x')).toBeUndefined();
+    expect(errs('https://172.32.0.1/x')).toBeUndefined();
+    expect(errs('https://localhost/x', true)).toBeUndefined();
+  });
+
+  test('the destinations that need Allow Local Receivers, by name', () => {
+    holds('ssrf');
+    const list = [hook(), hook({ name: 'lan', url: 'http://10.0.0.5/hook' }), slackHook(), slackHook({ name: 'local-slack', url: 'https://localhost/slack' }), slackBot()];
+    expect(localReceivers(list)).toEqual(['lan', 'local-slack']);
+  });
+
+  test('a server text loses the path and query of every URL in it', () => {
+    holds('secretsFields');
+    expect(scrubUrls('event_delivery.destinations[ops].url "http://hooks.slack.com/services/T0/B0/XYZ" is refused')).toBe('event_delivery.destinations[ops].url "http://hooks.slack.com/…" is refused');
+    expect(scrubUrls('no url here')).toBe('no url here');
+  });
+
+  test('a list edit that no longer applies names its reason', () => {
+    holds('byName');
+    const a = hook();
+    const taken = [a, hook({ name: 'webhook', url: 'https://c.example/' })];
+    expect(whyNotApplied(taken, null, hook({ name: 'webhook' }))).toBe('Another destination named webhook exists now, so nothing was saved. Choose another name');
+    expect(whyNotApplied(taken, a, hook({ name: 'webhook' }))).toBe('Another destination named webhook exists now, so nothing was saved. Choose another name');
+    expect(whyNotApplied([], a, a)).toBe('The destination changed or was removed in the meantime, so nothing was saved');
+  });
+
+  test('the Send Events subtitle says what the server does', () => {
+    holds('targetRule');
+    expect(sendSubtitle({ enabled: true, destinations: [hook()] })).toBe('Events go to the destinations that select them');
+    expect(sendSubtitle({ enabled: true, destinations: [hook({ url: '' })] })).toBe('No destination has a receiver, so no event is sent');
+    expect(sendSubtitle({ enabled: false, destinations: [hook()] })).toBe('No event is sent');
+    expect(sendSubtitle({ enabled: false, destinations: [] })).toBe('Add a destination first');
   });
 });
 

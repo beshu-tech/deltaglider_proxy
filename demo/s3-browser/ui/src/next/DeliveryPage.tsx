@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigConflictError, deliveryStateOf, getSectionVersioned, type StorageSectionBody } from '../adminApi';
 import { applySection } from '../applySection';
 import type { EventDeliveryWire } from '../components/webhookDeliveryPayload';
-import { isSessionExpired } from '../errorHandling';
+import { ApiError, isSessionExpired } from '../errorHandling';
 import { useEventOutboxSummary } from '../queries/eventOutbox';
 import { qk } from '../queries/keys';
 import { ActionRow, BoxedGroup, ButtonRow, EmptyRow, LinkRow, PropertyRow, SwitchRow } from '../kit/BoxedList';
@@ -16,18 +16,24 @@ import { useToast } from '../kit/toastContext';
 import { DestinationDialog, TuningDialog } from './DeliveryDialogs';
 import {
   allowLocalOnEffect,
+  DESTINATIONS_CAPTION,
   deleteEffect,
   destinationLines,
   hasTarget,
+  localReceivers,
   offEffect,
   onEffect,
+  scrubUrls,
+  sendSubtitle,
   settingsOf,
   shortError,
   tuningPatch,
   tuningSummary,
+  whyNotApplied,
   withDestination,
   withoutDestination,
   type DeliveryContext,
+  type DeliverySettings,
   type Destination,
   type Effect,
   type ReplicationFacts,
@@ -35,7 +41,7 @@ import {
 import { failureText } from './errorText';
 import { deliveryText } from './eventLogView';
 import { leafCaption, settingsHref } from './settingsNav';
-import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
+import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList, type WriteAnswer } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
@@ -49,8 +55,25 @@ const ADVANCED_KEY = [...qk.config(), 'section', 'advanced'] as const;
 const STORAGE_KEY = [...qk.config(), 'section', 'storage'] as const;
 const PATH = 'integrations/event-delivery';
 
-const GONE = 'The destination changed or was removed in the meantime, so nothing was saved';
-const CHANGED = 'The delivery settings changed in another tab or by another admin, so nothing was saved. Look again, then retry';
+const CHANGED = 'The advanced settings changed in another tab or by another admin, so nothing was saved. Look again, then retry';
+const TUNING_CHANGED = 'The advanced settings changed in another tab or by another admin, so nothing was saved. Cancel, open Delivery Tuning again, then retry';
+const LOST = 'The proxy did not answer, so the change may have been saved. Look at the settings, then retry if needed';
+
+/** No answer came: a network failure or a gateway error. The write may have been stored. */
+const isLost = (e: unknown) => e instanceof TypeError || (e instanceof DOMException && e.name === 'AbortError') || (e instanceof ApiError && (e.status === 502 || e.status === 504));
+
+/** A failure as the page may show it: server texts can echo a stored Slack URL, so every URL is cut to its host. */
+function shownError(e: unknown, changed: string): unknown {
+  if (isSessionExpired(e)) return e;
+  if (e instanceof ConfigConflictError || e instanceof ListChangedError) return new Error(changed);
+  if (isLost(e)) return new Error(LOST);
+  if (e instanceof ApiError) return new ApiError(scrubUrls(e.message), e.status, e.code, e.detail === undefined ? undefined : scrubUrls(e.detail), e.reason);
+  if (e instanceof Error) return new Error(scrubUrls(e.message));
+  return e;
+}
+
+/** A refusal in an answer, with its URLs cut. */
+const shownAnswer = <A extends WriteAnswer | void>(answer: A): A => (answer && answer.ok === false && answer.error ? { ...answer, error: scrubUrls(answer.error) } : answer);
 
 /** What the storage section says of event-driven replication, the other reader of the event log. */
 function replicationFacts(body: StorageSectionBody | null | undefined): ReplicationFacts | null {
@@ -68,10 +91,9 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
   const storage = useQuery({ queryKey: STORAGE_KEY, queryFn: () => getSectionVersioned<StorageSectionBody | null>('storage'), retry: false });
   const outbox = useEventOutboxSummary();
   const [edit, setEdit] = useState<{ held: Destination | null } | null>(null);
-  const [tuning, setTuning] = useState(false);
+  // What Delivery Tuning started from: its save compares with these settings and sends this version.
+  const [tuning, setTuning] = useState<{ settings: DeliverySettings; version: string | null } | null>(null);
   const [ask, setAsk] = useState<Ask>(null);
-  // One write at a time: the next one starts from the list the last one left.
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   const expired = isSessionExpired(advanced.error);
   useEffect(() => {
@@ -84,18 +106,20 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
   const pending = outbox.data ? outbox.data.counts.pending : null;
   const ctx: DeliveryContext = { settings, pending, replication: replicationFacts(storage.data?.body) };
 
-  /** One part of the settings, sent alone with the version the page shows; then the reads again. */
-  const applyPart = async (patch: EventDeliveryWire) => {
-    const answer = await applySection(qc, 'advanced', { event_delivery: patch }, data?.version ?? null).catch((e: unknown) => {
-      if (e instanceof ConfigConflictError) return null;
-      throw e;
-    });
-    await done();
-    if (answer === null) throw new Error(CHANGED);
-    return answer;
+  /** One part of the settings, sent alone with `version`; then the reads again, also after a failure. */
+  const applyPart = async (patch: EventDeliveryWire, version: string | null, changed = CHANGED) => {
+    try {
+      return shownAnswer(await applySection(qc, 'advanced', { event_delivery: patch }, version));
+    } catch (e) {
+      throw shownError(e, changed);
+    } finally {
+      await done();
+    }
   };
-  const enabledSetting = useInstantSetting(settings.enabled, page, (value: boolean) => applyPart({ enabled: value }), `The proxy did not turn delivery ${settings.enabled ? 'off' : 'on'}`);
-  const localSetting = useInstantSetting(settings.allowLocal, page, (value: boolean) => applyPart({ allow_local: value }), 'The proxy did not change the address rule');
+  // The version in the cache when the write starts: a toast Retry runs after a refetch and must send the new one.
+  const shownVersion = () => qc.getQueryData<{ version: string | null }>(ADVANCED_KEY)?.version ?? null;
+  const enabledSetting = useInstantSetting(settings.enabled, page, (value: boolean) => applyPart({ enabled: value }, shownVersion()), `The proxy did not turn delivery ${settings.enabled ? 'off' : 'on'}`);
+  const localSetting = useInstantSetting(settings.allowLocal, page, (value: boolean) => applyPart({ allow_local: value }, shownVersion()), 'The proxy did not change the address rule');
 
   const heading = (
     <header className="next-pagehead">
@@ -120,24 +144,19 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
 
   const destinations = settings.destinations;
   const target = sectionListTarget<Destination[], AdvancedBody>(qc, 'advanced', (body) => body?.event_delivery?.destinations ?? [], (list) => ({ event_delivery: { destinations: list } }));
-  /** A list write from the list the page shows: a change elsewhere refuses it, the page reads again and the user looks again. */
-  const saveList = async (change: (cur: Destination[]) => Destination[] | null, saved: string): Promise<void> => {
-    const run = queue.current.then(async () => {
-      const answer = await writeList(target, { value: destinations, version: data.version }, change).catch((e: unknown) => {
-        if (e instanceof ListChangedError || e instanceof EditGoneError) return e;
-        throw e;
-      });
+  /**
+   * A list write from the list the page shows, with its version: a change elsewhere refuses it, the page reads
+   * again and the user looks again. Each write sits behind a dialog, so two never overlap.
+   */
+  const saveList = async (change: (cur: Destination[]) => Destination[] | null, saved: string, gone: () => string): Promise<void> => {
+    try {
+      page.report(await writeList(target, { value: destinations, version: data.version }, change));
+    } catch (e) {
+      throw e instanceof EditGoneError ? new Error(gone()) : shownError(e, CHANGED);
+    } finally {
       await done();
-      if (answer instanceof ListChangedError) throw new Error(CHANGED);
-      if (answer instanceof EditGoneError) {
-        toast({ title: GONE });
-        return;
-      }
-      page.report(answer);
-      toast({ title: saved });
-    });
-    queue.current = run.catch(() => undefined);
-    await run;
+    }
+    toast({ title: saved });
   };
 
   /** Work that answers a sentence on failure, for a confirmation. */
@@ -155,6 +174,12 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
   };
 
   const live = destinations.some(hasTarget);
+  const needLocal = localReceivers(destinations);
+  const localSubtitle = !localSetting.value
+    ? 'Only https:// URLs on public addresses'
+    : needLocal.length > 0
+      ? `${needLocal.join(', ')} ${needLocal.length === 1 ? 'posts' : 'post'} to http:// or a local address: change or remove ${needLocal.length === 1 ? 'it' : 'them'} before you turn this off`
+      : 'URLs on http:// and on private and loopback addresses are allowed. Cloud-metadata and link-local addresses stay refused';
   const setEnabled = (value: boolean) =>
     setAsk(
       value
@@ -174,7 +199,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
       verb: 'Delete',
       busy: 'Deleting…',
       effect: deleteEffect(d, ctx),
-      work: () => attempt(() => saveList((cur) => withoutDestination(cur, d), `Destination ${d.name} deleted`), 'The proxy did not delete the destination'),
+      work: () => attempt(() => saveList((cur) => withoutDestination(cur, d), `Destination ${d.name} deleted`, () => whyNotApplied(destinations, d, d)), 'The proxy did not delete the destination'),
     });
   const confirm = async (): Promise<string | null> => {
     if (!ask) return null;
@@ -207,7 +232,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
       <BoxedGroup>
         <SwitchRow
           title="Send Events"
-          subtitle={enabledSetting.value ? 'Events go to the destinations that select them' : live ? 'No event is sent' : 'Add a destination first'}
+          subtitle={sendSubtitle({ enabled: enabledSetting.value, destinations })}
           isSelected={enabledSetting.value}
           isDisabled={!enabledSetting.value && !live}
           isPending={enabledSetting.isPending}
@@ -216,19 +241,20 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
         />
         <SwitchRow
           title="Allow Local Receivers"
-          subtitle={localSetting.value ? 'URLs on http:// and on private and loopback addresses are allowed. Cloud-metadata addresses stay refused' : 'Only https:// URLs on public addresses'}
+          subtitle={localSubtitle}
           isSelected={localSetting.value}
+          isDisabled={localSetting.value && needLocal.length > 0}
           isPending={localSetting.isPending}
           status={localSetting.status}
           onChange={setLocal}
         />
-        <ButtonRow title="Delivery Tuning" subtitle={tuningSummary(settings)} onPress={() => setTuning(true)} />
+        <ButtonRow title="Delivery Tuning" subtitle={tuningSummary(settings)} onPress={() => setTuning({ settings, version: data.version })} />
       </BoxedGroup>
 
       <BoxedGroup
         level={2}
         title="Destinations"
-        caption="A webhook gets a POST of the deltaglider.event.v1 JSON of each event; Slack gets a message. An event counts as delivered when every destination that selects it answered with a 2xx status; a redirect counts as a failure, and a failed post gets another try later. Receivers should ignore a repeated event id. Requests carry no signature: to let a receiver check them, add a header such as Authorization"
+        caption={DESTINATIONS_CAPTION}
       >
         {destinations.length === 0 && <EmptyRow>No destinations</EmptyRow>}
         {destinations.map((d) => (
@@ -265,25 +291,25 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
           onClose={() => setEdit(null)}
           onSessionExpired={onSessionExpired}
           save={async (next) => {
-            await saveList((cur) => withDestination(cur, held, next), held ? `Destination ${next.name} saved` : `Destination ${next.name} added`);
+            await saveList((cur) => withDestination(cur, held, next), held ? `Destination ${next.name} saved` : `Destination ${next.name} added`, () => whyNotApplied(destinations, held, next));
             setEdit(null);
           }}
         />
       )}
       {tuning && (
         <TuningDialog
-          settings={settings}
-          onClose={() => setTuning(false)}
+          settings={tuning.settings}
+          onClose={() => setTuning(null)}
           onSessionExpired={onSessionExpired}
           save={async (form) => {
-            const patch = tuningPatch(form, settings);
+            const patch = tuningPatch(form, tuning.settings);
             if (Object.keys(patch).length > 0) {
-              const answer = await applyPart(patch);
+              const answer = await applyPart(patch, tuning.version, TUNING_CHANGED);
               throwIfRefused(answer, 'The proxy did not save the settings');
               page.report(answer);
               toast({ title: 'Delivery tuning saved' });
             }
-            setTuning(false);
+            setTuning(null);
           }}
         />
       )}
