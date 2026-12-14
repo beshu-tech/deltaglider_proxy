@@ -597,3 +597,100 @@ async fn s3_client_deletes_stay_immediate() {
         .unwrap();
     assert_eq!(status["bulk"], json!([]), "no job: {status}");
 }
+
+/// The version check on the S3 backend (MinIO): a plain and a multipart
+/// object listed as they are go; a same-bytes rewrite is kept (#216).
+#[tokio::test]
+async fn on_s3_the_version_check_matches_plain_and_multipart_objects() {
+    skip_unless_minio!();
+    let server = TestServer::s3().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let http = server.http();
+    let s3 = server.s3_client().await;
+    let dir = format!("vc-{}", unix_now());
+    let (plain, multi, same) = (
+        format!("{dir}/a.txt"),
+        format!("{dir}/m.bin"),
+        format!("{dir}/s.txt"),
+    );
+    put(&http, &ep, &bucket, &plain, b"plain".to_vec()).await;
+    put(&http, &ep, &bucket, &same, b"same".to_vec()).await;
+    let upload_id = s3
+        .create_multipart_upload()
+        .bucket(&bucket)
+        .key(&multi)
+        .send()
+        .await
+        .unwrap()
+        .upload_id()
+        .unwrap()
+        .to_string();
+    let part = s3
+        .upload_part()
+        .bucket(&bucket)
+        .key(&multi)
+        .upload_id(&upload_id)
+        .part_number(1)
+        .body(aws_sdk_s3::primitives::ByteStream::from(
+            b"multipart".to_vec(),
+        ))
+        .send()
+        .await
+        .unwrap()
+        .e_tag()
+        .unwrap()
+        .to_string();
+    s3.complete_multipart_upload()
+        .bucket(&bucket)
+        .key(&multi)
+        .upload_id(&upload_id)
+        .multipart_upload(
+            aws_sdk_s3::types::CompletedMultipartUpload::builder()
+                .parts(
+                    aws_sdk_s3::types::CompletedPart::builder()
+                        .part_number(1)
+                        .e_tag(part)
+                        .build(),
+                )
+                .build(),
+        )
+        .send()
+        .await
+        .unwrap();
+    // What the browser sends: the ETag and LastModified of the listing.
+    let page = s3
+        .list_objects_v2()
+        .bucket(&bucket)
+        .prefix(format!("{dir}/"))
+        .send()
+        .await
+        .unwrap();
+    let mut etags = serde_json::Map::new();
+    let mut modified = serde_json::Map::new();
+    for o in page.contents() {
+        let key = o.key().unwrap().to_string();
+        etags.insert(key.clone(), json!(o.e_tag().unwrap()));
+        modified.insert(key, json!(o.last_modified().unwrap().to_millis().unwrap()));
+    }
+    assert_eq!(etags.len(), 3, "{etags:?}");
+    assert!(
+        etags[&multi].as_str().unwrap().contains('-'),
+        "a multipart ETag: {etags:?}"
+    );
+    let admin = admin_http_client(&ep).await;
+    let (id, _) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": [plain, multi, same], "etags": etags, "modified": modified, "delay_secs": 2, "expected": 3 }),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    put(&http, &ep, &bucket, &same, b"same".to_vec()).await;
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    assert_eq!(etag_of(&http, &ep, &bucket, &plain).await, None, "{job}");
+    assert_eq!(etag_of(&http, &ep, &bucket, &multi).await, None, "{job}");
+    assert!(etag_of(&http, &ep, &bucket, &same).await.is_some(), "{job}");
+    assert_eq!(job["job"]["objects_done"], 2, "{job}");
+    assert_eq!(job["job"]["objects_skipped_changed"], 1, "{job}");
+}

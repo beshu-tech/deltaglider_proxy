@@ -583,6 +583,15 @@ pub(crate) async fn start_delete_job(
             )));
         }
     }
+    // An S3 LIST shows the backend's LastModified; the filesystem shows `created_at`.
+    let listed_backend_time = matches!(
+        state
+            .config
+            .read()
+            .await
+            .effective_backend_for_bucket(&bucket),
+        Some((_, crate::config::BackendConfig::S3 { .. }))
+    );
     let params = DeleteParams {
         prefixes: req.prefixes.iter().map(|p| p.to_string()).collect(),
         keys: req.keys.iter().map(|k| k.to_string()).collect(),
@@ -590,6 +599,7 @@ pub(crate) async fn start_delete_job(
         expected: req.expected,
         etags: req.etags,
         modified: req.modified,
+        listed_backend_time,
     };
     let not_before = (req.delay_secs > 0)
         .then(|| crate::config_db::job_store::current_unix_seconds() + req.delay_secs as i64);
@@ -914,6 +924,10 @@ pub(crate) async fn run_bulk_delete(
                             crate::maintenance::delete::same_version(
                                 &stored.etag(),
                                 stored.created_at.timestamp_millis(),
+                                stored
+                                    .stored_last_modified
+                                    .filter(|_| seen.backend_time)
+                                    .map(|t| t.timestamp()),
                                 etag.as_deref(),
                                 modified,
                             )

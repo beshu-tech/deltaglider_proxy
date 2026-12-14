@@ -74,6 +74,9 @@ pub struct DeleteParams {
     /// object written again with the same bytes has the same ETag, not this.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub modified: std::collections::BTreeMap<String, i64>,
+    /// The bucket's LIST shows the backend's LastModified (S3), not `created_at`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listed_backend_time: bool,
 }
 
 impl DeleteParams {
@@ -82,6 +85,7 @@ impl DeleteParams {
         Seen {
             etags: &self.etags,
             modified: &self.modified,
+            backend_time: self.listed_backend_time,
         }
     }
 }
@@ -92,6 +96,8 @@ impl DeleteParams {
 pub struct Seen<'a> {
     pub etags: &'a std::collections::BTreeMap<String, String>,
     pub modified: &'a std::collections::BTreeMap<String, i64>,
+    /// The listed times are the backend's LastModified (S3).
+    pub backend_time: bool,
 }
 
 impl Seen<'static> {
@@ -104,6 +110,7 @@ impl Seen<'static> {
         Seen {
             etags: &ETAGS,
             modified: &MODIFIED,
+            backend_time: false,
         }
     }
 }
@@ -118,15 +125,20 @@ impl Seen<'_> {
 }
 
 /// Pure: whether the stored object is the version the browser saw: the
-/// same ETag and the same LastModified (to the millisecond a listing shows).
+/// same ETag and the same LastModified. A listing shows `created_at` (to
+/// the millisecond), or on S3 the backend's LastModified, which a HEAD
+/// gives only to the second (`stored_backend_secs`).
 pub fn same_version(
     stored_etag: &str,
     stored_modified_ms: i64,
+    stored_backend_secs: Option<i64>,
     seen_etag: Option<&str>,
     seen_modified_ms: Option<i64>,
 ) -> bool {
     seen_etag.is_none_or(|seen| same_etag(stored_etag, seen))
-        && seen_modified_ms.is_none_or(|seen| seen == stored_modified_ms)
+        && seen_modified_ms.is_none_or(|seen| {
+            seen == stored_modified_ms || stored_backend_secs == Some(seen.div_euclid(1000))
+        })
 }
 
 /// Pure: whether a stored ETag is the one the browser saw. Quotes and a
@@ -528,6 +540,7 @@ mod tests {
                 expected: 3,
                 etags: [("b.txt".to_string(), "\"abc\"".to_string())].into(),
                 modified: [("b.txt".to_string(), 1_700_000_000_123)].into(),
+                listed_backend_time: true,
             };
             assert_eq!(
                 parse_params(&serde_json::to_string(&p).unwrap()).unwrap(),
@@ -552,23 +565,45 @@ mod tests {
     #[test]
     fn a_version_needs_the_etag_and_the_modified_time() {
         let t = 1_700_000_000_123;
-        assert!(same_version("\"abc\"", t, Some("abc"), Some(t)));
+        assert!(same_version("\"abc\"", t, None, Some("abc"), Some(t)));
         assert!(
-            !same_version("\"abc\"", t + 1, Some("abc"), Some(t)),
+            !same_version("\"abc\"", t + 1, None, Some("abc"), Some(t)),
             "rewritten"
         );
         assert!(
-            !same_version("\"abd\"", t, Some("abc"), Some(t)),
+            !same_version("\"abd\"", t, None, Some("abc"), Some(t)),
             "other bytes"
         );
         assert!(
-            same_version("\"abc\"", t, Some("abc"), None),
+            same_version("\"abc\"", t, None, Some("abc"), None),
             "no time seen"
         );
-        assert!(same_version("\"abc\"", t, None, Some(t)), "no ETag seen");
         assert!(
-            !same_version("\"abc\"", t, Some(""), Some(t)),
+            same_version("\"abc\"", t, None, None, Some(t)),
+            "no ETag seen"
+        );
+        assert!(
+            !same_version("\"abc\"", t, None, Some(""), Some(t)),
             "an empty ETag never matches"
+        );
+        // S3: the listing shows the backend time (ms); the HEAD has it to the second.
+        let backend = 1_700_000_005_456;
+        assert!(same_version(
+            "\"abc\"",
+            t,
+            Some(1_700_000_005),
+            Some("abc"),
+            Some(backend)
+        ));
+        assert!(
+            !same_version(
+                "\"abc\"",
+                t,
+                Some(1_700_000_006),
+                Some("abc"),
+                Some(backend)
+            ),
+            "rewritten on S3"
         );
     }
 

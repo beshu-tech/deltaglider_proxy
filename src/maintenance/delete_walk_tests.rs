@@ -73,6 +73,7 @@ impl Env {
             expected: 0,
             etags: Default::default(),
             modified: Default::default(),
+            listed_backend_time: false,
         };
         let db = self.db.lock().await;
         let id = db

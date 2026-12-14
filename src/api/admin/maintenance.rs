@@ -850,6 +850,7 @@ mod delete_view_tests {
                 expected: 0,
                 etags: Default::default(),
                 modified: Default::default(),
+                listed_backend_time: false,
             })
             .unwrap(),
         );
