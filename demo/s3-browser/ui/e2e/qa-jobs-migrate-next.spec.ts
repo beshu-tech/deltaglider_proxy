@@ -7,9 +7,13 @@
  *    object reads back byte-identical from the target backend.
  * 2. A migrate that the server refuses (a destination that holds the safety
  *    copy) shows the refusal in the dialog and changes nothing.
- * 3. A stop before the switch-over leaves the bucket where it was, bytes intact.
+ * 3. A stop before the switch-over leaves the bucket where it was, bytes intact, and no copy on the target.
+ * 4. A move from an encrypting backend to a plaintext one needs the acknowledgement and sends
+ *    the downgrade confirmation; the copies on the target are plaintext.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
+import { join } from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
 import { S3Client, CreateBucketCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -20,6 +24,8 @@ const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const SOURCE = 'local-disk';
 const TARGET = process.env.QA_MIGRATE_TARGET ?? 'qa-target';
 const RUN = Date.now().toString(36);
+const DATA_DIR = process.env.QA_DATA_DIR ?? '';
+const TARGET_DIR = process.env.QA_TARGET_DIR ?? '';
 
 test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
@@ -94,6 +100,13 @@ async function migrateJobs(page: Page, bucket: string): Promise<JobLite[]> {
   return ((await res.json()) as { jobs: JobLite[] }).jobs.filter((j) => j.kind === 'migrate' && j.name === bucket);
 }
 
+/** Every file of `bucket` in the data dir of the target backend (none when the dir is absent). */
+function targetFiles(bucket: string): string[] {
+  const dir = join(TARGET_DIR, bucket);
+  if (!existsSync(dir)) return [];
+  return (readdirSync(dir, { recursive: true, withFileTypes: true }) as Dirent[]).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+}
+
 async function backendOf(page: Page, bucket: string): Promise<string | null | undefined> {
   const body = (await (await page.request.get('/_/api/admin/buckets')).json()) as { buckets: { name: string; backend_name?: string | null }[] };
   return body.buckets.find((b) => b.name === bucket)?.backend_name;
@@ -108,7 +121,7 @@ async function openBucket(page: Page, bucket: string) {
 }
 
 /** Opens Migrate Bucket, picks `target`, presses Migrate Bucket; returns the one POST it sent. */
-async function startMigrate(page: Page, bucket: string, target: string) {
+async function startMigrate(page: Page, bucket: string, target: string, ack = false) {
   const open = page.getByRole('button', { name: 'Migrate Bucket…' });
   await expect(open).toBeEnabled({ timeout: 30_000 });
   await open.click();
@@ -118,6 +131,11 @@ async function startMigrate(page: Page, bucket: string, target: string) {
   page.on('request', (r) => {
     if (r.method() === 'POST' && new URL(r.url()).pathname === '/_/api/admin/jobs') posts.push({ body: r.postDataJSON(), headers: r.headers() });
   });
+  if (ack) {
+    // A move to plaintext: nothing is sent before the acknowledgement.
+    await expect(dialog.getByRole('button', { name: 'Migrate Bucket' })).toBeDisabled();
+    await dialog.locator('label.kit-row').filter({ has: page.getByRole('checkbox', { name: new RegExp(`copies on ${target} are stored unencrypted`) }) }).click();
+  }
   const sent = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/_/api/admin/jobs');
   await dialog.getByRole('button', { name: 'Migrate Bucket' }).click();
   const response = await sent;
@@ -154,6 +172,7 @@ test('Migrate Bucket: the classic request; every object byte-identical on the ta
   const refused = await startMigrate(page, bucket, SOURCE);
   expect(refused.response.status()).toBe(409);
   await expect(refused.dialog.getByText(/^The migration did not start\./)).toBeVisible();
+  await expect(refused.dialog.getByRole('alert')).toContainText('To go on, turn on “Make the destination an exact mirror of the source” in Options');
   await expect(refused.dialog).toBeVisible();
   expect(refused.posts).toHaveLength(1);
   await refused.dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -181,16 +200,62 @@ test('Stop Migration before the switch-over: the bucket stays, bytes intact', as
   expect(response.status(), await response.text()).toBeLessThan(300);
   const group = page.getByRole('heading', { level: 2, name: `Migration to ${TARGET}` });
   await expect(group).toBeVisible({ timeout: 15_000 });
+  // Stop on a job state, not a time: the copy runs and has copies on the target.
+  await expect.poll(async () => {
+    const job = (await migrateJobs(page, bucket))[0];
+    return job?.status === 'running' && job.phase === 'copy' && targetFiles(bucket).length > 0;
+  }, { timeout: 60_000, intervals: [100] }).toBe(true);
   await page.getByRole('button', { name: 'Stop Migration…' }).click();
   const ask = page.getByRole('alertdialog', { name: `Stop the Migration of ${bucket}?` });
   const cancel = page.waitForResponse((r) => r.request().method() === 'POST' && /\/_\/api\/admin\/jobs\/.+\/cancel$/.test(new URL(r.url()).pathname));
   await ask.getByRole('button', { name: 'Stop Migration' }).click();
   expect((await cancel).ok()).toBe(true);
 
+  // 'cancelled' comes after the unwind (migrate.rs): the copies on the target are gone by then.
   await expect.poll(async () => (await migrateJobs(page, bucket))[0]?.status, { timeout: 90_000, intervals: [500] }).toBe('cancelled');
   expect(await backendOf(page, bucket)).not.toBe(TARGET);
+  expect(targetFiles(bucket), 'no copy stays on the target after a stop').toEqual([]);
   await expect(page.getByRole('heading', { level: 2, name: 'Last Job' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'Migrate Bucket…' })).toBeEnabled();
   expect(await snapshot(bucket)).toEqual(expected);
+  expect(errors).toEqual([]);
+});
+
+test('A move to a plaintext backend: the acknowledgement, the confirmation header, plaintext copies', async ({ page }) => {
+  expect(DATA_DIR && TARGET_DIR, 'QA_DATA_DIR and QA_TARGET_DIR name the data dirs of the two backends').toBeTruthy();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const bucket = `qa-md-${RUN}`;
+  const marker = 'QA-PLAINTEXT-MARKER-0123456789';
+  const objects: Record<string, Buffer> = {};
+  for (let i = 0; i < 10; i++) objects[`photo-${i}.jpg`] = Buffer.from(`${marker} ${i} `.repeat(200));
+
+  // The source backend encrypts every bucket that inherits from it.
+  const login = await page.request.post('/_/api/admin/login', { data: { password: PASSWORD }, headers: { Origin: BASE } });
+  expect(login.ok()).toBe(true);
+  const section = (await (await page.request.get('/_/api/admin/config/section/storage')).json()) as { backends: Array<Record<string, unknown>> };
+  const backends = section.backends.map((b) => (b.name === SOURCE ? { ...b, encryption: { mode: 'aes256-gcm-proxy', key: randomBytes(32).toString('hex') } } : b));
+  const enc = await page.request.put('/_/api/admin/config/section/storage', { headers: { Origin: BASE }, data: { backends } });
+  expect(enc.ok(), await enc.text()).toBe(true);
+  await put(bucket, objects);
+  for (const key of Object.keys(objects)) expect(readFileSync(join(DATA_DIR, bucket, 'deltaspaces', key)).includes(marker), `${key} is ciphertext on ${SOURCE}`).toBe(false);
+  const expected = Object.fromEntries(Object.entries(objects).map(([k, v]) => [k, sha(v)]));
+
+  // The server requires the confirmation: without the header, nothing starts.
+  const bare = await page.request.post('/_/api/admin/jobs', { headers: { Origin: BASE }, data: { kind: 'migrate', params: { bucket, target_backend: TARGET, delete_source: false, target: 'empty' } } });
+  expect(bare.status(), await bare.text()).toBe(400);
+  expect(await migrateJobs(page, bucket)).toEqual([]);
+
+  await openBucket(page, bucket);
+  const { response, posts } = await startMigrate(page, bucket, TARGET, true);
+  expect(response.status(), await response.text()).toBeLessThan(300);
+  expect(posts).toHaveLength(1);
+  expect(posts[0].body).toEqual({ kind: 'migrate', params: { bucket, target_backend: TARGET, delete_source: false, target: 'empty' } });
+  expect(posts[0].headers['x-dgp-confirm-encryption-downgrade']).toBe(bucket);
+
+  await expect.poll(async () => (await migrateJobs(page, bucket))[0]?.status, { timeout: 90_000, intervals: [500] }).toBe('completed');
+  expect(await backendOf(page, bucket)).toBe(TARGET);
+  expect(await snapshot(bucket)).toEqual(expected);
+  for (const key of Object.keys(objects)) expect(readFileSync(join(TARGET_DIR, bucket, 'deltaspaces', key)).includes(marker), `${key} is plaintext on ${TARGET}`).toBe(true);
   expect(errors).toEqual([]);
 });

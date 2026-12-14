@@ -5,7 +5,7 @@
  *
  * A bucket with its own key gets a new key (the old one stays as a legacy
  * key), then Re-Encrypt Bucket from the bucket page sends the classic request.
- * After the job every object reads back byte-identical and stays ciphertext at rest.
+ * The job completes; with the old key removed, every object reads back byte-identical and stays ciphertext at rest.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -57,6 +57,20 @@ async function effective(page: Page): Promise<Record<string, unknown>> {
   return list.buckets.find((b) => b.name === BUCKET)!.effective_encryption;
 }
 
+async function reencryptJobs(page: Page): Promise<Array<{ status: string; progress: { failed: number } }>> {
+  const all = ((await (await page.request.get('/_/api/admin/jobs')).json()) as { jobs: Array<{ kind: string; scope: { bucket: string }; status: string; progress: { failed: number } }> }).jobs;
+  return all.filter((j) => j.kind === 'reencrypt' && j.scope.bucket === BUCKET);
+}
+
+/** The classic Clear Legacy Key request: the block's legacy fields nulled, with the key-removal confirmation. */
+async function removeLegacyKey(page: Page, legacyId: string) {
+  const res = await page.request.put('/_/api/admin/config/section/storage', {
+    headers: { Origin: BASE, 'X-DGP-Confirm-Key-Removal': legacyId },
+    data: { buckets: { [BUCKET]: { backend: BACKEND, encryption: { legacy_key: null, legacy_key_id: null } } } },
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+}
+
 const activeJob = async (page: Page) => ((await (await page.request.get(`/_/api/admin/jobs/bucket/${BUCKET}`)).json()) as { active: unknown }).active;
 
 test('Re-Encrypt Bucket: the classic request; every object reads back and stays ciphertext', async ({ page }) => {
@@ -80,7 +94,7 @@ test('Re-Encrypt Bucket: the classic request; every object reads back and stays 
   await expect(page.getByRole('heading', { level: 1, name: BUCKET })).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Re-Encrypt Bucket…' }).click({ timeout: 30_000 });
   const dialog = page.getByRole('dialog', { name: `Re-Encrypt Bucket ${BUCKET}` });
-  await expect(dialog.getByText(/Objects stored before stay under the older key/)).toBeVisible();
+  await expect(dialog.getByText(/Objects stored before stay encrypted under the older key/)).toBeVisible();
   const posts: unknown[] = [];
   page.on('request', (r) => {
     if (r.method() === 'POST' && new URL(r.url()).pathname === '/_/api/admin/jobs') posts.push({ body: r.postDataJSON(), confirm: Object.keys(r.headers()).filter((h) => h.startsWith('x-dgp-')) });
@@ -92,8 +106,14 @@ test('Re-Encrypt Bucket: the classic request; every object reads back and stays 
   expect(posts).toEqual([{ body: { kind: 'reencrypt', params: { buckets: [BUCKET] } }, confirm: [] }]);
   await expect(page.getByText(`Re-encryption of ${BUCKET} started`)).toBeVisible();
 
-  await expect.poll(() => activeJob(page), { timeout: 60_000, intervals: [500] }).toBeNull();
+  // The job must complete: objects are ciphertext before and after, so only its status and the old key's removal prove the rewrite.
+  await expect.poll(async () => (await reencryptJobs(page))[0]?.status, { timeout: 60_000, intervals: [500] }).toBe('completed');
+  expect((await reencryptJobs(page))[0]).toMatchObject({ progress: { failed: 0 } });
   await expect(page.getByRole('heading', { level: 2, name: 'Last Job' })).toBeVisible({ timeout: 15_000 });
+  // Without the old key, every object still reads: each one is under the new key now.
+  await removeLegacyKey(page, `${BUCKET}-k1`);
+  expect(await effective(page)).toMatchObject({ key_id: `${BUCKET}-k2` });
+  expect((await effective(page)).legacy_key_id ?? null).toBeNull();
   expect(await readAll()).toEqual(expected);
   for (const key of KEYS) expect(atRest(key).includes(MARKER), `${key} is ciphertext at rest`).toBe(false);
   expect(errors).toEqual([]);

@@ -48,6 +48,8 @@ for spec in "${specs[@]}"; do
     # The data dir of the default filesystem backend: qa-jobs-lifecycle
     # plants objects with old modification times there, as a restore does.
     export QA_DATA_DIR="$E2E_DIR/data"
+    # qa-jobs mode: the data dir of the second backend, qa-target (the *-next specs read stored files there).
+    export QA_TARGET_DIR="$E2E_DIR/qa-target"
     export QA_REGRESSION=1
     # One report and one results dir per spec, so a later spec does not
     # overwrite the evidence of an earlier failure.
