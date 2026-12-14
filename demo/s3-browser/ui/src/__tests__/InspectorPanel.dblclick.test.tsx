@@ -99,9 +99,7 @@ test('Tab from the last control goes to the first one, Shift+Tab back', async ()
 // that scrolls (with a visible scrollbar) past its height.
 test('the share link box wraps the whole URL and scrolls', async () => {
   setup();
-  fireEvent.click(await screen.findByRole('button', { name: /share|copy link/i }));
-  const options = await screen.findAllByRole('menuitem').catch(() => []);
-  if (options.length > 0) fireEvent.click(options[options.length - 1]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Share link (7 days)' }));
   const box = await screen.findByRole('textbox', { name: 'Share URL' });
   expect(box).toHaveTextContent('http://example/presigned');
   expect(box).toHaveStyle({ overflowY: 'auto', overflowWrap: 'anywhere' });
