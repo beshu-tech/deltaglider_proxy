@@ -97,7 +97,7 @@ test('a masked webhook URL goes back as the mask, and a rename asks for it again
   expect(renamed.errors.join('\n')).toMatch(/renamed from "audit": enter its URL, header authorization again/);
 });
 
-test('a masked header cannot follow a new URL, and a masked secret cannot follow a new allow_local', () => {
+test('a masked header cannot follow a new URL; a new allow_local keeps every masked secret', () => {
   const url = build({ destinations: [HOOK] }, (f) => Object.assign(f.destinations[0], { url: 'https://other.example/in', urlMasked: false }));
   expect(url.errors).toContain('Destination "audit": the URL changed, so the saved value of header authorization does not go to it. Enter the value again.');
   const typed = build({ destinations: [HOOK] }, (f) => {
@@ -108,7 +108,7 @@ test('a masked header cannot follow a new URL, and a masked secret cannot follow
   const local = build({ destinations: [HOOK, SLACK_BOT] }, (f) => {
     f.allow_local = true;
   });
-  expect(local.errors).toContain('Allow local receivers changed, so the saved secrets of audit, backup-alerts are not sent again. Enter them again.');
+  expect(local.errors).toEqual([]);
   expect(build({ allow_local: true, destinations: [HOOK] }).errors).toEqual([]);
 });
 

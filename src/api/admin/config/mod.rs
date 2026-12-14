@@ -531,13 +531,12 @@ pub(super) fn preserve_event_delivery_secrets(
             twin.name
         ));
     }
-    let allow_local_changed = new.allow_local != old.allow_local;
     for d in &mut new.destinations {
         let stored = old.destinations.iter().find(|o| o.name == d.name);
         let saved: std::collections::HashMap<String, String> = stored
             .map(|o| o.secrets().into_iter().collect())
             .unwrap_or_default();
-        let changed = stored.and_then(|o| receiver_change(o, d, allow_local_changed));
+        let changed = stored.and_then(|o| receiver_change(o, d));
         let name = d.name.clone();
         for (field, value) in d.secrets_mut() {
             if value != sentinel {
@@ -568,15 +567,12 @@ pub(super) fn preserve_event_delivery_secrets(
 fn receiver_change(
     stored: &crate::config_sections::EventDestination,
     new: &crate::config_sections::EventDestination,
-    allow_local_changed: bool,
 ) -> Option<&'static str> {
     let masked = new.url.as_deref() == Some(crate::config::REDACTED_SENTINEL);
     if stored.kind != new.kind {
         Some("the type changed")
     } else if !masked && stored.url != new.url {
         Some("the URL changed")
-    } else if allow_local_changed {
-        Some("event_delivery.allow_local changed")
     } else {
         None
     }
@@ -1351,23 +1347,16 @@ mod preserve_tests {
         );
     }
 
+    /// `allow_local` names no receiver: a full masked list with only it flipped restores every secret.
     #[test]
-    fn preserve_refuses_a_mask_when_allow_local_changed() {
-        let old = ed_with(&[("Authorization", "Bearer s")]);
+    fn preserve_restores_every_mask_when_only_allow_local_changed() {
+        let mut old = ed_with(&[("Authorization", "Bearer s")]);
         let mut new = ed_with(&[("Authorization", REDACTED_SENTINEL)]);
+        new.destinations[0].url = Some(REDACTED_SENTINEL.into());
         new.allow_local = true;
-        let refused = preserve_event_delivery_secrets(&mut new, &old);
-        assert!(
-            refused
-                .as_ref()
-                .is_err_and(|e| e.contains("destinations[ops].headers.Authorization")
-                    && e.contains("allow_local changed")),
-            "{refused:?}"
-        );
-        // With every secret typed again, the change goes through.
-        let mut typed = ed_with(&[("Authorization", "Bearer s2")]);
-        typed.allow_local = true;
-        preserve_event_delivery_secrets(&mut typed, &old).unwrap();
+        preserve_event_delivery_secrets(&mut new, &old).unwrap();
+        old.allow_local = true;
+        assert_eq!(new, old);
     }
 
     /// Export masks header values (keys kept), bot tokens and every URL:

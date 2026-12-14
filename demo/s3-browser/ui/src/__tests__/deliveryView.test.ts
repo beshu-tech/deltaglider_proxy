@@ -48,7 +48,7 @@ const FACTS = {
   delivered: 'event_delivery.rs:1122-1177: an event is delivered when every destination that selects it took it; a retry skips the destinations that took it; with no destination that selects it, it is consumed as delivered',
   dedupe: 'event_delivery.rs:165-193: two destinations that post to the same receiver (same webhook URL or Slack channel) get one post, the first',
   byName: 'event_delivery.rs:128-134: the delivery state of an event per destination is kept by destination name',
-  secretsByName: 'api/admin/config/mod.rs:514-585: a masked secret is restored by destination name and field, only while the type, the URL and allow_local stay the same; else, or with no stored value, the write is refused',
+  secretsByName: 'api/admin/config/mod.rs:514-580: a masked secret is restored by destination name and field, only while the type and the URL stay the same; else, or with no stored value, the write is refused',
   secretsFields: 'config_sections.rs:1140-1160: the secrets are the header values, the bot token and the URL of every destination (the GET sends each as the mask)',
   ssrf: 'config_sections.rs:1191-1199, 1257-1301; security.rs:99-155, 353-365, 412-418, 584-606: without allow_local an http:// URL, private and loopback addresses and the names localhost, *.internal, *.local and *.localdomain are refused (at apply, and again when the name resolves at each connect); with it they are allowed; metadata and link-local addresses stay refused; an apply that turns allow_local off while a destination needs it is refused',
   tls: 'security.rs:565-576: the delivery client is reqwest with its default certificate checks; no setting turns them off',

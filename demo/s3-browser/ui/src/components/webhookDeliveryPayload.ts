@@ -9,9 +9,8 @@
  * Secrets (every URL, a bot token, every webhook header value) come back from
  * the server as the sentinel. A field that still holds it is sent as the
  * sentinel, and the server puts the saved value back by destination NAME and
- * field, only while the type, the URL and `allow_local` stay the same. So a
- * rename, a header rename, a type change, a new URL or a new `allow_local`
- * leaves a masked secret with no saved value to follow it: the form asks for
+ * field, only while the type and the URL stay the same. So a rename, a
+ * header rename, a type change or a new URL leaves a masked secret with no saved value to follow it: the form asks for
  * the value again.
  */
 
@@ -112,8 +111,6 @@ export interface DestinationRow {
 export interface WebhookFormState {
   enabled: boolean;
   allow_local: boolean;
-  /** `allow_local` as loaded: a change of it asks for every masked secret again. */
-  allow_local_loaded: boolean;
   destinations: DestinationRow[];
   tick_interval: string;
   batch_size: number;
@@ -131,7 +128,6 @@ export interface WebhookFormState {
 export const EMPTY_FORM: WebhookFormState = {
   enabled: false,
   allow_local: false,
-  allow_local_loaded: false,
   destinations: [],
   tick_interval: '10s',
   batch_size: 50,
@@ -188,7 +184,6 @@ export function formFromWire(raw: EventDeliveryWire | undefined, nextId: IdGen):
   return {
     enabled: ed.enabled ?? d.enabled,
     allow_local: ed.allow_local ?? d.allow_local,
-    allow_local_loaded: ed.allow_local ?? d.allow_local,
     destinations: (ed.destinations ?? []).map((x) => destinationFromWire(x, nextId)),
     tick_interval: ed.tick_interval ?? d.tick_interval,
     batch_size: ed.batch_size ?? d.batch_size,
@@ -355,10 +350,6 @@ export function buildPayloadFromForm(form: WebhookFormState): ValidationResult {
   }
   const names = form.destinations.map((d) => d.name.trim());
   for (const d of form.destinations) errors.push(...destinationErrors(d, form.allow_local, names));
-  const masked = form.allow_local !== form.allow_local_loaded ? form.destinations.filter((d) => maskedSecrets(d).length > 0).map((d) => d.name.trim()) : [];
-  if (masked.length > 0) {
-    errors.push(`Allow local receivers changed, so the saved secrets of ${masked.join(', ')} are not sent again. Enter them again.`);
-  }
 
   const durations: Array<[string, string]> = [
     ['tick_interval', form.tick_interval],
