@@ -93,7 +93,7 @@ export const ADMIN_IA: Array<{ group: string; entries: SidebarEntry[] }> = [
         path: 'diagnostics/logs',
         label: 'System logs',
         icon: <ProfileOutlined />,
-        description: 'Live tail + filter of the proxy operational logs (INFO+).',
+        description: 'Recent log lines of this proxy instance, with filters and a live view.',
       },
     ],
   },

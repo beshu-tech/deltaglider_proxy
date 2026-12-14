@@ -21,6 +21,8 @@ import { AuditLogList } from './AuditLogPage';
 import { DashboardView } from './DashboardPage';
 import { EventLogList } from './EventLogPage';
 import { DeliveryView } from './DeliveryPage';
+import { LogsView } from './LogsPage';
+import { TraceView } from './TracePage';
 import { SessionsList } from './SessionsPage';
 import { BucketDetail, BucketsList } from './BucketsPage';
 import { CredentialsView } from './CredentialsPage';
@@ -169,6 +171,8 @@ export default function SettingsPage({ route, search = '', version, navigate, on
               {route.page === 'audit' && <AuditLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'events' && <EventLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'delivery' && <DeliveryView onSessionExpired={onSessionExpired} />}
+              {route.page === 'trace' && <TraceView onSessionExpired={onSessionExpired} />}
+              {route.page === 'logs' && <LogsView onSessionExpired={onSessionExpired} />}
               {board && <DashboardView version={version} onSessionExpired={onSessionExpired} />}
             </div>
           </main>

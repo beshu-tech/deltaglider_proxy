@@ -66,6 +66,8 @@ const LIST_PATHS = {
   lifecycle: 'storage/lifecycle',
   sessions: 'access/sessions',
   audit: 'diagnostics/audit',
+  trace: 'diagnostics/trace',
+  logs: 'diagnostics/logs',
   events: 'integrations/event-outbox',
   delivery: 'integrations/event-delivery',
   dashboard: 'dashboard',

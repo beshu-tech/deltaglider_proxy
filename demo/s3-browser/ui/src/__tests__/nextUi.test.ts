@@ -48,6 +48,9 @@ describe('nextUi', () => {
     expect(settingsRoute('diagnostics/audit')).toEqual({ page: 'audit' });
     expect(settingsRoute('integrations/event-outbox')).toEqual({ page: 'events' });
     expect(settingsRoute('integrations/event-delivery')).toEqual({ page: 'delivery' });
+    expect(settingsRoute('diagnostics/trace')).toEqual({ page: 'trace' });
+    expect(settingsRoute('diagnostics/logs')).toEqual({ page: 'logs' });
+    expect(settingsRoute('diagnostics/logs/x')).toBeNull();
     expect(settingsRoute('dashboard')).toEqual({ page: 'dashboard' });
     expect(settingsRoute('dashboard/x')).toBeNull();
     expect(settingsRoute('access/sessions/abc')).toBeNull();

@@ -53,6 +53,8 @@ describe('settingsNav', () => {
     expect(rows.find((r) => r.id === 'access/sessions')?.href).toBe('/_/admin/access/sessions?ui=next');
     expect(rows.find((r) => r.id === 'diagnostics/audit')?.href).toBe('/_/admin/diagnostics/audit?ui=next');
     expect(rows.find((r) => r.id === 'integrations/event-outbox')?.href).toBe('/_/admin/integrations/event-outbox?ui=next');
+    expect(rows.find((r) => r.id === 'diagnostics/trace')?.href).toBe('/_/admin/diagnostics/trace?ui=next');
+    expect(rows.find((r) => r.id === 'diagnostics/logs')?.href).toBe('/_/admin/diagnostics/logs?ui=next');
     expect(rows.filter((r) => r.href.includes('ui=next')).map((r) => r.id).sort()).toEqual([
       'access/admission',
       'access/credentials',
@@ -61,6 +63,8 @@ describe('settingsNav', () => {
       'access/sessions',
       'access/users',
       'diagnostics/audit',
+      'diagnostics/logs',
+      'diagnostics/trace',
       'integrations/event-delivery',
       'integrations/event-outbox',
       'storage/backends',

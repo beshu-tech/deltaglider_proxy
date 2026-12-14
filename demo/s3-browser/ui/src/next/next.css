@@ -391,3 +391,86 @@
     min-height: 44px;
   }
 }
+/* ── System Logs: lines as text, newest first; a line opens to its full message and fields ── */
+.next-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--kit-border);
+  border-radius: var(--kit-radius);
+  background: var(--kit-surface);
+  font-size: 12px;
+}
+.next-log__line + .next-log__line {
+  border-top: 1px solid var(--kit-border);
+}
+.next-log__summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 12px;
+  min-width: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.next-log__summary::-webkit-details-marker {
+  display: none;
+}
+.next-log details[open] > .next-log__summary {
+  background: var(--kit-hover);
+}
+.next-log__summary:focus-visible {
+  outline: var(--kit-focus-width) var(--kit-focus-style) var(--kit-focus-ring);
+  outline-offset: -2px;
+}
+.next-log--wrap .next-log__summary {
+  white-space: normal;
+  cursor: auto;
+}
+.next-log__level {
+  flex: none;
+  min-width: 6ch;
+}
+.next-log__time,
+.next-log__module {
+  flex: none;
+}
+.next-log__message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--kit-text);
+}
+.next-log--wrap .next-log__message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.next-log__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 12px 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.next-log__full {
+  color: var(--kit-text);
+}
+.next-log__field {
+  display: block;
+}
+@media (pointer: coarse) {
+  .next-log__summary {
+    min-height: 44px;
+    align-items: center;
+  }
+}
+@media (max-width: 599px) {
+  .next-log__summary {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+  .next-log__message {
+    flex-basis: 100%;
+  }
+}
