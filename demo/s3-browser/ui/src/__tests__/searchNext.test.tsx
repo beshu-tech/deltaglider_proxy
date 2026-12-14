@@ -148,6 +148,6 @@ test('a session that runs two searches already waits and retries from the same c
   await userEvent.setup().type(await screen.findByRole('searchbox'), '{Enter}');
   expect(await screen.findByText(/Waiting: this session runs two searches already/)).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'The Search Stopped' })).toBeNull();
-  expect(await screen.findByRole('link', { name: 'v1/x' }, { timeout: 3000 })).toBeInTheDocument();
+  expect(await screen.findByRole('link', { name: 'v1/x' })).toBeInTheDocument();
   expect(http.callsTo('GET', SEARCH).map((c) => param(c, 'cursor'))).toEqual([null, 'c1', 'c1']);
 });

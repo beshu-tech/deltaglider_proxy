@@ -14,9 +14,7 @@
 //   server streams the archive.
 // - searchObjects: one budgeted request of a key search.
 // =============================================================================
-import { BASE, adminFetch, adminJson } from './core';
-import { throwApiError } from '../errorHandling';
-import { retryAfterSeconds } from '../loginError';
+import { BASE, adminJson, adminRequestUnlessBusy, type Busy } from './core';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 
 /** The kinds that `POST /api/admin/jobs` starts (a rule runs with run-now). */
@@ -165,25 +163,18 @@ export interface SearchResponse {
  * most 20,000 keys or about 2 s per request; follow `cursor` until
  * `complete`. A response with no match is not the end of the search.
  */
-/** The server runs two searches of this session already: send the same request after `retryAfterSecs`. */
-export interface SearchBusy {
-  busy: true;
-  retryAfterSecs: number;
-}
-
 export async function searchObjects(
   bucket: string,
   prefix: string,
   q: string,
   cursor: string | null,
   signal?: AbortSignal,
-): Promise<SearchResponse | SearchBusy> {
+): Promise<SearchResponse | Busy> {
   const qs = new URLSearchParams({ bucket, prefix, q });
   if (cursor) qs.set('cursor', cursor);
-  const res = await adminFetch(`/api/admin/objects/search?${qs.toString()}`, 'GET', undefined, undefined, undefined, signal);
-  if (res.status === 429) return { busy: true, retryAfterSecs: retryAfterSeconds(res.headers.get('retry-after')) ?? 1 };
-  if (!res.ok) await throwApiError(res, 'Search keys');
-  return (await res.json()) as SearchResponse;
+  // A 429 means this session runs two searches already.
+  const res = await adminRequestUnlessBusy(`/api/admin/objects/search?${qs.toString()}`, { context: 'Search keys', signal });
+  return 'busy' in res ? res : ((await res.json()) as SearchResponse);
 }
 
 /** The deepest folder (`a/b/`) that every key is under, or `''`. */

@@ -108,6 +108,20 @@ export async function adminRequest(
   return res;
 }
 
+/** The server is busy: send the same request again after `retryAfterSecs`. */
+export interface Busy {
+  busy: true;
+  retryAfterSecs: number;
+}
+
+/** `adminRequest` for an endpoint that answers 429 + `Retry-After` when it is busy: the wait comes back, other failures throw. */
+export async function adminRequestUnlessBusy(path: string, { method = 'GET', body, context, signal, headers }: AdminRequestOptions = {}): Promise<Response | Busy> {
+  const res = await adminFetch(path, method, body, undefined, headers, signal);
+  if (res.status === 429) return { busy: true, retryAfterSecs: retryAfterSeconds(res.headers.get('retry-after')) ?? 1 };
+  if (!res.ok) await throwApiError(res, context ?? defaultContext(path));
+  return res;
+}
+
 /** `adminRequest` + parse the JSON body. Use this for every JSON endpoint. */
 export async function adminJson<T>(path: string, opts: AdminRequestOptions = {}): Promise<T> {
   return safeJson<T>(await adminRequest(path, opts));
