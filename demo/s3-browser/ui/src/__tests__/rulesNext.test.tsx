@@ -266,7 +266,8 @@ test('a paused rule that runs: Run Once goes to its end, a scheduled run is paus
   runs = [run(9, 'running')];
   const { unmount } = view('replication');
   expect(await screen.findByText('Pausing')).toBeInTheDocument();
-  await expect(screen.findByText('Running once; the rule stays paused', {}, { timeout: 1000 })).rejects.toThrow();
+  // It must not turn into Running once within the suite's wait budget.
+  await expect(screen.findByText('Running once; the rule stays paused')).rejects.toThrow();
   unmount();
 
   // Run Once from this page while the rule is paused: the pause does not stop it.
@@ -286,7 +287,7 @@ test('a paused rule that runs: Run Once goes to its end, a scheduled run is paus
   await waitFor(() => expect(screen.queryByText('Running once; the rule stays paused')).toBeNull(), { timeout: 5000 });
   r1 = { ...r1, paused: true };
   expect(await screen.findByText('Pausing', {}, { timeout: 5000 })).toBeInTheDocument();
-}, 20_000);
+}, 30_000);
 
 test('Run Now of a rule that was not paused at the send shows Pausing once a pause comes', async () => {
   let r1 = row('replication', 'r1');
