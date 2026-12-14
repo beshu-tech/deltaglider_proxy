@@ -166,15 +166,29 @@ fn matches(prefix: &str, q: &str, key: &str) -> bool {
         .is_some_and(|rest| rest.to_lowercase().contains(&q.to_lowercase()))
 }
 
-/// Per user (prefix-scoped, Deny carve-out, no access to the bucket), the
-/// search shows exactly the matching keys of that user's S3 LIST, and a
-/// refused LIST is a refused search. No session: no search.
+/// Per user (prefix-scoped, Deny carve-out, no access to the bucket,
+/// list-only, `s3:prefix` and `aws:SourceIp` conditions), the search shows
+/// exactly the matching keys of that user's S3 LIST, and a refused LIST is
+/// a refused search. No session: no search.
 #[tokio::test]
 async fn a_search_shows_exactly_what_the_users_list_shows() {
-    let server = TestServer::builder()
+    search_matches_list(TestServer::builder(), "releases").await;
+}
+
+/// The same on the S3 backend (MinIO).
+#[tokio::test]
+async fn a_search_shows_exactly_what_the_users_list_shows_on_s3() {
+    skip_unless_minio!();
+    let bucket = common::unique_bucket("search");
+    let builder = TestServer::builder().s3_endpoint(&common::minio_endpoint_url());
+    search_matches_list(builder, &bucket).await;
+}
+
+async fn search_matches_list(builder: common::TestServerBuilder, bucket: &str) {
+    let server = builder
         .auth(ADMIN_KEY, ADMIN_SECRET)
-        .bucket_policy("releases", "public_prefixes: [\"pub/\"]")
-        .bucket("releases")
+        .bucket_policy(bucket, "public_prefixes: [\"pub/\"]")
+        .bucket(bucket)
         .build()
         .await;
     let ep = server.endpoint();
@@ -207,6 +221,26 @@ async fn a_search_shows_exactly_what_the_users_list_shows() {
             ]),
         ),
         ("frank", json!([read_list("other-bucket/*".to_string())])),
+        (
+            "gina",
+            json!([{"actions": ["list"], "resources": [format!("{bucket}/*")]}]),
+        ),
+        (
+            "hank",
+            json!([
+                {"actions": ["list"], "resources": [bucket.clone()],
+                 "conditions": {"StringLike": {"s3:prefix": ["", "dana/", "dana/*"]}}},
+                {"actions": ["read"], "resources": [format!("{bucket}/dana/*")]}
+            ]),
+        ),
+        (
+            "ivy",
+            json!([
+                read_list(format!("{bucket}/*")),
+                {"effect": "Deny", "actions": ["list"], "resources": [format!("{bucket}/shared/*")],
+                 "conditions": {"NotIpAddress": {"aws:SourceIp": "10.0.0.0/8"}}}
+            ]),
+        ),
     ];
     for (name, permissions) in users {
         let (ak, sk, session) = user(&admin, &ep, name, permissions).await;

@@ -244,7 +244,7 @@ impl BulkActor {
         }
     }
 
-    fn for_user(
+    pub(super) fn for_user(
         iam: &crate::iam::IamState,
         access_key_id: &str,
         client_ip: Option<std::net::IpAddr>,

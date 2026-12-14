@@ -304,4 +304,325 @@ mod tests {
             .expect("the handler scans");
         assert!(slot < scan, "the slot is taken before the scan");
     }
+
+    /// Per user, the key search shows exactly the keys of that user's S3
+    /// LIST, and a refused LIST is a refused search. The LIST side is the S3
+    /// path: the admission evaluator, `authorize` of a real request target,
+    /// and the scan with the admission rules of a GET; the search side is the
+    /// handler's actor. Cases: prefix scope, Deny carve-out, list-only grant,
+    /// `s3:prefix` and `aws:SourceIp` conditions, admission blocks, a policy
+    /// literal that no prefix holds.
+    #[tokio::test]
+    async fn a_search_sees_exactly_the_keys_a_list_sees() {
+        use super::{search_keys_for_caller, BulkActor, HashMap, ScanDeadline, SearchBudget};
+        use crate::admission::spec::{ActionSpec, AdmissionBlockSpec, MatchSpec, SimpleAction};
+        use crate::admission::AdmissionChain;
+        use crate::admission::{evaluate, Decision, RequestInfo, ResourceRules};
+        use crate::iam::decision::{authorize, Verdict};
+        use crate::iam::listing::search::tests::VecLister;
+        use crate::iam::{EmptyIamOutcome, IamIndex, IamUser, Permission};
+        use serde_json::json;
+
+        let b = "releases";
+        let keys = [
+            "a/..b/x.txt",
+            "dana/Report-A.txt",
+            "dana/sub/report-b.txt",
+            "dana/x.bin",
+            "pub/report-e.txt",
+            "reports.txt",
+            "shared/report-c.txt",
+            "shared/secret/report-d.txt",
+            "shared/secret/x.bin",
+            "vault/a.txt",
+        ];
+        let lister = VecLister(keys.iter().map(|k| k.to_string()).collect());
+        let perm = |effect: &str,
+                    actions: &[&str],
+                    resources: &[&str],
+                    cond: Option<serde_json::Value>| {
+            Permission {
+                id: 0,
+                effect: effect.into(),
+                actions: actions.iter().map(|a| a.to_string()).collect(),
+                resources: resources.iter().map(|r| format!("{b}/{r}")).collect(),
+                conditions: cond,
+            }
+        };
+        let rl = ["read", "list"];
+        let users: Vec<(&str, Vec<Permission>)> = vec![
+            ("scoped", vec![perm("Allow", &rl, &["dana/*"], None)]),
+            (
+                "carve-out",
+                vec![
+                    perm("Allow", &rl, &["*"], None),
+                    perm("Deny", &rl, &["shared/secret/*"], None),
+                ],
+            ),
+            ("list-only", vec![perm("Allow", &["list"], &["*"], None)]),
+            (
+                "prefix-condition",
+                vec![
+                    Permission {
+                        resources: vec![b.to_string()],
+                        ..perm(
+                            "Allow",
+                            &["list"],
+                            &[],
+                            Some(json!({"StringLike": {"s3:prefix": ["dana/", "dana/*"]}})),
+                        )
+                    },
+                    perm("Allow", &["read"], &["dana/*"], None),
+                ],
+            ),
+            (
+                "ip-allow",
+                vec![perm(
+                    "Allow",
+                    &rl,
+                    &["*"],
+                    Some(json!({"IpAddress": {"aws:SourceIp": "127.0.0.0/8"}})),
+                )],
+            ),
+            (
+                "ip-elsewhere",
+                vec![perm(
+                    "Allow",
+                    &rl,
+                    &["*"],
+                    Some(json!({"IpAddress": {"aws:SourceIp": "10.0.0.0/8"}})),
+                )],
+            ),
+            (
+                "ip-deny",
+                vec![
+                    perm("Allow", &rl, &["*"], None),
+                    perm(
+                        "Deny",
+                        &["list"],
+                        &["shared/*"],
+                        Some(json!({"NotIpAddress": {"aws:SourceIp": "10.0.0.0/8"}})),
+                    ),
+                ],
+            ),
+            (
+                "odd-literal",
+                vec![perm("Allow", &rl, &["a/..*", "vault/*"], None)],
+            ),
+            (
+                "prefix-deny",
+                vec![
+                    perm("Allow", &rl, &["*"], None),
+                    Permission {
+                        resources: vec![b.to_string()],
+                        ..perm(
+                            "Deny",
+                            &["list"],
+                            &[],
+                            Some(json!({"StringLike": {"s3:prefix": ["shared/", "shared/*"]}})),
+                        )
+                    },
+                ],
+            ),
+            (
+                "other-bucket",
+                vec![Permission {
+                    resources: vec!["downloads/*".to_string()],
+                    ..perm("Allow", &rl, &[], None)
+                }],
+            ),
+        ];
+        let iam_users: Vec<IamUser> = users
+            .iter()
+            .enumerate()
+            .map(|(i, (name, permissions))| IamUser {
+                id: i as i64 + 1,
+                name: name.to_string(),
+                access_key_id: format!("AK{i}"),
+                secret_access_key: "s".into(),
+                enabled: true,
+                created_at: String::new(),
+                permissions: permissions.clone(),
+                group_ids: vec![],
+                auth_source: "local".into(),
+                iam_policies: vec![],
+            })
+            .collect();
+        let iam = IamIndex::build_iam_state(iam_users, vec![], EmptyIamOutcome::DenyAll);
+        let deny = |name: &str, glob: &str| AdmissionBlockSpec {
+            name: name.into(),
+            match_: MatchSpec {
+                bucket: Some(b.into()),
+                path_glob: Some(glob.into()),
+                ..Default::default()
+            },
+            action: ActionSpec::Simple(SimpleAction::Deny),
+        };
+        let chains = [
+            AdmissionChain::from_config_parts(&Default::default(), &[]),
+            AdmissionChain::from_config_parts(
+                &Default::default(),
+                &[deny("no-bin", "**/*.bin"), deny("no-sub", "dana/sub/**")],
+            ),
+        ];
+        let ip: Option<std::net::IpAddr> = Some("127.0.0.1".parse().unwrap());
+        let budget = || {
+            let soft = tokio::time::Instant::now() + std::time::Duration::from_secs(3600);
+            SearchBudget {
+                visible: 3,
+                requests: 50,
+                matches: 2,
+                deadline: ScanDeadline {
+                    soft,
+                    hard: soft + std::time::Duration::from_secs(1),
+                },
+            }
+        };
+        let mut outcome = HashMap::new();
+        for chain in chains {
+            let chain = std::sync::Arc::new(chain);
+            for (i, (name, _)) in users.iter().enumerate() {
+                for prefix in [
+                    "",
+                    "a/",
+                    "dana/",
+                    "dana/sub/",
+                    "shared/",
+                    "shared/secret/",
+                    "vault/",
+                ] {
+                    // The S3 LIST: admission, then the authorization, then the scan.
+                    let listed: Option<Vec<String>> = async {
+                        let admitted = evaluate(
+                            &chain,
+                            &RequestInfo {
+                                method: "GET",
+                                bucket: b,
+                                key: None,
+                                list_prefix: Some(prefix),
+                                authenticated: true,
+                                source_ip: ip,
+                            },
+                        );
+                        if matches!(admitted, Decision::Deny { .. } | Decision::Reject { .. }) {
+                            return None;
+                        }
+                        let target = crate::api::request_target::RequestTarget::parse(
+                            &format!("/{b}"),
+                            Some(&format!(
+                                "list-type=2&prefix={}",
+                                prefix.replace('/', "%2F")
+                            )),
+                        )
+                        .unwrap();
+                        let user = match &iam {
+                            crate::iam::IamState::Iam(index) => {
+                                index.principal(&format!("AK{i}")).cloned().unwrap()
+                            }
+                            _ => unreachable!(),
+                        };
+                        let decision = authorize(&user, &axum::http::Method::GET, &target, ip);
+                        let Verdict::Allowed(scope) = decision.verdict else {
+                            return None;
+                        };
+                        let rules = ResourceRules::new(chain.clone(), "GET", ip, true);
+                        let mut out = Vec::new();
+                        let mut cursor: Option<String> = None;
+                        loop {
+                            let got = crate::iam::listing::list_page_for_caller(
+                                &lister,
+                                b,
+                                prefix,
+                                None,
+                                2,
+                                cursor.as_deref(),
+                                false,
+                                scope.as_ref(),
+                                rules.as_ref(),
+                                usize::MAX,
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            out.extend(got.page.objects.into_iter().map(|(k, _)| k));
+                            match got
+                                .page
+                                .next_continuation_token
+                                .filter(|_| got.page.is_truncated)
+                            {
+                                Some(next) => cursor = Some(next),
+                                None => return Some(out),
+                            }
+                        }
+                    }
+                    .await;
+                    // The search: the handler's actor, decision and scan.
+                    let actor = BulkActor::for_user(&iam, &format!("AK{i}"), ip)
+                        .unwrap()
+                        .with_admission(&chain);
+                    let found: Option<Vec<String>> = if actor.may_list(b, prefix) {
+                        let scope = actor.list_scope();
+                        let mut out = Vec::new();
+                        let mut cursor: Option<String> = None;
+                        loop {
+                            let page = search_keys_for_caller(
+                                &lister,
+                                b,
+                                prefix,
+                                scope.as_ref(),
+                                actor.rules(),
+                                cursor.as_deref(),
+                                |_: &str| true,
+                                budget(),
+                            )
+                            .await
+                            .unwrap();
+                            out.extend(page.matches.into_iter().map(|(k, _)| k));
+                            match page.resume {
+                                Some(next) => cursor = Some(next),
+                                None => break Some(out),
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    assert_eq!(
+                        found,
+                        listed,
+                        "{name} under {prefix:?}, {} blocks",
+                        chain.blocks().len()
+                    );
+                    outcome.insert((chain.blocks().len(), *name, prefix), listed);
+                }
+            }
+        }
+        // What the cases decide, written out (0 or 2 admission blocks).
+        let keys_of = |v: &[&str]| Some(v.iter().map(|k| k.to_string()).collect::<Vec<_>>());
+        let secret = ["shared/secret/report-d.txt", "shared/secret/x.bin"];
+        assert_eq!(
+            outcome[&(0, "list-only", "shared/secret/")],
+            keys_of(&secret)
+        );
+        assert_eq!(
+            outcome[&(0, "ip-allow", "shared/secret/")],
+            keys_of(&secret)
+        );
+        assert_eq!(outcome[&(0, "ip-elsewhere", "")], keys_of(&[]));
+        assert_eq!(outcome[&(0, "ip-deny", "shared/")], keys_of(&[]));
+        assert_eq!(
+            outcome[&(0, "prefix-condition", "")],
+            keys_of(&["dana/Report-A.txt", "dana/sub/report-b.txt", "dana/x.bin"])
+        );
+        assert_eq!(outcome[&(0, "prefix-deny", "shared/")], None);
+        assert_eq!(outcome[&(0, "other-bucket", "")], None);
+        assert_eq!(
+            outcome[&(0, "odd-literal", "")],
+            keys_of(&["a/..b/x.txt", "vault/a.txt"])
+        );
+        assert_eq!(
+            outcome[&(2, "list-only", "shared/secret/")],
+            keys_of(&secret[..1])
+        );
+        assert_eq!(outcome[&(2, "carve-out", "dana/sub/")], None);
+    }
 }

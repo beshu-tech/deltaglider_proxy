@@ -113,7 +113,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::deltaglider::ListObjectsPage;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -314,7 +314,7 @@ mod tests {
     }
 
     /// A bucket as a sorted list of keys, read in engine pages.
-    struct VecLister(Vec<String>);
+    pub(crate) struct VecLister(pub(crate) Vec<String>);
 
     impl Lister for VecLister {
         async fn list(
@@ -429,10 +429,11 @@ mod tests {
         assert_eq!(answers[0], answers[2], "a hidden run shows");
     }
 
-    /// The search shows exactly what the S3 LIST shows, for a prefix-scoped
-    /// user and a user with a Deny carve-out, over many small calls.
+    /// Many small calls give each visible key once, in LIST order, for a
+    /// prefix scope and a Deny carve-out. (The parity with the S3 LIST's
+    /// decision: `object_search::tests::a_search_sees_exactly_the_keys_a_list_sees`.)
     #[tokio::test]
-    async fn a_search_sees_exactly_the_keys_a_list_sees() {
+    async fn many_small_calls_give_every_visible_key_once() {
         let lister = range(12_000);
         let scopes = [
             (
