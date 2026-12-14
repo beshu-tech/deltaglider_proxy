@@ -5,7 +5,7 @@
  * too. Now the rules page is the one watcher (server clock only), and its toast
  * names what the run did, from the run record.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { JobRow } from '../jobsView';
@@ -58,6 +58,8 @@ afterEach(() => vi.unstubAllGlobals());
 let seen: string[] = [];
 let collector: ReturnType<typeof setInterval> | undefined;
 beforeEach(() => {
+  // Fake time that also moves with the clock: the test can skip ahead past a refetch.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   seen = [];
   collector = setInterval(() => {
     for (const n of Array.from(document.querySelectorAll('.ant-message-notice'))) {
@@ -66,7 +68,10 @@ beforeEach(() => {
     }
   }, 50);
 });
-afterEach(() => clearInterval(collector));
+afterEach(() => {
+  clearInterval(collector);
+  vi.useRealTimers();
+});
 const finishedToasts = () => seen;
 
 async function runNow() {
@@ -83,8 +88,9 @@ async function runNow() {
 test('one lifecycle Run now gives one "finished" toast, with the run counts', async () => {
   await runNow();
   await waitFor(() => expect(finishedToasts()).toHaveLength(1), { timeout: 6000 });
-  // A second watcher would add its toast within its 2 s refetch.
-  await new Promise((r) => setTimeout(r, 3000));
+  // A second watcher would add its toast within its 2 s refetch. Small steps:
+  // act renders at its end, and the collector must see each render.
+  for (let ms = 0; ms < 3000; ms += 50) await act(() => vi.advanceTimersByTimeAsync(50));
   expect(finishedToasts()).toEqual(['Lifecycle rule "expire-nightly-dumps" finished: deleted 1.']);
 }, 20000);
 
