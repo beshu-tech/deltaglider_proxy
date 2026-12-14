@@ -122,7 +122,7 @@
   display: flex;
   flex-wrap: wrap;
   column-gap: 12px;
-  row-gap: 2px;
+  row-gap: 4px;
 }
 /* Secondary text loses contrast on the selection tint (dark theme): use the primary colour there. */
 .kit-table__row[data-selected] .next-quiet {

@@ -36,6 +36,7 @@ import {
   bucketSortValue,
   compressionChoice,
   compressionValue,
+  hasStoredSettings,
   parseBucketsQuery,
   publicPrefixes,
   quotaInput,
@@ -288,7 +289,7 @@ export function BucketsList({ search, navigate, onSessionExpired, creating, onCr
       )}
       <DeleteBucketDialog
         bucket={deleting}
-        hasSettings={Boolean(deleting && config.data?.bucket_policies?.[deleting])}
+        hasSettings={Boolean(deleting) && hasStoredSettings(config.data?.bucket_policies, deleting ?? '')}
         onCancel={() => setDeleting(null)}
         remove={remove}
         onSessionExpired={onSessionExpired}
@@ -566,7 +567,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
       {adding && <AddPrefixDialog bucket={name} existing={prefixes} add={addPrefix} onClose={() => setAdding(false)} onSessionExpired={onSessionExpired} />}
       <DeleteBucketDialog
         bucket={deleting ? name : null}
-        hasSettings={Boolean(config.data?.bucket_policies?.[name])}
+        hasSettings={hasStoredSettings(config.data?.bucket_policies, name)}
         onCancel={() => setDeleting(false)}
         remove={remove}
         onSessionExpired={onSessionExpired}

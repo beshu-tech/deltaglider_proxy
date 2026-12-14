@@ -32,12 +32,12 @@ export interface BucketRow {
 }
 
 /** The settings of a bucket with no stored policy. */
-export function defaultSettings(name: string): BucketPolicyRow {
+function defaultSettings(name: string): BucketPolicyRow {
   return { _id: name, name, ...DEFAULT_ROW_FIELDS, public_prefixes: [] };
 }
 
 /** The row of one bucket from the three reads; `policy` undefined = no stored settings. */
-export function bucketRow(origin: Origin, policy: Policy | undefined, usage: BucketUsage | undefined): BucketRow {
+function bucketRow(origin: Origin, policy: Policy | undefined, usage: BucketUsage | undefined): BucketRow {
   return {
     name: origin.name,
     backend: origin.backend_name ?? null,
@@ -128,7 +128,7 @@ export type BucketChange =
   | { field: 'alias'; value: string };
 
 /** The settings after one change; every other field stays as stored. */
-export function withChange(s: BucketPolicyRow, change: BucketChange): BucketPolicyRow {
+function withChange(s: BucketPolicyRow, change: BucketChange): BucketPolicyRow {
   switch (change.field) {
     case 'public':
       return { ...s, publicMode: change.mode, public_prefixes: [] };
