@@ -2,6 +2,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { ToastProvider } from '../kit/Toast';
 import SettingsPage from '../next/SettingsPage';
 import { settingsRoute } from '../nextUi';
 import { json, mockFetch } from '../test/fetchMock';
@@ -30,7 +31,12 @@ afterEach(() => vi.unstubAllGlobals());
 function Harness() {
   const r = useUrlRouter();
   const route = settingsRoute(r.subPath);
-  return route ? <SettingsPage route={route} search={r.search} navigate={r.navigate} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} /> : <p>Elsewhere</p>;
+  // NextFrame owns the toast region in the app.
+  return (
+    <ToastProvider>
+      {route ? <SettingsPage route={route} search={r.search} navigate={r.navigate} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} /> : <p>Elsewhere</p>}
+    </ToastProvider>
+  );
 }
 
 function open() {
