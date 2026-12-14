@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-aria-components';
 import { getBulkJob, getJobRuns, runJobAction, type RunEntry } from '../adminApi';
@@ -258,21 +258,23 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
   const canStop = record !== undefined && runActions(record).includes('stop');
   const couldStop = useRef(canStop);
   const refocus = useRef(false);
-  useEffect(() => {
-    if (couldStop.current && !canStop) {
-      refocus.current = true;
-      // The run ended under an open Stop dialog: its text no longer holds.
-      setAsking((a) => (a === 'stop' ? null : a));
-    }
+  // Layout effects: they act before the page's focus keeper moves a lost focus to the first link of the page.
+  useLayoutEffect(() => {
+    const gone = couldStop.current && !canStop;
     couldStop.current = canStop;
+    if (!gone) return;
+    refocus.current = true;
+    // The run ended under an open Stop dialog: its text no longer holds.
+    setAsking((a) => (a === 'stop' ? null : a));
   }, [canStop]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!refocus.current || asking !== null) return;
     refocus.current = false;
-    // After the closed dialog gave focus back (a microtask): a focus left on <body> goes to the heading.
+    const lost = () => document.activeElement === null || document.activeElement === document.body || !document.activeElement.isConnected;
+    if (lost()) heading.current?.focus();
+    // A closing dialog can refuse focus (the page is still inert) and give it back later, in a microtask.
     queueMicrotask(() => {
-      const active = document.activeElement;
-      if (active === null || active === document.body) heading.current?.focus();
+      if (lost()) heading.current?.focus();
     });
   }, [asking, canStop]);
 
