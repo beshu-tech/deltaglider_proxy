@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { ApiError } from '../errorHandling';
 import {
-  UNDO_DELAY_SECS, UNDO_MAX_OBJECTS, deletedTitle, notSentTitle, pendingDeletes, newRequestId, pendingTitle, resultTitle, sendFailure, settled, startedJob, undoable, undoFailedTitle, undoTitle,
+  UNDO_DELAY_SECS, UNDO_MAX_OBJECTS, deletedTitle, notSentTitle, pendingDeletes, newRequestId, pendingTitle, resultTitle, sendFailure, settled, startedJob, undoable, undoFailedTitle, undoOutcome, undoTitle,
 } from '../next/delayedDelete';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 
@@ -39,7 +39,8 @@ describe('delete with Undo', () => {
     expect(undoTitle({ kind: 'late', deleted: 0 })).toBe('Delete undone');
     expect(undoTitle({ kind: 'late', deleted: 1 })).toBe('Undo came too late: 1 object was deleted');
     expect(undoTitle({ kind: 'late', deleted: 4 })).toBe('Undo came too late: 4 objects were deleted');
-    expect(undoTitle({ kind: 'ran' })).toBe('Undo came too late: the delete already ran');
+    expect(undoTitle({ kind: 'ran', deleted: 3 })).toBe('Undo came too late: 3 objects were deleted');
+    expect(undoTitle({ kind: 'ran', deleted: 0 })).toBe('Undo came too late, but no object was deleted');
   });
 
   test('a cancel that did not reach the server says whether the delete ran', () => {
@@ -98,6 +99,16 @@ describe('delete with Undo', () => {
     expect(startedJob(jobs, 'r-d')?.id).toBe(10);
     expect(startedJob(jobs, 'r-e')).toBeNull();
     expect(startedJob(jobs, 'r-none')).toBeNull();
+  });
+
+  test('after a cancel with no clear answer, the job read says what happened', () => {
+    expect(undoOutcome(job({ status: 'cancelled' }))).toEqual({ kind: 'late', deleted: 0 });
+    expect(undoOutcome(job({ status: 'cancelled', objects_done: 2 }))).toEqual({ kind: 'late', deleted: 2 });
+    expect(undoOutcome(job({ status: 'completed', objects_done: 2 }))).toEqual({ kind: 'ran', deleted: 2 });
+    expect(undoOutcome(job({ status: 'failed', objects_done: 1 }))).toEqual({ kind: 'ran', deleted: 1 });
+    expect(undoOutcome(job({ status: 'queued' }))).toBe('waiting');
+    expect(undoOutcome(job({ status: 'running' }))).toBe('running');
+    expect(undoOutcome(job({ status: 'cancelling' }))).toBe('running');
   });
 
   test('a request id is 32 hex characters, new on each press', () => {

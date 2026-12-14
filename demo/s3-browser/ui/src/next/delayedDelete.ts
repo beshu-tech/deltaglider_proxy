@@ -46,14 +46,24 @@ export function notSentTitle(kind: SendFailure, err: unknown): string {
   }
 }
 
-/** How a cancel ended: before the job ran, while it ran (`deleted` objects went), after it ended, or not known. */
-export type UndoResult = { kind: 'undone' } | { kind: 'late'; deleted: number } | { kind: 'ran' } | { kind: 'unknown' };
+/** How a cancel ended: before the job ran, while it ran, after it ended (`deleted` objects went), or not known. */
+export type UndoResult = { kind: 'undone' } | { kind: 'late'; deleted: number } | { kind: 'ran'; deleted: number } | { kind: 'unknown' };
 
 export function undoTitle(r: UndoResult): string {
   if (r.kind === 'unknown') return 'Undo may have come too late; the list shows what the server holds';
   if (r.kind === 'undone' || (r.kind === 'late' && r.deleted === 0)) return 'Delete undone';
-  if (r.kind === 'late') return `Undo came too late: ${objects(r.deleted)} ${r.deleted === 1 ? 'was' : 'were'} deleted`;
-  return 'Undo came too late: the delete already ran';
+  if (r.deleted === 0) return 'Undo came too late, but no object was deleted';
+  return `Undo came too late: ${objects(r.deleted)} ${r.deleted === 1 ? 'was' : 'were'} deleted`;
+}
+
+/**
+ * What the job says after a cancel with no clear answer (409, or none): a result when it ended,
+ * `waiting` when the cancel did not land, `running` while it runs.
+ */
+export function undoOutcome(job: Pick<MaintenanceJobView, 'status' | 'objects_done'>): UndoResult | 'waiting' | 'running' {
+  if (job.status === 'cancelled') return { kind: 'late', deleted: job.objects_done };
+  if (job.status === 'completed' || job.status === 'failed') return { kind: 'ran', deleted: job.objects_done };
+  return job.status === 'queued' ? 'waiting' : 'running';
 }
 
 /** The toast when the cancel did not reach the server: whether the delete ran, or when it runs. */

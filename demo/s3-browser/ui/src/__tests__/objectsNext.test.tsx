@@ -262,15 +262,16 @@ test('Undo after the session expired says that the delete was not undone and whe
   expect(row('a.txt')).toBeNull();
 });
 
-test('Undo after the job ran says so', async () => {
+test('Undo after the job ran reads the job and says how many objects went', async () => {
   http.on('POST', '/_/api/admin/jobs', started());
   http.on('POST', '/_/api/admin/objects/jobs/7/cancel', json({ error: 'conflict', message: 'the job is not active' }, 409));
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: waitingJob({ status: 'completed', objects_done: 1, objects_total: 1 }), failures: [] }));
   show(DELETER);
   const user = userEvent.setup();
   await user.click(await deleteItem());
   const status = screen.getByRole('status');
   await user.click(await within(status).findByRole('button', { name: 'Undo' }));
-  await vi.waitFor(() => expect(status).toHaveTextContent('Undo came too late: the delete already ran'));
+  await vi.waitFor(() => expect(status).toHaveTextContent('Undo came too late: 1 object was deleted'));
 });
 
 test.each([

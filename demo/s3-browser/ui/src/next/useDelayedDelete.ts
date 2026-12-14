@@ -7,7 +7,7 @@ import { metaKeyLabel } from '../platform';
 import type { S3Object } from '../types';
 import {
   UNDO_DELAY_SECS, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
-  undoFailedTitle, undoTitle, type UndoResult,
+  undoFailedTitle, undoOutcome, undoTitle, type UndoResult,
 } from './delayedDelete';
 
 /** One object to delete, with the version the listing showed. */
@@ -148,12 +148,19 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
           result = job ? { kind: 'late', deleted: job.objects_done } : { kind: 'unknown' };
         }
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409) {
-          ended.current.add(jobId);
-          result = { kind: 'ran' };
+        const kind = sendFailure(e, navigator.onLine);
+        const conflict = e instanceof ApiError && e.status === 409;
+        // A 409 (ended, or cancelled elsewhere) or no answer: the job says what really happened.
+        let seen = conflict || kind === 'unknown' ? await getBulkJob(jobId).then((r) => undoOutcome(r.job), () => null) : 'waiting';
+        if (seen === 'running') {
+          const job = await follow(jobId, ids, Date.now(), true);
+          seen = job ? undoOutcome(job) : null;
         }
-        else {
-          const kind = sendFailure(e, navigator.onLine);
+        if (seen === null || seen === 'running' || (conflict && seen === 'waiting')) result = { kind: 'unknown' };
+        else if (seen !== 'waiting') {
+          ended.current.add(jobId);
+          result = seen;
+        } else {
           const before = Date.now() < notBeforeMs;
           toast({
             title: undoFailedTitle(kind, e, notBeforeMs, Date.now(), time(notBeforeMs)),
@@ -168,7 +175,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
           return;
         }
       }
-      if (result.kind === 'undone') mark(ids, null);
+      if (result.kind === 'undone' || (result.kind === 'late' && result.deleted === 0)) mark(ids, null);
       else {
         mark(ids, { state: 'done' });
         refresh();

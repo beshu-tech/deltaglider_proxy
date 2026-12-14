@@ -225,3 +225,48 @@ test('a Retry that the server answers with the first job keeps the first press\'
   expect(shown.filter((t) => t.endsWith('[Undo]'))).toEqual([]);
   vi.useRealTimers();
 });
+
+/** Delete a.txt, press Undo with `cancel` as the answer and `job` as the job read; the toast that follows. */
+async function undoWith(cancel: Response, job: Response | null) {
+  http.on('POST', '/_/api/admin/objects/jobs/7/cancel', cancel);
+  if (job) http.on('GET', '/_/api/admin/objects/jobs/7', job);
+  else http.on('GET', '/_/api/admin/objects/jobs/7', json({ error: 'bad gateway' }, 502));
+  render(
+    <ToastProvider>
+      <Harness />
+    </ToastProvider>,
+  );
+  const user = userEvent.setup();
+  const region = screen.getByRole('status');
+  await user.click(screen.getByText('delete'));
+  await user.click(await within(region).findByRole('button', { name: 'Undo' }));
+  return region;
+}
+
+const jobRead = (over: Record<string, unknown>) => json({ job: waiting(over), failures: [] });
+
+test('a 409 on cancel reads the job: cancelled elsewhere is undone', async () => {
+  const region = await undoWith(json({ error: 'job is not active' }, 409), jobRead({ status: 'cancelled', finished_at: nowSecs() }));
+  expect(await within(region).findByText('Delete undone')).toBeInTheDocument();
+});
+
+test('a 409 on cancel reads the job: a job that ran says how many objects went', async () => {
+  const region = await undoWith(json({ error: 'job is not active' }, 409), jobRead({ status: 'completed', objects_done: 1, finished_at: nowSecs() }));
+  expect(await within(region).findByText('Undo came too late: 1 object was deleted')).toBeInTheDocument();
+});
+
+test('a cancel with no answer that did land says undone, not that the objects will be deleted', async () => {
+  const region = await undoWith(json({ error: 'bad gateway' }, 502), jobRead({ status: 'cancelled', finished_at: nowSecs() }));
+  expect(await within(region).findByText('Delete undone')).toBeInTheDocument();
+});
+
+test('a cancel with no answer that did not land offers Retry until the deadline', async () => {
+  const region = await undoWith(json({ error: 'gateway timeout' }, 504), jobRead({ status: 'queued' }));
+  expect(await within(region).findByText(/^Undo did not reach the server; the objects will be deleted at /)).toBeInTheDocument();
+  expect(within(region).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+});
+
+test('a cancel with no answer and no job read says the outcome is unknown', async () => {
+  const region = await undoWith(json({ error: 'bad gateway' }, 502), null);
+  expect(await within(region).findByText('Undo may have come too late; the list shows what the server holds')).toBeInTheDocument();
+});
