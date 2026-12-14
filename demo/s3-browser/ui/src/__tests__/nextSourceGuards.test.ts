@@ -183,3 +183,16 @@ test('src/kit and src/next: only the kit Dialog picks alertdialog, and only for 
   );
   expect(hits).toEqual(["kit/Dialog.tsx: role={actionLabel ? 'alertdialog' : 'dialog'}"]);
 });
+
+// The sign-in settings handle secrets (a password, a SigV4 secret, a client secret): never in storage, a log or a URL.
+const SECRET_PAGES = ['CredentialsPage.tsx', 'CredentialsDialogs.tsx', 'credentialsView.ts', 'ExternalAuthPage.tsx', 'ExternalAuthDialogs.tsx', 'externalAuthView.ts'];
+function secretLeaks(source: string): string[] {
+  return [...source.matchAll(/\b(localStorage|sessionStorage|writeStorage|console\.\w+|withParams|history\.\w+|navigate\()/g)].map((m) => m[1]);
+}
+test('the secret guard catches storage, a log and a URL write', () => {
+  expect(secretLeaks("localStorage.setItem('k', secret); console.log(secret); navigate(withParams(href, { s: secret }))")).toEqual(['localStorage', 'console.log', 'navigate(', 'withParams']);
+});
+test('src/next: the sign-in settings write no secret to storage, a log or a URL', () => {
+  const off = SECRET_PAGES.flatMap((f) => secretLeaks(readFileSync(join(NEXT, f), 'utf8')).map((hit) => `${f}: ${hit}`));
+  expect(off).toEqual([]);
+});

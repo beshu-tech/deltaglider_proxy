@@ -49,6 +49,7 @@ const LIST_PATHS = {
   users: 'access/users',
   groups: 'access/groups',
   credentials: 'access/credentials',
+  externalAuth: 'access/external-auth',
   sessions: 'access/sessions',
   audit: 'diagnostics/audit',
   events: 'integrations/event-outbox',

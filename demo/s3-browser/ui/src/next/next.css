@@ -168,6 +168,13 @@
   padding-inline: 12px;
   color: var(--kit-text-secondary);
 }
+/* A test button and its result on one line; the result wraps below on a narrow dialog. */
+.next-test-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
 .next-caption--bar {
   padding: 4px 16px;
   text-align: center;

@@ -1,0 +1,101 @@
+import { describe, expect, test } from 'vitest';
+import type { AuthProvider, ExternalIdentity, IamGroup, MappingRule } from '../adminApi';
+import {
+  createProviderRequest,
+  deleteProviderText,
+  deleteRuleText,
+  disableProviderText,
+  identityRow,
+  previewText,
+  providerErrors,
+  providerFormOf,
+  providerTestForm,
+  ruleErrors,
+  ruleFormOf,
+  ruleRequest,
+  ruleRow,
+  secretWillClear,
+  syncText,
+  testResultText,
+  updateProviderPatch,
+} from '../next/externalAuthView';
+
+const provider = (over: Partial<AuthProvider> = {}): AuthProvider => ({
+  id: 1, name: 'google', provider_type: 'oidc', enabled: true, priority: 0, display_name: 'Google', client_id: 'cid',
+  client_secret: '****', issuer_url: 'https://accounts.google.com', scopes: 'openid email', extra_config: {}, created_at: '', updated_at: '', ...over,
+});
+const GOOGLE = provider();
+const OKTA = provider({ id: 2, name: 'okta', display_name: 'Okta' });
+const rule = (over: Partial<MappingRule> = {}): MappingRule => ({ id: 7, provider_id: null, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@co.com', group_id: 3, created_at: '', ...over });
+const ENG = { id: 3, name: 'engineering' } as IamGroup;
+const ident = (over: Partial<ExternalIdentity> = {}): ExternalIdentity => ({ id: 1, user_id: 9, provider_id: 1, external_sub: 'sub-1', created_at: '', ...over });
+
+describe('provider form', () => {
+  test('the stored secret is never put in the form; an edit with a blank secret leaves it out of the patch', () => {
+    const f = providerFormOf(GOOGLE);
+    expect(f.clientSecret).toBe('');
+    expect(updateProviderPatch(f, GOOGLE)).not.toHaveProperty('client_secret');
+    expect(updateProviderPatch({ ...f, clientSecret: 'new' }, GOOGLE).client_secret).toBe('new');
+    // "" clears the display name on the server; absent would keep it.
+    expect(updateProviderPatch({ ...f, displayName: '' }, GOOGLE).display_name).toBe('');
+  });
+  test('create: an OIDC provider with the network policy in extra_config', () => {
+    const req = createProviderRequest({ ...providerFormOf(null), name: ' corp ', clientId: 'c', allowLocal: true, caCertPath: ' /ca.pem ' });
+    expect(req).toMatchObject({ name: 'corp', provider_type: 'oidc', enabled: true, client_secret: undefined, extra_config: { allow_local: true, ca_cert_path: '/ca.pem' } });
+  });
+  test('errors: name, issuer URL and client ID', () => {
+    expect(providerErrors({ ...providerFormOf(null), issuerUrl: 'ftp://x' })).toEqual({
+      name: 'Enter the provider name',
+      issuerUrl: 'Use an http:// or https:// URL',
+      clientId: 'Enter the client ID',
+    });
+  });
+  test('a test sends the unsaved form; a blank secret keeps the stored one', () => {
+    expect(providerTestForm({ ...providerFormOf(GOOGLE), issuerUrl: 'https://new.example' }, GOOGLE)).toMatchObject({ client_secret: '', issuer_url: 'https://new.example' });
+    expect(testResultText({ success: true, issuer: 'https://i' })).toBe('Connected. Issuer: https://i');
+    expect(testResultText({ success: false, error: 'discovery failed.' })).toBe('The test failed: discovery failed');
+  });
+  test('a moved issuer with no new secret clears the stored secret; a typed secret does not', () => {
+    const moved = { ...providerFormOf(GOOGLE), issuerUrl: 'https://other.example' };
+    expect(secretWillClear(moved, GOOGLE)).toBe(true);
+    expect(secretWillClear({ ...moved, clientSecret: 's' }, GOOGLE)).toBe(false);
+    expect(secretWillClear(moved, null)).toBe(false);
+  });
+});
+
+describe('the words of a disable and a delete, true in each branch', () => {
+  test('disable: sign-in stops, open sessions stay; the last enabled provider says so', () => {
+    expect(disableProviderText(GOOGLE, [GOOGLE, OKTA])).toBe('No one can sign in with Google until it is enabled again. Sessions that are open now stay until they end');
+    expect(disableProviderText(GOOGLE, [GOOGLE, { ...OKTA, enabled: false }])).toMatch(/No other provider is enabled, so no one can sign in with an external account after this$/);
+  });
+  test('delete: its rules and sign-in links go with it (cascade); a disabled provider is never "the last enabled"', () => {
+    const text = deleteProviderText(GOOGLE, [GOOGLE, OKTA], [rule({ provider_id: 1 }), rule({ id: 8, provider_id: 2 }), rule({ id: 9 })], [ident(), ident({ id: 2 }), ident({ id: 3, provider_id: 2 })]);
+    expect(text).toBe('No one can sign in with Google after this. Sessions that are open now stay until they end. 1 mapping rule for this provider is deleted with it. The sign-in links of 2 people to it are deleted. Their users stay');
+    expect(deleteProviderText({ ...GOOGLE, enabled: false }, [{ ...GOOGLE, enabled: false }], [], [])).not.toMatch(/No other provider/);
+    expect(deleteProviderText(GOOGLE, [GOOGLE], [], [])).toMatch(/No other provider is enabled/);
+  });
+});
+
+describe('mapping rules', () => {
+  test('a row names what it matches, the group and the providers', () => {
+    expect(ruleRow(rule(), [ENG], [GOOGLE])).toEqual({ title: 'Email pattern *@co.com', subtitle: 'Group engineering · All providers' });
+    expect(ruleRow(rule({ match_type: 'claim_value', match_field: 'hd', match_value: 'co.com', provider_id: 1 }), [], [GOOGLE])).toEqual({ title: 'Claim value hd = co.com', subtitle: 'Group group #3 · Google' });
+    expect(deleteRuleText(rule(), [ENG])).toMatch(/the group engineering$/);
+  });
+  test('the form: errors, and a request with null for all providers and email as the field of an email rule', () => {
+    const f = ruleFormOf(null, [ENG]);
+    expect(f).toMatchObject({ groupId: '3', providerId: '' });
+    expect(ruleErrors({ ...f, matchType: 'claim_value', matchField: ' ' })).toEqual({ matchField: 'Enter the claim name', matchValue: 'Enter what the rule matches' });
+    expect(ruleErrors(ruleFormOf(null, []))).toMatchObject({ groupId: 'Choose a group' });
+    expect(ruleRequest({ ...f, matchValue: ' *@x.com ', matchField: 'ignored' })).toEqual({ match_type: 'email_glob', match_field: 'email', match_value: '*@x.com', group_id: 3, provider_id: null });
+    expect(ruleRequest({ ...f, matchValue: 'v', providerId: '2' }).provider_id).toBe(2);
+  });
+});
+
+test('preview, sync and sign-in rows in words', () => {
+  expect(previewText([])).toBe('No rule matches this address');
+  expect(previewText(['a', 'b'])).toBe('This address gets the groups a, b');
+  expect(syncText({ users_updated: 1, memberships_changed: 2 })).toBe('Groups synced: 1 user updated, 2 memberships changed');
+  expect(identityRow(ident({ email: 'a@co.com' }), [GOOGLE]).subtitle).toBe('With Google');
+  expect(identityRow(ident({ provider_id: 5 }), [GOOGLE])).toEqual({ title: 'sub-1', subtitle: 'With a deleted provider' });
+});
