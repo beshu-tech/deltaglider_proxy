@@ -2306,6 +2306,155 @@ test.describe('Request Rules', () => {
   });
 });
 
+test.describe('Replication and Lifecycle', () => {
+  const REPLICATION = '/_/admin/storage/replication?ui=next';
+  const LIFECYCLE = '/_/admin/storage/lifecycle?ui=next';
+  const SECTION = '/_/api/admin/config/section/storage';
+  // Off, and on buckets that do not exist: no rule runs while the tests look at them.
+  const REPL = { name: 'rc-repl', enabled: false, source: { bucket: 'rc-repl-src', prefix: '' }, destination: { bucket: 'rc-repl-dst', prefix: 'copy/' }, interval: '24h', batch_size: 100, replicate_deletes: true, conflict: 'newer-wins', include_globs: [], exclude_globs: [] };
+  const EXPIRE = { name: 'rc-expire', enabled: false, bucket: 'rc-lc-none', prefix: 'logs/', action: 'delete', expire_after: '30d', include_globs: [], exclude_globs: [], batch_size: 100 };
+  let before: { replication?: { rules?: unknown[] }; lifecycle?: { rules?: unknown[] } } = {};
+
+  async function putRules(baseURL: string | undefined, replication: unknown[], lifecycle: unknown[]) {
+    const ctx = await admin(baseURL);
+    const res = await ctx.put(SECTION, { data: { replication: { rules: replication }, lifecycle: { rules: lifecycle } } });
+    expect(res.ok(), await res.text()).toBe(true);
+    await ctx.dispose();
+  }
+  const ruleNames = async (baseURL: string | undefined) => {
+    const ctx = await admin(baseURL);
+    const body = (await (await ctx.get(SECTION)).json()) as typeof before;
+    await ctx.dispose();
+    return { replication: (body.replication?.rules ?? []).map((r) => (r as { name: string }).name), lifecycle: (body.lifecycle?.rules ?? []).map((r) => (r as { name: string }).name) };
+  };
+
+  test.beforeAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    before = await (await ctx.get(SECTION)).json();
+    await ctx.dispose();
+    await putRules(baseURL, [REPL], [EXPIRE]);
+  });
+  test.afterAll(async ({ baseURL }) => {
+    await putRules(baseURL, before.replication?.rules ?? [], before.lifecycle?.rules ?? []);
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Replication and Lifecycle screens render cleanly: ${theme}, ${width}px`, async ({ page, baseURL }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        await signIn(page, REPLICATION);
+        await expect(page.getByRole('heading', { level: 1, name: 'Replication' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText('rc-repl', { exact: true })).toBeVisible();
+        await check(page, testInfo, `replication-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: replication tab stops`).toEqual([]);
+
+        await page.getByRole('button', { name: 'Add Rule…' }).click();
+        const add = page.getByRole('dialog', { name: 'Add Rule' });
+        await expect(add.getByRole('textbox', { name: 'Name' })).toBeFocused();
+        await check(page, testInfo, `add-replication-rule-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(add).toBeHidden();
+
+        // Deletes on, then a content-diff policy: the warning and the red verb.
+        await page.getByRole('button', { name: 'rc-repl Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Edit Rule…' }).click();
+        const edit = page.getByRole('dialog', { name: 'Edit Rule' });
+        await edit.locator('label.kit-row').filter({ has: page.getByRole('radio', { name: /Replace when the content differs/ }) }).click();
+        await expect(edit.getByText(/also when the destination object is newer/).last()).toBeVisible();
+        await check(page, testInfo, `edit-replication-rule-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(edit).toBeHidden();
+
+        await page.getByRole('button', { name: 'rc-repl Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Runs…' }).click();
+        const runs = page.getByRole('dialog', { name: 'Runs of rc-repl' });
+        await expect(runs.getByText('No runs')).toBeVisible();
+        await check(page, testInfo, `replication-runs-${tag}`);
+        await page.keyboard.press('Escape');
+
+        await page.getByRole('button', { name: 'rc-repl Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Delete Rule…' }).click();
+        await expect(page.getByRole('alertdialog', { name: 'Delete Rule rc-repl?' })).toBeVisible();
+        await check(page, testInfo, `delete-replication-rule-${tag}`);
+        await page.keyboard.press('Escape');
+
+        await page.getByRole('button', { name: /^Check Every/ }).click();
+        await expect(page.getByRole('dialog', { name: 'Check Every' })).toBeVisible();
+        await check(page, testInfo, `replication-tick-${tag}`);
+        await page.keyboard.press('Escape');
+
+        await page.goto(LIFECYCLE);
+        await expect(page.getByRole('heading', { level: 1, name: 'Lifecycle' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText('rc-expire', { exact: true })).toBeVisible();
+        await check(page, testInfo, `lifecycle-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: lifecycle tab stops`).toEqual([]);
+        await page.getByRole('button', { name: 'Add Rule…' }).click();
+        const lc = page.getByRole('dialog', { name: 'Add Rule' });
+        await lc.getByRole('textbox', { name: 'Bucket' }).fill('rc-lc-none');
+        await expect(lc.getByText(/A deleted object cannot be restored/)).toBeVisible();
+        await check(page, testInfo, `add-lifecycle-rule-${tag}`);
+        await lc.locator('label.kit-row').filter({ has: page.getByRole('radio', { name: /Keep the newest/ }) }).click();
+        await check(page, testInfo, `add-lifecycle-retain-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        expect(await ruleNames(baseURL)).toEqual({ replication: ['rc-repl'], lifecycle: ['rc-expire'] });
+      });
+    }
+  }
+
+  test('Replication: the classic Verify opens the classic interface and stays there', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, REPLICATION);
+    await page.getByRole('button', { name: 'rc-repl Menu' }).click({ timeout: 30_000 });
+    await page.getByRole('menuitem', { name: 'Runs…' }).click();
+    await page.getByRole('link', { name: /Verify the Copies/ }).click();
+    await expect(page).toHaveURL(/tab=verify.*ui=classic|ui=classic.*tab=verify/);
+    await expect(page.getByRole('tab', { name: 'Verify' })).toBeVisible({ timeout: 30_000 });
+    expect(page.url()).not.toContain('ui=next');
+  });
+
+  test('Replication: a refused, a doubled and a slow write', async ({ page, baseURL }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, REPLICATION);
+    await expect(page.getByRole('heading', { level: 1, name: 'Replication' })).toBeVisible({ timeout: 30_000 });
+    await writeChecks(page, {
+      name: 'Add Rule',
+      path: /\/config\/section\/storage$/,
+      open: async (p, run) => {
+        await p.goto(REPLICATION);
+        await p.getByRole('button', { name: 'Add Rule…' }).click({ timeout: 30_000 });
+        const dialog = p.getByRole('dialog', { name: 'Add Rule' });
+        const field = dialog.getByRole('textbox', { name: 'Name' });
+        await field.fill(`rc-w-${run}`);
+        await dialog.locator('label.kit-row').filter({ has: p.getByRole('switch', { name: 'Enabled' }) }).click();
+        await dialog.getByRole('textbox', { name: 'Bucket' }).first().fill('rc-repl-src');
+        await dialog.getByRole('textbox', { name: 'Bucket' }).last().fill('rc-repl-dst');
+        return { dialog, press: dialog.getByRole('button', { name: 'Add Rule' }), field };
+      },
+    });
+    await putRules(baseURL, [REPL], [EXPIRE]);
+  });
+
+  test('Replication and Lifecycle: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await signIn(page, REPLICATION);
+    await expect(page.getByText('rc-repl', { exact: true })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'replication').toEqual([]);
+    await page.getByRole('button', { name: 'Add Rule…' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    expect.soft(await smallTouchTargets(page), 'Add Rule').toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.goto(LIFECYCLE);
+    await expect(page.getByText('rc-expire', { exact: true })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'lifecycle').toEqual([]);
+    await ctx.close();
+  });
+});
+
 test.describe('Buckets', () => {
   const BUCKETS = '/_/admin/storage/buckets?ui=next';
   const bucketPage = (name: string) => `/_/admin/storage/buckets/${name}?ui=next`;

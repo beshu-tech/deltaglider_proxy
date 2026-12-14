@@ -1,0 +1,122 @@
+/**
+ * QA jobs pass, Replication and Lifecycle on the new interface (?ui=next), against a real proxy
+ * (scripts/qa-e2e.sh, bootstrap mode; QA_DATA_DIR is the data dir of its filesystem backend).
+ * Nightly; it skips itself without QA_REGRESSION=1.
+ *
+ * Lifecycle: the Run Now question counts the due objects from a new preview, and the run deletes
+ * exactly those; the row then says so from the run record. Replication: Run Now copies, and the
+ * row shows the count the run stored. Delete Rule removes the rule and leaves the copies.
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { test, expect, type Page } from '@playwright/test';
+import { S3Client, CreateBucketCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
+
+const PASSWORD = 'testpass';
+const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
+const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
+const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
+const DATA_DIR = process.env.QA_DATA_DIR ?? '';
+const SUFFIX = Date.now().toString(36);
+const OLD = 12;
+const NEW = 3;
+
+test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
+test.describe.configure({ mode: 'serial', timeout: 120_000 });
+test.use({ actionTimeout: 15_000 });
+
+const s3 = new S3Client({
+  endpoint: BASE,
+  region: 'us-east-1',
+  forcePathStyle: true,
+  credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY },
+});
+const count = async (bucket: string, prefix: string) => (await s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix }))).KeyCount ?? 0;
+
+async function signIn(page: Page, url: string) {
+  await page.goto(url);
+  await page.getByRole('textbox', { name: 'Admin password' }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+}
+
+async function addRule(page: Page, fill: (dialog: ReturnType<Page['getByRole']>) => Promise<void>) {
+  await page.getByRole('button', { name: 'Add Rule…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add Rule' });
+  await fill(dialog);
+  await dialog.getByRole('button', { name: 'Add Rule' }).click();
+  await expect(dialog).toBeHidden({ timeout: 15_000 });
+}
+
+test('lifecycle: the Run Now question counts the due objects, and the run deletes exactly those', async ({ page }) => {
+  test.skip(!DATA_DIR, 'needs QA_DATA_DIR (scripts/qa-e2e.sh exports it)');
+  const bucket = `qa-lcn-${SUFFIX}`;
+  const rule = `qa-expire-${SUFFIX}`;
+  await s3.send(new CreateBucketCommand({ Bucket: bucket }));
+  // Objects the proxy did not write, with a 2020 modification time: lifecycle ages them by mtime.
+  for (let i = 0; i < OLD; i += 1) {
+    const file = path.join(DATA_DIR, bucket, 'deltaspaces', `logs/old-${String(i).padStart(2, '0')}.log`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `restored ${i}\n`);
+    fs.utimesSync(file, new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+  }
+  for (let i = 0; i < NEW; i += 1) await s3.send(new PutObjectCommand({ Bucket: bucket, Key: `logs/new-${i}.log`, Body: `new ${i}\n` }));
+  expect(await count(bucket, 'logs/')).toBe(OLD + NEW);
+
+  await signIn(page, '/_/admin/storage/lifecycle?ui=next');
+  await expect(page.getByRole('heading', { level: 1, name: 'Lifecycle' })).toBeVisible({ timeout: 30_000 });
+  await addRule(page, async (d) => {
+    await d.getByRole('textbox', { name: 'Name' }).fill(rule);
+    await d.getByRole('textbox', { name: 'Bucket' }).fill(bucket);
+    await d.getByRole('textbox', { name: 'Prefix' }).fill('logs/');
+    // Lifecycle is off: the save says so, and the count is not known before the save.
+    await expect(d.getByText(/Lifecycle is off, so no rule runs until you turn it on/)).toBeVisible();
+  });
+  await expect(page.getByText(rule, { exact: true })).toBeVisible();
+
+  // The switch asks with what the rule then does.
+  await page.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: /Run Lifecycle Rules/ }) }).click();
+  const on = page.getByRole('alertdialog', { name: 'Turn Lifecycle On?' });
+  await expect(on.getByText(new RegExp(`${rule}: It deletes the objects in ${bucket}/logs/ created more than 30d ago`))).toBeVisible();
+  await on.getByRole('button', { name: 'Turn On' }).click();
+  await expect(on).toBeHidden({ timeout: 15_000 });
+
+  await page.getByRole('button', { name: `${rule} Menu` }).click();
+  await page.getByRole('menuitem', { name: 'Run Now…' }).click();
+  const ask = page.getByRole('alertdialog', { name: `Run ${rule} Now?` });
+  await expect(ask.getByText(new RegExp(`The run deletes ${OLD} objects, .* of ${OLD + NEW} objects in scope`))).toBeVisible({ timeout: 30_000 });
+  await ask.getByRole('button', { name: 'Run Now' }).click();
+
+  await expect(page.getByText(`Finished: ${OLD} deleted`)).toBeVisible({ timeout: 60_000 });
+  expect(await count(bucket, 'logs/old-')).toBe(0);
+  expect(await count(bucket, 'logs/new-')).toBe(NEW);
+});
+
+test('replication: Run Now copies, the row shows the stored count, and Delete Rule leaves the copies', async ({ page }) => {
+  const src = `qa-rsrc-${SUFFIX}`;
+  const dst = `qa-rdst-${SUFFIX}`;
+  const rule = `qa-copy-${SUFFIX}`;
+  await s3.send(new CreateBucketCommand({ Bucket: src }));
+  await s3.send(new CreateBucketCommand({ Bucket: dst }));
+  for (let i = 0; i < 3; i += 1) await s3.send(new PutObjectCommand({ Bucket: src, Key: `a/${i}.txt`, Body: `copy ${i}\n` }));
+
+  await signIn(page, '/_/admin/storage/replication?ui=next');
+  await expect(page.getByRole('heading', { level: 1, name: 'Replication' })).toBeVisible({ timeout: 30_000 });
+  await addRule(page, async (d) => {
+    await d.getByRole('textbox', { name: 'Name' }).fill(rule);
+    // Off: only Run Once runs it, so the scheduler does not race the test.
+    await d.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: 'Enabled' }) }).click();
+    await d.getByRole('textbox', { name: 'Bucket' }).first().fill(src);
+    await d.getByRole('textbox', { name: 'Bucket' }).last().fill(dst);
+  });
+  await page.getByRole('button', { name: `${rule} Menu` }).click();
+  // Copy only, newer-wins: no question.
+  await page.getByRole('menuitem', { name: 'Run Once' }).click();
+  await expect(page.getByText('Finished: 3 copied')).toBeVisible({ timeout: 60_000 });
+  expect(await count(dst, 'a/')).toBe(3);
+
+  await page.getByRole('button', { name: `${rule} Menu` }).click();
+  await page.getByRole('menuitem', { name: 'Delete Rule…' }).click();
+  await page.getByRole('alertdialog', { name: `Delete Rule ${rule}?` }).getByRole('button', { name: 'Delete Rule' }).click();
+  await expect(page.getByText(rule, { exact: true })).toBeHidden({ timeout: 15_000 });
+  expect(await count(dst, 'a/')).toBe(3);
+});
