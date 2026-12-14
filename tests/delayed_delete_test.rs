@@ -39,6 +39,25 @@ async fn etag_of(http: &common::S3Http, ep: &str, bucket: &str, key: &str) -> Op
     }
 }
 
+/// The LastModified a LIST shows for `key`, in unix ms (what the browser sends).
+async fn listed_modified_ms(server: &TestServer, key: &str) -> i64 {
+    let page = server
+        .s3_client()
+        .await
+        .list_objects_v2()
+        .bucket(server.bucket())
+        .prefix(key)
+        .send()
+        .await
+        .unwrap();
+    let obj = page
+        .contents()
+        .iter()
+        .find(|o| o.key() == Some(key))
+        .expect("listed");
+    obj.last_modified().unwrap().to_millis().unwrap()
+}
+
 /// Start a delayed delete of `keys` as `client`: the start answer.
 async fn start_delayed(client: &reqwest::Client, ep: &str, params: Value) -> (u16, Value) {
     let resp = common::start_job(client, ep, "delete", params).await;
@@ -329,6 +348,17 @@ async fn a_restart_during_the_delay_keeps_the_job_and_runs_it_once() {
     })
     .await;
     assert_eq!(deleted_events(&outbox, "r/a.txt"), 1, "ran once: {outbox}");
+    // One run row: the restart neither copied the job nor started it again.
+    let runs: Value = admin
+        .get(format!("{ep}/_/api/admin/jobs/runs?kind=delete"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let runs = runs["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), 1, "{runs:?}");
 }
 
 /// Acceptance 5: the key is written again during the delay. The new object
@@ -362,6 +392,42 @@ async fn an_overwrite_during_the_delay_survives_and_is_reported_as_changed() {
             .any(|f| f["key"] == "w/a.txt" && f["error"].as_str().unwrap().contains("changed")),
         "{job}"
     );
+}
+
+/// A same-bytes write during the delay keeps the ETag but not the
+/// LastModified the browser saw: the new object survives as changed (#216).
+#[tokio::test]
+async fn a_same_bytes_rewrite_during_the_delay_survives_and_is_reported_as_changed() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    let etag = put(&http, &ep, bucket, "s/a.txt", b"same".to_vec()).await;
+    let seen = listed_modified_ms(&server, "s/a.txt").await;
+    let other = put(&http, &ep, bucket, "s/b.txt", b"b".to_vec()).await;
+    let other_seen = listed_modified_ms(&server, "s/b.txt").await;
+    let (id, _) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["s/a.txt", "s/b.txt"],
+                "etags": { "s/a.txt": etag, "s/b.txt": other },
+                "modified": { "s/a.txt": seen, "s/b.txt": other_seen },
+                "delay_secs": 2, "expected": 2 }),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let again = put(&http, &ep, bucket, "s/a.txt", b"same".to_vec()).await;
+    assert_eq!(again, etag, "same bytes, same ETag");
+    let job = common::wait_for_bulk_job(&admin, &ep, id).await;
+    assert_eq!(
+        etag_of(&http, &ep, bucket, "s/a.txt").await,
+        Some(etag),
+        "{job}"
+    );
+    assert_eq!(etag_of(&http, &ep, bucket, "s/b.txt").await, None, "{job}");
+    assert_eq!(job["job"]["objects_done"], 1, "{job}");
+    assert_eq!(job["job"]["objects_skipped_changed"], 1, "{job}");
 }
 
 /// Acceptance 6: the user loses the delete permission during the delay. No
@@ -413,10 +479,10 @@ async fn a_lost_delete_permission_during_the_delay_deletes_nothing() {
             json!(put(&http, &ep, bucket, key, b"x".to_vec()).await),
         );
     }
-    let (id, _) = start_delayed_ok(
+    let (id, not_before) = start_delayed_ok(
         &dana,
         &ep,
-        json!({ "bucket": bucket, "keys": keys, "etags": etags, "delay_secs": 3, "expected": 2 }),
+        json!({ "bucket": bucket, "keys": keys, "etags": etags, "delay_secs": 5, "expected": 2 }),
     )
     .await;
     let before = common::get_iam_version(&admin, &ep).await;
@@ -431,6 +497,11 @@ async fn a_lost_delete_permission_during_the_delay_deletes_nothing() {
         .unwrap();
     assert!(resp.status().is_success(), "{}", resp.status());
     common::wait_for_iam_rebuild(&admin, &ep, before).await;
+    // The check is valid only when the new rules are live before the job runs.
+    assert!(
+        unix_now() < not_before,
+        "the IAM rebuild ended after not_before; the run may use the old rules"
+    );
 
     let job = common::wait_for_bulk_job(&admin, &ep, id).await;
     for key in keys {
