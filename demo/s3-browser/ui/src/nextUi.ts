@@ -144,3 +144,11 @@ export function rememberInterface(choice: 'next' | 'classic'): void {
 export function visitClassic(): void {
   writeStorage(UI_CHOICE_STORAGE, UI_CLASSIC, 'session');
 }
+
+/** A migrated screen opened with `search`: record the choice its URL makes; true: move this tab to the new interface. */
+export function arriveOnMigratedScreen(search: string): boolean {
+  if (isNextSearch(search)) rememberInterface('next');
+  else if (isClassicSearch(search)) visitClassic();
+  else return prefersNextUi();
+  return false;
+}

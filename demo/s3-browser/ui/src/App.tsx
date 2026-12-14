@@ -33,7 +33,7 @@ import { canRequestPrefixUsageScan, canUse, writablePrefixesForBucket } from './
 import { useUrlRouter } from './useUrlRouter';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
-import { isClassicSearch, isNextSearch, prefersNextUi, rememberInterface, settingsItemName, settingsRoute, visitClassic, withNextFlag } from './nextUi';
+import { arriveOnMigratedScreen, isNextSearch, settingsItemName, settingsRoute, withNextFlag } from './nextUi';
 import { writeStorage } from './safeStorage';
 import { pageTitle } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
@@ -69,12 +69,10 @@ export default function App() {
   // (its URL, or its main menu) is sent there from every migrated screen.
   useEffect(() => {
     if (!onMigratedScreen) return;
-    if (nextFlag) rememberInterface('next');
-    else if (isClassicSearch(search)) visitClassic();
-    else if (prefersNextUi()) {
+    if (arriveOnMigratedScreen(search)) {
       navigate(view === 'browser' ? toObjectsUrl(buildBrowserUrl(browser)) : withNextFlag(window.location.pathname + window.location.search), { replace: true });
     }
-  }, [nextFlag, onMigratedScreen, view, browser, navigate, search]);
+  }, [onMigratedScreen, view, browser, navigate, search]);
   const [siderOpen, setSiderOpen] = useState(false);
   const [needsConnect, setNeedsConnect] = useState(true); // start true, resolved in useEffect
   const [sessionLoading, setSessionLoading] = useState(true);
