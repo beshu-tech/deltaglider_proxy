@@ -355,7 +355,7 @@ test('Undo while the job runs: the job\'s end says how many objects went', async
   await user.click(await deleteItem());
   const toastRegion = screen.getByRole('status');
   await user.click(await within(toastRegion).findByRole('button', { name: 'Undo' }));
-  await vi.waitFor(() => expect(toastRegion).toHaveTextContent('Undo came too late: 1 object was deleted'), { timeout: 4_000 });
+  expect(await within(toastRegion).findByText('Undo came too late: 1 object was deleted')).toBeInTheDocument();
 });
 
 test('a waiting delete of this session that the page does not follow gets a notice with Undo', async () => {
