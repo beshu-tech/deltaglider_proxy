@@ -40,7 +40,7 @@ describe('Sessions', () => {
     expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['AKADMINIAM user', 'AKBOBIAM user']);
     expect(rows[0]).toHaveTextContent('This browser');
     expect(within(rows[0]).queryByRole('button')).toBeNull();
-    expect(within(rows[1]).getByRole('button', { name: 'Sign Out Session bob000' })).toBeInTheDocument();
+    expect(within(rows[1]).getByRole('button', { name: 'Sign Out… Session bob000' })).toBeInTheDocument();
     expect(screen.getByText('2 live sessions')).toBeInTheDocument();
     await user.type(screen.getByRole('searchbox', { name: 'Filter sessions' }), 'b');
     expect(navigate).toHaveBeenLastCalledWith('/_/admin/access/sessions?ui=next&q=b', { replace: true });
@@ -53,7 +53,7 @@ describe('Sessions', () => {
     http.on('DELETE', '/_/api/admin/sessions/bob0000000', json({ error: 'nope' }, 403));
     const user = userEvent.setup();
     screenOf(page());
-    await user.click(await screen.findByRole('button', { name: 'Sign Out Session bob000' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign Out… Session bob000' }));
     const ask = screen.getByRole('alertdialog', { name: 'Sign Out This Session?' });
     expect(ask).toHaveTextContent('AKBOB, signed in 1h ago from 10.0.0.7. Its browser goes back to the sign-in screen at its next request');
     await user.click(within(ask).getByRole('button', { name: 'Sign Out' }));
@@ -62,7 +62,7 @@ describe('Sessions', () => {
     http.on('GET', '/_/api/admin/sessions', json({ sessions: [MINE] }));
     await user.click(within(ask).getByRole('button', { name: 'Sign Out' }));
     expect(await screen.findByText('Session of AKBOB signed out')).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Sign Out Session bob000' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Sign Out… Session bob000' })).toBeNull());
   });
 
   test('Sign Out Every Session of an identity: with one instance and no session, nothing to sign out; else it asks and reports', async () => {
@@ -201,9 +201,13 @@ describe('Event log', () => {
     expect(http.callsTo('POST', '/_/api/admin/event-outbox/purge-failed')).toHaveLength(1);
   });
 
-  test('no events at all; a status with no events offers Clear Filters', async () => {
+  test('no events at all: only Refresh Automatically remains', async () => {
     http.on('GET', '/_/api/admin/event-outbox', json(answer([], 0, 0)));
     screenOf(page());
     expect(await screen.findByRole('heading', { name: 'No Events' })).toBeInTheDocument();
+    // Nothing to pick or act on: no status choice, no failed-event actions; Refresh Automatically stays.
+    expect(screen.queryByRole('combobox', { name: 'Status' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Failed Events' })).toBeNull();
+    expect(screen.getByRole('switch', { name: /^Refresh Automatically/ })).toBeInTheDocument();
   });
 });

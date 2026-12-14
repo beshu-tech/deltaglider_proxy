@@ -7,7 +7,7 @@ import { useAdminConfig } from '../queries/config';
 import { useRevokeSession, useRevokeUserSessions, useSessions } from '../queries/sessions';
 import { useIsNarrow } from '../useIsNarrow';
 import { ActionRow, BoxedGroup, EntryRow } from '../kit/BoxedList';
-import { Button, IconButton } from '../kit/Button';
+import { Button } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
 import { Dialog } from '../kit/Dialog';
 import { NO_VALUE } from '../kit/logic';
@@ -116,7 +116,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
         r.session.current ? (
           <span className="next-quiet" title="Sign out of your own session from the main menu">This browser</span>
         ) : (
-          <IconButton label={`Sign Out Session ${r.shortId}`} icon="leave" onPress={() => setEnding(r)} />
+          <Button aria-label={`Sign Out… Session ${r.shortId}`} onPress={() => setEnding(r)}>Sign Out…</Button>
         ),
     },
   ];

@@ -153,10 +153,12 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
   ];
 
   const filtered = view.q.trim() !== '' || view.status !== 'all';
+  // No event at all: no status to pick and nothing failed to act on.
+  const empty = outbox.data !== undefined && total === 0 && !filtered;
   let content;
   if (outbox.isLoading) content = <LoadingState label="Loading the event log" />;
   else if (!outbox.data) content = <LoadFailed title="The Event Log Cannot Be Loaded" error={outbox.error} onRetry={() => void outbox.refetch()} />;
-  else if (total === 0 && !filtered)
+  else if (empty)
     content = <Placeholder icon="empty" title="No Events" description="The proxy records object events only while event delivery or replication is on" />;
   else
     content = (
@@ -188,18 +190,20 @@ export function EventLogList({ search, navigate, onSessionExpired }: PageProps) 
       </ListHead>
       <div className="next-stack">
         <BoxedGroup>
-          <SelectRow<StatusFilter> title="Status" value={view.status} onChange={(s) => go({ status: s, page: 1 })} options={statusChoices(counts)} />
+          {!empty && <SelectRow<StatusFilter> title="Status" value={view.status} onChange={(s) => go({ status: s, page: 1 })} options={statusChoices(counts)} />}
           <SwitchRow title="Refresh Automatically" subtitle="Every 3 seconds, while this tab is in view" isSelected={auto} onChange={setAuto} />
         </BoxedGroup>
         {content}
-        <BoxedGroup level={2} title="Failed Events" caption="A failed event used up its retries. Requeue it after the target works again">
-          <ActionRow
-            label={running === 'page' ? 'Requeueing…' : failedHere.length > 0 ? `Requeue ${failedHere.length} Failed on This Page` : 'Requeue Failed on This Page'}
-            isDisabled={failedHere.length === 0}
-            onPress={() => void requeuePage()}
-          />
-          <ActionRow label="Delete Failed Events…" destructive isDisabled={counts.failed === 0} onPress={() => setPurging(true)} />
-        </BoxedGroup>
+        {!empty && (
+          <BoxedGroup level={2} title="Failed Events" caption="A failed event used up its retries. Requeue it after the target works again">
+            <ActionRow
+              label={running === 'page' ? 'Requeueing…' : failedHere.length > 0 ? `Requeue ${failedHere.length} Failed on This Page` : 'Requeue Failed on This Page'}
+              isDisabled={failedHere.length === 0}
+              onPress={() => void requeuePage()}
+            />
+            <ActionRow label="Delete Failed Events…" destructive isDisabled={counts.failed === 0} onPress={() => setPurging(true)} />
+          </BoxedGroup>
+        )}
       </div>
       <Dialog
         isOpen={purging}
