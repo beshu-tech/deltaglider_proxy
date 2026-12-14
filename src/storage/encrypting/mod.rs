@@ -2264,6 +2264,10 @@ impl<B: StorageBackend + Send + Sync + 'static> EncryptingBackend<B> {
 }
 
 impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBackend<B> {
+    fn storage_identity(&self, bucket: &str) -> String {
+        self.inner.storage_identity(bucket)
+    }
+
     // ── Writes: seal ──
 
     /// A storage-level copy moves the stored bytes as they are, so it is

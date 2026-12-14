@@ -629,6 +629,10 @@ impl FencingFs {
 }
 
 impl crate::storage::StorageBackend for FencingFs {
+    fn storage_identity(&self, bucket: &str) -> String {
+        self.inner.storage_identity(bucket)
+    }
+
     async fn needs_legacy_ref_key_conversion(
         &self,
         bucket: &str,

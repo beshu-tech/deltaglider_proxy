@@ -361,6 +361,10 @@ impl FaultyFs {
 }
 
 impl StorageBackend for FaultyFs {
+    fn storage_identity(&self, bucket: &str) -> String {
+        self.inner.storage_identity(bucket)
+    }
+
     async fn needs_legacy_ref_key_conversion(
         &self,
         bucket: &str,

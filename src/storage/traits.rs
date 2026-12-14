@@ -1723,7 +1723,7 @@ pub trait StorageBackend: Send + Sync {
     /// A name for the STORAGE behind `bucket`: two bucket names that store
     /// into the same real bucket (policy aliases) get the same identity, so
     /// the engine's deltaspace locks serialise them. An unrouted bucket is
-    /// its own name.
+    /// its own name; a filesystem backend adds its root.
     fn storage_identity(&self, bucket: &str) -> String {
         bucket.to_string()
     }

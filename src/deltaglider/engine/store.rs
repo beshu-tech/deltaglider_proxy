@@ -3109,6 +3109,49 @@ mod prefix_lock_rebuild_tests {
     }
 }
 
+/// The object and deltaspace locks are process-wide maps indexed by storage
+/// identity: two filesystem roots are two storages and share no lock, so
+/// lib tests on their own temp dirs never wait for each other.
+#[cfg(test)]
+mod storage_identity_lock_tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::storage::FilesystemBackend;
+    use futures::FutureExt;
+
+    async fn engine_on(root: &std::path::Path) -> DeltaGliderEngine<FilesystemBackend> {
+        let backend = FilesystemBackend::new(root.to_path_buf()).await.unwrap();
+        DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None)
+    }
+
+    #[tokio::test]
+    async fn two_filesystem_roots_share_no_lock_and_one_root_shares_them() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a, b) = (engine_on(one.path()).await, engine_on(two.path()).await);
+        let admitted = crate::maintenance::gate::Admitted::for_test();
+        let origin = crate::types::WriteOrigin::Client;
+        let _object = a.lock_object_write(admitted, "b", "rel/x.zip", origin).await;
+        let _prefix = a.acquire_prefix_lock("b", "rel").await;
+        assert!(
+            b.lock_object_write(admitted, "b", "rel/x.zip", origin)
+                .now_or_never()
+                .is_some(),
+            "another root must not wait for this root's object lock"
+        );
+        assert!(
+            b.acquire_prefix_lock("b", "rel").now_or_never().is_some(),
+            "another root must not wait for this root's deltaspace lock"
+        );
+        // A rebuilt backend on the same root is the same storage.
+        let again = engine_on(one.path()).await;
+        assert!(again
+            .lock_object_write(admitted, "b", "rel/x.zip", origin)
+            .now_or_never()
+            .is_none());
+        assert!(again.acquire_prefix_lock("b", "rel").now_or_never().is_none());
+    }
+}
+
 /// A rebuilt engine (config reload) must share the spool budget with the
 /// engine it replaces: each built its own, so a reload doubled the budget.
 #[cfg(test)]

@@ -1572,6 +1572,11 @@ impl FilesystemBackend {
 }
 
 impl StorageBackend for FilesystemBackend {
+    /// Two roots are two storages: they share no object or deltaspace lock.
+    fn storage_identity(&self, bucket: &str) -> String {
+        format!("{}\0{bucket}", self.root.display())
+    }
+
     async fn needs_legacy_ref_key_conversion(
         &self,
         bucket: &str,
