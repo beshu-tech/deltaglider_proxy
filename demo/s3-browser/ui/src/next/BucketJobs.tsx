@@ -1,0 +1,78 @@
+import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { runJobAction } from '../adminApi';
+import { isSessionExpired } from '../errorHandling';
+import { cancelConfirmText, jobStatusLabel } from '../jobsView';
+import { bucketWritesBlocked } from '../maintenanceStatus';
+import { qk } from '../queries/keys';
+import { useBucketMaintenance } from '../queries/maintenance';
+import { ActionRow, BoxedGroup, PropertyRow } from '../kit/BoxedList';
+import { Dialog } from '../kit/Dialog';
+import { StatusText } from '../kit/Status';
+import { jobProgressText, jobStateText, jobTitle, jobTone, jobWritesText } from './bucketJobsView';
+import { failureText } from './errorText';
+import type { useBucketJob } from './useBucketJob';
+import { fieldSentence } from './usersView';
+
+/** The job group of the bucket page: progress and Stop of the active job, else how the last one ended. */
+export function BucketJobGroup({ name, active, last, onSessionExpired }: {
+  name: string;
+  active: ReturnType<typeof useBucketJob>['active'];
+  last: ReturnType<typeof useBucketJob>['last'];
+  onSessionExpired: () => void;
+}) {
+  const qc = useQueryClient();
+  const [stopping, setStopping] = useState(false);
+  // The server's write gate; until its first answer, a running job blocks writes.
+  const gate = useBucketMaintenance(active ? name : null).data;
+  const writesBlocked = gate === undefined ? true : bucketWritesBlocked(gate);
+  if (!active) {
+    if (!last) return null;
+    return (
+      <BoxedGroup level={2} title="Last Job">
+        <PropertyRow
+          label={jobTitle(last)}
+          value={<StatusText tone={jobTone(last)}>{jobStatusLabel(last)}</StatusText>}
+          below={last.last_error ? fieldSentence(last.last_error) : undefined}
+        />
+      </BoxedGroup>
+    );
+  }
+  const migrate = active.kind === 'migrate';
+  const stop = async (): Promise<string | null> => {
+    try {
+      await runJobAction(active.id, 'cancel');
+      setStopping(false);
+      await qc.invalidateQueries({ queryKey: qk.jobs.all() });
+      return null;
+    } catch (e) {
+      if (!isSessionExpired(e)) return fieldSentence(failureText(e, 'The proxy did not stop the job'));
+      onSessionExpired();
+      return null;
+    }
+  };
+  return (
+    <>
+      <BoxedGroup level={2} title={jobTitle(active)} caption={jobWritesText(active, writesBlocked)}>
+        <PropertyRow
+          label="Status"
+          value={<span role="status"><StatusText tone="neutral">{jobStateText(active)}</StatusText></span>}
+          below={jobProgressText(active)}
+        />
+        <PropertyRow label="Progress" value={<progress className="next-progress" max={100} value={active.percent ?? undefined} aria-label={`${jobTitle(active)} progress`} />} />
+        {active.status !== 'cancelling' && <ActionRow label={migrate ? 'Stop Migration…' : 'Stop Job…'} destructive onPress={() => setStopping(true)} />}
+      </BoxedGroup>
+      <Dialog
+        isOpen={stopping}
+        title={migrate ? `Stop the Migration of ${name}?` : `Stop the Job on ${name}?`}
+        actionLabel={migrate ? 'Stop Migration' : 'Stop Job'}
+        busyLabel="Stopping…"
+        destructive
+        onCancel={() => setStopping(false)}
+        onAction={stop}
+      >
+        <p>{cancelConfirmText(active).content.replace(/\.$/, '')}</p>
+      </Dialog>
+    </>
+  );
+}

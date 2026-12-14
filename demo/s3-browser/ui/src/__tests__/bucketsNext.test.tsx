@@ -46,6 +46,8 @@ beforeEach(() => {
   }));
   http.on('GET', '/_/api/admin/backends', json({ backends: [{ name: 'hetzner', type: 's3' }, { name: 'local', type: 'filesystem' }], default_backend: 'hetzner' }));
   http.on('GET', '/_/api/admin/encryption-witness', json(null));
+  // The bucket page shows the bucket's jobs (Migrate Bucket).
+  http.on('GET', '/_/api/admin/jobs', json({ jobs: [] }));
   http.on('GET', /^\/_\/api\/admin\/buckets\/[^/]+\/encryption-preview/, json({ mode: 'none', encrypts: false }));
   http.on('GET', '/_/api/admin/usage', json({
     buckets: [{ bucket: 'releases', logical_bytes: 4 * GiB, stored_bytes: GiB, object_count: 12, savings_percentage: 75, last_scan_at: null, never_scanned: true, scan: null, running: null }],
