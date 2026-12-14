@@ -1492,7 +1492,8 @@ async fn one_secret_value_at_two_paths_blocks_no_save() {
 
 /// A free-text field set to the exact value of an environment secret gets the
 /// answer, the persisted state and every read of a wrong guess (the guess
-/// itself is the only text that differs).
+/// itself is the only text that differs). `public_url` must be a URL, so the
+/// guess is its path.
 #[tokio::test]
 async fn a_free_text_field_holding_a_secret_value_is_no_oracle() {
     let server = server().await;
@@ -1512,19 +1513,28 @@ async fn a_free_text_field_holding_a_secret_value_is_no_oracle() {
             (
                 "PUT",
                 "config/section/advanced",
-                json!({ "public_url": guess }),
+                json!({ "public_url": format!("http://h.example/{guess}") }),
             ),
             (
                 "POST",
                 "config/section/advanced/validate",
-                json!({ "public_url": guess }),
+                json!({ "public_url": format!("http://h.example/{guess}") }),
             ),
-            ("PUT", "config", json!({ "public_url": guess })),
+            (
+                "PUT",
+                "config",
+                json!({ "public_url": format!("http://h.example/{guess}") }),
+            ),
             // A refusal that may echo the text it refuses.
             (
                 "PUT",
                 "config/section/advanced",
                 json!({ "log_level": guess }),
+            ),
+            (
+                "PUT",
+                "config/section/advanced",
+                json!({ "public_url": format!("h.example/{guess}") }),
             ),
             ("PUT", "config", json!({ "log_level": guess })),
             // A text that the log filter refuses: its warning must not repeat it.

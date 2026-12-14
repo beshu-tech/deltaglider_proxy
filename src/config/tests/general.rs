@@ -939,6 +939,11 @@ fn check_fatal_refuses_a_public_url_that_is_not_a_plain_http_url() {
             errors.iter().any(|e| e.contains("advanced.public_url")),
             "{bad:?}: {errors:?}"
         );
+        // No echo of the value: it may be a secret's `${env:…}` form, an oracle.
+        assert!(
+            errors.iter().all(|e| !e.contains("acme")),
+            "{bad:?}: {errors:?}"
+        );
     }
     // A config that names a plain URL still loads and passes the fatal check.
     let c = Config::from_yaml_str("advanced:\n  public_url: https://s3.acme.example\n")

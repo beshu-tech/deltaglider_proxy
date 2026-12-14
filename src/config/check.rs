@@ -1071,9 +1071,10 @@ mod log_filter_tests {
 pub(crate) fn public_url_error(url: &str) -> Option<String> {
     let bad_char = url
         .chars()
-        .find(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '`' | '\\'));
-    let why = if let Some(c) = bad_char {
-        format!("it contains the character {c:?}")
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '`' | '\\'));
+    let why = if bad_char {
+        "it contains whitespace, a quote, a backtick, a backslash or a control character"
+            .to_string()
     } else {
         match reqwest::Url::parse(url) {
             Err(e) => format!("it is not an absolute URL ({e})"),
@@ -1088,7 +1089,7 @@ pub(crate) fn public_url_error(url: &str) -> Option<String> {
         }
     };
     Some(format!(
-        "advanced.public_url {url:?} is not usable: {why}. Give the absolute http(s) URL \
+        "advanced.public_url is not usable: {why}. Give the absolute http(s) URL \
          that clients use, for example https://s3.example.com"
     ))
 }
