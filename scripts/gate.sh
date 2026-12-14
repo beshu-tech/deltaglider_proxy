@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# The CI merge gate (.github/workflows/ci.yml) on this machine: the same steps
-# and the same check scripts (scripts/ci-checks.sh).
+# The CI merge gate (.github/workflows/ci.yml) on this machine: the same steps,
+# the same check scripts (scripts/ci-checks.sh) and the same scope rule
+# (scripts/change-scope.sh).
 #
-#   scripts/gate.sh
+#   scripts/gate.sh                  # scope from the diff against origin/main
+#   GATE_SCOPE=all scripts/gate.sh   # everything, as a push to main runs it
 #
-# Env: GATE_LOG_DIR (default: a new temp dir), GATE_FAIL_FAST=1 (stop at the first red step),
+# Env: GATE_SCOPE (ui|rust|all), GATE_BASE (default origin/main), GATE_LOG_DIR
+# (default: a new temp dir), GATE_FAIL_FAST=1 (stop at the first red step),
 # DELTAGLIDER_PROXY_BIN (default: a debug build made here; CI uses release).
 # The S3 tests need MinIO: MINIO_ENDPOINT=... DGP_TEST_REQUIRE_MINIO=1 (else they skip).
 # The bootstrap smoke runs the client snippets when SNIPPET_PYTHON is set
@@ -22,7 +25,9 @@ export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-4}"
 
 LOG="${GATE_LOG_DIR:-$(mktemp -d -t gate.XXXXXX)}"
 mkdir -p "$LOG"
-echo "gate: at $(git rev-parse --short HEAD), logs in $LOG"
+SCOPE="${GATE_SCOPE:-$(scripts/change-scope.sh "${GATE_BASE:-origin/main}")}"
+case "$SCOPE" in ui | rust | all) ;; *) echo "error: GATE_SCOPE=$SCOPE: use ui, rust or all" >&2; exit 2 ;; esac
+echo "gate: scope $SCOPE at $(git rev-parse --short HEAD), logs in $LOG"
 
 start=$SECONDS
 failed=()
@@ -38,7 +43,7 @@ run() {
   fi
 }
 finish() {
-  echo "gate: total $((SECONDS - start))s"
+  echo "gate: total $((SECONDS - start))s, scope $SCOPE"
   if ((${#failed[@]} > 0)); then
     echo "gate: FAILED: ${failed[*]}"
     exit 1
@@ -47,27 +52,38 @@ finish() {
   exit 0
 }
 ui() { (cd "$UI" && "$@"); }
+ui_scope_lib_tests() {
+  # shellcheck disable=SC2046
+  cargo test --locked --lib -- $(grep -vE '^\s*(#|$)' scripts/ui-scope-rust-tests.txt)
+}
 
 # 1. Every shell check (ci.yml `checks`) and rustfmt.
 run checks scripts/ci-checks.sh
 run fmt cargo fmt --all -- --check
 
-# 2. Frontend (ci.yml `frontend-lint`).
+# 2. Frontend (ci.yml `frontend-lint`): not for a Rust-only change.
 [[ -d "$UI/node_modules" ]] || run npm-ci ui npm ci
-run lint ui npm run lint:strict
-run typecheck ui npm run typecheck
-run knip ui npm run knip
-run vitest ui npm run test:all
+if [[ "$SCOPE" != rust ]]; then
+  run lint ui npm run lint:strict
+  run typecheck ui npm run typecheck
+  run knip ui npm run knip
+  run vitest ui npm run test:all
+fi
 
 # 3. The embedded UI (ci.yml `build-ui`): every scope, the binary embeds it.
 run ui-build ui env PROD=true npm run build
 run fingerprints scripts/check-bundle-fingerprints.sh demo/s3-browser/ui/dist Cargo.toml
 
 # 4. Rust (ci.yml `clippy`, `test-unit`, `test-integration`, `test-delta`).
-run clippy cargo clippy --locked --all-targets --all-features -- -D warnings
-run rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
-run rust-lib-bins cargo test --locked --lib --bins
-run rust-integration cargo test --locked --test all
+if [[ "$SCOPE" == ui ]]; then
+  run rust-ui-scope-lib ui_scope_lib_tests
+  run rust-bins cargo test --locked --bins
+else
+  run clippy cargo clippy --locked --all-targets --all-features -- -D warnings
+  run rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+  run rust-lib-bins cargo test --locked --lib --bins
+  run rust-integration cargo test --locked --test all
+fi
 
 # 5. The binary: docs examples, config schema, e2e smoke (ci.yml `docs`, `config-schema`, `e2e-smoke`).
 BIN="${DELTAGLIDER_PROXY_BIN:-}"

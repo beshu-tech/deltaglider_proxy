@@ -1,0 +1,12 @@
+# Lib tests that read UI sources or docs: the `ui` scope (scripts/change-scope.sh)
+# runs only these and `cargo test --bins`. One libtest filter (module path) per line.
+# Guard `every_lib_test_that_reads_ui_or_docs_runs_in_the_ui_scope` (src/guards/ci.rs) keeps it complete.
+api::admin::config::transition::
+config::tests::general::
+config_sections::
+deltaglider::file_router::
+disk_watch::tests::
+guards::auth::
+guards::ci::
+guards::config::
+guards::schema::

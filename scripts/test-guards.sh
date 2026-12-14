@@ -5,7 +5,8 @@
 # known-good input must exit zero.
 #
 # Guards under test: check-integration-tests-in-ci.sh, check-workflows.sh,
-# check-no-committed-secrets.sh, check-e2e-specs-run.sh.
+# check-no-committed-secrets.sh, check-e2e-specs-run.sh; change-scope.sh (a table of
+# sample diffs).
 #
 # GUARD_SCRIPTS_DIR (default: scripts/ next to this file) names the directory
 # that holds the guards: point it at an older copy to see a fixture go red.
@@ -260,6 +261,26 @@ d="$(e2e_repo e2e-multiline-ok s/m.spec.ts "test.skip(
   'x',
 );")"
 expect pass "e2e specs: split skip call on a variable a script sets" "$d" check-e2e-specs-run.sh
+
+# ── change-scope.sh: sample diffs and the scope CI gives them ────────────
+scope_case() {
+  local want="$1" name="$2" files="$3" got
+  n=$((n + 1))
+  got="$(printf '%s\n' "$files" | "$GUARDS/change-scope.sh" --stdin)"
+  if [[ "$got" == "$want" ]]; then echo "ok   scope: $name"; else echo "FAIL scope: $name: want $want, got $got" >&2; fail=1; fi
+}
+if [[ -x "$GUARDS/change-scope.sh" ]]; then
+  scope_case ui "a component" "demo/s3-browser/ui/src/next/ObjectsPage.tsx"
+  scope_case ui "a component and its doc page" "demo/s3-browser/ui/src/a.tsx"$'\n'"docs/product/how-to/x.md"
+  scope_case ui "docs only" "docs/product/reference/x.md"$'\n'"CHANGELOG.md"
+  scope_case rust "an engine file and its test" "src/deltaglider/engine/store.rs"$'\n'"tests/delta_test.rs"
+  scope_case rust "a dependency bump" "Cargo.toml"$'\n'"Cargo.lock"
+  scope_case all "Rust and UI together" "src/demo.rs"$'\n'"demo/s3-browser/ui/src/a.tsx"
+  scope_case all "a workflow" ".github/workflows/ci.yml"
+  scope_case all "a script with a UI file" "scripts/e2e-smoke.sh"$'\n'"demo/s3-browser/ui/e2e/x.spec.ts"
+  scope_case all "the Dockerfile" "Dockerfile"
+  scope_case all "no change" ""
+fi
 
 if ((fail != 0)); then
   echo "FAIL: a shell guard accepts input it claims to refuse (see above)." >&2

@@ -22,6 +22,8 @@ npm run dev                    # dev server on :5173, proxies /api to :9001
 # Merge gate (see `.github/workflows/ci.yml`): `cargo test --lib`, curated
 # integration batches, delta/memory, frontend lint/tsc/knip,
 # vitest unit + component tests, E2E smoke — not a single `cargo test --all`.
+scripts/gate.sh                              # the CI gate locally: same steps, same scripts/ci-checks.sh, same change scope
+GATE_SCOPE=all scripts/gate.sh               # everything, as a push to main runs it
 cargo test --lib --locked
 ./scripts/check-integration-tests-in-ci.sh   # every tests/*.rs appears in ci.yml
 cargo test --test all -- delta_test::        # one integration-test file (all live in tests/all.rs)
@@ -51,7 +53,7 @@ docker build -t deltaglider-proxy .
 
 Frontend tests are vitest (`npm run test:all`, in the CI Frontend Lint job). Two projects: `unit` runs `src/**/*.test.ts` in Node (it holds the source guards); `dom` runs `src/**/*.test.tsx` in jsdom for hooks and components. `test:all` runs `unit` first and stops on its failure; `npm run test:changed` (inner loop) runs all of `unit` plus the `dom` tests related to the diff against `origin/main`. Helpers in `src/test/`: `renderWithQuery` / `renderHookWithQuery` (no-retry QueryClient), `mockFetch` (route-table `fetch` stub; an unmatched request fails the test — mock HTTP there, not `adminApi`), and a setup file with AntD layout shims. AntD animations are off in tests because jsdom never ends them.
 
-CI merge gate (the jobs run in parallel; most wait only for `build-ui` or `build-bin`): `verify-integration-test-registry`, `fmt`, `clippy -D warnings` + `cargo doc` (`RUSTDOCFLAGS=-D warnings`), parallel test jobs (lib, curated integration + extended admin/IAM/replication, delta), `e2e-smoke` (open access AND bootstrap auth, Playwright `retries: 0`), frontend (`lint:strict` zero-warning ESLint incl. the UI rules, tsc, knip, `npm run test:all` = vitest), docs/schema. The Claude review workflow is advisory, not part of the gate. See `ci.yml` for the exact `--test` lists. RustSec (`cargo audit`) and `cargo deny` run in the nightly (`test-all-nightly.yml`) and in the release `verify-ci` job, not in the merge gate.
+CI merge gate (the jobs run in parallel; most wait only for `build-ui` or `build-bin`): `checks` (scripts/ci-checks.sh), `fmt`, `clippy -D warnings` + `cargo doc` (`RUSTDOCFLAGS=-D warnings`), parallel test jobs (lib, curated integration + extended admin/IAM/replication, delta), `e2e-smoke` (open access AND bootstrap auth, Playwright `retries: 0`; the render check runs 3 of its 6 theme × width cells, the nightly `e2e-full-matrix` job and `RENDER_CHECK_MATRIX=full` run all 6), frontend (`lint:strict` zero-warning ESLint incl. the UI rules, tsc, knip, `npm run test:all` = vitest), docs/schema. A pull request skips the jobs outside its change scope (`scripts/change-scope.sh`: a UI-only change runs no clippy, no full lib run and no `tests/all`, only the lib tests in `scripts/ui-scope-rust-tests.txt` and `--bins`; a Rust-only change runs no frontend lint or vitest); a push to main runs everything, and release.yml refuses a CI run that skipped a job. `CI result` is the one job that sums up the run. The Claude review workflow is advisory, not part of the gate. See `ci.yml` for the exact `--test` lists. RustSec (`cargo audit`) and `cargo deny` run in the nightly (`test-all-nightly.yml`) and in the release `verify-ci` job, not in the merge gate.
 
 ## Architecture
 
