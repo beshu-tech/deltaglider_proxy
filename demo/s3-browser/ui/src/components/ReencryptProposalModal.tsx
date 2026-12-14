@@ -29,6 +29,7 @@ import { useBucketOrigins } from '../queries/backends';
 import { plainError } from '../plainError';
 import { describeBucketEncryption, type ReencryptTransition } from '../bucketEncryption';
 import { LinkifiedText } from './LinkifiedText';
+import { REENCRYPT_CHANGE } from '../reencryptWords';
 
 const { Text } = Typography;
 
@@ -60,15 +61,6 @@ interface PickRow {
   backend: string | null;
   encryptionLabel: string;
 }
-
-const EXPLAIN: Record<ReencryptTransition, string> = {
-  encrypt:
-    'Encryption applies to NEW writes only. Objects already stored in these buckets are still plaintext on disk until rewritten.',
-  rotate:
-    'The new key applies to NEW writes only. Existing objects remain encrypted under the previous key until rewritten.',
-  decrypt:
-    'Disabling encryption affects NEW writes only. Existing objects remain encrypted on disk until rewritten (readable only while the legacy key shim is configured).',
-};
 
 export default function ReencryptProposalModal({
   open,
@@ -188,7 +180,7 @@ export default function ReencryptProposalModal({
         </Text>
       ) : (
         <Text type="secondary" style={{ fontSize: 13, display: 'block', marginBottom: 12 }}>
-          {EXPLAIN[transition]} A one-off background job rewrites every object whose at-rest
+          {REENCRYPT_CHANGE[transition]}. A one-off background job rewrites every object whose at-rest
           state doesn't match its bucket's current setting
           {backendName ? <> (after the change on <Text code>{backendName}</Text>)</> : null}.
           Already-matching objects are skipped, and the job resumes automatically if the proxy
