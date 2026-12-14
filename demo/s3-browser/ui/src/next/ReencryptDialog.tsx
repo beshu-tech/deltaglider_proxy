@@ -59,8 +59,8 @@ export function ReencryptDialog({ bucket, effective, onClose, onStarted, onSessi
       cancel={{ label: 'Cancel', onPress: onClose }}
       action={{ label: 'Re-Encrypt Bucket', onPress: () => void submit(), isPending: busy }}
     >
-      <BoxedGroup title="What Changes" caption="A background job rewrites each object that is not stored under this setting. It skips objects that match, and it goes on after a restart">
-        <PropertyRow label="Encryption" value={describeBucketEncryption(effective).label} below={reencryptChangeText(transition)} />
+      <BoxedGroup title="What Changes" caption={`${reencryptChangeText(transition)}. A background job rewrites them, skips objects that match, and goes on after a restart`}>
+        <PropertyRow label="Encryption" value={describeBucketEncryption(effective).label} />
       </BoxedGroup>
       <p className="next-dialog-note">{reencryptWhileText(transition)}</p>
       <DialogStatus busy={busy} busyText="Starting the re-encryption…" error={error} />
