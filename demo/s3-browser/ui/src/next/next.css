@@ -284,3 +284,18 @@
   text-align: center;
   pointer-events: none;
 }
+/* ── Write banner (WriteBanner): its buttons, and a list of server notes ── */
+.next-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.next-banner-list {
+  margin: 0;
+  padding-inline-start: 16px;
+}
+@media (max-width: 599px) {
+  .kit-banner > .next-banner-actions {
+    grid-column: 2;
+  }
+}

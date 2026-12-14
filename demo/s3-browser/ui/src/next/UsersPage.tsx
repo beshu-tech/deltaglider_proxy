@@ -36,6 +36,8 @@ import { classicPage, leafCaption, settingsHref } from './settingsNav';
 import { EffectiveAccess } from './EffectiveAccess';
 import { AddToGroupDialog, NewUserDialog, PermissionRuleDialog, SecretDialog, type CreatedKeys } from './UserDialogs';
 import { useCopy } from './useObjectActions';
+import { useInstantSetting, usePageWrites } from './useSettingWrite';
+import { WriteBanner } from './WriteBanner';
 import {
   accessSummary,
   bulkEnableToast,
@@ -491,7 +493,6 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   );
 }
 
-type SwitchState = 'idle' | 'saving' | 'saved';
 // The rule as it was when its dialog opened (null: a new rule).
 type RuleEdit = { held: IamPermission | null } | null;
 
@@ -508,24 +509,30 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   useSessionExpiredOn(users.error, onSessionExpired);
   const deleteUser = useDeleteUser();
   const invalidate = useInvalidateIamLists();
-  const [enabledShown, setEnabledShown] = useState<boolean | null>(null);
-  const [switchState, setSwitchState] = useState<SwitchState>('idle');
   const [hiddenGroups, setHiddenGroups] = useState<Set<number>>(() => new Set());
   const [ruleEdit, setRuleEdit] = useState<RuleEdit>(null);
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState<'confirm' | CreatedKeys | null>(null);
   const [deleting, setDeleting] = useState(false);
   const groupNote = useId();
-
-  useEffect(() => {
-    if (switchState !== 'saved') return;
-    const t = window.setTimeout(() => setSwitchState('idle'), 4000);
-    return () => window.clearTimeout(t);
-  }, [switchState]);
+  const page = usePageWrites(onSessionExpired);
+  const found = users.data?.find((u) => u.name === name);
+  const refresh = () => qc.invalidateQueries({ queryKey: qk.users.list() });
+  // Applies at once; a refusal puts the switch back.
+  const enabled = useInstantSetting(
+    found?.enabled ?? false,
+    page,
+    async (on) => {
+      if (!found) return null;
+      await updateUser(found.id, { enabled: on });
+      await refresh();
+    },
+    'The proxy did not change the user',
+  );
 
   if (users.isLoading) return <LoadingState label="Loading the user" heading={name} />;
   if (!users.data) return <LoadFailed level={1} error={users.error} onRetry={() => void users.refetch()} />;
-  const user = users.data.find((u) => u.name === name);
+  const user = found;
   if (!user) {
     return (
       <Placeholder
@@ -540,24 +547,6 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const groupList = groups.data ?? [];
   const member = groupsOf(user, groupList).filter((g) => !hiddenGroups.has(g.id));
   const others = groupList.filter((g) => !member.some((m) => m.id === g.id));
-  const enabled = enabledShown ?? user.enabled;
-  const refresh = () => qc.invalidateQueries({ queryKey: qk.users.list() });
-
-  // Applies at once; a refusal puts the switch back.
-  const setEnabled = async (on: boolean) => {
-    setEnabledShown(on);
-    setSwitchState('saving');
-    try {
-      await updateUser(user.id, { enabled: on });
-      await refresh();
-      setSwitchState('saved');
-    } catch (e) {
-      setSwitchState('idle');
-      failed(e, 'The proxy did not change the user', () => void setEnabled(on));
-    } finally {
-      setEnabledShown(null);
-    }
-  };
 
   const saveRules = async (perms: IamPermission[]) => {
     await updateUser(user.id, { permissions: perms });
@@ -661,6 +650,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   return (
     <>
       <ReadOnlyBanner declarative={iamMode === 'declarative'} loadError={loadError} />
+      <WriteBanner page={page} />
       <header className="next-pagehead">
         <PathBar crumbs={[{ label: 'Users', href: LIST_HREF }, { label: user.name, href: userHref(user.name) }]} />
         <div className="next-viewhead">
@@ -676,11 +666,11 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         <SwitchRow
           title="Enabled"
           subtitle="A disabled user keeps its keys, and all its requests are denied"
-          isSelected={enabled}
+          isSelected={enabled.value}
           isDisabled={readOnly}
-          isPending={switchState === 'saving'}
-          onChange={(on) => void setEnabled(on)}
-          status={switchState === 'saving' ? 'Saving…' : switchState === 'saved' ? <StatusText tone="ok">Saved</StatusText> : undefined}
+          isPending={enabled.isPending}
+          onChange={(on) => void enabled.set(on)}
+          status={enabled.status}
         />
         <PropertyRow
           label="Access Key ID"

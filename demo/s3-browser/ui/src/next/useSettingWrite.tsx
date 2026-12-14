@@ -1,0 +1,139 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isSessionExpired } from '../errorHandling';
+import { StatusText } from '../kit/Status';
+import { useToast } from '../kit/toastContext';
+import { failureText } from './errorText';
+import { answerNotes, EditGoneError, ListChangedError, throwIfRefused, writeList, type ListTarget, type Versioned, type WriteAnswer } from './settingWrite';
+import { fieldSentence } from './usersView';
+
+interface WriteConflict {
+  text: string;
+  busy: boolean;
+  reapply: () => void;
+  discard: () => void;
+}
+
+interface ListWriteOptions {
+  failText: string;
+  /** The banner sentence while the edit waits: what changed elsewhere. */
+  conflictText: string;
+  /** The toast when the edit no longer applies (its item is gone). */
+  goneText?: string;
+  /** Refetch what the page shows (after a write and after a conflict). */
+  done?: () => Promise<unknown> | void;
+}
+
+/** The writes of one Settings page: failures as a toast with Retry, server answers and a waiting edit in its banner. */
+export interface PageWrites {
+  notes: string[];
+  conflict: WriteConflict | null;
+  dismissNotes: () => void;
+  /** Keeps the facts of an answer (written by a dialog) in the banner. */
+  report: (answer: WriteAnswer | void | null) => void;
+  /** One write. `null` from `write`: nothing was sent, and nothing is said. True when it was stored. */
+  run: (write: () => Promise<WriteAnswer | void | null>, opts: { failText: string; retry?: () => void }) => Promise<boolean>;
+  /** One edit of a list, from the list the user saw; a change elsewhere keeps the edit and offers Reload and Apply. */
+  list: <V>(target: ListTarget<V>, base: Versioned<V>, edit: (current: V) => V | null, opts: ListWriteOptions) => Promise<boolean>;
+}
+
+export function usePageWrites(onSessionExpired: () => void): PageWrites {
+  const toast = useToast();
+  const [notes, setNotes] = useState<string[]>([]);
+  const [conflict, setConflict] = useState<WriteConflict | null>(null);
+  const latest = useRef({ toast, onSessionExpired });
+  useEffect(() => {
+    latest.current = { toast, onSessionExpired };
+  });
+
+  const report = useCallback((answer: WriteAnswer | void | null) => {
+    const next = answerNotes(answer);
+    if (next.length > 0) setNotes(next);
+  }, []);
+
+  const fail = useCallback((e: unknown, failText: string, retry?: () => void) => {
+    if (isSessionExpired(e)) latest.current.onSessionExpired();
+    else latest.current.toast({ title: fieldSentence(failureText(e, failText)), action: retry ? { label: 'Retry', onAction: retry } : undefined });
+  }, []);
+
+  const run = useCallback<PageWrites['run']>(
+    async (write, { failText, retry }) => {
+      try {
+        const answer = await write();
+        if (answer === null) return false;
+        throwIfRefused(answer, failText);
+        report(answer);
+        return true;
+      } catch (e) {
+        fail(e, failText, retry);
+        return false;
+      }
+    },
+    [fail, report],
+  );
+
+  const list = useCallback(
+    <V,>(target: ListTarget<V>, start: Versioned<V>, edit: (current: V) => V | null, opts: ListWriteOptions): Promise<boolean> => {
+      const attempt = async (base: Versioned<V>): Promise<boolean> => {
+        try {
+          report(await writeList(target, base, edit));
+          setConflict(null);
+          await opts.done?.();
+          return true;
+        } catch (e) {
+          if (e instanceof ListChangedError) {
+            const reapply = async () => {
+              setConflict((c) => c && { ...c, busy: true });
+              try {
+                await attempt(await target.load());
+              } catch (err) {
+                setConflict((c) => c && { ...c, busy: false });
+                fail(err, opts.failText);
+              }
+            };
+            setConflict({ text: opts.conflictText, busy: false, reapply: () => void reapply(), discard: () => setConflict(null) });
+            await opts.done?.();
+          } else if (e instanceof EditGoneError) {
+            setConflict(null);
+            latest.current.toast({ title: opts.goneText ?? 'The item changed or was removed in the meantime, so nothing was saved' });
+            await opts.done?.();
+          } else {
+            setConflict(null);
+            fail(e, opts.failText, () => void attempt(base));
+          }
+          return false;
+        }
+      };
+      return attempt(start);
+    },
+    [fail, report],
+  );
+
+  return useMemo(() => ({ notes, conflict, dismissNotes: () => setNotes([]), report, run, list }), [notes, conflict, report, run, list]);
+}
+
+type SaveState = 'idle' | 'saving' | 'saved';
+
+/**
+ * A value that applies at once: the control shows the new value while it
+ * saves, a quiet Saved after, and on failure the stored value and a toast
+ * with Retry. `write` refetches before it resolves, so `stored` is current.
+ */
+export function useInstantSetting<V>(stored: V, page: PageWrites, write: (value: V) => Promise<WriteAnswer | void | null>, failText: string) {
+  const [shown, setShown] = useState<{ value: V } | null>(null);
+  const [state, setState] = useState<SaveState>('idle');
+  useEffect(() => {
+    if (state !== 'saved') return;
+    const t = window.setTimeout(() => setState('idle'), 4000);
+    return () => window.clearTimeout(t);
+  }, [state]);
+  const set = async (value: V): Promise<boolean> => {
+    setShown({ value });
+    setState('saving');
+    const ok = await page.run(() => write(value), { failText, retry: () => void set(value) });
+    setShown(null);
+    setState(ok ? 'saved' : 'idle');
+    return ok;
+  };
+  const status: ReactNode = state === 'saving' ? 'Saving…' : state === 'saved' ? <StatusText tone="ok">Saved</StatusText> : undefined;
+  return { value: shown ? shown.value : stored, isPending: state === 'saving', status, set };
+}

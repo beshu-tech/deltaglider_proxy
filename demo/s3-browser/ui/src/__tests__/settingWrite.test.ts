@@ -1,0 +1,69 @@
+import { describe, expect, test, vi } from 'vitest';
+import { ConfigConflictError } from '../adminApi';
+import { answerNotes, EditGoneError, ListChangedError, writeList, type ListTarget } from '../next/settingWrite';
+
+const same = (a: string[], b: string[]) => a.join() === b.join();
+
+function target(over: Partial<ListTarget<string[]>> = {}): ListTarget<string[]> & { put: ReturnType<typeof vi.fn> } {
+  return { load: vi.fn(async () => ({ value: ['a', 'b'], version: null })), put: vi.fn(async () => undefined), same, ...over } as ListTarget<string[]> & { put: ReturnType<typeof vi.fn> };
+}
+
+describe('answerNotes: what a page banner keeps from a write answer', () => {
+  test('nothing for no answer or a plain success', () => {
+    expect(answerNotes(undefined)).toEqual([]);
+    expect(answerNotes({ ok: true })).toEqual([]);
+  });
+
+  test('a file that was not written, a restart and each warning, as sentences with no final period', () => {
+    expect(
+      answerNotes({ ok: true, persist_error: 'Read-only file system (os error 30)', requires_restart: true, restart_reasons: ['listen_addr changed'], warnings: ['Bucket x has no backend.'] }),
+    ).toEqual([
+      'Applied to the running proxy, but the config file is read-only, so this change is lost at the next restart. Export the YAML and update your deployment',
+      'The change takes effect after a restart of the proxy: listen_addr changed',
+      'Bucket x has no backend',
+    ]);
+    expect(answerNotes({ ok: true, requires_restart: true })).toEqual(['The change takes effect after a restart of the proxy']);
+  });
+});
+
+describe('writeList: one list write that loses no edit', () => {
+  test('with a version: the edit applies to what the user saw, and the version goes with it (If-Match)', async () => {
+    const t = target();
+    await writeList(t, { value: ['a'], version: 'v1' }, (cur) => [...cur, 'c']);
+    expect(t.load).not.toHaveBeenCalled();
+    expect(t.put).toHaveBeenCalledWith(['a', 'c'], 'v1');
+  });
+
+  test('a 409 (a stale version) is a changed list, not a failure', async () => {
+    const t = target({ put: vi.fn(async () => Promise.reject(new ConfigConflictError('changed', 'v2'))) });
+    await expect(writeList(t, { value: ['a'], version: 'v1' }, (cur) => cur)).rejects.toBeInstanceOf(ListChangedError);
+  });
+
+  test('with no version: a fresh read that differs from what the user saw sends nothing', async () => {
+    const t = target();
+    await expect(writeList(t, { value: ['a'], version: null }, (cur) => [...cur, 'c'])).rejects.toBeInstanceOf(ListChangedError);
+    expect(t.put).not.toHaveBeenCalled();
+  });
+
+  test('with no version: an equal fresh read is written with the edit', async () => {
+    const t = target();
+    await writeList(t, { value: ['a', 'b'], version: null }, (cur) => cur.filter((x) => x !== 'a'));
+    expect(t.put).toHaveBeenCalledWith(['b'], null);
+  });
+
+  test('an edit that no longer applies (its item is gone) sends nothing', async () => {
+    const t = target();
+    await expect(writeList(t, { value: ['a', 'b'], version: null }, () => null)).rejects.toBeInstanceOf(EditGoneError);
+    expect(t.put).not.toHaveBeenCalled();
+  });
+
+  test('a refusal in the answer (ok: false) is a failure with the server text', async () => {
+    const t = target({ put: vi.fn(async () => ({ ok: false, error: 'invalid permissions: bad pattern' })) });
+    await expect(writeList(t, { value: ['a'], version: 'v1' }, (cur) => cur)).rejects.toThrow('invalid permissions: bad pattern');
+  });
+
+  test('other errors pass through', async () => {
+    const t = target({ put: vi.fn(async () => Promise.reject(new Error('boom'))) });
+    await expect(writeList(t, { value: ['a'], version: 'v1' }, (cur) => cur)).rejects.toThrow('boom');
+  });
+});

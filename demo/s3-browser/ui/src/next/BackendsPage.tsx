@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,7 +9,7 @@ import {
   type BackendInfo,
   type ConfirmHeaders,
 } from '../adminApi';
-import { applySection, persistFailureText, sectionApplyErrorText } from '../applySection';
+import { applySection } from '../applySection';
 import { backendKind } from '../backendSummary';
 import { backendBucketCountText, backendBucketCounts } from '../bucketEncryption';
 import { envOverrideHelp, findEnvOverride } from '../envOverrides';
@@ -38,6 +38,8 @@ import {
   removeBlockedReason,
 } from './backendsView';
 import { classicPage, leafCaption, settingsHref } from './settingsNav';
+import { useInstantSetting, usePageWrites } from './useSettingWrite';
+import { WriteBanner } from './WriteBanner';
 import { useCopy } from './useObjectActions';
 
 interface PageProps {
@@ -127,8 +129,6 @@ export function BackendsList({ navigate, onSessionExpired }: PageProps) {
   );
 }
 
-type SwitchState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' };
-
 /** Settings › Backends › one backend: Health, Connection, Routing, Encryption, Remove. */
 export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & { name: string }) {
   const toast = useToast();
@@ -140,16 +140,11 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [askDefault, setAskDefault] = useState<{ from: string } | null>(null);
-  const [switchState, setSwitchState] = useState<SwitchState>({ kind: 'idle' });
   const editReasonId = useId();
   const removeReasonId = useId();
-
-  // "Saved" is a quiet state: it goes after a while.
-  useEffect(() => {
-    if (switchState.kind !== 'saved') return;
-    const t = window.setTimeout(() => setSwitchState({ kind: 'idle' }), 4000);
-    return () => window.clearTimeout(t);
-  }, [switchState]);
+  const page = usePageWrites(onSessionExpired);
+  // The confirmation the next default write carries (set by the dialog that asked for it).
+  const confirmNext = useRef<ConfirmHeaders | undefined>(undefined);
 
   const refresh = () =>
     Promise.all([
@@ -160,6 +155,28 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     if (isSessionExpired(e)) onSessionExpired();
     else toast({ title: failureText(e, fallback) });
   };
+  const currentDefault = backends.data?.default_backend;
+  // One field, one validated write: it applies at once, and a refusal puts the switch back.
+  const makeDefault = useInstantSetting(
+    currentDefault === name,
+    page,
+    async () => {
+      const confirm = confirmNext.current;
+      confirmNext.current = undefined;
+      const body = { default_backend: name };
+      if (!confirm) {
+        const plan = await validateSection('storage', body);
+        if (!plan.ok && /route:default/.test(plan.error ?? '')) {
+          setAskDefault({ from: currentDefault ?? '' });
+          return null;
+        }
+      }
+      const res = await applySection(qc, 'storage', body, null, confirm);
+      if (res.ok) await refresh();
+      return res;
+    },
+    'The proxy did not change the default backend',
+  );
 
   if (backends.isLoading) return <LoadingState label="Loading the backend" heading={name} />;
   if (!backends.data) return <LoadFailed level={1} error={backends.error} onRetry={() => void backends.refetch()} />;
@@ -202,36 +219,6 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     }
   };
 
-  // One field, one validated write: it applies at once, and a refusal puts the switch back.
-  const makeDefault = async (confirm?: ConfirmHeaders) => {
-    setSwitchState({ kind: 'saving' });
-    const body = { default_backend: b.name };
-    try {
-      if (!confirm) {
-        const plan = await validateSection('storage', body);
-        if (!plan.ok && /route:default/.test(plan.error ?? '')) {
-          setSwitchState({ kind: 'idle' });
-          setAskDefault({ from: defaultName ?? '' });
-          return;
-        }
-      }
-      const res = await applySection(qc, 'storage', body, null, confirm);
-      if (!res.ok) throw new Error(res.error ?? 'The proxy did not change the default backend');
-      await refresh();
-      setSwitchState({ kind: 'saved' });
-      const note = persistFailureText(res);
-      if (note) toast({ title: note });
-    } catch (e) {
-      setSwitchState({ kind: 'idle' });
-      if (isSessionExpired(e)) onSessionExpired();
-      else
-        toast({
-          title: sectionApplyErrorText(e, 'The proxy did not change the default backend'),
-          action: { label: 'Retry', onAction: () => void makeDefault(confirm) },
-        });
-    }
-  };
-
   /** The Remove dialog's work: null when done, else what went wrong (the dialog stays open with it). */
   const remove = async (): Promise<string | null> => {
     try {
@@ -250,9 +237,9 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     }
   };
 
-  const switchOn = isDefault || switchState.kind === 'saving';
   return (
     <>
+      <WriteBanner page={page} />
       <header className="next-pagehead">
         <PathBar crumbs={[{ label: 'Backends', href: LIST_HREF }, { label: b.name, href: settingsHref({ page: 'backend', name: b.name }) }]} />
         <div className="next-viewhead">
@@ -324,15 +311,13 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         <SwitchRow
           title="Default Backend"
           subtitle="New buckets are created here"
-          isSelected={switchOn}
+          isSelected={makeDefault.value}
           isDisabled={isDefault}
-          isPending={switchState.kind === 'saving'}
+          isPending={makeDefault.isPending}
           onChange={(on) => {
-            if (on) void makeDefault();
+            if (on) void makeDefault.set(true);
           }}
-          status={
-            switchState.kind === 'saving' ? 'Saving…' : switchState.kind === 'saved' ? <StatusText tone="ok">Saved</StatusText> : undefined
-          }
+          status={makeDefault.status}
         />
         <LinkRow
           {...CLASSIC_BUCKETS}
@@ -364,9 +349,10 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
           backend={b}
           onCancel={() => setEditing(false)}
           onSessionExpired={onSessionExpired}
-          onSaved={(note) => {
+          onSaved={(answer) => {
             setEditing(false);
-            toast({ title: note ? `Connection saved. ${note}` : 'Connection saved' });
+            toast({ title: 'Connection saved' });
+            page.report(answer);
             void refresh();
           }}
         />
@@ -390,7 +376,8 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         onCancel={() => setAskDefault(null)}
         onAction={() => {
           setAskDefault(null);
-          void makeDefault({ routeDefault: true });
+          confirmNext.current = { routeDefault: true };
+          void makeDefault.set(true);
         }}
       >
         <p>

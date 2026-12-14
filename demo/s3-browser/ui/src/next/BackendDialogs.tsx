@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { createBackend, getSectionVersioned, type BackendInfo, type CreateBackendRequest } from '../adminApi';
-import { applySection, persistFailureText } from '../applySection';
+import { applySection } from '../applySection';
 import { isSessionExpired } from '../errorHandling';
 import { failureText } from './errorText';
 import { qk } from '../queries/keys';
@@ -12,6 +12,7 @@ import { StatusText } from '../kit/Status';
 import { useTouched } from '../kit/useTouched';
 import { backendNameError, connectionErrors, connectionOf, connectionSectionBody, type S3Connection } from './backendsView';
 import { Callout, DialogStatus } from './DialogParts';
+import type { WriteAnswer } from './settingWrite';
 
 type ConnField = keyof S3Connection;
 type Shown = (k: ConnField, error: string | undefined) => string | undefined;
@@ -72,8 +73,8 @@ function S3Rows({ value, onChange, errors, shown, touch, secretHelp, secretRequi
 export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpired }: {
   backend: BackendInfo;
   onCancel: () => void;
-  /** Called after the write, with a note when the config file was not written. */
-  onSaved: (note: string | null) => void;
+  /** Called after the write, with the server's answer (the page banner keeps its facts). */
+  onSaved: (answer: WriteAnswer) => void;
   onSessionExpired: () => void;
 }) {
   const qc = useQueryClient();
@@ -96,7 +97,7 @@ export function EditConnectionDialog({ backend, onCancel, onSaved, onSessionExpi
         return;
       }
       await qc.invalidateQueries({ queryKey: qk.backends.list() });
-      onSaved(persistFailureText(res));
+      onSaved(res);
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
       else setError(failureText(e, 'The proxy did not save the connection'));
