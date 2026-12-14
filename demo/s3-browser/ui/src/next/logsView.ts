@@ -14,7 +14,7 @@ export const LEVELS: Array<{ value: LevelChoice; label: string }> = [
 ];
 
 /** The identity of a line: two lines differ in one of these fields, or they are one line seen twice. */
-export function lineKey(e: LogEntry): string {
+function lineKey(e: LogEntry): string {
   return [e.ts, e.level, e.target, e.message, JSON.stringify(e.fields ?? {})].join('\u0000');
 }
 
