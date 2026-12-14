@@ -2391,42 +2391,6 @@ test.describe('Event Delivery', () => {
         await check(page, testInfo, `delete-destination-${tag}`);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('alertdialog')).toHaveCount(0);
-test.describe('Request Rule Tester and System Logs', () => {
-  const TESTER = '/_/admin/diagnostics/trace?ui=next';
-  const LOGS = '/_/admin/diagnostics/logs?ui=next';
-
-  async function answer(page: Page) {
-    await page.getByRole('textbox', { name: 'Bucket' }).fill('rc-trace-none');
-    await page.getByRole('textbox', { name: 'Key' }).fill('a/b.txt');
-    await page.getByRole('button', { name: 'Test Request' }).click();
-    await expect(page.getByRole('status', { name: 'Test answer' }).getByRole('heading', { name: 'Answer' })).toBeVisible({ timeout: 15_000 });
-  }
-
-  for (const theme of THEMES) {
-    for (const width of WIDTHS) {
-      test(`Request Rule Tester and System Logs render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
-        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
-        await page.setViewportSize({ width, height: 800 });
-        const tag = `${theme}-${width}`;
-        await signIn(page, TESTER);
-        await expect(page.getByRole('heading', { level: 1, name: 'Request Rule Tester' })).toBeVisible({ timeout: 30_000 });
-        await check(page, testInfo, `trace-empty-${tag}`);
-        await answer(page);
-        await check(page, testInfo, `trace-answer-${tag}`);
-        expect.soft(await keyboardDefects(page), `${tag}: tester tab stops`).toEqual([]);
-
-        await page.goto(LOGS);
-        await expect(page.getByRole('heading', { level: 1, name: 'System Logs' })).toBeVisible({ timeout: 30_000 });
-        const lines = page.getByRole('list', { name: 'Log lines' });
-        await expect(lines).toBeVisible({ timeout: 15_000 });
-        await check(page, testInfo, `logs-${tag}`);
-        await lines.locator('summary').first().click();
-        await check(page, testInfo, `logs-open-line-${tag}`);
-        const wrap = page.getByRole('switch', { name: 'Wrap Lines' });
-        await page.locator('label.kit-row').filter({ has: wrap }).click();
-        await expect(wrap).toBeChecked();
-        await check(page, testInfo, `logs-wrapped-${tag}`);
-        expect.soft(await keyboardDefects(page), `${tag}: logs tab stops`).toEqual([]);
       });
     }
   }
@@ -2491,6 +2455,50 @@ test.describe('Request Rule Tester and System Logs', () => {
     expect.soft(await smallTouchTargets(page), 'Delete Destination').toEqual([]);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    await ctx.close();
+  });
+});
+
+test.describe('Request Rule Tester and System Logs', () => {
+  const TESTER = '/_/admin/diagnostics/trace?ui=next';
+  const LOGS = '/_/admin/diagnostics/logs?ui=next';
+
+  async function answer(page: Page) {
+    await page.getByRole('textbox', { name: 'Bucket' }).fill('rc-trace-none');
+    await page.getByRole('textbox', { name: 'Key' }).fill('a/b.txt');
+    await page.getByRole('button', { name: 'Test Request' }).click();
+    await expect(page.getByRole('status', { name: 'Test answer' }).getByRole('heading', { name: 'Answer' })).toBeVisible({ timeout: 15_000 });
+  }
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Request Rule Tester and System Logs render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        await signIn(page, TESTER);
+        await expect(page.getByRole('heading', { level: 1, name: 'Request Rule Tester' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `trace-empty-${tag}`);
+        await answer(page);
+        await check(page, testInfo, `trace-answer-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: tester tab stops`).toEqual([]);
+
+        await page.goto(LOGS);
+        await expect(page.getByRole('heading', { level: 1, name: 'System Logs' })).toBeVisible({ timeout: 30_000 });
+        const lines = page.getByRole('list', { name: 'Log lines' });
+        await expect(lines).toBeVisible({ timeout: 15_000 });
+        await check(page, testInfo, `logs-${tag}`);
+        await lines.locator('summary').first().click();
+        await check(page, testInfo, `logs-open-line-${tag}`);
+        const wrap = page.getByRole('switch', { name: 'Wrap Lines' });
+        await page.locator('label.kit-row').filter({ has: wrap }).click();
+        await expect(wrap).toBeChecked();
+        await check(page, testInfo, `logs-wrapped-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: logs tab stops`).toEqual([]);
+      });
+    }
+  }
+
   test('Request Rule Tester and System Logs: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
     const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
     const page = await ctx.newPage();
