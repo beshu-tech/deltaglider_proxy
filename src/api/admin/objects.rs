@@ -604,10 +604,16 @@ pub(crate) async fn start_delete_job(
         )));
     }
     let actor = BulkActor::for_session(state, session)?;
+    let selection = Selection {
+        prefixes: req.prefixes.iter().map(|p| p.to_string()).collect(),
+        keys: req.keys.iter().map(|k| k.to_string()).collect(),
+        etags: req.etags.clone(),
+        modified: req.modified.clone(),
+    };
     // A repeat is answered before the gates: its job exists whatever they say now.
     if let Some(id) = req.request_id.as_deref() {
         if let Some(j) = earlier_start(state, job::KIND, &bucket, &owner.0, id).await? {
-            return Ok(repeat_answer(&j));
+            return repeat_answer(&j, &selection);
         }
     }
     delete_job_gates(&state.s3_state, &bucket).await?;
@@ -668,7 +674,7 @@ pub(crate) async fn start_delete_job(
     .await?
     {
         Created::New(id) => id,
-        Created::Repeat(j) => return Ok(repeat_answer(&j)),
+        Created::Repeat(j) => return repeat_answer(&j, &selection),
     };
     info!(
         "bulk delete job #{job_id} on '{}': {} folders, {} objects, delay {} s, by {}",
@@ -803,10 +809,41 @@ async fn earlier_start(
         .oneoff_by_request(kind, &bucket.to_ascii_lowercase(), owner, request_id)?)
 }
 
-/// The answer of a repeated start: its job (200), never a second one.
-fn repeat_answer(j: &crate::config_db::job_store::JobRun) -> (StatusCode, Json<JobStarted>) {
+/// What a delete start names: a repeat must name the same.
+#[derive(Debug, PartialEq, Eq)]
+struct Selection {
+    prefixes: Vec<String>,
+    keys: Vec<String>,
+    etags: std::collections::BTreeMap<String, String>,
+    modified: std::collections::BTreeMap<String, i64>,
+}
+
+impl Selection {
+    fn of_job(j: &crate::config_db::job_store::JobRun) -> Option<Self> {
+        let p = crate::maintenance::delete::parse_params(j.params.as_deref()?).ok()?;
+        Some(Self {
+            prefixes: p.prefixes,
+            keys: p.keys,
+            etags: p.etags,
+            modified: p.modified,
+        })
+    }
+}
+
+/// The answer of a repeated start: its job (200), never a second one; 409
+/// when the request id names another selection.
+fn repeat_answer(
+    j: &crate::config_db::job_store::JobRun,
+    selection: &Selection,
+) -> Result<(StatusCode, Json<JobStarted>), AdminError> {
+    if Selection::of_job(j).as_ref() != Some(selection) {
+        return Err(AdminError::conflict(format!(
+            "request_id names job {}, which deletes another selection; nothing was started",
+            j.id
+        )));
+    }
     let (_, started) = JobStarted::accepted_not_before(j.id, j.not_before());
-    (StatusCode::OK, started)
+    Ok((StatusCode::OK, started))
 }
 
 /// [`create_bulk_job`], unless `repeat` (owner session, request id) names an

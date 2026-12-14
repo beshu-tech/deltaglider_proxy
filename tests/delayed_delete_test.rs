@@ -297,6 +297,44 @@ async fn a_repeated_request_id_gets_its_job_even_when_a_gate_now_refuses() {
     assert_eq!(again["not_before"], not_before, "{again}");
 }
 
+/// A request id names one selection: a start that reuses it for other keys,
+/// ETags, times or folders is refused (409), never answered with the job of
+/// another selection.
+#[tokio::test]
+async fn a_request_id_reused_for_another_selection_is_refused() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    for key in ["a.txt", "b.txt"] {
+        put(&http, &ep, bucket, key, b"x".to_vec()).await;
+    }
+    let start = |over: Value| {
+        let mut p = json!({
+            "bucket": bucket, "keys": ["a.txt"], "etags": { "a.txt": "\"e1\"" },
+            "modified": { "a.txt": 1000 }, "delay_secs": 60, "request_id": "press-sel"
+        });
+        for (k, v) in over.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+    let (first, _) = start_delayed_ok(&admin, &ep, start(json!({}))).await;
+    for other in [
+        json!({ "keys": ["b.txt"], "etags": {}, "modified": {} }),
+        json!({ "etags": { "a.txt": "\"e2\"" } }),
+        json!({ "modified": { "a.txt": 2000 } }),
+        json!({ "prefixes": ["dir/"] }),
+    ] {
+        let (status, body) = start_delayed(&admin, &ep, start(other.clone())).await;
+        assert_eq!(status, 409, "{other}: {body}");
+    }
+    let (status, again) = start_delayed(&admin, &ep, start(json!({}))).await;
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again["job_id"], first, "{again}");
+}
+
 /// The start validates the delay: a delay above the limit is refused, and a
 /// delay answers the time before which the job does not run.
 #[tokio::test]
