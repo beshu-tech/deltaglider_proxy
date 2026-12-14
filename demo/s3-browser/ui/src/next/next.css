@@ -182,9 +182,23 @@
 .next-progress {
   flex: 1;
   max-width: 240px;
-  height: 4px;
+  height: 6px;
   align-self: center;
-  accent-color: var(--kit-accent);
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--kit-active);
+}
+/* The fill keeps 3:1 against the track in both themes (render check: progress contrast). */
+.next-progress::-webkit-progress-bar {
+  background: var(--kit-active);
+}
+.next-progress::-webkit-progress-value {
+  background: var(--kit-accent);
+}
+.next-progress::-moz-progress-bar {
+  background: var(--kit-accent);
 }
 .next-pane-actions {
   display: flex;

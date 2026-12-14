@@ -314,6 +314,27 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** The rendered fill and track colours of a progress bar at `percent` (pixels from a screenshot, not CSS). */
+async function progressColours(bar: Locator, percent: number): Promise<{ fill: string; track: string }> {
+  const png = (await bar.screenshot()).toString('base64');
+  return bar.evaluate(async (_el, { png, percent }) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    const y = Math.floor(img.height / 2);
+    const at = (x: number) => {
+      const [r, g, b] = ctx.getImageData(Math.floor(x), y, 1, 1).data;
+      return `rgb(${r}, ${g}, ${b})`;
+    };
+    return { fill: at((img.width * percent) / 200), track: at(img.width * (percent / 100 + (1 - percent / 100) / 2)) };
+  }, { png, percent });
+}
+
 /** Focus lands on `target`, by real keyboard events only. */
 async function expectFocused(target: import('@playwright/test').Locator, what: string) {
   await expect(target, `${what}: focus returns`).toBeFocused({ timeout: 5_000 });
@@ -2065,7 +2086,10 @@ test.describe('Migrate', () => {
         await page.route((url) => url.pathname === '/_/api/admin/jobs', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { jobs: [running] } }) : route.fallback());
         await page.reload();
         await expect(page.getByRole('heading', { level: 2, name: `Migration to ${FS}` })).toBeVisible({ timeout: 30_000 });
-        await expect(page.getByRole('progressbar', { name: `Migration to ${FS} progress` })).toBeVisible();
+        const bar = page.getByRole('progressbar', { name: `Migration to ${FS} progress` });
+        await expect(bar).toBeVisible();
+        const { fill, track } = await progressColours(bar, running.percent);
+        expect.soft(contrast(fill, track), `${tag}: progress fill ${fill} on track ${track}`).toBeGreaterThanOrEqual(3);
         await expect(open).toBeDisabled();
         await check(page, testInfo, `migrate-job-${tag}`);
         const stop = page.getByRole('button', { name: 'Stop Migration…' });
