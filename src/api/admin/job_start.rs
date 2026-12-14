@@ -58,6 +58,7 @@ pub const fn start_tier(kind: Kind) -> Option<StartTier> {
 /// POST /_/api/admin/jobs
 pub async fn start_job(
     Extension(session): Extension<BulkSession>,
+    Extension(owner): Extension<super::auth::SessionOwner>,
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
     AdminJson(req): AdminJson<StartJob>,
@@ -91,7 +92,7 @@ pub async fn start_job(
         Kind::Scan => super::bucket_scan::start_scan(&state, &headers, admin_params(p)?)
             .await?
             .into_response(),
-        Kind::Delete => o::start_delete_job(&state, &session, &headers, admin_params(p)?)
+        Kind::Delete => o::start_delete_job(&state, &session, &owner, &headers, admin_params(p)?)
             .await?
             .into_response(),
         Kind::Copy | Kind::Move => o::start_transfer_job(

@@ -360,6 +360,13 @@ impl SessionStore {
         self.sessions.write().remove(token);
     }
 
+    /// The owner tag of a job this session starts: a one-way hash of the
+    /// token, so the jobs DB never holds a usable token.
+    pub fn owner_tag(token: &str) -> String {
+        use sha2::Digest;
+        hex::encode(sha2::Sha256::digest(format!("dgp-job-owner\0{token}")))
+    }
+
     /// A non-secret session id derived from the token — the first 12 hex chars.
     /// Enough to identify a session in the admin list and target it for
     /// revocation without exposing the full 64-char auth token.

@@ -1482,6 +1482,11 @@ pub enum BulkSession {
     Open,
 }
 
+/// The owner tag of the browser session of a bulk request
+/// (`SessionStore::owner_tag`), inserted by [`require_bulk_session`].
+#[derive(Clone, Debug)]
+pub struct SessionOwner(pub String);
+
 /// Middleware for the bulk object endpoints: an admin GUI session, or a
 /// browser session of an IAM user (its keys are authorized one by one in
 /// the handler), or an open-mode session while access is open.
@@ -1525,6 +1530,11 @@ pub async fn require_bulk_session(
     // API's (the same principal name for the same user).
     let principal = bulk_principal(&session, admin_method.as_ref(), &iam);
     request.extensions_mut().insert(session);
+    request
+        .extensions_mut()
+        .insert(SessionOwner(crate::session::SessionStore::owner_tag(
+            &token,
+        )));
     Ok(crate::audit::with_actor(
         actor,
         crate::deltaglider::spool::as_principal(&principal, next.run(request)),

@@ -77,6 +77,10 @@ pub struct DeleteParams {
     /// The bucket's LIST shows the backend's LastModified (S3), not `created_at`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub listed_backend_time: bool,
+    /// `SessionStore::owner_tag` of the browser session that started the
+    /// job: only that session sees the job as its own (notice, Undo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_session: Option<String>,
 }
 
 impl DeleteParams {
@@ -541,6 +545,7 @@ mod tests {
                 etags: [("b.txt".to_string(), "\"abc\"".to_string())].into(),
                 modified: [("b.txt".to_string(), 1_700_000_000_123)].into(),
                 listed_backend_time: true,
+                owner_session: None,
             };
             assert_eq!(
                 parse_params(&serde_json::to_string(&p).unwrap()).unwrap(),

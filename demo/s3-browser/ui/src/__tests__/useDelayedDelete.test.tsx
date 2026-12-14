@@ -10,7 +10,7 @@ const BUCKET_STATUS = '/_/api/admin/jobs/bucket/releases';
 const nowSecs = () => Math.floor(Date.now() / 1000);
 const waiting = (over: Record<string, unknown> = {}) => ({
   id: 7, kind: 'delete', bucket: 'releases', status: 'queued', phase: 'deleting', objects_total: 1, objects_done: 0, objects_skipped: 0,
-  objects_failed: 0, bytes_done: 0, percent: null, triggered_by: 'dana', may_cancel: true,
+  objects_failed: 0, bytes_done: 0, percent: null, triggered_by: 'dana', may_cancel: true, own: true,
   not_before: nowSecs() + 10, created_at: nowSecs(), started_at: null, finished_at: null, ...over,
 });
 
@@ -91,4 +91,29 @@ test('a start that answers after the delay offers no Undo; the result comes when
   expect(await within(screen.getByRole('status')).findByText('1 object deleted')).toBeInTheDocument();
   expect(shown).toEqual(['1 object deleted']);
   vi.useRealTimers();
+});
+
+test('another session\'s waiting delete gets no notice, and Ctrl+Z does not cancel it', async () => {
+  function Viewer({ jobs }: { jobs: unknown[] }) {
+    const toast = useToast();
+    const { announcePending } = useDelayedDelete({ toast, refresh: () => {}, onSignIn: () => {} });
+    return <button onClick={() => announcePending(jobs as Parameters<typeof announcePending>[0])}>poll</button>;
+  }
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <ToastProvider>
+      <Viewer jobs={[waiting({ own: false })]} />
+    </ToastProvider>,
+  );
+  await user.click(screen.getByText('poll'));
+  await user.keyboard('{Control>}z{/Control}');
+  expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  expect(cancels()).toHaveLength(0);
+  rerender(
+    <ToastProvider>
+      <Viewer jobs={[waiting({ own: true })]} />
+    </ToastProvider>,
+  );
+  await user.click(screen.getByText('poll'));
+  expect(await within(screen.getByRole('status')).findByText(/^1 object will be deleted at /)).toBeInTheDocument();
 });

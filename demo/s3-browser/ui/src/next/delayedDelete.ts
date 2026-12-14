@@ -85,9 +85,9 @@ export function resultTitle(job: Pick<MaintenanceJobView, 'objects_done' | 'obje
   return parts.join('; ');
 }
 
-/** This session's deletes that still wait for their Undo: queued delete jobs whose `not_before` is to come. */
+/** This session's deletes that still wait for their Undo: its own queued delete jobs whose `not_before` is to come. */
 export function pendingDeletes(jobs: readonly MaintenanceJobView[], nowSecs: number): MaintenanceJobView[] {
-  return jobs.filter((j) => j.kind === 'delete' && j.status === 'queued' && j.may_cancel !== false && j.not_before !== undefined && j.not_before > nowSecs);
+  return jobs.filter((j) => j.kind === 'delete' && j.status === 'queued' && j.own === true && j.may_cancel !== false && j.not_before !== undefined && j.not_before > nowSecs);
 }
 
 /** The notice of a delete that waits (after a reload, or when another toast took the Undo's place). */

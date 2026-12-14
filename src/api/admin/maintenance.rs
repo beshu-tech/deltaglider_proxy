@@ -65,6 +65,10 @@ pub struct MaintenanceJobView {
     /// this flag and never decides it from a name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub may_cancel: Option<bool>,
+    /// The asking browser session started this job: only then does the
+    /// browser offer its notice and Undo. Set only by the bucket status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own: Option<bool>,
     // NO `last_error` here: this view is readable by non-admin browser
     // sessions, and worker errors can embed object keys + raw backend
     // error strings. The busy banner needs status/phase/counts only;
@@ -100,6 +104,7 @@ impl From<JobRun> for MaintenanceJobView {
             percent,
             writes_blocked: None,
             may_cancel: None,
+            own: None,
             triggered_by: Some(j.origin),
             not_before,
             created_at: j.created_at,
@@ -767,9 +772,14 @@ pub async fn bucket_status(
         &headers,
         connect_info.map(|ci| ci.0.ip()),
     );
-    let viewer = super::auth::extract_session_token(&state.sessions, &headers)
-        .and_then(|t| super::auth::bucket_view_session(&state, &t, client_ip, &bucket))
+    let token = super::auth::extract_session_token(&state.sessions, &headers);
+    let viewer = token
+        .as_deref()
+        .and_then(|t| super::auth::bucket_view_session(&state, t, client_ip, &bucket))
         .ok_or_else(|| AdminError::forbidden("the session may not list this bucket"))?;
+    let owner = token
+        .as_deref()
+        .map(crate::session::SessionStore::owner_tag);
     let jobs = super::with_jobs_db(&state, "read bucket maintenance status", |db| {
         db.jobs()
             .oneoff_active_for_bucket(&bucket.to_ascii_lowercase())
@@ -797,24 +807,41 @@ pub async fn bucket_status(
         // The bucket's browser jobs (delete, copy, move) that the viewer
         // may see: they hold no bucket, so several run next to each other
         // and next to `active`.
-        "bulk": bulk_job_views(bulk, &viewer.principal()),
+        "bulk": bulk_job_views(bulk, &viewer.principal(), owner.as_deref()),
     })))
 }
 
 /// Pure: the browser jobs of a bucket that the viewer may see: its own,
 /// or every one for an admin or open session (`may_cancel`). Another
-/// user's job is left out: its params name that user's objects.
+/// user's job is left out: its params name that user's objects. `own`:
+/// the viewer's session (`owner`) started the job.
 fn bulk_job_views(
     jobs: Vec<JobRun>,
     viewer: &crate::maintenance::principal::Principal,
+    owner: Option<&str>,
 ) -> Vec<MaintenanceJobView> {
     jobs.into_iter()
         .filter(|j| crate::maintenance::principal::may_cancel(viewer, j.params.as_deref()))
-        .map(|j| MaintenanceJobView {
-            may_cancel: Some(true),
-            ..MaintenanceJobView::from(j)
+        .map(|j| {
+            let own = owner.is_some() && started_by(&j).as_deref() == owner;
+            MaintenanceJobView {
+                may_cancel: Some(true),
+                own: Some(own),
+                ..MaintenanceJobView::from(j)
+            }
         })
         .collect()
+}
+
+/// The owner tag of the session that started a browser job, if stored.
+fn started_by(j: &JobRun) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Stored {
+        owner_session: Option<String>,
+    }
+    serde_json::from_str::<Stored>(j.params.as_deref()?)
+        .ok()?
+        .owner_session
 }
 
 #[cfg(test)]
@@ -832,6 +859,15 @@ mod delete_view_tests {
     }
 
     fn delete_job(id: i64, owner: Principal, triggered_by: &str) -> JobRun {
+        delete_job_of_session(id, owner, triggered_by, None)
+    }
+
+    fn delete_job_of_session(
+        id: i64,
+        owner: Principal,
+        triggered_by: &str,
+        session: Option<&str>,
+    ) -> JobRun {
         let mut j = JobRun::oneoff_for_test(
             crate::maintenance::delete::KIND,
             "releases",
@@ -851,6 +887,7 @@ mod delete_view_tests {
                 etags: Default::default(),
                 modified: Default::default(),
                 listed_backend_time: false,
+                owner_session: session.map(String::from),
             })
             .unwrap(),
         );
@@ -870,7 +907,7 @@ mod delete_view_tests {
             ]
         };
         let seen = |viewer: Principal| {
-            bulk_job_views(jobs(), &viewer)
+            bulk_job_views(jobs(), &viewer, None)
                 .iter()
                 .map(|v| v.id)
                 .collect::<Vec<_>>()
@@ -881,8 +918,43 @@ mod delete_view_tests {
         // A user named `admin`: the label of job 1 says `admin`, the
         // principal says otherwise.
         assert!(seen(user("AKNAMEDADMIN")).is_empty());
-        let json = serde_json::to_value(&bulk_job_views(jobs(), &Principal::bootstrap_admin())[0])
-            .unwrap();
+        let json =
+            serde_json::to_value(&bulk_job_views(jobs(), &Principal::bootstrap_admin(), None)[0])
+                .unwrap();
         assert_eq!(json["may_cancel"], true);
+    }
+
+    /// `own` is the starting session, not the principal: an admin may cancel
+    /// every job, but only its own session's jobs are its own; a job of an
+    /// older row (no session) is nobody's.
+    #[test]
+    fn own_means_the_session_that_started_the_job() {
+        let jobs = || {
+            vec![
+                delete_job_of_session(1, Principal::bootstrap_admin(), "admin", Some("tag-a")),
+                delete_job_of_session(2, user("AKDANA"), "dana", Some("tag-d")),
+                delete_job(3, Principal::bootstrap_admin(), "admin"),
+            ]
+        };
+        let own = |viewer: Principal, session: Option<&str>| {
+            bulk_job_views(jobs(), &viewer, session)
+                .iter()
+                .map(|v| (v.id, v.own))
+                .collect::<Vec<_>>()
+        };
+        let admin = Principal::bootstrap_admin;
+        assert_eq!(
+            own(admin(), Some("tag-a")),
+            [(1, Some(true)), (2, Some(false)), (3, Some(false))]
+        );
+        assert_eq!(
+            own(admin(), Some("tag-b")),
+            [(1, Some(false)), (2, Some(false)), (3, Some(false))]
+        );
+        assert_eq!(own(user("AKDANA"), Some("tag-d")), [(2, Some(true))]);
+        assert_eq!(
+            own(admin(), None),
+            [(1, Some(false)), (2, Some(false)), (3, Some(false))]
+        );
     }
 }

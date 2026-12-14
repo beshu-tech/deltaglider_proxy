@@ -88,7 +88,7 @@ export interface ObjectsPageProps {
   adminSession: boolean;
   writesBlocked: boolean;
   runningJobs: number;
-  /** This session's delete, copy and move jobs of the bucket (the bucket status poll). */
+  /** The delete, copy and move jobs of the bucket that this session may see (the bucket status poll); `own` marks its own. */
   bulkJobs?: readonly MaintenanceJobView[];
   /** The app router's navigate (full URLs). */
   navigate: (url: string, opts?: { replace?: boolean }) => void;

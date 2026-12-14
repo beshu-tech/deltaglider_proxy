@@ -316,7 +316,7 @@ test('a selection of objects goes with Undo and no question; one with a folder a
 const BUCKET_STATUS = '/_/api/admin/jobs/bucket/releases';
 const waitingJob = (over: Record<string, unknown> = {}) => ({
   id: 7, kind: 'delete', bucket: 'releases', status: 'queued', phase: 'deleting', objects_total: null, objects_done: 0, objects_skipped: 0,
-  objects_failed: 0, bytes_done: 0, percent: null, triggered_by: 'dana', may_cancel: true,
+  objects_failed: 0, bytes_done: 0, percent: null, triggered_by: 'dana', may_cancel: true, own: true,
   not_before: Math.floor(Date.now() / 1000) + 10, created_at: Math.floor(Date.now() / 1000), started_at: null, finished_at: null, ...over,
 });
 

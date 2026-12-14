@@ -74,11 +74,14 @@ describe('delete with Undo', () => {
   const job = (over: Partial<MaintenanceJobView>): MaintenanceJobView => ({
     id: 7, kind: 'delete', bucket: 'b', status: 'queued', phase: 'deleting', objects_total: 2, objects_done: 0, objects_skipped: 0,
     objects_failed: 0, bytes_done: 0, percent: null, triggered_by: 'dana', not_before: 110, created_at: 100, started_at: null, finished_at: null,
-    may_cancel: true, ...over,
+    may_cancel: true, own: true, ...over,
   });
 
-  test('the waiting deletes of this session: queued delete jobs with a not_before to come', () => {
-    const jobs = [job({}), job({ id: 8, not_before: undefined }), job({ id: 9, status: 'running' }), job({ id: 10, kind: 'copy' }), job({ id: 11, may_cancel: false }), job({ id: 12, not_before: 99 })];
+  test('the waiting deletes of this session: its own queued delete jobs with a not_before to come', () => {
+    const jobs = [
+      job({}), job({ id: 8, not_before: undefined }), job({ id: 9, status: 'running' }), job({ id: 10, kind: 'copy' }), job({ id: 11, may_cancel: false }),
+      job({ id: 12, not_before: 99 }), job({ id: 13, own: false }), job({ id: 14, own: undefined }),
+    ];
     expect(pendingDeletes(jobs, 105).map((j) => j.id)).toEqual([7]);
     expect(pendingTitle(1, '10:00:00')).toBe('1 object will be deleted at 10:00:00');
     expect(pendingTitle(3, '10:00:00')).toBe('3 objects will be deleted at 10:00:00');

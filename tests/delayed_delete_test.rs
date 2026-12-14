@@ -105,6 +105,100 @@ fn deleted_events(outbox: &Value, key: &str) -> usize {
         .unwrap_or(0)
 }
 
+/// IAM user `dana` (read, write, delete, list on `<bucket>/dana/*`) and a
+/// browser session of hers: the client and the created user.
+async fn dana_session(admin: &reqwest::Client, ep: &str, bucket: &str) -> (reqwest::Client, Value) {
+    let resp = admin
+        .post(format!("{ep}/_/api/admin/users"))
+        .json(&json!({
+            "name": "dana",
+            "permissions": [{
+                "actions": ["read", "write", "delete", "list"],
+                "resources": [format!("{bucket}/dana/*")]
+            }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 201);
+    let user: Value = resp.json().await.unwrap();
+    let dana = reqwest::Client::builder()
+        .cookie_store(true)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let resp = dana
+        .post(format!("{ep}/_/api/admin/session/browser-connect"))
+        .json(&json!({
+            "access_key_id": user["access_key_id"],
+            "secret_access_key": user["secret_access_key"],
+            "endpoint": ep,
+            "bucket": "",
+            "region": "us-east-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    (dana, user)
+}
+
+/// The bucket status `bulk` list as `client`: `(job id, own)` per job.
+async fn bulk_own(client: &reqwest::Client, ep: &str, bucket: &str) -> Vec<(i64, Value)> {
+    let v: Value = client
+        .get(format!("{ep}/_/api/admin/jobs/bucket/{bucket}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    v["bulk"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no bulk list: {v}"))
+        .iter()
+        .map(|j| (j["id"].as_i64().unwrap(), j["own"].clone()))
+        .collect()
+}
+
+/// A job is `own` only for the browser session that started it: an admin
+/// may cancel every job, but its own notice and Undo are for its own
+/// deletes, and two bootstrap sessions (one principal) are two owners.
+#[tokio::test]
+async fn only_the_session_that_started_a_delete_sees_it_as_its_own() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let bucket = server.bucket();
+    let http = server.http();
+    let admin = admin_http_client(&ep).await;
+    let other_admin = admin_http_client(&ep).await;
+    let (dana, _) = dana_session(&admin, &ep, bucket).await;
+    for key in ["dana/a.txt", "b.txt"] {
+        put(&http, &ep, bucket, key, b"x".to_vec()).await;
+    }
+    let (danas, _) = start_delayed_ok(
+        &dana,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["dana/a.txt"], "delay_secs": 60 }),
+    )
+    .await;
+    let (admins, _) = start_delayed_ok(
+        &admin,
+        &ep,
+        json!({ "bucket": bucket, "keys": ["b.txt"], "delay_secs": 60 }),
+    )
+    .await;
+    assert_eq!(bulk_own(&dana, &ep, bucket).await, [(danas, json!(true))]);
+    assert_eq!(
+        bulk_own(&admin, &ep, bucket).await,
+        [(danas, json!(false)), (admins, json!(true))]
+    );
+    assert_eq!(
+        bulk_own(&other_admin, &ep, bucket).await,
+        [(danas, json!(false)), (admins, json!(false))]
+    );
+}
+
 /// The start validates the delay: a delay above the limit is refused, and a
 /// delay answers the time before which the job does not run.
 #[tokio::test]
@@ -439,38 +533,7 @@ async fn a_lost_delete_permission_during_the_delay_deletes_nothing() {
     let bucket = server.bucket();
     let http = server.http();
     let admin = admin_http_client(&ep).await;
-    let resp = admin
-        .post(format!("{ep}/_/api/admin/users"))
-        .json(&json!({
-            "name": "dana",
-            "permissions": [{
-                "actions": ["read", "write", "delete", "list"],
-                "resources": [format!("{bucket}/dana/*")]
-            }]
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status().as_u16(), 201);
-    let user: Value = resp.json().await.unwrap();
-    let dana = reqwest::Client::builder()
-        .cookie_store(true)
-        .no_proxy()
-        .build()
-        .unwrap();
-    let resp = dana
-        .post(format!("{ep}/_/api/admin/session/browser-connect"))
-        .json(&json!({
-            "access_key_id": user["access_key_id"],
-            "secret_access_key": user["secret_access_key"],
-            "endpoint": ep,
-            "bucket": "",
-            "region": "us-east-1",
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status().as_u16(), 200);
+    let (dana, user) = dana_session(&admin, &ep, bucket).await;
     let keys = ["dana/a.txt", "dana/b.txt"];
     let mut etags = serde_json::Map::new();
     for key in keys {

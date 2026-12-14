@@ -277,7 +277,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
   );
 
   /**
-   * This session's jobs of the bucket (the bucket status poll): a delete that still waits and that
+   * The bucket's jobs that this session may see (the bucket status poll): its own delete that still waits and that
    * this page does not follow (a reload, another tab) gets a notice with Undo, because its rows show.
    */
   const announcePending = useCallback(

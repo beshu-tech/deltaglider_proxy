@@ -529,6 +529,7 @@ impl JobStarted {
 pub(crate) async fn start_delete_job(
     state: &Arc<crate::api::admin::AdminState>,
     session: &BulkSession,
+    owner: &super::auth::SessionOwner,
     headers: &axum::http::HeaderMap,
     req: DeleteJobRequest,
 ) -> Result<(StatusCode, Json<JobStarted>), AdminError> {
@@ -600,6 +601,7 @@ pub(crate) async fn start_delete_job(
         etags: req.etags,
         modified: req.modified,
         listed_backend_time,
+        owner_session: Some(owner.0.clone()),
     };
     let not_before = (req.delay_secs > 0)
         .then(|| crate::config_db::job_store::current_unix_seconds() + req.delay_secs as i64);

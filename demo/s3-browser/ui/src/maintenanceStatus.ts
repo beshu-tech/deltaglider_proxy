@@ -40,6 +40,11 @@ export interface MaintenanceJobView {
    * never compares names.
    */
   may_cancel?: boolean;
+  /**
+   * Whether this browser session started the job (only the bucket status sends it). An admin may
+   * cancel every job, but the notice and Undo are only for its own.
+   */
+  own?: boolean;
   // No last_error: this projection is readable by non-admin browser
   // sessions; error detail is admin-tier only (the jobs API).
   triggered_by: string | null;
