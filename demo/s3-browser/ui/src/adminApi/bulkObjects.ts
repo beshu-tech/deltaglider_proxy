@@ -12,6 +12,7 @@
 // - listAllUnderPrefix: server-side folder expansion.
 // - bulkZipDownloadUrl: a same-origin URL for `<a href download>`; the
 //   server streams the archive.
+// - searchObjects: one budgeted request of a key search.
 // =============================================================================
 import { BASE, adminJson } from './core';
 import type { MaintenanceJobView } from '../maintenanceStatus';
@@ -136,6 +137,42 @@ export async function listAllUnderPrefix(
   const qs = new URLSearchParams({ bucket, prefix });
   if (startAfter !== undefined) qs.set('start_after', startAfter);
   return adminJson(`/api/admin/objects/list?${qs.toString()}`, { context: 'List under prefix' });
+}
+
+/** One key that `searchObjects` found, as the listing gives it. */
+export interface SearchMatch {
+  key: string;
+  /** The stored size (an object stored as a delta lists the size of its delta). */
+  size: number;
+  last_modified: string;
+}
+
+/** One response of `GET /api/admin/objects/search`. */
+export interface SearchResponse {
+  matches: SearchMatch[];
+  /** Keys this sign-in may see that the request read. */
+  scanned: number;
+  /** Where the next request goes on; null when `complete`. */
+  cursor: string | null;
+  complete: boolean;
+}
+
+/**
+ * One request of a key search: keys under `prefix` (subfolders included)
+ * whose name after the prefix holds `q`, case ignored. The server reads at
+ * most 20,000 keys or about 2 s per request; follow `cursor` until
+ * `complete`. A response with no match is not the end of the search.
+ */
+export async function searchObjects(
+  bucket: string,
+  prefix: string,
+  q: string,
+  cursor: string | null,
+  signal?: AbortSignal,
+): Promise<SearchResponse> {
+  const qs = new URLSearchParams({ bucket, prefix, q });
+  if (cursor) qs.set('cursor', cursor);
+  return adminJson(`/api/admin/objects/search?${qs.toString()}`, { context: 'Search keys', signal });
 }
 
 /** The deepest folder (`a/b/`) that every key is under, or `''`. */

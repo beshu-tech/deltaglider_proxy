@@ -327,3 +327,40 @@
   display: block;
   max-width: 28ch;
 }
+
+/* ── Search Bucket… ── */
+.next-search {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.next-search__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.next-search__title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+.next-search__form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.next-search__form .next-filter {
+  flex: 1;
+  min-width: 0;
+}
+.next-search__more {
+  display: flex;
+  justify-content: flex-start;
+}
+@media (pointer: coarse) {
+  .next-search__form .next-filter input {
+    min-height: 44px;
+  }
+}

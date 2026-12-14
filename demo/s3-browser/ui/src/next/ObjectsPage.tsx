@@ -45,6 +45,8 @@ import TransferDialog from './TransferDialog';
 import ShareDialog from './ShareDialog';
 import NewFolderDialog from './NewFolderDialog';
 import RenameDialog from './RenameDialog';
+import SearchView from './SearchView';
+import { folderOf, parseSearchView, requestSearchStart, withSearchView } from './searchView';
 import { useBucketList } from './useBucketList';
 import { UploadList } from './UploadList';
 import { useUploadFlow } from './useUploadFlow';
@@ -120,6 +122,7 @@ export default function ObjectsPage({
   const sort = parseSort(search);
   const prefix = s3.prefix;
   const q = s3.searchQuery;
+  const find = parseSearchView(search);
   const openKey = s3.inspectorObject?.key ?? null;
 
   const phone = useIsNarrow(BREAKPOINT.phone);
@@ -166,6 +169,8 @@ export default function ObjectsPage({
   const storageStatus = useStorageStatus(adminSession);
   // Upload, Filter and the Folder Menu act on a folder: none without a sign-in or a bucket.
   const folderActions = !signInNeeded && !bucketMissing;
+  // Search Bucket… replaces the listing of the folder on screen (its URL holds the text).
+  const searchOpen = find.open && folderActions && Boolean(bucket);
   // Uploads go into the folder on screen: only with write access there.
   const uploadHere = folderActions && buckets !== null && caps.canWriteFolder && uploads !== undefined;
   const groups: TreeGroup[] = useMemo(() => {
@@ -372,7 +377,7 @@ export default function ObjectsPage({
     prefix,
     navigate: s3.navigate,
     openInspector: s3.openInspector,
-    enabled: !selectionMode && !dialogOpen && !drawerOpen,
+    enabled: !selectionMode && !dialogOpen && !drawerOpen && !find.open,
   });
   const { setRowOrder, cursorKey } = nav;
   useEffect(() => setRowOrder(rows.map((r) => r.rowKey)), [rows, setRowOrder]);
@@ -389,6 +394,11 @@ export default function ObjectsPage({
       if (document.querySelector('.kit-popover, .kit-scrim, .ant-modal-root .ant-modal') !== null) return;
       if (e.key === '/' && folderActions && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
+        // The search view has its own field: `/` goes there.
+        if (searchOpen) {
+          document.querySelector<HTMLInputElement>('.next-search input')?.focus();
+          return;
+        }
         setFilterOpen(true);
         window.setTimeout(() => filterInput.current?.focus(), 0);
         return;
@@ -406,7 +416,7 @@ export default function ObjectsPage({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [selectionMode, drawerOpen, openKey, clearSelection, closeInspector, folderActions]);
+  }, [selectionMode, drawerOpen, openKey, clearSelection, closeInspector, folderActions, searchOpen]);
 
   // A new folder or bucket: the drawer closes and focus goes to the view.
   const place = `${bucket}\u0000${prefix}`;
@@ -693,6 +703,7 @@ export default function ObjectsPage({
   const folderMenu: MenuEntry[][] = [
     [
       { id: 'new-folder', label: 'New Folder…', isDisabled: !caps.canWriteFolder, onAction: () => setNewFolder(true) },
+      { id: 'search', label: 'Search Bucket…', isDisabled: !bucket, onAction: () => navigate(withSearchView(href({ bucket, prefix }), '')) },
       { id: 'refresh', label: 'Refresh', onAction: () => s3.mutate() },
       { id: 'path', label: 'Copy Folder Path', isDisabled: !bucket, onAction: () => void copy(`${bucket}/${prefix}`, 'Path copied') },
     ],
@@ -807,7 +818,7 @@ export default function ObjectsPage({
           {narrowShell && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
           <main id="objects-main" ref={mainRef} tabIndex={-1} className="next-main">
             <h1 className="kit-sr-only">{bucket ? `Objects in ${bucket}` : 'Objects'}</h1>
-            {(filterOpen || q) && (
+            {(filterOpen || q) && !searchOpen && (
               <div className="next-filter" role="search">
                 <Icon name="search" />
                 <input
@@ -833,10 +844,10 @@ export default function ObjectsPage({
               <PathBar
                 crumbs={titleIsBucket && !prefix ? [] : crumbs}
                 max={phone ? 3 : 5}
-                caption={[(s3.loading && rows.length === 0) || s3.error || signInNeeded ? null : listingCaption(named.folders.length, objects, s3.isTruncated && !q), savings]}
+                caption={searchOpen ? [] : [(s3.loading && rows.length === 0) || s3.error || signInNeeded ? null : listingCaption(named.folders.length, objects, s3.isTruncated && !q), savings]}
               />
             )}
-            {uploads && <UploadList uploads={uploads} onRetry={uploadFlow.retry} />}
+            {uploads && !searchOpen && <UploadList uploads={uploads} onRetry={uploadFlow.retry} />}
             {uploadHere && (
               <input
                 ref={picker}
@@ -851,7 +862,26 @@ export default function ObjectsPage({
                 }}
               />
             )}
-            {content}
+            {searchOpen ? (
+              <SearchView
+                key={`${bucket}\u0000${prefix}\u0000${find.q}`}
+                bucket={bucket}
+                prefix={prefix}
+                q={find.q}
+                onSubmitText={(text) => {
+                  requestSearchStart(bucket, prefix, text);
+                  navigate(withSearchView(href({ bucket, prefix }), text));
+                }}
+                objectHref={(key) => href({ bucket, prefix: folderOf(key), object: key })}
+                onClose={() => {
+                  navigate(href({ bucket, prefix }));
+                  mainRef.current?.focus();
+                }}
+                onSessionExpired={onSessionExpired}
+              />
+            ) : (
+              content
+            )}
           </main>
           {s3.inspectorObject && !selectionMode && (
             <DetailsPane key={s3.inspectorObject.key} object={s3.inspectorObject} mode={mode} onClose={closeInspector} canRead={caps.canReadInspected} onShare={() => setShare(s3.inspectorObject!.key)} />
