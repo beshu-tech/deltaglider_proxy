@@ -603,7 +603,46 @@ async fn s3_client_deletes_stay_immediate() {
 #[tokio::test]
 async fn on_s3_the_version_check_matches_plain_and_multipart_objects() {
     skip_unless_minio!();
-    let server = TestServer::s3().await;
+    version_check_on_s3(TestServer::s3().await).await;
+}
+
+/// The same on a proxy-encrypted S3 bucket: the listing shows the logical
+/// ETag and the time of the sealed object, which the check compares.
+#[tokio::test]
+async fn on_an_encrypted_s3_bucket_the_version_check_matches_too() {
+    skip_unless_minio!();
+    let server = TestServer::builder()
+        .bucket(&common::unique_bucket("vc-enc"))
+        .s3_endpoint(&common::minio_endpoint_url())
+        .encryption_key("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        .build()
+        .await;
+    let (bucket, dir) = version_check_on_s3(server).await;
+    // What MinIO holds under the folder is sealed: the bucket really encrypts.
+    let minio = common::minio_client().await;
+    let listed = minio
+        .list_objects_v2()
+        .bucket(&bucket)
+        .prefix(format!("{dir}/"))
+        .send()
+        .await
+        .unwrap();
+    assert!(!listed.contents().is_empty());
+    for o in listed.contents() {
+        let raw = minio
+            .get_object()
+            .bucket(&bucket)
+            .key(o.key().unwrap())
+            .send()
+            .await
+            .unwrap();
+        let stored = raw.body.collect().await.unwrap().into_bytes();
+        assert_ne!(&stored[..], b"same", "{:?} is stored as plaintext", o.key());
+    }
+}
+
+/// Runs the check; returns the bucket and the folder it used.
+async fn version_check_on_s3(server: TestServer) -> (String, String) {
     let ep = server.endpoint();
     let bucket = server.bucket().to_string();
     let http = server.http();
@@ -693,4 +732,5 @@ async fn on_s3_the_version_check_matches_plain_and_multipart_objects() {
     assert!(etag_of(&http, &ep, &bucket, &same).await.is_some(), "{job}");
     assert_eq!(job["job"]["objects_done"], 2, "{job}");
     assert_eq!(job["job"]["objects_skipped_changed"], 1, "{job}");
+    (bucket, dir)
 }
