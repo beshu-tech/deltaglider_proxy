@@ -976,20 +976,125 @@ fn the_admitted_guard_sees_a_second_constructor() {
     );
 }
 
-/// The calls that make the IAM decision of a request line (#213).
-const DECISION_CALLS: [&str; 4] = [
+/// The IAM primitives that decide a request, a key or a LIST (#213).
+const DECISION_CALLS: [&str; 12] = [
+    "can",
+    "can_with_context",
     "is_explicitly_denied",
+    "can_see_bucket",
+    "can_read_whole_prefix",
     "has_unrestricted_allow_for_bucket_prefix",
     "may_attempt_batch_delete",
     "list_decision",
+    "user_can_see_listed_key",
+    "user_can_see_common_prefix",
+    "visible_key_prefixes",
+    "deny_may_hide_keys_under",
 ];
 
-/// (file, function, why it may make such a call outside `src/iam/decision.rs`).
-const OTHER_DECISION_CALLERS: &[(&str, &str, &str)] = &[(
-    "src/api/admin/objects.rs",
-    "may_list",
-    "the folder gate of an admin bulk job (prefix as the key); each key is checked on its own after",
-)];
+/// (file, function, why it may call a [`DECISION_CALLS`] primitive outside `src/iam/decision.rs`).
+const OTHER_DECISION_CALLERS: &[(&str, &str, &str)] = &[
+    (
+        "src/api/admin/auth.rs",
+        "bucket_view_session",
+        "the busy banner of a bucket: the same bucket visibility as ListBuckets, no request line",
+    ),
+    (
+        "src/api/admin/objects.rs",
+        "check",
+        "each key of an admin bulk job, checked as the S3 call that the job makes for it",
+    ),
+    (
+        "src/api/admin/objects.rs",
+        "may_list",
+        "the folder gate of an admin bulk job (prefix as the key); each key is checked on its own after",
+    ),
+    (
+        "src/api/handlers/form_post.rs",
+        "authenticate_form_post",
+        "the key of a form POST is in the body; the request line names only the bucket",
+    ),
+    (
+        "src/s3_adapter_s3s/bucket.rs",
+        "list_buckets",
+        "ListBuckets filters each bucket of the answer",
+    ),
+    (
+        "src/s3_adapter_s3s/copy.rs",
+        "check_copy_source_access_s3s",
+        "the copy source is a second resource, in a header",
+    ),
+    (
+        "src/s3_adapter_s3s/object.rs",
+        "delete_objects",
+        "the keys of DeleteObjects are in the body",
+    ),
+    (
+        "src/s3_adapter_s3s/mod.rs",
+        "narrow",
+        "the delta facts of a key tell about its folder: a whole-folder read, not a request",
+    ),
+    (
+        "src/s3_adapter_s3s/multipart.rs",
+        "list_multipart_uploads",
+        "each upload of the answer is a listed key",
+    ),
+    (
+        "src/iam/listing.rs",
+        "sees_key",
+        "the per-key filter of a LIST that list_decision allowed as filtered",
+    ),
+    (
+        "src/iam/listing.rs",
+        "sees_prefix",
+        "the per-prefix filter of a LIST that list_decision allowed as filtered",
+    ),
+    (
+        "src/iam/listing.rs",
+        "may_hide_under",
+        "the per-prefix filter of a LIST that list_decision allowed as filtered",
+    ),
+    (
+        "src/iam/listing.rs",
+        "visible_prefixes",
+        "the prefixes a filtered LIST may ask the backend for",
+    ),
+    (
+        "src/iam/permissions.rs",
+        "can_list_prefix_with_context",
+        "a LIST primitive built from the others",
+    ),
+    (
+        "src/iam/permissions.rs",
+        "descendant_allow_reaches",
+        "a LIST primitive built from the others",
+    ),
+    (
+        "src/iam/permissions.rs",
+        "hidden_by_list_deny",
+        "a LIST primitive built from the others",
+    ),
+    (
+        "src/iam/permissions.rs",
+        "may_attempt_batch_delete",
+        "a primitive built from the others",
+    ),
+    (
+        "src/iam/permissions.rs",
+        "user_can_see_common_prefix",
+        "a LIST primitive built from the others",
+    ),
+    (
+        "src/iam/permissions.rs",
+        "user_can_see_listed_key",
+        "a LIST primitive built from the others",
+    ),
+    (
+        "src/iam/types.rs",
+        "can_read_whole_prefix",
+        "the method form of the permissions function of the same name",
+    ),
+];
 
 /// The callers of [`DECISION_CALLS`] in `src`, as `file::function`.
 fn decision_callers(src: &crate::source_scan::ast::Source) -> Vec<String> {
@@ -1008,11 +1113,7 @@ fn decision_callers(src: &crate::source_scan::ast::Source) -> Vec<String> {
 /// itself, and no other code decides a request line.
 #[test]
 fn one_iam_decision_path() {
-    let home = [
-        "src/iam/decision.rs",
-        "src/iam/permissions.rs",
-        "src/iam/types.rs",
-    ];
+    let home = ["src/iam/decision.rs"];
     let mut bad = Vec::new();
     let mut authorize_callers = Vec::new();
     let mut seen = Vec::new();
