@@ -45,8 +45,10 @@ export const STATUS_CHOICES: Array<{ value: StatusChoice; label: string }> = [
 ];
 
 export const ALL = 'all';
+/** The kind filter: the classic kinds plus verify and scan, which the list shows and the server filters (job_runs.rs:156-164). */
 export function kindChoices(): Array<{ value: string; label: string }> {
-  return [{ value: ALL, label: 'Every kind' }, ...RUN_KIND_OPTIONS];
+  const extra = ['verify', 'scan'].filter((k) => !RUN_KIND_OPTIONS.some((o) => o.value === k)).map((k) => ({ value: k, label: kindLabel(k) }));
+  return [{ value: ALL, label: 'Every kind' }, ...RUN_KIND_OPTIONS, ...extra];
 }
 
 /** The bucket filter: every bucket the proxy knows, and the one in the URL even when it is gone. */
@@ -119,14 +121,16 @@ export function runCountsText(run: Pick<RunEntry, 'kind' | 'progress' | 'detail'
     case 'replication':
       add(p.processed, 'copied');
       add(p.deleted, 'deleted on the destination');
-      add(p.skipped, 'already in sync');
+      // Skipped: in sync, kept by skip-if-dest-exists, filtered out, or failed too often (planner.rs:28-43, driver.rs:327).
+      add(p.skipped, 'skipped');
       break;
     case 'lifecycle':
       add(p.processed, 'acted on');
       add(p.deleted, 'deleted');
       add(p.not_due, 'not old enough yet');
       add(p.excluded, 'kept out by a filter');
-      if (p.not_due == null && p.excluded == null) add(p.skipped, 'skipped');
+      // not_due and excluded are parts of skipped (lifecycle/worker.rs:66-72); the rest has other causes.
+      add(Math.max(0, p.skipped - (p.not_due ?? 0) - (p.excluded ?? 0)), p.not_due || p.excluded ? 'skipped for another reason' : 'skipped');
       break;
     case 'delete':
       add(p.processed, 'deleted');
@@ -181,8 +185,12 @@ export function runSubjectText(run: RunEntry): string | null {
   return runSubject(run) || null;
 }
 
+/** Origins of one-offs that the proxy queues itself; the server lists them as `admin` (job_runs.rs:62-69, 261). */
+const PROXY_ORIGINS: Record<string, string> = { quota: 'The proxy, for a quota check', boot: 'The proxy, at start-up' };
+
 /** Who or what started the run. */
 export function startedByText(run: Pick<RunEntry, 'origin' | 'started_by'>): string {
+  if (run.origin === 'admin' && run.started_by && PROXY_ORIGINS[run.started_by]) return PROXY_ORIGINS[run.started_by];
   return run.origin ? runOriginLabel(run) : NO_VALUE;
 }
 
@@ -214,6 +222,11 @@ export function waitText(notBefore: number | null | undefined, nowMs: number, ti
 // ── Actions ──
 
 export type RunAction = 'stop' | 'remove';
+
+/** Remove only of a one-off: `delete` on a rule id deletes the rule itself (jobs.rs:134-136). */
+export function canRemove(jobId: string): boolean {
+  return jobId.startsWith('maintenance:');
+}
 
 /** Stop while a run is active (a rule run only while it runs); Remove of an ended one-off (jobs.rs route, runsView.runActions). */
 export function runActions(run: Pick<RunEntry, 'kind' | 'status'>): RunAction[] {
@@ -253,7 +266,7 @@ function pageStop(kind: string): string {
 
 /**
  * The confirmation of Stop: what the proxy does and what stays, from the server's facts per kind and state
- * (jobRunsView.test.ts FACTS). `notBefore`: a queued job's wait (unix seconds), when the page read it.
+ * (jobRunsView.test.ts FACTS). `notBefore`: a queued job's start time (unix seconds); null = read, none; undefined = not known.
  */
 export function stopAsk(run: RunEntry, opts: { notBefore?: number | null; nowMs: number; time: (ms: number) => string }): { title: string; text: string } {
   const name = runName(run);
@@ -263,7 +276,10 @@ export function stopAsk(run: RunEntry, opts: { notBefore?: number | null; nowMs:
     const target = run.scope.target ? `backend ${run.scope.target}` : 'the target backend';
     const preFlip = run.phase == null || MIGRATE_PRE_FLIP.has(run.phase);
     if (preFlip) {
-      lines.push(`The proxy deletes the copies this job made on ${target}, and bucket ${name} stays on its current backend. A new migration copies again from the start`);
+      // The phase is from the last read: the switch-over can start before the stop arrives.
+      lines.push(
+        `If the stop arrives before the switch-over, the proxy deletes the copies this job made on ${target}, and bucket ${name} stays on its current backend. A new migration then copies again from the start. If the switch-over has started, a stop does not undo it`,
+      );
     } else {
       lines.push(`The switch-over to ${target} is done or under way, and a stop does not undo it`);
       if (run.detail?.delete_source === true)
@@ -274,7 +290,8 @@ export function stopAsk(run: RunEntry, opts: { notBefore?: number | null; nowMs:
   const browser = run.kind === 'delete' || run.kind === 'copy' || run.kind === 'move';
   if (run.status === 'queued') {
     const wait = waitText(opts.notBefore, opts.nowMs, opts.time);
-    lines.push(wait ? `The job waits: it ${wait.charAt(0).toLowerCase()}${wait.slice(1)}` : 'The job waits for a worker');
+    if (wait) lines.push(`The job waits: it ${wait.charAt(0).toLowerCase()}${wait.slice(1)}`);
+    else lines.push(opts.notBefore === undefined ? 'The job waits to start' : 'The job waits for a worker');
     lines.push('A stop that arrives while it waits ends it, and the job changes no further object');
     lines.push(browser ? `If the job starts first, it stops after its current page of up to ${run.kind === 'delete' ? '1,000' : '500'} objects` : 'If the job starts first, it stops at its next check');
   } else if (browser) {
@@ -343,11 +360,37 @@ export function splitRunId(id: string): { jobId: string; runId: number | null } 
   return Number.isInteger(runId) && runId > 0 ? { jobId: id.slice(0, hash), runId } : { jobId: id, runId: null };
 }
 
-/** An old link to a rule (`jobs?job=replication:r1`): the rule's own page, or null. */
-export function rulePageOf(job: string): 'replication' | 'lifecycle' | null {
+/** An old link to a rule (`jobs?job=replication:r1`): the rule filter that lists its runs, or null. */
+export function oldRuleFilter(job: string): string | null {
   if (job.includes('#')) return null;
   const sub = parseJobId(job)?.subsystem;
-  return sub === 'replication' || sub === 'lifecycle' ? sub : null;
+  return sub === 'replication' || sub === 'lifecycle' ? job : null;
+}
+
+/** The runs of one rule the page can read: `GET /jobs/<rule>/runs` gives at most this many (jobs.rs:845). */
+export const RULE_RUNS_READ = 100;
+/** The runs the proxy keeps per rule (rules.rs:104). */
+const RULE_RUNS_KEPT = 1_000;
+
+/** A rule run that the page did not find among the runs it read: older than they are, or gone. */
+export function missingRuleRun(runs: ReadonlyArray<{ id: number }>, runId: number): { older: boolean; title: string; description: string } {
+  const oldest = runs.length > 0 ? Math.min(...runs.map((r) => r.id)) : Infinity;
+  if (runs.length >= RULE_RUNS_READ && runId < oldest)
+    return {
+      older: true,
+      title: 'This Run Is Older Than the Page Reads',
+      description: `The page reads only the newest ${RULE_RUNS_READ} runs of this rule, and this run is not among them. The proxy keeps up to ${n(RULE_RUNS_KEPT)} runs per rule, so it may still keep this one`,
+    };
+  return {
+    older: false,
+    title: 'This Run Is No Longer Listed',
+    description: 'The proxy does not list it now, so this page cannot tell its state. Its rule was deleted, or the proxy no longer keeps it',
+  };
+}
+
+/** The Failures group: failed objects, and the kept objects of a delete job; other skips have no failure row (delete.rs:479-490). */
+export function showsFailures(run: Pick<RunEntry, 'kind' | 'progress'>): boolean {
+  return run.progress.failed > 0 || (run.kind === 'delete' && run.progress.skipped > 0);
 }
 
 /** The failures caption of a delete job: the kept objects show there too (delete.rs:479-490). */
@@ -363,5 +406,4 @@ export function failureObject(f: { bucket?: string | null; object_key: string; d
 
 /** Page notes: this instance's jobs only (jobs DB node-local, jobs.rs:1086-1090), and how long the proxy keeps them. */
 export const INSTANCE_NOTE = 'Each proxy instance keeps its own jobs: this list shows the jobs of this instance, and Stop reaches only them';
-export const RETENTION_NOTE =
-  'The proxy keeps an ended one-off job for 90 days. It keeps up to 1,000 runs per rule, and a rule run that changed and failed nothing for 30 days. The runs of a deleted rule are not listed';
+export const RETENTION_NOTE = `The proxy keeps an ended one-off job for 90 days. It keeps up to ${n(RULE_RUNS_KEPT)} runs per rule, and a rule run that changed and failed nothing for 30 days. The runs of a deleted rule are not listed`;
