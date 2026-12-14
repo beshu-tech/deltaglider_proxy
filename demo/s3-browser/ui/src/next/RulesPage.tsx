@@ -29,6 +29,7 @@ import {
   pauseText,
   replicationRunAsk,
   replicationSummary,
+  resumeAsk,
   ruleState,
   runBlock,
   runLabel,
@@ -41,7 +42,7 @@ import {
   type RuleKind,
 } from './rulesView';
 import { classicPage, leafCaption } from './settingsNav';
-import { sectionListTarget, throwIfRefused } from './settingWrite';
+import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
@@ -61,7 +62,7 @@ const TEXT: Record<RuleKind, { title: string; path: string; switchTitle: string;
     path: 'storage/replication',
     switchTitle: 'Run Replication Rules',
     switchOn: 'Rules that are on copy on schedule and copy new writes through this proxy',
-    switchOff: 'No rule copies, on schedule or on writes, and Run Now is refused',
+    switchOff: 'No rule starts, on schedule or on writes, and Run Now is refused. A run in progress goes on: Stop Run ends it',
     tickTitle: 'Check Every',
     defaultOn: true,
     defaultTick: '30s',
@@ -71,16 +72,16 @@ const TEXT: Record<RuleKind, { title: string; path: string; switchTitle: string;
     path: 'storage/lifecycle',
     switchTitle: 'Run Lifecycle Rules',
     switchOn: 'Rules that are on run on schedule',
-    switchOff: 'No rule runs, and Run Now is refused',
+    switchOff: 'No rule starts, and Run Now is refused. A run in progress goes on: Stop Run ends it',
     tickTitle: 'Run Each Rule Every',
     defaultOn: false,
     defaultTick: '1h',
   },
 };
 
-const CONFLICT = 'This change is not saved: the storage settings changed in another tab or by another admin';
 const GONE = 'The rule changed or was removed in the meantime, so nothing was saved';
 const CHANGED = 'The storage settings changed in another tab or by another admin, so nothing was saved. Look again, then retry';
+const RULE_CHANGED = 'The rule changed in another tab or by another admin, so nothing was sent. Look at it again';
 
 const jobId = (kind: RuleKind, name: string) => `${kind}:${name}`;
 const sameRule = (a: Rule | undefined, b: Rule) => a !== undefined && JSON.stringify(a) === JSON.stringify(b);
@@ -100,6 +101,20 @@ function RunLine({ kind, id, state, onEvent }: { kind: RuleKind; id: string; sta
   if (!text || !state) return null;
   const tone = state.phase === 'ended' ? endedTone(state.run) : state.phase === 'refused' ? 'bad' : state.phase === 'unknown' || state.phase === 'lost' ? 'warn' : 'neutral';
   return <span role="status"><StatusText tone={tone}>{text}</StatusText></span>;
+}
+
+/** The state words of a rule; a paused rule that runs asks whether Run Now started that run (a pause does not stop it). */
+function RuleStateText({ kind, row, on, mine }: { kind: RuleKind; row: JobRow | undefined; on: boolean; mine: boolean }) {
+  const ask = !mine && row !== undefined && row.status === 'running' && row.paused === true;
+  const newest = useQuery({ queryKey: [...qk.jobs.runs(jobId(kind, row?.name ?? '')), 'newest'], queryFn: () => getJobRuns(jobId(kind, row?.name ?? ''), 1), enabled: ask });
+  const s = ruleState(row, on, mine || newest.data?.runs[0]?.triggered_by === 'run-now');
+  return <StatusText tone={s.tone}>{s.text}</StatusText>;
+}
+
+/** The rule as stored now, normalised as the page shows it; it throws when it is not `rule` any more. */
+async function sameAsStored(kind: RuleKind, rule: Rule, stored: (rules: Rule[] | undefined) => Rule[]) {
+  const fresh = await getSectionVersioned<StorageSectionBody | null>('storage');
+  if (!sameRule(stored((fresh.body?.[kind] as Section | undefined)?.rules).find((r) => r.name === rule.name), rule)) throw new Error(RULE_CHANGED);
 }
 
 function useStorageSection(onSessionExpired: () => void) {
@@ -123,7 +138,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
   const [edit, setEdit] = useState<Edit>(null);
   const [tickOpen, setTickOpen] = useState(false);
   const [ask, setAsk] = useState<Ask>(null);
-  const [preview, setPreview] = useState<{ id: string; name: string; run: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ id: string; name: string; run: boolean; rule: Rule } | null>(null);
   const [history, setHistory] = useState<{ id: string; name: string } | null>(null);
   const [runs, setRuns] = useState<Record<string, RunState | null>>({});
   // One write at a time: the next one starts from the list the last one left.
@@ -183,16 +198,28 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
   const encrypts = (bucket: string) => origins.data?.buckets.find((b) => b.name === bucket)?.effective_encryption?.encrypts ?? null;
   const ctxOf = (name: string | null): RuleContext => {
     const row = name ? rows.get(name) : undefined;
-    return { on, tick, now, encrypts, row: row ? { next_due_at: row.next_due_at, status: row.status } : null };
+    return { on, tick, now, encrypts, row: row ? { next_due_at: row.next_due_at, status: row.status, paused: row.paused } : null };
   };
 
   const target = sectionListTarget<Rule[], StorageSectionBody | null>(qc, 'storage', (body) => stored((body?.[kind] as Section | undefined)?.rules), (list) => ({ [kind]: { rules: list } }) as StorageSectionBody);
-  const writeRules = async (change: (cur: Rule[]) => Rule[] | null, failText: string, saved: string, inDialog = false): Promise<boolean> => {
-    const run = queue.current.then(() => page.list(target, { value: rules, version: data.version }, change, { failText, conflictText: CONFLICT, goneText: GONE, done, inDialog }));
+  /** A dialog save: a change elsewhere keeps the dialog open, with its effect shown again on the fresh list; the user saves again. */
+  const saveInDialog = async (change: (cur: Rule[]) => Rule[] | null, saved: string): Promise<void> => {
+    const run = queue.current.then(async () => {
+      const answer = await writeList(target, { value: rules, version: data.version }, change).catch((e: unknown) => {
+        if (e instanceof ListChangedError || e instanceof EditGoneError) return e;
+        throw e;
+      });
+      await done();
+      if (answer instanceof ListChangedError) throw new Error(CHANGED);
+      if (answer instanceof EditGoneError) {
+        toast({ title: GONE });
+        return;
+      }
+      page.report(answer);
+      toast({ title: saved });
+    });
     queue.current = run.catch(() => undefined);
-    const ok = await run;
-    if (ok) toast({ title: saved });
-    return ok;
+    await run;
   };
 
   /** Work that answers a sentence on failure, for a confirmation. */
@@ -209,14 +236,18 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
     }
   };
 
-  const startRun = async (name: string) => {
+  /** Run Now of `rule` as the user saw it: the proxy runs the stored rule by name, so a changed rule is not sent. */
+  const startRun = async (rule: Rule) => {
+    const name = rule.name;
     const id = jobId(kind, name);
     let baseline: number;
     try {
+      await sameAsStored(kind, rule, stored);
       baseline = (await getJobRuns(id, 1)).runs[0]?.id ?? 0;
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else toast({ title: fieldSentence(failureText(e, 'The proxy did not send the runs of the rule, so the run was not started')) });
+      else toast({ title: fieldSentence(failureText(e, 'The proxy did not send the rule and its runs, so the run was not started')) });
+      await done();
       return;
     }
     step(name, { type: 'send', baseline, now: Date.now() });
@@ -240,13 +271,13 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
   };
   const askRun = (rule: Rule, row: JobRow | undefined) => {
     if (kind === 'lifecycle') {
-      setPreview({ id: jobId(kind, rule.name), name: rule.name, run: true });
+      setPreview({ id: jobId(kind, rule.name), name: rule.name, run: true, rule });
       return;
     }
     const e = replicationRunAsk(rule as ReplicationRuleConfig, row, encrypts);
     const verb = runLabel(kind, row);
-    if (!e) void startRun(rule.name);
-    else setAsk({ title: `${verb} ${rule.name}?`, verb, busy: 'Starting…', text: e.lines.join('. '), destructive: e.destructive, work: async () => { await startRun(rule.name); return null; } });
+    if (!e) void startRun(rule);
+    else setAsk({ title: `${verb} ${rule.name}?`, verb, busy: 'Starting…', text: e.lines.join('. '), destructive: e.destructive, work: async () => { await startRun(rule); return null; } });
   };
 
   const action = (name: string, a: 'pause' | 'resume' | 'kill', saved: string) =>
@@ -257,7 +288,9 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
     }, `The proxy did not ${a === 'kill' ? 'stop the run' : a} the rule`);
   const pauseOrResume = (rule: Rule, row: JobRow) => {
     if (row.paused) {
-      void action(rule.name, 'resume', `Rule ${rule.name} resumed`).then((err) => err && toast({ title: err }));
+      const e = kind === 'replication' ? resumeAsk(rule as ReplicationRuleConfig, { on, tick }) : null;
+      if (e) setAsk({ title: `Resume ${rule.name}?`, verb: 'Resume', busy: 'Resuming…', text: e.lines.join('. '), destructive: true, work: () => action(rule.name, 'resume', `Rule ${rule.name} resumed`) });
+      else void action(rule.name, 'resume', `Rule ${rule.name} resumed`).then((err) => err && toast({ title: err }));
     } else if (row.status === 'running') {
       setAsk({ title: `Pause ${rule.name}?`, verb: 'Pause', busy: 'Pausing…', text: pauseText(kind, true), destructive: false, work: () => action(rule.name, 'pause', `Rule ${rule.name} paused`) });
     } else {
@@ -276,11 +309,10 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
       work: () =>
         attempt(async () => {
           // The delete route takes no version: a fresh read must still show the rule the user saw.
-          const fresh = await getSectionVersioned<StorageSectionBody | null>('storage');
-          if (!sameRule(stored((fresh.body?.[kind] as Section | undefined)?.rules).find((r) => r.name === rule.name), rule)) {
+          await sameAsStored(kind, rule, stored).catch(async (e: unknown) => {
             await done();
-            throw new Error(GONE);
-          }
+            throw e;
+          });
           await runJobAction(jobId(kind, rule.name), 'delete');
           toast({ title: `Rule ${rule.name} deleted` });
           await done();
@@ -313,12 +345,12 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
       ],
       [
         { id: 'run', label: `${runLabel(kind, row)}${kind === 'lifecycle' || replicationRunAsk(rule as ReplicationRuleConfig, row, encrypts) ? '…' : ''}`, isDisabled: block !== null, onAction: () => askRun(rule, row) },
-        ...(kind === 'lifecycle' ? [{ id: 'preview', label: 'Preview…', isDisabled: !row, onAction: () => setPreview({ id, name: rule.name, run: false }) }] : []),
+        ...(kind === 'lifecycle' ? [{ id: 'preview', label: 'Preview…', isDisabled: !row, onAction: () => setPreview({ id, name: rule.name, run: false, rule }) }] : []),
         ...(state && (state.phase === 'unknown' || state.phase === 'lost') ? [{ id: 'check', label: 'Check Again', onAction: () => void checkAgain(rule.name) }] : []),
         { id: 'runs', label: 'Runs…', onAction: () => setHistory({ id, name: rule.name }) },
       ],
       [
-        { id: 'pause', label: row?.paused ? 'Resume' : 'Pause', isDisabled: !row, onAction: () => row && pauseOrResume(rule, row) },
+        { id: 'pause', label: row?.paused ? (kind === 'replication' && resumeAsk(rule as ReplicationRuleConfig, { on, tick }) ? 'Resume…' : 'Resume') : 'Pause', isDisabled: !row, onAction: () => row && pauseOrResume(rule, row) },
         { id: 'stop', label: 'Stop Run…', isDisabled: !active || row?.status === 'cancelling', onAction: () => askStop(rule) },
       ],
       [{ id: 'delete', label: 'Delete Rule…', onAction: () => askDelete(rule) }],
@@ -328,7 +360,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
   const ruleBelow = (rule: Rule, row: JobRow | undefined) => {
     const lines = [
       kind === 'replication' ? replicationSummary(rule as ReplicationRuleConfig) : lifecycleSummary(rule as LifecycleRuleConfig),
-      lastRunText(row, now),
+      lastRunText(kind, row, now),
       nextRunLine(row, on, now),
       kind === 'replication' ? liveCopiesText(row) : null,
     ].filter((l): l is string => Boolean(l));
@@ -342,7 +374,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
 
   const held = edit?.held ?? null;
   const saveRule = async (rule: Rule) => {
-    await writeRules((cur) => withRule(cur, held, rule), 'The proxy did not save the rule', held ? `Rule ${rule.name} saved` : `Rule ${rule.name} added`, true);
+    await saveInDialog((cur) => withRule(cur, held, rule), held ? `Rule ${rule.name} saved` : `Rule ${rule.name} added`);
     setEdit(null);
   };
   const closeEdit = () => setEdit(null);
@@ -360,8 +392,8 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
         {rules.length === 0 && <EmptyRow>No rules</EmptyRow>}
         {rules.map((rule) => {
           const row = rows.get(rule.name);
-          const s = ruleState(row, on);
-          return <PropertyRow key={rule.name} label={rule.name} value={<StatusText tone={s.tone}>{s.text}</StatusText>} below={ruleBelow(rule, row)} action={<MenuButton label={`${rule.name} Menu`} icon="more" sections={menu(rule, row)} />} />;
+          const mine = runs[rule.name]?.phase === 'started' || runs[rule.name]?.phase === 'running';
+          return <PropertyRow key={rule.name} label={rule.name} value={<RuleStateText kind={kind} row={row} on={on} mine={mine} />} below={ruleBelow(rule, row)} action={<MenuButton label={`${rule.name} Menu`} icon="more" sections={menu(rule, row)} />} />;
         })}
         <ActionRow icon="add" label="Add Rule…" onPress={() => setEdit({ held: null })} />
       </BoxedGroup>
@@ -369,7 +401,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
         <LinkRow href={classicPage('jobs').href} leaves={classicPage('jobs').leaves} title="All Jobs and Runs" />
       </BoxedGroup>
       <p className="next-caption">
-        With several proxy instances and no coordination bucket, each instance runs the rules on its own. Stop Run stops a run on this instance only
+        With several proxy instances and no coordination bucket, each instance runs the rules on its own. Pause, Resume and Stop Run act on this proxy instance only
       </p>
 
       {edit && kind === 'replication' && (
@@ -403,7 +435,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
             preview.run
               ? async () => {
                   setPreview(null);
-                  await startRun(preview.name);
+                  await startRun(preview.rule);
                 }
               : undefined
           }

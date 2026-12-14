@@ -20,6 +20,7 @@ import {
   lifecycleErrors,
   lifecycleFormOf,
   lifecycleRuleOf,
+  renameBlock,
   previewEffect,
   replicationEffect,
   replicationErrors,
@@ -93,9 +94,11 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
   const warning = useId();
   const [form, setForm] = useState<ReplicationForm>(() => replicationFormOf(held ?? start ?? null, rules));
   const { touch, shown } = useTouched<ReplicationField>();
-  const errors = replicationErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name));
+  const errors = { ...replicationErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name)) };
+  const blocked = renameBlock(held, form.name, ctx.row);
+  if (blocked && !errors.name) errors.name = blocked;
   const valid = Object.keys(errors).length === 0;
-  const rule = carryUnknown('replication', held, replicationRuleOf(form));
+  const rule = carryUnknown('replication', held ?? start, replicationRuleOf(form));
   const effect = valid ? replicationEffect(held, rule, ctx) : null;
   const s = useSave(() => save(rule), onSessionExpired);
   const set = <K extends keyof ReplicationForm>(k: K, field?: ReplicationField) => (value: ReplicationForm[K]) => {
@@ -126,7 +129,7 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
       <BoxedGroup title="When the Destination Holds the Key">
         <RadioRows label="When the Destination Holds the Key" value={form.conflict} onChange={set('conflict')} options={CONFLICTS} />
       </BoxedGroup>
-      <BoxedGroup caption="On: each object in the destination scope that the source does not hold is deleted, also objects other tools wrote. Nothing is deleted when the source lists no object">
+      <BoxedGroup caption="On: the rule deletes each object in the destination scope and filters that the source does not hold, whoever wrote it. A delete through this proxy on the source deletes the copy at the next check. Only a scheduled pass that finds the source empty deletes nothing; one object left on the source ends that hold">
         <SwitchRow title="Delete on Destination" isSelected={form.deletes} onChange={set('deletes')} />
       </BoxedGroup>
       <BoxedGroup title="Filters" caption={bad(shown('include', errors.include) ?? shown('exclude', errors.exclude)) ?? 'One pattern per line, such as **/*.log. With no include pattern, every key is in scope'}>
@@ -148,9 +151,11 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
   const warning = useId();
   const [form, setForm] = useState<LifecycleForm>(() => lifecycleFormOf(held ?? start ?? null, rules));
   const { touch, shown } = useTouched<LifecycleField>();
-  const errors = lifecycleErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name));
+  const errors = { ...lifecycleErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name)) };
+  const blocked = renameBlock(held, form.name, ctx.row);
+  if (blocked && !errors.name) errors.name = blocked;
   const valid = Object.keys(errors).length === 0;
-  const rule = carryUnknown('lifecycle', held, lifecycleRuleOf(form));
+  const rule = carryUnknown('lifecycle', held ?? start, lifecycleRuleOf(form));
   const effect = valid ? lifecycleEffect(held, rule, ctx) : null;
   const s = useSave(() => save(rule), onSessionExpired);
   const set = <K extends keyof LifecycleForm>(k: K, field?: LifecycleField) => (value: LifecycleForm[K]) => {

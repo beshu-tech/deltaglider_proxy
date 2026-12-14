@@ -100,7 +100,8 @@ export function lifecycleFormOf(r: LifecycleRuleConfig | null, existing: readonl
   const move = typeof a === 'object' && a.type !== 'retain-newest' ? a : null;
   return {
     name: r?.name ?? nextUniqueRuleName(existing, 'expire-old'),
-    enabled: r?.enabled ?? true,
+    // Off, as the server's default (config_sections.rs:885-888): a new rule is inert until turned on.
+    enabled: r?.enabled ?? false,
     bucket: r?.bucket ?? '',
     prefix: r?.prefix ?? '',
     action: actionKind(a),
@@ -165,7 +166,7 @@ function globErrors(rule: { name: string; include_globs: string[]; exclude_globs
   return out;
 }
 
-/** The field errors of a replication form: the classic checks (ruleFieldErrors.ts), plus a same-bucket rule and the globs. */
+/** The field errors of a replication form: the classic checks (ruleFieldErrors.ts) and the globs. The proxy refuses an overlap of source and destination itself. */
 export function replicationErrors(f: ReplicationForm, otherNames: readonly string[]): Partial<Record<ReplicationField, string>> {
   const rule = replicationRuleOf(f);
   const all = replicationRuleErrors(rule, [rule, ...otherNames.map((name) => ({ ...rule, name }))]);
@@ -214,7 +215,7 @@ const FORM_KEYS: Record<RuleKind, readonly string[]> = {
 };
 
 /** The form's rule with the stored fields the form does not show (strict_content_diff), so a save keeps them. */
-export function carryUnknown<R extends object>(kind: RuleKind, held: R | null, rule: R): R {
+export function carryUnknown<R extends object>(kind: RuleKind, held: R | null | undefined, rule: R): R {
   if (!held) return rule;
   const extra = Object.fromEntries(Object.entries(held).filter(([k]) => !FORM_KEYS[kind].includes(k)));
   return { ...extra, ...rule };
@@ -233,7 +234,7 @@ const place = (bucket: string, prefix: string) => (prefix ? `${bucket}/${prefix}
 const filtered = (r: { include_globs: string[]; exclude_globs: string[] }) => (r.include_globs.length + r.exclude_globs.length > 0 ? ' that its filters select' : '');
 
 const CONFLICT_TEXT: Record<Conflict, string> = {
-  'newer-wins': 'It replaces an object on the destination only when the source object was created later',
+  'newer-wins': 'It replaces an object on the destination when the source object was created later',
   'content-diff': 'It replaces an object on the destination whenever the content differs, also when the destination object is newer',
   'skip-if-dest-exists': 'It never replaces an object on the destination',
 };
@@ -243,7 +244,7 @@ function replicationDoes(r: ReplicationRuleConfig): string[] {
   const src = place(r.source.bucket, r.source.prefix);
   const dst = place(r.destination.bucket, r.destination.prefix);
   const out = [`It copies the objects in ${src}${filtered(r)} to ${dst}`, CONFLICT_TEXT[r.conflict]];
-  if (r.replicate_deletes) out.push(`It deletes each object in ${dst} that is not in ${src}, also objects that other tools wrote there. Objects that its filters leave out stay`);
+  if (r.replicate_deletes) out.push(`It deletes each object in ${dst} that ${src} does not hold, also objects that other tools wrote there; objects that its filters leave out stay. A delete of a source object through this proxy deletes its copy at the next check`);
   return out;
 }
 
@@ -270,7 +271,7 @@ export interface RuleContext {
   on: boolean;
   tick: string;
   /** The rule's jobs row (by the name it had); none for a new rule. */
-  row: { next_due_at?: number | null; status: string } | null;
+  row: { next_due_at?: number | null; status: string; paused?: boolean } | null;
   now: number;
   /** True: new writes to the bucket are encrypted; null: not known. */
   encrypts: (bucket: string) => boolean | null;
@@ -293,6 +294,19 @@ function plaintextLine(src: string, dst: string | null, encrypts: RuleContext['e
   return `Bucket ${src} is encrypted at rest and bucket ${dst} is not, so the copies are stored unencrypted`;
 }
 
+const isActive = (row: RuleContext['row']) => row !== null && (row.status === 'running' || row.status === 'cancelling' || row.status === 'queued');
+
+/**
+ * Why a rename is refused now; null: allowed. A rename drops every row of the old name, its pause too
+ * (config_apply.rs:61-90, rules_reconcile), and Stop Run looks a run up by the new name (jobs.rs ReplicationKill).
+ */
+export function renameBlock(held: { name: string } | null, nextName: string, row: RuleContext['row']): string | null {
+  if (!held || held.name === nextName.trim() || !row) return null;
+  if (row.paused) return 'Resume the rule first: a rename drops its pause';
+  if (isActive(row)) return 'Stop the run first: a rename leaves it running where Stop Run and Pause cannot reach it';
+  return null;
+}
+
 function dueIn(ctx: RuleContext, check: string): string {
   const at = ctx.row?.next_due_at;
   if (at == null || at * 1000 <= ctx.now) return `it is due now, so it runs at the next check, within ${check}`;
@@ -305,31 +319,35 @@ function replicationWhen(held: ReplicationRuleConfig | null, next: ReplicationRu
   if (!ctx.on) return 'Replication is off, so the rule does not run until you turn it on';
   if (!next.enabled) return 'The rule is off, so it runs only when you press Run Once';
   const fresh = held === null || held.name !== next.name;
-  const when = fresh ? `It runs at the next check, within ${ctx.tick}` : `Saving does not start a run: ${dueIn(ctx, ctx.tick)}`;
-  return next.replicate_deletes ? `${when}. A delete on the source also deletes its copy, at the next check` : when;
+  return fresh ? `It runs at the next check, within ${ctx.tick}` : `Saving does not start a run: ${dueIn(ctx, ctx.tick)}`;
 }
 
 /** What saving `next` over `held` (null: a new rule) does to objects. */
 export function replicationEffect(held: ReplicationRuleConfig | null, next: ReplicationRuleConfig, ctx: RuleContext): Effect {
   const reaches = held === null || reach(held) !== reach(next) || (!held.enabled && next.enabled);
+  const renamed = held !== null && held.name !== next.name;
+  const newDest = held === null || held.destination.bucket + held.destination.prefix !== next.destination.bucket + next.destination.prefix;
   const lines: string[] = [];
   let destructive = false;
   if (reaches && next.replicate_deletes) {
     destructive = true;
     lines.push(replicationDoes(next)[2], 'How many objects it deletes is not known: the proxy has no dry run for replication. A deleted object cannot be restored');
   }
-  if (reaches && next.conflict === 'content-diff' && (held === null || held.conflict !== 'content-diff' || held.destination.bucket !== next.destination.bucket)) {
-    destructive = true;
-    lines.push(CONFLICT_TEXT['content-diff']);
+  // planner.rs:259-325: each policy decides when an object on the destination is replaced.
+  if (newDest || held.conflict !== next.conflict) {
+    lines.push(CONFLICT_TEXT[next.conflict]);
+    if (next.conflict !== 'skip-if-dest-exists') destructive = true;
   }
   const plain = held === null || held.destination.bucket !== next.destination.bucket || held.source.bucket !== next.source.bucket ? plaintextLine(next.source.bucket, next.destination.bucket, ctx.encrypts) : null;
   if (plain) {
     destructive = true;
     lines.push(plain);
   }
-  if (held && held.destination.bucket + held.destination.prefix !== next.destination.bucket + next.destination.prefix) lines.push(`The copies in ${place(held.destination.bucket, held.destination.prefix)} stay there: the proxy does not delete them`);
-  if (held && held.name !== next.name) lines.push(`The run history of ${held.name} is removed`);
-  if (destructive) lines.push(replicationWhen(held, next, ctx));
+  if (held && newDest) lines.push(`The copies in ${place(held.destination.bucket, held.destination.prefix)} stay there: the proxy does not delete them`);
+  if (renamed) lines.push(`The proxy takes it as a new rule: the run history of ${held.name} is removed`);
+  // A run reads its rule once, at its start: an edit does not reach it.
+  if (held && reaches && isActive(ctx.row)) lines.push('The run in progress goes on with the rule as it was, also its deletes: Stop Run ends it');
+  if (destructive || renamed) lines.push(replicationWhen(held, next, ctx));
   return { lines, destructive };
 }
 
@@ -344,12 +362,16 @@ function lifecycleWhen(held: LifecycleRuleConfig | null, next: LifecycleRuleConf
 
 export function lifecycleEffect(held: LifecycleRuleConfig | null, next: LifecycleRuleConfig, ctx: RuleContext): Effect {
   const lines: string[] = [];
-  if (held && held.name !== next.name) lines.push(`The run history of ${held.name} is removed`);
+  const renamed = held !== null && held.name !== next.name;
+  if (renamed) lines.push(`The proxy takes it as a new rule: the run history of ${held.name} is removed`);
   // A rule that is off never runs, not even by Run Now (api/admin/lifecycle.rs:159-172).
   if (!next.enabled) return { lines, destructive: false };
   const reaches = held === null || !held.enabled || reach(held) !== reach(next);
   const writes = lcDest(next) !== null;
-  if (!reaches || (!lcDeletes(next) && !writes)) return { lines, destructive: false };
+  if (!reaches || (!lcDeletes(next) && !writes)) {
+    if (renamed) lines.push(lifecycleWhen(held, next, ctx));
+    return { lines, destructive: false };
+  }
   lines.unshift(lifecycleDoes(next));
   const plain = plaintextLine(next.bucket, lcDest(next), ctx.encrypts);
   if (plain) lines.push(plain);
@@ -387,11 +409,14 @@ export function effectiveTick(kind: RuleKind, raw: string): string {
 
 type RowFacts = Pick<JobRow, 'status' | 'enabled' | 'paused' | 'detail'>;
 
-/** The state of a rule in words, from its jobs row: a run in progress first, then the switches. */
-export function ruleState(row: RowFacts | undefined, on: boolean): { text: string; tone: 'ok' | 'warn' | 'bad' | 'neutral' } {
+/**
+ * The state of a rule in words, from its jobs row: a run in progress first, then the switches. `runOnce`: the newest
+ * run was started by Run Now, which a pause from before it does not stop (worker.rs:456-465, control.rs:40).
+ */
+export function ruleState(row: RowFacts | undefined, on: boolean, runOnce = false): { text: string; tone: 'ok' | 'warn' | 'bad' | 'neutral' } {
   if (!row) return { text: 'Not saved yet', tone: 'neutral' };
   // A pause stops a run at its next check (jobs/control.rs:30-45).
-  if (row.status === 'running') return { text: row.paused ? 'Pausing' : 'Running', tone: 'neutral' };
+  if (row.status === 'running') return { text: row.paused ? (runOnce ? 'Running once; the rule stays paused' : 'Pausing') : 'Running', tone: 'neutral' };
   if (row.status === 'cancelling') return { text: 'Stopping', tone: 'neutral' };
   if (row.status === 'queued') return { text: 'Waiting to start', tone: 'neutral' };
   if (row.enabled === false) return { text: 'Off', tone: 'neutral' };
@@ -431,18 +456,22 @@ const ENDED: Record<string, string> = {
   failed: 'Failed',
   cancelled: 'Stopped by Stop Run',
   paused: 'Stopped by Pause',
-  // worker.rs:1085-1098 (lifecycle), the write gate and the health gate (replication).
-  deferred: 'Stopped by the proxy: a job, an unhealthy backend or a full disk held a bucket. The rule runs again later',
+};
+const DEFERRED: Record<RuleKind, string> = {
+  // lifecycle/worker.rs:1085-1098.
+  lifecycle: 'Stopped by the proxy: a job, an unhealthy backend or a full disk held a bucket. The rule runs again later',
+  // replication/worker.rs:925-938: a pass also ends deferred at its page limit.
+  replication: 'Stopped early: the pass reached its page limit, or a job or an unhealthy backend held a bucket. The rule goes on at its next run',
 };
 /** The words of a settled run status. */
-export const endedWord = (status: string) => ENDED[status] ?? fieldSentence(status);
+export const endedWord = (status: string, kind: RuleKind) => (status === 'deferred' ? DEFERRED[kind] : (ENDED[status] ?? fieldSentence(status)));
 
 /** The last-run line of a rule row; null: the state line says it (a run in progress, or no row). */
-export function lastRunText(row: Pick<JobRow, 'status' | 'last_run_at'> | undefined, now: number): string | null {
+export function lastRunText(kind: RuleKind, row: Pick<JobRow, 'status' | 'last_run_at'> | undefined, now: number): string | null {
   if (!row || isActiveJobStatus(row.status)) return null;
   if (row.status === 'idle') return 'Never ran';
   const at = row.last_run_at ? relativeTime(row.last_run_at * 1000, { now }) : null;
-  return `Last run${at ? ` ${at}` : ''}: ${endedWord(row.status).split(':')[0]}`;
+  return `Last run${at ? ` ${at}` : ''}: ${endedWord(row.status, kind).split(':')[0]}`;
 }
 
 /** The next-run line; null when no run is due (the switch, the rule or a pause holds it). */
@@ -515,8 +544,25 @@ export function stopText(kind: RuleKind): string {
 export function pauseText(kind: RuleKind, running: boolean): string {
   const run = running ? 'The run in progress stops at its next check. ' : '';
   return kind === 'replication'
-    ? `${run}The rule does not run on schedule and does not copy new writes until Resume. Run Once still runs it`
-    : `${run}The rule does not run until Resume, and Run Now is refused`;
+    ? `${run}The rule does not run on schedule and does not copy new writes until Resume. Run Once still runs it. The pause acts on this proxy instance only`
+    : `${run}The rule does not run until Resume, and Run Now is refused. The pause acts on this proxy instance only`;
+}
+
+/**
+ * What Resume of a replication rule asks; null: nothing to ask. Resume makes a paused rule due at once (rules.rs:204-213),
+ * and a pause skipped the events (event_consumer.rs:529-531), so the next pass makes up for the deletes it missed.
+ */
+export function resumeAsk(r: ReplicationRuleConfig, ctx: Pick<RuleContext, 'on' | 'tick'>): Effect | null {
+  if (!r.replicate_deletes || !r.enabled || !ctx.on) return null;
+  return {
+    lines: [
+      `It runs at the next check, within ${ctx.tick}, a full pass`,
+      replicationDoes(r)[2],
+      'This includes the copies of objects deleted on the source during the pause',
+      'How many objects it deletes is not known: the proxy has no dry run for replication. A deleted object cannot be restored',
+    ],
+    destructive: true,
+  };
 }
 
 /** What Delete Rule does. Server: jobs.rs:1102-1260 (refused while a run or a verify is live; history purged). */

@@ -89,7 +89,7 @@ export function runCountsText(kind: RuleKind, run: JobRunEntry): string {
 
 /** The words of a settled run: its status, then its counts. */
 export function endedText(kind: RuleKind, run: JobRunEntry): string {
-  return `${endedWord(run.status)}: ${runCountsText(kind, run)}`;
+  return `${endedWord(run.status, kind)}: ${runCountsText(kind, run)}`;
 }
 
 /** The tone of a settled run. */

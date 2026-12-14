@@ -16,9 +16,19 @@ const L1: LifecycleRuleConfig = { name: 'l1', enabled: true, bucket: 'logs', pre
 let http: ReturnType<typeof mockFetch>;
 let stored: { body: Record<string, unknown>; version: number };
 const sectionGet = () => new Response(JSON.stringify(stored.body), { status: 200, headers: { 'content-type': 'application/json', etag: `"v${stored.version}"` } });
+/** RFC 7396, as the server merges a section PUT (section_level.rs:455-489): objects merge, arrays and scalars replace, null removes. */
+const mergePatch = (target: unknown, patch: unknown): unknown => {
+  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return patch;
+  const out: Record<string, unknown> = target !== null && typeof target === 'object' && !Array.isArray(target) ? { ...(target as Record<string, unknown>) } : {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete out[k];
+    else out[k] = mergePatch(out[k], v);
+  }
+  return out;
+};
 const sectionPut = (req: RecordedRequest) => {
   if (req.headers['if-match'] !== `"v${stored.version}"`) return json({ error: 'storage section changed' }, 409);
-  stored = { body: { ...stored.body, ...(req.body as object) }, version: stored.version + 1 };
+  stored = { body: mergePatch(stored.body, req.body) as Record<string, unknown>, version: stored.version + 1 };
   return new Response(JSON.stringify({ ok: true, warnings: [], requires_restart: false }), { status: 200, headers: { 'content-type': 'application/json', etag: `"v${stored.version}"` } });
 };
 const row = (kind: 'replication' | 'lifecycle', name: string, over: Partial<JobRow> = {}): JobRow => ({
@@ -108,7 +118,7 @@ test('Delete Rule of a rule that changed elsewhere sends no delete', async () =>
   await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Delete Rule…' }));
   stored = { body: { replication: { enabled: true, rules: [{ ...R1, interval: '2h' }] } }, version: 2 };
   await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete Rule' }));
-  expect(await screen.findByText(/changed or was removed in the meantime/)).toBeInTheDocument();
+  expect(await screen.findByText(/The rule changed in another tab/)).toBeInTheDocument();
   expect(http.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/delete'))).toHaveLength(0);
 });
 
@@ -169,4 +179,83 @@ test('lifecycle Run Now asks with the counts of a new preview, then runs', async
 test('lifecycle Run Now is refused before sending while the switch is off', async () => {
   view('lifecycle');
   expect(within(await openMenu('l1')).getByRole('menuitem', { name: 'Run Now…' })).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('the mock merges like the server: a switch PUT keeps the rules', async () => {
+  const user = userEvent.setup();
+  view('lifecycle');
+  await user.click(await screen.findByRole('switch', { name: /Run Lifecycle Rules/ }));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Turn On' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect(stored.body.lifecycle).toEqual({ enabled: true, tick_interval: '1h', rules: [L1] });
+});
+
+test('Run Now of a rule that changed elsewhere sends nothing and says so', async () => {
+  const user = userEvent.setup();
+  view('replication');
+  const menu = await openMenu('r1');
+  stored = { body: { ...stored.body, replication: { enabled: true, tick_interval: '30s', rules: [{ ...R1, replicate_deletes: true }] } }, version: 2 };
+  await user.click(within(menu).getByRole('menuitem', { name: 'Run Now' }));
+  expect(await screen.findByText(/The rule changed in another tab/)).toBeInTheDocument();
+  expect(http.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/run-now'))).toHaveLength(0);
+});
+
+test('a save that meets a change elsewhere keeps the dialog, shows the effect on the fresh list, and saves on the next press', async () => {
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('switch', { name: 'Delete on Destination' }));
+  // Another admin changes the tick: the version moves.
+  stored = { body: { ...stored.body, replication: { ...(stored.body.replication as object), tick_interval: '1m' } }, version: 2 };
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  expect(await within(dialog).findByText(/changed in another tab or by another admin, so nothing was saved/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/not known: the proxy has no dry run/)).toBeInTheDocument();
+  await waitFor(() => expect(within(dialog).getByText(/within 1m/)).toBeInTheDocument());
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect((stored.body.replication as { rules: ReplicationRuleConfig[] }).rules[0].replicate_deletes).toBe(true));
+  expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v2"']);
+});
+
+test('Duplicate keeps the fields the form does not show', async () => {
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Duplicate Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  const rules = (puts()[0].body as { replication: { rules: ReplicationRuleConfig[] } }).replication.rules;
+  expect(rules[1]).toEqual({ ...R1, name: 'r1-copy' });
+});
+
+test('a rename of a paused rule is refused in the dialog: the rename would drop the pause', async () => {
+  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1', { paused: true })] }));
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), '-new');
+  expect(within(dialog).getByText('Resume the rule first: a rename drops its pause')).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
+});
+
+test('Resume of a paused rule with deletes asks first', async () => {
+  stored.body.replication = { enabled: true, tick_interval: '30s', rules: [{ ...R1, replicate_deletes: true }] };
+  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1', { paused: true })] }));
+  http.on('POST', '/_/api/admin/jobs/replication%3Ar1/resume', json({ ok: true }));
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Resume…' }));
+  const ask = await screen.findByRole('alertdialog', { name: 'Resume r1?' });
+  expect(ask).toHaveTextContent('the copies of objects deleted on the source during the pause');
+  expect(http.calls.filter((c) => c.path.endsWith('/resume'))).toHaveLength(0);
+  await user.click(within(ask).getByRole('button', { name: 'Resume' }));
+  await waitFor(() => expect(http.calls.filter((c) => c.path.endsWith('/resume'))).toHaveLength(1));
+});
+
+test('a paused rule that runs: Run Once goes to its end, a scheduled run is pausing', async () => {
+  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1', { paused: true, status: 'running' })] }));
+  runs = [run(9, 'running')];
+  view('replication');
+  expect(await screen.findByText('Running once; the rule stays paused')).toBeInTheDocument();
 });

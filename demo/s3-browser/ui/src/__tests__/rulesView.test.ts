@@ -3,6 +3,7 @@ import type { LifecycleRuleConfig, ReplicationRuleConfig } from '../adminApi';
 import {
   carryUnknown,
   deleteRuleText,
+  endedWord,
   duplicateOf,
   effectiveTick,
   lastRunText,
@@ -18,6 +19,8 @@ import {
   replicationFormOf,
   replicationRuleOf,
   replicationRunAsk,
+  renameBlock,
+  resumeAsk,
   ruleState,
   runBlock,
   runLabel,
@@ -56,36 +59,65 @@ const lc = (over: Partial<LifecycleRuleConfig> = {}): LifecycleRuleConfig => ({
 const ctx = (over: Partial<RuleContext> = {}): RuleContext => ({ on: true, tick: '30s', row: null, now: NOW, encrypts: () => null, ...over });
 const text = (lines: string[]) => lines.join('\n');
 
+/** The server facts every text of these pages comes from (checked in the source, file:line). Each test row names the facts it holds to. */
+const FACTS = {
+  conflict: 'replication/planner.rs:259-325: newer-wins replaces a destination object when the source created_at is later (a tie keeps it); content-diff replaces when the bytes differ, also a newer one; skip-if-dest-exists never replaces',
+  mirror: 'replication/walk.rs:1335-1372: Delete on Destination removes each key in the rule scope and filters that the source does not hold, whoever wrote it',
+  emptyHold: 'replication/walk.rs:420-428: a pass deletes nothing while the source lists no object and the destination holds some',
+  events: 'replication/event_consumer.rs:1243-1252, 283-290: a source delete through this proxy deletes the copy at the next check (enabled, unpaused rules, this node)',
+  pauseEvents: 'replication/event_consumer.rs:525-533: a paused rule drops its events; Resume makes it due so the next pass catches up',
+  resume: 'config_db/job_store/rules.rs:204-213: Resume of a paused rule makes it due now',
+  pause: 'jobs/control.rs:3-11, 28-46: a pause is a flag in the node-local jobs DB and stops a run at its next check; replication/worker.rs:456-465: not a Run Now started while paused',
+  newRow: 'config_db/job_store/rules.rs:109-120, replication/scheduler.rs:80-90: a rule with no row is due at once; an edit keeps next_due',
+  rename: 'config_apply.rs:61-90 (rules_reconcile): an apply drops every row of a name the config no longer has: history, cursor and pause',
+  killByName: 'api/admin/jobs.rs:1073-1093: Stop Run of replication finds the run by rule name, on this node only, else 409',
+  lcAge: 'lifecycle/planner.rs:352: age is created_at (when the proxy stored the object), else the modification time',
+  lcFirst: 'lifecycle/mod.rs:24-31, config_apply.rs:92-107: a lifecycle rule with no row is first due one tick after the apply',
+  lcRunNow: 'api/admin/lifecycle.rs:159-197: Run Now is refused with lifecycle off, the rule off, or paused',
+  replRunNow: 'api/admin/replication.rs:53-66: Run Now is refused with replication off; it runs a rule that is off or paused once',
+  inFlight: 'lifecycle/scheduler.rs:80-90, replication/worker.rs:415-470: a run reads its rule at its start; an edit or the switch does not stop it',
+  lcDelete: 'lifecycle/worker.rs:1883-1990: delete_batch at once; no delayed delete',
+  transition: 'lifecycle/worker.rs:1753-1896: the copy replaces the key unless it holds the same content; the original goes after the copy call succeeded, with no separate verify',
+  plaintext: 'transfer.rs:645-653 (engine.store): a copy into a bucket that does not encrypt is stored unencrypted',
+  stop: 'api/admin/jobs.rs:1074-1094 (replication keeps its cursor), api/admin/lifecycle.rs:130-154 (lifecycle drops it): this instance only',
+  deleteRule: 'api/admin/jobs.rs:1102-1260: Delete Rule is refused while a run or verify is live; history goes; no object changes',
+  noDryRun: 'api/admin/jobs.rs routes: replication has no preview of its deletes (filter_preview classifies globs only)',
+  lcPreview: 'lifecycle/worker.rs:155-158, 274-293: preview counts are totals over the saved rule; the key list is capped',
+  defaults: 'config_sections.rs:1432-1444 (replication rule on, batch 100, 24h), 885-888 (lifecycle rule off)',
+  deferred: 'replication/worker.rs:925-938: a pass also ends deferred at its page limit',
+  noIam: 'replication/transfer.rs: a run copies with replication_target_only and no IAM user: no text claims a permission check',
+} as const;
+type Fact = keyof typeof FACTS;
+/** Facts that no text states, with the reason. */
+const UNSTATED: Partial<Record<Fact, string>> = { noIam: 'the pages make no claim about permissions', lcAge: 'the age caption of the form states it; no effect row', emptyHold: 'the Delete on Destination caption states it' };
+const used = new Set<Fact>();
+const uses = (...f: Fact[]) => {
+  for (const x of f) used.add(x);
+  return f.join(', ');
+};
+
 describe('rulesView: replication effects (server facts in each row)', () => {
-  // [name, held, next, ctx, destructive, must contain, must not contain]
-  const table: Array<[string, ReplicationRuleConfig | null, ReplicationRuleConfig, RuleContext, boolean, string[], string[]]> = [
-    ['a new copy-only rule asks nothing', null, repl(), ctx(), false, [], []],
-    // walk.rs:1335-1372: any destination-only key in scope goes, whoever wrote it.
-    ['a new rule with deletes: who, how many unknown (no dry run), no restore', null, repl({ replicate_deletes: true }), ctx(), true, ['not in bucket src, also objects that other tools wrote there', 'not known: the proxy has no dry run', 'cannot be restored'], []],
-    // A new rule has no row: next_due = now (rules.rs:109-120), so it runs at the first tick.
-    ['a new destructive rule runs at the next tick', null, repl({ replicate_deletes: true }), ctx({ tick: '45s' }), true, ['It runs at the next check, within 45s'], []],
-    // Event deletes (event_consumer.rs:283-290).
-    ['deletes also follow source deletes', null, repl({ replicate_deletes: true }), ctx(), true, ['A delete on the source also deletes its copy'], []],
-    // Editing does not make a rule due (rules.rs:109-120: INSERT OR IGNORE).
-    ['turning deletes on: saving starts no run, the next due time shows', repl(), repl({ replicate_deletes: true }), ctx({ row: { next_due_at: NOW / 1000 + 3600, status: 'completed' } }), true, ['Saving does not start a run: its next run is in about 60 min'], []],
-    ['a rename of a deleting rule: history removed', repl({ replicate_deletes: true }), repl({ name: 'r2', replicate_deletes: true }), ctx(), false, ['The run history of r1 is removed'], ['cannot be restored']],
-    ['batch size only: nothing to say', repl({ replicate_deletes: true }), repl({ batch_size: 50, replicate_deletes: true }), ctx(), false, [], []],
-    // planner.rs:275-309: content-diff overwrites a newer destination object.
-    ['to content-diff: overwrite of newer objects', repl(), repl({ conflict: 'content-diff' }), ctx(), true, ['also when the destination object is newer'], []],
-    // transfer.rs:645-653: plaintext on a destination that does not encrypt.
-    ['encrypted to unencrypted', null, repl(), ctx({ encrypts: (b) => b === 'src' }), true, ['stored unencrypted'], []],
-    ['encryption not known: no claim', null, repl(), ctx({ encrypts: () => null }), false, [], ['unencrypted']],
-    ['destination encryption not known: no claim', null, repl(), ctx({ encrypts: (b) => (b === 'src' ? true : null) }), false, [], ['unencrypted']],
-    // A renamed rule has no row, so it is due at once (rules.rs:109-120).
-    ['a rename that turns deletes on runs at the next check', repl(), repl({ name: 'r2', replicate_deletes: true }), ctx({ row: { next_due_at: NOW / 1000 + 3600, status: 'completed' } }), true, ['It runs at the next check'], ['Saving does not start']],
-    // Rule delete never touches the destination; a moved destination leaves the old copies.
-    ['a new destination: old copies stay', repl(), repl({ destination: { bucket: 'other', prefix: '' } }), ctx(), false, ['The copies in bucket dst stay there'], []],
-    // Section off: scheduler, consumer and run-now stop (replication.rs:57-61).
-    ['replication off: no run until on', null, repl({ replicate_deletes: true }), ctx({ on: false }), true, ['Replication is off'], ['within']],
-    // Run Once ignores the rule switch (replication.rs:62-66); the scheduler does not.
-    ['a rule saved off runs only by Run Once', null, repl({ enabled: false, replicate_deletes: true }), ctx(), true, ['runs only when you press Run Once'], []],
+  // [facts, name, held, next, ctx, destructive, must contain, must not contain]
+  const table: Array<[string, string, ReplicationRuleConfig | null, ReplicationRuleConfig, RuleContext, boolean, string[], string[]]> = [
+    [uses('conflict'), 'a new rule names when it replaces objects on the destination, and asks', null, repl(), ctx(), true, ['It replaces an object on the destination when the source object was created later'], []],
+    [uses('conflict'), 'a new rule that never replaces asks nothing', null, repl({ conflict: 'skip-if-dest-exists' }), ctx(), false, ['It never replaces'], []],
+    [uses('mirror', 'events', 'noDryRun'), 'a new rule with deletes: whose objects, event deletes, count unknown, no restore', null, repl({ replicate_deletes: true }), ctx(), true, ['that bucket src does not hold, also objects that other tools wrote there', 'A delete of a source object through this proxy deletes its copy at the next check', 'not known: the proxy has no dry run', 'cannot be restored'], []],
+    [uses('newRow'), 'a new destructive rule runs at the next tick', null, repl({ replicate_deletes: true }), ctx({ tick: '45s' }), true, ['It runs at the next check, within 45s'], []],
+    [uses('newRow'), 'turning deletes on: saving starts no run, the next due time shows', repl(), repl({ replicate_deletes: true }), ctx({ row: { next_due_at: NOW / 1000 + 3600, status: 'completed' } }), true, ['Saving does not start a run: its next run is in about 60 min'], []],
+    [uses('rename', 'newRow'), 'a rename: a new rule for the proxy, history gone, and it runs at the next check', repl({ replicate_deletes: true }), repl({ name: 'r2', replicate_deletes: true }), ctx({ row: { next_due_at: NOW / 1000 + 3600, status: 'completed' } }), false, ['The proxy takes it as a new rule: the run history of r1 is removed', 'It runs at the next check'], ['cannot be restored', 'Saving does not start']],
+    [uses('newRow'), 'batch size only: nothing to say', repl({ replicate_deletes: true }), repl({ batch_size: 50, replicate_deletes: true }), ctx(), false, [], []],
+    [uses('conflict'), 'to content-diff: overwrite of newer objects', repl(), repl({ conflict: 'content-diff' }), ctx(), true, ['also when the destination object is newer'], []],
+    [uses('conflict'), 'to skip-if-dest-exists: never replaces, no question', repl(), repl({ conflict: 'skip-if-dest-exists' }), ctx(), false, ['It never replaces'], []],
+    [uses('plaintext'), 'encrypted to unencrypted', null, repl({ conflict: 'skip-if-dest-exists' }), ctx({ encrypts: (b) => b === 'src' }), true, ['stored unencrypted'], []],
+    [uses('plaintext'), 'encryption not known: no claim', null, repl({ conflict: 'skip-if-dest-exists' }), ctx({ encrypts: () => null }), false, ['It never replaces'], ['unencrypted']],
+    [uses('plaintext'), 'destination encryption not known: no claim', null, repl({ conflict: 'skip-if-dest-exists' }), ctx({ encrypts: (b) => (b === 'src' ? true : null) }), false, ['It never replaces'], ['unencrypted']],
+    [uses('rename', 'newRow'), 'a rename that turns deletes on runs at the next check', repl(), repl({ name: 'r2', replicate_deletes: true }), ctx({ row: { next_due_at: NOW / 1000 + 3600, status: 'completed' } }), true, ['It runs at the next check'], ['Saving does not start']],
+    [uses('deleteRule', 'conflict'), 'a new destination: old copies stay, and replacing there asks', repl(), repl({ destination: { bucket: 'other', prefix: '' } }), ctx(), true, ['The copies in bucket dst stay there', 'when the source object was created later'], []],
+    [uses('replRunNow'), 'replication off: no run until on', null, repl({ replicate_deletes: true }), ctx({ on: false }), true, ['Replication is off'], ['within']],
+    [uses('replRunNow'), 'a rule saved off runs only by Run Once', null, repl({ enabled: false, replicate_deletes: true }), ctx(), true, ['runs only when you press Run Once'], []],
+    [uses('inFlight'), 'turning deletes off during a run: the run goes on with its deletes', repl({ replicate_deletes: true }), repl(), ctx({ row: { next_due_at: null, status: 'running' } }), false, ['The run in progress goes on with the rule as it was, also its deletes: Stop Run ends it'], []],
   ];
-  test.each(table)('%s', (_n, held, next, c, destructive, has, hasNot) => {
+  test.each(table)('[%s] %s', (_f, _n, held, next, c, destructive, has, hasNot) => {
     const e = replicationEffect(held, next, c);
     expect(e.destructive).toBe(destructive);
     for (const h of has) expect(text(e.lines)).toContain(h);
@@ -95,24 +127,20 @@ describe('rulesView: replication effects (server facts in each row)', () => {
 });
 
 describe('rulesView: lifecycle effects', () => {
-  const table: Array<[string, LifecycleRuleConfig | null, LifecycleRuleConfig, RuleContext, boolean, string[], string[]]> = [
-    // worker.rs:1883-1990: delete_batch, no delayed delete.
-    ['a new delete rule: what, unknown count, no restore', null, lc(), ctx({ tick: '1h' }), true, ['It deletes the objects in bucket logs created more than 30d ago', 'Preview counts them on the saved rule', 'cannot be restored'], []],
-    // lifecycle/mod.rs:24-31: a rule with no row is first due one tick after apply.
-    ['a new rule first runs one tick after the save', null, lc(), ctx({ tick: '1h' }), true, ['Its first run is about 1h after you save it'], []],
-    // lifecycle.rs:166-172: a disabled rule never runs, not even by Run Now.
-    ['a rule saved off asks nothing', null, lc({ enabled: false }), ctx(), false, [], []],
-    // scheduler.rs:80-90: a config change does not stop a run in flight.
-    ['a change during a run: the run goes on as it was', lc(), lc({ expire_after: '7d' }), ctx({ row: { next_due_at: NOW / 1000 - 5, status: 'running' } }), true, ['The run in progress goes on with the rule as it was', 'due now'], []],
-    // worker.rs:1753-1896: the copy replaces a destination key unless the same content; no separate verify.
-    ['a transition: overwrite named, no verify claim', null, lc({ action: { type: 'transition', destination: { bucket: 'arch', prefix: 'a/' }, delete_source_after_success: true } }), ctx(), true, ['replaces an object there with the same key', 'deletes each original after its copy succeeded'], ['verif']],
-    ['a copy-only transition: copies, no restore line', null, lc({ action: { type: 'transition', destination: { bucket: 'arch' } } }), ctx(), true, ['How many objects it copies is not known'], ['cannot be restored']],
-    ['a copy to an unencrypted bucket', null, lc({ action: { type: 'transition', destination: { bucket: 'arch' } } }), ctx({ encrypts: (b) => b === 'logs' }), true, ['stored unencrypted'], []],
-    ['retain-newest: keeps N, deletes the rest', null, lc({ action: { type: 'retain-newest', count: 3, protect_younger_than: '1d' }, expire_after: undefined }), ctx(), true, ['keeps the newest 3 objects', 'not one created less than 1d ago'], []],
-    ['batch size only: nothing to say', lc(), lc({ batch_size: 5 }), ctx({ row: { next_due_at: null, status: 'completed' } }), false, [], []],
-    ['lifecycle off', null, lc(), ctx({ on: false }), true, ['Lifecycle is off'], []],
+  const table: Array<[string, string, LifecycleRuleConfig | null, LifecycleRuleConfig, RuleContext, boolean, string[], string[]]> = [
+    [uses('lcDelete', 'lcPreview'), 'a new delete rule: what, unknown count, no restore', null, lc(), ctx({ tick: '1h' }), true, ['It deletes the objects in bucket logs created more than 30d ago', 'Preview counts them on the saved rule', 'cannot be restored'], []],
+    [uses('lcFirst'), 'a new rule first runs one tick after the save', null, lc(), ctx({ tick: '1h' }), true, ['Its first run is about 1h after you save it'], []],
+    [uses('lcRunNow'), 'a rule saved off asks nothing', null, lc({ enabled: false }), ctx(), false, [], []],
+    [uses('inFlight'), 'a change during a run: the run goes on as it was', lc(), lc({ expire_after: '7d' }), ctx({ row: { next_due_at: NOW / 1000 - 5, status: 'running' } }), true, ['The run in progress goes on with the rule as it was', 'due now'], []],
+    [uses('transition'), 'a transition: overwrite named, no verify claim', null, lc({ action: { type: 'transition', destination: { bucket: 'arch', prefix: 'a/' }, delete_source_after_success: true } }), ctx(), true, ['replaces an object there with the same key', 'deletes each original after its copy succeeded'], ['verif']],
+    [uses('transition'), 'a copy-only transition: copies, no restore line', null, lc({ action: { type: 'transition', destination: { bucket: 'arch' } } }), ctx(), true, ['How many objects it copies is not known'], ['cannot be restored']],
+    [uses('plaintext'), 'a copy to an unencrypted bucket', null, lc({ action: { type: 'transition', destination: { bucket: 'arch' } } }), ctx({ encrypts: (b) => b === 'logs' }), true, ['stored unencrypted'], []],
+    [uses('lcDelete'), 'retain-newest: keeps N, deletes the rest', null, lc({ action: { type: 'retain-newest', count: 3, protect_younger_than: '1d' }, expire_after: undefined }), ctx(), true, ['keeps the newest 3 objects', 'not one created less than 1d ago'], []],
+    [uses('lcFirst'), 'batch size only: nothing to say', lc(), lc({ batch_size: 5 }), ctx({ row: { next_due_at: null, status: 'completed' } }), false, [], []],
+    [uses('lcRunNow'), 'lifecycle off', null, lc(), ctx({ on: false }), true, ['Lifecycle is off'], []],
+    [uses('rename', 'lcFirst'), 'a rename: a new rule, first run one tick after the save', lc(), lc({ name: 'l2' }), ctx({ tick: '1h', row: { next_due_at: NOW / 1000 + 60, status: 'completed' } }), false, ['The proxy takes it as a new rule: the run history of l1 is removed', 'Its first run is about 1h after you save it'], []],
   ];
-  test.each(table)('%s', (_n, held, next, c, destructive, has, hasNot) => {
+  test.each(table)('[%s] %s', (_f, _n, held, next, c, destructive, has, hasNot) => {
     const e = lifecycleEffect(held, next, c);
     expect(e.destructive).toBe(destructive);
     for (const h of has) expect(text(e.lines)).toContain(h);
@@ -120,10 +148,24 @@ describe('rulesView: lifecycle effects', () => {
   });
 });
 
+describe('rulesView: a rename', () => {
+  test.each([
+    // The pause is a row of the old name, which the apply drops.
+    [uses('rename', 'pause'), { status: 'completed', paused: true }, 'Resume the rule first: a rename drops its pause'],
+    [uses('rename', 'killByName'), { status: 'running', paused: false }, 'Stop the run first: a rename leaves it running where Stop Run and Pause cannot reach it'],
+    [uses('rename'), { status: 'completed', paused: false }, null],
+  ] as const)('[%s] %#', (_f, row, block) => {
+    expect(renameBlock({ name: 'r1' }, 'r2', { next_due_at: null, ...row })).toBe(block);
+    expect(renameBlock({ name: 'r1' }, 'r1', { next_due_at: null, ...row })).toBeNull();
+  });
+});
+
 describe('rulesView: forms', () => {
-  test('a new replication rule has the server defaults (config_sections.rs:529-562)', () => {
+  test(`[${uses('defaults')}] a new replication rule has the server defaults`, () => {
     const r = replicationRuleOf({ ...replicationFormOf(null, [{ name: 'rule-1' }]), srcBucket: 'a', dstBucket: 'b' });
     expect(r).toMatchObject({ name: 'rule-2', enabled: true, interval: '24h', batch_size: 100, conflict: 'newer-wins', replicate_deletes: false });
+    // A new lifecycle rule is off, as on the server: it does nothing until turned on.
+    expect(lifecycleRuleOf({ ...lifecycleFormOf(null, []), bucket: 'b' }).enabled).toBe(false);
   });
   test('a form round-trips a stored rule; prefixes end in /', () => {
     const stored = repl({ source: { bucket: 'src', prefix: 'a/' }, include_globs: ['*.log'] });
@@ -158,8 +200,12 @@ describe('rulesView: list edits', () => {
     expect(carryUnknown('lifecycle', held, retain)).toEqual({ ...retain, strict: true });
     expect(carryUnknown('replication', { ...repl(), strict_content_diff: true } as ReplicationRuleConfig, repl({ interval: '1h' }))).toEqual({ ...repl({ interval: '1h' }), strict_content_diff: true });
   });
-  test('a duplicate takes the first free copy name', () => {
-    expect(duplicateOf(a, [a, { name: 'a-copy' }]).name).toBe('a-copy-2');
+  test('a duplicate takes the first free copy name and keeps every field, also one the form does not show', () => {
+    const src = { ...a, strict_content_diff: true } as ReplicationRuleConfig;
+    const dup = duplicateOf(src, [a, { name: 'a-copy' }]);
+    expect(dup.name).toBe('a-copy-2');
+    // The dialog of a duplicate carries the fields of its start.
+    expect(carryUnknown('replication', dup, replicationRuleOf(replicationFormOf(dup, [])))).toEqual(dup);
   });
 });
 
@@ -180,20 +226,23 @@ describe('rulesView: rows', () => {
     [undefined, true, 'Not saved yet'],
     // control.rs:30-45: a pause stops the run at its next check.
     [{ status: 'running', paused: true, enabled: true, detail: {} }, true, 'Pausing'],
+    // A Run Now of a paused rule goes to its end (worker.rs:456-465).
+    [{ status: 'running', paused: true, enabled: true, detail: {} }, true, 'Running once; the rule stays paused', true],
     [{ status: 'cancelling', enabled: true, detail: {} }, true, 'Stopping'],
     [{ status: 'completed', enabled: false, detail: {} }, true, 'Off'],
     [{ status: 'completed', enabled: true, paused: true, detail: {} }, true, 'Paused'],
     [{ status: 'completed', enabled: true, detail: {} }, false, 'Not running: the switch is off'],
     [{ status: 'completed', enabled: true, detail: { deferred: 'bucket x has a job.' } }, true, 'Held: bucket x has a job'],
     [{ status: 'idle', enabled: true, detail: {} }, true, 'On'],
-  ] as const)('state %#', (row, on, t) => {
-    expect(ruleState(row as never, on).text).toBe(t);
+  ] as const)(`[${uses('pause')}] state %#`, (...args) => {
+    const [row, on, t, runOnce] = args as unknown as [never, boolean, string, boolean | undefined];
+    expect(ruleState(row, on, Boolean(runOnce)).text).toBe(t);
   });
 
   test('last and next run lines', () => {
-    expect(lastRunText({ status: 'idle' }, NOW)).toBe('Never ran');
-    expect(lastRunText({ status: 'running' }, NOW)).toBeNull();
-    expect(lastRunText({ status: 'paused', last_run_at: NOW / 1000 - 120 }, NOW)).toBe('Last run 2m ago: Stopped by Pause');
+    expect(lastRunText('replication', { status: 'idle' }, NOW)).toBe('Never ran');
+    expect(lastRunText('replication', { status: 'running' }, NOW)).toBeNull();
+    expect(lastRunText('replication', { status: 'paused', last_run_at: NOW / 1000 - 120 }, NOW)).toBe('Last run 2m ago: Stopped by Pause');
     expect(nextRunLine({ trigger: 'scheduled', enabled: true, status: 'completed', next_due_at: NOW / 1000 + 600 }, true, NOW)).toBe('Next run in ~10 min');
     // With the switch off no rule runs on schedule.
     expect(nextRunLine({ trigger: 'scheduled', enabled: true, status: 'completed', next_due_at: NOW / 1000 + 600 }, false, NOW)).toBeNull();
@@ -221,7 +270,7 @@ describe('rulesView: actions on a saved rule', () => {
     expect(runLabel('lifecycle', { enabled: false })).toBe('Run Now');
   });
 
-  test('Run Now of a copy-only replication rule asks nothing; with deletes it asks with an unknown count', () => {
+  test(`[${uses('replRunNow', 'lcRunNow', 'lcPreview', 'noDryRun')}] Run Now of a copy-only replication rule asks nothing; with deletes it asks with an unknown count`, () => {
     expect(replicationRunAsk(repl(), row, () => null)).toBeNull();
     const ask = replicationRunAsk(repl({ replicate_deletes: true }), { ...row, paused: true }, () => null);
     expect(ask?.destructive).toBe(true);
@@ -240,13 +289,29 @@ describe('rulesView: actions on a saved rule', () => {
     expect(copy.destructive).toBe(false);
   });
 
-  test('stop, pause and delete words follow the server', () => {
+  test(`[${uses('deferred')}] a deferred pass names its causes per kind`, () => {
+    expect(endedWord('deferred', 'replication')).toContain('the pass reached its page limit');
+    expect(endedWord('deferred', 'lifecycle')).not.toContain('page limit');
+  });
+
+  test(`[${uses('resume', 'pauseEvents', 'mirror')}] Resume of a replication rule with deletes asks: it runs at once and makes up the skipped deletes`, () => {
+    const e = resumeAsk(repl({ replicate_deletes: true }), { on: true, tick: '30s' });
+    expect(e?.destructive).toBe(true);
+    expect(text(e?.lines ?? [])).toContain('It runs at the next check, within 30s, a full pass');
+    expect(text(e?.lines ?? [])).toContain('the copies of objects deleted on the source during the pause');
+    expect(resumeAsk(repl(), { on: true, tick: '30s' })).toBeNull();
+    expect(resumeAsk(repl({ replicate_deletes: true }), { on: false, tick: '30s' })).toBeNull();
+  });
+
+  test(`[${uses('stop', 'pause', 'deleteRule')}] stop, pause and delete words follow the server`, () => {
     // jobs.rs:1074-1094 keeps the replication cursor; lifecycle.rs:130-154 drops it.
     expect(stopText('replication')).toContain('goes on from where it stopped');
     expect(stopText('lifecycle')).toContain('starts again from the first object');
     // A pause stops the run in flight (control.rs:30-45): the classic "this run goes on" was false.
     expect(pauseText('replication', true)).toContain('The run in progress stops');
     expect(pauseText('lifecycle', false)).toContain('Run Now is refused');
+    // The pause flag is in the node-local jobs DB.
+    expect(pauseText('replication', false)).toContain('on this proxy instance only');
     expect(deleteRuleText('replication')).toContain('The copies on the destination stay');
   });
 });
@@ -259,4 +324,9 @@ describe('rulesView: switching a kind on', () => {
     expect(lines[0]).toMatch(/^d: .*due now/);
     expect(switchOnEffect('lifecycle', [lc()], new Map(), { tick: '1h', now: NOW, encrypts: () => null })[0]).toContain('Its first run is about 1h after this');
   });
+});
+
+test('every server fact drives a text test, or says why no text states it', () => {
+  const missing = (Object.keys(FACTS) as Fact[]).filter((f) => !used.has(f) && !UNSTATED[f]);
+  expect(missing).toEqual([]);
 });
