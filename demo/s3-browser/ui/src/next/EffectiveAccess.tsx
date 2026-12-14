@@ -24,7 +24,7 @@ export function EffectiveAccess({ user, groups, onSessionExpired }: { user: IamU
   const stamp = JSON.stringify([user.enabled, user.permissions, groups.filter((g) => (user.group_ids ?? []).includes(g.id)).map((g) => g.permissions)]);
   const answer = useQuery({
     queryKey: qk.effectiveAccess(request, stamp),
-    queryFn: () => traceAdmission<{ iam: IamTrace }>(JSON.parse(request)),
+    queryFn: () => traceAdmission<TraceAnswer>(JSON.parse(request)),
     enabled: request !== 'null',
     retry: false,
   });
@@ -41,7 +41,7 @@ export function EffectiveAccess({ user, groups, onSessionExpired }: { user: IamU
           <EntryRow label="Bucket" mono value={bucket} onChange={setBucket} />
         )}
         <EntryRow label={list ? 'Prefix' : 'Key'} mono value={key} onChange={setKey} placeholder={list ? 'Empty: the whole bucket' : undefined} />
-        <EntryRow label="Client IP Address" mono value={ip} onChange={setIp} placeholder="Optional: for rules with an IP condition" />
+        <EntryRow label="Client IP Address" mono value={ip} onChange={setIp} placeholder="Empty: your own address" />
       </BoxedGroup>
       <div role="status" aria-label="Effective access answer">
         <BoxedGroup level={2}>
@@ -52,7 +52,9 @@ export function EffectiveAccess({ user, groups, onSessionExpired }: { user: IamU
   );
 }
 
-function AccessAnswer({ pending, answer }: { pending: string | null; answer: { data?: { iam: IamTrace }; error: unknown; isFetching: boolean } }) {
+type TraceAnswer = { iam: IamTrace; resolved: { source_ip?: string | null } };
+
+function AccessAnswer({ pending, answer }: { pending: string | null; answer: { data?: TraceAnswer; error: unknown; isFetching: boolean } }) {
   if (pending) return <EmptyRow>{pending}</EmptyRow>;
   if (answer.error) return <EmptyRow>{failureText(answer.error, 'The proxy did not answer')}</EmptyRow>;
   const iam = answer.data?.iam;
@@ -60,7 +62,11 @@ function AccessAnswer({ pending, answer }: { pending: string | null; answer: { d
   const verdict = accessVerdict(iam);
   return (
     <>
-      <PropertyRow label={verdict.text} value={<StatusText tone={verdict.allowed ? 'ok' : 'bad'}>{verdict.title}</StatusText>} />
+      <PropertyRow
+        label={verdict.text}
+        below={answer.data?.resolved.source_ip ? `Checked as a request from ${answer.data.resolved.source_ip}` : undefined}
+        value={<StatusText tone={verdict.allowed ? 'ok' : 'bad'}>{verdict.title}</StatusText>}
+      />
       {iam.rules.map((r, i) => (
         <PropertyRow key={i} label={ruleSourceText(r.source)} below={ruleSentence(iam.user, r)} />
       ))}

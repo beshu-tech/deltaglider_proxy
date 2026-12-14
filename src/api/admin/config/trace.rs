@@ -188,6 +188,9 @@ pub struct TraceResolved {
     pub key: Option<String>,
     pub list_prefix: Option<String>,
     pub authenticated: bool,
+    /// The client address the trace used (given, or the caller's for a `user_id`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_ip: Option<std::net::IpAddr>,
 }
 
 /// `POST /_/api/admin/config/trace` — evaluate a synthetic request against
@@ -200,11 +203,19 @@ pub struct TraceResolved {
 /// that a green trace means the real path would produce the same decision.
 pub async fn trace_config(
     State(state): State<Arc<AdminState>>,
+    headers: axum::http::HeaderMap,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     AdminJson(mut body): AdminJson<TraceRequest>,
 ) -> Result<impl IntoResponse, super::super::AdminError> {
     let chain = state.admission_chain.load_full();
-    // A request signed by a user: the live path sees a signed request.
-    body.authenticated |= body.user_id.is_some();
+    // A request signed by a user: the live path sees a signed request, and
+    // always a client address: the caller's, by the live extraction, unless given.
+    if body.user_id.is_some() {
+        body.authenticated = true;
+        body.source_ip = body.source_ip.or_else(|| {
+            crate::rate_limiter::extract_client_ip_with_peer(&headers, peer.map(|p| p.0 .0.ip()))
+        });
+    }
 
     // Route through the same parser the live middleware uses so trace
     // output tracks real traffic exactly. `from_raw` handles path
@@ -299,6 +310,7 @@ pub async fn trace_config(
                 key,
                 list_prefix,
                 authenticated: body.authenticated,
+                source_ip: body.source_ip,
             },
             admission: decision,
             anonymous_grant,
@@ -376,6 +388,8 @@ fn default_path() -> String {
 /// test one IP against the default GET `/`).
 pub async fn trace_config_get(
     State(state): State<Arc<AdminState>>,
+    headers: axum::http::HeaderMap,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     AdminQuery(query): AdminQuery<TraceQuery>,
 ) -> impl IntoResponse {
     let body = TraceRequest {
@@ -386,7 +400,7 @@ pub async fn trace_config_get(
         source_ip: query.source_ip,
         user_id: query.user_id,
     };
-    trace_config(State(state), AdminJson(body))
+    trace_config(State(state), headers, peer, AdminJson(body))
         .await
         .into_response()
 }

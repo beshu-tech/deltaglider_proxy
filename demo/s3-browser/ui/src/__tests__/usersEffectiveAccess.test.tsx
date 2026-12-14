@@ -10,7 +10,7 @@ import { renderWithQuery } from '../test/render';
 
 const ENGINEERING = { id: 1, name: 'Engineering', description: '', permissions: [{ id: 5, effect: 'Allow', actions: ['read'], resources: ['releases/*'] }], member_ids: [3], created_at: '' };
 const CI = { id: 3, name: 'ci-uploader', access_key_id: 'AKCI', enabled: true, created_at: '2026-12-01 10:00:00', permissions: [{ id: 9, effect: 'Deny', actions: ['read'], resources: ['releases/secret/*'] }], group_ids: [1] };
-const trace = (iam: object) => json({ resolved: {}, admission: { decision: 'continue' }, anonymous_grant: null, per_resource_rules: false, listing_filtered: false, iam });
+const trace = (iam: object, sourceIp = '192.0.2.10') => json({ resolved: { source_ip: sourceIp }, admission: { decision: 'continue' }, anonymous_grant: null, per_resource_rules: false, listing_filtered: false, iam });
 
 let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
@@ -45,6 +45,8 @@ test('a key: one trace with the user id; the answer names the deciding rule and 
   expect(answer).toHaveTextContent('A rule allows it, and no rule denies it');
   expect(answer).toHaveTextContent('From the group Engineering');
   expect(answer).toHaveTextContent('ci-uploader can read in releases');
+  // No address given: the proxy took the admin's own, and the answer says so.
+  expect(answer).toHaveTextContent('Checked as a request from 192.0.2.10');
   // Typing is debounced: one request for the whole key.
   expect(traces().map((c) => c.body)).toEqual([{ method: 'GET', path: '/releases/fw/v1.zip', user_id: 3 }]);
 });

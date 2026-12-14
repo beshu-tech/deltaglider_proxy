@@ -3207,3 +3207,34 @@ async fn user_put_refuses_self_disable_and_the_last_admin() {
     .await;
     assert_eq!(code, StatusCode::OK, "{v}");
 }
+
+/// Effective access without a `source_ip` (#213): the live path always has
+/// a client address, so the trace takes the caller's, and says which.
+#[tokio::test]
+async fn trace_without_an_ip_uses_the_callers_address() {
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let b = server.bucket();
+    let admin = admin_http_client(&ep).await;
+    let u = create_user(
+        &admin,
+        &ep,
+        "trace-local",
+        json!([{ "actions": ["read"], "resources": [format!("{b}/*")], "conditions": { "IpAddress": { "aws:SourceIp": "127.0.0.0/8" } } }]),
+    )
+    .await;
+    let id = u["id"].as_i64().unwrap();
+    let (code, t) = trace_as(
+        &admin,
+        &ep,
+        json!({ "method": "GET", "path": format!("/{b}/k"), "user_id": id }),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{t}");
+    assert_eq!(t["resolved"]["source_ip"], "127.0.0.1", "{t}");
+    assert_eq!(t["iam"]["allowed"], true, "{t}");
+    // A given address wins.
+    let (_, t) = trace_as(&admin, &ep, json!({ "method": "GET", "path": format!("/{b}/k"), "user_id": id, "source_ip": "203.0.113.9" })).await;
+    assert_eq!(t["resolved"]["source_ip"], "203.0.113.9", "{t}");
+    assert_eq!(t["iam"]["allowed"], false, "{t}");
+}
