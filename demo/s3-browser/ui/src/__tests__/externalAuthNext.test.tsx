@@ -106,7 +106,7 @@ test('Edit Provider: an empty secret keeps the stored one; a moved issuer says t
   expect(http.callsTo('PUT', `${API}/providers/1`)).toHaveLength(0);
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(http.callsTo('PUT', `${API}/providers/1`)).toHaveLength(1));
-  expect(http.callsTo('PUT', `${API}/providers/1`)[0].body).not.toHaveProperty('client_secret');
+  expect(http.callsTo('PUT', `${API}/providers/1`)[0].body).toEqual({ issuer_url: 'https://login.example' });
 });
 
 test('a save the server refuses (422) stays in the dialog with its reason', async () => {
@@ -166,7 +166,7 @@ test('rules: Add Rule waits for a group and a value; Edit Rule changes the rule 
 
   await user.click(within(await menu('Email pattern *@co.com')).getByRole('menuitem', { name: 'Delete Rule…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Delete Rule?' });
-  expect(ask).toHaveTextContent('the group engineering');
+  expect(ask).toHaveTextContent('People who signed in before keep signing in and keep the group engineering');
   await user.click(within(ask).getByRole('button', { name: 'Delete Rule' }));
   await waitFor(() => expect(http.callsTo('DELETE', `${API}/mappings/7`)).toHaveLength(1));
 });

@@ -204,7 +204,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
 
   const nothing = all.length === 0 && ruleList.length === 0 && people.length === 0;
   const askText =
-    ask === null ? '' : ask.kind === 'deleteRule' ? deleteRuleText(ask.r, groupList) : ask.kind === 'disable' ? disableProviderText(ask.p, all) : deleteProviderText(ask.p, all, ruleList, people);
+    ask === null ? '' : ask.kind === 'deleteRule' ? deleteRuleText(ask.r, groupList, all) : ask.kind === 'disable' ? disableProviderText(ask.p, all) : deleteProviderText(ask.p, all, ruleList, people);
   const askTitle =
     ask === null ? '' : ask.kind === 'deleteRule' ? 'Delete Rule?' : ask.kind === 'disable' ? `Disable ${providerLabel(ask.p)}?` : `Delete Provider ${providerLabel(ask.p)}?`;
   const askVerb = ask?.kind === 'disable' ? 'Disable Provider' : ask?.kind === 'delete' ? 'Delete Provider' : 'Delete Rule';

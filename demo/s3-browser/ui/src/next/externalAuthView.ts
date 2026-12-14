@@ -72,16 +72,18 @@ export function createProviderRequest(f: ProviderForm) {
   };
 }
 
-/** The update: "" clears the display name (absent keeps it); a blank secret is left out, so the stored one stays. */
+/** The update: only the fields that differ from `saved` (as the dialog opened it), so a field another admin changed is not sent back. "" clears the display name; a blank secret is left out. */
 export function updateProviderPatch(f: ProviderForm, saved: AuthProvider): Record<string, unknown> {
-  const patch: Record<string, unknown> = {
-    name: f.name.trim(),
-    display_name: f.displayName,
-    client_id: f.clientId || undefined,
-    issuer_url: f.issuerUrl || undefined,
-    scopes: f.scopes,
-    extra_config: withNetworkPolicy(saved.extra_config, f.allowLocal, f.caCertPath),
-  };
+  const held = providerFormOf(saved);
+  const patch: Record<string, unknown> = {};
+  if (f.name.trim() !== held.name) patch.name = f.name.trim();
+  if (f.displayName !== held.displayName) patch.display_name = f.displayName;
+  if (f.clientId !== held.clientId && f.clientId) patch.client_id = f.clientId;
+  if (f.issuerUrl !== held.issuerUrl && f.issuerUrl) patch.issuer_url = f.issuerUrl;
+  if (f.scopes !== held.scopes) patch.scopes = f.scopes;
+  if (f.allowLocal !== held.allowLocal || f.caCertPath.trim() !== held.caCertPath.trim()) {
+    patch.extra_config = withNetworkPolicy(saved.extra_config, f.allowLocal, f.caCertPath);
+  }
   if (f.clientSecret) patch.client_secret = f.clientSecret;
   return patch;
 }
@@ -161,8 +163,22 @@ export function ruleRow(r: MappingRule, groups: IamGroup[], providers: AuthProvi
   };
 }
 
-export function deleteRuleText(r: MappingRule, groups: IamGroup[]): string {
-  return `People who match only this rule can no longer sign in, and new sign-ins no longer get the group ${groupName(r.group_id, groups)}`;
+const letsUnmatchedIn = (p: AuthProvider) => p.extra_config?.provision_unmapped === true;
+const listNames = (ps: AuthProvider[]) => ps.map(providerLabel).join(', ');
+
+/** Delete: a rule gates only a first sign-in, and rules only add groups (a returning person skips the check, and a sync never removes a group). */
+export function deleteRuleText(r: MappingRule, groups: IamGroup[], providers: AuthProvider[]): string {
+  const g = groupName(r.group_id, groups);
+  const scope = r.provider_id === null ? providers : providers.filter((p) => p.id === r.provider_id);
+  const open = scope.filter(letsUnmatchedIn);
+  const lets = open.length === 1 ? 'lets' : 'let';
+  const first =
+    open.length > 0 && open.length === scope.length
+      ? `New people still sign in with ${listNames(open)}, which ${lets} in people that no rule matches. They do not get the group ${g}`
+      : open.length > 0
+        ? `New people who match only this rule cannot sign in for the first time, except with ${listNames(open)}, which ${lets} in people that no rule matches. They do not get the group ${g}`
+        : `New people who match only this rule cannot sign in for the first time. No new sign-in gets the group ${g}`;
+  return `${first}. People who signed in before keep signing in and keep the group ${g}. To end their access, remove them from the group on the Groups page or disable their user on the Users page`;
 }
 
 export interface RuleForm {

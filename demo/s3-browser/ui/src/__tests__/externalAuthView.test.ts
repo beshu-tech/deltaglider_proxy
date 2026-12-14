@@ -39,6 +39,14 @@ describe('provider form', () => {
     // "" clears the display name on the server; absent would keep it.
     expect(updateProviderPatch({ ...f, displayName: '' }, GOOGLE).display_name).toBe('');
   });
+  test('an edit sends only the fields that differ from the provider as the dialog opened it', () => {
+    const f = providerFormOf(GOOGLE);
+    expect(updateProviderPatch(f, GOOGLE)).toEqual({});
+    expect(updateProviderPatch({ ...f, scopes: 'openid' }, GOOGLE)).toEqual({ scopes: 'openid' });
+    // An issuer that another admin changed meanwhile is not sent back, so the server does not clear the secret.
+    expect(updateProviderPatch({ ...f, clientId: 'cid2' }, GOOGLE)).not.toHaveProperty('issuer_url');
+    expect(updateProviderPatch({ ...f, allowLocal: true }, GOOGLE)).toEqual({ extra_config: { allow_local: true } });
+  });
   test('create: an OIDC provider with the network policy in extra_config', () => {
     const req = createProviderRequest({ ...providerFormOf(null), name: ' corp ', clientId: 'c', allowLocal: true, caCertPath: ' /ca.pem ' });
     expect(req).toMatchObject({ name: 'corp', provider_type: 'oidc', enabled: true, client_secret: undefined, extra_config: { allow_local: true, ca_cert_path: '/ca.pem' } });
@@ -80,7 +88,18 @@ describe('mapping rules', () => {
   test('a row names what it matches, the group and the providers', () => {
     expect(ruleRow(rule(), [ENG], [GOOGLE])).toEqual({ title: 'Email pattern *@co.com', subtitle: 'Group engineering · All providers' });
     expect(ruleRow(rule({ match_type: 'claim_value', match_field: 'hd', match_value: 'co.com', provider_id: 1 }), [], [GOOGLE])).toEqual({ title: 'Claim value hd = co.com', subtitle: 'Group group #3 · Google' });
-    expect(deleteRuleText(rule(), [ENG])).toMatch(/the group engineering$/);
+  });
+  test('delete: the rule gates only a first sign-in, so people who signed in before keep access and the group', () => {
+    const text = deleteRuleText(rule(), [ENG], [GOOGLE, OKTA]);
+    expect(text).toMatch(/^New people who match only this rule cannot sign in for the first time/);
+    expect(text).toMatch(/People who signed in before keep signing in and keep the group engineering\. To end their access, remove them from the group on the Groups page or disable their user on the Users page/);
+    expect(text).not.toMatch(/can no longer sign in/);
+  });
+  test('delete: a provider that lets unmatched people in is named, because its new people still sign in', () => {
+    const open = provider({ id: 2, name: 'okta', display_name: 'Okta', extra_config: { provision_unmapped: true } });
+    expect(deleteRuleText(rule(), [ENG], [GOOGLE, open])).toMatch(/^New people who match only this rule cannot sign in for the first time, except with Okta, which lets in people that no rule matches\. They do not get the group engineering/);
+    expect(deleteRuleText(rule({ provider_id: 2 }), [ENG], [GOOGLE, open])).toMatch(/^New people still sign in with Okta, which lets in people that no rule matches\. They do not get the group engineering/);
+    expect(deleteRuleText(rule({ provider_id: 1 }), [ENG], [GOOGLE, open])).toMatch(/^New people who match only this rule cannot sign in for the first time\./);
   });
   test('the form: errors, and a request with null for all providers and email as the field of an email rule', () => {
     const f = ruleFormOf(null, [ENG]);
