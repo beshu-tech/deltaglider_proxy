@@ -489,6 +489,10 @@ pub struct DeleteJobRequest {
     /// only while the object still has it.
     #[serde(default)]
     pub etags: std::collections::BTreeMap<String, String>,
+    /// The LastModified the browser saw (unix ms) for some of `keys`: with
+    /// the ETag it names the version, so a same-bytes rewrite is kept.
+    #[serde(default)]
+    pub modified: std::collections::BTreeMap<String, i64>,
 }
 
 /// The answer of a job start: the run id, and its id in the jobs API.
@@ -548,14 +552,18 @@ pub(crate) async fn start_delete_job(
             job::MAX_DELAY_SECS
         )));
     }
-    if let Some(stray) = req
-        .etags
-        .keys()
-        .find(|k| !req.keys.iter().any(|key| key.as_str() == k.as_str()))
-    {
-        return Err(AdminError::invalid(format!(
-            "etags names '{stray}', which is not in keys"
-        )));
+    for (field, named) in [
+        ("etags", req.etags.keys().collect::<Vec<_>>()),
+        ("modified", req.modified.keys().collect()),
+    ] {
+        if let Some(stray) = named
+            .into_iter()
+            .find(|k| !req.keys.iter().any(|key| key.as_str() == k.as_str()))
+        {
+            return Err(AdminError::invalid(format!(
+                "{field} names '{stray}', which is not in keys"
+            )));
+        }
     }
     let actor = BulkActor::for_session(state, session)?;
     for prefix in &req.prefixes {
@@ -581,6 +589,7 @@ pub(crate) async fn start_delete_job(
         principal: session.principal(),
         expected: req.expected,
         etags: req.etags,
+        modified: req.modified,
     };
     let not_before = (req.delay_secs > 0)
         .then(|| crate::config_db::job_store::current_unix_seconds() + req.delay_secs as i64);
@@ -839,15 +848,15 @@ fn counts_as_deleted(outcome: &crate::deltaglider::DeleteOutcome) -> bool {
 /// totals are the counts of the response.
 ///
 /// [`DynEngine::delete_batch`]: crate::deltaglider::DynEngine::delete_batch
-/// A key named in `etags` is deleted only while the stored object has that
-/// ETag (read under the object's write lock); otherwise it is kept and
-/// reported in [`DeleteResponse::changed`].
+/// A key named in `seen` is deleted only while the stored object is that
+/// version, ETag and LastModified (read under the object's write lock);
+/// otherwise it is kept and reported in [`DeleteResponse::changed`].
 pub(crate) async fn run_bulk_delete(
     s3: &Arc<AppState>,
     permit: &crate::maintenance::gate::Admitted,
     bucket: &str,
     keys: &[AdminObjectPath],
-    etags: &std::collections::BTreeMap<String, String>,
+    seen: crate::maintenance::delete::Seen<'_>,
     actor: &BulkActor,
     on_progress: &(dyn Fn(DeleteProgress) + Send + Sync),
 ) -> DeleteResponse {
@@ -899,11 +908,15 @@ pub(crate) async fn run_bulk_delete(
             bucket,
             batch
                 .iter()
-                .map(|&i| match etags.get(keys[i].as_str()) {
-                    Some(seen) => {
-                        let seen = seen.clone();
+                .map(|&i| match seen.check(keys[i].as_str()) {
+                    Some((etag, modified)) => {
                         DeleteItem::only_if(keys[i].as_str(), move |stored| {
-                            crate::maintenance::delete::same_etag(&stored.etag(), &seen)
+                            crate::maintenance::delete::same_version(
+                                &stored.etag(),
+                                stored.created_at.timestamp_millis(),
+                                etag.as_deref(),
+                                modified,
+                            )
                         })
                     }
                     None => DeleteItem::new(keys[i].as_str()),
@@ -2105,7 +2118,7 @@ mod tests {
                 crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
-                &Default::default(),
+                crate::maintenance::delete::Seen::none(),
                 &BulkActor::Unrestricted,
                 &|_| {},
             )
@@ -2159,7 +2172,7 @@ mod tests {
                 crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
-                &Default::default(),
+                crate::maintenance::delete::Seen::none(),
                 &BulkActor::Unrestricted,
                 &|_| {},
             )
@@ -2191,7 +2204,7 @@ mod tests {
                 crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
-                &Default::default(),
+                crate::maintenance::delete::Seen::none(),
                 &BulkActor::Unrestricted,
                 &|_| {},
             )
@@ -2253,7 +2266,7 @@ mod tests {
                 crate::maintenance::gate::Admitted::for_test(),
                 "b",
                 &paths(&keys),
-                &Default::default(),
+                crate::maintenance::delete::Seen::none(),
                 &BulkActor::Unrestricted,
                 &|_| {},
             )

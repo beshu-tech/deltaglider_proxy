@@ -72,6 +72,7 @@ impl Env {
             principal: Principal::Open,
             expected: 0,
             etags: Default::default(),
+            modified: Default::default(),
         };
         let db = self.db.lock().await;
         let id = db

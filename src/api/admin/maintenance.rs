@@ -849,6 +849,7 @@ mod delete_view_tests {
                 principal: owner,
                 expected: 0,
                 etags: Default::default(),
+                modified: Default::default(),
             })
             .unwrap(),
         );

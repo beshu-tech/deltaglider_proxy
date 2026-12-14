@@ -70,6 +70,63 @@ pub struct DeleteParams {
     /// while the object still has it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub etags: std::collections::BTreeMap<String, String>,
+    /// The LastModified the browser saw (unix ms), for some of `keys`: an
+    /// object written again with the same bytes has the same ETag, not this.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub modified: std::collections::BTreeMap<String, i64>,
+}
+
+impl DeleteParams {
+    /// What the browser saw of each key.
+    pub fn seen(&self) -> Seen<'_> {
+        Seen {
+            etags: &self.etags,
+            modified: &self.modified,
+        }
+    }
+}
+
+/// What the browser saw of some keys: such a key goes only while the
+/// stored object is still that version.
+#[derive(Clone, Copy)]
+pub struct Seen<'a> {
+    pub etags: &'a std::collections::BTreeMap<String, String>,
+    pub modified: &'a std::collections::BTreeMap<String, i64>,
+}
+
+impl Seen<'static> {
+    /// No checks: every key goes.
+    pub fn none() -> Self {
+        static ETAGS: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        static MODIFIED: std::collections::BTreeMap<String, i64> =
+            std::collections::BTreeMap::new();
+        Seen {
+            etags: &ETAGS,
+            modified: &MODIFIED,
+        }
+    }
+}
+
+impl Seen<'_> {
+    /// The check of `key`, or None when the browser saw nothing of it.
+    pub fn check(&self, key: &str) -> Option<(Option<String>, Option<i64>)> {
+        let etag = self.etags.get(key).cloned();
+        let modified = self.modified.get(key).copied();
+        (etag.is_some() || modified.is_some()).then_some((etag, modified))
+    }
+}
+
+/// Pure: whether the stored object is the version the browser saw: the
+/// same ETag and the same LastModified (to the millisecond a listing shows).
+pub fn same_version(
+    stored_etag: &str,
+    stored_modified_ms: i64,
+    seen_etag: Option<&str>,
+    seen_modified_ms: Option<i64>,
+) -> bool {
+    seen_etag.is_none_or(|seen| same_etag(stored_etag, seen))
+        && seen_modified_ms.is_none_or(|seen| seen == stored_modified_ms)
 }
 
 /// Pure: whether a stored ETag is the one the browser saw. Quotes and a
@@ -380,8 +437,8 @@ impl WalkStep for DeleteStep<'_> {
         let actor = self.actor.as_ref().expect("begin_page built the actor");
         let bucket = &self.job.bucket;
         let permit = self.permit.as_ref().expect("begin_page admitted the page");
-        let etags = &self.params.etags;
-        run_bulk_delete(self.state, permit, bucket, paths, etags, actor, &|_| {}).await
+        let seen = self.params.seen();
+        run_bulk_delete(self.state, permit, bucket, paths, seen, actor, &|_| {}).await
     }
 
     async fn settle(&mut self, _paths: &Self::Item, answer: Self::Done) -> Result<(), Stop> {
@@ -470,6 +527,7 @@ mod tests {
                 principal,
                 expected: 3,
                 etags: [("b.txt".to_string(), "\"abc\"".to_string())].into(),
+                modified: [("b.txt".to_string(), 1_700_000_000_123)].into(),
             };
             assert_eq!(
                 parse_params(&serde_json::to_string(&p).unwrap()).unwrap(),
@@ -488,6 +546,30 @@ mod tests {
             skip: 0,
         };
         assert_eq!(Cursor::parse(Some(&c.token())), c);
+    }
+
+    /// A same-bytes rewrite keeps the ETag but not the LastModified (#216).
+    #[test]
+    fn a_version_needs_the_etag_and_the_modified_time() {
+        let t = 1_700_000_000_123;
+        assert!(same_version("\"abc\"", t, Some("abc"), Some(t)));
+        assert!(
+            !same_version("\"abc\"", t + 1, Some("abc"), Some(t)),
+            "rewritten"
+        );
+        assert!(
+            !same_version("\"abd\"", t, Some("abc"), Some(t)),
+            "other bytes"
+        );
+        assert!(
+            same_version("\"abc\"", t, Some("abc"), None),
+            "no time seen"
+        );
+        assert!(same_version("\"abc\"", t, None, Some(t)), "no ETag seen");
+        assert!(
+            !same_version("\"abc\"", t, Some(""), Some(t)),
+            "an empty ETag never matches"
+        );
     }
 
     #[test]
