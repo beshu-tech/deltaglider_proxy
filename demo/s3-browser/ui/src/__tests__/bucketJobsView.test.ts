@@ -24,7 +24,7 @@ describe('the dialog words', () => {
     expect(migrateEncryptionText(eff(), undefined, false)).toMatch(/^Choose the backend/);
     expect(migrateEncryptionText(bucketKeyEff(), target, false)).toMatch(/own encryption moves with it/);
     expect(migrateEncryptionText(inheritedAesEff('h', 'k'), target, true)).toMatch(/written as plaintext/);
-    expect(migrateEncryptionText(eff(), target, false)).toBe('Every copy on local-disk is written with the encryption of local-disk: plaintext');
+    expect(migrateEncryptionText(eff(), target, false)).toBe('Every copy on local-disk takes the encryption of that backend: plaintext');
   });
 
   test('while it runs: a read-only bucket keeps its reason', () => {

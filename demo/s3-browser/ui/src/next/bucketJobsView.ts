@@ -25,7 +25,7 @@ export function migrateEncryptionText(source: EffectiveEncryption | null, target
   if (!target) return 'Choose the backend that stores the bucket after the move';
   if (source?.source === 'bucket') return `The bucket’s own encryption moves with it: every copy on ${target.name} is written with it (${describeBucketEncryption(source).label})`;
   if (drops) return `Every copy on ${target.name} is written as plaintext: the bucket takes its encryption from its backend, and ${target.name} does not encrypt`;
-  return `Every copy on ${target.name} is written with the encryption of ${target.name}: ${target.encryptionText}`;
+  return `Every copy on ${target.name} takes the encryption of that backend: ${target.encryptionText}`;
 }
 
 /** What clients see while the job runs; a read-only bucket keeps its reason. Pure. */
