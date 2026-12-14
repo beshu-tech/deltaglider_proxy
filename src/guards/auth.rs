@@ -1007,7 +1007,7 @@ const OTHER_DECISION_CALLERS: &[(&str, &str, &str)] = &[
     (
         "src/api/admin/objects.rs",
         "may_list",
-        "the folder gate of an admin bulk job (prefix as the key); each key is checked on its own after",
+        "the S3 LIST decision (`list_decision`) of an admin folder walk or key search; each key is filtered after",
     ),
     (
         "src/api/handlers/form_post.rs",

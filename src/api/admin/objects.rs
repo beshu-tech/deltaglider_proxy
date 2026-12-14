@@ -143,7 +143,7 @@ pub(crate) enum BulkActor {
 impl BulkActor {
     /// The actor for a session. An IAM user that is gone or disabled
     /// since the session began gets 403.
-    fn for_session(
+    pub(crate) fn for_session(
         state: &crate::api::admin::AdminState,
         session: &BulkSession,
     ) -> Result<Self, AdminError> {
@@ -298,8 +298,9 @@ impl BulkActor {
         }
     }
 
-    /// May the actor list `bucket` under `prefix` (`s3:prefix` = prefix)?
-    fn may_list(&self, bucket: &str, prefix: &str) -> bool {
+    /// May the actor list `bucket` under `prefix`? THE S3 LIST decision
+    /// (`iam::decision::list_decision`, `s3:prefix` = prefix), after the admission rules.
+    pub(crate) fn may_list(&self, bucket: &str, prefix: &str) -> bool {
         match self {
             Self::Unrestricted => true,
             Self::User {
@@ -321,9 +322,9 @@ impl BulkActor {
                     "s3:prefix".to_string(),
                     iam_rs::ContextValue::String(prefix.to_string()),
                 );
-                user.can_with_context(S3Action::List, bucket, prefix, &ctx)
-                    || (!user.is_explicitly_denied(S3Action::List, bucket, prefix, &ctx)
-                        && user.can_see_bucket(bucket))
+                let (verdict, _) =
+                    crate::iam::decision::list_decision(user, bucket, prefix, context, &ctx);
+                matches!(verdict, crate::iam::decision::Verdict::Allowed(_))
             }
         }
     }
