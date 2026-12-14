@@ -1265,7 +1265,7 @@ impl EventDeliveryConfig {
             .filter_map(|(d, u)| {
                 crate::security::validate_outbound_url(u, self.webhook_url_kind())
                     .err()
-                    .map(|e| (d, u, e.to_string()))
+                    .map(|e| (d, u, e.reason_without_host()))
             })
             .collect()
     }

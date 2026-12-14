@@ -65,7 +65,7 @@ const FACTS = {
   ifMatch: 'api/admin/config/section_level.rs:198-201; api/admin/config/write.rs:412-419: a section GET sends its version (of the whole section, config_sections.rs:1606) as ETag; a PUT with If-Match on an older version is refused (409)',
   prune: 'event_delivery.rs:907, 946-951, 967-984: a check runs at most 50 rounds of prune_batch rows per prune; prune_batch 0 runs none',
   envRef: 'config/mod.rs:2745-2756: GET masks the secrets of a destination, but not a ${env:NAME} reference; the file keeps every value as written (config/mod.rs:2645)',
-  lastError: 'event_delivery.rs:296-325, 423-425: an error is stored with every URL cut to scheme://host/<redacted>, at most 1000 bytes',
+  lastError: 'event_delivery.rs persistable_error: an error names the destination type and name, every URL in it becomes <url>, at most 1000 bytes',
 } as const;
 type Fact = keyof typeof FACTS;
 const used = new Set<Fact>();

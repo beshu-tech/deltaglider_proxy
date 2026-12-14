@@ -2302,8 +2302,18 @@ async fn event_outbox_list_filters_requeue_and_purge() {
         assert!(d["attempts"].as_i64().unwrap() >= 1, "{d}");
         assert!(!d["last_error"].as_str().unwrap_or("").is_empty(), "{d}");
         let label = d["label"].as_str().unwrap_or("");
-        assert!(label.starts_with("webhook "), "{d}");
-        assert!(!label.contains("s3cr3t-token"), "labels are redacted: {d}");
+        assert!(["webhook remote", "webhook local"].contains(&label), "{d}");
+        let error = d["last_error"].as_str().unwrap_or("");
+        assert!(
+            error.trim_start_matches("[permanent] ").starts_with(label),
+            "{d}"
+        );
+        for part in ["s3cr3t-token", "dgp-test.invalid", "127.0.0.1"] {
+            assert!(
+                !error.contains(part),
+                "no part of the URL in the error: {d}"
+            );
+        }
     }
     let (_, delivered) = outbox(&admin, &ep, "status=delivered").await;
     assert!(delivered["rows"].as_array().unwrap().is_empty());

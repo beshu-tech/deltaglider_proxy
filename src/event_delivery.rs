@@ -181,13 +181,17 @@ impl DeliveryTarget {
         }
     }
 
-    /// A readable, non-secret label (a URL path can carry a token).
+    /// A non-secret label: the type and the name, no part of the URL.
     fn label(&self) -> String {
-        let name = &self.destination.name;
-        match &self.post {
-            Post::Webhook { url } => format!("webhook {name}: {}", redact_url_for_error(url)),
-            Post::SlackWebhook { url } => format!("slack {name}: {}", redact_url_for_error(url)),
-            Post::SlackChannel { channel, .. } => format!("slack {name}: channel {channel}"),
+        let kind = if self.is_slack() { "slack" } else { "webhook" };
+        format!("{kind} {}", self.destination.name)
+    }
+
+    /// `error` with this target's label in front, after the permanent mark.
+    fn labelled(&self, error: String) -> String {
+        match error.strip_prefix(PERMANENT) {
+            Some(rest) => permanent(format!("{}: {rest}", self.label())),
+            None => format!("{}: {error}", self.label()),
         }
     }
 }
@@ -295,8 +299,9 @@ impl HttpWebhookDeliveryClient {
         }
         validate_outbound_url(endpoint, config.webhook_url_kind()).map_err(|e| {
             permanent(format!(
-                "{what} rejected: {e}. Set event_delivery.allow_local: true to allow \
-                 http:// and private addresses"
+                "{what} rejected: {}. Set event_delivery.allow_local: true to allow \
+                 http:// and private addresses",
+                e.reason_without_host()
             ))
         })
     }
@@ -322,35 +327,12 @@ impl HttpWebhookDeliveryClient {
     }
 }
 
-/// Redact a delivery URL for use in an error string that is PERSISTED to the
-/// outbox (`last_error`) and shown in the admin API. A Slack incoming-webhook
-/// URL is bearer-equivalent (the `hooks.slack.com` path token is the secret), so
-/// emitting the full URL would leak it. Keep `scheme://host` for diagnosability,
-/// replace the path/query with `/<redacted>`. Pure + used by every error site.
-fn redact_url_for_error(raw: &str) -> String {
-    match Url::parse(raw) {
-        Ok(u) => {
-            let host = u.host_str().unwrap_or("");
-            let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
-            // Only redact when there's a non-trivial path/query to hide.
-            if u.path().trim_matches('/').is_empty() && u.query().is_none() {
-                format!("{}://{host}{port}", u.scheme())
-            } else {
-                format!("{}://{host}{port}/<redacted>", u.scheme())
-            }
-        }
-        // Unparseable → don't echo it verbatim (could itself be a malformed
-        // secret); show a fixed placeholder.
-        Err(_) => "<invalid-url>".to_string(),
-    }
-}
-
 /// Redact EVERY URL inside a free-text error (pure). Error sources we do not
-/// format ourselves embed the full URL — reqwest's Display is
+/// format ourselves can embed the full URL — reqwest's Display is
 /// `error sending request for url (https://hooks.slack.com/services/…)` —
 /// so the persistence boundary scrubs the whole message, not just the parts
 /// we built. Each `scheme://…` run (up to whitespace or a closing delimiter)
-/// goes through `redact_url_for_error`.
+/// becomes `<url>`: a destination URL is a secret, its host included.
 fn redact_urls_in_text(text: &str) -> String {
     let is_url_end = |c: char| c.is_whitespace() || matches!(c, ')' | '(' | '"' | '\'' | '<' | '>');
     let mut out = String::with_capacity(text.len());
@@ -383,7 +365,7 @@ fn redact_urls_in_text(text: &str) -> String {
                 .trim_end_matches([':', ',', ';', '.'])
                 .len();
         out.push_str(&rest[..scheme_start]);
-        out.push_str(&redact_url_for_error(&rest[scheme_start..url_end]));
+        out.push_str("<url>");
         rest = &rest[url_end..];
     }
     out.push_str(rest);
@@ -454,7 +436,7 @@ pub fn delivery_state(config: &EventDeliveryConfig, last: Option<&LastOutcome>) 
 }
 
 /// The one shape every delivery error takes before it is persisted.
-fn persistable_error(error: &str) -> String {
+pub(crate) fn persistable_error(error: &str) -> String {
     truncate_error(&redact_urls_in_text(error))
 }
 
@@ -491,15 +473,15 @@ impl EventDeliveryClient for HttpWebhookDeliveryClient {
             "event_delivery.request_timeout",
         );
         let req = post_request(event, target);
-        match &target.post {
+        let result = match &target.post {
             Post::Webhook { .. } => self.post_raw(config, req, timeout).await,
             Post::SlackWebhook { .. } => self.post_slack_webhook(config, req, timeout).await,
-            Post::SlackChannel { channel, .. } => {
+            Post::SlackChannel { .. } => {
                 let name = &target.destination.name;
-                self.post_slack_channel(config, req, channel, name, timeout)
-                    .await
+                self.post_slack_channel(config, req, name, timeout).await
             }
-        }
+        };
+        result.map_err(|e| target.labelled(e))
     }
 }
 
@@ -591,13 +573,9 @@ impl HttpWebhookDeliveryClient {
             .json(&req.body)
             .send()
             .await
-            .map_err(|e| format!("{}: {}", redact_url_for_error(endpoint), e.without_url()))?;
+            .map_err(|e| e.without_url().to_string())?;
         if !response.status().is_success() {
-            return Err(format!(
-                "{}: webhook returned HTTP {}",
-                redact_url_for_error(endpoint),
-                response.status()
-            ));
+            return Err(format!("webhook returned HTTP {}", response.status()));
         }
         Ok(())
     }
@@ -608,7 +586,6 @@ impl HttpWebhookDeliveryClient {
         &self,
         config: &EventDeliveryConfig,
         req: PostRequest,
-        channel: &str,
         destination: &str,
         timeout: Duration,
     ) -> Result<(), String> {
@@ -632,7 +609,7 @@ impl HttpWebhookDeliveryClient {
         result.map_err(|e| {
             // The log names the destination, never its channel.
             warn!("slack chat.postMessage of destination {destination} failed: {e}");
-            format!("{channel}: {e}")
+            e
         })
     }
 
@@ -655,13 +632,9 @@ impl HttpWebhookDeliveryClient {
             .json(&req.body)
             .send()
             .await
-            .map_err(|e| format!("{}: {}", redact_url_for_error(endpoint), e.without_url()))?;
+            .map_err(|e| e.without_url().to_string())?;
         if !response.status().is_success() {
-            return Err(format!(
-                "{}: slack webhook returned HTTP {}",
-                redact_url_for_error(endpoint),
-                response.status()
-            ));
+            return Err(format!("slack webhook returned HTTP {}", response.status()));
         }
         Ok(())
     }
@@ -1465,32 +1438,6 @@ mod tests {
         assert_eq!(db.lock().await.event_outbox_count(None).unwrap(), 1);
     }
 
-    /// M2: error strings persisted to the outbox must not leak a Slack
-    /// incoming-webhook secret (its path token). redact_url_for_error keeps
-    /// scheme+host, masks the path/query.
-    #[test]
-    fn redact_url_for_error_hides_slack_path_token() {
-        assert_eq!(
-            redact_url_for_error("https://hooks.slack.com/services/T01/B02/SECRETtoken"),
-            "https://hooks.slack.com/<redacted>"
-        );
-        assert_eq!(
-            redact_url_for_error("https://example.com/hook?token=abc"),
-            "https://example.com/<redacted>"
-        );
-        // No path/query → nothing secret to hide; host-only is fine.
-        assert_eq!(
-            redact_url_for_error("https://example.com/"),
-            "https://example.com"
-        );
-        assert_eq!(redact_url_for_error("not a url"), "<invalid-url>");
-        // Port preserved for diagnosability.
-        assert_eq!(
-            redact_url_for_error("http://host:8080/a/b"),
-            "http://host:8080/<redacted>"
-        );
-    }
-
     /// F54: a client that could not be built is an error on every delivery,
     /// permanent, never a default client without the SSRF resolver.
     #[test]
@@ -1995,17 +1942,10 @@ mod tests {
         };
         let labels = endpoint_labels(&config);
         let id = |name: &str| endpoint_id(&format!("dest:{name}"));
-        assert_eq!(
-            labels[&id("ops")],
-            "webhook ops: https://hooks.example.test/<redacted>"
-        );
-        assert_eq!(
-            labels[&id("chat")],
-            "slack chat: https://hooks.slack.test/<redacted>"
-        );
-        assert_eq!(labels[&id("releases")], "slack releases: channel #ops");
+        assert_eq!(labels[&id("ops")], "webhook ops");
+        assert_eq!(labels[&id("chat")], "slack chat");
+        assert_eq!(labels[&id("releases")], "slack releases");
         assert_eq!(labels.len(), 3, "a destination with no target has no label");
-        assert!(labels.values().all(|l| !l.contains("SECRET")));
     }
 
     #[tokio::test]
@@ -2043,7 +1983,7 @@ mod tests {
             claimed_by: Some("node-a".into()),
             claimed_at: Some(150),
             delivered_at: None,
-            last_error: Some("https://cnry-other-host/<redacted>: HTTP 500".into()),
+            last_error: Some("webhook cnry-other-host: webhook returned HTTP 500".into()),
             created_at: 90,
         };
         let target = DeliveryTarget::new(&hook("ops", "https://hooks.example.com/in")).unwrap();
@@ -2171,10 +2111,10 @@ mod tests {
     fn redaction_keeps_a_bare_scheme_in_error_text() {
         let msg = "webhook endpoint rejected: URL scheme 'http' is not allowed (use https://)";
         assert_eq!(persistable_error(msg), msg);
-        // A real URL next to it is still redacted.
+        // A real URL next to it is still redacted, its host too.
         assert_eq!(
             persistable_error("http://127.0.0.1:5056/deltaglider: refused (use https://)"),
-            "http://127.0.0.1:5056/<redacted>: refused (use https://)"
+            "<url>: refused (use https://)"
         );
     }
 
@@ -3025,10 +2965,10 @@ mod tests {
         let msg = "error sending request for url (https://hooks.slack.com/services/T/B/X?q=1): \
                    refused; also http://h:8080/p";
         let out = redact_urls_in_text(msg);
-        assert!(!out.contains("/services/"), "{out}");
-        assert!(!out.contains("/p"), "{out}");
-        assert!(out.contains("https://hooks.slack.com/<redacted>"), "{out}");
-        assert!(out.contains("http://h:8080/<redacted>"), "{out}");
+        assert_eq!(
+            out,
+            "error sending request for url (<url>): refused; also <url>"
+        );
         assert_eq!(redact_urls_in_text("no url here"), "no url here");
     }
 

@@ -86,6 +86,21 @@ pub enum UrlValidationError {
     ForbiddenHost(String),
 }
 
+impl UrlValidationError {
+    /// The reason without the host, for a URL that is itself a secret (an event destination).
+    pub fn reason_without_host(&self) -> String {
+        match self {
+            Self::ForbiddenIp(_) => "URL host is a literal IP in a forbidden range \
+                 (loopback / link-local / private / cloud metadata)"
+                .to_string(),
+            Self::ForbiddenHost(_) => {
+                "URL host is a name we won't trust (e.g. 'localhost', '*.internal')".to_string()
+            }
+            other => other.to_string(),
+        }
+    }
+}
+
 /// Validate an outbound URL. Pure function: no DNS resolution. We reject
 /// **literal-IP** hosts that fall in forbidden ranges, plus a small set
 /// of well-known hostnames (`localhost`, `metadata.google.internal`, …).

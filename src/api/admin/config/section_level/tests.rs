@@ -646,16 +646,19 @@ mod patch_shape_props {
 /// Class test: no message, export or diff prints a destination value. A canary
 /// sits in every secret field; each surface that judges or shows the config
 /// must name the YAML path and the reason only.
-#[test]
-fn no_surface_prints_a_destination_value() {
+#[tokio::test]
+async fn no_surface_prints_a_destination_value() {
     use crate::config_sections::{DestinationType, EventDeliveryConfig, EventDestination};
-    const CANARIES: [&str; 6] = [
+    use crate::event_delivery::EventDeliveryClient;
+    const CANARIES: [&str; 8] = [
         "cnry-userinfo",
         "cnry-path",
         "cnry-query",
         "cnry-header",
         "cnry-slack",
         "cnry-token",
+        "cnry-host",
+        "10.0.0.6",
     ];
     let hook = EventDestination {
         url: Some("http://cnry-userinfo:pw@10.0.0.5/cnry-path?t=cnry-query".into()),
@@ -677,11 +680,20 @@ fn no_surface_prints_a_destination_value() {
         bot_token: Some("xoxb-cnry-token".into()),
         ..EventDestination::new("releases", DestinationType::Slack)
     };
+    // https, so the host checks run: a name and a literal IP that the policy refuses.
+    let host = EventDestination {
+        url: Some("https://cnry-host.internal/".into()),
+        ..EventDestination::new("host", DestinationType::Webhook)
+    };
+    let ip = EventDestination {
+        url: Some("https://10.0.0.6/".into()),
+        ..EventDestination::new("ip", DestinationType::Webhook)
+    };
     let cfg = crate::config::Config {
         event_delivery: EventDeliveryConfig {
             enabled: true,
             allow_local: false,
-            destinations: vec![hook, slack, bot],
+            destinations: vec![hook, slack, bot, host, ip],
             ..EventDeliveryConfig::default()
         },
         ..crate::config::Config::default()
@@ -699,7 +711,7 @@ fn no_surface_prints_a_destination_value() {
     let refused = cfg
         .event_delivery
         .newly_refused_webhook_urls(&EventDeliveryConfig::default());
-    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert_eq!(refused.len(), 4, "{refused:?}");
     clean("newly_refused_webhook_urls", &refused.join("\n"));
     let faults = cfg.event_delivery.destination_errors();
     assert!(!faults.is_empty());
@@ -714,4 +726,40 @@ fn no_surface_prints_a_destination_value() {
         &cfg,
     );
     clean("section diff", &diff.to_string());
+    let labels = crate::event_delivery::endpoint_labels(&cfg.event_delivery);
+    assert_eq!(labels.len(), 4, "{labels:?}");
+    clean("endpoint_labels", &format!("{labels:?}"));
+    // The delivery error of each refused URL, as the outbox stores it.
+    let mut delivery = cfg.event_delivery.clone();
+    delivery.destinations.retain(|d| d.name != "releases");
+    let row = crate::event_outbox::EventOutboxRecord {
+        id: 1,
+        kind: "ObjectCreated".into(),
+        bucket: "b".into(),
+        key: "k".into(),
+        source: "S3Api".into(),
+        occurred_at: 0,
+        payload: serde_json::json!({}),
+        status: "pending".into(),
+        attempts: 0,
+        next_attempt_at: None,
+        claimed_by: None,
+        claimed_at: None,
+        delivered_at: None,
+        last_error: None,
+        created_at: 0,
+    };
+    let client = crate::event_delivery::HttpWebhookDeliveryClient::default();
+    let targets = crate::event_delivery::delivery_targets(&delivery, &row).unwrap();
+    assert_eq!(targets.len(), 4);
+    for target in targets {
+        let error = client
+            .deliver_target(&delivery, &row, &target)
+            .await
+            .unwrap_err();
+        clean(
+            "delivery error",
+            &crate::event_delivery::persistable_error(&error),
+        );
+    }
 }

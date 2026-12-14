@@ -70,9 +70,9 @@ test('the list shows no URL token, no stored secret, and says what a receiver ge
 });
 
 test('a failing state shows the server error as text, cut', async () => {
-  http.on('GET', /\/_\/api\/admin\/event-outbox/, () => outbox({ delivery_state: 'failing', last_delivery_error: `<b>https://x.example/<redacted></b>: webhook returned HTTP 500 ${'x'.repeat(400)}` }));
+  http.on('GET', /\/_\/api\/admin\/event-outbox/, () => outbox({ delivery_state: 'failing', last_delivery_error: `<b>webhook ops</b>: webhook returned HTTP 500 ${'x'.repeat(400)}` }));
   view();
-  const line = await screen.findByText(/^Last error: <b>https:\/\/x\.example\/<redacted><\/b>: webhook returned HTTP 500/);
+  const line = await screen.findByText(/^Last error: <b>webhook ops<\/b>: webhook returned HTTP 500/);
   expect(line.textContent?.length).toBeLessThan(330);
   expect(document.querySelector('b')).toBeNull();
   expect(screen.getByText('Delivery is failing')).toBeInTheDocument();
