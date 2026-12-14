@@ -19,7 +19,8 @@ describe('settingsNav', () => {
 
   test('a row or a view that opens the classic interface says so; a migrated one does not', () => {
     const rows = settingsGroups().flatMap((g) => g.rows);
-    expect(rows.find((r) => r.id === 'jobs')?.leaves).toBe(CLASSIC_NOTE);
+    expect(rows.find((r) => r.id === 'system')?.leaves).toBe(CLASSIC_NOTE);
+    expect(rows.find((r) => r.id === 'jobs')?.leaves).toBeUndefined();
     expect(rows.find((r) => r.id === 'storage/replication')?.leaves).toBeUndefined();
     expect(rows.find((r) => r.id === 'storage/lifecycle')?.leaves).toBeUndefined();
     expect(rows.find((r) => r.id === 'access/admission')?.leaves).toBeUndefined();
@@ -35,7 +36,8 @@ describe('settingsNav', () => {
   test('a classic link to a migrated page asks for the classic interface, or a user who chose the new one is sent back', () => {
     expect(classicPage('storage/buckets').href).toBe('/_/admin/storage/buckets?ui=classic');
     expect(classicPage('storage/replication', { job: 'replication:a', tab: 'verify' }).href).toBe('/_/admin/storage/replication?job=replication%3Aa&tab=verify&ui=classic');
-    expect(classicPage('jobs', { kind: 'lifecycle' }).href).toBe('/_/admin/jobs?kind=lifecycle');
+    expect(classicPage('jobs', { kind: 'lifecycle' }).href).toBe('/_/admin/jobs?kind=lifecycle&ui=classic');
+    expect(classicPage('system').href).toBe('/_/admin/system');
   });
 
   test('a migrated leaf opens its new page; every other leaf its classic page', () => {
@@ -49,7 +51,7 @@ describe('settingsNav', () => {
     expect(rows.find((r) => r.id === 'access/admission')?.href).toBe('/_/admin/access/admission?ui=next');
     expect(rows.find((r) => r.id === 'storage/replication')?.href).toBe('/_/admin/storage/replication?ui=next');
     expect(rows.find((r) => r.id === 'storage/lifecycle')?.href).toBe('/_/admin/storage/lifecycle?ui=next');
-    expect(rows.find((r) => r.id === 'jobs')?.href).toBe('/_/admin/jobs');
+    expect(rows.find((r) => r.id === 'jobs')?.href).toBe('/_/admin/jobs?ui=next');
     expect(rows.find((r) => r.id === 'access/sessions')?.href).toBe('/_/admin/access/sessions?ui=next');
     expect(rows.find((r) => r.id === 'diagnostics/audit')?.href).toBe('/_/admin/diagnostics/audit?ui=next');
     expect(rows.find((r) => r.id === 'integrations/event-outbox')?.href).toBe('/_/admin/integrations/event-outbox?ui=next');
@@ -67,6 +69,7 @@ describe('settingsNav', () => {
       'diagnostics/trace',
       'integrations/event-delivery',
       'integrations/event-outbox',
+      'jobs',
       'storage/backends',
       'storage/buckets',
       'storage/lifecycle',

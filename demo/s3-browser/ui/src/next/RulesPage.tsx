@@ -42,7 +42,7 @@ import {
   type RuleContext,
   type RuleKind,
 } from './rulesView';
-import { classicPage, leafCaption } from './settingsNav';
+import { leafCaption, settingsHref } from './settingsNav';
 import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
@@ -422,7 +422,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
         <ActionRow icon="add" label="Add Rule…" onPress={() => setEdit({ held: null })} />
       </BoxedGroup>
       <BoxedGroup>
-        <LinkRow href={classicPage('jobs').href} leaves={classicPage('jobs').leaves} title="All Jobs and Runs" />
+        <LinkRow href={settingsHref({ page: 'jobs' })} title="All Jobs and Runs" />
       </BoxedGroup>
       <p className="next-caption">
         With several proxy instances and no coordination bucket, each instance runs the rules on its own. Pause, Resume and Stop Run act on this proxy instance only

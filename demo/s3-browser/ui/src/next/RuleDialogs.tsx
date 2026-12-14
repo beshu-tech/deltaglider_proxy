@@ -36,7 +36,8 @@ import {
   type RuleContext,
   type RuleKind,
 } from './rulesView';
-import { classicPage } from './settingsNav';
+import { withParams } from '../nextUi';
+import { classicPage, settingsHref } from './settingsNav';
 import { fieldSentence } from './usersView';
 
 const CONFLICTS: Array<{ value: Conflict; label: string; subtitle: string }> = [
@@ -319,7 +320,7 @@ export function RuleHistoryDialog({ kind, id, name, onClose }: { kind: RuleKind;
         ))}
       </BoxedGroup>
       <BoxedGroup>
-        <LinkRow href={classicPage('jobs', { rule: id }).href} leaves={classicPage('jobs').leaves} title="All Runs and Failures" />
+        <LinkRow href={withParams(settingsHref({ page: 'jobs' }), { rule: id })} title="All Runs and Failures" />
         {kind === 'replication' && <LinkRow href={classicPage('storage/replication', { job: id, tab: 'verify' }).href} leaves={classicPage('jobs').leaves} title="Verify the Copies" />}
       </BoxedGroup>
     </Dialog>

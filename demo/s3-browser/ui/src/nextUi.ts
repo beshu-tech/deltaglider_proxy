@@ -70,6 +70,7 @@ const LIST_PATHS = {
   logs: 'diagnostics/logs',
   events: 'integrations/event-outbox',
   delivery: 'integrations/event-delivery',
+  jobs: 'jobs',
   dashboard: 'dashboard',
 } as const;
 /** The item pages and their list page. */
