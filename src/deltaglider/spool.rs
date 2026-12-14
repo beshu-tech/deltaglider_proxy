@@ -949,6 +949,13 @@ impl SpoolDir {
         Arc::ptr_eq(&self.budget, &other.budget)
     }
 
+    /// Acquires that wait for budget now: a test's proof that an op waits
+    /// or does not, with no clock.
+    #[cfg(test)]
+    pub(crate) fn waiters(&self) -> usize {
+        self.budget.state.lock().queue.len()
+    }
+
     pub fn max_bytes(&self) -> u64 {
         self.max_bytes
     }
