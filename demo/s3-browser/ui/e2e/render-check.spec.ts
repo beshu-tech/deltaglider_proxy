@@ -2306,6 +2306,123 @@ test.describe('Request Rules', () => {
   });
 });
 
+test.describe('Event Delivery', () => {
+  const DELIVERY = '/_/admin/integrations/event-delivery?ui=next';
+  const SECTION = '/_/api/admin/config/section/advanced';
+  // Delivery stays off: nothing is posted to these hosts, which do not resolve.
+  const SEEDED = {
+    enabled: false,
+    destinations: [
+      { name: 'rc-hook', type: 'webhook', url: 'https://hooks.render-check.invalid/dg?token=rc-token', headers: { Authorization: 'Bearer rc-secret' }, events: ['ObjectCreated'] },
+      { name: 'rc-bot', type: 'slack', channel: '#rc-deploys', bot_token: 'xoxb-rc-token' },
+    ],
+  };
+  let before: { enabled?: boolean; allow_local?: boolean; destinations?: unknown[] } = {};
+
+  async function putDelivery(baseURL: string | undefined, body: unknown) {
+    const ctx = await admin(baseURL);
+    const res = await ctx.put(SECTION, { data: { event_delivery: body } });
+    expect(res.ok(), await res.text()).toBe(true);
+    await ctx.dispose();
+  }
+
+  test.beforeAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    before = ((await (await ctx.get(SECTION)).json()) as { event_delivery?: typeof before }).event_delivery ?? {};
+    await ctx.dispose();
+    await putDelivery(baseURL, SEEDED);
+  });
+  test.afterAll(async ({ baseURL }) => {
+    await putDelivery(baseURL, { enabled: before.enabled ?? false, allow_local: before.allow_local ?? false, destinations: before.destinations ?? [] });
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Event Delivery screens render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        await signIn(page, DELIVERY);
+        await expect(page.getByRole('heading', { level: 1, name: 'Event Delivery' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText('rc-hook', { exact: true })).toBeVisible();
+        // The URL token and the stored secrets never reach the page.
+        const text = (await page.locator('main').textContent()) ?? '';
+        for (const secret of ['rc-token', 'rc-secret', 'xoxb-rc-token']) expect(text, `${tag}: ${secret}`).not.toContain(secret);
+        await check(page, testInfo, `delivery-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: delivery tab stops`).toEqual([]);
+
+        await page.getByRole('button', { name: 'Add Destination…' }).click();
+        const add = page.getByRole('dialog', { name: 'Add Destination' });
+        await expect(add.getByRole('textbox', { name: 'Name' })).toBeFocused();
+        await check(page, testInfo, `add-destination-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(add).toBeHidden();
+
+        await page.getByRole('button', { name: 'rc-hook Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Edit Destination…' }).click();
+        const edit = page.getByRole('dialog', { name: 'Edit Destination rc-hook' });
+        await expect(edit.getByRole('textbox', { name: 'Authorization' })).toHaveValue('');
+        await check(page, testInfo, `edit-destination-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(edit).toBeHidden();
+
+        await page.getByRole('button', { name: /Delivery Tuning/ }).click();
+        await expect(page.getByRole('dialog', { name: 'Delivery Tuning' })).toBeVisible();
+        await check(page, testInfo, `delivery-tuning-${tag}`);
+        await page.keyboard.press('Escape');
+
+        await page.locator('label.kit-row').filter({ has: page.getByRole('switch', { name: /Send Events/ }) }).click();
+        await expect(page.getByRole('alertdialog', { name: 'Turn Delivery On?' })).toBeVisible();
+        await check(page, testInfo, `delivery-on-${tag}`);
+        await page.keyboard.press('Escape');
+
+        await page.getByRole('button', { name: 'rc-bot Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Delete Destination…' }).click();
+        await expect(page.getByRole('alertdialog', { name: /rc-bot/ })).toBeVisible();
+        await check(page, testInfo, `delete-destination-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
+      });
+    }
+  }
+
+  test('Event Delivery: a refused, a doubled and a slow write', async ({ page, baseURL }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, DELIVERY);
+    await expect(page.getByRole('heading', { level: 1, name: 'Event Delivery' })).toBeVisible({ timeout: 30_000 });
+    await writeChecks(page, {
+      name: 'Add Destination',
+      path: /\/config\/section\/advanced$/,
+      open: async (p, run) => {
+        await p.goto(DELIVERY);
+        await p.getByRole('button', { name: 'Add Destination…' }).click({ timeout: 30_000 });
+        const dialog = p.getByRole('dialog', { name: 'Add Destination' });
+        const field = dialog.getByRole('textbox', { name: 'Name' });
+        await field.fill(`rc-w-${run}`);
+        await dialog.getByRole('textbox', { name: 'URL' }).fill(`https://hooks.render-check.invalid/${run}`);
+        return { dialog, press: dialog.getByRole('button', { name: 'Add Destination' }), field };
+      },
+    });
+    await putDelivery(baseURL, SEEDED);
+  });
+
+  test('Event Delivery: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await signIn(page, DELIVERY);
+    await expect(page.getByText('rc-hook', { exact: true })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'event delivery').toEqual([]);
+    await page.getByRole('button', { name: 'rc-hook Menu' }).click();
+    await page.getByRole('menuitem', { name: 'Edit Destination…' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    expect.soft(await smallTouchTargets(page), 'Edit Destination').toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await ctx.close();
+  });
+});
+
 test.describe('Replication and Lifecycle', () => {
   const REPLICATION = '/_/admin/storage/replication?ui=next';
   const LIFECYCLE = '/_/admin/storage/lifecycle?ui=next';
