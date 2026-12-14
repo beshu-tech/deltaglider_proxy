@@ -430,7 +430,35 @@ mod tests {
             )
             .await
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        // The planner judges age by the wall clock; a paused tokio sleep
+        // passes no real time, so the object would be younger than 1 ms.
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    async fn latest_run(env: &Env, rule: &str) -> Option<crate::config_db::job_store::JobRun> {
+        let db = env.db.lock().await;
+        db.jobs()
+            .rule_latest_run(RuleKind::Lifecycle, rule)
+            .unwrap()
+    }
+
+    /// The rule's newest run once it settled. The wall-clock bound only
+    /// stops a hang; no assertion reads the time.
+    async fn settled_run(env: &Env, rule: &str) -> crate::config_db::job_store::JobRun {
+        let hang = std::time::Instant::now() + Duration::from_secs(120);
+        loop {
+            if let Some(run) = latest_run(env, rule)
+                .await
+                .filter(|r| r.status.is_terminal())
+            {
+                return run;
+            }
+            assert!(
+                std::time::Instant::now() < hang,
+                "hang: the run never settled"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// Make `rule` due now (a rule the scheduler has not seen yet is due
@@ -772,14 +800,13 @@ mod tests {
         let shared: crate::config::SharedConfig = Arc::new(tokio::sync::RwLock::new(config));
         let task = spawn_scheduler(shared, env.db.clone(), env.state.clone(), local_lease(&env));
         tokio::time::sleep(CHECK_INTERVAL + Duration::from_secs(1)).await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while exists(&env, "sched-boot").await {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the first check after boot runs a due rule (not one tick later)"
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        assert!(
+            latest_run(&env, "sched-boot-rule").await.is_some(),
+            "the first check after boot runs a due rule (not one tick later)"
+        );
+        let run = settled_run(&env, "sched-boot-rule").await;
+        assert_eq!(run.counters.deleted, 1, "{run:?}");
+        assert!(!exists(&env, "sched-boot").await);
         task.abort();
     }
 
@@ -808,15 +835,16 @@ mod tests {
         );
         tokio::time::sleep(Duration::from_secs(3601)).await;
         assert!(exists(&env, "sched-loop").await, "disabled: no run");
+        assert!(latest_run(&env, "sched-loop-rule").await.is_none());
         shared.write().await.lifecycle.enabled = true;
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while exists(&env, "sched-loop").await {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the next tick runs the rule"
-            );
-            tokio::time::sleep(Duration::from_secs(600)).await;
-        }
+        tokio::time::sleep(CHECK_INTERVAL + Duration::from_secs(1)).await;
+        assert!(
+            latest_run(&env, "sched-loop-rule").await.is_some(),
+            "the next check runs the rule"
+        );
+        let run = settled_run(&env, "sched-loop-rule").await;
+        assert_eq!(run.counters.deleted, 1, "{run:?}");
+        assert!(!exists(&env, "sched-loop").await);
         task.abort();
     }
 }
