@@ -50,6 +50,7 @@ const LIST_PATHS = {
   groups: 'access/groups',
   credentials: 'access/credentials',
   externalAuth: 'access/external-auth',
+  admission: 'access/admission',
   sessions: 'access/sessions',
   audit: 'diagnostics/audit',
   events: 'integrations/event-outbox',

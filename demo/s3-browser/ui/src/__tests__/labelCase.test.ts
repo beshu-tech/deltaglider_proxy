@@ -21,6 +21,7 @@ const RULES: Record<string, Record<string, Case>> = {
   MenuButton: { label: 'header', text: 'header' },
   SwitchRow: { title: 'header' },
   EntryRow: { label: 'header' },
+  TextAreaRow: { label: 'header' },
   // A read-only field reads as its editable twin; an expander row is one of them that opens.
   PropertyRow: { label: 'header' },
   ExpanderRow: { title: 'header' },

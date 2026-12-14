@@ -21,7 +21,8 @@ describe('Go To items', () => {
     expect(backends?.href).toContain('ui=next');
     expect(backends?.leaves).toBeUndefined();
     expect(items.find((i) => i.id === 'settings:access/groups')?.leaves).toBeUndefined();
-    expect(items.find((i) => i.id === 'settings:access/admission')?.leaves).toBe(CLASSIC_NOTE);
+    expect(items.find((i) => i.id === 'settings:access/admission')?.leaves).toBeUndefined();
+    expect(items.find((i) => i.id === 'settings:storage/replication')?.leaves).toBe(CLASSIC_NOTE);
     const dashboard = items.find((i) => i.id === 'settings:dashboard');
     expect(dashboard).toMatchObject({ href: '/_/admin/dashboard?ui=next', detail: 'Observability' });
     expect(dashboard?.leaves).toBeUndefined();

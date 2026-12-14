@@ -240,6 +240,42 @@ export function EntryRow({ label, value, onChange, onBlur, onKeyDown, mono, desc
   );
 }
 
+/** A text field of several lines as a row (a list, one entry per line); the message below the box names its id in `describedBy`. */
+export function TextAreaRow({ label, value, onChange, onBlur, mono, describedBy, isInvalid, placeholder, rows = 3 }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  onBlur?: () => void;
+  mono?: boolean;
+  describedBy?: string;
+  isInvalid?: boolean;
+  placeholder?: string;
+  rows?: number;
+}) {
+  const id = useId();
+  return (
+    <div className="kit-row kit-erow">
+      <span className="kit-erow__field">
+        <label htmlFor={id} className="kit-erow__label">{label}</label>
+        <textarea
+          id={id}
+          className={mono ? 'kit-erow__input kit-erow__input--lines kit-mono' : 'kit-erow__input kit-erow__input--lines'}
+          data-focus-ring="parent"
+          value={value}
+          rows={rows}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={onBlur}
+          aria-describedby={describedBy}
+          aria-invalid={isInvalid || undefined}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={placeholder}
+        />
+      </span>
+    </div>
+  );
+}
+
 /** One of 3 or more options as a row: title and subtitle, a native dropdown at the end; `status` is a quiet state before it (Saving, Saved). */
 export function SelectRow<V extends string>({ title, subtitle, value, onChange, options, isDisabled, autoFocus, status }: {
   title: string;

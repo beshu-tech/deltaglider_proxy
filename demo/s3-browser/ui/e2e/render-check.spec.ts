@@ -4,7 +4,8 @@
  * backend detail, Edit Connection dialog, narrow sidebar; Users list, user
  * detail, New User dialog and its secret step, Add Permission Rule dialog; Groups list, group
  * detail, its dialogs and a rule-list conflict; Sessions, Audit Log and Event Log with their
- * confirmations; Credentials & Mode and External Authentication with their dialogs) at 390, 730 and 1280 px,
+ * confirmations; Credentials & Mode and External Authentication with their dialogs; Request Rules with its
+ * dialogs and confirmations) at 390, 730 and 1280 px,
  * in the light and the dark theme. A state fails on horizontal page overflow,
  * a clipped cell, row or button (unless it is marked `data-truncate`),
  * overlapping siblings in a bar or row, a visible `hidden` element, a row menu
@@ -2138,6 +2139,154 @@ test.describe('Credentials and External Authentication', () => {
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog')).toHaveCount(0);
     }
+    await ctx.close();
+  });
+});
+
+test.describe('Request Rules', () => {
+  const RULES = '/_/admin/access/admission?ui=next';
+  const SECTION = '/_/api/admin/config/section/admission';
+  // None matches the traffic of the other tests: TEST-NET-1 addresses and a bucket that does not exist.
+  const SEEDED = [
+    { name: 'rc-deny-test-net', match: { source_ip_list: ['192.0.2.0/24'] }, action: 'deny' },
+    { name: 'rc-deny-one', match: { source_ip_list: ['198.51.100.7'] }, action: 'deny' },
+    { name: 'rc-maint', match: { bucket: 'rc-adm-none' }, action: { type: 'reject', status: 503, message: 'Maintenance' } },
+    { name: 'rc-zips', match: { bucket: 'rc-adm-none', path_glob: '*.zip' }, action: 'allow-anonymous' },
+  ];
+  let before: unknown = {};
+
+  async function putRules(baseURL: string | undefined, body: unknown) {
+    const ctx = await admin(baseURL);
+    const res = await ctx.put(SECTION, { data: body });
+    expect(res.ok(), await res.text()).toBe(true);
+    await ctx.dispose();
+  }
+  const names = async (baseURL: string | undefined) => {
+    const ctx = await admin(baseURL);
+    const body = (await (await ctx.get(SECTION)).json()) as { blocks?: Array<{ name: string }> };
+    await ctx.dispose();
+    return (body.blocks ?? []).map((b) => b.name);
+  };
+  const shown = (page: Page) => page.getByRole('button', { name: /^rc-.* Menu$/ }).evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? '').replace(/ Menu$/, '')));
+
+  test.beforeAll(async ({ baseURL }) => {
+    const ctx = await admin(baseURL);
+    before = await (await ctx.get(SECTION)).json();
+    await ctx.dispose();
+    await putRules(baseURL, { blocks: SEEDED });
+  });
+  test.afterAll(async ({ baseURL }) => {
+    await putRules(baseURL, { blocks: (before as { blocks?: unknown[] }).blocks ?? [] });
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Request Rules screens render cleanly: ${theme}, ${width}px`, async ({ page, baseURL }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        await signIn(page, RULES);
+        await expect(page.getByRole('heading', { level: 1, name: 'Request Rules' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText('rc-maint', { exact: true })).toBeVisible();
+        await check(page, testInfo, `request-rules-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: request rules tab stops`).toEqual([]);
+
+        // Add Rule, then the same form with no condition: the warning and the destructive verb.
+        await page.getByRole('button', { name: 'Add Rule…' }).click();
+        const add = page.getByRole('dialog', { name: 'Add Rule' });
+        await expect(add.getByRole('textbox', { name: 'Name' })).toBeFocused();
+        await check(page, testInfo, `add-request-rule-${tag}`);
+        await add.getByRole('textbox', { name: 'Name' }).fill('rc-everything');
+        await expect(add.getByText(/^Every S3 request gets a 403 Access Denied answer/)).toBeVisible();
+        await check(page, testInfo, `add-request-rule-catch-all-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(add).toBeHidden();
+
+        await page.getByRole('button', { name: 'rc-maint Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Edit Rule…' }).click();
+        const edit = page.getByRole('dialog', { name: 'Edit Rule' });
+        await expect(edit.getByRole('textbox', { name: 'Status Code' })).toHaveValue('503');
+        await check(page, testInfo, `edit-request-rule-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(edit).toBeHidden();
+
+        // A deny of every bucket above a reject of one bucket: the move changes the first match, so it asks.
+        await page.getByRole('button', { name: 'rc-maint Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Move Up' }).click();
+        await expect(page.getByRole('alertdialog', { name: 'Move rc-maint Up?' })).toBeVisible();
+        await check(page, testInfo, `move-request-rule-${tag}`);
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: 'rc-zips Menu' }).click();
+        await page.getByRole('menuitem', { name: 'Delete Rule…' }).click();
+        await expect(page.getByRole('alertdialog', { name: 'Delete Rule rc-zips?' })).toBeVisible();
+        await check(page, testInfo, `delete-request-rule-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
+        expect(await names(baseURL)).toEqual(SEEDED.map((b) => b.name));
+      });
+    }
+  }
+
+  test('Request Rules: the order changes by keyboard, focus stays on the moved rule, and the saved order is the shown order', async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, RULES);
+    const menu = page.getByRole('button', { name: 'rc-deny-test-net Menu' });
+    await expect(menu).toBeVisible({ timeout: 30_000 });
+    await menu.focus();
+    // Two denies: the order changes no answer, so it does not ask. Move Up is off for the first rule.
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'Edit Rule…' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitem', { name: 'Move Down' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('rc-deny-test-net moved down')).toBeVisible();
+    const moved = ['rc-deny-one', 'rc-deny-test-net', 'rc-maint', 'rc-zips'];
+    await expect.poll(() => shown(page)).toEqual(moved);
+    expect(await names(baseURL)).toEqual(moved);
+    await expect(menu).toBeFocused();
+    // And back, by keyboard: Move Up is the second item now.
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'Edit Rule…' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitem', { name: 'Move Up' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => shown(page)).toEqual(SEEDED.map((b) => b.name));
+    expect(await names(baseURL)).toEqual(SEEDED.map((b) => b.name));
+    await expect(menu).toBeFocused();
+  });
+
+  test('Request Rules: a refused, a doubled and a slow write', async ({ page, baseURL }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, RULES);
+    await expect(page.getByRole('heading', { level: 1, name: 'Request Rules' })).toBeVisible({ timeout: 30_000 });
+    await writeChecks(page, {
+      name: 'Add Rule',
+      path: /\/config\/section\/admission$/,
+      open: async (p, run) => {
+        await p.goto(RULES);
+        await p.getByRole('button', { name: 'Add Rule…' }).click({ timeout: 30_000 });
+        const dialog = p.getByRole('dialog', { name: 'Add Rule' });
+        const field = dialog.getByRole('textbox', { name: 'Name' });
+        await field.fill(`rc-w-${run}`);
+        await dialog.getByRole('textbox', { name: 'Bucket' }).fill('rc-adm-none');
+        return { dialog, press: dialog.getByRole('button', { name: 'Add Rule' }), field };
+      },
+    });
+    await putRules(baseURL, { blocks: SEEDED });
+  });
+
+  test('Request Rules: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await signIn(page, RULES);
+    await expect(page.getByText('rc-maint', { exact: true })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'request rules').toEqual([]);
+    await page.getByRole('button', { name: 'Add Rule…' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    expect.soft(await smallTouchTargets(page), 'Add Rule').toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await ctx.close();
   });
 });

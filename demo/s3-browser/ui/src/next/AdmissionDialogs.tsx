@@ -1,0 +1,123 @@
+import { useId, useState } from 'react';
+import type { AdmissionBlock } from '../adminApi';
+import { isSessionExpired } from '../errorHandling';
+import { ActionDialog } from '../kit/ActionDialog';
+import { BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } from '../kit/BoxedList';
+import { StatusText } from '../kit/Status';
+import { useTouched } from '../kit/useTouched';
+import { METHODS } from '../schemas/admissionSchema';
+import { blockOf, catchAllText, ruleErrors, ruleFormOf, type ActionKind, type RuleField, type RuleForm, type Signed } from './admissionView';
+import { Callout, DialogStatus } from './DialogParts';
+import { failureText } from './errorText';
+import { fieldSentence } from './usersView';
+
+const ACTIONS: Array<{ value: ActionKind; label: string; subtitle: string }> = [
+  { value: 'deny', label: 'Deny', subtitle: 'A 403 Access Denied answer' },
+  { value: 'reject', label: 'Reject with a status', subtitle: 'A 4xx or 5xx answer with your message' },
+  { value: 'allow-anonymous', label: 'Allow without authentication', subtitle: 'Reads and listings as the anonymous user; no write' },
+  { value: 'continue', label: 'Go to authentication', subtitle: 'The rules below it are not checked' },
+];
+
+/** Add Rule and Edit Rule. `save` gets the rule; a failure stays in the dialog. A rule that matches every request says what it does before the save. */
+export function RuleDialog({ held, otherNames, below, publicCount, save, onClose, onSessionExpired }: {
+  /** The rule as it was when the dialog opened; null: a new rule. */
+  held: AdmissionBlock | null;
+  otherNames: string[];
+  /** The names of the rules after it (a new rule goes last). */
+  below: string[];
+  publicCount: number;
+  save: (block: AdmissionBlock) => Promise<void>;
+  onClose: () => void;
+  onSessionExpired: () => void;
+}) {
+  const note = useId();
+  const ipNote = useId();
+  const methodsLabel = useId();
+  const warning = useId();
+  const [form, setForm] = useState<RuleForm>(() => ruleFormOf(held));
+  const { touch, shown } = useTouched<RuleField>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const errors = ruleErrors(form, otherNames);
+  const valid = Object.keys(errors).length === 0;
+  const block = blockOf(form);
+  // Said once more only when the effect is new: an unchanged catch-all rule saves quietly.
+  const risk = valid && !(held && JSON.stringify(held) === JSON.stringify(block)) ? catchAllText(block, below, publicCount) : null;
+  const set = <K extends keyof RuleForm>(k: K) => (value: RuleForm[K]) => {
+    setForm((f) => ({ ...f, [k]: value }));
+    if (k === 'name' || k === 'ips' || k === 'status') touch(k as RuleField);
+    setError(null);
+  };
+  const submit = async () => {
+    if (!valid || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await save(block);
+    } catch (e) {
+      if (isSessionExpired(e)) onSessionExpired();
+      else setError(fieldSentence(failureText(e, 'The proxy did not save the rule')));
+      setBusy(false);
+    }
+  };
+  const nameError = shown('name', errors.name);
+  const ipError = shown('ips', errors.ips);
+  const statusError = shown('status', errors.status);
+  const signedOptions: Array<{ value: Signed; label: string; subtitle?: string }> = [
+    { value: 'any', label: 'Signed or unsigned', subtitle: form.action === 'allow-anonymous' ? 'With this action: unsigned only' : undefined },
+    { value: 'signed', label: 'Signed only' },
+    { value: 'unsigned', label: 'Unsigned only' },
+  ];
+  return (
+    <ActionDialog
+      title={held ? 'Edit Rule' : 'Add Rule'}
+      onEscape={onClose}
+      cancel={{ label: 'Cancel', onPress: onClose }}
+      action={{ label: held ? 'Save Rule' : 'Add Rule', onPress: () => void submit(), isDisabled: !valid, isPending: busy, variant: risk ? 'destructive' : 'suggested' }}
+      describedBy={risk ? warning : undefined}
+    >
+      <BoxedGroup captionId={note} caption={nameError ? <StatusText tone="bad">{nameError}</StatusText> : 'Letters, digits and _ : . - only. Refusals and logs name it'}>
+        <EntryRow label="Name" mono isRequired autoFocus value={form.name} onChange={set('name')} onBlur={() => touch('name')} describedBy={note} isInvalid={Boolean(nameError)} placeholder="deny-known-bad-ips" />
+      </BoxedGroup>
+
+      <BoxedGroup title="When a Request Matches" caption="Every condition must match. An empty condition matches any value">
+        <EntryRow label="Bucket" mono value={form.bucket} onChange={set('bucket')} placeholder="Any bucket" />
+        <EntryRow label="Key Pattern" mono value={form.glob} onChange={set('glob')} placeholder="Any key, or a pattern such as builds/**" />
+      </BoxedGroup>
+      <section className="kit-group">
+        <h3 id={methodsLabel} className="kit-group__title">Methods</h3>
+        <CheckRows labelledBy={methodsLabel} value={form.methods} onChange={set('methods')} options={METHODS.map((m) => ({ value: m, label: m }))} />
+        <p className="kit-group__caption">None checked matches any method. With a bucket or a key pattern, GET and HEAD count as one read</p>
+      </section>
+      <BoxedGroup
+        captionId={ipNote}
+        caption={
+          ipError ? (
+            <StatusText tone="bad">{ipError}</StatusText>
+          ) : (
+            <>
+              One IP address or network per line, up to 4096. Behind a reverse proxy this is the proxy’s address, unless <code className="kit-mono">DGP_TRUST_PROXY_HEADERS</code> is on
+            </>
+          )
+        }
+      >
+        <TextAreaRow label="Source Addresses" mono value={form.ips} onChange={set('ips')} onBlur={() => touch('ips')} describedBy={ipNote} isInvalid={Boolean(ipError)} placeholder={'203.0.113.5\n198.51.100.0/24'} />
+      </BoxedGroup>
+      <BoxedGroup title="Signature">
+        <RadioRows label="Signature" value={form.signed} onChange={set('signed')} options={signedOptions} />
+      </BoxedGroup>
+
+      <BoxedGroup title="Then">
+        <RadioRows label="Then" value={form.action} onChange={set('action')} options={ACTIONS} />
+      </BoxedGroup>
+      {form.action === 'reject' && (
+        <BoxedGroup caption={statusError ? <StatusText tone="bad">{statusError}</StatusText> : 'With no message, the answer names the rule'}>
+          <EntryRow label="Status Code" mono isRequired value={form.status} onChange={set('status')} onBlur={() => touch('status')} isInvalid={Boolean(statusError)} placeholder="503" />
+          <EntryRow label="Message" value={form.message} onChange={set('message')} placeholder="Maintenance in progress, try again later" />
+        </BoxedGroup>
+      )}
+      {risk && <Callout id={warning}>{risk}</Callout>}
+      <DialogStatus busy={busy} busyText="Saving the rule…" error={error} />
+    </ActionDialog>
+  );
+}

@@ -23,7 +23,8 @@ describe('nextUi', () => {
     expect(settingsRoute('access/users/a/b')).toBeNull();
     expect(settingsRoute('access/credentials')).toEqual({ page: 'credentials' });
     expect(settingsRoute('access/external-auth')).toEqual({ page: 'externalAuth' });
-    expect(settingsRoute('access/admission')).toBeNull();
+    expect(settingsRoute('access/admission')).toEqual({ page: 'admission' });
+    expect(settingsRoute('storage/replication')).toBeNull();
     expect(settingsLeaf({ page: 'user', name: 'dana' })).toBe('access/users');
     expect(settingsItemName({ page: 'user', name: 'dana' })).toBe('dana');
     expect(settingsItemName({ page: 'users' })).toBeNull();

@@ -1243,6 +1243,11 @@
   font: inherit;
   font-size: 14px;
 }
+/* A field of several lines: the user may make it taller, never wider. */
+.kit-erow__input--lines {
+  padding-block: 4px;
+  resize: vertical;
+}
 /* The row shows focus (inset, so the box does not clip it); its input ([data-focus-ring='parent']) has no ring. */
 .kit-erow__input:focus-visible {
   outline: none;

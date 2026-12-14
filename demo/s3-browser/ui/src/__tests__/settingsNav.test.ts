@@ -19,7 +19,8 @@ describe('settingsNav', () => {
 
   test('a row or a view that opens the classic interface says so; a migrated one does not', () => {
     const rows = settingsGroups().flatMap((g) => g.rows);
-    expect(rows.find((r) => r.id === 'access/admission')?.leaves).toBe(CLASSIC_NOTE);
+    expect(rows.find((r) => r.id === 'storage/replication')?.leaves).toBe(CLASSIC_NOTE);
+    expect(rows.find((r) => r.id === 'access/admission')?.leaves).toBeUndefined();
     expect(rows.find((r) => r.id === 'access/credentials')?.leaves).toBeUndefined();
     expect(rows.find((r) => r.id === 'access/groups')?.leaves).toBeUndefined();
     expect(rows.find((r) => r.id === 'storage/backends')?.leaves).toBeUndefined();
@@ -37,11 +38,13 @@ describe('settingsNav', () => {
     expect(rows.find((r) => r.id === 'storage/buckets')?.href).toBe('/_/admin/storage/buckets?ui=next');
     expect(rows.find((r) => r.id === 'access/credentials')?.href).toBe('/_/admin/access/credentials?ui=next');
     expect(rows.find((r) => r.id === 'access/external-auth')?.href).toBe('/_/admin/access/external-auth?ui=next');
-    expect(rows.find((r) => r.id === 'access/admission')?.href).toBe('/_/admin/access/admission');
+    expect(rows.find((r) => r.id === 'access/admission')?.href).toBe('/_/admin/access/admission?ui=next');
+    expect(rows.find((r) => r.id === 'storage/replication')?.href).toBe('/_/admin/storage/replication');
     expect(rows.find((r) => r.id === 'access/sessions')?.href).toBe('/_/admin/access/sessions?ui=next');
     expect(rows.find((r) => r.id === 'diagnostics/audit')?.href).toBe('/_/admin/diagnostics/audit?ui=next');
     expect(rows.find((r) => r.id === 'integrations/event-outbox')?.href).toBe('/_/admin/integrations/event-outbox?ui=next');
     expect(rows.filter((r) => r.href.includes('ui=next')).map((r) => r.id).sort()).toEqual([
+      'access/admission',
       'access/credentials',
       'access/external-auth',
       'access/groups',

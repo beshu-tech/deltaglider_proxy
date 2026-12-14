@@ -6,7 +6,7 @@
  * panels adopt them. Keeping unused exports here would just earn knip warnings.
  */
 import { useQuery } from '@tanstack/react-query';
-import { getAdminConfig, getSection, type AdminConfig, type IamMode } from '../adminApi';
+import { getAdminConfig, getSection, getSectionVersioned, type AdminConfig, type AdmissionBlock, type IamMode } from '../adminApi';
 import { normalizeUiError } from '../errorHandling';
 import { findEnvOverride, type EnvOverride } from '../envOverrides';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
@@ -72,4 +72,20 @@ export function useConfigSections() {
       return { admission, access, storage, advanced };
     },
   });
+}
+
+/** The cache key of the request rules: under `qk.config()`, so every config write refreshes them. */
+export const ADMISSION_RULES_KEY = [...qk.config(), 'section', 'admission'] as const;
+
+/** The request rules (`admission.blocks`) with the section version a write sends in `If-Match`. */
+export function useAdmissionRules(onSessionExpired?: () => void) {
+  const query = useQuery({
+    queryKey: ADMISSION_RULES_KEY,
+    queryFn: async () => {
+      const { body, version } = await getSectionVersioned<{ blocks?: AdmissionBlock[] } | null>('admission');
+      return { value: body?.blocks ?? [], version };
+    },
+  });
+  useSessionExpiredOn(query.error, onSessionExpired);
+  return query;
 }
