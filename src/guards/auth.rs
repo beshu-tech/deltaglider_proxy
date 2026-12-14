@@ -1170,7 +1170,7 @@ fn one_iam_decision_path() {
     );
 }
 
-/// The decision-path guard sees a second LIST decision.
+/// The decision-path guard sees a second decision, a LIST one included.
 #[test]
 fn the_decision_path_guard_sees_a_second_list_decision() {
     let n = |code: &str| {
@@ -1182,5 +1182,8 @@ fn the_decision_path_guard_sees_a_second_list_decision() {
         n("fn f() { permissions::may_attempt_batch_delete(u, b, c); }"),
         1
     );
-    assert_eq!(n("fn f(u: &U) { u.can_see_bucket(b); }"), 0);
+    assert_eq!(n("fn f(u: &U) { u.can_see_bucket(b); }"), 1);
+    assert_eq!(n("fn f(u: &U) { u.can_with_context(a, b, k, c); }"), 1);
+    assert_eq!(n("fn f(u: &U) { user_can_see_listed_key(u, b, k, c); }"), 1);
+    assert_eq!(n("fn f(u: &U) { u.permissions(); u.is_admin(ip); }"), 0);
 }
