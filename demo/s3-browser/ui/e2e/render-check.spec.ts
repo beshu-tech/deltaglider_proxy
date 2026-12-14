@@ -3229,7 +3229,7 @@ test.describe('Search Bucket', () => {
       w.said = [];
       new MutationObserver(() => w.said.push([performance.now(), el.textContent ?? ''])).observe(el, { childList: true, characterData: true, subtree: true });
     });
-    await page.getByRole('searchbox').press('Enter');
+    await page.getByRole('searchbox', { name: /^Search keys in/ }).press('Enter');
     await expect(status).toHaveText(/^Search complete: 0 matches in 60,000 keys$/, { timeout: 30_000 });
     const said = await page.evaluate(() => (window as unknown as { said: [number, string][] }).said.filter(([, t]) => t !== ''));
     const progress = said.filter(([, t]) => t.startsWith('Searching…'));
@@ -3243,7 +3243,7 @@ test.describe('Search Bucket', () => {
     const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
     const page = await ctx.newPage();
     await page.goto(`/_/browse/${BUCKET}/?ui=next&view=search`);
-    const field = page.getByRole('searchbox');
+    const field = page.getByRole('searchbox', { name: /^Search keys in/ });
     await expect(field).toBeVisible({ timeout: 30_000 });
     expect.soft(await smallTouchTargets(page), 'search idle').toEqual([]);
     await field.fill('linux');
