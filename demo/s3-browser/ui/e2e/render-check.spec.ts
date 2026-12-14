@@ -3096,3 +3096,161 @@ test.describe('Go To', () => {
     await ctx.close();
   });
 });
+
+test.describe('Search Bucket', () => {
+  const SEARCH = '**/_/api/admin/objects/search?*';
+  /** Answer each search request with the next page; `hold` keeps a request open until released. */
+  async function searchPages(page: Page, pages: (object | 'hold')[], seen: string[] = []) {
+    const queue = [...pages];
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(SEARCH, async (route) => {
+      seen.push(new URL(route.request().url()).searchParams.get('cursor') ?? '');
+      const next = queue.shift() ?? 'hold';
+      if (next === 'hold') {
+        await held;
+        return route.abort().catch(() => undefined);
+      }
+      const { status = 200, ...body } = next as { status?: number };
+      await route.fulfill({ status, json: body });
+    });
+    return release;
+  }
+  const truncated = (cursor: string, scanned = 20_000) => ({ matches: [], scanned, cursor, complete: false });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Search Bucket renders cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        const searches: string[] = [];
+        page.on('request', (r) => {
+          if (new URL(r.url()).pathname === '/_/api/admin/objects/search') searches.push(r.url());
+        });
+        await page.goto(`/_/browse/${BUCKET}/app/?ui=next`);
+        await page.getByRole('button', { name: 'Folder Menu', exact: true }).click({ timeout: 30_000 });
+        await page.getByRole('menuitem', { name: 'Search Bucket…' }).click();
+        await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/app/\\?ui=next&view=search$`));
+        const field = page.getByRole('searchbox', { name: `Search keys in ${BUCKET}/app/, including subfolders` });
+        // 1. Idle: the scope is stated and the field has focus.
+        await expect(field).toBeFocused();
+        await expect(page.getByText(`Every key in ${BUCKET}/app/, including subfolders`)).toBeVisible();
+        await check(page, testInfo, `search-idle-${tag}`);
+
+        // 2. Complete with results: Enter starts it; the full path shows.
+        await page.keyboard.type('LINUX');
+        await page.keyboard.press('Enter');
+        const results = page.getByRole('table', { name: `Keys in ${BUCKET}/app/, including subfolders that hold “LINUX”` });
+        await expect(results.getByRole('link')).toHaveText(['app/v1.0.0/app-linux-x86_64.tar.gz', 'app/v1.0.1/app-linux-x86_64.tar.gz'], { timeout: 30_000 });
+        await expect(page.getByRole('status').filter({ hasText: 'Search complete' })).toHaveText('Search complete: 2 matches in 2 keys');
+        await expect(page).toHaveURL(/view=search&find=LINUX$/);
+        await expect(field).toBeFocused();
+        await check(page, testInfo, `search-results-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: search tab stops`).toEqual([]);
+
+        // A reload keeps the text and sends no request.
+        const before = searches.length;
+        await page.reload();
+        await expect(field).toHaveValue('LINUX', { timeout: 30_000 });
+        await expect(page.getByRole('heading', { name: 'Search Keys' })).toBeVisible();
+        await page.waitForTimeout(500);
+        expect(searches.length, 'a reload starts no scan').toBe(before);
+
+        // 3. No results: said only when the scan is complete.
+        await field.fill('zzzz-nothing');
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('heading', { name: 'No Results Found' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `search-none-${tag}`);
+
+        // 4. Running, then Stop: partial, never "No Results Found"; focus stays on the field.
+        const seen: string[] = [];
+        const release = await searchPages(page, [truncated('c1'), 'hold'], seen);
+        await field.fill('beta');
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('heading', { name: 'Searching…' })).toBeVisible();
+        await expect(page.getByText('Searching… 20,000 keys scanned, 0 matches')).toBeVisible();
+        await page.getByRole('button', { name: 'Stop' }).click();
+        release();
+        await expect(page.getByRole('heading', { name: 'No Match Yet' })).toBeVisible();
+        await expect(page.getByText(/^Partial: stopped after 20,000 keys/)).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'No Results Found' })).toHaveCount(0);
+        await expect(field).toBeFocused();
+        // The click after Stop starts no new scan.
+        expect(seen).toEqual(['', 'c1']);
+        await check(page, testInfo, `search-partial-${tag}`);
+        await page.unroute(SEARCH);
+
+        // 5. A refused call: a clear state, and Retry resumes from the last cursor.
+        const cursors: string[] = [];
+        await searchPages(page, [truncated('c1'), { status: 403, error: 'forbidden', message: 'AccessDenied: no list here' }, { matches: [], scanned: 5, cursor: null, complete: true }], cursors);
+        await field.fill('gamma');
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('heading', { name: 'The Search Stopped' })).toBeVisible();
+        await check(page, testInfo, `search-failed-${tag}`);
+        await page.getByRole('button', { name: 'Retry' }).click();
+        await expect(page.getByRole('heading', { name: 'No Results Found' })).toBeVisible();
+        expect(cursors).toEqual(['', 'c1', 'c1']);
+        await page.unroute(SEARCH);
+
+        // A result opens the object's details in its folder.
+        await field.fill('linux');
+        await page.keyboard.press('Enter');
+        await page.getByRole('link', { name: 'app/v1.0.1/app-linux-x86_64.tar.gz' }).click({ timeout: 30_000 });
+        await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/app/v1.0.1/\\?object=app%2Fv1.0.1%2Fapp-linux-x86_64.tar.gz&ui=next$`));
+        await expect(page.getByRole('complementary', { name: 'app-linux-x86_64.tar.gz' })).toBeVisible({ timeout: 30_000 });
+        // Back shows the last scan again, with no new request.
+        const atBack = searches.length;
+        await page.goBack();
+        await expect(page.getByRole('link', { name: 'app/v1.0.1/app-linux-x86_64.tar.gz' })).toBeVisible({ timeout: 30_000 });
+        expect(searches.length).toBe(atBack);
+        // Esc closes the view.
+        await field.focus();
+        await page.keyboard.press('Escape');
+        await expect(page).toHaveURL(new RegExp(`/_/browse/${BUCKET}/app/\\?ui=next$`));
+        await expect(page.getByRole('table', { name: 'Objects in app/' })).toBeVisible();
+      });
+    }
+  }
+
+  test('the live progress is announced at most every 3 seconds', async ({ page }) => {
+    // The text is in the URL already: Enter starts the scan in this view, with no new mount.
+    await page.goto(`/_/browse/${BUCKET}/?ui=next&view=search&find=delta`);
+    const pages = Array.from({ length: 60 }, (_, i) => truncated(`c${i + 1}`, 1_000));
+    const queue = [...pages, { matches: [], scanned: 0, cursor: null, complete: true }];
+    await page.route(SEARCH, async (route) => {
+      await new Promise((r) => setTimeout(r, 100));
+      await route.fulfill({ json: queue.shift() });
+    });
+    const status = page.locator('.next-search [role="status"]');
+    await expect(status).toBeAttached({ timeout: 30_000 });
+    await status.evaluate((el) => {
+      const w = window as unknown as { said: [number, string][] };
+      w.said = [];
+      new MutationObserver(() => w.said.push([performance.now(), el.textContent ?? ''])).observe(el, { childList: true, characterData: true, subtree: true });
+    });
+    await page.getByRole('searchbox').press('Enter');
+    await expect(status).toHaveText(/^Search complete: 0 matches in 60,000 keys$/, { timeout: 30_000 });
+    const said = await page.evaluate(() => (window as unknown as { said: [number, string][] }).said.filter(([, t]) => t !== ''));
+    const progress = said.filter(([, t]) => t.startsWith('Searching…'));
+    expect(progress.length, JSON.stringify(said)).toBeGreaterThan(0);
+    for (let i = 1; i < progress.length; i++) expect(progress[i][0] - progress[i - 1][0]).toBeGreaterThanOrEqual(2_900);
+    // 60 pages, one announcement per 3 s, not one per page.
+    expect(progress.length).toBeLessThan(10);
+  });
+
+  test('with a touch screen the search controls have a 44 px target', async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await page.goto(`/_/browse/${BUCKET}/?ui=next&view=search`);
+    const field = page.getByRole('searchbox');
+    await expect(field).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'search idle').toEqual([]);
+    await field.fill('linux');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('link', { name: 'app/v1.0.0/app-linux-x86_64.tar.gz' })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'search results').toEqual([]);
+    expect((await page.locator('.next-search .next-filter').boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await ctx.close();
+  });
+});
