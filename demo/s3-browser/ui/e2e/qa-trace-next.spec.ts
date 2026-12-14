@@ -6,7 +6,10 @@
  * agree with the real answer (allowed, denied by a rule, needs authentication, anonymous read, a user's rules).
  * Two cases the trace does not cover: a request with no address (a real one always has one) and a signed request
  * that an allow-without-authentication rule admits (the trace's IAM answer does not apply); the page says so.
+ * The anonymous user runs only plain reads and listings, a listing above a public prefix is refused, and a browser
+ * form upload is checked by its own signature: real requests show each, and the page must not contradict them.
  */
+import { createHmac } from 'node:crypto';
 import { test, expect, request, type Page } from '@playwright/test';
 import { S3Client, CreateBucketCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
@@ -16,6 +19,9 @@ const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const SUFFIX = Date.now().toString(36);
 const BUCKET = `qa-trace-${SUFFIX}`;
+// A rule admits every request on it without authentication.
+const ANON_BUCKET = `qa-trace2-${SUFFIX}`;
+const PUBLIC_BUCKET = process.env.QA_PUBLIC_BUCKET ?? 'qa-public';
 const TESTER = '/_/admin/diagnostics/trace?ui=next';
 const READER = { name: `qa-tr-reader-${SUFFIX}`, key: `AKQATRREAD${SUFFIX}`.toUpperCase(), secret: 'qa-trace-reader-secret-0123456789' };
 // Signs in to the admin interface: once an IAM user exists, the password no longer does.
@@ -48,6 +54,44 @@ async function unsignedGet(key: string): Promise<number> {
   return status;
 }
 
+/** The HTTP status of an unsigned request. */
+async function unsigned(method: string, path: string, data?: string): Promise<number> {
+  const ctx = await request.newContext();
+  const r = await ctx.fetch(`${BASE}${path}`, { method, data });
+  const status = r.status();
+  await ctx.dispose();
+  return status;
+}
+
+const hmac = (key: Buffer | string, data: string) => createHmac('sha256', key).update(data).digest();
+
+/** The HTTP status of a browser form upload, signed with a SigV4 POST policy for one key. */
+async function formUpload(who: { key: string; secret: string }, bucket: string, key: string): Promise<number> {
+  const amzDate = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const day = amzDate.slice(0, 8);
+  const credential = `${who.key}/${day}/us-east-1/s3/aws4_request`;
+  const policy = Buffer.from(JSON.stringify({
+    expiration: new Date(Date.now() + 600_000).toISOString(),
+    conditions: [{ bucket }, { key }, { 'x-amz-algorithm': 'AWS4-HMAC-SHA256' }, { 'x-amz-credential': credential }, { 'x-amz-date': amzDate }],
+  })).toString('base64');
+  const signingKey = hmac(hmac(hmac(hmac(`AWS4${who.secret}`, day), 'us-east-1'), 's3'), 'aws4_request');
+  const ctx = await request.newContext();
+  const r = await ctx.post(`${BASE}/${bucket}`, {
+    multipart: {
+      key,
+      'x-amz-algorithm': 'AWS4-HMAC-SHA256',
+      'x-amz-credential': credential,
+      'x-amz-date': amzDate,
+      policy,
+      'x-amz-signature': hmac(signingKey, policy).toString('hex'),
+      file: { name: 'f.txt', mimeType: 'text/plain', buffer: Buffer.from('form body') },
+    },
+  });
+  const status = r.status();
+  await ctx.dispose();
+  return status;
+}
+
 async function signIn(page: Page) {
   await page.goto(TESTER);
   await page.getByLabel('Access key ID', { exact: true }).fill(ADMIN.key);
@@ -57,9 +101,11 @@ async function signIn(page: Page) {
 }
 
 /** Asks the tester page; returns the answer region's text. */
-async function ask(page: Page, q: { key: string; sender: string; ip: string }): Promise<string> {
-  await page.getByRole('textbox', { name: 'Bucket' }).fill(BUCKET);
+async function ask(page: Page, q: { key: string; sender: string; ip: string; method?: string; bucket?: string; query?: string }): Promise<string> {
+  await page.getByRole('combobox', { name: 'Method' }).selectOption(q.method ?? 'GET');
+  await page.getByRole('textbox', { name: 'Bucket' }).fill(q.bucket ?? BUCKET);
   await page.getByRole('textbox', { name: 'Key' }).fill(q.key);
+  await page.getByRole('textbox', { name: 'Query String' }).fill(q.query ?? '');
   await page.getByRole('combobox', { name: 'Sent as' }).selectOption({ label: q.sender });
   await page.getByRole('textbox', { name: 'Client IP Address' }).fill(q.ip);
   await page.getByRole('button', { name: 'Test Request' }).click();
@@ -73,6 +119,12 @@ test.beforeAll(async () => {
   const boot = client(ACCESS_KEY, SECRET_KEY);
   await boot.send(new CreateBucketCommand({ Bucket: BUCKET }));
   for (const key of ['open/a.txt', 'secret/b.txt', 'shared/c.txt', 'blocked/d.txt']) await boot.send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: `body of ${key}` }));
+  await boot.send(new CreateBucketCommand({ Bucket: ANON_BUCKET }));
+  await boot.send(new PutObjectCommand({ Bucket: ANON_BUCKET, Key: 'x.txt', Body: 'body of x.txt' }));
+  await boot.send(new CreateBucketCommand({ Bucket: PUBLIC_BUCKET })).catch((e: { name?: string }) => {
+    if (e.name !== 'BucketAlreadyOwnedByYou' && e.name !== 'BucketAlreadyExists') throw e;
+  });
+  await boot.send(new PutObjectCommand({ Bucket: PUBLIC_BUCKET, Key: 'pub/p.txt', Body: 'public body' }));
   const admin = await request.newContext({ baseURL: BASE, extraHTTPHeaders: { Origin: BASE } });
   expect((await admin.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
   const rules = await admin.put('/_/api/admin/config/section/admission', {
@@ -82,6 +134,7 @@ test.beforeAll(async () => {
         { name: 'qa-deny-loopback', match: { bucket: BUCKET, path_glob: 'blocked/*', source_ip_list: ['127.0.0.0/8', '::1/128'] }, action: 'deny' },
         { name: 'qa-open-read', match: { bucket: BUCKET, path_glob: 'open/*' }, action: 'allow-anonymous' },
         { name: 'qa-signed-anon', match: { bucket: BUCKET, path_glob: 'shared/*', authenticated: true }, action: 'allow-anonymous' },
+        { name: 'qa-anon-bucket', match: { bucket: ANON_BUCKET }, action: 'allow-anonymous' },
       ],
     },
   });
@@ -102,7 +155,7 @@ test.beforeAll(async () => {
 test('the tester agrees with real requests', async ({ page }) => {
   await signIn(page);
   const cases: Array<{ name: string; real: () => Promise<number>; status: number; q: { key: string; sender: string; ip: string }; has: string[]; hasNot: string[] }> = [
-    { name: 'anonymous read admitted by a rule', real: () => unsignedGet('open/a.txt'), status: 200, q: { key: 'open/a.txt', sender: 'Without a signature', ip: '127.0.0.1' }, has: ['Allowed without authentication', 'qa-open-read', `may read ${BUCKET}/open/a.txt`], hasNot: ['Refused'] },
+    { name: 'anonymous read admitted by a rule', real: () => unsignedGet('open/a.txt'), status: 200, q: { key: 'open/a.txt', sender: 'Without a signature', ip: '127.0.0.1' }, has: ['Admitted as the anonymous user', 'qa-open-read', `may read ${BUCKET}/open/a.txt`, 'Passes'], hasNot: ['Refused'] },
     { name: 'needs authentication', real: () => unsignedGet('secret/b.txt'), status: 403, q: { key: 'secret/b.txt', sender: 'Without a signature', ip: '127.0.0.1' }, has: ['Goes on', 'Refused', '403 AccessDenied'], hasNot: ['Allowed'] },
     { name: 'denied by a rule on the address', real: () => signedGet(READER, 'blocked/d.txt'), status: 403, q: { key: 'blocked/d.txt', sender: `Signed by ${READER.name}`, ip: '127.0.0.1' }, has: ['Denied', 'qa-deny-loopback'], hasNot: ['Allowed'] },
     { name: 'a user’s rules allow it', real: () => signedGet(READER, 'secret/b.txt'), status: 200, q: { key: 'secret/b.txt', sender: `Signed by ${READER.name}`, ip: '127.0.0.1' }, has: [`Rules of ${READER.name}`, 'Allowed'], hasNot: ['Denied'] },
@@ -128,8 +181,30 @@ test('not covered by the trace: a request with no address, and a signed request 
   // Real: a user with no rules reads it, as the anonymous user. The trace's IAM answer says Denied; the page does not show it.
   expect(await signedGet(NOBODY, 'shared/c.txt')).toBe(200);
   const shared = await ask(page, { key: 'shared/c.txt', sender: `Signed by ${NOBODY.name}`, ip: '127.0.0.1' });
-  expect(shared).toContain('Allowed without authentication');
+  expect(shared).toContain('Admitted as the anonymous user');
+  expect(shared).toContain('Passes');
   expect(shared).toContain('runs as the anonymous user: the signer’s own rules do not apply');
   expect(shared).not.toContain(`Rules of ${NOBODY.name}`);
   expect(shared).not.toContain('No rule allows it');
+});
+
+test('the anonymous user, a public-prefix listing and a form upload: the page never contradicts the real request', async ({ page }) => {
+  await signIn(page);
+  const anon = { sender: 'Without a signature', ip: '127.0.0.1' };
+  const cases: Array<{ name: string; real: () => Promise<number>; status: number; q: { method?: string; bucket?: string; key: string; query?: string; sender: string; ip: string }; has: string[]; hasNot: string[] }> = [
+    { name: 'plain read as the anonymous user', real: () => unsigned('GET', `/${ANON_BUCKET}/x.txt`), status: 200, q: { ...anon, bucket: ANON_BUCKET, key: 'x.txt' }, has: ['Admitted as the anonymous user', 'qa-anon-bucket', 'Passes'], hasNot: ['Refused'] },
+    { name: 'plain listing as the anonymous user', real: () => unsigned('GET', `/${ANON_BUCKET}?list-type=2&prefix=x`), status: 200, q: { ...anon, bucket: ANON_BUCKET, key: '', query: 'list-type=2&prefix=x' }, has: ['Admitted as the anonymous user', 'Passes'], hasNot: ['Refused'] },
+    { name: 'HeadBucket as the anonymous user', real: () => unsigned('HEAD', `/${ANON_BUCKET}`), status: 403, q: { ...anon, method: 'HEAD', bucket: ANON_BUCKET, key: '' }, has: ['Admitted as the anonymous user', 'Refused', 'HeadBucket'], hasNot: ['Passes'] },
+    { name: 'GetBucketLocation as the anonymous user', real: () => unsigned('GET', `/${ANON_BUCKET}?location`), status: 403, q: { ...anon, bucket: ANON_BUCKET, key: '', query: 'location' }, has: ['Admitted as the anonymous user', 'Not known', '?location'], hasNot: ['Passes'] },
+    { name: 'a write as the anonymous user', real: () => unsigned('PUT', `/${ANON_BUCKET}/new.txt`, 'new body'), status: 403, q: { ...anon, method: 'PUT', bucket: ANON_BUCKET, key: 'new.txt' }, has: ['Admitted as the anonymous user', 'Refused', '403 AccessDenied'], hasNot: ['Passes'] },
+    { name: 'a listing of the whole bucket above its public prefix', real: () => unsigned('GET', `/${PUBLIC_BUCKET}?list-type=2`), status: 403, q: { ...anon, bucket: PUBLIC_BUCKET, key: '', query: 'list-type=2' }, has: ['Admitted as the anonymous user', 'Depends', 'A listing above a public prefix, also of the whole bucket, is refused'], hasNot: ['Passes'] },
+    { name: 'a signed form upload', real: () => formUpload(ADMIN, BUCKET, 'form/f.txt'), status: 204, q: { ...anon, method: 'POST', key: '' }, has: ['Not tested', 'browser form upload'], hasNot: ['Refused'] },
+    { name: 'a signed form upload where a rule admits the anonymous user', real: () => formUpload(ADMIN, ANON_BUCKET, 'form/f.txt'), status: 204, q: { ...anon, method: 'POST', bucket: ANON_BUCKET, key: '' }, has: ['Admitted as the anonymous user', 'Not tested', 'browser form upload'], hasNot: ['Refused'] },
+  ];
+  for (const c of cases) {
+    expect(await c.real(), `${c.name}: real status`).toBe(c.status);
+    const text = await ask(page, c.q);
+    for (const h of c.has) expect(text, `${c.name}: page`).toContain(h);
+    for (const h of c.hasNot) expect(text, `${c.name}: page`).not.toContain(h);
+  }
 });

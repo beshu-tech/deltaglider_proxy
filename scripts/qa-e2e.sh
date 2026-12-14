@@ -19,6 +19,7 @@ UI="$ROOT/demo/s3-browser/ui"
 mode_for() {
   case "$1" in
     qa-jobs-maintenance|qa-jobs-migrate-next|qa-jobs-reencrypt-next) echo qa-jobs ;;
+    qa-trace-open-next) echo open ;;
     *) echo bootstrap ;;
   esac
 }
