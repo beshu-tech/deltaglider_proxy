@@ -61,7 +61,7 @@ import {
 } from './bucketPolicyPayload';
 import { getSectionVersioned } from '../adminApi';
 import { applySection, sectionApplyErrorText } from '../applySection';
-import { bucketsWhoseEncryptionChanged, dominantTransition, type ReencryptTransition } from '../bucketEncryption';
+import { bucketsWhoseEncryptionChanged, dominantTransition, manualReencryptTransition, type ReencryptTransition } from '../bucketEncryption';
 import type { EffectiveEncryption } from '../adminApi';
 import { numericCompare } from '../utils';
 import { BUCKET_SETTINGS_PARAM, parseAdminQuery } from '../urlState';
@@ -325,9 +325,7 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
   };
   /** The manual action: the words follow what the job would do now. */
   const openReencrypt = (bucket: string) => {
-    const eff = effectiveByName.get(bucket);
-    const transition: ReencryptTransition = !eff?.encrypts ? 'decrypt' : eff.legacy_key_id ? 'rotate' : 'encrypt';
-    setReencrypt({ buckets: [bucket], transition });
+    setReencrypt({ buckets: [bucket], transition: manualReencryptTransition(effectiveByName.get(bucket)) });
   };
 
   // Settings with the bucket's own encryption for a bucket that does not

@@ -329,6 +329,11 @@ export function reencryptTransition(
   return null;
 }
 
+/** The wording of a re-encrypt started by hand on one bucket, from its current setting. */
+export function manualReencryptTransition(eff: EffectiveEncryption | null | undefined): ReencryptTransition {
+  return !eff?.encrypts ? 'decrypt' : eff.legacy_key_id ? 'rotate' : 'encrypt';
+}
+
 /** The buckets whose new-write encryption changed between two listings and
  *  that a re-encrypt job can rewrite: the post-apply proposal preselects
  *  only these. */

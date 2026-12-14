@@ -19,6 +19,7 @@ import {
   isAesKeyHex,
   isDowngrade,
   keyFileText,
+  manualReencryptTransition,
   keyTailMatches,
   offeredChoices,
   reencryptTransition,
@@ -181,6 +182,12 @@ describe('re-encrypt proposals are per bucket', () => {
     expect(reencryptTransition(bucketKey, eff({ source: 'bucket', reencrypt: true, legacy_key_id: 'x' }))).toBe('decrypt');
     // Nothing for the job to do: no proposal.
     expect(reencryptTransition(bucketKey, eff({ source: 'bucket', reencrypt: false }))).toBeNull();
+  });
+  test('a re-encrypt started by hand: the wording follows the current setting (classic Buckets page)', () => {
+    expect(manualReencryptTransition(bucketKey)).toBe('encrypt');
+    expect(manualReencryptTransition({ ...bucketKey, legacy_key_id: 'old' })).toBe('rotate');
+    expect(manualReencryptTransition(eff({ reencrypt: true, legacy_key_id: 'old' }))).toBe('decrypt');
+    expect(manualReencryptTransition(undefined)).toBe('decrypt');
   });
   test('only buckets whose effective encryption changed are preselected', () => {
     const before = [
