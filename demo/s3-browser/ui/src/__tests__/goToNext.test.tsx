@@ -84,7 +84,8 @@ test('an admin goes to settings pages; a classic page has the leave mark', async
   await screen.findByRole('table');
   await user.keyboard('{Control>}k{/Control}');
   const settings = within(palette()).getByRole('group', { name: 'Settings' });
-  expect(within(settings).getByRole('option', { name: /^Replication/ })).toHaveTextContent('opens the classic interface');
+  expect(within(settings).getByRole('option', { name: /^Jobs/ })).toHaveTextContent('opens the classic interface');
+  expect(within(settings).getByRole('option', { name: /^Replication/ })).not.toHaveTextContent('opens the classic interface');
   expect(within(settings).getByRole('option', { name: /^Buckets/ })).not.toHaveTextContent('opens the classic interface');
   expect(within(settings).getByRole('option', { name: /^Groups/ })).not.toHaveTextContent('opens the classic interface');
   expect(within(settings).getByRole('option', { name: /^Backends/ })).not.toHaveTextContent('opens the classic interface');
