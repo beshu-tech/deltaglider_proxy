@@ -97,7 +97,7 @@ test('another session\'s waiting delete gets no notice, and Ctrl+Z does not canc
   function Viewer({ jobs }: { jobs: unknown[] }) {
     const toast = useToast();
     const { announcePending } = useDelayedDelete({ toast, refresh: () => {}, onSignIn: () => {} });
-    return <button onClick={() => announcePending(jobs as Parameters<typeof announcePending>[0])}>poll</button>;
+    return <button onClick={() => announcePending('releases', jobs as Parameters<typeof announcePending>[1])}>poll</button>;
   }
   const user = userEvent.setup();
   const { rerender } = render(
@@ -269,4 +269,66 @@ test('a cancel with no answer that did not land offers Retry until the deadline'
 test('a cancel with no answer and no job read says the outcome is unknown', async () => {
   const region = await undoWith(json({ error: 'bad gateway' }, 502), null);
   expect(await within(region).findByText('Undo may have come too late; the list shows what the server holds')).toBeInTheDocument();
+});
+
+test('rows of a delete that another tab cancelled come back at the next poll, not at the deadline', async () => {
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: waiting({ status: 'cancelled', finished_at: nowSecs() }), failures: [] }));
+  function Page({ jobs }: { jobs: unknown[] }) {
+    const toast = useToast();
+    const { start, isHidden, announcePending } = useDelayedDelete({ toast, refresh: () => {}, onSignIn: () => {} });
+    return (
+      <>
+        <button onClick={() => void start('releases', [{ key: 'a.txt' }])}>delete</button>
+        <button onClick={() => announcePending('releases', jobs as Parameters<typeof announcePending>[1])}>poll</button>
+        <span>{isHidden('releases', 'a.txt') ? 'hidden' : 'shown'}</span>
+      </>
+    );
+  }
+  const user = userEvent.setup();
+  const page = (jobs: unknown[]) => (
+    <ToastProvider>
+      <Page jobs={jobs} />
+    </ToastProvider>
+  );
+  const { rerender } = render(page([]));
+  await user.click(screen.getByText('delete'));
+  expect(await screen.findByText('hidden')).toBeInTheDocument();
+  // Not yet listed by the poll: no look, the rows stay hidden.
+  await user.click(screen.getByText('poll'));
+  rerender(page([waiting()]));
+  await user.click(screen.getByText('poll'));
+  expect(http.calls.some((c: RecordedRequest) => c.path === '/_/api/admin/objects/jobs/7')).toBe(false);
+  // Listed, then gone before its deadline: one look, and the server says cancelled.
+  rerender(page([]));
+  await user.click(screen.getByText('poll'));
+  expect(await screen.findByText('shown')).toBeInTheDocument();
+});
+
+test('a job that left the poll but was not cancelled keeps its rows hidden', async () => {
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: waiting({ status: 'running' }), failures: [] }));
+  function Page({ jobs }: { jobs: unknown[] }) {
+    const toast = useToast();
+    const { start, isHidden, announcePending } = useDelayedDelete({ toast, refresh: () => {}, onSignIn: () => {} });
+    return (
+      <>
+        <button onClick={() => void start('releases', [{ key: 'a.txt' }])}>delete</button>
+        <button onClick={() => announcePending('releases', jobs as Parameters<typeof announcePending>[1])}>poll</button>
+        <span>{isHidden('releases', 'a.txt') ? 'hidden' : 'shown'}</span>
+      </>
+    );
+  }
+  const user = userEvent.setup();
+  const page = (jobs: unknown[]) => (
+    <ToastProvider>
+      <Page jobs={jobs} />
+    </ToastProvider>
+  );
+  const { rerender } = render(page([waiting()]));
+  await user.click(screen.getByText('delete'));
+  await user.click(screen.getByText('poll'));
+  rerender(page([]));
+  await user.click(screen.getByText('poll'));
+  await vi.waitFor(() => expect(http.calls.filter((c: RecordedRequest) => c.path === '/_/api/admin/objects/jobs/7')).toHaveLength(1));
+  await Promise.resolve();
+  expect(screen.getByText('hidden')).toBeInTheDocument();
 });

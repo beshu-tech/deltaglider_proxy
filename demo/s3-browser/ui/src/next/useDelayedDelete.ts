@@ -58,6 +58,8 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
   const known = useRef(new Set<number>());
   // Jobs seen to end or undone here: their Undo toast never comes back.
   const ended = useRef(new Set<number>());
+  // Waiting jobs this page follows: `seen` once the bucket poll listed one, `looking` while it is read.
+  const waiting = useRef(new Map<number, { bucket: string; ids: string[]; seen: boolean; looking: boolean }>());
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -217,9 +219,11 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
   const track = useCallback(
     (bucket: string, jobId: number, ids: string[], n: number, deadline: number, title: string) => {
       known.current.add(jobId);
+      waiting.current.set(jobId, { bucket, ids, seen: false, looking: false });
       // A start that answered after the delay has nothing left to undo: only the result shows.
       if (Date.now() < deadline) toast(undoToast(bucket, jobId, ids, n, deadline, title));
       void follow(jobId, ids, deadline).then((job) => {
+        waiting.current.delete(jobId);
         // Always a result: it also replaces an Undo toast that focus kept past the deadline.
         if (!job || job.status === 'cancelled' || !alive.current) return;
         const total = n || (job.objects_total ?? job.objects_done);
@@ -290,19 +294,47 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
   );
 
   /**
+   * A followed job that left the bucket poll before its end: one read; rows of a job cancelled elsewhere come back now.
+   * Any other status leaves the rows to `follow`.
+   */
+  const lookAtGone = useCallback(
+    (bucket: string, jobs: readonly MaintenanceJobView[]) => {
+      const listed = new Set(jobs.map((j) => j.id));
+      for (const [id, w] of waiting.current) {
+        if (w.bucket !== bucket || ended.current.has(id)) continue;
+        if (listed.has(id)) w.seen = true;
+        if (listed.has(id) || !w.seen || w.looking) continue;
+        w.looking = true;
+        void getBulkJob(id)
+          .then(({ job }) => {
+            if (job.status !== 'cancelled' || ended.current.has(id) || !alive.current) return;
+            ended.current.add(id);
+            mark(w.ids, null);
+          }, () => {})
+          .finally(() => {
+            w.looking = false;
+            w.seen = false;
+          });
+      }
+    },
+    [mark],
+  );
+
+  /**
    * The bucket's jobs that this session may see (the bucket status poll): its own delete that still waits and that
    * this page does not follow (a reload, another tab) gets a notice with Undo, because its rows show.
    */
   const announcePending = useCallback(
-    (jobs: readonly MaintenanceJobView[]) => {
-      const waiting = pendingDeletes(jobs, Math.floor(Date.now() / 1000)).filter((j) => !known.current.has(j.id));
-      if (waiting.length === 0) return;
-      const job = waiting[0];
+    (bucket: string, jobs: readonly MaintenanceJobView[]) => {
+      lookAtGone(bucket, jobs);
+      const pending = pendingDeletes(jobs, Math.floor(Date.now() / 1000)).filter((j) => !known.current.has(j.id));
+      if (pending.length === 0) return;
+      const job = pending[0];
       const deadline = job.not_before! * 1000;
       const n = job.objects_total ?? 0;
       track(job.bucket, job.id, [], n, deadline, n > 0 ? pendingTitle(n, time(deadline)) : `A delete you started runs at ${time(deadline)}`);
     },
-    [track],
+    [track, lookAtGone],
   );
 
   const isHidden = useCallback((bucket: string, key: string) => hidden.has(idOf(bucket, key)), [hidden]);

@@ -200,8 +200,8 @@ export default function ObjectsPage({
   useEffect(() => listingChanged(bucket, s3.objects), [bucket, s3.objects, listingChanged]);
   // A delete of this session that still waits (a reload, another tab): its notice with Undo.
   useEffect(() => {
-    if (bulkJobs) announcePending(bulkJobs);
-  }, [bulkJobs, announcePending]);
+    if (bulkJobs) announcePending(bucket, bulkJobs);
+  }, [bucket, bulkJobs, announcePending]);
   // A folder's own marker (New Folder) is not a row.
   // The hook filters by full key (classic); the name filter keeps only names that hold the query.
   // Rows of a delete that waits for its Undo leave the list at once.
