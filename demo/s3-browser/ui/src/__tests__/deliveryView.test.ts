@@ -18,7 +18,6 @@ import {
   maskedUrl,
   offEffect,
   onEffect,
-  scrubUrls,
   selectsNoMore,
   sendSubtitle,
   settingsOf,
@@ -395,12 +394,6 @@ describe('deliveryView: review fixes', () => {
     holds('ssrf');
     const list = [hook(), hook({ name: 'lan', url: 'http://10.0.0.5/hook' }), slackHook(), slackHook({ name: 'local-slack', url: 'https://localhost/slack' }), slackBot()];
     expect(localReceivers(list)).toEqual(['lan', 'local-slack']);
-  });
-
-  test('a server text loses the path and query of every URL in it', () => {
-    holds('secretsFields');
-    expect(scrubUrls('event_delivery.destinations[ops].url "http://hooks.slack.com/services/T0/B0/XYZ" is refused')).toBe('event_delivery.destinations[ops].url "http://hooks.slack.com/…" is refused');
-    expect(scrubUrls('no url here')).toBe('no url here');
   });
 
   test('a list edit that no longer applies names its reason', () => {

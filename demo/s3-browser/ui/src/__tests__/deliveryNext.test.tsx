@@ -266,7 +266,8 @@ test('Allow Local Receivers cannot go off while a destination needs it, and says
   expect(puts()).toHaveLength(0);
 });
 
-const SLACK_TEXT = 'event_delivery.destinations[ops-slack].url "http://hooks.slack.com/services/T0/B0/SECRETPATH" is refused by the outbound-URL policy. Set event_delivery.allow_local: true';
+// config_sections.rs refused_webhook_urls: the server names the YAML path, never the URL.
+const SLACK_TEXT = 'event_delivery.destinations[ops-slack].url is refused by the outbound-URL policy: plain http is not allowed. Set event_delivery.allow_local: true';
 
 test('Allow Local off that the server refuses says it in the page words, never the server text', async () => {
   const user = userEvent.setup();
@@ -275,21 +276,20 @@ test('Allow Local off that the server refuses says it in the page words, never t
   view();
   await user.click(await screen.findByRole('switch', { name: /Allow Local Receivers/ }));
   expect(await screen.findByText('A destination still posts to http:// or a local address. Change or remove it, then turn this off')).toBeInTheDocument();
-  expect(document.body.textContent).not.toMatch(/SECRETPATH|Set event_delivery/);
+  expect(document.body.textContent).not.toMatch(/Set event_delivery/);
 });
 
-test('a refusal from a list write shows no path of a URL in it', async () => {
+test('a refusal from a list write shows the server text', async () => {
   const user = userEvent.setup();
   http.on('PUT', ADVANCED, json({ error: SLACK_TEXT }, 400));
   view();
   await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Delete Destination…' }));
   const ask = await screen.findByRole('alertdialog', { name: 'Delete Destination ci-hook?' });
   await user.click(within(ask).getByRole('button', { name: 'Delete' }));
-  expect(await within(ask).findByText(/hooks\.slack\.com\/…/)).toBeInTheDocument();
-  expect(document.body.textContent).not.toContain('SECRETPATH');
+  expect(await within(ask).findByText(/destinations\[ops-slack\]\.url is refused/)).toBeInTheDocument();
 });
 
-test('the warnings of a saved list write show no path of a URL in them', async () => {
+test('the warnings of a saved list write show the server text', async () => {
   const user = userEvent.setup();
   http.on('PUT', ADVANCED, (req) => {
     stored = { body: mergePatch(stored.body, req.body) as Record<string, unknown>, version: stored.version + 1 };
@@ -298,8 +298,7 @@ test('the warnings of a saved list write show no path of a URL in them', async (
   view();
   await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Delete Destination…' }));
   await user.click(within(await screen.findByRole('alertdialog', { name: 'Delete Destination ci-hook?' })).getByRole('button', { name: 'Delete' }));
-  expect(await screen.findByText(/hooks\.slack\.com\/…/)).toBeInTheDocument();
-  expect(document.body.textContent).not.toContain('SECRETPATH');
+  expect(await screen.findByText(/destinations\[ops-slack\]\.url is refused/)).toBeInTheDocument();
 });
 
 test('while a switch saves, the list and the tuning cannot start another write', async () => {

@@ -23,7 +23,6 @@ import {
   localReceivers,
   offEffect,
   onEffect,
-  scrubUrls,
   sendSubtitle,
   settingsOf,
   shortError,
@@ -41,7 +40,7 @@ import {
 import { failureText } from './errorText';
 import { deliveryText } from './eventLogView';
 import { leafCaption, settingsHref } from './settingsNav';
-import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList, type WriteAnswer } from './settingWrite';
+import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
@@ -58,28 +57,19 @@ const PATH = 'integrations/event-delivery';
 const CHANGED = 'The advanced settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved. Look again, then retry';
 const TUNING_CHANGED =
   'The advanced settings changed after you opened Delivery Tuning: in another tab, by another admin or by an earlier save of yours. Nothing was saved. Cancel, open Delivery Tuning again, then retry';
-// The server refusal names the URL and advises a YAML field; the page says it in its own words.
+// The server refusal advises a YAML field; the page says it in its own words.
 const LOCAL_REFUSED = 'A destination still posts to http:// or a local address. Change or remove it, then turn this off';
 const LOST = 'The proxy did not answer, so the change may have been saved. Look at the settings, then retry if needed';
 
 /** No answer came: a network failure or a gateway error. The write may have been stored. */
 const isLost = (e: unknown) => e instanceof TypeError || (e instanceof DOMException && e.name === 'AbortError') || (e instanceof ApiError && (e.status === 502 || e.status === 504));
 
-/** A failure as the page may show it: server texts can echo a stored Slack URL, so every URL is cut to its host. */
+/** A failure as the page shows it: a conflict or a lost answer gets its own words. */
 function shownError(e: unknown, changed: string): unknown {
   if (isSessionExpired(e)) return e;
   if (e instanceof ConfigConflictError || e instanceof ListChangedError) return new Error(changed);
   if (isLost(e)) return new Error(LOST);
-  if (e instanceof ApiError) return new ApiError(scrubUrls(e.message), e.status, e.code, e.detail === undefined ? undefined : scrubUrls(e.detail), e.reason);
-  if (e instanceof Error) return new Error(scrubUrls(e.message));
   return e;
-}
-
-/** Every server text of an answer, with its URLs cut. */
-function shownAnswer<A extends WriteAnswer | void>(answer: A): A {
-  if (!answer) return answer;
-  const cut = (t: string | null | undefined) => (t ? scrubUrls(t) : t);
-  return { ...answer, error: cut(answer.error), persist_error: cut(answer.persist_error), warnings: answer.warnings?.map(scrubUrls), restart_reasons: answer.restart_reasons?.map(scrubUrls) };
 }
 
 /** What the storage section says of event-driven replication, the other reader of the event log. */
@@ -116,7 +106,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
   /** One part of the settings, sent alone with `version`; then the reads again, also after a failure. */
   const applyPart = async (patch: EventDeliveryWire, version: string | null, changed = CHANGED) => {
     try {
-      return shownAnswer(await applySection(qc, 'advanced', { event_delivery: patch }, version));
+      return await applySection(qc, 'advanced', { event_delivery: patch }, version);
     } catch (e) {
       throw shownError(e, changed);
     } finally {
@@ -170,7 +160,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
    */
   const saveList = async (change: (cur: Destination[]) => Destination[] | null, saved: string, gone: () => string): Promise<void> => {
     try {
-      page.report(shownAnswer(await writeList(target, { value: destinations, version: data.version }, change)));
+      page.report(await writeList(target, { value: destinations, version: data.version }, change));
     } catch (e) {
       throw e instanceof EditGoneError ? new Error(gone()) : shownError(e, CHANGED);
     } finally {

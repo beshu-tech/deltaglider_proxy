@@ -105,11 +105,6 @@ export function localReceivers(ds: readonly Destination[]): string[] {
   return ds.filter((d) => d.url && d.url !== SECRET_MASK && envRefName(d.url) === null && needsAllowLocal(d.url)).map((d) => d.name);
 }
 
-/** A server text with each URL cut to scheme and host: a refusal can echo a stored Slack URL. */
-export function scrubUrls(text: string): string {
-  return text.replace(/https?:\/\/[^\s"'<>]+/gi, (m) => maskedUrl(m));
-}
-
 // ── Rows ─────────────────────────────────────────────────────────
 
 /** A URL for a list: scheme, host and port; a path or query can hold a token, so it shows as "/…". Credentials in the URL never show. */
