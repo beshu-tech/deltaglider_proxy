@@ -231,9 +231,16 @@ async fn a_repeated_request_id_gets_the_first_job() {
     put(&http, &ep, bucket, "a.txt", b"x".to_vec()).await;
     let params =
         json!({ "bucket": bucket, "keys": ["a.txt"], "delay_secs": 60, "request_id": "press-1" });
-    let (first, not_before) = start_delayed_ok(&admin, &ep, params.clone()).await;
+    let (status, made) = start_delayed(&admin, &ep, params.clone()).await;
+    assert_eq!(status, 202, "{made}");
+    assert_eq!(made.get("repeat"), None, "a new job is no repeat: {made}");
+    let (first, not_before) = (
+        made["job_id"].as_i64().unwrap(),
+        made["not_before"].as_i64().unwrap(),
+    );
     let (status, again) = start_delayed(&admin, &ep, params.clone()).await;
     assert_eq!(status, 200, "a repeat answers the job it made: {again}");
+    assert_eq!(again["repeat"], true, "{again}");
     assert_eq!(again["job_id"], first, "{again}");
     assert_eq!(again["not_before"], not_before, "{again}");
     assert_eq!(

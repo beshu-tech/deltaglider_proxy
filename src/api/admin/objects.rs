@@ -536,6 +536,9 @@ pub struct JobStarted {
     /// A delayed job does not run before this time (unix seconds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_before: Option<i64>,
+    /// The answer names a job that an earlier start with this request id made.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub repeat: bool,
 }
 
 impl JobStarted {
@@ -551,6 +554,7 @@ impl JobStarted {
                 job_id,
                 id,
                 not_before,
+                repeat: false,
             }),
         )
     }
@@ -844,7 +848,8 @@ fn repeat_answer(
             j.id
         )));
     }
-    let (_, started) = JobStarted::accepted_not_before(j.id, j.not_before());
+    let (_, mut started) = JobStarted::accepted_not_before(j.id, j.not_before());
+    started.repeat = true;
     Ok((StatusCode::OK, started))
 }
 
