@@ -22,6 +22,8 @@ const BUCKET = `qa-trace-${SUFFIX}`;
 // A rule admits every request on it without authentication.
 const ANON_BUCKET = `qa-trace2-${SUFFIX}`;
 const PUBLIC_BUCKET = process.env.QA_PUBLIC_BUCKET ?? 'qa-public';
+// `public: true`: the whole bucket is one public prefix, the empty one.
+const WHOLE_BUCKET = `qa-trace3-${SUFFIX}`;
 const TESTER = '/_/admin/diagnostics/trace?ui=next';
 const READER = { name: `qa-tr-reader-${SUFFIX}`, key: `AKQATRREAD${SUFFIX}`.toUpperCase(), secret: 'qa-trace-reader-secret-0123456789' };
 // Signs in to the admin interface: once an IAM user exists, the password no longer does.
@@ -125,6 +127,8 @@ test.beforeAll(async () => {
     if (e.name !== 'BucketAlreadyOwnedByYou' && e.name !== 'BucketAlreadyExists') throw e;
   });
   await boot.send(new PutObjectCommand({ Bucket: PUBLIC_BUCKET, Key: 'pub/p.txt', Body: 'public body' }));
+  await boot.send(new CreateBucketCommand({ Bucket: WHOLE_BUCKET }));
+  await boot.send(new PutObjectCommand({ Bucket: WHOLE_BUCKET, Key: 'w.txt', Body: 'whole body' }));
   const admin = await request.newContext({ baseURL: BASE, extraHTTPHeaders: { Origin: BASE } });
   expect((await admin.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
   const rules = await admin.put('/_/api/admin/config/section/admission', {
@@ -139,6 +143,8 @@ test.beforeAll(async () => {
     },
   });
   expect(rules.ok(), await rules.text()).toBe(true);
+  const whole = await admin.put('/_/api/admin/config/section/storage', { data: { buckets: { [WHOLE_BUCKET]: { public: true } } } });
+  expect(whole.ok(), await whole.text()).toBe(true);
   for (const u of [
     { ...READER, permissions: [{ id: 0, effect: 'Allow', actions: ['read', 'list'], resources: [`${BUCKET}/*`] }] },
     { ...NOBODY, permissions: [] },
@@ -197,7 +203,12 @@ test('the anonymous user, a public-prefix listing and a form upload: the page ne
     { name: 'HeadBucket as the anonymous user', real: () => unsigned('HEAD', `/${ANON_BUCKET}`), status: 403, q: { ...anon, method: 'HEAD', bucket: ANON_BUCKET, key: '' }, has: ['Admitted as the anonymous user', 'Refused', 'HeadBucket'], hasNot: ['Passes'] },
     { name: 'GetBucketLocation as the anonymous user', real: () => unsigned('GET', `/${ANON_BUCKET}?location`), status: 403, q: { ...anon, bucket: ANON_BUCKET, key: '', query: 'location' }, has: ['Admitted as the anonymous user', 'Not known', '?location'], hasNot: ['Passes'] },
     { name: 'a write as the anonymous user', real: () => unsigned('PUT', `/${ANON_BUCKET}/new.txt`, 'new body'), status: 403, q: { ...anon, method: 'PUT', bucket: ANON_BUCKET, key: 'new.txt' }, has: ['Admitted as the anonymous user', 'Refused', '403 AccessDenied'], hasNot: ['Passes'] },
-    { name: 'a listing of the whole bucket above its public prefix', real: () => unsigned('GET', `/${PUBLIC_BUCKET}?list-type=2`), status: 403, q: { ...anon, bucket: PUBLIC_BUCKET, key: '', query: 'list-type=2' }, has: ['Admitted as the anonymous user', 'Depends', 'A listing above a public prefix, also of the whole bucket, is refused'], hasNot: ['Passes'] },
+    { name: 'a listing of the whole bucket above its public prefix', real: () => unsigned('GET', `/${PUBLIC_BUCKET}?list-type=2`), status: 403, q: { ...anon, bucket: PUBLIC_BUCKET, key: '', query: 'list-type=2' }, has: ['Admitted as the anonymous user', 'Depends', 'A listing above every public prefix is refused'], hasNot: ['Passes', 'also of the whole bucket, is refused'] },
+    { name: 'the root listing of a bucket public as a whole', real: () => unsigned('GET', `/${WHOLE_BUCKET}?list-type=2`), status: 200, q: { ...anon, bucket: WHOLE_BUCKET, key: '', query: 'list-type=2' }, has: ['Depends', 'public as a whole has the empty prefix, so its root listing passes'], hasNot: ['Refused'] },
+    { name: 'GetObjectAcl of a key under a public prefix', real: () => unsigned('GET', `/${PUBLIC_BUCKET}/pub/p.txt?acl`), status: 403, q: { ...anon, bucket: PUBLIC_BUCKET, key: 'pub/p.txt', query: 'acl' }, has: ['Not known'], hasNot: ['Depends', 'Passes'] },
+    { name: 'ListObjectVersions inside a public prefix', real: () => unsigned('GET', `/${PUBLIC_BUCKET}?versions&prefix=pub/`), status: 403, q: { ...anon, bucket: PUBLIC_BUCKET, key: '', query: 'versions&prefix=pub/' }, has: ['Not known'], hasNot: ['Depends', 'Passes'] },
+    // CorsLayer answers OPTIONS before admission: the deny rule on loopback never sees it.
+    { name: 'OPTIONS a deny rule matches', real: () => unsigned('OPTIONS', `/${BUCKET}/blocked/d.txt`), status: 200, q: { ...anon, method: 'OPTIONS', key: 'blocked/d.txt' }, has: ['Answered before the rules', '200 and no data'], hasNot: ['Denied', 'qa-deny-loopback'] },
     { name: 'a signed form upload', real: () => formUpload(ADMIN, BUCKET, 'form/f.txt'), status: 204, q: { ...anon, method: 'POST', key: '' }, has: ['Not tested', 'browser form upload'], hasNot: ['Refused'] },
     { name: 'a signed form upload where a rule admits the anonymous user', real: () => formUpload(ADMIN, ANON_BUCKET, 'form/f.txt'), status: 204, q: { ...anon, method: 'POST', bucket: ANON_BUCKET, key: '' }, has: ['Admitted as the anonymous user', 'Not tested', 'browser form upload'], hasNot: ['Refused'] },
   ];
