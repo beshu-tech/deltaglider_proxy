@@ -55,14 +55,17 @@ function capped(s: TailState): TailState {
 
 /**
  * A new backlog (newest first). Only tail lines that arrived after its request started can be newer than it; older
- * ones are in it or left the proxy's memory, so they go. Lines it holds leave the tail. Counts from before the
- * request start again, because the backlog holds what the page missed. Pure.
+ * ones are in it, or older than the newest MAX_LINES lines it was cut from: those go, and `dropped` counts every line
+ * that leaves the page. Lines it holds leave the tail. The skip counts start again from its request. Pure.
  */
 export function withBacklog(s: TailState, backlog: LogEntry[]): TailState {
   const held = new Set(backlog.map(lineKey));
   const since = s.since ?? { lines: 0, skipped: 0, unsent: 0 };
   const tail = s.tail.slice(0, since.lines).filter((e) => !held.has(lineKey(e)));
-  return capped({ backlog, tail, loaded: true, dropped: 0, skipped: since.skipped, unsent: since.unsent, since: null });
+  const next = capped({ backlog, tail, loaded: true, dropped: 0, skipped: since.skipped, unsent: since.unsent, since: null });
+  const kept = new Set(shownLines(next).map(lineKey));
+  const left = shownLines(s).filter((e) => !kept.has(lineKey(e))).length;
+  return { ...next, dropped: s.dropped + left };
 }
 
 /** A backlog request starts: lines and counts from now on outlive its answer. Pure. */
@@ -102,12 +105,28 @@ export function laggedCount(message: string): number {
 export function countText(s: TailState): string[] {
   const n = shownLines(s).length;
   const out = [`${n} ${n === 1 ? 'line' : 'lines'}, newest first`];
-  if (s.dropped > 0) out.push(`${s.dropped} older ${s.dropped === 1 ? 'line' : 'lines'} left this page: it keeps the newest ${MAX_LINES}`);
+  if (s.dropped > 0) {
+    out.push(`${s.dropped} older ${s.dropped === 1 ? 'line' : 'lines'} left this page: it keeps the newest ${MAX_LINES}, and a refresh keeps only lines among the newest ${MAX_LINES} in the proxy’s memory`);
+  }
   if (s.skipped > 0) {
-    out.push(`The proxy skipped up to ${s.skipped} ${s.skipped === 1 ? 'line' : 'lines'} of the live stream because this page fell behind. It counts lines before the filters. Refresh loads them from the proxy’s memory`);
+    out.push(`The proxy skipped up to ${s.skipped} ${s.skipped === 1 ? 'line' : 'lines'} of the live stream because this page fell behind. It counts lines before the filters. Refresh loads them while they are among the newest ${MAX_LINES} lines in the proxy’s memory`);
   }
   if (s.unsent > 0) out.push(`The proxy could not send ${s.unsent} ${s.unsent === 1 ? 'line' : 'lines'} of the live stream`);
   return out;
+}
+
+/** Row ids for a list: each line object gets one at its first sight and keeps it, so an equal newer line never takes an older row's id. */
+export function rowIds(): (e: LogEntry) => number {
+  const ids = new WeakMap<LogEntry, number>();
+  let next = 0;
+  return (e) => {
+    let id = ids.get(e);
+    if (id === undefined) {
+      id = next++;
+      ids.set(e, id);
+    }
+    return id;
+  };
 }
 
 /** The text of a field value, as the proxy wrote it. Pure. */

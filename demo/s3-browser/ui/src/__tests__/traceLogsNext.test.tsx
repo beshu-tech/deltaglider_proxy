@@ -335,6 +335,41 @@ describe('System Logs', () => {
     await waitFor(() => expect(messages()).toEqual(['m50', 'm49']));
   });
 
+  test('a stream line that waits for its frame while the backlog lands shows once', async () => {
+    let calls = 0;
+    let land: (r: Response) => void = () => {};
+    http.on('GET', '/_/api/admin/logs', () => (++calls < 2 ? json({ entries: [entry('K')], limit: 2000 }) : new Promise<Response>((r) => (land = r))));
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => frames.push(f));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const user = userEvent.setup();
+    screenOf(<LogsView onSessionExpired={vi.fn()} />);
+    await screen.findAllByText('K');
+    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
+    act(() => live()[0].open());
+    await waitFor(() => expect(calls).toBe(2));
+    act(() => live()[0].emit('log', entry('L')));
+    await act(async () => land(json({ entries: [entry('L'), entry('K')], limit: 2000 })));
+    act(() => {
+      for (const f of frames.splice(0)) f(0);
+    });
+    const messages = () => within(screen.getByRole('list', { name: 'Log lines' })).getAllByRole('listitem').map((li) => li.querySelector('.next-log__message bdi')?.textContent);
+    await waitFor(() => expect(messages()).toEqual(['L', 'K']));
+  });
+
+  test('a new line equal to an older one does not remount the older row', async () => {
+    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('same')], limit: 2000 }));
+    const user = userEvent.setup();
+    screenOf(<LogsView onSessionExpired={vi.fn()} />);
+    await screen.findAllByText('same');
+    const items = () => within(screen.getByRole('list', { name: 'Log lines' })).getAllByRole('listitem');
+    const older = items()[0];
+    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
+    act(() => live()[0].emit('log', entry('same')));
+    await waitFor(() => expect(items()).toHaveLength(2));
+    expect(items()[1]).toBe(older);
+  });
+
   test('lines of one burst render in one batch', async () => {
     http.on('GET', '/_/api/admin/logs', json({ entries: [entry('x')], limit: 2000 }));
     const user = userEvent.setup();

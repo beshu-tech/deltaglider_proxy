@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { LogEntry } from '../adminApi';
-import { countText, EMPTY_TAIL, emptyText, fieldText, laggedCount, levelTone, LOGS_CAPTION, MAX_LINES, moduleOf, shownLines, streamText, withBacklog, withLine, withLines, withLoadStart, withSkipped, withUnsent } from '../next/logsView';
+import { countText, EMPTY_TAIL, emptyText, fieldText, laggedCount, levelTone, LOGS_CAPTION, MAX_LINES, moduleOf, rowIds, shownLines, streamText, withBacklog, withLine, withLines, withLoadStart, withSkipped, withUnsent } from '../next/logsView';
 
 /** The server facts every text of System Logs comes from (checked in the source, file:line). */
 const FACTS = {
@@ -89,7 +89,7 @@ describe('the tail model: bounded, no reorder, no silent drop', () => {
     expect(laggedCount('dropped 12 log line(s) — consumer fell behind')).toBe(12);
     const s = withSkipped(withSkipped(withBacklog(EMPTY_TAIL, [line(1)]), 12), 3);
     expect(countText(s).join('\n')).toContain('The proxy skipped up to 15 lines of the live stream because this page fell behind');
-    expect(countText(s).join('\n')).toContain('Refresh loads them from the proxy’s memory');
+    expect(countText(s).join('\n')).toContain('Refresh loads them while they are among the newest 2000 lines in the proxy’s memory');
   });
 
   test(`[${uses('skipBeforeFilter')}] the skipped count is an upper bound: the proxy counts before the filters`, () => {
@@ -103,14 +103,33 @@ describe('the tail model: bounded, no reorder, no silent drop', () => {
     expect(countText(s).join('\n')).toContain('The proxy could not send 1 line of the live stream');
   });
 
-  test('a new backlog fills the gap: the counts from before its request start again, later ones stay', () => {
+  test('a new backlog fills the gap: the skip counts from before its request start again, later ones stay; dropped lines stay counted', () => {
     let s = withSkipped(withUnsent({ ...withBacklog(EMPTY_TAIL, []), dropped: 4 }, 'x'), 2);
     s = withLoadStart(s);
     s = withSkipped(s, 3);
     s = withBacklog(s, [line(1)]);
-    expect([s.dropped, s.skipped, s.unsent]).toEqual([0, 3, 0]);
+    expect([s.dropped, s.skipped, s.unsent]).toEqual([4, 3, 0]);
     expect(withBacklog(withLoadStart(withSkipped(EMPTY_TAIL, 2)), [line(1)]).skipped).toBe(0);
   });
+});
+
+test(`[${uses('backlogScan')}] a ring above 2000 lines: lines older than the new backlog leave the page and are counted`, () => {
+  let s = withLines(withBacklog(EMPTY_TAIL, [line(5), line(4)]), [line(6), line(7)]);
+  s = withBacklog(withLoadStart(s), [line(9), line(8)]);
+  expect(shownLines(s).map((e) => e.message)).toEqual(['line 9', 'line 8']);
+  expect(s.dropped).toBe(4);
+  expect(countText(s).join('\n')).toContain('4 older lines left this page');
+  // A refresh with nothing new: nothing leaves.
+  expect(withBacklog(withLoadStart(s), [line(9), line(8)]).dropped).toBe(4);
+});
+
+test('row ids: one per line object, given once; an equal newer line gets its own and older rows keep theirs', () => {
+  const idOf = rowIds();
+  const a = line(1);
+  const first = idOf(a);
+  const twin = { ...a };
+  expect(idOf(twin)).not.toBe(first);
+  expect(idOf(a)).toBe(first);
 });
 
 describe('texts', () => {

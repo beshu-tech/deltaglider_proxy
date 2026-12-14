@@ -48,6 +48,8 @@ export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on:
   filtersRef.current = filters;
   // A newer load or a filter change makes an older answer stale.
   const seq = useRef(0);
+  // Renders the stream lines that wait for their frame: they must be in the state before a backlog lands.
+  const flushRef = useRef<() => void>(() => {});
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
@@ -56,6 +58,7 @@ export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on:
     try {
       const r = await fetchLogs(filtersRef.current, MAX_LINES);
       if (mine !== seq.current) return;
+      flushRef.current();
       dispatch({ type: 'backlog', entries: r.entries });
       setError(null);
     } catch (e) {
@@ -88,6 +91,7 @@ export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on:
       pending = [];
       if (entries.length > 0) dispatch({ type: 'lines', entries });
     };
+    flushRef.current = flush;
     const close = streamLogs(
       filtersRef.current,
       (entry) => {
@@ -115,6 +119,7 @@ export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on:
       close();
       if (frame !== null) cancelAnimationFrame(frame);
       flush();
+      flushRef.current = () => {};
     };
   }, [key, follow, visible, load, setFollow]);
 

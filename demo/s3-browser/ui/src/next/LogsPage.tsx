@@ -6,7 +6,7 @@ import { Button } from '../kit/Button';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { ListHead, LoadFailed } from './ListParts';
-import { countText, emptyText, fieldText, LEVELS, levelTone, lineKey, LOGS_CAPTION, moduleOf, shownLines, streamText, type LevelChoice } from './logsView';
+import { countText, emptyText, fieldText, LEVELS, levelTone, LOGS_CAPTION, moduleOf, rowIds, shownLines, streamText, type LevelChoice } from './logsView';
 import { useLogTail } from './useLogTail';
 
 const FILTER_DEBOUNCE_MS = 300;
@@ -75,16 +75,13 @@ export function LogsView({ onSessionExpired }: { onSessionExpired: () => void })
 
 /** The lines as text, newest first; a line opens to show its full message and fields. */
 function LogList({ lines, wrap }: { lines: LogEntry[]; wrap: boolean }) {
-  // Two lines can be equal in every field: the count of the earlier ones tells them apart.
-  const seen = new Map<string, number>();
+  // An id per line object, given once: a new line on top never remounts the rows below it.
+  const [idOf] = useState(rowIds);
   return (
     <ol className={wrap ? 'next-log next-log--wrap' : 'next-log'} aria-label="Log lines">
-      {lines.map((e) => {
-        const k = lineKey(e);
-        const n = seen.get(k) ?? 0;
-        seen.set(k, n + 1);
-        return <LogLine key={`${k}\u0000${n}`} e={e} open={wrap} />;
-      })}
+      {lines.map((e) => (
+        <LogLine key={idOf(e)} e={e} open={wrap} />
+      ))}
     </ol>
   );
 }
