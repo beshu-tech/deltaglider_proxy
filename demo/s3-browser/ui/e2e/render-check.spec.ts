@@ -3,7 +3,8 @@
  * Objects (listing, selection mode, details pane) and Settings (Backends list,
  * backend detail, Edit Connection dialog, narrow sidebar; Users list, user
  * detail, New User dialog and its secret step, Add Permission Rule dialog; Groups list, group
- * detail, its dialogs and a rule-list conflict) at 390, 730 and 1280 px,
+ * detail, its dialogs and a rule-list conflict; Sessions, Audit Log and Event Log with their
+ * confirmations) at 390, 730 and 1280 px,
  * in the light and the dark theme. A state fails on horizontal page overflow,
  * a clipped cell, row or button (unless it is marked `data-truncate`),
  * overlapping siblings in a bar or row, a visible `hidden` element, a row menu
@@ -1688,6 +1689,120 @@ test.describe('Settings', () => {
     await page.getByRole('alertdialog').getByRole('button', { name: 'Remove Backend' }).click();
     await expect(page.getByText(`Backend ${name} removed`)).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+  });
+
+  const SESSIONS = '/_/admin/access/sessions?ui=next';
+  const AUDIT = '/_/admin/diagnostics/audit?ui=next';
+  const EVENTS = '/_/admin/integrations/event-outbox?ui=next';
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`Sessions, Audit Log and Event Log render cleanly: ${theme}, ${width}px`, async ({ page, baseURL }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+        // Another session, so the list has one to sign out.
+        const other = await admin(baseURL);
+
+        // Sessions: this browser has no Sign Out; the others ask first.
+        await signIn(page, SESSIONS);
+        const table = page.getByRole('table', { name: 'Sessions' });
+        await expect(table).toBeVisible({ timeout: 30_000 });
+        await expect(table.getByText('This browser')).toBeVisible();
+        await check(page, testInfo, `sessions-${tag}`);
+        expect.soft(await keyboardDefects(page), `${tag}: sessions tab stops`).toEqual([]);
+        await page.getByRole('searchbox', { name: 'Filter sessions' }).focus();
+        expect.soft(await focusRings(page), `${tag}: the filter's focus rings`).toEqual(['next-filter']);
+        await table.getByRole('button', { name: /^Sign Out… Session / }).first().click();
+        await expect(page.getByRole('alertdialog', { name: 'Sign Out This Session?' })).toBeVisible();
+        await check(page, testInfo, `sign-out-session-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
+        await page.getByRole('textbox', { name: 'Identity' }).fill('AKNOBODY');
+        await page.getByRole('button', { name: 'Sign Out Every Session…' }).click();
+        await expect(page.getByRole('dialog', { name: 'Nothing to Sign Out' })).toBeVisible();
+        await check(page, testInfo, `sign-out-identity-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+
+        // Audit Log: the sign-ins above are entries.
+        await page.goto(AUDIT);
+        await expect(page.getByRole('table', { name: 'Audit entries' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `audit-${tag}`);
+        await page.getByRole('searchbox', { name: 'Filter entries' }).fill('no-such-entry');
+        await expect(page.getByText('No Entries Match')).toBeVisible();
+        await check(page, testInfo, `audit-no-match-${tag}`);
+
+        // Event Log: no event delivery in e2e, so no events.
+        await page.goto(EVENTS);
+        await expect(page.getByRole('heading', { level: 1, name: 'Event Log' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('main').getByText(/^No Events|Cannot Be Loaded/)).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `events-${tag}`);
+        await other.dispose();
+      });
+    }
+  }
+
+  test('Sessions: the URL holds the view, Back works, and a signed-out session hands focus to the next row', async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const others = [await admin(baseURL), await admin(baseURL)];
+    await signIn(page, `${SESSIONS}&q=bootstrap&sort=who-desc`);
+    const table = page.getByRole('table', { name: 'Sessions' });
+    await expect(table).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('searchbox', { name: 'Filter sessions' })).toHaveValue('bootstrap');
+    await expect(table.getByRole('columnheader', { name: /^Who/ })).toHaveAttribute('aria-sort', 'descending');
+    await page.goto(AUDIT);
+    await page.goBack();
+    await expect(page.getByRole('searchbox', { name: 'Filter sessions' })).toHaveValue('bootstrap', { timeout: 30_000 });
+
+    const signOut = table.getByRole('button', { name: /^Sign Out… Session / });
+    const before = await signOut.count();
+    await signOut.first().focus();
+    await page.keyboard.press('Enter');
+    const ask = page.getByRole('alertdialog', { name: 'Sign Out This Session?' });
+    await page.keyboard.press('Escape');
+    await expect(ask).toHaveCount(0);
+    await expectFocused(signOut.first(), 'Sign Out, Esc');
+    await page.keyboard.press('Enter');
+    await ask.getByRole('button', { name: 'Sign Out' }).click();
+    await expect(page.getByText(/^Session of .* signed out$/)).toBeVisible({ timeout: 30_000 });
+    await expect(signOut).toHaveCount(before - 1, { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => (document.activeElement?.getAttribute('aria-label') ?? '').startsWith('Sign Out… Session'))).toBe(true);
+    for (const o of others) await o.dispose();
+  });
+
+  test('Sessions: a refused, a doubled and a slow write', async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, SESSIONS);
+    await expect(page.getByRole('table', { name: 'Sessions' })).toBeVisible({ timeout: 30_000 });
+    await writeChecks(page, {
+      name: 'Sign Out Session',
+      path: /\/api\/admin\/sessions\/[^/]+$/,
+      open: async (p) => {
+        await (await admin(baseURL)).dispose();
+        await p.goto(`${SESSIONS}&q=bootstrap`);
+        await p.getByRole('button', { name: /^Sign Out… Session / }).first().click({ timeout: 30_000 });
+        const dialog = p.getByRole('alertdialog', { name: 'Sign Out This Session?' });
+        return { dialog, press: dialog.getByRole('button', { name: 'Sign Out' }) };
+      },
+    });
+  });
+
+  test('Sessions, Audit Log and Event Log: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
+    const other = await admin(baseURL);
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await signIn(page, SESSIONS);
+    await expect(page.getByRole('table', { name: 'Sessions' })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'sessions').toEqual([]);
+    await page.goto(AUDIT);
+    await expect(page.getByRole('table', { name: 'Audit entries' })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'audit').toEqual([]);
+    await page.goto(EVENTS);
+    await expect(page.getByRole('heading', { level: 1, name: 'Event Log' })).toBeVisible({ timeout: 30_000 });
+    expect.soft(await smallTouchTargets(page), 'events').toEqual([]);
+    await ctx.close();
+    await other.dispose();
   });
 });
 
