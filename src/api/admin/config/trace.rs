@@ -104,6 +104,15 @@ pub struct TraceRule {
     pub source: crate::iam::RuleSource,
 }
 
+/// The address of a user trace: the one given, else the caller's, by the live extraction.
+pub(crate) fn trace_source_ip(
+    given: Option<std::net::IpAddr>,
+    headers: &axum::http::HeaderMap,
+    peer: Option<std::net::IpAddr>,
+) -> Option<std::net::IpAddr> {
+    given.or_else(|| crate::rate_limiter::extract_client_ip_with_peer(headers, peer))
+}
+
 /// Pure: the IAM decision of a request signed by `user_id`, after the
 /// admission `decision`. The same calls as the live path: the admission
 /// short-circuit, [`crate::iam::IamIndex::resolve`] (SigV4), then
@@ -212,9 +221,7 @@ pub async fn trace_config(
     // always a client address: the caller's, by the live extraction, unless given.
     if body.user_id.is_some() {
         body.authenticated = true;
-        body.source_ip = body.source_ip.or_else(|| {
-            crate::rate_limiter::extract_client_ip_with_peer(&headers, peer.map(|p| p.0 .0.ip()))
-        });
+        body.source_ip = trace_source_ip(body.source_ip, &headers, peer.map(|p| p.0 .0.ip()));
     }
 
     // Route through the same parser the live middleware uses so trace

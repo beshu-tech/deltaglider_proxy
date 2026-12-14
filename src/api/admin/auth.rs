@@ -2439,8 +2439,7 @@ mod tests {
     /// gating.
     #[test]
     fn secure_cookies_with_respects_trust_proxy_headers() {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = rate_limiter::proxy_trust_test_lock();
 
         // Case A: trust=false, XFP=https → still NOT secure (we don't
         // trust the header).

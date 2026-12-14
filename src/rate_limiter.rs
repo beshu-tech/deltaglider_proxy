@@ -588,6 +588,13 @@ pub(crate) fn uninstall_proxy_trust() {
     PROXY_TRUST.store(None);
 }
 
+/// Serialises the tests that install a proxy trust: the snapshot is process-global.
+#[cfg(test)]
+pub(crate) fn proxy_trust_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The installed snapshot; without one (unit tests, library callers) the
 /// trust of the installed tuning, silently.
 fn proxy_trust() -> Arc<ProxyTrust> {
@@ -1166,14 +1173,7 @@ mod tests {
     /// expected, but sees `true` because the v4-mapped test hasn't
     /// `remove_var`'d yet.)
     fn env_lock() -> std::sync::MutexGuard<'static, ()> {
-        use std::sync::{Mutex, OnceLock};
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        // `poisoned` intentionally swallowed — the test's env_var
-        // mutation is idempotent on cleanup, so a poisoned lock just
-        // means a previous test panicked. We still want to serialise.
-        LOCK.get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        super::proxy_trust_test_lock()
     }
 
     /// Installs a proxy trust for one test and removes it on drop (hold `env_lock`).

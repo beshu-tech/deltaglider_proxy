@@ -40,9 +40,11 @@ fn rule(effect: &str, actions: &[&str], resource: &str, cond: Option<&str>) -> P
         effect: effect.into(),
         actions: actions.iter().map(|a| a.to_string()).collect(),
         resources: vec![resource.into()],
-        conditions: cond.map(|c| {
-            let (op, net) = c.split_once(' ').unwrap();
-            serde_json::json!({ op: { "aws:SourceIp": net } })
+        // "Op net" is an aws:SourceIp condition; "Op key value" names its key.
+        conditions: cond.map(|c| match c.split(' ').collect::<Vec<_>>()[..] {
+            [op, net] => serde_json::json!({ op: { "aws:SourceIp": net } }),
+            [op, key, value] => serde_json::json!({ op: { key: value } }),
+            _ => panic!("bad condition {c}"),
         }),
     }
 }
@@ -85,15 +87,77 @@ async fn sigv4(State(index): State<Arc<IamIndex>>, mut req: Request<Body>, next:
     }
 }
 
+/// The TCP peer, when the request has one.
 async fn peer(mut req: Request<Body>, next: Next) -> Response {
-    let ip: IpAddr = req.headers()["x-test-ip"]
-        .to_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    req.extensions_mut()
-        .insert(ConnectInfo(SocketAddr::new(ip, 4000)));
+    if let Some(ip) = req.headers().get("x-test-peer") {
+        let ip: IpAddr = ip.to_str().unwrap().parse().unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::new(ip, 4000)));
+    }
     next.run(req).await
+}
+
+/// The trusted reverse proxy of these tests (`DGP_TRUSTED_PROXY_CIDRS`).
+const PROXY: &str = "198.18.0.1";
+
+/// How the client address reaches the proxy.
+#[derive(Debug, Clone, Copy)]
+enum From {
+    /// The TCP peer.
+    Direct(&'static str),
+    /// `X-Forwarded-For` from the trusted proxy.
+    Proxied(&'static str),
+    /// `X-Forwarded-For` from a peer that is not a trusted proxy.
+    Spoofed(&'static str),
+    /// No peer (no `ConnectInfo`), with or without `X-Forwarded-For`.
+    Missing(Option<&'static str>),
+}
+
+impl From {
+    fn peer(self) -> Option<IpAddr> {
+        match self {
+            From::Direct(ip) => Some(ip.parse().unwrap()),
+            From::Proxied(_) => Some(PROXY.parse().unwrap()),
+            From::Spoofed(_) => Some(OUTSIDE.parse().unwrap()),
+            From::Missing(_) => None,
+        }
+    }
+
+    fn forwarded_for(self) -> Option<&'static str> {
+        match self {
+            From::Direct(_) => None,
+            From::Proxied(ip) | From::Spoofed(ip) => Some(ip),
+            From::Missing(xff) => xff,
+        }
+    }
+
+    fn headers(self) -> axum::http::HeaderMap {
+        let mut h = axum::http::HeaderMap::new();
+        if let Some(xff) = self.forwarded_for() {
+            h.insert("x-forwarded-for", xff.parse().unwrap());
+        }
+        h
+    }
+}
+
+/// Trusts [`PROXY`] while it lives, under the process-wide trust lock.
+struct TrustedProxy(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl TrustedProxy {
+    fn install() -> Self {
+        let lock = crate::rate_limiter::proxy_trust_test_lock();
+        crate::rate_limiter::install_proxy_trust(crate::rate_limiter::ProxyTrust {
+            trust: true,
+            cidrs: vec!["198.18.0.0/15".parse().unwrap()],
+        });
+        Self(lock)
+    }
+}
+
+impl Drop for TrustedProxy {
+    fn drop(&mut self) {
+        crate::rate_limiter::uninstall_proxy_trust();
+    }
 }
 
 /// What reached the handler: the verdict the authorization layer left.
@@ -111,7 +175,7 @@ async fn probe(req: Request<Body>) -> Response {
     [("x-outcome", outcome)].into_response()
 }
 
-async fn live(index: Arc<IamIndex>, method: &Method, uri: &str, ak: &str, ip: IpAddr) -> String {
+async fn live(index: Arc<IamIndex>, method: &Method, uri: &str, ak: &str, from: From) -> String {
     let app = Router::new()
         .fallback(probe)
         .layer(from_fn(crate::iam::authorization_middleware))
@@ -119,14 +183,18 @@ async fn live(index: Arc<IamIndex>, method: &Method, uri: &str, ak: &str, ip: Ip
         .layer(from_fn(crate::admission::admission_middleware))
         .layer(axum::Extension(chain()))
         .layer(from_fn(peer));
-    let req = Request::builder()
+    let mut req = Request::builder()
         .method(method)
         .uri(uri)
         .header("authorization", "AWS4-HMAC-SHA256 Credential=x")
         .header("x-test-ak", ak)
-        .header("x-test-ip", ip.to_string())
         .body(Body::empty())
         .unwrap();
+    req.headers_mut().extend(from.headers());
+    if let Some(p) = from.peer() {
+        req.headers_mut()
+            .insert("x-test-peer", p.to_string().parse().unwrap());
+    }
     let resp = app.oneshot(req).await.unwrap();
     match resp.headers().get("x-outcome") {
         Some(v) => v.to_str().unwrap().to_string(),
@@ -142,18 +210,20 @@ fn traced(
     method: &Method,
     path: &str,
     query: &str,
-    ip: IpAddr,
+    from: From,
 ) -> String {
+    // What the trace handler does with no `source_ip`.
+    let ip = super::trace::trace_source_ip(None, &from.headers(), from.peer());
     let owned = crate::admission::middleware::OwnedRequestInfo::from_raw(
         method.as_str(),
         path,
         query,
         true,
-        Some(ip),
+        ip,
     );
     let decision = crate::admission::evaluate(&chain().load_full(), &owned.as_ref());
     let query = (!query.is_empty()).then_some(query);
-    let t = trace_iam(&decision, index, id, method, path, query, Some(ip)).unwrap();
+    let t = trace_iam(&decision, index, id, method, path, query, ip).unwrap();
     match (t.stage, t.allowed, t.list_scope) {
         ("admission", ..) => "admission".into(),
         ("identity", ..) => "user_disabled".into(),
@@ -170,7 +240,7 @@ fn both(
     method: &Method,
     path: &str,
     query: &str,
-    ip: IpAddr,
+    from: From,
 ) -> (String, String) {
     let index = Arc::new(IamIndex::from_users_and_groups(users, groups));
     let ak = format!("AKTRACE{id}");
@@ -182,8 +252,8 @@ fn both(
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let live = rt.block_on(live(index.clone(), method, &uri, &ak, ip));
-    (live, traced(&index, id, method, path, query, ip))
+    let live = rt.block_on(live(index.clone(), method, &uri, &ak, from));
+    (live, traced(&index, id, method, path, query, from))
 }
 
 const LAN: &str = "192.168.1.5";
@@ -197,13 +267,14 @@ type Case<'a> = (
     Method,
     &'a str,
     &'a str,
-    &'a str,
+    From,
     &'a str,
 );
 
 /// The named cases of the epic, each with its known answer on both paths.
 #[test]
 fn trace_matches_live_on_the_named_cases() {
+    let _trust = TrustedProxy::install();
     let ip = |s: &str| s.parse::<IpAddr>().unwrap();
     let reader = vec![
         rule("Allow", &["read", "list"], "b1/*", None),
@@ -218,7 +289,7 @@ fn trace_matches_live_on_the_named_cases() {
             Method::GET,
             "/b1/a/x",
             "",
-            OFFICE,
+            From::Direct(OFFICE),
             "allowed",
         ),
         (
@@ -227,7 +298,7 @@ fn trace_matches_live_on_the_named_cases() {
             Method::GET,
             "/b1/secret/y",
             "",
-            OFFICE,
+            From::Direct(OFFICE),
             "denied",
         ),
         (
@@ -236,7 +307,7 @@ fn trace_matches_live_on_the_named_cases() {
             Method::PUT,
             "/b1/a/x",
             "",
-            OFFICE,
+            From::Direct(OFFICE),
             "denied",
         ),
         (
@@ -245,7 +316,7 @@ fn trace_matches_live_on_the_named_cases() {
             Method::GET,
             "/b1",
             "list-type=2",
-            OFFICE,
+            From::Direct(OFFICE),
             "allowed filtered",
         ),
         (
@@ -254,7 +325,7 @@ fn trace_matches_live_on_the_named_cases() {
             Method::GET,
             "/b1",
             "list-type=2&prefix=",
-            OFFICE,
+            From::Direct(OFFICE),
             "allowed filtered",
         ),
         (
@@ -263,16 +334,16 @@ fn trace_matches_live_on_the_named_cases() {
             Method::PUT,
             "/b9",
             "",
-            OFFICE,
+            From::Direct(OFFICE),
             "allowed",
         ),
         (
             "admin, IP out",
-            vec![user(1, true, ip_admin, vec![])],
+            vec![user(1, true, ip_admin.clone(), vec![])],
             Method::PUT,
             "/b9",
             "",
-            OUTSIDE,
+            From::Direct(OUTSIDE),
             "denied",
         ),
         (
@@ -281,21 +352,85 @@ fn trace_matches_live_on_the_named_cases() {
             Method::GET,
             "/b1/a/x",
             "",
-            OFFICE,
+            From::Direct(OFFICE),
             "user_disabled",
         ),
         (
             "admission deny",
-            vec![user(1, true, reader, vec![])],
+            vec![user(1, true, reader.clone(), vec![])],
             Method::GET,
             "/b2/k",
             "",
-            LAN,
+            From::Direct(LAN),
             "admission",
+        ),
+        (
+            "admin, no client address",
+            vec![user(1, true, ip_admin.clone(), vec![])],
+            Method::PUT,
+            "/b9",
+            "",
+            From::Missing(None),
+            "denied",
+        ),
+        (
+            "admin, IP in by a trusted proxy",
+            vec![user(1, true, ip_admin.clone(), vec![])],
+            Method::PUT,
+            "/b9",
+            "",
+            From::Proxied(OFFICE),
+            "allowed",
+        ),
+        (
+            "admin, IP in spoofed by an untrusted peer",
+            vec![user(1, true, ip_admin.clone(), vec![])],
+            Method::PUT,
+            "/b9",
+            "",
+            From::Spoofed(OFFICE),
+            "denied",
+        ),
+        (
+            "admission deny by a trusted proxy",
+            vec![user(1, true, ip_admin.clone(), vec![])],
+            Method::GET,
+            "/b2/k",
+            "",
+            From::Proxied(LAN),
+            "admission",
+        ),
+        (
+            "s3:prefix LIST",
+            vec![user(
+                1,
+                true,
+                vec![rule(
+                    "Allow",
+                    &["list"],
+                    "b1",
+                    Some("StringLike s3:prefix a/*"),
+                )],
+                vec![],
+            )],
+            Method::GET,
+            "/b1",
+            "list-type=2&prefix=a/x",
+            From::Direct(OFFICE),
+            "allowed filtered",
+        ),
+        (
+            "percent-encoded key under a Deny",
+            vec![user(1, true, reader.clone(), vec![])],
+            Method::GET,
+            "/b1/secret%2Fy",
+            "",
+            From::Direct(OFFICE),
+            "denied",
         ),
     ];
     for (name, users, method, path, query, from, want) in cases {
-        let (live, trace) = both(users, vec![], 1, &method, path, query, ip(from));
+        let (live, trace) = both(users, vec![], 1, &method, path, query, from);
         assert_eq!((live.as_str(), trace.as_str()), (want, want), "{name}");
     }
     // A rule from a group decides, and the trace names the group.
@@ -330,6 +465,9 @@ fn rule_strategy() -> impl Strategy<Value = Permission> {
         None,
         Some("IpAddress 10.0.0.0/8"),
         Some("NotIpAddress 10.0.0.0/8"),
+        Some("StringLike s3:prefix a/*"),
+        Some("StringEquals s3:prefix secret/"),
+        Some("StringNotLike s3:prefix secret/*"),
     ]);
     (effect, actions, resource, cond).prop_map(|(e, a, r, c)| rule(e, &a, r, c))
 }
@@ -343,13 +481,26 @@ fn request_strategy() -> impl Strategy<Value = (Method, String, String)> {
         Method::POST,
     ]);
     let bucket = prop::sample::select(vec!["b1", "b2"]);
-    let key = prop::sample::select(vec!["", "a/x", "secret/y", "z"]);
+    let key = prop::sample::select(vec![
+        "",
+        "a/x",
+        "secret/y",
+        "z",
+        "a%2Fx",
+        "secret%2Fy",
+        "%61/x",
+        "a//x",
+        "/secret/y",
+    ]);
     let query = prop::sample::select(vec![
         "",
         "list-type=2",
         "prefix=a/",
         "prefix=secret/",
         "delete",
+        "list-type=2&prefix=a/x",
+        "list-type=2&prefix=a%2F",
+        "prefix=secret%2F",
     ]);
     (method, bucket, key, query, any::<u8>()).prop_map(|(m, b, k, q, root)| {
         if root % 16 == 0 {
@@ -364,6 +515,17 @@ fn request_strategy() -> impl Strategy<Value = (Method, String, String)> {
     })
 }
 
+fn from_strategy() -> impl Strategy<Value = From> {
+    let ip = prop::sample::select(vec![LAN, OFFICE, OUTSIDE]);
+    let xff = prop::option::of(prop::sample::select(vec![LAN, OFFICE]));
+    prop_oneof![
+        3 => ip.clone().prop_map(From::Direct),
+        2 => ip.clone().prop_map(From::Proxied),
+        1 => ip.prop_map(From::Spoofed),
+        1 => xff.prop_map(From::Missing),
+    ]
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(400))]
     /// trace == live over (user, action, bucket, key, IP).
@@ -374,8 +536,9 @@ proptest! {
         in_group in any::<bool>(),
         enabled in prop::bool::weighted(0.85),
         (method, path, query) in request_strategy(),
-        from in prop::sample::select(vec![LAN, OFFICE, OUTSIDE]),
+        from in from_strategy(),
     ) {
+        let _trust = TrustedProxy::install();
         let groups = if in_group { vec![7] } else { vec![] };
         let (live, trace) = both(
             vec![user(1, enabled, own, groups), user(2, true, vec![], vec![])],
@@ -384,8 +547,8 @@ proptest! {
             &method,
             &path,
             &query,
-            from.parse().unwrap(),
+            from,
         );
-        prop_assert_eq!(live, trace, "{} {}?{} from {}", method, path, query, from);
+        prop_assert_eq!(live, trace, "{} {}?{} from {:?}", method, path, query, from);
     }
 }
