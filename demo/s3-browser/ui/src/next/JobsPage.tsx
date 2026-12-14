@@ -301,9 +301,10 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
       void qc.invalidateQueries({ queryKey: qk.jobs.all() });
     }
   };
+  // The dialog stays busy until the answer: closed earlier, it gives focus back to a Stop row that is disabled while it sends.
   const confirmStop = async (): Promise<null> => {
-    setAsking(null);
     await sendStop();
+    setAsking(null);
     return null;
   };
   const remove = async (): Promise<string | null> => {
