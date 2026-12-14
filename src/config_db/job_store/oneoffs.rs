@@ -18,6 +18,17 @@ use super::{
     LeaseRow, RunCounters, FAILURE_COLUMNS, RUN_COLUMNS,
 };
 
+/// The look-up of a repeated start ([`JobStore::oneoff_by_request`]).
+pub(super) fn by_request_sql() -> String {
+    format!(
+        "SELECT {RUN_COLUMNS} FROM job_runs
+          WHERE {ONEOFF} AND json_valid(params) AND kind = ?1 AND bucket = ?2
+            AND json_extract(params, '$.owner_session') = ?3
+            AND json_extract(params, '$.request_id') = ?4
+          ORDER BY id DESC LIMIT 1"
+    )
+}
+
 /// A worker lane: which kinds it claims.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lane {
@@ -232,13 +243,7 @@ impl JobStore<'_> {
         Ok(self
             .conn()
             .query_row(
-                &format!(
-                    "SELECT {RUN_COLUMNS} FROM job_runs
-                      WHERE {ONEOFF} AND kind = ?1 AND bucket = ?2
-                        AND json_extract(params, '$.owner_session') = ?3
-                        AND json_extract(params, '$.request_id') = ?4
-                      ORDER BY id DESC LIMIT 1"
-                ),
+                &by_request_sql(),
                 params![kind, bucket, owner, request_id],
                 row_to_run,
             )

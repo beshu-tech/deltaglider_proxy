@@ -1697,3 +1697,39 @@ proptest::proptest! {
         }
     }
 }
+
+/// A repeated start finds its job through an index on the request id, not
+/// by reading the params of every one-off of the bucket under the jobs-DB
+/// lock (#216).
+#[test]
+fn the_request_id_look_up_uses_its_index() {
+    let db = db();
+    let sql = format!("EXPLAIN QUERY PLAN {}", super::oneoffs::by_request_sql());
+    let mut stmt = db.conn.prepare(&sql).unwrap();
+    let plan: Vec<String> = stmt
+        .query_map(rusqlite::params!["delete", "b", "o", "r"], |r| {
+            r.get::<_, String>(3)
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        plan.iter().any(|l| l.contains("idx_job_runs_request")),
+        "{plan:#?}"
+    );
+    // A malformed params row is not indexed: no write, look-up or rebuild fails on it.
+    create(&db, "delete", "b", "delete", Some("{not json"), 1).unwrap();
+    let ok = Some(r#"{"request_id":"r","owner_session":"o"}"#);
+    let id = create(&db, "delete", "b", "delete", ok, 2).unwrap();
+    db.conn
+        .execute_batch("DROP INDEX idx_job_runs_request")
+        .unwrap();
+    db.conn
+        .execute_batch(super::super::jobs_db::SCHEMA_JOBS_ONLY)
+        .unwrap();
+    let found = db
+        .jobs()
+        .oneoff_by_request("delete", "b", "o", "r")
+        .unwrap();
+    assert_eq!(found.map(|j| j.id), Some(id));
+}

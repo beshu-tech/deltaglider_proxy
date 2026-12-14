@@ -370,7 +370,7 @@ pub fn no_key_opens_the_jobs_db(path: &Path, why: &str) -> String {
 
 /// Additive tables and indexes of the jobs DB, created at every open
 /// (`IF NOT EXISTS`) outside the schema version.
-const SCHEMA_JOBS_ONLY: &str = "
+pub(super) const SCHEMA_JOBS_ONLY: &str = "
 CREATE TABLE IF NOT EXISTS lifecycle_scan_cache (
     bucket           TEXT NOT NULL,
     key              TEXT NOT NULL,
@@ -382,6 +382,11 @@ CREATE TABLE IF NOT EXISTS lifecycle_scan_cache (
     PRIMARY KEY (bucket, key)
 );
 CREATE INDEX IF NOT EXISTS lifecycle_scan_cache_seen ON lifecycle_scan_cache (seen_at);
+-- A repeated delete start finds its job by request id (#216). Only valid
+-- JSON is indexed: a malformed params row never fails a write or the open.
+CREATE INDEX IF NOT EXISTS idx_job_runs_request
+    ON job_runs (bucket, json_extract(params, '$.request_id'))
+    WHERE rule IS NULL AND json_valid(params);
 -- E6/F46: the delivered and failed prunes of every dispatcher tick read in
 -- index order instead of sorting the backlog.
 CREATE INDEX IF NOT EXISTS idx_event_outbox_delivered
