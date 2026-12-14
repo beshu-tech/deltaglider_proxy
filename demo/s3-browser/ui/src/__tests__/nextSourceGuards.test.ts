@@ -184,15 +184,36 @@ test('src/kit and src/next: only the kit Dialog picks alertdialog, and only for 
   expect(hits).toEqual(["kit/Dialog.tsx: role={actionLabel ? 'alertdialog' : 'dialog'}"]);
 });
 
-// The sign-in settings handle secrets (a password, a SigV4 secret, a client secret): never in storage, a log or a URL.
+// The sign-in settings handle secrets (a password, a SigV4 secret, a client secret): never in storage, a log, a URL or a toast.
 const SECRET_PAGES = ['CredentialsPage.tsx', 'CredentialsDialogs.tsx', 'credentialsView.ts', 'ExternalAuthPage.tsx', 'ExternalAuthDialogs.tsx', 'externalAuthView.ts'];
-function secretLeaks(source: string): string[] {
-  return [...source.matchAll(/\b(localStorage|sessionStorage|writeStorage|console\.\w+|withParams|history\.\w+|navigate\()/g)].map((m) => m[1]);
+const SECRET_NAME = /\b\w*(secret|password)\w*\b/i;
+/** Code only: quoted text out, a template literal keeps only its ${…} parts. */
+const codeOf = (args: string) => args.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, "''").replace(/`(?:[^`\\]|\\.)*`/g, (t) => (t.match(/\$\{[^}]*\}/g) ?? []).join(' '));
+/** The argument text of each call of `name`, up to its matching parenthesis. */
+function callArgs(source: string, name: string): string[] {
+  return [...source.matchAll(new RegExp(`\\b${name}\\(`, 'g'))].map((m) => {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    const start = i;
+    for (; i < source.length && depth > 0; i++) depth += source[i] === '(' ? 1 : source[i] === ')' ? -1 : 0;
+    return source.slice(start, i - 1);
+  });
 }
-test('the secret guard catches storage, a log and a URL write', () => {
+function secretLeaks(source: string): string[] {
+  const sinks = [...source.matchAll(/\b(localStorage|sessionStorage|writeStorage|console\.\w+|withParams|history\.\w+|navigate\(|URLSearchParams|location\.\w+\s*=)/g)].map((m) => m[1]);
+  const toasts = callArgs(source, 'toast').filter((args) => SECRET_NAME.test(codeOf(args))).map(() => 'toast(secret)');
+  const urls = [...source.matchAll(/`[^`]*[?&][\w-]+=\$\{([^}]*)\}[^`]*`|encodeURIComponent\(([^)]*)\)/g)].filter((m) => SECRET_NAME.test(m[1] ?? m[2])).map(() => 'url(secret)');
+  return [...sinks, ...toasts, ...urls];
+}
+test('the secret guard catches storage, a log, navigation, URL parameters, and a secret value in a toast', () => {
   expect(secretLeaks("localStorage.setItem('k', secret); console.log(secret); navigate(withParams(href, { s: secret }))")).toEqual(['localStorage', 'console.log', 'navigate(', 'withParams']);
+  expect(secretLeaks('new URLSearchParams({ s }); location.href = x;')).toEqual(['URLSearchParams', 'location.href =']);
+  expect(secretLeaks('toast({ title: `Saved ${form.secret}` }); toast({ title: clientSecret })')).toEqual(['toast(secret)', 'toast(secret)']);
+  expect(secretLeaks('fetch(`/x?k=${newPassword}`); fetch(`/y/${encodeURIComponent(form.secret)}`)')).toEqual(['url(secret)', 'url(secret)']);
+  // Words in a toast are not a secret value.
+  expect(secretLeaks("toast({ title: 'Admin password changed' }); toast({ title: `Secret of ${name} saved` })")).toEqual([]);
 });
-test('src/next: the sign-in settings write no secret to storage, a log or a URL', () => {
+test('src/next: the sign-in settings write no secret to storage, a log, a URL or a toast', () => {
   const off = SECRET_PAGES.flatMap((f) => secretLeaks(readFileSync(join(NEXT, f), 'utf8')).map((hit) => `${f}: ${hit}`));
   expect(off).toEqual([]);
 });
