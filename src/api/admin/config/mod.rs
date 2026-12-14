@@ -516,27 +516,42 @@ fn preserve_declarative_iam_secrets(
 /// mask claims that a value exists; when the write cannot restore it (no
 /// saved value: a new or renamed destination, a renamed header), the write
 /// is refused by name, never cleared, dropped or left for the URL policy to
-/// reject with unrelated advice.
+/// reject with unrelated advice. A mask goes back only into the same
+/// receiver ([`receiver_change`]): a saved secret never follows a write to
+/// another address.
 pub(super) fn preserve_event_delivery_secrets(
     new: &mut crate::config_sections::EventDeliveryConfig,
     old: &crate::config_sections::EventDeliveryConfig,
 ) -> Result<(), String> {
     let sentinel = crate::config::REDACTED_SENTINEL;
+    let mut names = std::collections::HashSet::new();
+    if let Some(twin) = new.destinations.iter().find(|d| !names.insert(&d.name)) {
+        return Err(format!(
+            "event destination '{}' appears twice: rename one copy, then save again",
+            twin.name
+        ));
+    }
+    let allow_local_changed = new.allow_local != old.allow_local;
     for d in &mut new.destinations {
-        let saved: std::collections::HashMap<String, String> = old
-            .destinations
-            .iter()
-            .find(|o| o.name == d.name)
+        let stored = old.destinations.iter().find(|o| o.name == d.name);
+        let saved: std::collections::HashMap<String, String> = stored
             .map(|o| o.secrets().into_iter().collect())
             .unwrap_or_default();
+        let changed = stored.and_then(|o| receiver_change(o, d, allow_local_changed));
         let name = d.name.clone();
         for (field, value) in d.secrets_mut() {
             if value != sentinel {
                 continue;
             }
-            match saved.get(&field) {
-                Some(prev) => *value = prev.clone(),
-                None => {
+            match (saved.get(&field), changed) {
+                (Some(_), Some(reason)) => {
+                    return Err(format!(
+                        "event_delivery.destinations[{name}].{field} is still masked \
+                         ({sentinel:?}), but {reason}: enter the value again"
+                    ))
+                }
+                (Some(prev), None) => *value = prev.clone(),
+                (None, _) => {
                     return Err(format!(
                         "event_delivery.destinations[{name}].{field} is still masked \
                          ({sentinel:?}), and there is no saved value for it. Enter the value."
@@ -546,6 +561,25 @@ pub(super) fn preserve_event_delivery_secrets(
         }
     }
     Ok(())
+}
+
+/// Pure: why `new` posts to another receiver than `stored`, or `None`. The
+/// deciding fields are those of `env_template::CREDENTIAL_DESTINATIONS`.
+fn receiver_change(
+    stored: &crate::config_sections::EventDestination,
+    new: &crate::config_sections::EventDestination,
+    allow_local_changed: bool,
+) -> Option<&'static str> {
+    let masked = new.url.as_deref() == Some(crate::config::REDACTED_SENTINEL);
+    if stored.kind != new.kind {
+        Some("the type changed")
+    } else if !masked && stored.url != new.url {
+        Some("the URL changed")
+    } else if allow_local_changed {
+        Some("event_delivery.allow_local changed")
+    } else {
+        None
+    }
 }
 
 /// Preserve backend credentials across a config swap.
@@ -1256,6 +1290,79 @@ mod preserve_tests {
         let mut unsaved = ed(vec![bot(REDACTED_SENTINEL)]);
         let refused = preserve_event_delivery_secrets(&mut unsaved, &ed(vec![]));
         assert!(refused.is_err_and(|e| e.contains("destinations[releases].bot_token")));
+    }
+
+    /// A mask goes back only into the same receiver: a new URL refuses it.
+    #[test]
+    fn preserve_refuses_a_mask_when_the_url_changed() {
+        let old = ed_with(&[("Authorization", "Bearer s")]);
+        let mut new = ed_with(&[("Authorization", REDACTED_SENTINEL)]);
+        new.destinations[0].url = Some("https://attacker.example.test/x".into());
+        let refused = preserve_event_delivery_secrets(&mut new, &old);
+        assert!(
+            refused.as_ref().is_err_and(|e| e
+                .contains("destinations[ops].headers.Authorization")
+                && e.contains("the URL changed")),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn preserve_restores_a_masked_url_and_its_headers() {
+        let old = ed_with(&[("Authorization", "Bearer s")]);
+        let mut new = ed_with(&[("Authorization", REDACTED_SENTINEL)]);
+        new.destinations[0].url = Some(REDACTED_SENTINEL.into());
+        preserve_event_delivery_secrets(&mut new, &old).unwrap();
+        assert_eq!(new, old);
+    }
+
+    #[test]
+    fn preserve_refuses_a_mask_when_the_type_changed() {
+        let old = ed(vec![EventDestination {
+            url: Some("https://hooks.slack.com/services/T/B/S".into()),
+            ..dest("ops", DestinationType::Slack)
+        }]);
+        let mut new = ed(vec![EventDestination {
+            url: Some(REDACTED_SENTINEL.into()),
+            ..dest("ops", DestinationType::Webhook)
+        }]);
+        let refused = preserve_event_delivery_secrets(&mut new, &old);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.contains("destinations[ops].url")
+                && e.contains("the type changed")),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn preserve_refuses_two_destinations_with_one_name() {
+        let old = ed_with(&[("Authorization", "Bearer s")]);
+        let mut new = ed_with(&[("Authorization", REDACTED_SENTINEL)]);
+        let twin = new.destinations[0].clone();
+        new.destinations.push(twin);
+        let refused = preserve_event_delivery_secrets(&mut new, &old);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.contains("'ops'") && e.contains("twice")),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn preserve_refuses_a_mask_when_allow_local_changed() {
+        let old = ed_with(&[("Authorization", "Bearer s")]);
+        let mut new = ed_with(&[("Authorization", REDACTED_SENTINEL)]);
+        new.allow_local = true;
+        let refused = preserve_event_delivery_secrets(&mut new, &old);
+        assert!(
+            refused.as_ref().is_err_and(|e| e
+                .contains("destinations[ops].headers.Authorization")
+                && e.contains("allow_local changed")),
+            "{refused:?}"
+        );
+        // With every secret typed again, the change goes through.
+        let mut typed = ed_with(&[("Authorization", "Bearer s2")]);
+        typed.allow_local = true;
+        preserve_event_delivery_secrets(&mut typed, &old).unwrap();
     }
 
     /// Export masks header values (keys kept), bot tokens and every URL:

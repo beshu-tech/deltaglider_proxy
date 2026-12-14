@@ -127,16 +127,6 @@ export function maskedUrl(raw: string | undefined): string {
   }
 }
 
-/** Where a webhook posts to: scheme, host and port, or null. */
-function urlOrigin(raw: string | undefined): string | null {
-  try {
-    const u = new URL((raw ?? '').trim());
-    return u.host ? `${u.protocol}//${u.host}` : null;
-  } catch {
-    return null;
-  }
-}
-
 type SlackConnect = 'webhook' | 'bot';
 const slackConnectOf = (d: Destination): SlackConnect => (d.type === 'slack' && !(d.url ?? '').trim() && ((d.channel ?? '').trim() || (d.bot_token ?? '').trim()) ? 'bot' : 'webhook');
 
@@ -312,6 +302,11 @@ export function destinationErrors(f: DestinationForm, held: Destination | null, 
     const rows = headerErrors(f.headers);
     const said = f.headers.flatMap((h, i) => (rows[h.id] ? [`Header ${i + 1}: ${rows[h.id]}`] : []));
     if (said.length > 0) out.headers = said.join('. ');
+    // The server restores a stored header only for the same URL (api/admin/config/mod.rs receiver_change).
+    const kept = f.headers.filter((h) => keeps(h.stored, h.value)).map((h) => h.name);
+    if (!out.headers && held && !keeps(f.urlStored, f.url) && url !== (held.url ?? '').trim() && kept.length > 0) {
+      out.headers = `The URL changed, so the stored value of ${kept.join(', ')} does not go to it: type the value again, or remove the header`;
+    }
   } else if (f.slackConnect === 'webhook') {
     if (!keeps(f.slackUrlStored, f.slackUrl) && !keptEnv(f.slackUrl)) {
       if (!f.slackUrl.trim()) out.slackUrl = 'Enter the Incoming Webhook URL';
@@ -482,7 +477,6 @@ export function destinationEffect(held: Destination | null, next: Destination, c
   let warn = false;
   const others = ctx.settings.destinations.filter((d) => d.name !== (held?.name ?? next.name));
   const twin = receiverKey(next) && others.find((d) => receiverKey(d) === receiverKey(next));
-  const headersKept = next.type === 'webhook' ? Object.entries(next.headers ?? {}).filter(([, v]) => v === SECRET_MASK).map(([h]) => h) : [];
   if (held === null) {
     out.push(`Events that wait in the event log now and new events of ${kindsText(next.events).toLowerCase()} for ${objectsText(next.select).toLowerCase()} go to ${receiverText(next)}`, PAYLOAD);
     warn = true;
@@ -491,11 +485,6 @@ export function destinationEffect(held: Destination | null, next: Destination, c
     if (moved) {
       out.push(`Events of this destination go to ${receiverText(next)} from now, also the events that wait for a retry`, PAYLOAD);
       warn = true;
-      const to = next.type === 'webhook' ? urlOrigin(next.url) : null;
-      if (to && headersKept.length > 0 && urlOrigin(held.url) !== to) {
-        const plain = to.startsWith('http:') ? ', without encryption' : '';
-        out.push(`The stored values of ${headersKept.join(', ')} go to ${to} too${plain}. Type new values, or remove the headers, if ${to} must not get them`);
-      }
     }
     if (next.name !== held.name) {
       out.push(`The proxy keeps the delivery state by name, so ${next.name} counts as a new receiver: an event that waits for a retry goes to it, also when ${held.name} took it`);

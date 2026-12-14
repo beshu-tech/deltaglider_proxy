@@ -78,7 +78,7 @@ test('a failing state shows the server error as text, cut', async () => {
   expect(screen.getByText('Delivery is failing')).toBeInTheDocument();
 });
 
-test('Edit keeps a stored header out of the form, warns when its value would go to a new host, and sends the mask with If-Match', async () => {
+test('Edit keeps a stored header out of the form, asks for it again for a new URL, and sends the mask with If-Match', async () => {
   const user = userEvent.setup();
   view();
   await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Edit Destination…' }));
@@ -89,11 +89,13 @@ test('Edit keeps a stored header out of the form, warns when its value would go 
   const url = within(dialog).getByRole('textbox', { name: 'URL' });
   await user.clear(url);
   await user.type(url, 'https://other.example/in');
-  expect(within(dialog).getByText(/The stored values of Authorization go to https:\/\/other\.example too/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/The URL changed, so the stored value of Authorization does not go to it/)).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
+  await user.type(value, 'Bearer other');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(puts()).toHaveLength(1));
   expect(puts()[0].headers['if-match']).toBe('"v1"');
-  expect(puts()[0].body).toEqual({ event_delivery: { destinations: [{ ...HOOK, url: 'https://other.example/in' }, BOT] } });
+  expect(puts()[0].body).toEqual({ event_delivery: { destinations: [{ ...HOOK, url: 'https://other.example/in', headers: { Authorization: 'Bearer other' } }, BOT] } });
 });
 
 test('a typed secret is sent once and is not shown after the save', async () => {

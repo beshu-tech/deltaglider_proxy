@@ -32,7 +32,7 @@ const put = (key: string) => s3.send(new PutObjectCommand({ Bucket: BUCKET, Key:
 interface Received { path: string; auth: string | undefined; body: { schema?: string; event?: { kind?: string; bucket?: string; key?: string } } }
 const received: Received[] = [];
 const keysAt = (path: string) => received.filter((r) => r.path === path).map((r) => r.body.event?.key);
-// `/ok` answers 200, `/fail` answers 500. Two servers: a URL change to the other port moves the stored header to another origin.
+// `/ok` answers 200, `/fail` answers 500. Two servers: a URL change to the other port asks for the stored header again.
 const listener = (req: http.IncomingMessage, res: http.ServerResponse) => {
   let raw = '';
   req.on('data', (c: Buffer) => (raw += c.toString()));
@@ -112,13 +112,14 @@ async function setDelivery(page: Page, on: boolean) {
   await confirm(page, on ? 'Turn Delivery On?' : 'Turn Delivery Off?', on ? 'Turn On' : 'Turn Off');
   await expect(page.getByRole('switch', { name: /Send Events/ })).toBeChecked({ checked: on });
 }
-/** Moves qa-hook to `origin` + `path`; the dialog warns that the stored header value goes to the new origin. */
+/** Moves qa-hook to `origin` + `path`; a stored header does not follow a new URL, so the dialog asks for it again. */
 async function setUrl(page: Page, origin: string, path: string) {
   await page.getByRole('button', { name: `${HOOK} Menu` }).click();
   await page.getByRole('menuitem', { name: 'Edit Destination…' }).click();
   const dialog = page.getByRole('dialog', { name: `Edit Destination ${HOOK}` });
   await dialog.getByRole('textbox', { name: 'URL' }).fill(`${origin}${path}`);
-  await expect(dialog.getByText(`The stored values of Authorization go to ${origin} too, without encryption`, { exact: false })).toBeVisible();
+  await expect(dialog.getByText('The URL changed, so the stored value of Authorization does not go to it', { exact: false })).toBeVisible();
+  await dialog.getByLabel('Authorization', { exact: true }).fill(TOKEN);
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden({ timeout: 15_000 });
 }

@@ -9,8 +9,10 @@
  * Secrets (every URL, a bot token, every webhook header value) come back from
  * the server as the sentinel. A field that still holds it is sent as the
  * sentinel, and the server puts the saved value back by destination NAME and
- * field. So a rename, a header rename or a type change of a masked secret has
- * no saved value to follow it: the form asks for the value again.
+ * field, only while the type, the URL and `allow_local` stay the same. So a
+ * rename, a header rename, a type change, a new URL or a new `allow_local`
+ * leaves a masked secret with no saved value to follow it: the form asks for
+ * the value again.
  */
 
 const REDACTED_SENTINEL = '__redacted__';
@@ -88,6 +90,8 @@ export interface DestinationRow {
   origName: string;
   type: DestinationType;
   url: string;
+  /** The URL as loaded ('' for a new row): a masked header goes only to it. */
+  origUrl: string;
   /** True while `url` is the sentinel (every destination URL is a secret). */
   urlMasked: boolean;
   headerRows: WebhookHeaderRow[];
@@ -108,6 +112,8 @@ export interface DestinationRow {
 export interface WebhookFormState {
   enabled: boolean;
   allow_local: boolean;
+  /** `allow_local` as loaded: a change of it asks for every masked secret again. */
+  allow_local_loaded: boolean;
   destinations: DestinationRow[];
   tick_interval: string;
   batch_size: number;
@@ -125,6 +131,7 @@ export interface WebhookFormState {
 export const EMPTY_FORM: WebhookFormState = {
   enabled: false,
   allow_local: false,
+  allow_local_loaded: false,
   destinations: [],
   tick_interval: '10s',
   batch_size: 50,
@@ -151,6 +158,7 @@ function destinationFromWire(d: EventDestinationWire, nextId: IdGen): Destinatio
     origName: d.name,
     type: d.type === 'slack' ? 'slack' : 'webhook',
     url: d.url ?? '',
+    origUrl: d.url ?? '',
     urlMasked: isMasked(d.url),
     headerRows: Object.entries(d.headers ?? {}).map(([name, value]) => ({
       id: nextId(),
@@ -180,6 +188,7 @@ export function formFromWire(raw: EventDeliveryWire | undefined, nextId: IdGen):
   return {
     enabled: ed.enabled ?? d.enabled,
     allow_local: ed.allow_local ?? d.allow_local,
+    allow_local_loaded: ed.allow_local ?? d.allow_local,
     destinations: (ed.destinations ?? []).map((x) => destinationFromWire(x, nextId)),
     tick_interval: ed.tick_interval ?? d.tick_interval,
     batch_size: ed.batch_size ?? d.batch_size,
@@ -204,6 +213,7 @@ export function newDestination(nextId: IdGen, type: DestinationType, taken: stri
     origName: '',
     type,
     url: '',
+    origUrl: '',
     urlMasked: false,
     headerRows: [],
     slackConnect: 'webhook',
@@ -248,6 +258,15 @@ interface ValidationResult {
   body?: AdvancedSectionWebhookBody;
 }
 
+/** The masked secrets of a row that the save sends as the sentinel, in words. */
+function maskedSecrets(d: DestinationRow): string[] {
+  return [
+    d.urlMasked && (d.type === 'webhook' || d.slackConnect === 'webhook') ? 'URL' : '',
+    d.botTokenMasked && d.type === 'slack' && d.slackConnect === 'bot' ? 'bot token' : '',
+    ...(d.type === 'webhook' ? d.headerRows.filter((h) => h.masked).map((h) => `header ${h.origName}`) : []),
+  ].filter(Boolean);
+}
+
 function destinationErrors(d: DestinationRow, allowLocal: boolean, names: string[]): string[] {
   const errors: string[] = [];
   const name = d.name.trim();
@@ -258,11 +277,7 @@ function destinationErrors(d: DestinationRow, allowLocal: boolean, names: string
     errors.push(`${label}: another destination has the same name.`);
   }
   const renamed = d.origName !== '' && name !== d.origName;
-  const masked = [
-    d.urlMasked && (d.type === 'webhook' || d.slackConnect === 'webhook') && 'URL',
-    d.botTokenMasked && d.type === 'slack' && d.slackConnect === 'bot' && 'bot token',
-    ...(d.type === 'webhook' ? d.headerRows.filter((h) => h.masked).map((h) => `header ${h.origName}`) : []),
-  ].filter(Boolean);
+  const masked = maskedSecrets(d);
   if (renamed && masked.length > 0) {
     errors.push(
       `${label} was renamed from "${d.origName}": enter its ${masked.join(', ')} again (the saved values are kept by name).`,
@@ -284,6 +299,10 @@ function destinationErrors(d: DestinationRow, allowLocal: boolean, names: string
       if (h.masked && h.origName && hn !== h.origName) {
         errors.push(`${label}: header "${h.origName}" was renamed to "${hn}". Enter its value again.`);
       }
+    }
+    const kept = d.headerRows.filter((h) => h.masked).map((h) => h.origName);
+    if (!renamed && d.origName !== '' && url !== d.origUrl.trim() && kept.length > 0) {
+      errors.push(`${label}: the URL changed, so the saved value of header ${kept.join(', ')} does not go to it. Enter the value again.`);
     }
     const headerNames = d.headerRows.map((h) => h.name.trim().toLowerCase());
     if (new Set(headerNames).size !== headerNames.length) {
@@ -336,6 +355,10 @@ export function buildPayloadFromForm(form: WebhookFormState): ValidationResult {
   }
   const names = form.destinations.map((d) => d.name.trim());
   for (const d of form.destinations) errors.push(...destinationErrors(d, form.allow_local, names));
+  const masked = form.allow_local !== form.allow_local_loaded ? form.destinations.filter((d) => maskedSecrets(d).length > 0).map((d) => d.name.trim()) : [];
+  if (masked.length > 0) {
+    errors.push(`Allow local receivers changed, so the saved secrets of ${masked.join(', ')} are not sent again. Enter them again.`);
+  }
 
   const durations: Array<[string, string]> = [
     ['tick_interval', form.tick_interval],

@@ -49,7 +49,7 @@ const FACTS = {
   delivered: 'event_delivery.rs:1122-1177: an event is delivered when every destination that selects it took it; a retry skips the destinations that took it; with no destination that selects it, it is consumed as delivered',
   dedupe: 'event_delivery.rs:165-193: two destinations that post to the same receiver (same webhook URL or Slack channel) get one post, the first',
   byName: 'event_delivery.rs:128-134: the delivery state of an event per destination is kept by destination name',
-  secretsByName: 'api/admin/config/mod.rs:514-552: a masked secret is restored by destination name and field; with no stored value the write is refused',
+  secretsByName: 'api/admin/config/mod.rs:514-585: a masked secret is restored by destination name and field, only while the type, the URL and allow_local stay the same; else, or with no stored value, the write is refused',
   secretsFields: 'config_sections.rs:1140-1160: the secrets are the header values, the bot token and the URL of every destination (the GET sends each as the mask)',
   ssrf: 'config_sections.rs:1191-1199, 1257-1301; security.rs:99-155, 353-365, 412-418, 584-606: without allow_local an http:// URL, private and loopback addresses and the names localhost, *.internal, *.local and *.localdomain are refused (at apply, and again when the name resolves at each connect); with it they are allowed; metadata and link-local addresses stay refused; an apply that turns allow_local off while a destination needs it is refused',
   tls: 'security.rs:565-576: the delivery client is reqwest with its default certificate checks; no setting turns them off',
@@ -202,6 +202,18 @@ describe('deliveryView: the destination form keeps stored secrets out of the for
     expect(errs({ url: 'https://a.example', include: 'a{b' }).include).toMatch(/\{/);
   });
 
+  test('a new URL with a kept header is refused before the server refuses it', () => {
+    holds('secretsByName');
+    const held = hook({ url: SECRET_MASK, headers: { Authorization: SECRET_MASK } });
+    const f = { ...destinationFormOf(held), url: 'https://other.example/in' };
+    expect(destinationErrors(f, held, [], false).headers).toBe('The URL changed, so the stored value of Authorization does not go to it: type the value again, or remove the header');
+    expect(destinationErrors({ ...f, headers: [{ ...f.headers[0], value: 'Bearer x' }] }, held, [], false).headers).toBeUndefined();
+    expect(destinationErrors({ ...f, headers: [] }, held, [], false).headers).toBeUndefined();
+    expect(destinationErrors(destinationFormOf(held), held, [], false).headers).toBeUndefined();
+    const env = hook({ url: '${env:HOOK_URL}', headers: { Authorization: SECRET_MASK } });
+    expect(destinationErrors(destinationFormOf(env), env, [], false).headers).toBeUndefined();
+  });
+
   test('a rename with a kept secret is refused before the server refuses it', () => {
     holds('secretsByName');
     const held = hook({ headers: { Authorization: SECRET_MASK } });
@@ -237,14 +249,8 @@ describe('deliveryView: what a change does (server facts in each row)', () => {
     [['delivered', 'payload', 'byName'], 'a new webhook says where events go and what they hold', () => destinationEffect(null, hook({ name: 'new' }), ctx()), true, false,
       [/Events that wait in the event log now and new events of every kind of event for every object go to Webhook https:\/\/hooks\.example\.com\/…/, /names its kind, bucket and key; the event of an upload adds its size, storage type and ETag/, /last delivery error, which can name the host of another destination/], [/token=abc/]],
     [['payload'], 'a new destination while delivery is off says nothing is sent', () => destinationEffect(null, hook({ name: 'new' }), ctx({}, { enabled: false })), true, false, [/Delivery is off, so nothing is sent until it is on/], []],
-    [['secretsByName', 'payload'], 'a URL to a new host with kept headers says the stored values go there', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'https://evil.example/in', headers: { Authorization: SECRET_MASK } }), ctx()), true, false,
-      [/go to Webhook https:\/\/evil\.example\/… from now, also the events that wait for a retry/, /The stored values of Authorization go to https:\/\/evil\.example too\. /], []],
-    [['secretsByName'], 'https to http on the same host with kept headers says the values go unencrypted', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'http://hooks.example.com/dg?token=abc', headers: { Authorization: SECRET_MASK } }), ctx()), true, false,
-      [/The stored values of Authorization go to http:\/\/hooks\.example\.com too, without encryption/], []],
-    [['secretsByName'], 'a new port with kept headers says the values go there', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'https://hooks.example.com:8443/dg', headers: { Authorization: SECRET_MASK } }), ctx()), true, false,
-      [/The stored values of Authorization go to https:\/\/hooks\.example\.com:8443 too/], [/without encryption/]],
-    [['secretsByName'], 'a URL on the same host with kept headers names no header leak', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'https://hooks.example.com/other', headers: { Authorization: SECRET_MASK } }), ctx()), true, false,
-      [/from now/], [/stored values/]],
+    [['payload'], 'a URL to a new host says the events go there', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'https://evil.example/in', headers: { Authorization: 'Bearer typed' } }), ctx()), true, false,
+      [/go to Webhook https:\/\/evil\.example\/… from now, also the events that wait for a retry/], [/Bearer typed/]],
     [['secretsByName'], 'a new host with a typed header value names no stored value', () => destinationEffect(hook({ headers: { Authorization: SECRET_MASK } }), hook({ url: 'https://new.example/in', headers: { Authorization: 'Bearer typed' } }), ctx()), true, false,
       [/from now/], [/stored values/, /Bearer typed/]],
     [['secretsFields'], 'a new Slack Incoming Webhook URL moves the messages', () => destinationEffect(slackHook(), slackHook({ url: 'https://hooks.slack.com/services/T/B/new' }), ctx()), true, false,

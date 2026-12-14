@@ -89,12 +89,27 @@ test('a masked webhook URL goes back as the mask, and a rename asks for it again
   const [row] = formFromWire({ destinations: [HOOK] }, ids()).destinations;
   expect(row.urlMasked).toBe(true);
   expect(sent({ destinations: [HOOK] })[0].url).toBe(SENTINEL);
-  const typed = sent({ destinations: [HOOK] }, (f) => Object.assign(f.destinations[0], { url: 'https://new.example/in', urlMasked: false }));
+  const typed = sent({ destinations: [{ ...HOOK, headers: {} }] }, (f) => Object.assign(f.destinations[0], { url: 'https://new.example/in', urlMasked: false }));
   expect(typed[0].url).toBe('https://new.example/in');
   const renamed = build({ destinations: [HOOK] }, (f) => {
     f.destinations[0].name = 'renamed';
   });
   expect(renamed.errors.join('\n')).toMatch(/renamed from "audit": enter its URL, header authorization again/);
+});
+
+test('a masked header cannot follow a new URL, and a masked secret cannot follow a new allow_local', () => {
+  const url = build({ destinations: [HOOK] }, (f) => Object.assign(f.destinations[0], { url: 'https://other.example/in', urlMasked: false }));
+  expect(url.errors).toContain('Destination "audit": the URL changed, so the saved value of header authorization does not go to it. Enter the value again.');
+  const typed = build({ destinations: [HOOK] }, (f) => {
+    Object.assign(f.destinations[0], { url: 'https://other.example/in', urlMasked: false });
+    f.destinations[0].headerRows[0] = { ...f.destinations[0].headerRows[0], value: 'Bearer x', masked: false };
+  });
+  expect(typed.errors).toEqual([]);
+  const local = build({ destinations: [HOOK, SLACK_BOT] }, (f) => {
+    f.allow_local = true;
+  });
+  expect(local.errors).toContain('Allow local receivers changed, so the saved secrets of audit, backup-alerts are not sent again. Enter them again.');
+  expect(build({ allow_local: true, destinations: [HOOK] }).errors).toEqual([]);
 });
 
 test('a masked header cannot follow a rename of the header', () => {

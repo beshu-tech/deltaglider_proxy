@@ -109,6 +109,8 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
     setSeq((n) => n + 1);
   };
   const err = (f: DestinationField) => shown(f, errors[f]);
+  // A new URL can refuse a stored header, so its error shows once the URL is touched too.
+  const headersError = err('headers') ?? shown('url', errors.headers);
   const webhook = form.type === 'webhook';
   const rowErrors = shown('headers', 'shown') ? headerErrors(form.headers) : {};
   return (
@@ -143,7 +145,7 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
               placeholder={form.urlStored ? 'Unchanged' : 'https://hooks.example.com/deltaglider'}
             />
           </BoxedGroup>
-          <BoxedGroup title="Headers" captionId={ids.headers} caption={bad(err('headers')) ?? 'Sent with every request, such as an Authorization token. A stored value is not shown: leave it empty to keep it'}>
+          <BoxedGroup title="Headers" captionId={ids.headers} caption={bad(headersError) ?? 'Sent with every request, such as an Authorization token. A stored value is not shown: leave it empty to keep it'}>
             {form.headers.map((h, i) =>
               h.stored ? (
                 <EntryRow
