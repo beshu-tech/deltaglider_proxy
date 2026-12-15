@@ -206,6 +206,29 @@ test('a description typed while the last one is saved goes with the version of t
   expect(versions()).toEqual(['"g1"', '"g2"']);
 });
 
+test('two descriptions applied quickly: the second save waits for the first and sends its version', async () => {
+  const user = userEvent.setup();
+  let stored = { ...ENG };
+  const held: (() => void)[] = [];
+  http.on('GET', '/_/api/admin/groups', () => json([stored, OPS]));
+  http.on('PUT', '/_/api/admin/groups/1', (req) => async () => {
+    await new Promise<void>((go) => held.push(go));
+    if (req.headers['if-match'] !== `"${stored.version}"`) return STALE();
+    stored = { ...stored, ...(req.body as object), version: `g${Number(stored.version.slice(1)) + 1}` };
+    return json(stored);
+  });
+  screenOf(detail());
+  const field = await screen.findByRole('textbox', { name: 'Description' });
+  await user.type(field, ' A{Enter}');
+  await user.type(field, 'B{Enter}');
+  expect(versions()).toEqual(['"g1"']);
+  held[0]();
+  await waitFor(() => expect(held).toHaveLength(2));
+  held[1]();
+  await waitFor(() => expect(stored.description).toBe('Build and release AB'));
+  expect(versions()).toEqual(['"g1"', '"g2"']);
+});
+
 test('a member removed at once, with Undo that adds it back; Add Members adds several in one request', async () => {
   const user = userEvent.setup();
   http.on('PUT', '/_/api/admin/groups/1', json(ENG));

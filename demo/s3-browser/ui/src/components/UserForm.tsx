@@ -112,9 +112,8 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
 
   // Unsaved-edit tracking: compare the wire shape (rowsToPermissions drops the
   // per-row UI ids and blank rows) so only a real change lights the dot.
-  const { isDirty, markClean } = useFormBaseline({
-    name, accessKeyId, secretKey, enabled, permissions: rowsToPermissions(permissions),
-  });
+  const values = { name, accessKeyId, secretKey, enabled, permissions: rowsToPermissions(permissions) };
+  const { isDirty, markClean } = useFormBaseline(values);
   useDirtyFlag(IAM_DIRTY_KEYS.users, isDirty && !readOnly);
 
   // The name error shows on blur or after the first submit, then follows
@@ -159,7 +158,9 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
           }
           setSavedCredentials({ ak: rotated.access_key_id, sk: rotated.secret_access_key ?? '' });
         }
-        markClean();
+        // A secret goes with one save: the next one must not rotate it again.
+        setSecretKey('');
+        markClean({ ...values, secretKey: '' });
         onSaved();
       } else {
         const req: CreateUserRequest = {

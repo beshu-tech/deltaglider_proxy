@@ -8,8 +8,8 @@
 //!
 //! The version is a keyed hash of the row's content ([`content_hash`]), so
 //! every writer (the admin API, a sync merge, a backup import) moves it with
-//! no bookkeeping, and it is the same on every instance that shares the DB
-//! key. It leaves out what an editor does not own: group memberships (they
+//! no bookkeeping, and after a sync it is the same on every instance that
+//! shares the DB key. It leaves out what an editor does not own: group memberships (they
 //! change at every OIDC login, and an edit sends only the members it adds or
 //! removes), `updated_at`, and the row ids of the permissions.
 
@@ -82,6 +82,10 @@ fn row_version<T: VersionedRow>(row: &T) -> String {
                 p.remove("id");
             }
         }
+        // Their order has no meaning, and a sync merge can change it.
+        if let Some(rows) = fields.get_mut("permissions").and_then(Value::as_array_mut) {
+            rows.sort_by_cached_key(Value::to_string);
+        }
     }
     content_hash(T::KIND, &value)
 }
@@ -149,6 +153,11 @@ mod tests {
         ] {
             assert_eq!(v(same.clone()), base, "{same}");
         }
+        let rule = |r: &str| json!({"id": 0, "actions": ["read"], "resources": [r]});
+        assert_eq!(
+            v(json!({"permissions": [rule("a"), rule("b")]})),
+            v(json!({"permissions": [rule("b"), rule("a")]})),
+        );
     }
 
     #[test]

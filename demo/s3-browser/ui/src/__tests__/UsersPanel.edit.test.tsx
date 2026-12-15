@@ -103,3 +103,20 @@ test('a save sends the version the form was opened with, also after the list was
   await saveAgain();
   await waitFor(() => expect(versions()).toEqual(['"v1"', '"v2"', '"v3"']));
 });
+
+test('a new secret goes with one save only: the next save does not rotate it again', async () => {
+  http.on('PUT', '/_/api/admin/users/1', (req: RecordedRequest) => json({ ...DANA, ...(req.body as object), version: 'v2' }));
+  const user = userEvent.setup();
+  renderWithQuery(<Host />);
+  await screen.findByDisplayValue('dana');
+  await user.type(screen.getByPlaceholderText('Unchanged'), 'a-new-secret-0123456789');
+  await user.click(screen.getByRole('button', { name: 'Save user' }));
+  await user.click(await screen.findByRole('button', { name: 'Update credentials' }));
+  await waitFor(() => expect(screen.getByPlaceholderText('Unchanged')).toHaveValue(''));
+  await user.type(screen.getByRole('textbox', { name: /^Name/ }), '2');
+  await user.click(screen.getByRole('button', { name: 'Save user' }));
+  await waitFor(() => expect(http.callsTo('PUT', '/_/api/admin/users/1')).toHaveLength(2));
+  const [first, second] = http.callsTo('PUT', '/_/api/admin/users/1').map((c) => c.body);
+  expect(first).toMatchObject({ secret_access_key: 'a-new-secret-0123456789' });
+  expect(second).not.toHaveProperty('secret_access_key');
+});

@@ -24,10 +24,10 @@ export function useDirtyFlag(key: string, isDirty: boolean): void {
  * (the forms are not remounted after a save, so the mount-time snapshot would
  * otherwise stay stale). Values must be JSON-serialisable.
  */
-export function useFormBaseline<T>(current: T): { isDirty: boolean; markClean: () => void } {
+export function useFormBaseline<T>(current: T): { isDirty: boolean; markClean: (saved?: T) => void } {
   const serialised = JSON.stringify(current);
   const [baseline, setBaseline] = useState(serialised);
-  return { isDirty: serialised !== baseline, markClean: () => setBaseline(serialised) };
+  return { isDirty: serialised !== baseline, markClean: (saved) => setBaseline(saved === undefined ? serialised : JSON.stringify(saved)) };
 }
 
 /**

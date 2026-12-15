@@ -318,16 +318,21 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const group = groups.data?.find((g) => g.name === name);
   // The group as it was when the user began to type.
   const described = useRef<RowRef | null>(null);
+  const describing = useRef<Promise<unknown>>(Promise.resolve());
   const description = useInstantSetting(
     group?.description ?? '',
     page,
     async (text) => {
       if (!group) return null;
-      try {
+      // One save at a time: the next one goes on from the result of this one.
+      const save = describing.current.then(async () => {
         const from = described.current ?? group;
         const saved = await saveGroup(qc, from, { description: text });
-        // Typing that began during this save goes on from its result.
         if (described.current?.version === from.version) described.current = saved;
+      });
+      describing.current = save.catch(() => undefined);
+      try {
+        await save;
       } finally {
         await qc.invalidateQueries({ queryKey: qk.groups.list() });
       }

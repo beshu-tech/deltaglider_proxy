@@ -70,3 +70,23 @@ test('two edited rules, the second one stale: the first is not sent again, and t
   // Nothing is left to save.
   expect(screen.queryByRole('button', { name: 'Save rules' })).toBeNull();
 });
+
+test.each(['saved', 'deleted'])('a %s draft leaves nothing to save', async (how) => {
+  const created = { id: 11, provider_id: null, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@acme.example', group_id: 3, created_at: '', version: 'r1' };
+  http.on('POST', '/_/api/admin/ext-auth/mappings', () => {
+    http.on('GET', '/_/api/admin/ext-auth/mappings', json([created]));
+    return json(created);
+  });
+  const user = userEvent.setup();
+  renderWithQuery(<AuthenticationPanel />);
+  await user.click(await screen.findByRole('button', { name: /Add rule/ }));
+  await user.type(await screen.findByRole('textbox', { name: /Match value|Pattern/i }), '*@acme.example');
+  if (how === 'saved') await user.click(screen.getByRole('button', { name: 'Save rules' }));
+  else {
+    await user.click(screen.getByRole('button', { name: /^More actions for mapping rule/ }));
+    await user.click(await screen.findByText('Delete rule…'));
+    await user.click(await screen.findByRole('button', { name: 'Delete rule' }));
+  }
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Save rules' })).toBeNull());
+  expect(http.callsTo('POST', '/_/api/admin/ext-auth/mappings')).toHaveLength(how === 'saved' ? 1 : 0);
+});

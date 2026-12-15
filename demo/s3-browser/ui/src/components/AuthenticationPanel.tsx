@@ -166,6 +166,12 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
       return next;
     });
 
+  /** A draft and what was typed into it go together, or the rules stay unsaved for good. */
+  const dropDraftRule = (id: number) => {
+    setDraftRules((prev) => prev.filter((d) => d.id !== id));
+    dropPendingRule(id);
+  };
+
   // Flush any pending local rule edits to the server before an action that
   // refetches (e.g. "Add rule"), so the server snapshot doesn't overwrite them.
   const flushPendingRules = async () => {
@@ -180,7 +186,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
           provider_id: rule.provider_id,
           priority: rule.priority,
         });
-        setDraftRules((prev) => prev.filter((d) => d.id !== rule.id));
+        dropDraftRule(rule.id);
         continue;
       }
       if (!pendingRules[rule.id]) continue;
@@ -430,7 +436,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
               onDelete={async () => {
                 // MappingRuleRow's menu confirms before this runs.
                 if (rule.id < 0) {
-                  setDraftRules((prev) => prev.filter((d) => d.id !== rule.id));
+                  dropDraftRule(rule.id);
                   return;
                 }
                 try {
@@ -599,10 +605,11 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
   const [testing, setTesting] = useState(false);
   const { copy } = useCopyToClipboard();
 
-  const { isDirty, markClean } = useFormBaseline({
+  const values = {
     formName, formDisplayName, formIssuerUrl, formClientId, formClientSecret, formScopes, formEnabled,
     formAllowLocal, formCaCertPath,
-  });
+  };
+  const { isDirty, markClean } = useFormBaseline(values);
   useDirtyFlag(IAM_DIRTY_KEYS.providers, isDirty && !readOnly);
   // Field errors show when a field loses focus (D10) or after Create/Save,
   // then follow each keystroke. The buttons stay enabled: a disabled button
@@ -658,7 +665,9 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
         setVersion(saved.version);
         message.success('Provider updated');
       }
-      markClean();
+      // As in the user form: a typed secret goes with one save.
+      setFormClientSecret('');
+      markClean({ ...values, formClientSecret: '' });
       onSaved();
     } catch (e) {
       if (isStaleVersion(e)) setStale(true);
