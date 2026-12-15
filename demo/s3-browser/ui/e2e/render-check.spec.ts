@@ -315,7 +315,9 @@ async function smallTargets(page: Page, min: number): Promise<string[]> {
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       const h = m / 2;
-      const crowded = targets.some((o) => o.el !== el && !o.el.contains(el) && !el.contains(o.el) && o.r.left < cx + h && o.r.right > cx - h && o.r.top < cy + h && o.r.bottom > cy - h);
+      // The list scrolls under a fixed bottom bar: a row at its edge is not a tap conflict with the bar.
+      const bar = (e: Element) => e.closest('.kit-switcher--bottom, .kit-actionbar');
+      const crowded = targets.some((o) => bar(o.el) === bar(el) && o.el !== el && !o.el.contains(el) && !el.contains(o.el) && o.r.left < cx + h && o.r.right > cx - h && o.r.top < cy + h && o.r.bottom > cy - h);
       if (crowded) out.push(`${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
     }
     return out;
