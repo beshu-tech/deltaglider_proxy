@@ -178,7 +178,7 @@ Three env-only knobs control log output and the admin **System logs** viewer (se
 | Env var | Default | Effect |
 |---|---|---|
 | `DGP_LOG_FORMAT` | `text` | `json` emits one JSON object per stdout line, which you can filter with `jq` by client IP, bucket or action. The proxy reads it only at startup. |
-| `DGP_LOG_RING_SIZE` | `2000` | Capacity of the in-memory operational-log ring behind the admin Logs viewer. |
+| `DGP_LOG_RING_SIZE` | `2000` | Capacity of the in-memory operational-log ring behind the admin Logs viewer. The largest value is `100000`: a larger value reads as `100000`, and `0` reads as the default. |
 | `DGP_LOG_RING_LEVEL` | `info` | Minimum severity captured into the ring/live-tail stream. The ring sees only the events that the global log level lets through, so this floor can narrow the capture but not widen it. |
 
 The ring is per-instance, in memory, and bounded. It is meant for triage. Point a log shipper at the `DGP_LOG_FORMAT=json` stdout stream for retention and aggregation.
@@ -1248,7 +1248,7 @@ The server reads these variables when it starts, and again when an admin apply r
 | `DGP_PUBLIC_URL` | not set | Public base URL of the proxy (`advanced.public_url`). The OAuth callback URL uses it and ignores the request headers |
 | `DGP_LOG_LEVEL` | `deltaglider_proxy=info,tower_http=info` | Tracing filter (overridden by `RUST_LOG`) |
 | `DGP_LOG_FORMAT` | `text` | Stdout log format: `text` or `json` (one JSON object per line) |
-| `DGP_LOG_RING_SIZE` | `2000` | In-memory operational-log ring capacity (admin Logs viewer) |
+| `DGP_LOG_RING_SIZE` | `2000` | In-memory operational-log ring capacity (admin Logs viewer); at most `100000` |
 | `DGP_LOG_RING_LEVEL` | `info` | Minimum severity captured into the log ring/stream |
 | `DGP_AUDIT_RING_SIZE` | `500` | In-memory audit ring capacity (admin Audit log viewer) |
 | `DGP_BLOCKING_THREADS` | 512 | Max tokio blocking threads |

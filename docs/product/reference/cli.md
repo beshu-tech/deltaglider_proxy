@@ -71,10 +71,21 @@ Exit: `0` published; `6` refused (a subject that names no storage, an unconfirme
 ## `admission trace`
 
 ```text
-deltaglider_proxy admission trace --method <M> --path <P> [--authenticated] [--query <Q>] [--server <URL>] [--timeout <SECS>]
+deltaglider_proxy admission trace --method <M> --path <P> [--query <Q>] [--header <NAME:VALUE>]... [--source-ip <IP>] [--user-id <ID>] [--form-key <KEY>] [--server <URL>] [--timeout <SECS>]
 ```
 
-Sends a synthetic request through the admission chain of the running server as a dry run, with `POST /_/api/admin/config/trace`. The command prints the decision as pretty JSON on stdout, which you can pipe to `jq`. It uses the same `DGP_BOOTSTRAP_PASSWORD` authentication, `--server`/`--timeout` defaults, and exit codes as `config apply`.
+Follows a synthetic request through the live request path of the running server as a dry run, with `POST /_/api/admin/config/trace`. The command prints the trace (the admission decision, the IAM decision and the `outcome`) as pretty JSON on stdout, which you can pipe to `jq`. It uses the same `DGP_BOOTSTRAP_PASSWORD` authentication, `--server`/`--timeout` defaults, and exit codes as `config apply`.
+
+| Flag | Meaning |
+|---|---|
+| `--method <M>`, `--path <P>` | The method and the path of the request. |
+| `--query <Q>` | The query string, with or without a leading `?`. |
+| `--header <NAME:VALUE>` | A request header. Repeat the flag for more headers. The command splits the text at the first colon and writes the name in lower case. A header without a colon is an error. An `Authorization` header makes the request signed. |
+| `--source-ip <IP>` | The client address. Without it, the server uses the address of this client as it sees it. |
+| `--user-id <ID>` | Trace the request as signed by this IAM user. Do not combine it with an `Authorization` header or a presigned query. |
+| `--form-key <KEY>` | The `key` field of a browser form upload. |
+
+The flag `--authenticated` no longer exists. Give an `Authorization` header with `--header`, or a user with `--user-id`. See [How to trace requests](../how-to/trace-requests.md) for the answer and [Admin API](admin-api.md#request-trace) for its fields.
 
 ## `--init`
 

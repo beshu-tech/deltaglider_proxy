@@ -14,6 +14,7 @@ Read these before you start the new binary. The details of each break are in the
 6. **Change the scripts that call removed admin requests or the `deltaglider_proxy s3` commands** (lists below). See [How to upgrade](docs/product/how-to/upgrade.md#scripts-that-start-jobs-or-read-usage-next-release).
 7. **Rewrite every IAM Allow rule with a negated condition on `s3:prefix`, `s3:delimiter` or `s3:max-keys`.** The new release refuses such a rule, and a stored one grants nothing. See [How to upgrade](docs/product/how-to/upgrade.md#iam-conditions-on-a-key-that-the-request-does-not-have-next-release).
 8. **Update the webhook receivers of event delivery.** The body is now `deltaglider.event.v2` and holds no delivery state; a receiver that checks the schema id, or reads `attempts`, `status` or `last_error`, must change.
+9. **Change the scripts that trace requests or follow the log stream.** `authenticated` (trace body, query and `admission trace --authenticated`) is gone and an unknown trace field answers `400`; the stream event `lagged` is now `gap`; a validate of a change that leaves the proxy without authentication answers `422`.
 
 ### Breaking changes
 
@@ -53,9 +54,16 @@ Each item names the replacement. The sections below have the details.
 - `secrets.json` of a backup with `storage` and `backend_encryption` → `storage_backends.default` and `backend_encryption_named.default`; event secrets → `event_destinations`.
 - The `url` of a webhook destination in the export and the section GET → `__redacted__`, as for a Slack URL; the diff of an apply shows a fingerprint (`fp:…`); an unchanged round trip keeps the saved URL.
 - A config write that changes the `type` or the `url` of a destination and leaves a secret of that destination masked → refused with the field and the reason (it put the saved value back); type the secret again in the same write.
+- The field `authenticated` of `POST /_/api/admin/config/trace` and of its query string → a request header: `headers` with an `Authorization` header (or a presigned query) makes the request signed, and `user_id` traces it as signed by an IAM user. A trace request with a field that the proxy does not know answers `400`, so a script that still sends `authenticated` fails; a `user_id` together with an `Authorization` header or a presigned query answers `400`.
+- The answer of the trace gets `outcome` (`{stage, status, reason}`), and `resolved.source_ip` is always set (the caller's address when the request gives none). It was absent without `source_ip`.
+- `POST /_/api/admin/config/validate` and `POST /_/api/admin/config/section/<name>/validate` answered `200` for a change that leaves the proxy without authentication → `422`, the same refusal as the apply.
+- The `lagged` event of `GET /_/api/admin/logs/stream` → the event `gap` with `{"from_seq", "to_seq"}`, sent only when the ring dropped lines that the stream did not send.
+- `GET /_/api/admin/logs` and `/logs/stream` with a `level` that is not a level name were accepted and ignored → `400`.
+- The audit ring of `GET /_/api/admin/audit` also holds `login_failed`, `replay_rejected` and `public_read`; a script that counts the entries of the ring must expect them. An entry can carry an `extra` object.
 
 **Command line**
 
+- `admission trace --authenticated` → `--header 'Authorization: …'` (repeatable `--header NAME:VALUE`), or `--user-id`. The flag is gone, so a script that passes it fails. New flags: `--source-ip` and `--form-key`.
 - `deltaglider_proxy s3 cp`, `sync`, `rm`, `ls`, `stats`, `verify`, `migrate`, `purge`, `get-bucket-acl`, `put-bucket-acl` → any S3 client against the proxy, and the migrate job; `s3 …` now exits with code `2`, and the exit codes `8`, `9` and `10` are gone.
 - `--set-admin-password` → `--set-bootstrap-password`.
 
@@ -64,6 +72,7 @@ Each item names the replacement. The sections below have the details.
 - `DGP_REFERENCE_SCAN_LIMIT` → none (a scan job counts every baseline); the proxy ignores it.
 - `DGP_USAGE_CACHE_TTL_SECS` now means: the snapshot age after which a quota check starts a `scan` job (it was the lifetime of a cached prefix-usage scan result).
 - `DGP_DATA_DIR`, `DGP_S3_ENDPOINT` and `DGP_S3_REGION` → they replace the definition of the backend named `default`, and are ignored with a warning when no backend has that name.
+- `DGP_LOG_RING_SIZE` above `100000` → reads as `100000`.
 - A junk value of an env-only setting warns once for each config load (it warned at each read); `DGP_LOG_RING_LEVEL` applies from the first config load.
 
 **Databases and upgrade**
@@ -120,6 +129,9 @@ Each item names the replacement. The sections below have the details.
 
 ### Changed
 
+- **The trace follows the live request path.** `POST /_/api/admin/config/trace` and `admission trace` used to run only the admission rules. They now run the same steps as a real request, in the same order: the CORS answer for `OPTIONS`, the `HEAD /` probe, the input limits, the request rules, the authentication mode (open access, bootstrap, IAM, a locked config DB), the signature and the identity, the IAM policy, the refusals of an anonymous `HeadBucket`, `?location`, `?versions` and `?acl`, the anonymous listings, and the browser form upload. The answer has `outcome` with the `stage`, the `status` and the `reason`; `status` is `null` when the trace cannot know the answer (the request reaches the operation, or it has a signature that the trace cannot verify). The request has the new fields `headers` and `form_key`. The trace does not model the source of a copy, the keys of a batch delete, lockouts, replay rejection, the maintenance, backend-health and write gates, or the answer of the operation itself, such as `404`. See [How to trace requests](docs/product/how-to/trace-requests.md) and the [admin API reference](docs/product/reference/admin-api.md#request-trace).
+- **The log backlog and stream carry a sequence number.** Every entry of `GET /_/api/admin/logs` has `seq`. The backlog filters the whole ring, not only its newest lines, and answers `truncated` and `last_seq`. The stream accepts `after=<seq>` and continues from the ring. A message and each string field of an entry are cut at 2,048 bytes. See [How to view live logs](docs/product/how-to/view-live-logs.md).
+- **The audit ring records failed sign-ins, replay rejections and public reads.** `login_failed`, `replay_rejected` and `public_read` reach the ring, and the proxy cleans them like every other entry. `GET /_/api/admin/audit?limit=` goes up to `DGP_AUDIT_RING_SIZE`; it stopped at 500.
 - **One selector decides which objects a rule acts on.** Replication (the walk, the event consumer, the mirror delete and Verify), lifecycle (the age path and `retain-newest`) and the filter preview now ask one selector, which checks the bucket, the prefix, whether the key is a client object, and then the globs. One rule says which keys are client objects: a key that is no folder marker (`folder/`), no file of the proxy itself (`.dg/` at any depth, `reference.bin`, `*.delta`) and not below the config-sync folder `.deltaglider/` at any depth. Four differences come with it:
   - **The default of `exclude_globs` is now empty** for replication and lifecycle rules. It was `[".deltaglider/**"]`. A rule never selects a key below `.deltaglider/`, whatever its globs say, so the selected set of a rule does not change. A rule that already lists `.deltaglider/**` keeps the entry, and the entry now does nothing. A new rule in the admin UI starts with an empty exclude list.
   - **A lifecycle rule now acts on a client object named exactly `.deltaglider`** at the root of a bucket, as replication already did. Before, lifecycle skipped it.
@@ -239,6 +251,8 @@ Each item names the replacement. The sections below have the details.
 
 ### Fixed
 
+- **A validate shows the lockout refusal of the apply.** A dry run of a change that takes S3 from a credential to none answered `200`, and only the apply refused it. Both now answer `422`.
+- **A slow log stream no longer loses lines without a notice.** After a lag, the stream used to send one `lagged` event. It now makes up the lines from the ring and sends `gap` only for lines that the ring dropped.
 - **A long name in a list no longer blanks the page.** A name that is too long for its column is shown with its middle cut. When the whole name did not fit but the cut name did, the admin UI switched between the two forms without end, and the page went blank. This happened on the Jobs page when a new run appeared. The name now stays cut at a width where the whole name did not fit.
 - **The Jobs page shows a new job at once.** A migrate, re-encrypt or metadata backfill that starts from its dialog now refreshes the list of runs. Before, the new run appeared only at the next refresh, up to 10 seconds later.
 - **The conditions how-to refused a listing with the wrong rule.** [How to restrict access with conditions](docs/product/how-to/restrict-access-with-conditions.md) wrote a `StringNotLike` Deny of listings on the resource `db-archive/*`. The proxy checks a listing against the bucket itself, so that rule never matched, and a listing of `home/` passed (filtered to the user's keys) instead of being refused. The example now names the bucket `db-archive`.

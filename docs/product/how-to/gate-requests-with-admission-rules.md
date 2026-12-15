@@ -82,12 +82,12 @@ deltaglider_proxy admission trace --method PUT --path /downloads/public/installe
   --server https://s3.acme.example | jq .
 ```
 
-The result is a `deny` decision that names the rule `deny-anonymous-writes-downloads`. Run the command again with `--authenticated`. This time the rule does not match, because its `authenticated: false` condition is not true, and the request continues to SigV4 authentication.
+The result is a `deny` decision that names the rule `deny-anonymous-writes-downloads`. Run the command again with `--header 'Authorization: AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20260101/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=0'`. The rules run before the signature check, so the trace does not need a valid signature to show how the rules treat a request that carries credentials. This time the rule does not match, because its `authenticated: false` condition is not true, and the request continues to SigV4 authentication.
 
 The same tool is in the admin UI:
 
 1. In the sidebar, open **Observability → Request rule tester** (`/_/admin/diagnostics/trace`).
-2. Select `PUT` in **Method**, type `/downloads/public/installer.zip` in **Path**, leave **Authenticated** off, and click **Test request**. **Decision** shows `deny` by the rule `deny-anonymous-writes-downloads`.
+2. Select `PUT` in **Method**, type `/downloads/public/installer.zip` in **Path**, and click **Test request**. **Decision** shows `deny` by the rule `deny-anonymous-writes-downloads`.
 
    ![The request rule tester shows that an anonymous PUT of downloads/public/installer.zip is denied; the box marks the decision and the rule deny-anonymous-writes-downloads that made it.](/_/screenshots/admission-trace-deny.webp)
 

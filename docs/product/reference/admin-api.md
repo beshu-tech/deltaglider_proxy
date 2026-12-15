@@ -83,7 +83,7 @@ The bootstrap `access_key_id` is an identifier, not a secret, so every GET and e
 |---|---|---|---|
 | `GET` | `/_/api/admin/config/section/:name[?format=yaml]` | — | Section slice as JSON or YAML |
 | `PUT` | `/_/api/admin/config/section/:name` | RFC 7396 JSON Merge Patch | Partial section update |
-| `POST` | `/_/api/admin/config/section/:name/validate` | same as PUT | Dry-run: `{ok, warnings[], existing_warnings[], diff, requires_restart, restart_reasons[]}`. `warnings` holds only the warnings this change introduces; `existing_warnings` holds the warnings the current config already produces. `restart_reasons` has one line for each changed field that takes effect only after a restart. The section PUT response splits the warnings the same way and carries `restart_reasons` too. |
+| `POST` | `/_/api/admin/config/section/:name/validate` | same as PUT | Dry-run: `{ok, warnings[], existing_warnings[], diff, requires_restart, restart_reasons[]}`. `warnings` holds only the warnings this change introduces; `existing_warnings` holds the warnings the current config already produces. `restart_reasons` has one line for each changed field that takes effect only after a restart. The section PUT response splits the warnings the same way and carries `restart_reasons` too. The validate answers `422` for a change that the apply would refuse because it leaves the proxy without authentication: it takes S3 from a credential to none. Before, the validate answered `200` and only the apply refused. |
 
 A section PUT that applies the change in memory but cannot write the config file answers `500` with `ok: true`, `persist_error` (`<path>: <error>`) and a warning, because the change is lost at the next restart.
 
@@ -104,11 +104,11 @@ The body must be an object. Where a setting holds an object (a whole section, or
 | `POST` | `/_/api/admin/config/declarative-iam-validate` | `{yaml: <access fragment>}` | Dry-run the declarative IAM reconcile (`diff_iam` preview, zero DB writes) |
 | `POST` | `/_/api/admin/config/declarative-iam-apply` | `{yaml: <access fragment>}` | Atomic single-transaction IAM reconcile from the YAML fragment |
 | `GET` | `/_/api/admin/config/defaults[?section=<name>]` | — | JSON Schema (for YAML LSP and Monaco) |
-| `POST` | `/_/api/admin/config/validate` | `{yaml: <doc>}` | Dry-run full-document apply: the same checks as `/config/apply` (including the `403` for a changed `bootstrap_password_hash`), without the If-Match check and without any state change |
+| `POST` | `/_/api/admin/config/validate` | `{yaml: <doc>}` | Dry-run full-document apply: the same checks as `/config/apply` (including the `403` for a changed `bootstrap_password_hash`, and the `422` for a change that leaves the proxy without authentication), without the If-Match check and without any state change |
 | `POST` | `/_/api/admin/config/section/:name/validate` | `{<section-body>}` | Dry-run section apply; in declarative mode warns with `diff_iam` preview (see [declarative-iam.md](declarative-iam.md)) |
 | `POST` | `/_/api/admin/config/apply` | `{yaml: <doc>}` | Atomic full-document apply + persist |
-| `POST` | `/_/api/admin/config/trace` | synthetic request body | Evaluate against the admission chain. With `user_id`, the request is traced as signed by that IAM user, and the answer adds an `iam` section: `allowed`, `stage`, `reason`, `action`, `list_scope` and the deciding `rules` with their source. Without `source_ip`, a user trace uses the caller's address (as a live request does) and reports it in `resolved.source_ip` (see [How to trace requests](../how-to/trace-requests.md#4-check-what-one-iam-user-may-do)) |
-| `GET` | `/_/api/admin/config/trace?method=&path=&...` | — | Query-param variant (bookmarkable trace URLs) |
+| `POST` | `/_/api/admin/config/trace` | synthetic request body | Follow a synthetic request through the live request path of the proxy and report where it stops. See [Request trace](#request-trace) for the body, the answer and what the trace does not model |
+| `GET` | `/_/api/admin/config/trace?method=&path=&query=&source_ip=&user_id=&form_key=` | — | Query-parameter variant (bookmarkable trace URLs). It takes the same fields as the `POST` body except `headers` |
 | `POST` | `/_/api/admin/config/sync-now` | — | Force an immediate config-DB pull from the sync bucket. `200` = current, `409` = a newer copy was not merged (the body says why), `502` = the bucket cannot be read, `404` = no sync bucket |
 | `POST` | `/_/api/admin/config/sync-floor/reset` | — | Forget the generation floor of this instance for its sync target, and delete its merge base, so that its next pull accepts the copy that the sync bucket holds. Audited as `config_sync_floor_reset`. `200` with `{dropped_floor, status}`, `404` = no sync bucket |
 | `GET` | `/_/api/admin/config/sync` | — | This instance's sync state: `healthy`, `last_pull_ok_at`, `last_push_ok_at`, `pull_error`, `push_error`, `last_error_at`, `pending_upload`, `base_present`, `sync_generation`. `404` = no sync bucket |
@@ -145,6 +145,55 @@ CLI wrapper:
 export DGP_BOOTSTRAP_PASSWORD=...
 deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example
 ```
+
+### Request trace
+
+`POST /_/api/admin/config/trace` follows a synthetic request through the steps that a live S3 request takes, in the same order, and reports where the request stops. It reads the running configuration and changes nothing. The trace calls the same functions as the live path, so the two cannot disagree on these steps.
+
+**Request body.** The proxy answers `400` for a field that is not in this table. This includes the removed field `authenticated`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `method` | string | The HTTP method. The proxy writes it in upper case. |
+| `path` | string | The request path, for example `/releases/v1.zip`. |
+| `query` | string | The query string, with or without a leading `?`. |
+| `headers` | object | The request headers by name. A request counts as signed when it has an `Authorization` header or a presigned query. |
+| `source_ip` | string | The client address. Without it, the trace uses the address of the caller, found as for a live request. |
+| `user_id` | integer | Trace the request as signed by this IAM user, with a verified signature. The answer adds the `iam` section. A `user_id` together with an `Authorization` header or a presigned query answers `400`, except for a browser form upload, which carries its signature in the form. An unknown user answers `404`. A proxy with no IAM users answers `400`. While the IAM database is not confirmed, the answer is `503`. |
+| `form_key` | string | The `key` field of a browser form upload. The request line of such an upload names only the bucket. |
+
+**Answer.**
+
+| Field | Meaning |
+|---|---|
+| `resolved` | The request as the trace read it: `method`, `bucket`, `key`, `list_prefix`, `authenticated` and `source_ip`. A trace always has a client address, so `source_ip` is always present. |
+| `admission` | The decision of the request rules for the request line. |
+| `anonymous_grant`, `per_resource_rules`, `listing_filtered` | What an `allow-anonymous` decision grants, and whether the rules also decide for each resource or narrow a listing (see [Request rules](configuration.md#admission-chain)). |
+| `iam` | Present with a `user_id`. The IAM decision: `allowed`, `stage`, `reason`, `action`, `list_scope` and the deciding `rules` with their source. |
+| `outcome` | Where the request stops: `{stage, status, reason}`. |
+
+`outcome.stage` names the step that decides the request. The steps run in this order:
+
+| Stage | What decides there |
+|---|---|
+| `cors` | The CORS layer answers every `OPTIONS` request. |
+| `input_limits` | A second `Authorization` header, a key that is too long, or too much query text. The status is `400`. |
+| `admission` | A `deny` or `reject` rule, also for the `key` of a form upload. |
+| `auth_mode` | The authentication mode refuses the request: the config DB is locked, or the IAM database is not confirmed. The status is `503`. |
+| `signature` | The credential is missing, malformed, or uses SigV2. |
+| `identity` | The access key has no enabled user. |
+| `policy` | The IAM policy of the signer refuses the request. |
+| `access` | The anonymous caller asks for an operation that it may not run: for example `HeadBucket`, `?location`, `?versions` or `?acl`. |
+| `head_probe` | The `HEAD /` connection probe. |
+| `router` | The router or the S3 layer refuses the shape of the request. |
+| `form_upload` | The checks of the browser form upload before it reads the file. |
+| `operation` | No earlier step refuses the request, so the S3 operation runs. |
+
+`outcome.status` is the HTTP status of the answer at that stage. It is `null` when the trace cannot know the answer. This is the case when the request reaches the operation, and when the request has a signature that the trace cannot verify; give a `user_id` for that case. `outcome.reason` is the S3 error code, the name of the request rule, the audit label or the name of the operation.
+
+**Not modelled.** The trace does not check the source of a copy or the keys of a batch delete. It does not model the lockout of a client address, the rejection of a replayed request, the maintenance gate, the backend-health gate or the write gates. It does not run the operation, so it does not know the answer of the operation itself, for example `404` for a missing object. A request that the trace sends to the stage `operation` can still fail at one of these points.
+
+The CLI command [`admission trace`](cli.md#admission-trace) sends this request. See [How to trace requests](../how-to/trace-requests.md) for examples.
 
 ## Backends
 
@@ -296,9 +345,9 @@ Legacy JSON-only import path is still supported for pre-v0.8.4 scripts.
 | `GET` | `/_/api/admin/usage/:bucket[?prefix=P]` | The usage of one bucket, or of one folder when `prefix` names it (it ends in `/`). `scan` is the newest scan of the bucket or folder: `object_count`, `logical_bytes`, `stored_bytes`, `reference_bytes`, `savings_percentage`, `estimated`, `started_at`, `scanned_at`, `age_seconds` and `job_id`. `children` holds the same figures for each folder directly below, from the same scans. `running` is the active scan of the bucket or folder, and `last_run` names its newest scan run with its status and note. Without `prefix`, the answer also has the running counter of the bucket in the fields of `GET /usage`. The request never starts a scan: a scan starts at `POST /_/api/admin/jobs` with the kind `scan` (see [Bucket scans](jobs.md#bucket-scans)). DeleteBucket removes the counter and the scans of the bucket. |
 | `GET` | `/_/api/admin/diagnostics/delta-efficiency?bucket=X&min_deltas=N` | The kept compression-health report of a bucket (when it is younger than 1 hour), the active scan of the bucket, or the failure of its newest scan. The request never starts a scan: a scan starts at `POST /_/api/admin/jobs` with the kind `scan` and `"what": "delta_efficiency"` (see [Compression-health scans](jobs.md#compression-health-scans)). `min_deltas` filters the kept report, so another value needs no new scan. Needs the jobs database |
 | `POST` | `/_/api/admin/diagnostics/delta-efficiency/verify` | Verify reconstructed objects against stored deltas |
-| `GET` | `/_/api/admin/audit[?limit=N]` | Snapshot of the in-memory audit ring, newest first. Bounded (default 500, override `DGP_AUDIT_RING_SIZE`). Each field of an entry is cut at 2048 bytes, and a cut field ends with `...(+N bytes)`, where N is the number of bytes left out. The log line has the same cut. Stdout `tracing::info!` is still the long-term audit source. |
-| `GET` | `/_/api/admin/logs[?level=&target=&q=&limit=N]` | Filtered backlog of the in-memory operational-log ring (INFO+ floor), newest first. Bounded (`DGP_LOG_RING_SIZE`, default 2000). |
-| `GET` | `/_/api/admin/logs/stream[?level=&target=&q=]` | Live tail of operational logs via server-sent events, same filters as the backlog. |
+| `GET` | `/_/api/admin/audit[?limit=N]` | Snapshot of the in-memory audit ring, newest first. The ring holds up to `DGP_AUDIT_RING_SIZE` entries (default 500). `limit` defaults to 100 and goes up to the size of the ring. The ring holds the admin actions and, from the S3 path, the events `login_failed` (a refused credential or signature, with the reason in `target`), `replay_rejected` and `public_read` (a request that an anonymous grant admitted). An entry can carry `extra`, an object of more fields: a `public_read` entry has `matched_block` and `method`. The proxy cleans every field of an entry. It cuts each field at 2048 bytes, and a cut field ends with `...(+N bytes)`, where N is the number of bytes left out. The log line has the same cut. Stdout `tracing::info!` is still the long-term audit source. |
+| `GET` | `/_/api/admin/logs[?level=&target=&q=&limit=N]` | Filtered backlog of the in-memory operational-log ring (INFO+ floor), newest first. The proxy filters the whole ring and then keeps the newest `limit` matches (default 200, at most 2000). The ring holds up to `DGP_LOG_RING_SIZE` lines (default 2000, at most 100000). The answer is `{entries, limit, truncated, last_seq}`. `truncated` is `true` when more entries matched than `limit`. `last_seq` is the `seq` of the newest line of the ring. Every entry has `seq`, a number that grows by one for each captured line, whether or not a filter lets the line through. A `level` that is not `error`, `warn`, `info`, `debug` or `trace` answers `400`. The proxy cuts the message and every string field of an entry at 2048 bytes, and a cut value ends with `...(+N bytes)`. |
+| `GET` | `/_/api/admin/logs/stream[?level=&target=&q=&after=SEQ]` | Live tail of operational logs via server-sent events, with the same filters as the backlog. Each line is an event `log` with the entry as JSON. With `after`, the stream first sends the lines of the ring with a `seq` above `after`; pass the `last_seq` of a backlog to continue it without a gap or a duplicate. When the client reads too slowly, the stream makes up the missed lines from the ring in the same way. If the ring already dropped some of those lines, the stream first sends the event `gap` with `{"from_seq", "to_seq"}`, the range of `seq` values that are lost. A `gap` event appears only when lines are lost. The event `lagged` no longer exists. A `level` that is not a level name answers `400`. |
 | `GET` | `/_/api/admin/event-outbox[?status=failed&limit=N&offset=N&sort=occurred_at&order=desc]` | Paged durable object-event outbox rows plus status counts. Each row carries `deliveries`, its per-endpoint delivery state. Delivery is background-only; delivered rows default to 24h/10,000-row retention; see [event-outbox.md](event-outbox.md). |
 | `POST` | `/_/api/admin/event-outbox/:id/requeue` | Requeue a single failed outbox row for re-delivery |
 | `POST` | `/_/api/admin/event-outbox/requeue` | Bulk-requeue failed outbox rows |
@@ -515,7 +564,7 @@ For a migration, the gate ends at the moment the bucket flips to the new backend
 | `DGP_REFERENCE_CACHE_MAX_BYTES` | 16 references of the largest size, at most the delta ceiling | Spool space of the reference files that the proxy keeps across requests and restarts. `0` keeps none. |
 | `DGP_MULTIPART_IDLE_TTL_HOURS` | `24` | Idle-TTL for incomplete multipart uploads. The periodic sweeper drops uploads with no UploadPart activity for this long (excluding uploads currently being completed). |
 | `DGP_AUDIT_RING_SIZE` | `500` | In-memory audit ring capacity. |
-| `DGP_LOG_RING_SIZE` | `2000` | In-memory operational-log ring capacity (backs the admin Logs viewer). |
+| `DGP_LOG_RING_SIZE` | `2000` | In-memory operational-log ring capacity (backs the admin Logs viewer). The largest value is `100000`; a larger value reads as `100000`. |
 | `DGP_LOG_RING_LEVEL` | `info` | Minimum severity captured into the operational-log ring/stream (`error`/`warn`/`info`/`debug`/`trace`). The ring sees only the events that the global log level lets through, so this floor can narrow the capture but not widen it. |
 | `DGP_LOG_FORMAT` | `text` | Stdout log format: `text` (human-readable) or `json` (one JSON object per line, `jq`-greppable). Startup-only. |
 | `DGP_SESSION_TTL_HOURS` | `4` | Admin session cookie lifetime. |

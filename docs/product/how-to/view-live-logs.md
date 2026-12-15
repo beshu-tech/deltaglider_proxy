@@ -17,7 +17,20 @@ In the admin UI:
 
    ![The System logs page shows a filtered log line; callout 2 marks the level, target and search filters, and callout 3 marks the Follow switch.](/_/screenshots/logs-follow.webp)
 
-Click a row to expand its structured fields.
+Click a row to expand its structured fields. The server cuts a very long message or field, and the row shows how many bytes it cut.
+
+## Read the logs over the API without a gap
+
+The admin UI does this for you. A script that follows the logs can use the same two requests. Every captured log line has a number `seq` that grows by one for each line, whether or not your filters let the line through. The backlog answers `last_seq`, the number of the newest line in the ring. When you pass it as `after` to the stream, the stream sends the lines that came after your backlog, and it sends no line twice.
+
+```bash
+curl -b cookies "https://s3.acme.example/_/api/admin/logs?level=warn&limit=50"
+curl -b cookies -N "https://s3.acme.example/_/api/admin/logs/stream?level=warn&after=4182"
+```
+
+Here `4182` stands for the `last_seq` of the first answer. The backlog also answers `truncated: true` when more lines matched than `limit`, so you know that older matches exist. If your client reads too slowly, or reconnects after a pause, the proxy makes up the lines that you missed from the ring. When the ring already dropped some of them, the stream sends one `gap` event first. Its data is `{"from_seq": 4183, "to_seq": 4200}`, the range of line numbers that are lost. Because `seq` counts every line, the range can include lines that your filters would have hidden. A request with a `level` that is not `error`, `warn`, `info`, `debug` or `trace` answers `400`.
+
+The proxy cuts the message and every text field of a log entry at 2,048 bytes, and a cut value ends with `...(+N bytes)`, where N is the number of bytes left out. The stream no longer sends a `lagged` event. A script that waited for it must now wait for `gap`.
 
 ## 2. Raise the log level to debug
 
@@ -41,7 +54,7 @@ The new level applies from the next request after the apply.
 
 The ring also has its own floor, and the default floor is `info`. To keep the debug lines in the ring, set `DGP_LOG_RING_LEVEL=debug` in the environment of the proxy and restart it. The admin UI and the YAML file cannot set the floor. The floor and the size of the ring exist only as environment variables:
 
-- `DGP_LOG_RING_SIZE` (default `2000`) sets the number of lines that the ring holds.
+- `DGP_LOG_RING_SIZE` (default `2000`, at most `100000`) sets the number of lines that the ring holds. A larger value reads as `100000`.
 - `DGP_LOG_RING_LEVEL` (default `info`) sets the lowest severity that the ring captures. The ring sees only the lines that the log level of the proxy lets through, so a ring level below the log level captures nothing more.
 
 ## The same change in YAML
@@ -92,7 +105,7 @@ The viewer reads a bounded in-memory ring on each instance, and the ring is empt
 
 ## Related
 
-- [Trace and audit requests](trace-requests.md): the audit ring (security events) and the admission-chain tracer.
+- [Trace and audit requests](trace-requests.md): the audit ring (security events) and the request tracer.
 - [Configuration reference](../reference/configuration.md#structured-logs-and-the-in-gui-log-ring): the logging environment variables.
 - [Admin API reference](../reference/admin-api.md): `GET /_/api/admin/logs` and `/_/api/admin/logs/stream`.
 - [Two ways to configure DeltaGlider](../explanation/two-ways-to-configure.md): how the admin UI and the YAML file relate.

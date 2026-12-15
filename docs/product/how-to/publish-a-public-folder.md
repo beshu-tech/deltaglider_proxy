@@ -98,7 +98,7 @@ env -i curl -sw "%{http_code}\n" -o /dev/null -X PUT \
 # 403 — anonymous writes are always denied
 ```
 
-Each anonymous request writes a line with `action=public_read` and `user=$anonymous` to the proxy log. These lines do not appear in the audit log of the admin UI.
+Each anonymous request that a public prefix admits writes a line with `action=public_read` and `user=$anonymous` to the proxy log, and the same event goes into the audit log of the admin UI. The audit entry names the matched request rule and the method in its `extra` field.
 
 ## Lock writes down
 
