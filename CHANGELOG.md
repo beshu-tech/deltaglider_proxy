@@ -301,6 +301,7 @@ Each item names the replacement. The sections below have the details.
 - **Stop Run of a replication rule no longer says that the transfers in progress finish.** The run stops in about a second and cancels the copies in transfer. The cursor is saved every few objects, so the next run checks again the objects it handled since the last save. The live counts of a rule say that they are of this instance, and that a delete is no copy.
 - **System Logs draws only the lines near the screen.** The new page put up to 2,000 lines in the page at once. The browser now skips the lines far from the screen; find in page and the open line of a row still work.
 - **A toast no longer covers the bottom bar of the new interface on a phone.** At 390 px the toast hid the view switcher and the action bar of a selection. It now rises above the bar that shows, also when the bar appears while the toast is up.
+- **Sign Out no longer leaves the first user's data in the page cache.** The config, users, jobs and logs that one admin read stayed in memory when the next user signed in without a reload. A sign-out, an expired session and a change from one identity to another now empty the whole query cache, and a sign-out also forgets the last bucket. A guard lists every module-level cache and `let` of the interface.
 
 ## v2.3.3 — 2026-11-30
 

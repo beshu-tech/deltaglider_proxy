@@ -124,7 +124,10 @@ export function disconnect() {
   activeAccessKeyId = '';
   activeSecretAccessKey = '';
   activeEndpoint = '';
-  dropClient();
+  // The last bucket of one user is no start for the next one (the name can be one the next user may not see).
+  activeBucket = '';
+  removeStorage('dg-bucket');
+  dropClient(true);
   // Remove legacy localStorage keys (migration cleanup)
   removeStorage('dg-access-key-id');
   removeStorage('dg-secret-access-key');
@@ -134,19 +137,25 @@ export function disconnect() {
 }
 
 let cachedClient: S3Client | null = null;
+/** The identity (access key and endpoint) the client signed as when it last dropped; null: none. */
+let signedAs: string | null = null;
 
 /**
  * THE way to forget the S3 client (F61, epic #146): whoever or wherever the
  * client signs as changed, so what it listed (the shared bucket list) goes
- * with it, and so do the bucket origins in the query cache (a second user
- * must not get the first user's backends and real bucket names merged into
- * the list). A guard test refuses any other reset of `cachedClient`.
+ * with it. A sign-out, or a change from one identity to another, also empties
+ * the whole query cache (config, users, jobs, logs: what one user read is not
+ * for the next). Signing in from none keeps it: nothing was read before. A
+ * guard test refuses any other reset of `cachedClient`.
  */
-function dropClient(): void {
+function dropClient(signedOut = false): void {
   forgetIdentityCaches();
   cachedClient = null;
   listBucketsShared = null;
-  queryClient.removeQueries({ queryKey: qk.backends.origins() });
+  const before = signedAs;
+  signedAs = activeAccessKeyId ? JSON.stringify([activeAccessKeyId, getEndpoint()]) : null;
+  if (signedOut || (before !== null && before !== signedAs)) queryClient.clear();
+  else queryClient.removeQueries({ queryKey: qk.backends.origins() });
 }
 
 /** The response headers in which the proxy tells a writer how it stored the object. */

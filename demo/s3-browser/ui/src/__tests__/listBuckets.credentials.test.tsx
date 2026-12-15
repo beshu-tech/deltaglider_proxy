@@ -67,7 +67,7 @@ test('only dropClient forgets the client: every credential change drops the list
   const resets = text.match(/cachedClient = null/g) ?? [];
   // The declaration `let cachedClient: S3Client | null = null;` does not match; the one reset is in dropClient.
   expect(resets).toHaveLength(1);
-  expect(text).toMatch(/function dropClient\(\)[^}]*cachedClient = null[^}]*listBucketsShared = null/s);
+  expect(text).toMatch(/function dropClient\([^)]*\)[^}]*cachedClient = null[^}]*listBucketsShared = null/s);
 });
 
 test('a user who signs in right after another never gets the first user\'s bucket origins', async () => {

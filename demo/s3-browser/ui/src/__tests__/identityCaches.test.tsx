@@ -34,34 +34,100 @@ function sources(dir: string): string[] {
   });
 }
 
-/** Module-level collections that hold no data of a signed-in user, and why. */
+/** Module-level state that holds no data of a signed-in user, and why. */
 const NOT_IDENTITY: Record<string, string> = {
   'useDirtySection.ts dirtyCounts': 'unsaved-edit counts of the open settings page',
   'useDirtySection.ts dirtyListeners': 'subscribers',
   'useDirtySection.ts applyHandlers': 'Apply callbacks of the mounted editors',
   'sectionVersionBus.ts listeners': 'subscribers',
   'hooks/useNow.ts listeners': 'subscribers',
+  'hooks/useNow.ts timer': 'the timer of the subscribers',
   'ruleUid.ts untagged': 'ids of rule objects in memory, weakly held',
-  'next/UsersPage.tsx NO_SELECTION': 'an empty read-only set',
+  'ruleUid.ts counter': 'a counter',
+  'resourcePatternRows.ts rowIdCounter': 'a counter',
+  'conditionPrefixRows.ts rowIdCounter': 'a counter',
+  'components/permissionRows.ts permissionRowIdCounter': 'a counter',
+  'components/bucketPolicyPayload.ts rowIdCounter': 'a counter',
+  'leaveGuard.ts guards': 'the leave guards of the mounted pages',
+  'sessionRelogin.ts handler': 'the mounted sign-in dialog',
+  'sessionRelogin.ts pending': 'the prompt in progress',
+  'sessionRelogin.ts declined': 'a flag, no data of a user',
+  'components/admin/useAdminGate.ts handoff': 'a gate hands over to the next gate of one navigation, and clears itself',
+  'components/admin/useAdminGate.ts signedInSide': 'a gate clears it when it unmounts, which a sign-out does',
+  's3client.ts activeBucket': 'the signed-in identity: disconnect() empties it (identityQueryCache.test.tsx)',
+  's3client.ts activeRegion': 'the signed-in identity: disconnect() keeps the proxy region, which is no user data',
+  's3client.ts activeEndpoint': 'the signed-in identity: disconnect() empties it',
+  's3client.ts activeAccessKeyId': 'the signed-in identity: disconnect() empties it',
+  's3client.ts activeSecretAccessKey': 'the signed-in identity: disconnect() empties it',
+  's3client.ts cachedClient': 'dropClient() resets it',
+  's3client.ts signedAs': 'dropClient() sets it',
+  's3client.ts listBucketsShared': 'dropClient() resets it',
 };
+
+/** The module-level state of a source: every `let`, and every lower-case collection (an UPPER_CASE one is a lookup table). */
+export function stateOf(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/^(?:export )?let (\w+)\b/gm)) out.push(m[1]);
+  for (const m of text.matchAll(/^(?:export )?const ([a-z]\w*)(?::[^=]+)? = (?:new (?:Map|Set|WeakMap|WeakSet|Array)\b|\[\s*\]|\{\s*\}|Object\.create\()/gm)) out.push(m[1]);
+  return out;
+}
+
+/** True when a registerIdentityCache(...) call of the source names `name` in its body. */
+export function emptiedOnChange(text: string, name: string): boolean {
+  for (const m of text.matchAll(/registerIdentityCache\(/g)) {
+    let depth = 0;
+    for (let i = m.index! + m[0].length - 1; i < text.length; i++) {
+      if (text[i] === '(') depth += 1;
+      else if (text[i] === ')' && --depth === 0) {
+        if (new RegExp(`\\b${name}\\b`).test(text.slice(m.index!, i))) return true;
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+test('the scan sees lets, arrays, objects and lower-case collections with arguments', () => {
+  const text = ['let a = 0;', 'export let b: X | null = null;', 'const c = new Map<string, number>();', 'const d = new Set(["x"]);', 'const e: string[] = [];', 'const f = {};', 'const G = new Set(["x"]);', 'const h = { a: 1 };', '  let inner = 1;'].join('\n');
+  expect(stateOf(text)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+  const registered = 'const memory = new Map();\nlet pending = null;\nregisterIdentityCache(() => {\n  memory.clear();\n  helper(pending);\n});\nconst other = new Map();';
+  expect([emptiedOnChange(registered, 'memory'), emptiedOnChange(registered, 'pending'), emptiedOnChange(registered, 'other')]).toEqual([true, true, false]);
+});
 
 test('every module-level cache is emptied on a change of identity, or says why it holds no user data', () => {
   const found: string[] = [];
   for (const path of sources(SRC)) {
     const text = readFileSync(path, 'utf8');
-    // A mutable collection: constructed empty (a lookup table is built from a literal).
-    for (const m of text.matchAll(/^(?:export )?(?:const|let) (\w+)(?::[^=]+)? = new (?:Map|Set|WeakMap|WeakSet)\b(?:<.*>)?\(\);?\s*$/gm)) {
-      const name = `${relative(SRC, path)} ${m[1]}`;
-      found.push(name);
-      if (NOT_IDENTITY[name]) continue;
-      expect(text, `${name} must be emptied on a change of identity`).toMatch(/registerIdentityCache\(/);
+    for (const name of stateOf(text)) {
+      const id = `${relative(SRC, path)} ${name}`;
+      found.push(id);
+      if (NOT_IDENTITY[id]) continue;
+      expect(emptiedOnChange(text, name), `${id} must be emptied by a registerIdentityCache call, or named in NOT_IDENTITY with a reason`).toBe(true);
     }
   }
-  expect(found).toEqual(expect.arrayContaining(Object.keys(NOT_IDENTITY)));
+  expect(found, 'an entry of NOT_IDENTITY names state that is gone').toEqual(expect.arrayContaining(Object.keys(NOT_IDENTITY)));
   expect(found.length).toBeGreaterThan(Object.keys(NOT_IDENTITY).length);
 });
 
-test('dropClient empties the registered caches', () => {
+test('dropClient empties the registered caches and, on a sign-out or another identity, the whole query cache', () => {
   const text = readFileSync(join(SRC, 's3client.ts'), 'utf8');
-  expect(text).toMatch(/function dropClient\(\)[^}]*forgetIdentityCaches\(\)/s);
+  expect(text).toMatch(/function dropClient\([^)]*\)[^}]*forgetIdentityCaches\(\)/s);
+  expect(text).toMatch(/function dropClient\([^)]*\)[^}]*queryClient\.clear\(\)/s);
+});
+
+test('Sign Out and an expired session end in disconnect(), the one site that empties the query cache', () => {
+  const app = readFileSync(join(SRC, 'App.tsx'), 'utf8');
+  expect(app).toMatch(/const endSession = async[\s\S]*?disconnect\(\);/);
+  expect(app).toMatch(/const handleLogout = \(\) => endSession\('sign-out'\)/);
+  expect(app).toMatch(/const handleSessionExpired = \(\) => \{[\s\S]*?void handleLogout\(\)/);
+});
+
+test('every function that changes the credentials goes through dropClient', () => {
+  const text = readFileSync(join(SRC, 's3client.ts'), 'utf8');
+  for (const fn of ['initFromSession', 'setCredentials', 'disconnect']) {
+    const body = new RegExp(`function ${fn}\\([^)]*\\)[^{]*\\{([\\s\\S]*?)\\n\\}`).exec(text)?.[1] ?? '';
+    expect(body, fn).toMatch(/dropClient\(/);
+  }
+  // disconnect() says a sign-out: it empties the cache whoever was signed in.
+  expect(text).toMatch(/function disconnect\(\)[\s\S]*?dropClient\(true\)/);
 });
