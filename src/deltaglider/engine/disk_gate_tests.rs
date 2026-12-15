@@ -223,23 +223,32 @@ const SPOOL_SITES: &[(&str, &str, Spool)] = &[
     ("src/deltaglider/range_spool.rs", "adopt", Spool::OnDisk),
 ];
 
+/// The names of the calls that take spool space.
+const ACQUIRING: &[&str] = &[
+    "spool_acquire",
+    "spool_acquire_group",
+    "spool_acquire_ungated",
+    "spool_acquire_now",
+    "spool_acquire_beside",
+    "spool_acquire_beside_mib",
+    "spool_acquire_pair_beside",
+    "reserve_beside",
+    "try_reserve",
+    "try_acquire",
+    "acquire",
+    "acquire_pair",
+    "acquire_group",
+];
+
+/// Is `call` an acquisition of spool space (on a spool, or an engine wrapper)?
+fn is_spool_acquisition(call: &crate::source_scan::ast::Call) -> bool {
+    ACQUIRING.iter().any(|n| call.named(n))
+        && (call.name.starts_with("spool_acquire")
+            || call.receiver_idents.iter().any(|i| i.starts_with("spool")))
+}
+
 /// The functions of `src/` that acquire spool space: `(file, function)`.
 fn spool_acquiring_functions() -> Vec<(String, String)> {
-    const ACQUIRING: &[&str] = &[
-        "spool_acquire",
-        "spool_acquire_group",
-        "spool_acquire_ungated",
-        "spool_acquire_now",
-        "spool_acquire_beside",
-        "spool_acquire_beside_mib",
-        "spool_acquire_pair_beside",
-        "reserve_beside",
-        "try_reserve",
-        "try_acquire",
-        "acquire",
-        "acquire_pair",
-        "acquire_group",
-    ];
     // A call on a spool (`self.spool.try_acquire(..)`, `spool().acquire(..)`)
     // or one of the engine's own wrappers. The names also mean semaphores
     // and the memory budget, so the receiver decides.
@@ -301,12 +310,22 @@ fn every_spool_acquisition_is_classified() {
             ));
             continue;
         }
-        let body = crate::source_scan::prod_fn_text(file, name);
-        let asks = body.contains("admit_new_spool_write(");
+        let source = crate::source_scan::ast::src()
+            .iter()
+            .find(|s| s.rel == *file)
+            .unwrap_or_else(|| panic!("{file} is not a source file"));
+        let asks = source
+            .prod
+            .calls
+            .iter()
+            .any(|c| source.fn_name(c.func) == *name && c.named("admit_new_spool_write"));
         match class {
-            Spool::Gated if !asks => {
-                problems.push(format!("{file}::{name} is a write and must ask the gate"))
-            }
+            // The gate runs on the fn's own path, before its first acquisition.
+            Spool::Gated => problems.extend(source.gate_problems(
+                name,
+                "admit_new_spool_write",
+                is_spool_acquisition,
+            )),
             Spool::SmallCodec | Spool::Primitive | Spool::Admitted | Spool::OnDisk if asks => {
                 problems.push(format!(
                     "{file}::{name} is {class:?} and must not ask the gate"
@@ -329,6 +348,40 @@ fn every_spool_acquisition_is_classified() {
             .count(),
         1,
         "one place asks the spool gate"
+    );
+}
+
+/// The gate guard is not fooled by a call that never runs or runs late:
+/// each fixture is a gated site with one of the faults the text count missed.
+#[test]
+fn a_spool_gate_in_a_closure_or_after_the_acquisition_is_caught() {
+    let check = |body: &str| {
+        let text = format!("impl E {{ async fn site(&self) {{ {body} }} }}");
+        crate::source_scan::ast::parse("src/x.rs", &text).gate_problems(
+            "site",
+            "admit_new_spool_write",
+            is_spool_acquisition,
+        )
+    };
+    let good = "let a = self.admit_new_spool_write(h)?; self.spool_acquire(a, 1).await;";
+    assert!(check(good).is_empty(), "{:?}", check(good));
+    let never_runs = "let ask = || self.admit_new_spool_write(h); self.spool_acquire_now(1).await;";
+    assert!(
+        check(never_runs)[0].contains("only inside a closure"),
+        "{:?}",
+        check(never_runs)
+    );
+    let late = "self.spool_acquire_now(1).await; let a = self.admit_new_spool_write(h)?;";
+    assert!(
+        check(late)[0].contains("before it calls"),
+        "{:?}",
+        check(late)
+    );
+    let absent = "self.spool_acquire_now(1).await;";
+    assert!(
+        check(absent)[0].contains("never calls"),
+        "{:?}",
+        check(absent)
     );
 }
 
@@ -406,56 +459,60 @@ fn spool_response_streams_are_made_in_one_charging_function() {
 
 /// CLASS GUARD: every client verb that STORES bytes asks the store gate (it
 /// adds the critical-disk refusal of a filesystem backend to the write
-/// gate); a verb that only deletes asks the plain write gate. The admin bulk
-/// copy and move admit their destination as a store (`copy_gates`,
-/// `move_gates`; the kinds: `the_admin_entry_checks_name_the_kind_of_their_write`).
+/// gate) on its own path, before its first read or write; a verb that only
+/// deletes asks the plain write gate. The admin bulk copy and move admit
+/// their destination as a store (`copy_gates`, `move_gates`): the answers of
+/// their routes are in `api::write_admission_tests` and
+/// `replication_target_only_test::test_admin_bulk_ops_respect_marker`.
 #[test]
 fn every_storing_verb_asks_the_store_gate_and_no_delete_does() {
-    crate::source_scan::subject::require_defined(
-        "every_storing_verb_asks_the_store_gate_and_no_delete_does",
-        &[
-            "copy::upload_part_copy",
-            "multipart::create_multipart_upload",
-            "multipart::upload_part",
-            "check_client_store_allowed",
-            "start_transfer_job",
-        ],
-    );
+    use crate::source_scan::ast::Call;
+    let source = |file: &str| {
+        crate::source_scan::ast::src()
+            .iter()
+            .find(|s| s.rel == file)
+            .unwrap_or_else(|| panic!("{file} is not a source file"))
+    };
     // A verb that stores through the engine (PutObject, CopyObject, Complete,
     // form POST, a copy-job page) needs a Store permit there (`ObjectWriteGuard::gate`);
     // these verbs write relay files before any engine store.
-    for (file, f) in [
-        ("src/s3_adapter_s3s/copy.rs", "upload_part_copy"),
-        ("src/s3_adapter_s3s/multipart.rs", "create_multipart_upload"),
-        ("src/s3_adapter_s3s/multipart.rs", "upload_part"),
-    ] {
-        let body = crate::source_scan::prod_fn_text(file, f);
-        assert!(
-            body.contains("check_client_store_allowed("),
-            "{file} {f} stores bytes and must ask check_client_store_allowed"
-        );
+    type Act = fn(&Call) -> bool;
+    let verbs: [(&str, &str, Act); 3] = [
+        ("src/s3_adapter_s3s/copy.rs", "upload_part_copy", |c| {
+            // The first read of the source.
+            c.named("head")
+        }),
+        (
+            "src/s3_adapter_s3s/multipart.rs",
+            "create_multipart_upload",
+            |c| c.named("create"),
+        ),
+        ("src/s3_adapter_s3s/multipart.rs", "upload_part", |c| {
+            c.named("ingest_part_body")
+        }),
+    ];
+    let mut problems = Vec::new();
+    for (file, f, act) in verbs {
+        problems.extend(source(file).gate_problems(f, "check_client_store_allowed", act));
     }
     for (file, f) in [
         ("src/s3_adapter_s3s/object.rs", "delete_object"),
         ("src/s3_adapter_s3s/object.rs", "delete_objects"),
         ("src/s3_adapter_s3s/bucket.rs", "delete_bucket"),
     ] {
-        let body = crate::source_scan::prod_fn_text(file, f);
-        assert!(
-            !body.contains("check_client_store_allowed("),
-            "{file} {f} frees space and must not ask the store gate"
-        );
+        let src = source(file);
+        if src
+            .prod
+            .calls
+            .iter()
+            .any(|c| src.fn_name(c.func) == f && c.named("check_client_store_allowed"))
+        {
+            problems.push(format!(
+                "{file} {f} frees space and must not ask the store gate"
+            ));
+        }
     }
-    let start = crate::source_scan::prod_fn_text("src/api/admin/objects.rs", "start_transfer_job");
-    for admission in [
-        "copy_gates(&state.s3_state, &dest)",
-        "move_gates(&state.s3_state, &dest, &source)",
-    ] {
-        assert!(
-            start.contains(admission),
-            "a copy or move job stores into its destination and must ask {admission}"
-        );
-    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// A rewrite of a passthrough object ABOVE the spool threshold takes a spool

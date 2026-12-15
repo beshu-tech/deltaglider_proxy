@@ -2478,39 +2478,6 @@ mod tests {
             }
         }
 
-        /// The kind of every admin entry check, by source: a copy or move
-        /// DESTINATION stores bytes; a move's source frees
-        /// space (so a job's disk wait lets them in). A blind `Store` there is
-        /// the 409 that the docs deny; a blind `FreesSpace` on a destination
-        /// lets copies into a held bucket.
-        #[test]
-        fn the_admin_entry_checks_name_the_kind_of_their_write() {
-            crate::source_scan::subject::require_defined(
-                "the_admin_entry_checks_name_the_kind_of_their_write",
-                &["copy_gates", "admit_admin"],
-            );
-            let flat = |f: &str| -> String {
-                crate::source_scan::prod_fn_text("src/api/admin/objects.rs", f)
-                    .split_whitespace()
-                    .collect()
-            };
-            assert!(flat("copy_gates")
-                .contains("admit_admin(s3,&[(dest,crate::maintenance::gate::WriteKind::Store)])"));
-            assert!(flat("move_gates")
-                .contains("&[(dest,WriteKind::Store),(source,WriteKind::FreesSpace)]"));
-            let start = flat("start_transfer_job");
-            assert!(start.contains("copy_gates(&state.s3_state,&dest)"));
-            assert!(start.contains("move_gates(&state.s3_state,&dest,&source)"));
-            let text = crate::source_scan::prod_text(&crate::source_scan::read(
-                "src/api/admin/objects.rs",
-            ));
-            assert_eq!(
-                text.matches("admit_admin(").count(),
-                3,
-                "the definition, copy_gates and move_gates: no admission without a named kind"
-            );
-        }
-
         /// The per-item check of a bulk delete lets a delete pass a job's disk
         /// wait: every key goes.
         #[tokio::test]

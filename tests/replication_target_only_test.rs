@@ -410,6 +410,22 @@ async fn test_admin_bulk_ops_respect_marker() {
         .unwrap()
         .contains("replication targets only"));
 
+    // Bulk move INTO the marked bucket → 403 too (the destination stores).
+    let resp = admin
+        .post(format!("{ep}/_/api/admin/jobs"))
+        .json(
+            &serde_json::json!({ "kind": "move", "params": serde_json::json!({
+            "source_bucket": "adm-src",
+            "dest_bucket": "adm-dst",
+            "dest_prefix": "",
+            "items": [{"source_key": "f.txt", "relative": "f.txt"}]
+        }) }),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 403, "bulk move into marked bucket");
+
     // Bulk move with marked SOURCE → 403 (the post-copy source deletes).
     let resp = admin
         .post(format!("{ep}/_/api/admin/jobs"))
@@ -443,6 +459,38 @@ async fn test_admin_bulk_ops_respect_marker() {
         .await
         .unwrap();
     assert_eq!(resp.status().as_u16(), 403, "bulk delete on marked bucket");
+
+    // Each refusal changed nothing: no job was queued, the source object is
+    // still there, and the marked bucket holds no copy.
+    let runs: serde_json::Value = admin
+        .get(format!("{ep}/_/api/admin/jobs/runs"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let queued: Vec<_> = runs["runs"]
+        .as_array()
+        .expect("runs")
+        .iter()
+        .filter(|r| ["copy", "move", "delete"].contains(&r["kind"].as_str().unwrap_or("")))
+        .collect();
+    assert!(queued.is_empty(), "a refused job was queued: {queued:?}");
+    assert!(client
+        .head_object()
+        .bucket("adm-src")
+        .key("f.txt")
+        .send()
+        .await
+        .is_ok());
+    assert!(client
+        .head_object()
+        .bucket("adm-dst")
+        .key("f.txt")
+        .send()
+        .await
+        .is_err());
 
     // Control: the same bulk delete on the UNMARKED bucket succeeds.
     let resp = admin

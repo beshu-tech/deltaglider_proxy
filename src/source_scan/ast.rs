@@ -88,6 +88,8 @@ pub(crate) struct Call {
     pub root_ident: Option<String>,
     /// Inside the arguments of an `assert!`-family macro.
     pub in_assert: bool,
+    /// Inside a closure body: it runs only when the closure is called.
+    pub in_closure: bool,
 }
 
 /// A field read `base.name` (not a method call).
@@ -273,6 +275,43 @@ impl Source {
             &self.fn_names[id - 1]
         }
     }
+
+    /// Why the gate of fn `func` does not guard its `acts` (empty when it
+    /// does): a call of `gate` must run on the fn's own path (not inside a
+    /// closure, which may never be called) and before the first act, in
+    /// source order. A text count sees neither.
+    pub(crate) fn gate_problems(
+        &self,
+        func: &str,
+        gate: &str,
+        is_act: impl Fn(&Call) -> bool,
+    ) -> Vec<String> {
+        let calls: Vec<&Call> = self
+            .prod
+            .calls
+            .iter()
+            .filter(|c| self.fn_name(c.func) == func)
+            .collect();
+        let rel = &self.rel;
+        let gates: Vec<&&Call> = calls.iter().filter(|c| c.named(gate)).collect();
+        let Some(first) = gates.iter().filter(|c| !c.in_closure).map(|c| c.pos).min() else {
+            return vec![if gates.is_empty() {
+                format!("{rel}::{func} never calls {gate}")
+            } else {
+                format!("{rel}::{func} calls {gate} only inside a closure that may never run")
+            }];
+        };
+        calls
+            .iter()
+            .filter(|c| is_act(c) && c.pos < first)
+            .map(|c| {
+                format!(
+                    "{rel}:{}: {func} acts ({}) before it calls {gate}",
+                    c.line, c.name
+                )
+            })
+            .collect()
+    }
 }
 
 /// Parse `text` as the production-or-test file `rel`. Fixtures of the
@@ -299,6 +338,7 @@ fn parse_as(rel: &str, text: &str, test_file: bool) -> Source {
         test_depth: usize::from(test_file),
         func: vec![0],
         assert_depth: 0,
+        closure_depth: 0,
         in_expr_path: 0,
         in_pat_path: false,
         prod: Facts::default(),
@@ -688,6 +728,8 @@ struct Collector {
     /// Stack of fn ids; the last one is the enclosing fn (0 = none).
     func: Vec<usize>,
     assert_depth: usize,
+    /// > 0 inside a closure body.
+    closure_depth: usize,
     /// > 0 while visiting the path of an `ExprPath` (recorded whole there).
     in_expr_path: usize,
     in_pat_path: bool,
@@ -926,6 +968,7 @@ impl Collector {
             root_pos: s.root_pos,
             root_ident: s.root_ident,
             in_assert: self.assert_depth > 0,
+            in_closure: self.closure_depth > 0,
         }
     }
 
@@ -1217,6 +1260,12 @@ impl<'ast> Visit<'ast> for Collector {
             self.cur().calls.push(call);
         }
         visit::visit_expr_call(self, c);
+    }
+
+    fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
+        self.closure_depth += 1;
+        visit::visit_expr_closure(self, c);
+        self.closure_depth -= 1;
     }
 
     fn visit_expr_return(&mut self, r: &'ast syn::ExprReturn) {

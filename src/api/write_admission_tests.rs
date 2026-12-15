@@ -16,6 +16,9 @@ const GIB: u64 = 1024 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gate {
     Maintenance,
+    /// A job that waits for disk space holds the bucket: a write that
+    /// stores is refused, one that frees space passes.
+    DiskWait,
     Reserved,
     Health,
     Pending,
@@ -133,6 +136,9 @@ async fn fixture(gates: &[Gate]) -> Fixture {
     }
     if on(Gate::Maintenance) {
         state.write_gate.set_busy("b");
+    }
+    if on(Gate::DiskWait) {
+        state.write_gate.hold_for_disk("b");
     }
     if on(Gate::Health) {
         let (name, def) = config.effective_backend_for_bucket("b").unwrap();
@@ -323,6 +329,7 @@ fn table() -> Vec<(Path, &'static [Gate], Answer)> {
         (S3Put, &[ReadOnly], Some(READ_ONLY)),
         (S3Put, &[TargetOnly], Some(TARGET)),
         (S3Put, &[Disk], Some(DISK)),
+        (S3Put, &[DiskWait], Some(MAINT)),
         (S3Put, &[Maintenance, TargetOnly], Some(MAINT)),
         (S3Put, &[Health, TargetOnly], Some(HEALTH)),
         // S3 DeleteObject.
@@ -334,6 +341,7 @@ fn table() -> Vec<(Path, &'static [Gate], Answer)> {
         (S3Delete, &[ReadOnly], Some(READ_ONLY)),
         (S3Delete, &[TargetOnly], Some(TARGET)),
         (S3Delete, &[Disk], None),
+        (S3Delete, &[DiskWait], None),
         // Form POST.
         (FormPost, &[], None),
         (FormPost, &[Maintenance], Some(MAINT)),
@@ -358,6 +366,7 @@ fn table() -> Vec<(Path, &'static [Gate], Answer)> {
         (AdminCopy, &[ReadOnly], Some(READ_ONLY_ADMIN)),
         (AdminCopy, &[TargetOnly], Some(TARGET_ADMIN)),
         (AdminCopy, &[Disk], Some(DISK_ADMIN)),
+        (AdminCopy, &[DiskWait], Some(MAINT_ADMIN)),
         // Before: TARGET_ADMIN.
         (AdminCopy, &[Health, TargetOnly], Some(HEALTH_ADMIN)),
         // Admin bulk move, into the gated bucket.
@@ -369,6 +378,7 @@ fn table() -> Vec<(Path, &'static [Gate], Answer)> {
         (AdminMove, &[ReadOnly], Some(READ_ONLY_ADMIN)),
         (AdminMove, &[TargetOnly], Some(TARGET_ADMIN)),
         (AdminMove, &[Disk], Some(DISK_ADMIN)),
+        (AdminMove, &[DiskWait], Some(MAINT_ADMIN)),
         // Admin bulk move, out of the gated bucket (`d` shares its disk).
         (AdminMoveSource, &[], None),
         (AdminMoveSource, &[Maintenance], Some(MAINT_ADMIN)),
@@ -378,6 +388,8 @@ fn table() -> Vec<(Path, &'static [Gate], Answer)> {
         (AdminMoveSource, &[ReadOnly], Some(READ_ONLY_ADMIN)),
         (AdminMoveSource, &[TargetOnly], Some(TARGET_ADMIN)),
         (AdminMoveSource, &[Disk], Some(DISK_ADMIN)),
+        // The source only loses bytes: a disk wait lets its deletes in.
+        (AdminMoveSource, &[DiskWait], None),
         // Admin delete job.
         (AdminDeleteJob, &[], None),
         (AdminDeleteJob, &[Maintenance], None),
@@ -386,6 +398,7 @@ fn table() -> Vec<(Path, &'static [Gate], Answer)> {
         (AdminDeleteJob, &[ReadOnly], Some(READ_ONLY_ADMIN)),
         (AdminDeleteJob, &[TargetOnly], Some(TARGET_ADMIN)),
         (AdminDeleteJob, &[Disk], None),
+        (AdminDeleteJob, &[DiskWait], None),
     ];
     // The other storing verbs answer as PutObject, the other deletes as
     // DeleteObject.
