@@ -14,6 +14,10 @@
 #   DELTAGLIDER_PROXY_BIN=target/release/deltaglider_proxy ./scripts/qa-e2e.sh
 #   QA_SPECS="qa-jobs-overview" ./scripts/qa-e2e.sh   # a subset
 #   E2E_WORKERS=2 ./scripts/qa-e2e.sh                 # two specs at once, one proxy each
+#
+# qa-jobs-runs-next runs on the DEBUG binary (DELTAGLIDER_PROXY_DEBUG_BIN, default
+# target/debug/deltaglider_proxy) when it exists: only a debug build has the stall that holds a
+# copy job between its pages. Without it the spec copies 6000 objects instead.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -41,6 +45,8 @@ fi
 LOG_BASE="${E2E_LOG_OUT:-}"
 workers="${E2E_WORKERS:-1}"
 RELEASE_BIN="${DELTAGLIDER_PROXY_BIN:-$ROOT/target/release/deltaglider_proxy}"
+# The test seams (`DGP_TEST_*`) exist in debug builds only (src/config/test_seams.rs).
+DEBUG_BIN="${DELTAGLIDER_PROXY_DEBUG_BIN:-$ROOT/target/debug/deltaglider_proxy}"
 OUT_DIR="$(mktemp -d)"
 trap 'rm -rf "$OUT_DIR"' EXIT
 
@@ -49,6 +55,10 @@ run_spec() {
   local spec="$1"
   export E2E_PROXY_PER_WORKER=1 E2E_AUTH="$(mode_for "$spec")"
   export DELTAGLIDER_PROXY_BIN="$RELEASE_BIN"
+  # A paged job that this spec stops must still run: the debug proxy waits 15 s after each page, so 501 objects (two pages) are enough.
+  if [[ "$spec" == qa-jobs-runs-next && -f "$DEBUG_BIN" ]]; then
+    export DELTAGLIDER_PROXY_BIN="$DEBUG_BIN" DGP_TEST_MAINTENANCE_OBJECT_STALL_MS=15000
+  fi
   [[ -f "$DELTAGLIDER_PROXY_BIN" ]] || { echo "error: binary not found: $DELTAGLIDER_PROXY_BIN (set DELTAGLIDER_PROXY_BIN or build --release)" >&2; exit 1; }
   # A proxy of the caller's shell must not reach the spec: the worker proxy is the only one.
   unset PLAYWRIGHT_BASE_URL

@@ -15,8 +15,10 @@ const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const SUFFIX = Date.now().toString(36);
 const JOBS = '/_/admin/jobs?ui=next';
-// Enough pages of 500 that a stop arrives while the job runs (measured: see the commit).
-const MANY = Number(process.env.QA_JOBS_RUN_OBJECTS ?? 6000);
+// A debug proxy that waits after each page (scripts/qa-e2e.sh) holds a copy of two pages (500 per page) while Stop arrives.
+// Without that wait only many pages give Stop the time.
+const STALLED = Number(process.env.DGP_TEST_MAINTENANCE_OBJECT_STALL_MS ?? 0) > 0;
+const MANY = Number(process.env.QA_JOBS_RUN_OBJECTS ?? (STALLED ? 501 : 6000));
 const BODY = Buffer.alloc(32 * 1024, 7);
 
 test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
