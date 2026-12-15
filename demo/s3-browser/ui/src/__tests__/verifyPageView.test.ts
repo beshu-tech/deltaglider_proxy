@@ -1,7 +1,7 @@
 // The words and rules of Verify the Copies (src/next/verifyPageView.ts); each text that states server behaviour names its fact.
 import { describe, expect, test } from 'vitest';
 import type { ParityFinding, ParityOutcome } from '../adminApi';
-import { fact } from '../test/serverFacts';
+import { citeProblems, fact } from '../test/serverFacts';
 import {
   actionableText,
   differenceRows,
@@ -30,6 +30,10 @@ const FACTS = {
   cap: fact('the listing stops at DGP_PARITY_MAX_OBJECTS (default one million objects)', ['replication/parity.rs', 'pub const MAX_PARITY_OBJECTS: usize = 1_000_000;']),
   head: fact('DGP_PARITY_HEAD_CONCURRENCY sets the reads at one time', ['config/tuning.rs', 'env "DGP_PARITY_HEAD_CONCURRENCY"']),
 } as const;
+
+test('the facts of the texts hold', () => {
+  expect(citeProblems(FACTS)).toEqual([]);
+});
 
 const outcome = (over: Partial<ParityOutcome> = {}): ParityOutcome => ({
   rule_name: 'r', source_bucket: 'releases', dest_bucket: 'db-archive', source_objects: 100, dest_objects: 100, matched: 100,

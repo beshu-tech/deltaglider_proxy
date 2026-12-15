@@ -20,6 +20,7 @@ import { qk } from '../queries/keys';
 import { useColors } from '../ThemeContext';
 import { useBucketOrigins } from '../queries/backends';
 import { plainError } from '../plainError';
+import { healRows, keepFailed, searchRows } from '../jobPick';
 
 const { Text } = Typography;
 
@@ -32,16 +33,9 @@ export default function BackfillMetadataModal({ open, onClose }: Props) {
   const colors = useColors();
   const qc = useQueryClient();
   const originsQuery = useBucketOrigins({ enabled: open });
-  // The server resolves `backend_name` (routes, aliases, the default).
-  const candidates = (originsQuery.data?.buckets ?? []).map((b) => ({
-    name: b.name,
-    backend: b.backend_name?.trim() || 'default',
-  }));
+  const candidates = healRows(originsQuery.data?.buckets ?? []);
   const [search, setSearch] = useState('');
-  const needle = search.trim().toLowerCase();
-  const visible = needle
-    ? candidates.filter((c) => c.name.toLowerCase().includes(needle) || c.backend.toLowerCase().includes(needle))
-    : candidates;
+  const visible = searchRows(candidates, search);
   const [selected, setSelected] = useState<string[]>([]);
   const [refreshLastModified, setRefreshLastModified] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -68,8 +62,7 @@ export default function BackfillMetadataModal({ open, onClose }: Props) {
       qc.invalidateQueries({ queryKey: qk.jobs.all() });
       // Only the buckets that failed stay selected: a second Start must not
       // send the started ones again.
-      const failed = new Set(res.errors.map((e) => e.bucket));
-      setSelected((cur) => cur.filter((b) => failed.has(b)));
+      setSelected((cur) => keepFailed(cur, res.errors));
       if (res.errors.length === 0) onClose();
     } catch (e) {
       messageApi.error(plainError(e, 'Could not start the metadata job').text);
@@ -148,7 +141,7 @@ export default function BackfillMetadataModal({ open, onClose }: Props) {
             <Text type="secondary">No bucket matches the search.</Text>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 280, overflowY: 'auto' }}>
-              {visible.map(({ name: b, backend }) => (
+              {visible.map(({ bucket: b, backend }) => (
                 <Checkbox
                   key={b}
                   aria-label={b}

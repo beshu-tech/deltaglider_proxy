@@ -27,7 +27,8 @@ import { qk } from '../queries/keys';
 import { useColors } from '../ThemeContext';
 import { useBucketOrigins } from '../queries/backends';
 import { plainError } from '../plainError';
-import { describeBucketEncryption, type ReencryptTransition } from '../bucketEncryption';
+import type { ReencryptTransition } from '../bucketEncryption';
+import { keepFailed, reencryptRows, searchRows } from '../jobPick';
 import { LinkifiedText } from './LinkifiedText';
 import { REENCRYPT_CHANGE } from '../reencryptWords';
 
@@ -56,12 +57,6 @@ const PICK_TITLE = 'Re-encrypt existing objects';
 const PICK_EXPLAIN =
   "A one-off background job rewrites each object that is not stored under its bucket's current setting (the bucket's own encryption, or its backend's). A plaintext object gets encrypted, and an object under an older key gets re-encrypted with the current key. In a bucket whose encryption is off but that can still read an older key, an encrypted object gets decrypted. Objects that already match are skipped, and the job resumes automatically if the proxy restarts.";
 
-interface PickRow {
-  bucket: string;
-  backend: string | null;
-  encryptionLabel: string;
-}
-
 export default function ReencryptProposalModal({
   open,
   transition,
@@ -75,29 +70,10 @@ export default function ReencryptProposalModal({
   const originsQuery = useBucketOrigins({ enabled: open && pickBuckets });
   const [search, setSearch] = useState('');
   const { pickRows, skippedPlaintext } = useMemo(() => {
-    const rows: PickRow[] = [];
-    let skipped = 0;
-    for (const o of originsQuery.data?.buckets ?? []) {
-      const eff = o.effective_encryption;
-      if (!eff?.reencrypt) {
-        skipped += 1;
-        continue;
-      }
-      const enc = describeBucketEncryption(eff).label;
-      rows.push({
-        bucket: o.name,
-        backend: eff.backend,
-        encryptionLabel: eff.legacy_key_id ? `${enc}, legacy key ${eff.legacy_key_id}` : enc,
-      });
-    }
+    const { rows, skipped } = reencryptRows(originsQuery.data?.buckets ?? []);
     return { pickRows: rows, skippedPlaintext: skipped };
   }, [originsQuery.data]);
-  const needle = search.trim().toLowerCase();
-  const visibleRows = needle
-    ? pickRows.filter(
-        (r) => r.bucket.toLowerCase().includes(needle) || (r.backend ?? '').toLowerCase().includes(needle)
-      )
-    : pickRows;
+  const visibleRows = searchRows(pickRows, search);
   const candidates = pickBuckets ? pickRows.map((r) => r.bucket) : buckets;
   const [selected, setSelected] = useState<string[]>(buckets);
   const [starting, setStarting] = useState(false);
@@ -138,8 +114,7 @@ export default function ReencryptProposalModal({
       qc.invalidateQueries({ queryKey: qk.jobs.all() });
       // Only the buckets that failed stay selected: a second Start must not
       // send the started ones again.
-      const failed = new Set(res.errors.map((e) => e.bucket));
-      setSelected((cur) => cur.filter((b) => failed.has(b)));
+      setSelected((cur) => keepFailed(cur, res.errors));
       if (res.errors.length === 0) onClose();
     } catch (e) {
       messageApi.error(plainError(e, 'Could not start the re-encrypt job').text);
@@ -261,7 +236,7 @@ export default function ReencryptProposalModal({
                     {r.bucket}
                   </Text>{' '}
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    on {r.backend ?? 'default'} · {r.encryptionLabel}
+                    on {r.backend} · {r.encryption}
                   </Text>
                 </Checkbox>
               ))}

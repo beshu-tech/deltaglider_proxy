@@ -19,7 +19,8 @@ import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { failureText } from './errorText';
 import { ListHead, LoadFailed } from './ListParts';
-import { classicPage, ruleHref, settingsHref } from './settingsNav';
+import { HealMetadataDialog, ReencryptBucketsDialog } from './JobStartDialogs';
+import { ruleHref, settingsHref } from './settingsNav';
 import { fieldSentence } from './usersView';
 import {
   ALL,
@@ -93,6 +94,7 @@ export function JobsList({ search, navigate, onSessionExpired }: PageProps) {
   const runs = useRunList(q.filters);
   useSessionExpiredOn(runs.error, onSessionExpired);
   const buckets = useBucketNames();
+  const [starting, setStarting] = useState<'heal' | 'reencrypt' | null>(null);
   const rows = useMemo(() => (runs.data?.pages ?? []).flatMap((p) => p.runs), [runs.data]);
   const now = runs.dataUpdatedAt || Date.now();
 
@@ -156,13 +158,16 @@ export function JobsList({ search, navigate, onSessionExpired }: PageProps) {
           />
         </BoxedGroup>
         {content}
-        <BoxedGroup level={2} title="Start a Job" caption="A job starts from the page of what it changes">
+        <BoxedGroup level={2} title="Start a Job" caption="A job on one bucket or one rule starts from its page. A job on several buckets starts here">
           <LinkRow href={settingsHref({ page: 'buckets' })} title="Buckets" subtitle="Migrate or re-encrypt a bucket from its page" />
           <LinkRow href={settingsHref({ page: 'replication' })} title="Replication Rules" subtitle="Run a rule now" />
           <LinkRow href={settingsHref({ page: 'lifecycle' })} title="Lifecycle Rules" subtitle="Run a rule now" />
-          <LinkRow href={classicPage('jobs').href} leaves={classicPage('jobs').leaves} title="Heal Metadata" subtitle="Write the proxy's metadata onto objects that lack it" />
+          <ActionRow label="Re-Encrypt Buckets…" onPress={() => setStarting('reencrypt')} />
+          <ActionRow label="Heal Metadata…" onPress={() => setStarting('heal')} />
         </BoxedGroup>
       </div>
+      {starting === 'heal' && <HealMetadataDialog onClose={() => setStarting(null)} onSessionExpired={onSessionExpired} />}
+      {starting === 'reencrypt' && <ReencryptBucketsDialog onClose={() => setStarting(null)} onSessionExpired={onSessionExpired} />}
     </>
   );
 }

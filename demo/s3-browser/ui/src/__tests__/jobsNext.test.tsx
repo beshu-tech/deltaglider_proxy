@@ -383,3 +383,18 @@ test('a run that drops out of the filtered list stays on screen while its own re
   read.answer(json(oneOff({ status: 'completed' })));
   expect(await screen.findByText('Completed')).toBeInTheDocument();
 });
+
+describe('Start a Job', () => {
+  test('Heal Metadata and Re-Encrypt Buckets open their dialogs here, and no link leaves the interface', async () => {
+    const user = userEvent.setup();
+    view();
+    const group = (await screen.findByRole('heading', { level: 2, name: 'Start a Job' })).closest('section')!;
+    expect(within(group).queryAllByRole('link').every((a) => !a.getAttribute('href')?.includes('ui=classic'))).toBe(true);
+    await user.click(within(group).getByRole('button', { name: 'Heal Metadata…' }));
+    expect(await screen.findByRole('dialog', { name: 'Heal Metadata' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(within(group).getByRole('button', { name: 'Re-Encrypt Buckets…' }));
+    expect(await screen.findByRole('dialog', { name: 'Re-Encrypt Buckets' })).toBeInTheDocument();
+  });
+});

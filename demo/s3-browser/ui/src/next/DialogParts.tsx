@@ -4,7 +4,7 @@ import { Icon } from '../kit/Icon';
 import { splitLinkSegments } from '../linkifyDocUrl';
 
 /** A server sentence with its https links as links (a new tab, so the dialog keeps its state); the rest stays text. */
-function LinkedText({ text }: { text: string }) {
+export function LinkedText({ text }: { text: string }) {
   return (
     <>
       {splitLinkSegments(text).map((seg, i) =>
