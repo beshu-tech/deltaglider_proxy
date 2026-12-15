@@ -4,7 +4,8 @@
  * audit could not read, and the reason the audit buttons are off. Kept out
  * of the component so each rule is unit-tested (verifyView.test.ts).
  */
-import type { ParityOutcome, ParityPhase, UnresolvedKey } from '../../adminApi';
+import type { ActionableSummary, ParityOutcome, ParityPhase, UnresolvedKey, Verifier } from '../../adminApi';
+import { noun } from '../../utils';
 
 /** The words of the running audit's phase (the headline of the wait panel). */
 export function verifyPhaseLabel(
@@ -146,4 +147,60 @@ export function headlineFor(o: ParityOutcome): string {
     case 'at_risk':
       return `Differences found${scoped}`;
   }
+}
+
+/** Severity of a result: the halo and the headline colour. */
+export type VerdictTone = 'green' | 'amber' | 'red' | 'blue';
+
+/**
+ * The server's `verdict` decides (safe → green, incomplete → blue, at_risk → red with a
+ * checksum mismatch, else amber); an outcome stored before the field gets the count rule.
+ */
+export function verdictTone(o: ParityOutcome): VerdictTone {
+  if (o.verdict) {
+    switch (o.verdict) {
+      case 'safe':
+        return 'green';
+      case 'incomplete':
+        return 'blue';
+      case 'at_risk':
+        return o.checksum_mismatch > 0 ? 'red' : 'amber';
+    }
+  }
+  if (o.in_sync) return 'green';
+  if (o.checksum_mismatch > 0) return 'red';
+  if (o.missing_on_dest === 0 && o.orphan_on_dest === 0 && o.unverifiable > 0) return 'blue';
+  return 'amber';
+}
+
+/** The body sentence of an outcome stored before the server wrote `verdict_summary`. */
+export function legacyBody(o: ParityOutcome): string {
+  if (o.in_sync) return `All ${o.matched.toLocaleString()} ${noun(o.matched, 'object')} match. No missing files, no extras.`;
+  const realDiffs = o.missing_on_dest + o.orphan_on_dest + o.checksum_mismatch;
+  if (realDiffs === 0) return `Nothing is missing or different, but some objects couldn't be fully verified.`;
+  return `${o.matched.toLocaleString()} of ${o.source_objects.toLocaleString()} source objects match. Some are missing or different on the destination.`;
+}
+
+/** The words of the metadata source that produced a finding. */
+export function verifierLabel(v: Verifier | undefined): string | null {
+  switch (v) {
+    case 'sha256':
+      return 'sha-256';
+    case 'etag_size':
+      return 'etag + size';
+    case 'size_only':
+      return 'size only';
+    default:
+      return null;
+  }
+}
+
+/** The clauses of the sample-scoped tally "Re-run will fix N · M need attention"; each shows only when its count is above zero. */
+export function actionableParts(a: ActionableSummary): string[] {
+  const parts: string[] = [];
+  if (a.rerun_fixes > 0) parts.push(`Re-run will fix ${a.rerun_fixes.toLocaleString()}`);
+  if (a.rerun_conditional > 0) parts.push(`${a.rerun_conditional.toLocaleString()} depend on timestamps`);
+  if (a.needs_manual > 0) parts.push(`${a.needs_manual.toLocaleString()} need attention`);
+  if (a.copy_failing > 0) parts.push(`${a.copy_failing.toLocaleString()} failing`);
+  return parts;
 }

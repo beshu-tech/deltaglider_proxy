@@ -588,3 +588,8 @@
   font-family: var(--kit-font-mono);
   font-size: 11px;
 }
+
+/* The result of an earlier audit while a new one runs: it is not live. */
+.next-dimmed {
+  opacity: 0.55;
+}

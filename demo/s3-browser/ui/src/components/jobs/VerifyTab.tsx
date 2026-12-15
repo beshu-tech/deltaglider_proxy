@@ -10,7 +10,7 @@
  * polls while a scan runs; `useStartVerify` kicks one off. No auto-run on
  * mount, and it does NOT touch the editable Definition form.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Tag, Typography } from 'antd';
 import RecordList from './RecordList';
 import {
@@ -21,10 +21,9 @@ import {
   SafetyCertificateOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
-import type { ParityFinding, ParityOutcome, ParityPhase, UnresolvedKey, Verifier } from '../../adminApi';
+import type { ParityFinding, ParityOutcome, ParityPhase, UnresolvedKey } from '../../adminApi';
 import type { PendingReverify } from '../../jobsView';
 import {
-  computeRate,
   conflictPolicyLabel,
   fixActionMeta,
   isActiveJobStatus,
@@ -33,11 +32,14 @@ import {
   stepPendingReverify,
 } from '../../jobsView';
 import {
+  actionableParts,
   auditBlockedReason,
-  displayRate,
   distinctErrors,
   headlineFor,
+  legacyBody,
   unreadCause,
+  verdictTone as toneFor,
+  verifierLabel,
   verifyPhaseLabel,
   verifyProgress,
 } from './verifyView';
@@ -50,6 +52,7 @@ import {
 } from '../../queries/jobs';
 import { useColors } from '../../ThemeContext';
 import { useTweenedCount } from '../../hooks/useTweenedCount';
+import { useObjRate } from '../../hooks/useObjRate';
 import { relativeTime, noun } from '../../utils';
 import PlainErrorAlert from '../PlainErrorAlert';
 import { plainError } from '../../plainError';
@@ -60,99 +63,6 @@ const { Text } = Typography;
 
 interface Props {
   ruleName: string;
-}
-
-/** Human label for the metadata source that produced a finding. */
-function verifierLabel(v: Verifier | undefined): string | null {
-  switch (v) {
-    case 'sha256':
-      return 'sha-256';
-    case 'etag_size':
-      return 'etag + size';
-    case 'size_only':
-      return 'size only';
-    default:
-      return null;
-  }
-}
-
-/**
- * Smoothed objects/sec from the live `scanned` count. Resets when the scan
- * stops, restarts or enters a new phase (scanned drops or goes undefined).
- * A one-second clock lets the shown rate decay while the count stands still
- * (`displayRate`), so a stalled audit does not show its old speed.
- */
-function useObjRate(scanned: number | undefined): string {
-  const prev = useRef<{ scanned: number; ts: number; rate: number | null }>({
-    scanned: 0,
-    ts: 0,
-    rate: null,
-  });
-  const [sample, setSample] = useState<{ rate: number | null; lastForward: number | null }>({
-    rate: null,
-    lastForward: null,
-  });
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  useEffect(() => {
-    if (scanned == null) {
-      prev.current = { scanned: 0, ts: 0, rate: null };
-      setSample({ rate: null, lastForward: null });
-      return;
-    }
-    const t = Date.now();
-    const p = prev.current;
-    if (scanned < p.scanned || p.ts === 0) {
-      // fresh scan, new phase, or first sample — seed, no rate yet
-      prev.current = { scanned, ts: t, rate: null };
-      setSample({ rate: null, lastForward: t });
-      return;
-    }
-    if (scanned === p.scanned) return;
-    const next = computeRate(p.rate, p.scanned, p.ts, scanned, t);
-    prev.current = { scanned, ts: t, rate: next };
-    setSample({ rate: next, lastForward: t });
-  }, [scanned]);
-
-  return displayRate(sample.rate, sample.lastForward, now);
-}
-
-/** Severity drives the halo + headline color. Driven by the server's
- *  authoritative `verdict` when present (safe→green, incomplete→blue,
- *  at_risk→red if any byte-mismatch else amber); falls back to the old
- *  count-arithmetic for pre-field outcomes so a stale row still renders. */
-type Tone = 'green' | 'amber' | 'red' | 'blue';
-
-function toneFor(o: ParityOutcome): Tone {
-  if (o.verdict) {
-    switch (o.verdict) {
-      case 'safe':
-        return 'green';
-      case 'incomplete':
-        return 'blue';
-      case 'at_risk':
-        return o.checksum_mismatch > 0 ? 'red' : 'amber';
-    }
-  }
-  // Legacy fallback (outcome serialized before `verdict` existed).
-  if (o.in_sync) return 'green';
-  if (o.checksum_mismatch > 0) return 'red';
-  if (o.missing_on_dest === 0 && o.orphan_on_dest === 0 && o.unverifiable > 0) return 'blue';
-  return 'amber';
-}
-
-/** Derived body sentence for pre-field (legacy) outcomes with no summary. */
-function legacyBody(o: ParityOutcome): string {
-  if (o.in_sync) return `All ${o.matched.toLocaleString()} ${noun(o.matched, 'object')} match. No missing files, no extras.`;
-  const realDiffs = o.missing_on_dest + o.orphan_on_dest + o.checksum_mismatch;
-  if (realDiffs === 0)
-    return `Nothing is missing or different, but some objects couldn't be fully verified.`;
-  return `${o.matched.toLocaleString()} of ${o.source_objects.toLocaleString()} source objects match. Some are missing or different on the destination.`;
 }
 
 export default function VerifyTab({ ruleName }: Props) {
@@ -1163,13 +1073,7 @@ function ActionableLine({
   outcome: ParityOutcome;
   c: ReturnType<typeof useColors>;
 }) {
-  const a = outcome.actionable;
-  const parts: string[] = [];
-  if (a.rerun_fixes > 0) parts.push(`Re-run will fix ${a.rerun_fixes.toLocaleString()}`);
-  if (a.rerun_conditional > 0)
-    parts.push(`${a.rerun_conditional.toLocaleString()} depend on timestamps`);
-  if (a.needs_manual > 0) parts.push(`${a.needs_manual.toLocaleString()} need attention`);
-  if (a.copy_failing > 0) parts.push(`${a.copy_failing.toLocaleString()} failing`);
+  const parts = actionableParts(outcome.actionable);
   if (parts.length === 0) return null;
   return (
     <div

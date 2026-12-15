@@ -37,7 +37,7 @@ import {
   type RuleKind,
 } from './rulesView';
 import { withParams } from '../nextUi';
-import { classicPage, settingsHref } from './settingsNav';
+import { settingsHref, verifyHref } from './settingsNav';
 import { fieldSentence } from './usersView';
 
 const CONFLICTS: Array<{ value: Conflict; label: string; subtitle: string }> = [
@@ -305,7 +305,7 @@ export function LifecyclePreviewDialog({ id, name, onRun, onClose, onSessionExpi
 
 const HISTORY_RUNS = 10;
 
-/** The newest runs of a rule, and the classic views that go deeper. */
+/** The newest runs of a rule, and the views that go deeper. */
 export function RuleHistoryDialog({ kind, id, name, onClose }: { kind: RuleKind; id: string; name: string; onClose: () => void }) {
   const runs = useQuery({ queryKey: [...qk.jobs.runs(id), HISTORY_RUNS], queryFn: () => getJobRuns(id, HISTORY_RUNS) });
   const list = runs.data?.runs ?? [];
@@ -321,7 +321,7 @@ export function RuleHistoryDialog({ kind, id, name, onClose }: { kind: RuleKind;
       </BoxedGroup>
       <BoxedGroup>
         <LinkRow href={withParams(settingsHref({ page: 'jobs' }), { rule: id })} title="All Runs and Failures" />
-        {kind === 'replication' && <LinkRow href={classicPage('storage/replication', { job: id, tab: 'verify' }).href} leaves={classicPage('jobs').leaves} title="Verify the Copies" />}
+        {kind === 'replication' && <LinkRow href={verifyHref(name)} title="Verify the Copies" />}
       </BoxedGroup>
     </Dialog>
   );

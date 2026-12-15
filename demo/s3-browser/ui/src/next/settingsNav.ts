@@ -16,6 +16,11 @@ export function ruleHref(kind: 'replication' | 'lifecycle', name: string): strin
   return withParams(settingsHref({ page: kind }), { rule: name });
 }
 
+/** The URL of the Verify view of one replication rule. */
+export function verifyHref(name: string): string {
+  return withParams(settingsHref({ page: 'replication' }), { verify: name });
+}
+
 /** Where "Settings" goes from the new interface: its first migrated page. */
 export const SETTINGS_HOME = settingsHref({ page: 'backends' });
 

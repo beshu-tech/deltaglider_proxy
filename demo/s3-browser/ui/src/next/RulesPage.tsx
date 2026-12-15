@@ -46,7 +46,9 @@ import {
   type RuleContext,
   type RuleKind,
 } from './rulesView';
-import { leafCaption, ruleHref, settingsHref } from './settingsNav';
+import { leafCaption, ruleHref, settingsHref, verifyHref } from './settingsNav';
+import { VerifyPage } from './VerifyPage';
+import { verifyInQuery } from './verifyPageView';
 import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
@@ -373,6 +375,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
         ...(kind === 'lifecycle' ? [{ id: 'preview', label: 'Preview…', isDisabled: !row, onAction: () => setPreview({ id, name: rule.name, run: false, rule }) }] : []),
         ...(state && (state.phase === 'unknown' || state.phase === 'lost') ? [{ id: 'check', label: 'Check Again', onAction: () => void checkAgain(rule.name) }] : []),
         { id: 'runs', label: 'Runs…', onAction: () => setHistory({ id, name: rule.name }) },
+        ...(kind === 'replication' ? [{ id: 'verify', label: 'Verify Copies…', onAction: () => navigate(verifyHref(rule.name)) }] : []),
       ],
       [
         { id: 'pause', label: row?.paused ? (kind === 'replication' && resumeAsk(rule as ReplicationRuleConfig, { on, tick, last: row.status }) ? 'Resume…' : 'Resume') : 'Pause', isDisabled: !row, onAction: () => row && pauseOrResume(rule, row) },
@@ -495,6 +498,8 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
 type RulesViewProps = { search: string; navigate: (url: string, opts?: { replace?: boolean }) => void; onSessionExpired: () => void };
 
 export function ReplicationView(props: RulesViewProps) {
+  const verify = verifyInQuery(props.search);
+  if (verify) return <VerifyPage key={verify} rule={verify} onSessionExpired={props.onSessionExpired} />;
   return <RulesView kind="replication" {...props} />;
 }
 
