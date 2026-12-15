@@ -1,31 +1,28 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { fetchLogs, streamLogs, type LogEntry, type LogFilters } from '../adminApi';
+import { fetchLogs, streamLogs, type LogEntry, type LogFilters, type LogGap } from '../adminApi';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useDocumentVisible } from '../useVisiblePolling';
-import { EMPTY_TAIL, laggedCount, MAX_LINES, withBacklog, withLines, withLoadStart, withSkipped, withUnsent, type TailState } from './logsView';
+import { EMPTY_TAIL, MAX_LINES, withBacklog, withGap, withLines, withUnsent, type TailState } from './logsView';
 
 export type StreamState = 'off' | 'connecting' | 'open' | 'broken' | 'stopped';
 
 type Action =
   | { type: 'reset' }
-  | { type: 'loadStart' }
-  | { type: 'backlog'; entries: LogEntry[] }
+  | { type: 'backlog'; entries: LogEntry[]; truncated: boolean; lastSeq: number }
   | { type: 'lines'; entries: LogEntry[] }
-  | { type: 'skipped'; n: number }
+  | { type: 'gap'; gap: LogGap }
   | { type: 'unsent'; why: string };
 
 function reduce(s: TailState, a: Action): TailState {
   switch (a.type) {
     case 'reset':
       return EMPTY_TAIL;
-    case 'loadStart':
-      return withLoadStart(s);
     case 'backlog':
-      return withBacklog(s, a.entries);
+      return withBacklog(s, a.entries, a.truncated, a.lastSeq);
     case 'lines':
       return withLines(s, a.entries);
-    case 'skipped':
-      return withSkipped(s, a.n);
+    case 'gap':
+      return withGap(s, a.gap);
     case 'unsent':
       return withUnsent(s, a.why);
   }
@@ -33,8 +30,8 @@ function reduce(s: TailState, a: Action): TailState {
 
 /**
  * The log lines of the page, held in this component only (never in a shared cache: lines can hold secrets).
- * One live stream at most, open only while Follow is on and the tab is in view; each (re)connection loads the
- * backlog again, so a gap in the stream is filled.
+ * One live stream at most, open only while Follow is on and the tab is in view. It starts after the `last_seq` of a
+ * fresh backlog, so no line is lost or shown twice; lines match by `seq`.
  */
 export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on: boolean) => void, onSessionExpired: () => void) {
   const [state, dispatch] = useReducer(reduce, EMPTY_TAIL);
@@ -48,21 +45,22 @@ export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on:
   filtersRef.current = filters;
   // A newer load or a filter change makes an older answer stale.
   const seq = useRef(0);
-  // Renders the stream lines that wait for their frame: they must be in the state before a backlog lands.
-  const flushRef = useRef<() => void>(() => {});
 
-  const load = useCallback(async () => {
+  /** Loads the backlog; returns its `last_seq`, or null when it failed. */
+  const load = useCallback(async (): Promise<number | null> => {
     const mine = ++seq.current;
-    dispatch({ type: 'loadStart' });
     setLoading(true);
     try {
       const r = await fetchLogs(filtersRef.current, MAX_LINES);
-      if (mine !== seq.current) return;
-      flushRef.current();
-      dispatch({ type: 'backlog', entries: r.entries });
-      setError(null);
+      // A newer load holds the newer answer; this `last_seq` is still a safe start for a stream, since lines match by `seq`.
+      if (mine === seq.current) {
+        dispatch({ type: 'backlog', entries: r.entries, truncated: r.truncated, lastSeq: r.last_seq });
+        setError(null);
+      }
+      return r.last_seq;
     } catch (e) {
       if (mine === seq.current) setError(e);
+      return null;
     } finally {
       if (mine === seq.current) setLoading(false);
     }
@@ -82,6 +80,8 @@ export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on:
       return;
     }
     setStream('connecting');
+    let cancelled = false;
+    let close: (() => void) | null = null;
     // A burst of lines renders once per frame, not once per line.
     let pending: LogEntry[] = [];
     let frame: number | null = null;
@@ -91,35 +91,41 @@ export function useLogTail(filters: LogFilters, follow: boolean, setFollow: (on:
       pending = [];
       if (entries.length > 0) dispatch({ type: 'lines', entries });
     };
-    flushRef.current = flush;
-    const close = streamLogs(
-      filtersRef.current,
-      (entry) => {
-        pending.push(entry);
-        frame ??= requestAnimationFrame(flush);
-      },
-      (message) => dispatch({ type: 'skipped', n: laggedCount(message) }),
-      (closed) => {
-        if (!closed) {
-          setStream('broken');
-          return;
-        }
-        setStream('stopped');
-        setFollow(false);
-        // The proxy ends the stream when the session lapses: a load then meets the 401 and signs out.
-        void load();
-      },
-      () => {
-        setStream('open');
-        void load();
-      },
-      (why) => dispatch({ type: 'unsent', why }),
-    );
+    void (async () => {
+      const last = await load();
+      if (cancelled) return;
+      if (last === null) {
+        setStream('off');
+        return;
+      }
+      close = streamLogs(filtersRef.current, last, {
+        onEntry: (entry) => {
+          pending.push(entry);
+          frame ??= requestAnimationFrame(flush);
+        },
+        onGap: (gap) => {
+          flush();
+          dispatch({ type: 'gap', gap });
+        },
+        onError: (closed) => {
+          if (!closed) {
+            setStream('broken');
+            return;
+          }
+          setStream('stopped');
+          setFollow(false);
+          // The proxy ends the stream when the session lapses: a load then meets the 401 and signs out.
+          void load();
+        },
+        onOpen: () => setStream('open'),
+        onUnsent: (why) => dispatch({ type: 'unsent', why }),
+      });
+    })();
     return () => {
-      close();
+      cancelled = true;
+      close?.();
       if (frame !== null) cancelAnimationFrame(frame);
       flush();
-      flushRef.current = () => {};
     };
   }, [key, follow, visible, load, setFollow]);
 

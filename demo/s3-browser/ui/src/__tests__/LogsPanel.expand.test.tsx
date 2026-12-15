@@ -14,6 +14,7 @@ import LogsPanel from '../components/LogsPanel';
 
 const LOGS = '/_/api/admin/logs';
 const entry: LogEntry = {
+  seq: 1,
   ts: '2026-10-30T10:00:00Z',
   level: 'WARN',
   target: 'deltaglider_proxy::api',
@@ -25,7 +26,7 @@ const entry: LogEntry = {
 // virtualizer renders rows.
 beforeEach(() => {
   mockLayout(30);
-  mockFetch().on('GET', LOGS, json({ entries: [entry], limit: 2000 }));
+  mockFetch().on('GET', LOGS, json({ entries: [entry], limit: 2000, truncated: false, last_seq: 1 }));
 });
 afterEach(() => {
   vi.restoreAllMocks();

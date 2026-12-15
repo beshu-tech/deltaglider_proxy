@@ -14,7 +14,7 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { FilterField, ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
-import { auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit, type AuditColumn } from './auditView';
+import { auditExtra, auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit, type AuditColumn } from './auditView';
 
 interface PageProps {
   search: string;
@@ -51,6 +51,7 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
   const what = (e: AuditEntry) => (
     <span className="next-lines">
       <span className="next-quiet kit-mono kit-truncate" data-truncate="" title={auditWhatTitle(e) || NO_VALUE}>{auditWhat(e) || NO_VALUE}</span>
+      {auditExtra(e).length > 0 && <span className="next-quiet kit-mono kit-truncate" data-truncate="" title={auditExtra(e).join(' · ')}>{auditExtra(e).join(' · ')}</span>}
     </span>
   );
 
@@ -105,7 +106,7 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
       <>
         <FilterField label="Filter entries" value={q} onChange={(v) => setQuery({ q: v })} />
         {rows.length === 0 ? (
-          <Placeholder icon="search" title="No Entries Match" description={`No action, user, address, bucket or path contains “${q}”`} action={<Button onPress={() => setQuery({ q: '' })}>Clear Filter</Button>} />
+          <Placeholder icon="search" title="No Entries Match" description={`No action, user, address, bucket, path or detail contains “${q}”`} action={<Button onPress={() => setQuery({ q: '' })}>Clear Filter</Button>} />
         ) : (
           <>
             <DataTable label="Audit entries" columns={columns} rows={rows} rowKey={(e) => keys.get(e) ?? e.timestamp} sort={sort} onSort={(next) => setQuery({ sort: next as typeof sort })} />

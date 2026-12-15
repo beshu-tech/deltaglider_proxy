@@ -17,6 +17,8 @@ export interface AuditEntry {
   ua: string;
   bucket: string;
   path: string;
+  /** Further fields of an event (`matched_block`, `method`); absent when empty. */
+  extra?: Record<string, string>;
 }
 
 interface AuditResponse {
@@ -26,8 +28,7 @@ interface AuditResponse {
 
 /**
  * Fetch the most-recent `limit` audit entries (newest first). The
- * server caps `limit` at 500 regardless; the ring size itself is
- * governed by `DGP_AUDIT_RING_SIZE` (default 500).
+ * server caps `limit` at the ring size (`DGP_AUDIT_RING_SIZE`, default 500).
  */
 export async function fetchAudit(limit = 100): Promise<AuditResponse> {
   return adminJson(`/api/admin/audit?limit=${encodeURIComponent(limit)}`, {

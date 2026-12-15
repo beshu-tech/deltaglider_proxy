@@ -11,11 +11,13 @@ import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 // jsdom has no EventSource: capture the tail's entry callback instead.
-const tail = vi.hoisted(() => ({ push: null as null | ((e: LogEntry) => void) }));
+const tail = vi.hoisted(() => ({ push: null as null | ((e: LogEntry) => void), gap: null as null | ((g: { from_seq: number; to_seq: number }) => void), after: undefined as number | undefined }));
 vi.mock('../adminApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../adminApi')>()),
-  streamLogs: (_f: unknown, onEntry: (e: LogEntry) => void) => {
-    tail.push = onEntry;
+  streamLogs: (_f: unknown, after: number | undefined, h: { onEntry: (e: LogEntry) => void; onGap: (g: { from_seq: number; to_seq: number }) => void }) => {
+    tail.push = h.onEntry;
+    tail.gap = h.onGap;
+    tail.after = after;
     return () => {
       tail.push = null;
     };
@@ -25,8 +27,9 @@ vi.mock('../adminApi', async (importOriginal) => ({
 import LogsPanel from '../components/LogsPanel';
 
 const LOGS = '/_/api/admin/logs';
+let nextSeq = 1;
 const line = (message: string): LogEntry => ({
-  ts: '2026-10-30T10:00:00Z', level: 'INFO', target: 'deltaglider_proxy::api', message, fields: {},
+  seq: nextSeq++, ts: '2026-10-30T10:00:00Z', level: 'INFO', target: 'deltaglider_proxy::api', message, fields: {},
 });
 
 let http: ReturnType<typeof mockFetch>;
@@ -36,7 +39,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 test('loads the backlog and refetches it on a level change', async () => {
-  http.on('GET', LOGS, json({ entries: [line('a'), line('b')], limit: 2000 }));
+  http.on('GET', LOGS, json({ entries: [line('a'), line('b')], limit: 2000, truncated: false, last_seq: 0 }));
   const user = userEvent.setup();
   renderWithQuery(<LogsPanel />);
   expect(await screen.findByText('2 lines')).toBeInTheDocument();
@@ -48,7 +51,7 @@ test('loads the backlog and refetches it on a level change', async () => {
 });
 
 test('an empty ring reads as zero lines', async () => {
-  http.on('GET', LOGS, json({ entries: [], limit: 2000 }));
+  http.on('GET', LOGS, json({ entries: [], limit: 2000, truncated: false, last_seq: 0 }));
   renderWithQuery(<LogsPanel />);
   expect(await screen.findByText('0 lines')).toBeInTheDocument();
 });
@@ -70,7 +73,7 @@ test('an expired session sends the user to sign in', async () => {
 
 test('tail lines prepend; a refetched backlog replaces them', async () => {
   let backlog = [line('a')];
-  http.on('GET', LOGS, () => json({ entries: backlog, limit: 2000 }));
+  http.on('GET', LOGS, () => json({ entries: backlog, limit: 2000, truncated: false, last_seq: 0 }));
   const user = userEvent.setup();
   renderWithQuery(<LogsPanel />);
   await screen.findByText('1 line');
@@ -88,10 +91,22 @@ test('tail lines prepend; a refetched backlog replaces them', async () => {
 
 // UX harvest C57: a search with no match showed an empty grey box only.
 test('a search with no match says so', async () => {
-  http.on('GET', LOGS, (req) => json({ entries: req.path.includes('q=') ? [] : [line('a')], limit: 2000 }));
+  http.on('GET', LOGS, (req) => json({ entries: req.path.includes('q=') ? [] : [line('a')], limit: 2000, truncated: false, last_seq: 0 }));
   const user = userEvent.setup();
   renderWithQuery(<LogsPanel />);
   expect(await screen.findByText('1 line')).toBeInTheDocument();
   await user.type(screen.getByRole('textbox', { name: 'Search message and fields' }), 'zzzz-nomatch');
   expect(await screen.findByText('No log line matches "zzzz-nomatch"')).toBeInTheDocument();
+});
+
+test('the stream starts after the last_seq of the backlog; a gap names the lost lines; a line the backlog holds is not shown twice', async () => {
+  http.on('GET', LOGS, json({ entries: [{ ...line('a'), seq: 40 }], limit: 2000, truncated: false, last_seq: 40 }));
+  const user = userEvent.setup();
+  renderWithQuery(<LogsPanel />);
+  await screen.findByText('1 line');
+  await user.click(screen.getByRole('switch', { name: 'Follow' }));
+  await waitFor(() => expect(tail.push).not.toBeNull());
+  expect(tail.after).toBe(40);
+  act(() => tail.gap!({ from_seq: 41, to_seq: 45 }));
+  expect(screen.getByText(/Lines seq 41–45 were lost/)).toBeInTheDocument();
 });

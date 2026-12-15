@@ -32,6 +32,7 @@ describe('Request Rule Tester', () => {
     anonymous_grant: null,
     per_resource_rules: false,
     listing_filtered: false,
+    outcome: { stage: 'admission', status: 403, reason: 'block-lan' },
   };
 
   test('sends the request, shows the server’s verdict and what the test does not check; Clear and a field change drop the answer', async () => {
@@ -45,9 +46,11 @@ describe('Request Rule Tester', () => {
     await user.click(screen.getByRole('button', { name: 'Test Request' }));
     const answer = screen.getByRole('status', { name: 'Test answer' });
     expect(await within(answer).findByText('Denied')).toBeInTheDocument();
-    expect(answer).toHaveTextContent('The rule block-lan denies it: 403 AccessDenied, before the signature check');
+    expect(answer).toHaveTextContent('The rule block-lan denies it');
+    expect(within(answer).getByText('Answers 403')).toBeInTheDocument();
+    expect(answer).toHaveTextContent('Decided by the request rules: block-lan');
     expect(answer).toHaveTextContent('For GET /releases/v1.zip from 203.0.113.5, not signed');
-    expect(http.callsTo('POST', '/_/api/admin/config/trace')[0].body).toEqual({ method: 'GET', path: '/releases/v1.zip', authenticated: false, source_ip: '203.0.113.5' });
+    expect(http.callsTo('POST', '/_/api/admin/config/trace')[0].body).toEqual({ method: 'GET', path: '/releases/v1.zip', source_ip: '203.0.113.5' });
     expect(screen.getByRole('heading', { name: 'Not Checked by This Test' })).toBeInTheDocument();
     // Bootstrap mode: no IAM user to choose, and no /users request.
     expect(within(screen.getByRole('combobox', { name: 'Sent as' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['Without a signature', 'With a signature (no user chosen)']);
@@ -84,6 +87,7 @@ describe('Request Rule Tester', () => {
         ...ANSWER,
         resolved: { ...ANSWER.resolved, authenticated: true, source_ip: '198.51.100.9' },
         admission: { decision: 'continue' },
+        outcome: { stage: 'policy', status: 403, reason: 'AccessDenied' },
         iam: { user: 'dana', allowed: false, stage: 'policy', reason: 'explicit_deny', action: 'read', list_scope: null, rules: [{ id: 1, effect: 'Deny', actions: ['read'], resources: ['releases/*'], conditions: null, source: { kind: 'own' } }] },
       }),
     );
@@ -98,38 +102,46 @@ describe('Request Rule Tester', () => {
     expect(await within(answer).findByText('Rules of dana')).toBeInTheDocument();
     expect(answer).toHaveTextContent('A deny rule matches; a deny wins over an allow');
     expect(answer).toHaveTextContent('Own rule');
-    expect(http.callsTo('POST', '/_/api/admin/config/trace')[0].body).toEqual({ method: 'GET', path: '/releases', authenticated: true, user_id: 7 });
+    expect(http.callsTo('POST', '/_/api/admin/config/trace')[0].body).toEqual({ method: 'GET', path: '/releases', user_id: 7 });
   });
 
-  test('IAM mode, OPTIONS signed by a user: answered before the rules, no IAM verdict on the page or in the copy', async () => {
-    http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
-    http.on('GET', '/_/api/admin/users', json([{ id: 7, name: 'dana', access_key_id: 'AKDANA', enabled: true, created_at: '', permissions: [], group_ids: [] }]));
-    http.on(
-      'POST',
-      '/_/api/admin/config/trace',
-      json({
-        ...ANSWER,
-        resolved: { ...ANSWER.resolved, method: 'OPTIONS', authenticated: true },
-        admission: { decision: 'continue' },
-        iam: { user: 'dana', allowed: true, stage: 'policy', reason: 'allow_matched', action: 'read', list_scope: null, rules: [{ id: 1, effect: 'Allow', actions: ['read'], resources: ['releases/*'], conditions: null, source: { kind: 'own' } }] },
-      }),
-    );
+  test('status null is shown as unknown: reaches the operation, never a guessed status', async () => {
+    http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: null }));
+    http.on('POST', '/_/api/admin/config/trace', json({ ...ANSWER, admission: { decision: 'continue' }, outcome: { stage: 'operation', status: null, reason: 'GetObject' } }));
     const user = userEvent.setup();
-    vi.stubGlobal('isSecureContext', true);
     screenOf(<TraceView onSessionExpired={vi.fn()} />);
-    const sender = screen.getByRole('combobox', { name: 'Sent as' });
-    await waitFor(() => expect(within(sender).getAllByRole('option').map((o) => o.textContent)).toContain('Signed by dana'));
-    await user.selectOptions(sender, 'user:7');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Method' }), 'OPTIONS');
     await user.type(screen.getByRole('textbox', { name: 'Bucket' }), 'releases');
     await user.click(screen.getByRole('button', { name: 'Test Request' }));
     const answer = screen.getByRole('status', { name: 'Test answer' });
-    expect(await within(answer).findByText('Answered before the rules')).toBeInTheDocument();
-    expect(answer).not.toHaveTextContent('Own rule');
-    expect(answer).not.toHaveTextContent('Rules of dana');
-    await user.click(screen.getByRole('button', { name: 'Copy Answer' }));
-    await waitFor(async () => expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({ admission: { decision: 'continue' } }));
-    expect(JSON.parse(await navigator.clipboard.readText())).not.toHaveProperty('iam');
+    expect(await within(answer).findByText('Reaches the operation')).toBeInTheDocument();
+    expect(answer).not.toHaveTextContent(/Answers \d/);
+  });
+
+  test('a signature the trace cannot verify is said so; a signed sender sends an Authorization header, no `authenticated`', async () => {
+    http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: null }));
+    http.on('POST', '/_/api/admin/config/trace', json({ ...ANSWER, resolved: { ...ANSWER.resolved, authenticated: true }, admission: { decision: 'continue' }, outcome: { stage: 'signature', status: null, reason: 'the trace cannot verify a signature; give a user_id' } }));
+    const user = userEvent.setup();
+    screenOf(<TraceView onSessionExpired={vi.fn()} />);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Sent as' }), 'signed');
+    await user.type(screen.getByRole('textbox', { name: 'Bucket' }), 'releases');
+    await user.click(screen.getByRole('button', { name: 'Test Request' }));
+    expect(await within(screen.getByRole('status', { name: 'Test answer' })).findByText('The test cannot verify a signature')).toBeInTheDocument();
+    const body = http.callsTo('POST', '/_/api/admin/config/trace')[0].body as Record<string, unknown>;
+    expect(body).not.toHaveProperty('authenticated');
+    expect(body.headers).toEqual({ authorization: expect.stringMatching(/^AWS4-HMAC-SHA256 Credential=/) });
+  });
+
+  test('a POST to a bucket with a Form Key sends form_key and a multipart content type', async () => {
+    http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: null }));
+    http.on('POST', '/_/api/admin/config/trace', json({ ...ANSWER, admission: { decision: 'continue' }, outcome: { stage: 'operation', status: null, reason: 'PostObject' } }));
+    const user = userEvent.setup();
+    screenOf(<TraceView onSessionExpired={vi.fn()} />);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Method' }), 'POST');
+    await user.type(screen.getByRole('textbox', { name: 'Bucket' }), 'releases');
+    await user.type(screen.getByRole('textbox', { name: 'Form Key' }), 'up/k.txt');
+    await user.click(screen.getByRole('button', { name: 'Test Request' }));
+    await within(screen.getByRole('status', { name: 'Test answer' })).findByText('Reaches the operation');
+    expect(http.callsTo('POST', '/_/api/admin/config/trace')[0].body).toEqual({ method: 'POST', path: '/releases', form_key: 'up/k.txt', headers: { 'content-type': expect.stringMatching(/^multipart\/form-data/) } });
   });
 
   test('a refused test says why; a bad address keeps the button off', async () => {
@@ -193,16 +205,25 @@ describe('System Logs', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
-  const entry = (message: string, extra: Record<string, unknown> = {}) => ({ ts: '2026-12-14T10:00:00.000001Z', level: 'WARN', target: 'deltaglider_proxy::api::auth', message, fields: extra });
+  let streamSeq = 1000;
+  const entry = (message: string, fields: Record<string, unknown> = {}, seq = ++streamSeq) => ({ seq, ts: '2026-12-14T10:00:00.000001Z', level: 'WARN', target: 'deltaglider_proxy::api::auth', message, fields });
+  // A backlog, newest first: the first message has the highest seq.
+  const backlog = (...messages: string[]) => ({ entries: messages.map((m, i) => entry(m, {}, 100 - i)), limit: 2000, truncated: false, last_seq: 100 });
   const setHidden = (h: boolean) =>
     act(() => {
       hidden = h;
       document.dispatchEvent(new Event('visibilitychange'));
     });
+  const messages = () => within(screen.getByRole('list', { name: 'Log lines' })).getAllByRole('listitem').map((li) => li.querySelector('.next-log__message bdi')?.textContent);
+  const openFollow = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
+    await waitFor(() => expect(live()).toHaveLength(1));
+    act(() => live()[0].open());
+  };
 
   test('lines render as text, newest first; nothing goes to storage', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
-    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('<img src=x onerror="alert(1)">', { key: 'AKSECRET' }), entry('older')], limit: 2000 }));
+    http.on('GET', '/_/api/admin/logs', json({ ...backlog('<img src=x onerror="alert(1)">', 'older'), entries: [entry('<img src=x onerror="alert(1)">', { key: 'AKSECRET' }, 100), entry('older', {}, 99)] }));
     screenOf(<LogsView onSessionExpired={vi.fn()} />);
     const list = await screen.findByRole('list', { name: 'Log lines' });
     const items = within(list).getAllByRole('listitem');
@@ -216,38 +237,44 @@ describe('System Logs', () => {
     setItem.mockRestore();
   });
 
-  test('Follow: one stream; its opening loads the backlog; lines go on top; a hidden tab closes it; return opens one again; unmount closes it', async () => {
-    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('from backlog')], limit: 2000 }));
+  test('a backlog the proxy cut says that older matching lines exist', async () => {
+    http.on('GET', '/_/api/admin/logs', json({ ...backlog('a'), truncated: true }));
+    screenOf(<LogsView onSessionExpired={vi.fn()} />);
+    expect(await screen.findByText(/The proxy holds older lines that match/)).toBeInTheDocument();
+  });
+
+  test('Follow: the backlog loads first, the stream starts after its last_seq; lines go on top; a gap says which lines were lost; a hidden tab closes it; return opens one again; unmount closes it', async () => {
+    http.on('GET', '/_/api/admin/logs', json(backlog('from backlog')));
     const user = userEvent.setup();
     const view = screenOf(<LogsView onSessionExpired={vi.fn()} />);
     await screen.findAllByText('from backlog');
     expect(FakeEventSource.all).toHaveLength(0);
     await user.click(screen.getByRole('switch', { name: /^Follow/ }));
-    expect(live()).toHaveLength(1);
-    expect(screen.getByText('Connecting to the live stream…')).toBeInTheDocument();
+    await waitFor(() => expect(live()).toHaveLength(1));
+    expect(live()[0].url).toContain('after=100');
+    expect(http.callsTo('GET', '/_/api/admin/logs')).toHaveLength(2);
     act(() => live()[0].open());
-    await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/logs')).toHaveLength(2));
-    act(() => live()[0].emit('log', entry('from stream')));
-    const items = () => within(screen.getByRole('list', { name: 'Log lines' })).getAllByRole('listitem');
-    await waitFor(() => expect(items()[0]).toHaveTextContent('from stream'));
-    act(() => live()[0].emit('lagged', 'dropped 7 log line(s) — consumer fell behind'));
-    expect(await screen.findByText(/The proxy skipped up to 7 lines of the live stream/)).toBeInTheDocument();
+    act(() => live()[0].emit('log', entry('from stream', {}, 101)));
+    await waitFor(() => expect(messages()[0]).toBe('from stream'));
+    act(() => live()[0].emit('gap', { from_seq: 102, to_seq: 110 }));
+    expect(await screen.findByText(/Lines seq 102–110 were lost/)).toBeInTheDocument();
+    expect(screen.queryByText(/skipped up to/)).toBeNull();
     await setHidden(true);
     expect(live()).toHaveLength(0);
     await setHidden(false);
-    expect(live()).toHaveLength(1);
+    await waitFor(() => expect(live()).toHaveLength(1));
     expect(FakeEventSource.all).toHaveLength(2);
     view.unmount();
     expect(live()).toHaveLength(0);
   });
 
   test('a stream the proxy closes turns Follow off and says why; a broken one says the browser connects again', async () => {
-    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('x')], limit: 2000 }));
+    http.on('GET', '/_/api/admin/logs', json(backlog('x')));
     const user = userEvent.setup();
     screenOf(<LogsView onSessionExpired={vi.fn()} />);
     await screen.findAllByText('x');
     const follow = screen.getByRole('switch', { name: /^Follow/ });
-    await user.click(follow);
+    await openFollow(user);
     act(() => live()[0].fail(false));
     expect(screen.getByText(/The live stream broke\. The browser connects again/)).toBeInTheDocument();
     act(() => live()[0].fail(true));
@@ -258,95 +285,91 @@ describe('System Logs', () => {
 
   test('a closed stream loads the log again, so an ended session goes to sign-in', async () => {
     let calls = 0;
-    http.on('GET', '/_/api/admin/logs', () => (++calls === 1 ? json({ entries: [entry('x')], limit: 2000 }) : json({ error: 'unauthorized' }, 401)));
+    http.on('GET', '/_/api/admin/logs', () => (++calls <= 2 ? json(backlog('x')) : json({ error: 'unauthorized' }, 401)));
     const expired = vi.fn();
     const user = userEvent.setup();
     screenOf(<LogsView onSessionExpired={expired} />);
     await screen.findAllByText('x');
-    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
+    await openFollow(user);
     act(() => live()[0].fail(true));
-    await waitFor(() => expect(expired).toHaveBeenCalled());
+    await waitFor(() => expired.mock.calls.length > 0 || Promise.reject(new Error('no sign-out yet')));
+    expect(expired).toHaveBeenCalled();
   });
 
   test('a named error event of a live stream is a line the proxy could not send, not a broken stream', async () => {
-    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('x')], limit: 2000 }));
+    http.on('GET', '/_/api/admin/logs', json(backlog('x')));
     const user = userEvent.setup();
     screenOf(<LogsView onSessionExpired={vi.fn()} />);
     await screen.findAllByText('x');
-    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
-    act(() => live()[0].open());
+    await openFollow(user);
     act(() => live()[0].serverError('serialise log: key must be a string'));
     expect(await screen.findByText('The proxy could not send 1 line of the live stream')).toBeInTheDocument();
     expect(screen.queryByText(/The live stream broke/)).toBeNull();
     expect(live()).toHaveLength(1);
   });
 
-  test('back from a hidden tab: lines from before the new backlog do not sit on top of it', async () => {
-    let calls = 0;
-    http.on('GET', '/_/api/admin/logs', () => json({ entries: ++calls < 3 ? [entry('m2'), entry('m1')] : [entry('m50'), entry('m49')], limit: 2000 }));
+  test('a browser reconnect replays lines: a line seen twice shows once, in seq order', async () => {
+    http.on('GET', '/_/api/admin/logs', json(backlog('m2', 'm1')));
     const user = userEvent.setup();
     screenOf(<LogsView onSessionExpired={vi.fn()} />);
     await screen.findAllByText('m2');
-    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
-    act(() => live()[0].open());
-    await waitFor(() => expect(calls).toBe(2));
+    await openFollow(user);
     act(() => {
-      live()[0].emit('log', entry('m3'));
-      live()[0].emit('log', entry('m4'));
+      live()[0].emit('log', entry('m3', {}, 101));
+      live()[0].emit('log', entry('m4', {}, 102));
     });
-    const messages = () => within(screen.getByRole('list', { name: 'Log lines' })).getAllByRole('listitem').map((li) => li.querySelector('.next-log__message bdi')?.textContent);
     await waitFor(() => expect(messages().slice(0, 2)).toEqual(['m4', 'm3']));
-    await setHidden(true);
-    await setHidden(false);
-    act(() => live()[0].open());
-    await waitFor(() => expect(messages()).toEqual(['m50', 'm49']));
+    act(() => {
+      live()[0].emit('log', entry('m3', {}, 101));
+      live()[0].emit('log', entry('m4', {}, 102));
+      live()[0].emit('log', entry('m5', {}, 103));
+    });
+    await waitFor(() => expect(messages()).toEqual(['m5', 'm4', 'm3', 'm2', 'm1']));
   });
 
-  test('a stream line that waits for its frame while the backlog lands shows once', async () => {
+  test('a stream line that waits for its frame while a refresh lands shows once', async () => {
     let calls = 0;
     let land: (r: Response) => void = () => {};
-    http.on('GET', '/_/api/admin/logs', () => (++calls < 2 ? json({ entries: [entry('K')], limit: 2000 }) : new Promise<Response>((r) => (land = r))));
+    http.on('GET', '/_/api/admin/logs', () => (++calls < 3 ? json(backlog('K')) : new Promise<Response>((r) => (land = r))));
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => frames.push(f));
     vi.stubGlobal('cancelAnimationFrame', () => {});
     const user = userEvent.setup();
     screenOf(<LogsView onSessionExpired={vi.fn()} />);
     await screen.findAllByText('K');
-    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
-    act(() => live()[0].open());
-    await waitFor(() => expect(calls).toBe(2));
-    act(() => live()[0].emit('log', entry('L')));
-    await act(async () => land(json({ entries: [entry('L'), entry('K')], limit: 2000 })));
+    await openFollow(user);
+    act(() => live()[0].emit('log', entry('L', {}, 101)));
+    await user.click(screen.getByRole('button', { name: /Refresh/ }));
+    await waitFor(() => expect(calls).toBe(3));
+    await act(async () => land(json({ entries: [entry('L', {}, 101), entry('K', {}, 100)], limit: 2000, truncated: false, last_seq: 101 })));
     act(() => {
       for (const f of frames.splice(0)) f(0);
     });
-    const messages = () => within(screen.getByRole('list', { name: 'Log lines' })).getAllByRole('listitem').map((li) => li.querySelector('.next-log__message bdi')?.textContent);
     await waitFor(() => expect(messages()).toEqual(['L', 'K']));
   });
 
   test('a new line equal to an older one does not remount the older row', async () => {
-    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('same')], limit: 2000 }));
+    http.on('GET', '/_/api/admin/logs', json(backlog('same')));
     const user = userEvent.setup();
     screenOf(<LogsView onSessionExpired={vi.fn()} />);
     await screen.findAllByText('same');
     const items = () => within(screen.getByRole('list', { name: 'Log lines' })).getAllByRole('listitem');
     const older = items()[0];
-    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
-    act(() => live()[0].emit('log', entry('same')));
+    await openFollow(user);
+    act(() => live()[0].emit('log', entry('same', {}, 101)));
     await waitFor(() => expect(items()).toHaveLength(2));
     expect(items()[1]).toBe(older);
   });
 
   test('lines of one burst render in one batch', async () => {
-    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('x')], limit: 2000 }));
+    http.on('GET', '/_/api/admin/logs', json(backlog('x')));
     const user = userEvent.setup();
     screenOf(<LogsView onSessionExpired={vi.fn()} />);
     await screen.findAllByText('x');
-    await user.click(screen.getByRole('switch', { name: /^Follow/ }));
-    act(() => live()[0].open());
+    await openFollow(user);
     const raf = vi.spyOn(window, 'requestAnimationFrame');
     act(() => {
-      for (let i = 0; i < 30; i += 1) live()[0].emit('log', entry(`burst ${i}`));
+      for (let i = 0; i < 30; i += 1) live()[0].emit('log', entry(`burst ${i}`, {}, 200 + i));
     });
     expect(raf).toHaveBeenCalledTimes(1);
     expect(await screen.findAllByText('burst 29')).not.toHaveLength(0);
@@ -354,7 +377,7 @@ describe('System Logs', () => {
   });
 
   test('the stream note is a live region that is there before it speaks; a field cannot reorder the line', async () => {
-    http.on('GET', '/_/api/admin/logs', json({ entries: [entry('msg \u202Eevil', { key: 'a\u202Eb' })], limit: 2000 }));
+    http.on('GET', '/_/api/admin/logs', json({ ...backlog('x'), entries: [entry('msg \u202Eevil', { key: 'a\u202Eb' }, 100)] }));
     const view = screenOf(<LogsView onSessionExpired={vi.fn()} />);
     const list = await screen.findByRole('list', { name: 'Log lines' });
     const region = view.container.querySelector('[role="status"][aria-label="Live stream"]');
@@ -366,7 +389,7 @@ describe('System Logs', () => {
   });
 
   test('the filters go to the proxy; a filter with no match says what it asked for', async () => {
-    http.on('GET', '/_/api/admin/logs', (req) => json({ entries: req.path.includes('q=') ? [] : [entry('x')], limit: 2000 }));
+    http.on('GET', '/_/api/admin/logs', (req) => json(req.path.includes('q=') ? { ...backlog(), entries: [] } : backlog('x')));
     const user = userEvent.setup();
     screenOf(<LogsView onSessionExpired={vi.fn()} />);
     await screen.findAllByText('x');

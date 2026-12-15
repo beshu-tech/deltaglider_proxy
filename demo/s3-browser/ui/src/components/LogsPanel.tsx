@@ -61,7 +61,7 @@ function levelColour(level: string): string {
 /** Stable identity of a log line across prepends (an index moves when the
  *  live tail adds lines on top). */
 function lineKey(e: LogEntry): string {
-  return `${e.ts}\u0000${e.target}\u0000${e.message}`;
+  return String(e.seq);
 }
 
 export default function LogsPanel({ onSessionExpired }: Props) {
@@ -110,11 +110,16 @@ export default function LogsPanel({ onSessionExpired }: Props) {
   const backlogAt = backlog.dataUpdatedAt;
   const backlogAtRef = useRef(backlogAt);
   backlogAtRef.current = backlogAt;
+  // The stream starts after the newest line of the backlog: no line is lost between them.
+  const lastSeqRef = useRef<number | undefined>(undefined);
+  lastSeqRef.current = backlog.data?.last_seq;
   const [tail, setTail] = useState<{ base: number; lines: LogEntry[] }>({ base: 0, lines: [] });
   const entries = useMemo(() => {
     const lines = backlog.data?.entries ?? [];
     if (tail.base !== backlogAt || tail.lines.length === 0) return lines;
-    const next = [...tail.lines, ...lines];
+    // A stream that starts after an older backlog repeats lines the newer one holds: `seq` drops them.
+    const seen = backlog.data?.last_seq ?? 0;
+    const next = [...tail.lines.filter((l) => l.seq > seen), ...lines];
     return next.length > RING_CAP ? next.slice(0, RING_CAP) : next;
   }, [backlog.data, backlogAt, tail]);
 
@@ -139,9 +144,8 @@ export default function LogsPanel({ onSessionExpired }: Props) {
     unsubRef.current = null;
     setStreamError(null);
     if (!follow || !visible) return;
-    unsubRef.current = streamLogs(
-      filters,
-      (entry) => {
+    unsubRef.current = streamLogs(filters, lastSeqRef.current, {
+      onEntry: (entry) => {
         // An entry arrived: the stream is healthy again.
         setStreamError(null);
         setTail((prev) => {
@@ -150,9 +154,9 @@ export default function LogsPanel({ onSessionExpired }: Props) {
           return { base, lines: lines.length > RING_CAP ? lines.slice(0, RING_CAP) : lines };
         });
       },
-      undefined,
-      () => setStreamError('The live log stream stopped. The proxy reconnects…'),
-    );
+      onGap: (gap) => setStreamError(`Lines seq ${gap.from_seq}–${gap.to_seq} were lost: they left the proxy’s memory before the live stream sent them`),
+      onError: () => setStreamError('The live log stream stopped. The proxy reconnects…'),
+    });
     return () => {
       unsubRef.current?.();
       unsubRef.current = null;

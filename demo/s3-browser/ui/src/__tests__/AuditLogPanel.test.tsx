@@ -30,7 +30,7 @@ test('lists the entries and filters them client-side', async () => {
   // UX harvest C41: the count is stated once.
   expect(await screen.findByText('2 entries')).toBeInTheDocument();
   expect(screen.queryByText(/Showing 2/)).toBeNull();
-  expect(http.callsTo('GET', AUDIT)[0].path).toBe('/_/api/admin/audit?limit=500');
+  expect(http.callsTo('GET', AUDIT)[0].path).toBe('/_/api/admin/audit?limit=100000');
   await user.type(screen.getByRole('textbox', { name: 'Filter audit entries' }), 'releases');
   expect(screen.getByText('1 of 2 shown')).toBeInTheDocument();
   expect(screen.queryByText('dana')).toBeNull();

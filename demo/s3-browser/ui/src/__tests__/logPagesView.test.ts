@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { AuditEntry, EventOutboxRecord, SessionSummary } from '../adminApi';
-import { auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit } from '../next/auditView';
+import { auditExtra, auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit } from '../next/auditView';
 import {
   attemptsText,
   eventLogParams,
@@ -93,6 +93,14 @@ describe('Audit log', () => {
     expect(entries.map((e) => isRefusal(e.action))).toEqual([false, true, true]);
     expect(entries.map(auditWhat)).toEqual(['bob', '', 'releases/a.zip']);
     expect(auditWhatTitle(entries[2])).toBe('releases · releases/a.zip');
+  });
+
+  test('further fields of an entry (extra) show in the title, are listed in name order and can be searched', () => {
+    const e = entry('2026-12-14T13:00:00Z', { action: 'public_read', target: 'b', extra: { method: 'GET', matched_block: 'pub-rule' } });
+    expect(auditExtra(e)).toEqual(['matched_block=pub-rule', 'method=GET']);
+    expect(auditExtra(entries[0])).toEqual([]);
+    expect(auditWhatTitle(e)).toBe('b · matched_block=pub-rule · method=GET');
+    expect(visibleAudit([...entries, e], 'pub-rule', parseAuditQuery('').sort)).toEqual([e]);
   });
 });
 

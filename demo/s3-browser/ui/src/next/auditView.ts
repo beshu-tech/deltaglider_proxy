@@ -19,9 +19,12 @@ export const auditSortValue = (sort: TableSort<AuditColumn>) => listSortValue(so
 
 const time = (e: AuditEntry) => Date.parse(e.timestamp) || 0;
 
-/** The rows to show: filtered on every field an operator pastes (action, user, address, bucket, target, path), then sorted. */
+/** The further fields of an entry as `name=value` pieces, in name order. */
+export const auditExtra = (e: AuditEntry): string[] => Object.entries(e.extra ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`);
+
+/** The rows to show: filtered on every field an operator pastes (action, user, address, bucket, target, path, further fields), then sorted. */
 export function visibleAudit(entries: AuditEntry[], q: string, sort: TableSort<AuditColumn>): AuditEntry[] {
-  const shown = filterItems(entries, q.trim(), (e) => [e.action, e.user, e.ip, e.bucket, e.target, e.path]);
+  const shown = filterItems(entries, q.trim(), (e) => [e.action, e.user, e.ip, e.bucket, e.target, e.path, ...auditExtra(e)]);
   const byTime = (a: AuditEntry, b: AuditEntry) => time(a) - time(b);
   const cmp =
     sort.column === 'action'
@@ -39,5 +42,5 @@ export const isRefusal = (action: string) => action.startsWith('login_fail') || 
 /** What the entry acted on: the path when there is one, else the target. */
 export const auditWhat = (e: AuditEntry) => e.path || e.target;
 
-/** The full text of the What cell, for its title. */
-export const auditWhatTitle = (e: AuditEntry) => (e.path && e.target ? `${e.target} · ${e.path}` : e.path || e.target);
+/** The full text of the What cell, for its title: the target and path, then the further fields. */
+export const auditWhatTitle = (e: AuditEntry) => [e.path && e.target ? `${e.target} · ${e.path}` : e.path || e.target, ...auditExtra(e)].filter(Boolean).join(' · ');

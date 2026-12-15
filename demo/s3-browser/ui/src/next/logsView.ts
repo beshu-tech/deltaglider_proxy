@@ -1,7 +1,7 @@
 // Pure logic of Settings › System Logs: the level choices, the bounded tail model, and the texts. No React, no I/O.
 import type { LogEntry } from '../adminApi';
 
-/** The most lines the page holds (the server's backlog limit, api/admin/logs.rs MAX_LIMIT). */
+/** The most lines the page holds and asks for (the server's backlog limit, api/admin/logs.rs MAX_LIMIT). */
 export const MAX_LINES = 2000;
 
 export type LevelChoice = 'all' | 'error' | 'warn' | 'info' | 'debug';
@@ -13,71 +13,55 @@ export const LEVELS: Array<{ value: LevelChoice; label: string }> = [
   { value: 'debug', label: 'Debug and above' },
 ];
 
-/** The identity of a line: two lines differ in one of these fields, or they are one line seen twice. */
-function lineKey(e: LogEntry): string {
-  return [e.ts, e.level, e.target, e.message, JSON.stringify(e.fields ?? {})].join('\u0000');
+/** A range of `seq` the proxy's ring evicted before this page read it. */
+interface Gap {
+  from: number;
+  to: number;
 }
 
 /**
- * The lines on the page, newest first: lines of the live stream (`tail`) on top of the last backlog. `dropped`: older
- * lines this page let go to stay at MAX_LINES; `skipped`: lines the proxy did not send because the page fell behind
- * (an upper bound); `unsent`: lines the proxy could not send. `since`: what came after the latest backlog request
- * started, or null when none is open; only those lines and counts outlive its answer.
+ * The lines on the page, newest first and unique by `seq` (the proxy's own order). `dropped`: older lines this page
+ * let go to stay at MAX_LINES; `truncated`: the proxy holds older lines that match and are not here; `gaps`: ranges of
+ * `seq` the proxy lost before the stream sent them; `unsent`: lines the proxy could not send; `top`: the newest `seq`
+ * this page knows.
  */
 export interface TailState {
-  backlog: LogEntry[];
-  tail: LogEntry[];
+  lines: LogEntry[];
   loaded: boolean;
   dropped: number;
-  skipped: number;
+  truncated: boolean;
+  gaps: Gap[];
   unsent: number;
-  since: { lines: number; skipped: number; unsent: number } | null;
+  top: number;
 }
 
-export const EMPTY_TAIL: TailState = { backlog: [], tail: [], loaded: false, dropped: 0, skipped: 0, unsent: 0, since: null };
+export const EMPTY_TAIL: TailState = { lines: [], loaded: false, dropped: 0, truncated: false, gaps: [], unsent: 0, top: 0 };
 
 /** The lines to show, newest first. Pure. */
 export function shownLines(s: TailState): LogEntry[] {
-  return [...s.tail, ...s.backlog];
+  return s.lines;
 }
 
-function capped(s: TailState): TailState {
-  const over = s.tail.length + s.backlog.length - MAX_LINES;
-  if (over <= 0) return s;
-  const fromBacklog = Math.min(over, s.backlog.length);
-  return {
-    ...s,
-    backlog: s.backlog.slice(0, s.backlog.length - fromBacklog),
-    tail: s.tail.slice(0, s.tail.length - (over - fromBacklog)),
-    dropped: s.dropped + over,
-  };
+/** `have` and `arrived` merged by `seq`, newest first, cut to MAX_LINES; the cut count is returned. */
+function merged(have: LogEntry[], arrived: LogEntry[]): { lines: LogEntry[]; cut: number } {
+  const bySeq = new Map<number, LogEntry>();
+  for (const e of have) bySeq.set(e.seq, e);
+  for (const e of arrived) if (!bySeq.has(e.seq)) bySeq.set(e.seq, e);
+  const lines = [...bySeq.values()].sort((a, b) => b.seq - a.seq);
+  return lines.length > MAX_LINES ? { lines: lines.slice(0, MAX_LINES), cut: lines.length - MAX_LINES } : { lines, cut: 0 };
 }
 
-/**
- * A new backlog (newest first). Only tail lines that arrived after its request started can be newer than it; older
- * ones are in it, or older than the newest MAX_LINES lines it was cut from: those go, and `dropped` counts every line
- * that leaves the page. Lines it holds leave the tail. The skip counts start again from its request. Pure.
- */
-export function withBacklog(s: TailState, backlog: LogEntry[]): TailState {
-  const held = new Set(backlog.map(lineKey));
-  const since = s.since ?? { lines: 0, skipped: 0, unsent: 0 };
-  const tail = s.tail.slice(0, since.lines).filter((e) => !held.has(lineKey(e)));
-  const next = capped({ backlog, tail, loaded: true, dropped: 0, skipped: since.skipped, unsent: since.unsent, since: null });
-  const kept = new Set(shownLines(next).map(lineKey));
-  const left = shownLines(s).filter((e) => !kept.has(lineKey(e))).length;
-  return { ...next, dropped: s.dropped + left };
+/** The backlog answer (newest first): its lines join the page, a line seen twice stays once. `lastSeq`: the ring's newest `seq`. Pure. */
+export function withBacklog(s: TailState, entries: LogEntry[], truncated: boolean, lastSeq: number): TailState {
+  const m = merged(s.lines, entries);
+  return { ...s, lines: m.lines, loaded: true, dropped: s.dropped + m.cut, truncated, top: Math.max(s.top, lastSeq) };
 }
 
-/** A backlog request starts: lines and counts from now on outlive its answer. Pure. */
-export function withLoadStart(s: TailState): TailState {
-  return { ...s, since: { lines: 0, skipped: 0, unsent: 0 } };
-}
-
-/** Lines of the live stream, in the order they arrived. Pure. */
+/** Lines of the live stream; any line the page holds is ignored. Pure. */
 export function withLines(s: TailState, arrived: LogEntry[]): TailState {
   if (arrived.length === 0) return s;
-  const since = s.since && { ...s.since, lines: s.since.lines + arrived.length };
-  return capped({ ...s, tail: [...arrived].reverse().concat(s.tail), since });
+  const m = merged(s.lines, arrived);
+  return { ...s, lines: m.lines, dropped: s.dropped + m.cut, top: Math.max(s.top, ...arrived.map((e) => e.seq)) };
 }
 
 /** A line of the live stream. Pure. */
@@ -85,48 +69,29 @@ export function withLine(s: TailState, e: LogEntry): TailState {
   return withLines(s, [e]);
 }
 
-/** The proxy skipped lines of the stream (`lagged` event). Pure. */
-export function withSkipped(s: TailState, n: number): TailState {
-  return { ...s, skipped: s.skipped + n, since: s.since && { ...s.since, skipped: s.since.skipped + n } };
+/** A `gap` event: lines from `from_seq` to `to_seq` are gone. Lines up to `top` the page already read are no loss. Pure. */
+export function withGap(s: TailState, gap: { from_seq: number; to_seq: number }): TailState {
+  const from = Math.max(gap.from_seq, s.top + 1);
+  if (from > gap.to_seq) return s;
+  return { ...s, gaps: [...s.gaps, { from, to: gap.to_seq }], top: gap.to_seq };
 }
 
 /** The proxy could not send a line (`error` event; its text names why). Pure. */
 export function withUnsent(s: TailState, _why: string): TailState {
-  return { ...s, unsent: s.unsent + 1, since: s.since && { ...s.since, unsent: s.since.unsent + 1 } };
-}
-
-/** The count of a `lagged` event ("dropped 12 log line(s) — consumer fell behind"); 0 when it names none. Pure. */
-export function laggedCount(message: string): number {
-  const m = /(\d+)/.exec(message);
-  return m ? Number(m[1]) : 0;
+  return { ...s, unsent: s.unsent + 1 };
 }
 
 /** The notes under the list: how many lines, and every line the page does not show. Pure. */
 export function countText(s: TailState): string[] {
   const n = shownLines(s).length;
   const out = [`${n} ${n === 1 ? 'line' : 'lines'}, newest first`];
+  if (s.truncated) out.push(`The proxy holds older lines that match: this page loads the newest ${MAX_LINES}. Narrow the filters to reach them`);
   if (s.dropped > 0) {
-    out.push(`${s.dropped} older ${s.dropped === 1 ? 'line' : 'lines'} left this page: it keeps the newest ${MAX_LINES}, and a refresh keeps only lines among the newest ${MAX_LINES} in the proxy’s memory`);
+    out.push(`${s.dropped} older ${s.dropped === 1 ? 'line' : 'lines'} left this page: it keeps the newest ${MAX_LINES}, and a refresh loads the newest ${MAX_LINES} lines that match`);
   }
-  if (s.skipped > 0) {
-    out.push(`The proxy skipped up to ${s.skipped} ${s.skipped === 1 ? 'line' : 'lines'} of the live stream because this page fell behind. It counts lines before the filters. Refresh loads them while they are among the newest ${MAX_LINES} lines in the proxy’s memory`);
-  }
+  for (const g of s.gaps) out.push(`Lines seq ${g.from}–${g.to} were lost: they left the proxy’s memory before the live stream sent them`);
   if (s.unsent > 0) out.push(`The proxy could not send ${s.unsent} ${s.unsent === 1 ? 'line' : 'lines'} of the live stream`);
   return out;
-}
-
-/** Row ids for a list: each line object gets one at its first sight and keeps it, so an equal newer line never takes an older row's id. */
-export function rowIds(): (e: LogEntry) => number {
-  const ids = new WeakMap<LogEntry, number>();
-  let next = 0;
-  return (e) => {
-    let id = ids.get(e);
-    if (id === undefined) {
-      id = next++;
-      ids.set(e, id);
-    }
-    return id;
-  };
 }
 
 /** The text of a field value, as the proxy wrote it. Pure. */
@@ -153,7 +118,7 @@ export function emptyText(level: LevelChoice, module: string, search: string): {
     module && `module “${module}”`,
     level !== 'all' && `level ${LEVELS.find((l) => l.value === level)?.label.toLowerCase()}`,
   ].filter(Boolean);
-  return { title: 'No Lines Match', description: `No line among the newest ${MAX_LINES} in the proxy’s memory matches ${filters.join(', ')}` };
+  return { title: 'No Lines Match', description: `No line in the proxy’s memory matches ${filters.join(', ')}` };
 }
 
 /** What the stream state means for the reader. Pure. */
@@ -162,7 +127,7 @@ export function streamText(state: 'off' | 'connecting' | 'open' | 'broken' | 'st
     case 'connecting':
       return 'Connecting to the live stream…';
     case 'broken':
-      return 'The live stream broke. The browser connects again, and the page then loads the lines it missed';
+      return 'The live stream broke. The browser connects again, and the proxy then sends the lines it missed';
     case 'stopped':
       return 'The proxy closed the live stream. Follow is off: sign in again if your session ended, then turn it on';
     default:
@@ -172,4 +137,4 @@ export function streamText(state: 'off' | 'connecting' | 'open' | 'broken' | 'st
 
 /** The facts under the page title. */
 export const LOGS_CAPTION =
-  'Lines of this instance only, kept in its memory: the newest 2000 by default (DGP_LOG_RING_SIZE), at info and above by default (DGP_LOG_RING_LEVEL), and never more than the proxy’s own log level lets through. The page loads and searches the newest 2000 lines of it. A restart clears them. Lines show as the proxy wrote them: they can name buckets, keys, client addresses and access key ids';
+  'Lines of this instance only, kept in its memory: the newest 2000 by default (DGP_LOG_RING_SIZE), at info and above by default (DGP_LOG_RING_LEVEL), and never more than the proxy’s own log level lets through. The page searches all of them and loads the newest 2000 that match. A restart clears them. Lines show as the proxy wrote them: they can name buckets, keys, client addresses and access key ids';

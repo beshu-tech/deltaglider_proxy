@@ -14,7 +14,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../adminApi', () => ({
   fetchLogs: async () => {
     api.backlogs++;
-    return { entries: [], limit: 1000 };
+    return { entries: [], limit: 1000, truncated: false, last_seq: 0 };
   },
   streamLogs: () => {
     api.opened++;
