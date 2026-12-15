@@ -2,12 +2,17 @@
 import { ADMIN_IA, type SidebarEntry } from '../components/adminNavigation';
 import type { SwitcherView } from '../kit/Shell';
 import type { TreeGroup } from '../kit/SidebarTree';
-import { settingsPath, settingsRoute, withClassicFlag, withNextFlag, type SettingsRoute } from '../nextUi';
+import { settingsPath, settingsRoute, withClassicFlag, withNextFlag, withParams, type SettingsRoute } from '../nextUi';
 import { buildViewUrl } from '../urlState';
 
 /** The URL of a Settings page of the new interface. */
 export function settingsHref(route: SettingsRoute): string {
   return withNextFlag(buildViewUrl('admin', settingsPath(route)));
+}
+
+/** The URL that opens one rule of the Replication or Lifecycle page. */
+export function ruleHref(kind: 'replication' | 'lifecycle', name: string): string {
+  return withParams(settingsHref({ page: kind }), { rule: name });
 }
 
 /** Where "Settings" goes from the new interface: its first migrated page. */

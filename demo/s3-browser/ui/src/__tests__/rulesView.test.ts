@@ -23,6 +23,8 @@ import {
   replicationRunAsk,
   renameBlock,
   resumeAsk,
+  ruleInQuery,
+  missingRuleText,
   ruleState,
   runBlock,
   runLabel,
@@ -384,4 +386,18 @@ test('every server fact drives a text test, or says why no text states it', () =
 
 test('every cite of a server fact names code that holds its token', () => {
   expect(citeProblems(FACTS)).toEqual([]);
+});
+
+describe('rulesView: the rule of a URL', () => {
+  test('?rule= names it; an old ?job=<kind>:<rule> names it for its own kind only', () => {
+    expect(ruleInQuery('?ui=next&rule=nightly', 'replication')).toBe('nightly');
+    expect(ruleInQuery('?job=replication%3Anightly', 'replication')).toBe('nightly');
+    expect(ruleInQuery('?job=replication%3Anightly', 'lifecycle')).toBeNull();
+    expect(ruleInQuery('?job=replication%3Anightly%233', 'replication')).toBeNull();
+    expect(ruleInQuery('?job=maintenance%3A7', 'replication')).toBeNull();
+    expect(ruleInQuery('', 'lifecycle')).toBeNull();
+  });
+  test('a missing rule is said plainly', () => {
+    expect(missingRuleText('lifecycle', 'gone')).toBe('No lifecycle rule is named “gone”. It was renamed or deleted, or the link is wrong');
+  });
 });

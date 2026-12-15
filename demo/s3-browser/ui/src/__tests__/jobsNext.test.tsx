@@ -164,9 +164,9 @@ test('a run that no read finds is "no longer listed", never completed', async ()
   expect(screen.queryByText(/Completed/)).toBeNull();
 });
 
-test('an old link to a rule lists the runs of that rule', async () => {
+test('an old link to a rule opens that rule on its page', async () => {
   const navigate = view('?job=replication%3Anightly');
-  await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/jobs?ui=next&rule=replication%3Anightly', { replace: true }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/storage/replication?ui=next&rule=nightly', { replace: true }));
 });
 
 /** A settled page renders no more while 30 tasks run; a render loop renders in each (no clock: a count of tasks). */

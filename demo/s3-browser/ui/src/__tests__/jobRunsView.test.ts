@@ -8,7 +8,7 @@ import {
   failuresCaption,
   jobsParams,
   kindChoices,
-  oldRuleFilter,
+  oldRuleLink,
   parseJobsQuery,
   removeAsk,
   RETENTION_NOTE,
@@ -261,7 +261,7 @@ describe('Stop confirmation: true in every branch', () => {
   test(`a rule run uses the reviewed rule texts (${FACTS.killRepl.says}; ${FACTS.killLc.says})`, () => {
     const r = ask(run({ kind: 'replication', id: 'replication:nightly#4', job_id: 'replication:nightly', run_id: 4 }));
     expect(r.title).toBe('Stop the Run of nightly?');
-    expect(r.text).toMatch(/the next run goes on from where it stopped$/);
+    expect(r.text).toMatch(/A copy in transfer is cancelled, not finished\..*the next run goes on from where it stopped/);
     const l = ask(run({ kind: 'lifecycle', id: 'lifecycle:logs#2', job_id: 'lifecycle:logs', run_id: 2 }));
     expect(l.text).toMatch(/The run stops at the next object\. What it did stays, and the next run starts again from the first object/);
   });
@@ -281,11 +281,11 @@ describe('records and links', () => {
     expect(splitRunId('replication:a#b')).toEqual({ jobId: 'replication:a#b', runId: null });
   });
 
-  test('an old rule link becomes the rule filter (the runs of that rule); a run link does not', () => {
-    expect(oldRuleFilter('replication:nightly')).toBe('replication:nightly');
-    expect(oldRuleFilter('lifecycle:logs')).toBe('lifecycle:logs');
-    expect(oldRuleFilter('replication:nightly#3')).toBeNull();
-    expect(oldRuleFilter('maintenance:7')).toBeNull();
+  test('an old rule link names the rule to open; a run link and a one-off do not', () => {
+    expect(oldRuleLink('replication:nightly')).toEqual({ kind: 'replication', rule: 'nightly' });
+    expect(oldRuleLink('lifecycle:logs')).toEqual({ kind: 'lifecycle', rule: 'logs' });
+    expect(oldRuleLink('replication:nightly#3')).toBeNull();
+    expect(oldRuleLink('maintenance:7')).toBeNull();
   });
 
   test(`Remove goes only to a one-off id: on a rule id the same verb deletes the rule (${FACTS.removeRoute.says})`, () => {

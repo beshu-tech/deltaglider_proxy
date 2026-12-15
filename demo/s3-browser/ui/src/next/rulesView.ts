@@ -556,6 +556,22 @@ export function previewEffect(p: LifecyclePreview): Effect & { shown: number; to
   return { lines, destructive, shown: p.candidates.length, total: p.objects_affected };
 }
 
+/** The rule that a Replication or Lifecycle URL names: `?rule=<name>`, or an old `?job=<kind>:<name>` of this kind. Pure. */
+export function ruleInQuery(search: string, kind: RuleKind): string | null {
+  const q = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const named = q.get('rule');
+  if (named) return named;
+  const old = q.get('job');
+  const idx = old ? old.indexOf(':') : -1;
+  if (!old || idx <= 0 || old.includes('#') || old.slice(0, idx) !== kind) return null;
+  return old.slice(idx + 1) || null;
+}
+
+/** The words of the notice for a URL that names a rule the proxy does not have. */
+export function missingRuleText(kind: RuleKind, name: string): string {
+  return `No ${kind} rule is named “${name}”. It was renamed or deleted, or the link is wrong`;
+}
+
 /** What Stop Run does (replication keeps its cursor, lifecycle drops it). Server: jobs.rs kill_run, replication/worker/driver.rs drive_walk. */
 export function stopText(kind: RuleKind): string {
   return kind === 'replication'

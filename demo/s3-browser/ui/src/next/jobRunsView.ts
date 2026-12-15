@@ -322,11 +322,11 @@ export function splitRunId(id: string): { jobId: string; runId: number | null } 
   return Number.isInteger(runId) && runId > 0 ? { jobId: id.slice(0, hash), runId } : { jobId: id, runId: null };
 }
 
-/** An old link to a rule (`jobs?job=replication:r1`): the rule filter that lists its runs, or null. */
-export function oldRuleFilter(job: string): string | null {
+/** An old link to a rule (`jobs?job=replication:r1`): the kind and name of the rule it opens, or null. */
+export function oldRuleLink(job: string): { kind: 'replication' | 'lifecycle'; rule: string } | null {
   if (job.includes('#')) return null;
-  const sub = parseJobId(job)?.subsystem;
-  return sub === 'replication' || sub === 'lifecycle' ? job : null;
+  const p = parseJobId(job);
+  return p && (p.subsystem === 'replication' || p.subsystem === 'lifecycle') ? { kind: p.subsystem, rule: p.key } : null;
 }
 
 /** The runs the proxy keeps per rule (rules.rs:104). */

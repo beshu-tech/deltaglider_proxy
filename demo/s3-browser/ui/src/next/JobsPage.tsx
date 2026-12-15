@@ -19,7 +19,7 @@ import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { failureText } from './errorText';
 import { ListHead, LoadFailed } from './ListParts';
-import { classicPage, settingsHref } from './settingsNav';
+import { classicPage, ruleHref, settingsHref } from './settingsNav';
 import { fieldSentence } from './usersView';
 import {
   ALL,
@@ -34,7 +34,7 @@ import {
   kindChoices,
   parseJobsQuery,
   removeAsk,
-  oldRuleFilter,
+  oldRuleLink,
   RETENTION_NOTE,
   ruleFilterText,
   runActions,
@@ -89,17 +89,18 @@ function RunSummary({ run, now }: { run: RunEntry; now: number }) {
 /** Settings › Jobs: every run of this instance (rule runs and one-off jobs), with filters; a run opens its detail. */
 export function JobsList({ search, navigate, onSessionExpired }: PageProps) {
   const q = parseJobsQuery(search);
-  const oldRule = q.job ? oldRuleFilter(q.job) : null;
+  const oldRule = q.job ? oldRuleLink(q.job) : null;
   const runs = useRunList(q.filters);
   useSessionExpiredOn(runs.error, onSessionExpired);
   const buckets = useBucketNames();
   const rows = useMemo(() => (runs.data?.pages ?? []).flatMap((p) => p.runs), [runs.data]);
   const now = runs.dataUpdatedAt || Date.now();
 
-  // An old link to a rule (`jobs?job=replication:<rule>`) lists the runs of that rule.
+  // An old link to a rule (`jobs?job=replication:<rule>`) opens that rule on its page.
+  const oldHref = oldRule ? ruleHref(oldRule.kind, oldRule.rule) : null;
   useEffect(() => {
-    if (oldRule) navigate(withParams(LIST_HREF, jobsParams({ filters: { rule: oldRule }, job: null })), { replace: true });
-  }, [oldRule, navigate]);
+    if (oldHref) navigate(oldHref, { replace: true });
+  }, [oldHref, navigate]);
   if (oldRule) return null;
 
   const go = (next: Partial<JobsQuery>, replace = true) => navigate(withParams(LIST_HREF, jobsParams({ ...q, ...next })), { replace });

@@ -12,6 +12,7 @@ import { Button } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
+import { Banner } from '../kit/Shell';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
@@ -25,10 +26,12 @@ import {
   lastRunText,
   lifecycleSummary,
   liveCopiesText,
+  missingRuleText,
   nextRunLine,
   pauseText,
   peerRunsText,
   renameBlock,
+  ruleInQuery,
   replicationRunAsk,
   replicationSummary,
   resumeAsk,
@@ -43,7 +46,7 @@ import {
   type RuleContext,
   type RuleKind,
 } from './rulesView';
-import { leafCaption, settingsHref } from './settingsNav';
+import { leafCaption, ruleHref, settingsHref } from './settingsNav';
 import { EditGoneError, ListChangedError, sectionListTarget, throwIfRefused, writeList } from './settingWrite';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
@@ -132,7 +135,7 @@ function useStorageSection(onSessionExpired: () => void) {
 }
 
 /** Settings › Replication or › Lifecycle: the switch and tick of the kind, and its rules with their runs. */
-function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpired: () => void }) {
+function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKind; search: string; navigate: (url: string, opts?: { replace?: boolean }) => void; onSessionExpired: () => void }) {
   const t = TEXT[kind];
   const toast = useToast();
   const qc = useQueryClient();
@@ -360,7 +363,7 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
     const stoppable = row?.status === 'running' ? row.run_id : undefined;
     return [
       [
-        { id: 'edit', label: 'Edit Rule…', onAction: () => setEdit({ held: rule }) },
+        { id: 'edit', label: 'Edit Rule…', onAction: () => navigate(ruleHref(kind, rule.name)) },
         { id: 'duplicate', label: 'Duplicate Rule…', onAction: () => setEdit({ held: null, start: duplicateOf(rule, rules) }) },
       ],
       [
@@ -394,7 +397,11 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
     );
   };
 
-  const held = edit?.held ?? null;
+  // A rule named in the URL opens its editor; Add and Duplicate are local.
+  const wanted = ruleInQuery(search, kind);
+  const urlRule = wanted ? (rules.find((r) => r.name === wanted) ?? null) : null;
+  const editing: Edit = edit ?? (urlRule ? { held: urlRule } : null);
+  const held = editing?.held ?? null;
   const saveRule = async (rule: Rule) => {
     // The jobs row can be a poll old: read it again right before the save.
     if (held && held.name !== rule.name) {
@@ -402,14 +409,20 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
       if (block) throw new Error(block);
     }
     await saveInDialog((cur) => withRule(cur, held, rule), held ? `Rule ${rule.name} saved` : `Rule ${rule.name} added`);
-    setEdit(null);
+    closeEdit();
   };
-  const closeEdit = () => setEdit(null);
+  const closeEdit = () => {
+    setEdit(null);
+    if (wanted) navigate(settingsHref({ page: kind }), { replace: true });
+  };
   const editCtx = ctxOf(held?.name ?? null);
   return (
     <>
       <WriteBanner page={page} />
       {heading}
+      {wanted && !urlRule && (
+        <Banner action={<Button onPress={() => navigate(settingsHref({ page: kind }), { replace: true })}>Show All Rules</Button>}>{missingRuleText(kind, wanted)}</Banner>
+      )}
       <BoxedGroup>
         <SwitchRow title={t.switchTitle} subtitle={switchSetting.value ? t.switchOn : t.switchOff} isSelected={switchSetting.value} isPending={switchSetting.isPending} status={switchSetting.status} onChange={setSwitch} />
         <ButtonRow title={t.tickTitle} subtitle={<code className="kit-mono">{rawTick}{tick !== rawTick.trim() ? ` (the proxy uses ${tick})` : ''}</code>} onPress={() => setTickOpen(true)} />
@@ -431,11 +444,11 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
         With several proxy instances and no coordination bucket, each instance runs the rules on its own, and Pause, Resume and Stop Run act on this proxy instance only
       </p>
 
-      {edit && kind === 'replication' && (
-        <ReplicationRuleDialog held={held as ReplicationRuleConfig | null} start={edit.start as ReplicationRuleConfig | undefined} rules={rules as ReplicationRuleConfig[]} ctx={editCtx} save={saveRule} onClose={closeEdit} onSessionExpired={onSessionExpired} />
+      {editing && kind === 'replication' && (
+        <ReplicationRuleDialog held={held as ReplicationRuleConfig | null} start={editing.start as ReplicationRuleConfig | undefined} rules={rules as ReplicationRuleConfig[]} ctx={editCtx} save={saveRule} onClose={closeEdit} onSessionExpired={onSessionExpired} />
       )}
-      {edit && kind === 'lifecycle' && (
-        <LifecycleRuleDialog held={held as LifecycleRuleConfig | null} start={edit.start as LifecycleRuleConfig | undefined} rules={rules as LifecycleRuleConfig[]} ctx={editCtx} save={saveRule} onClose={closeEdit} onSessionExpired={onSessionExpired} />
+      {editing && kind === 'lifecycle' && (
+        <LifecycleRuleDialog held={held as LifecycleRuleConfig | null} start={editing.start as LifecycleRuleConfig | undefined} rules={rules as LifecycleRuleConfig[]} ctx={editCtx} save={saveRule} onClose={closeEdit} onSessionExpired={onSessionExpired} />
       )}
       {tickOpen && (
         <TickDialog
@@ -476,10 +489,12 @@ function RulesView({ kind, onSessionExpired }: { kind: RuleKind; onSessionExpire
   );
 }
 
-export function ReplicationView({ onSessionExpired }: { onSessionExpired: () => void }) {
-  return <RulesView kind="replication" onSessionExpired={onSessionExpired} />;
+type RulesViewProps = { search: string; navigate: (url: string, opts?: { replace?: boolean }) => void; onSessionExpired: () => void };
+
+export function ReplicationView(props: RulesViewProps) {
+  return <RulesView kind="replication" {...props} />;
 }
 
-export function LifecycleView({ onSessionExpired }: { onSessionExpired: () => void }) {
-  return <RulesView kind="lifecycle" onSessionExpired={onSessionExpired} />;
+export function LifecycleView(props: RulesViewProps) {
+  return <RulesView kind="lifecycle" {...props} />;
 }

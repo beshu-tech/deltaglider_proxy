@@ -166,8 +166,8 @@ export default function SettingsPage({ route, search = '', version, navigate, on
               {route.page === 'credentials' && <CredentialsView onSessionExpired={onSessionExpired} />}
               {route.page === 'externalAuth' && <ExternalAuthView onSessionExpired={onSessionExpired} />}
               {route.page === 'admission' && <AdmissionView onSessionExpired={onSessionExpired} />}
-              {route.page === 'replication' && <ReplicationView key="replication" onSessionExpired={onSessionExpired} />}
-              {route.page === 'lifecycle' && <LifecycleView key="lifecycle" onSessionExpired={onSessionExpired} />}
+              {route.page === 'replication' && <ReplicationView key="replication" search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
+              {route.page === 'lifecycle' && <LifecycleView key="lifecycle" search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'sessions' && <SessionsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'audit' && <AuditLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {route.page === 'events' && <EventLogList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}

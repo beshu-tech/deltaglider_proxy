@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider } from 'react-aria-components';
@@ -65,10 +66,22 @@ beforeEach(() => {
   });
 });
 
-const view = (kind: 'replication' | 'lifecycle') =>
+/** The page under a URL that follows `navigate`, as the app router does. */
+function Routed({ kind, first, navigate }: { kind: 'replication' | 'lifecycle'; first: string; navigate: (url: string, opts?: { replace?: boolean }) => void }) {
+  const [search, setSearch] = useState(first);
+  const go = (url: string, opts?: { replace?: boolean }) => {
+    navigate(url, opts);
+    setSearch(new URL(url, 'http://x').search);
+  };
+  const View = kind === 'replication' ? ReplicationView : LifecycleView;
+  return <View search={search} navigate={go} onSessionExpired={vi.fn()} />;
+}
+const view = (kind: 'replication' | 'lifecycle', search = '', navigate: (url: string, opts?: { replace?: boolean }) => void = vi.fn()) =>
   renderWithQuery(
     <RouterProvider navigate={vi.fn()}>
-      <ToastProvider>{kind === 'replication' ? <ReplicationView onSessionExpired={vi.fn()} /> : <LifecycleView onSessionExpired={vi.fn()} />}</ToastProvider>
+      <ToastProvider>
+        <Routed kind={kind} first={search} navigate={navigate} />
+      </ToastProvider>
     </RouterProvider>,
   );
 const openMenu = async (name: string) => {
@@ -339,4 +352,37 @@ test.each([
   stored.body[kind] = { ...(stored.body[kind] as object), enabled: false };
   view(kind);
   expect(await screen.findByText(text)).toBeInTheDocument();
+});
+
+test('Edit Rule goes to the URL of the rule; the URL opens the editor, and closing it clears the URL', async () => {
+  const user = userEvent.setup();
+  const navigate = vi.fn();
+  const first = view('replication', '', navigate);
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  expect(navigate).toHaveBeenCalledWith('/_/admin/storage/replication?ui=next&rule=r1', undefined);
+  first.unmount();
+  view('replication', '?ui=next&rule=r1', navigate);
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('r1');
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(navigate).toHaveBeenLastCalledWith('/_/admin/storage/replication?ui=next', { replace: true });
+});
+
+test('a URL that names no rule says so, opens no editor, and offers all rules', async () => {
+  const user = userEvent.setup();
+  const navigate = vi.fn();
+  view('lifecycle', '?ui=next&rule=gone', navigate);
+  expect(await screen.findByText('No lifecycle rule is named “gone”. It was renamed or deleted, or the link is wrong')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Show All Rules' }));
+  expect(navigate).toHaveBeenCalledWith('/_/admin/storage/lifecycle?ui=next', { replace: true });
+});
+
+test('an old classic link (?job=kind:rule) opens that rule on its page; a link of the other kind opens none', async () => {
+  const first = view('lifecycle', '?job=lifecycle%3Al1');
+  expect(await within(await screen.findByRole('dialog')).findByRole('textbox', { name: 'Name' })).toHaveValue('l1');
+  first.unmount();
+  view('lifecycle', '?job=replication%3Ar1');
+  expect(await screen.findByRole('heading', { name: 'Lifecycle' })).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
