@@ -2033,6 +2033,25 @@ mod ready_probe_tests {
         assert_eq!(max_verdict_age(s(7)), s(14));
     }
 
+    /// The age bound of the loop verdicts is exact: younger than 2 x the
+    /// interval serves, 2 x or older does not (any factor of 1 or 3 fails).
+    #[test]
+    fn a_loop_verdict_serves_until_exactly_twice_the_interval() {
+        let s = Duration::from_secs;
+        let backend = crate::config::BackendConfig::default();
+        for every in [s(30), s(7)] {
+            let cache = BackendHealthCache::default();
+            cache.set_loop_interval(every);
+            let started = std::time::Instant::now();
+            cache.set_for_test(&[("default", &backend)], HealthVerdict::Healthy, started);
+            let at = |age: Duration| cache.loop_verdicts_at(started + age);
+            assert!(at(every * 2 - s(1)).is_some(), "{every:?}: 2x - 1 s serves");
+            assert!(at(every + s(1)).is_some(), "{every:?}: 1x + 1 s serves");
+            assert!(at(every * 2).is_none(), "{every:?}: 2x probes live");
+            assert!(at(every * 3 - s(1)).is_none(), "{every:?}: 3x - 1 s too");
+        }
+    }
+
     #[test]
     fn answer_while_probing_table() {
         let s = Duration::from_secs;

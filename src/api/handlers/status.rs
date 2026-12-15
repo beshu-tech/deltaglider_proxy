@@ -1669,6 +1669,22 @@ mod readiness_tests {
         assert_eq!(fake.requests(), Vec::<String>::new());
     }
 
+    /// A loop verdict older than the interval but younger than 2 x it still
+    /// answers: no upstream request (a factor of 1 probes live here).
+    #[tokio::test]
+    async fn ready_answers_from_a_loop_verdict_younger_than_twice_the_interval() {
+        let (state, fake, backend) = s3_state().await;
+        state.backend_health.set_loop_interval(EVERY);
+        let aged = std::time::Instant::now() - (EVERY * 2 - Duration::from_secs(5));
+        state
+            .backend_health
+            .set_for_test(&[("default", &backend)], HealthVerdict::Healthy, aged);
+        for _ in 0..3 {
+            assert_eq!(ready(&state).await, (StatusCode::OK, "ready"));
+        }
+        assert_eq!(fake.requests(), Vec::<String>::new(), "0 upstream");
+    }
+
     /// A verdict older than 2 x the interval (a hung round), a loop that
     /// never ran its first round, and no loop at all: each probes live,
     /// once per `READY_PROBE_TTL`.
