@@ -104,6 +104,8 @@ impl S3Path {
 #[derive(Debug, Clone)]
 struct Seen {
     op: String,
+    /// `api::s3_op::s3_op` of the same request: the operation we predict.
+    predicted_op: crate::api::s3_op::S3Op,
     s3s_path: S3Path,
     s3s_identity: Option<String>,
     /// `Some(access key)`, `Some("$anonymous")`, or `None` (no principal).
@@ -160,6 +162,7 @@ impl S3Access for RecordingAccess {
         });
         let seen = Seen {
             op: cx.s3_op().name().to_string(),
+            predicted_op: crate::api::s3_op::s3_op(cx.method(), &target, cx.headers()),
             s3s_path: S3Path::from_s3s(cx.s3_path()),
             s3s_identity: cx.credentials().map(|c| c.access_key.clone()),
             our_identity,
@@ -736,6 +739,14 @@ fn engine_key(s3s_key: &str) -> &str {
 /// Every disagreement between the two parses of one request.
 fn violations(method: &Method, seen: &Seen) -> Vec<String> {
     let mut v = Vec::new();
+    // The operation s3s picked is the one we predict, refused or not. A form
+    // POST reaches only the bare s3s service (`s3_op` leaves it out).
+    if seen.op != "PostObject" && seen.predicted_op.name() != Some(seen.op.as_str()) {
+        v.push(format!(
+            "operation: predicted {:?}, s3s {}",
+            seen.predicted_op, seen.op
+        ));
+    }
     if !seen.hook_admitted {
         // The production hook refused the request: never served. Nothing
         // below applies (this is how S1/S2 are closed).
@@ -2243,6 +2254,10 @@ fn query_param() -> impl Strategy<Value = String> {
         Just("versionId=v1".to_string()),
         Just("versioning".to_string()),
         Just("location".to_string()),
+        Just("versions".to_string()),
+        Just("analytics&id=a1".to_string()),
+        Just("x-id=GetObject".to_string()),
+        Just("x-id=ListObjectsV2".to_string()),
     ]
 }
 
@@ -2407,6 +2422,92 @@ async fn generated_requests_reach_the_hook() {
         ops.len() >= 15,
         "only these operations were exercised: {ops:?}"
     );
+}
+
+/// `s3_op` names the operation s3s runs for every query name its routing
+/// reads, alone and in the pairs that change the pick, on each path shape,
+/// with and without the headers that route.
+#[tokio::test]
+async fn s3_op_names_the_operation_s3s_runs_for_every_routing_name() {
+    use crate::api::s3_op::{s3_op, S3Op};
+    let h = harness().await;
+    let mut queries: Vec<String> = vec![String::new()];
+    queries.extend(
+        crate::api::s3_op::routing_query_names()
+            .into_iter()
+            .map(str::to_string),
+    );
+    queries.extend(
+        [
+            "list-type=2",
+            "list-type=2&list-type=2",
+            "select&select-type=2",
+            "partNumber=1&uploadId=u",
+            "analytics&id=a",
+            "id=a&list-type=2",
+            "annotation&annotationName=n",
+            "x-id=GetObject",
+            "x-id=ListObjectsV2",
+            "x-id=HeadBucket",
+            "x-id=Nope",
+            "x-id=GetObject&x-id=GetObject",
+            "acl&tagging",
+            "uploads&delete",
+        ]
+        .map(str::to_string),
+    );
+    let headers: [&[(&str, &str)]; 3] = [
+        &[],
+        &[("x-amz-copy-source", "alpha-bucket/src")],
+        &[("x-amz-request-route", "r"), ("x-amz-request-token", "t")],
+    ];
+    let (mut reached, mut failures) = (0, Vec::new());
+    for method in [
+        Method::GET,
+        Method::HEAD,
+        Method::PUT,
+        Method::POST,
+        Method::DELETE,
+    ] {
+        for path in ["/", "/alpha-bucket", "/alpha-bucket/k"] {
+            for query in &queries {
+                for extra in headers {
+                    let pq = if query.is_empty() {
+                        path.to_string()
+                    } else {
+                        format!("{path}?{query}")
+                    };
+                    let raw = req(method.clone(), &pq, extra, v4(ALICE));
+                    let Some(out) = run(&h, &raw).await else {
+                        continue;
+                    };
+                    let request = build(&raw).expect("built above");
+                    let target = RequestTarget::from_uri(request.uri()).unwrap();
+                    let predicted = s3_op(&method, &target, request.headers());
+                    match &out.seen {
+                        Some(seen) => {
+                            reached += 1;
+                            if predicted.name() != Some(seen.op.as_str()) {
+                                failures.push(format!(
+                                    "{method} {pq} {extra:?}: predicted {predicted:?}, s3s {}",
+                                    seen.op
+                                ));
+                            }
+                        }
+                        None if matches!(predicted, S3Op::Op(_)) && out.status.as_u16() >= 500 => {
+                            failures.push(format!(
+                                "{method} {pq} {extra:?}: predicted {predicted:?}, s3s answered {}",
+                                out.status
+                            ));
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(reached >= 300, "only {reached} requests reached the hook");
 }
 
 /// `x-amz-copy-source` is authorized by the adapter, not the middleware, so

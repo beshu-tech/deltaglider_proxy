@@ -94,6 +94,13 @@ pub fn cors_layer_for(permissive: bool) -> CorsLayer {
     }
 }
 
+/// Pure: whether the CORS layer answers the request itself, before every
+/// other layer of the router: tower-http answers each OPTIONS request with
+/// 200 and no body, in both modes (`Cors::call`).
+pub fn cors_answers(method: &axum::http::Method) -> bool {
+    method == axum::http::Method::OPTIONS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,5 +192,38 @@ mod tests {
         let (origin, creds) = cors_headers(false).await;
         assert_eq!(origin, None, "restrictive must emit no Allow-Origin header");
         assert_eq!(creds, None);
+    }
+
+    /// `cors_answers` is what the layer does: 200 for every OPTIONS, with or
+    /// without CORS request headers, in both modes; any other method reaches
+    /// the router.
+    #[tokio::test]
+    async fn cors_answers_is_what_the_layer_does() {
+        use axum::http::{Method, StatusCode};
+        for permissive in [false, true] {
+            for method in ["OPTIONS", "GET", "HEAD", "PUT", "POST", "DELETE", "PATCH"] {
+                let method: Method = method.parse().unwrap();
+                for origin in [None, Some("https://app.example")] {
+                    let app = Router::new()
+                        .fallback(|| async { StatusCode::IM_A_TEAPOT })
+                        .layer(cors_layer_for(permissive));
+                    let mut req = Request::builder().method(method.clone()).uri("/b/k");
+                    if let Some(origin) = origin {
+                        req = req
+                            .header(header::ORIGIN, origin)
+                            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET");
+                    }
+                    let res = app
+                        .oneshot(req.body(axum::body::Body::empty()).unwrap())
+                        .await
+                        .unwrap();
+                    let answered = res.status() != StatusCode::IM_A_TEAPOT;
+                    assert_eq!(answered, cors_answers(&method), "{method} {origin:?}");
+                    if answered {
+                        assert_eq!(res.status(), StatusCode::OK);
+                    }
+                }
+            }
+        }
     }
 }

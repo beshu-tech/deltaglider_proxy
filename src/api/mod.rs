@@ -13,6 +13,7 @@ pub(crate) mod errors;
 pub mod handlers;
 pub mod input_limits;
 pub mod request_target;
+pub mod s3_op;
 pub mod s3_router;
 pub mod s3s_hooks;
 
