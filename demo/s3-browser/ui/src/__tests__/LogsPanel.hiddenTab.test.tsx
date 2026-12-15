@@ -14,7 +14,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../adminApi', () => ({
   fetchLogs: async () => {
     api.backlogs++;
-    return { entries: [], limit: 1000, truncated: false, last_seq: 0 };
+    return { entries: [], limit: 1000, truncated: false, last_seq: 0, boot_id: 'boot-a' };
   },
   streamLogs: () => {
     api.opened++;
@@ -43,7 +43,8 @@ test('a hidden tab holds no stream; on return the backlog reloads and the tail r
   await waitFor(() => expect(api.backlogs).toBe(1));
   fireEvent.click(screen.getByRole('switch', { name: 'Follow' }));
   await waitFor(() => expect(api.opened).toBe(1));
-  await waitFor(() => expect(api.backlogs).toBe(1));
+  // Follow loads a fresh backlog, then the stream starts after its last_seq.
+  await waitFor(() => expect(api.backlogs).toBe(2));
 
   setHidden(true);
   expect(api.closed).toBe(1);
@@ -51,5 +52,5 @@ test('a hidden tab holds no stream; on return the backlog reloads and the tail r
 
   setHidden(false);
   await waitFor(() => expect(api.opened).toBe(2));
-  await waitFor(() => expect(api.backlogs).toBe(2));
+  await waitFor(() => expect(api.backlogs).toBe(3));
 });

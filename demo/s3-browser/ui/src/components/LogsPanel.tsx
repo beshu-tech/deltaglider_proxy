@@ -8,7 +8,8 @@
  *   * Backlog: the recent ring (newest first), server-side filtered by level /
  *     target / text.
  *   * Follow (live tail): an SSE stream (`/logs/stream`) prepends new entries as
- *     they happen, matching the same filters.
+ *     they happen, matching the same filters. The lines and the restart check
+ *     (`boot_id`) are those of the new page (next/useLogTail).
  *   * Virtualized list (@tanstack/react-virtual) so a 2000-row + live-appending
  *     view stays smooth. Click a row (or press Enter on it) to wrap the whole
  *     line (the caret on each row says so), or turn on "Wrap lines" for all;
@@ -25,16 +26,15 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useColors } from '../ThemeContext';
 import { noun, relativeTime } from '../utils';
 import { EmptyState, ErrorState } from './StatePlaceholders';
-import { streamLogs, type LogEntry, type LogFilters } from '../adminApi';
-import { useLogBacklog } from '../queries/logs';
-import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
+import type { LogEntry, LogFilters } from '../adminApi';
+import { countText, shownLines, streamText } from '../next/logsView';
+import { useLogTail } from '../next/useLogTail';
 import { isSessionExpired } from '../errorHandling';
-import { useDocumentVisible } from '../useVisiblePolling';
 import { CARD_RADIUS, contentColumn, CONTENT_WIDE, SPACE } from './shared-styles';
 import { activateOnKey } from '../keyboard';
 
 const { Text } = Typography;
-const RING_CAP = 2000; // client-side trim ceiling for the live tail
+const NO_OP = () => {};
 const FILTER_DEBOUNCE_MS = 300;
 
 interface Props {
@@ -70,9 +70,7 @@ export default function LogsPanel({ onSessionExpired }: Props) {
   const [target, setTarget] = useState('');
   const [q, setQ] = useState('');
   const [follow, setFollow] = useState(false);
-  const [streamError, setStreamError] = useState<string | null>(null);
   const [now, setNow] = useState(new Date());
-  const unsubRef = useRef<(() => void) | null>(null);
   // Lines the user opened: the whole message wraps and the fields show.
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // "Wrap lines": every line shows in full (UX harvest D61: a cut line
@@ -95,73 +93,14 @@ export default function LogsPanel({ onSessionExpired }: Props) {
     [level, debouncedTarget, debouncedQ],
   );
 
-  // Backlog: refetched on a filter change; the previous filter's lines stay
-  // until the new ones land.
-  const backlog = useLogBacklog(filters, RING_CAP);
-  const { refetch: refetchBacklog } = backlog;
-  const loadBacklog = () => void refetchBacklog();
-  useSessionExpiredOn(backlog.error, onSessionExpired);
+  // The lines, the stream and the restart check are the ones of the new page (useLogTail).
+  const tail = useLogTail(filters, follow, setFollow, onSessionExpired ?? NO_OP);
+  const entries = shownLines(tail.state);
+  const loadBacklog = () => void tail.refresh();
   // No lines at all: ONE error state in the log box (UX harvest D17).
-  const failed = Boolean(backlog.error) && !isSessionExpired(backlog.error) && backlog.data === undefined;
-
-  // Live-tail lines, prepended to the backlog they arrived on top of. A new
-  // backlog already holds them, so a tail stamped with an older backlog
-  // counts as empty.
-  const backlogAt = backlog.dataUpdatedAt;
-  const backlogAtRef = useRef(backlogAt);
-  backlogAtRef.current = backlogAt;
-  // The stream starts after the newest line of the backlog: no line is lost between them.
-  const lastSeqRef = useRef<number | undefined>(undefined);
-  lastSeqRef.current = backlog.data?.last_seq;
-  const [tail, setTail] = useState<{ base: number; lines: LogEntry[] }>({ base: 0, lines: [] });
-  const entries = useMemo(() => {
-    const lines = backlog.data?.entries ?? [];
-    if (tail.base !== backlogAt || tail.lines.length === 0) return lines;
-    // A stream that starts after an older backlog repeats lines the newer one holds: `seq` drops them.
-    const seen = backlog.data?.last_seq ?? 0;
-    const next = [...tail.lines.filter((l) => l.seq > seen), ...lines];
-    return next.length > RING_CAP ? next.slice(0, RING_CAP) : next;
-  }, [backlog.data, backlogAt, tail]);
-
-  // A hidden tab holds no live stream (it reconnects and delivered every
-  // line for nobody). On return, the backlog fills the gap, then the tail
-  // resumes.
-  const visible = useDocumentVisible();
-  const wasHidden = useRef(false);
-  useEffect(() => {
-    if (!visible) {
-      wasHidden.current = true;
-    } else if (wasHidden.current) {
-      wasHidden.current = false;
-      if (follow) void refetchBacklog();
-    }
-  }, [visible, follow, refetchBacklog]);
-
-  // Live tail: (re)subscribe whenever Follow, the filters or the tab's
-  // visibility change.
-  useEffect(() => {
-    unsubRef.current?.();
-    unsubRef.current = null;
-    setStreamError(null);
-    if (!follow || !visible) return;
-    unsubRef.current = streamLogs(filters, lastSeqRef.current, {
-      onEntry: (entry) => {
-        // An entry arrived: the stream is healthy again.
-        setStreamError(null);
-        setTail((prev) => {
-          const base = backlogAtRef.current;
-          const lines = prev.base === base ? [entry, ...prev.lines] : [entry];
-          return { base, lines: lines.length > RING_CAP ? lines.slice(0, RING_CAP) : lines };
-        });
-      },
-      onGap: (gap) => setStreamError(`Lines seq ${gap.from_seq}–${gap.to_seq} were not sent: they left the proxy’s memory first, or fell beyond the replay limit`),
-      onError: () => setStreamError('The live log stream stopped. The proxy reconnects…'),
-    });
-    return () => {
-      unsubRef.current?.();
-      unsubRef.current = null;
-    };
-  }, [follow, filters, visible]);
+  const failed = Boolean(tail.error) && !isSessionExpired(tail.error) && !tail.state.loaded;
+  const streamNote = streamText(tail.stream);
+  const notes = countText(tail.state).slice(1);
 
   // Tick "time ago" once a second.
   useEffect(() => {
@@ -223,7 +162,7 @@ export default function LogsPanel({ onSessionExpired }: Props) {
           Refresh
         </Button>
         <Space size={4}>
-          <Switch id="logs-follow" checked={follow} onChange={setFollow} />
+          <Switch id="logs-follow" checked={follow} onChange={tail.setFollow} />
           <label htmlFor="logs-follow"><Text type="secondary">Follow</Text></label>
         </Space>
         <Space size={4}>
@@ -233,7 +172,7 @@ export default function LogsPanel({ onSessionExpired }: Props) {
         <Text type="secondary">{entries.length} {noun(entries.length, 'line')}</Text>
       </Space>
 
-      {streamError && <Text type="warning">{streamError}</Text>}
+      {streamNote && <Text type="warning" role="status">{streamNote}</Text>}
 
       <div
         ref={parentRef}
@@ -247,8 +186,8 @@ export default function LogsPanel({ onSessionExpired }: Props) {
         }}
       >
         {/* A filter with no match left only an empty box (UX harvest C57). */}
-        {failed && <ErrorState error={backlog.error} what="the logs" onRetry={loadBacklog} />}
-        {entries.length === 0 && backlog.isSuccess && (
+        {failed && <ErrorState error={tail.error} what="the logs" onRetry={loadBacklog} />}
+        {entries.length === 0 && tail.state.loaded && (
           <EmptyState
             icon={<SearchOutlined />}
             {...emptyLogCopy(debouncedQ, debouncedTarget, level)}
@@ -336,6 +275,11 @@ export default function LogsPanel({ onSessionExpired }: Props) {
           })}
         </div>
       </div>
+      {notes.map((t) => (
+        <Text key={t} type="secondary" style={{ flexShrink: 0 }}>
+          {t}
+        </Text>
+      ))}
     </div>
   );
 }
