@@ -12,6 +12,7 @@ import {
   lifecycleErrors,
   lifecycleFormOf,
   lifecycleRuleOf,
+  liveCopiesText,
   nextRunLine,
   pauseText,
   previewEffect,
@@ -86,6 +87,8 @@ const FACTS = {
   defaults: fact('a new replication rule is on, batch 100, 24h, newer-wins, no deletes; a new lifecycle rule is off', ['config_sections.rs', 'fn default_batch_size() -> u32 {\n    100'], ['config_sections.rs', 'fn default_reconcile_interval() -> String {\n    "24h".to_string()'], ['config_sections.rs', 'fn default_rule_enabled() -> bool {\n    true'], ['config_sections.rs', '#[default]\n    NewerWins,'], ['config_sections.rs', 'pub name: String,\n\n    #[serde(default)]\n    pub enabled: bool,']),
   deferred: fact('a run ends deferred, cursor kept, when it hit the page limit, a maintenance job or the health gate stops it, a full destination disk refuses a copy, or the encryption witness refused a write', ['replication/worker.rs', '} else if i.truncated {'], ['replication/worker.rs', 'let gated = stop.is_none() && (self.maintenance_busy() || self.health_gated().await);'], ['replication/worker/driver.rs', 'let disk_full = refusal.is_disk();']),
   noIam: fact('a run copies through the engine as a job write, with no IAM user; replication_target_only is a bucket policy flag: no text claims a permission check', ['replication/worker.rs', 'origin: crate::types::WriteOrigin::Job,'], ['bucket_policy.rs', 'pub replication_target_only: bool,']),
+  killDrops: fact('a kill is seen within one second and ends the walk, which drops every transfer in flight (it never waits for them); the cursor is saved on 16 events, not at the stop', ['replication/worker/driver.rs', 'kill_tick.tick() => {'], ['replication/worker/driver.rs', 'machine.drain(walk::DrainReason::Killed);'], ['replication/worker/driver.rs', 'events_since_flush >= 16 ||'], ['replication/worker/driver.rs', 'inflight: Inflight,']),
+  eventCounts: fact('the live counts are in memory of this instance and restart with it; a delete is no copy', ['replication/event_consumer.rs', 'static EVENT_ACTIVITY: std::sync::LazyLock<'], ['replication/event_consumer.rs', '(true, KeyAction::Delete) => {']),
   pausedSkip: fact('Completed clears the cursor; killed, paused, deferred, failed-fatal and page-limit runs keep it, so the next run goes on from it', ['replication/worker.rs', '!i.killed && !i.stopped_paused && !i.stopped_deferred && !i.hit_fatal_error && !i.truncated;']),
 } as const;
 type Fact = keyof typeof FACTS;
@@ -340,9 +343,12 @@ describe('rulesView: actions on a saved rule', () => {
     expect(resumeAsk(repl({ replicate_deletes: true }), { on: false, tick: '30s', last: 'completed' })).toBeNull();
   });
 
-  test(`[${uses('stop', 'pause', 'deleteRule')}] stop, pause and delete words follow the server`, () => {
+  test(`[${uses('stop', 'killDrops', 'pause', 'deleteRule')}] stop, pause and delete words follow the server`, () => {
     // jobs.rs:1074-1094 keeps the replication cursor; lifecycle.rs:130-154 drops it.
     expect(stopText('replication')).toContain('goes on from where it stopped');
+    // driver.rs drops the transfers in flight at a kill: the old "stops after the objects in transfer" was false.
+    expect(stopText('replication')).toContain('A copy in transfer is cancelled, not finished');
+    expect(stopText('replication')).not.toContain('after the objects in transfer');
     expect(stopText('lifecycle')).toContain('starts again from the first object');
     // A pause stops the run in flight (control.rs:30-45): the classic "this run goes on" was false.
     expect(pauseText('replication', true)).toContain('The run in progress stops');
@@ -350,6 +356,14 @@ describe('rulesView: actions on a saved rule', () => {
     // The pause flag is in the node-local jobs DB.
     expect(pauseText('replication', false)).toContain('the other proxy instances pause it too');
     expect(deleteRuleText('replication')).toContain('The copies on the destination stay');
+  });
+});
+
+describe('rulesView: live counts', () => {
+  test(`[${uses('eventCounts')}] the counts name this instance, and a delete is no copy`, () => {
+    const row = { kind: 'replication', detail: { events: { copied: 14, deleted: 1, failed: 2 } } } as Parameters<typeof liveCopiesText>[0];
+    expect(liveCopiesText(row)).toBe('Live changes on this instance since it started: 14 copied · 1 deleted · 2 failed');
+    expect(liveCopiesText({ kind: 'replication', detail: {} } as Parameters<typeof liveCopiesText>[0])).toBeNull();
   });
 });
 

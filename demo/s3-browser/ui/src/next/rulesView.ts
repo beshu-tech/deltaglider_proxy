@@ -465,11 +465,11 @@ export function lifecycleSummary(r: LifecycleRuleConfig): string {
   return `${scope} · deletes after ${r.expire_after ?? ''}`;
 }
 
-/** Event-driven copies since the proxy started (detail.events): they write no run. */
+/** Event-driven changes of this instance since it started (detail.events, in memory): they write no run. */
 export function liveCopiesText(row: Pick<JobRow, 'kind' | 'detail'> | undefined): string | null {
   if (!row) return null;
   const s = liveCopySummary(row);
-  return s && s.counts ? `Live copies since the proxy started: ${s.counts}` : null;
+  return s && s.counts ? `Live changes on this instance since it started: ${s.counts}` : null;
 }
 
 // ── Run words ────────────────────────────────────────────────────
@@ -556,10 +556,10 @@ export function previewEffect(p: LifecyclePreview): Effect & { shown: number; to
   return { lines, destructive, shown: p.candidates.length, total: p.objects_affected };
 }
 
-/** What Stop Run does (replication keeps its cursor, lifecycle drops it). Server: jobs.rs kill_run. */
+/** What Stop Run does (replication keeps its cursor, lifecycle drops it). Server: jobs.rs kill_run, replication/worker/driver.rs drive_walk. */
 export function stopText(kind: RuleKind): string {
   return kind === 'replication'
-    ? 'The run stops after the objects in transfer, in about a second. What it copied stays, and the next run goes on from where it stopped'
+    ? 'The run stops in about a second. A copy in transfer is cancelled, not finished. What it copied stays, and the next run goes on from where it stopped: objects it handled since its last saved position are checked again'
     : 'The run stops at the next object. What it did stays, and the next run starts again from the first object';
 }
 
