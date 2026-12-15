@@ -23,6 +23,7 @@ import {
   addGroupMember,
   type IamGroup,
 } from '../adminApi';
+import type { RowRef } from '../adminApi';
 import type { IamPermission } from '../adminApi';
 import { qk } from './keys';
 import { useInvalidateIamLists } from './users';
@@ -50,23 +51,25 @@ export function useCreateGroup() {
 }
 
 interface UpdateGroupVars {
-  id: number;
+  /** The row as the form read it. */
+  row: RowRef;
   patch: UpdateGroupRequest;
 }
 
 export function useUpdateGroup() {
   const invalidate = useInvalidateIamLists();
   return useMutation<IamGroup, Error, UpdateGroupVars>({
-    mutationFn: ({ id, patch }) => updateGroup(id, patch),
-    onSuccess: invalidate,
+    mutationFn: ({ row, patch }) => updateGroup(row, patch),
+    // Also after a refusal: a stale row must be read again.
+    onSettled: invalidate,
   });
 }
 
 export function useDeleteGroup() {
   const invalidate = useInvalidateIamLists();
-  return useMutation<void, Error, number>({
+  return useMutation<void, Error, RowRef>({
     mutationFn: deleteGroup,
-    onSuccess: invalidate,
+    onSettled: invalidate,
   });
 }
 

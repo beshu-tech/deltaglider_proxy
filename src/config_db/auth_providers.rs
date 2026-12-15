@@ -479,7 +479,10 @@ impl ConfigDb {
     }
 
     /// Get a single group mapping rule by ID.
-    fn get_group_mapping_rule(&self, id: i64) -> Result<GroupMappingRule, ConfigDbError> {
+    pub(crate) fn get_group_mapping_rule(
+        &self,
+        id: i64,
+    ) -> Result<GroupMappingRule, ConfigDbError> {
         self.conn
             .query_row(
                 "SELECT id, provider_id, priority, match_type, match_field, match_value, \

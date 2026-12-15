@@ -169,9 +169,15 @@ and the client has to restart it from the beginning.
 
 ## 7. Know what stays per-instance
 
-Three more pieces of state live inside each instance and are not shared. None breaks
-correctness, but all three change behaviour compared to a single instance:
+Four more pieces of state live inside each instance and are not shared. The metadata cache,
+the rate limits and the encryption record do not break correctness. The request rules do
+change who can reach your data, so keep them the same on every instance:
 
+- **The request rules (`admission.blocks`).** They are part of the YAML config, and the sync
+  bucket never copies the YAML config. A rule that you add, change or remove on one instance
+  therefore has no effect on the others: a client that a deny rule blocks on one instance
+  still passes on an instance that does not have the rule. Apply the same change on every
+  instance, with the admin UI of each instance or with `config apply`.
 - **The metadata cache.** Each instance caches object metadata (existence, size, ETag)
   for up to ten minutes and only invalidates its own cache on writes. If
   you route with the directory hash described above, all requests for one prefix

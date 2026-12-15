@@ -1,5 +1,6 @@
 // === External Auth (OAuth/OIDC) ===
 import { adminJson, adminRequest } from './core';
+import { ifMatch, type RowRef } from './rowVersion';
 
 export interface AuthProvider {
   id: number;
@@ -15,6 +16,8 @@ export interface AuthProvider {
   extra_config?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+  /** Moves with every change of the row; a write sends it back (see RowRef). */
+  version: string;
 }
 
 interface CreateAuthProviderRequest {
@@ -62,17 +65,19 @@ export async function createAuthProvider(req: CreateAuthProviderRequest): Promis
   });
 }
 
-export async function updateAuthProvider(id: number, req: UpdateAuthProviderRequest): Promise<AuthProvider> {
-  return adminJson(`/api/admin/ext-auth/providers/${id}`, {
+export async function updateAuthProvider(row: RowRef, req: UpdateAuthProviderRequest): Promise<AuthProvider> {
+  return adminJson(`/api/admin/ext-auth/providers/${row.id}`, {
     method: 'PUT',
     body: req,
+    headers: ifMatch(row),
     context: 'Update auth provider',
   });
 }
 
-export async function deleteAuthProvider(id: number): Promise<void> {
-  await adminRequest(`/api/admin/ext-auth/providers/${id}`, {
+export async function deleteAuthProvider(row: RowRef): Promise<void> {
+  await adminRequest(`/api/admin/ext-auth/providers/${row.id}`, {
     method: 'DELETE',
+    headers: ifMatch(row),
     context: 'Delete auth provider',
   });
 }

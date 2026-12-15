@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isStaleVersion } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
@@ -54,7 +55,11 @@ export function usePageWrites(onSessionExpired: () => void): PageWrites {
 
   const fail = useCallback((e: unknown, failText: string, retry?: () => void) => {
     if (isSessionExpired(e)) latest.current.onSessionExpired();
-    else latest.current.toast({ title: fieldSentence(failureText(e, failText)), action: retry ? { label: 'Retry', onAction: retry } : undefined });
+    else latest.current.toast({
+      title: fieldSentence(failureText(e, failText)),
+      // A Retry would send the same stale version again.
+      action: retry && !isStaleVersion(e) ? { label: 'Retry', onAction: retry } : undefined,
+    });
   }, []);
 
   const run = useCallback<PageWrites['run']>(

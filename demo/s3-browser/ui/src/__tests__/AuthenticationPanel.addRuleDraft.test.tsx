@@ -50,3 +50,23 @@ test('Add rule creates nothing on the server until Save rules', async () => {
     group_id: 3,
   });
 });
+
+test('two edited rules, the second one stale: the first is not sent again, and the second shows the stored rule', async () => {
+  const rule = (id: number, value: string, version: string) => ({ id, provider_id: null, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: value, group_id: 3, created_at: '', version });
+  const path = (id: number) => `/_/api/admin/ext-auth/mappings/${id}`;
+  http.on('GET', '/_/api/admin/ext-auth/mappings', json([rule(1, '*@a.example', 'a1'), rule(2, '*@b.example', 'b1')]));
+  http.on('PUT', path(1), json(rule(1, '*@a.example1', 'a2')));
+  http.on('PUT', path(2), json({ error: 'stale_version', message: 'the mapping rule changed after you loaded it' }, 409));
+  const user = userEvent.setup();
+  renderWithQuery(<AuthenticationPanel />);
+  await user.type(await screen.findByDisplayValue('*@a.example'), '1');
+  await user.type(screen.getByDisplayValue('*@b.example'), '1');
+  http.on('GET', '/_/api/admin/ext-auth/mappings', json([rule(1, '*@a.example1', 'a2'), rule(2, '*@theirs.example', 'b2')]));
+  await user.click(screen.getByRole('button', { name: 'Save rules' }));
+  expect(await screen.findByDisplayValue('*@theirs.example')).toBeInTheDocument();
+  expect(screen.getByDisplayValue('*@a.example1')).toBeInTheDocument();
+  expect(http.callsTo('PUT', path(1)).map((c) => c.headers['if-match'])).toEqual(['"a1"']);
+  expect(http.callsTo('PUT', path(2)).map((c) => c.headers['if-match'])).toEqual(['"b1"']);
+  // Nothing is left to save.
+  expect(screen.queryByRole('button', { name: 'Save rules' })).toBeNull();
+});

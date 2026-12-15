@@ -50,14 +50,14 @@ const BOTH = [GROUPS, USERS].sort();
 describe('the query keys each IAM mutation invalidates', () => {
   test.each([
     ['create user', () => useCreateUser(), { name: 'x', permissions: [] }, [USERS]],
-    ['update user', () => useUpdateUser(), { id: 1, patch: { name: 'x' } }, [USERS]],
+    ['update user', () => useUpdateUser(), { row: { id: 1, version: 'v1' }, patch: { name: 'x' } }, [USERS]],
     // The groups list shows member ids: the user leaves its groups.
-    ['delete user', () => useDeleteUser(), 1, BOTH],
+    ['delete user', () => useDeleteUser(), { id: 1, version: 'v1' }, BOTH],
     // A clone can copy the group memberships.
     ['clone user', () => useCloneUser(), { id: 1, name: 'y', copyGroupMemberships: true }, BOTH],
     ['create group', () => useCreateGroup(), { name: 'x', permissions: [] }, BOTH],
-    ['update group', () => useUpdateGroup(), { id: 1, patch: { name: 'x' } }, BOTH],
-    ['delete group', () => useDeleteGroup(), 1, BOTH],
+    ['update group', () => useUpdateGroup(), { row: { id: 1, version: 'v1' }, patch: { name: 'x' } }, BOTH],
+    ['delete group', () => useDeleteGroup(), { id: 1, version: 'v1' }, BOTH],
     ['clone group', () => useCloneGroup(), { id: 1, copyMembers: true }, BOTH],
     ['add group member', () => useAddGroupMember(), { groupId: 1, userId: 2 }, BOTH],
   ] as const)('%s', async (_name, useHook, vars, expected) => {

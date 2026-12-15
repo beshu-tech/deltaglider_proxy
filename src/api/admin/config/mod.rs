@@ -33,7 +33,7 @@ pub mod trace;
 #[cfg(test)]
 mod trace_parity_tests;
 mod transition;
-mod version;
+pub(super) mod version;
 mod write;
 pub use conversion_start::{ConversionPreview, ConversionStarted};
 #[cfg(test)]

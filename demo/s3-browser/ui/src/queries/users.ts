@@ -20,6 +20,7 @@ import {
   type CreateUserRequest,
   type UpdateUserRequest,
 } from '../adminApi';
+import type { RowRef } from '../adminApi';
 import { qk } from './keys';
 
 export function useUsers(opts?: { enabled?: boolean }) {
@@ -64,24 +65,26 @@ export function useCreateUser() {
 }
 
 interface UpdateUserVars {
-  id: number;
+  /** The row as the form read it. */
+  row: RowRef;
   patch: UpdateUserRequest;
 }
 
 export function useUpdateUser() {
   const invalidate = useInvalidateUsers();
   return useMutation<IamUser, Error, UpdateUserVars>({
-    mutationFn: ({ id, patch }) => updateUser(id, patch),
-    onSuccess: invalidate,
+    mutationFn: ({ row, patch }) => updateUser(row, patch),
+    // Also after a refusal: a stale row must be read again.
+    onSettled: invalidate,
     ...SECRET_RESULT,
   });
 }
 
 export function useDeleteUser() {
   const invalidate = useInvalidateIamLists();
-  return useMutation<void, Error, number>({
+  return useMutation<void, Error, RowRef>({
     mutationFn: deleteUser,
-    onSuccess: invalidate,
+    onSettled: invalidate,
   });
 }
 

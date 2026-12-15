@@ -1,5 +1,6 @@
 // === IAM Group Management ===
 import { adminJson, adminRequest } from './core';
+import { ifMatch, type RowRef } from './rowVersion';
 import type { IamPermission } from './users';
 
 export interface IamGroup {
@@ -9,6 +10,8 @@ export interface IamGroup {
   permissions: IamPermission[];
   member_ids: number[];
   created_at: string;
+  /** Moves with every change of the row; a write sends it back (see RowRef). */
+  version: string;
 }
 
 interface CreateGroupRequest {
@@ -64,14 +67,15 @@ export async function cloneGroup(
   return adminJson(`/api/admin/groups/${id}/clone`, { method: 'POST', body: req });
 }
 
-export async function updateGroup(id: number, req: UpdateGroupRequest): Promise<IamGroup> {
-  return adminJson(`/api/admin/groups/${id}`, { method: 'PUT', body: req });
+export async function updateGroup(row: RowRef, req: UpdateGroupRequest): Promise<IamGroup> {
+  return adminJson(`/api/admin/groups/${row.id}`, { method: 'PUT', body: req, headers: ifMatch(row) });
 }
 
-export async function deleteGroup(id: number): Promise<void> {
-  await adminRequest(`/api/admin/groups/${id}`, {
+export async function deleteGroup(row: RowRef): Promise<void> {
+  await adminRequest(`/api/admin/groups/${row.id}`, {
     method: 'DELETE',
-    context: `Delete group ${id}`,
+    headers: ifMatch(row),
+    context: `Delete group ${row.id}`,
   });
 }
 

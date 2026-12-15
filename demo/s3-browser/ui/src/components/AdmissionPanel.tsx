@@ -178,7 +178,8 @@ export default function AdmissionPanel({
             </h3>
             <Text type="secondary" style={{ fontSize: 12 }}>
               Drag to reorder. Your rules are checked before the
-              public-access rules below.
+              public-access rules below. They apply on this proxy only: each
+              instance has its own rules.
             </Text>
           </div>
         </header>

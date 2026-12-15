@@ -5,6 +5,7 @@
 // import surface so consumers don't change. Add a new `export *` line here
 // whenever a new domain module is added under ./adminApi/.
 export * from './adminApi/core';
+export * from './adminApi/rowVersion';
 export * from './adminApi/users';
 export * from './adminApi/cannedPolicies';
 export * from './adminApi/groups';

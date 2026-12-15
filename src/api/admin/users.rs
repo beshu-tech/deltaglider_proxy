@@ -18,6 +18,7 @@ use crate::iam::{
 };
 use crate::session::AuthMethod;
 
+use super::row_version::{check_if_match, versioned, Versioned};
 use super::{audit_log, trigger_config_sync, AdminError, AdminState};
 
 #[derive(Deserialize)]
@@ -174,10 +175,10 @@ pub struct CloneUserRequest {
 }
 
 /// Mask the secret_access_key for API responses (shown only on create/rotate).
-fn mask_user(user: &IamUser) -> IamUser {
+fn mask_user(user: IamUser) -> IamUser {
     IamUser {
         secret_access_key: "****".to_string(),
-        ..user.clone()
+        ..user
     }
 }
 
@@ -306,7 +307,7 @@ pub async fn get_canned_policies() -> impl IntoResponse {
 /// Returns empty list if IAM DB is not initialized (legacy/open mode).
 pub async fn list_users(
     State(state): State<Arc<AdminState>>,
-) -> Result<Json<Vec<IamUser>>, AdminError> {
+) -> Result<Json<Vec<Versioned<IamUser>>>, AdminError> {
     let db = match state.config_db.as_ref() {
         Some(db) => db,
         None => return Ok(Json(vec![])), // No IAM DB -> empty list (not an error)
@@ -315,7 +316,9 @@ pub async fn list_users(
     let users = db.load_users().inspect_err(|e| {
         tracing::error!("Failed to load users: {}", e);
     })?;
-    Ok(Json(users.iter().map(mask_user).collect()))
+    Ok(Json(
+        users.into_iter().map(|u| versioned(u, mask_user)).collect(),
+    ))
 }
 
 /// POST /api/admin/users — create a new user (returns full secret once).
@@ -323,7 +326,7 @@ pub async fn create_user(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<CreateUserRequest>,
-) -> Result<(StatusCode, Json<IamUser>), AdminError> {
+) -> Result<(StatusCode, Json<Versioned<IamUser>>), AdminError> {
     let db = state
         .config_db
         .as_ref()
@@ -370,7 +373,7 @@ pub async fn create_user(
         || audit_log("create_user", "admin", &user.name, &headers),
     )?;
     // Return full user including secret (shown only once)
-    Ok((StatusCode::CREATED, Json(user)))
+    Ok((StatusCode::CREATED, Json(versioned(user, |u| u))))
 }
 
 /// POST /api/admin/users/:id/clone — duplicate a user with fresh credentials.
@@ -379,7 +382,7 @@ pub async fn clone_user(
     axum::extract::Path(user_id): axum::extract::Path<i64>,
     headers: HeaderMap,
     body: Option<Json<CloneUserRequest>>,
-) -> Result<(StatusCode, Json<IamUser>), AdminError> {
+) -> Result<(StatusCode, Json<Versioned<IamUser>>), AdminError> {
     let db = state
         .config_db
         .as_ref()
@@ -443,7 +446,7 @@ pub async fn clone_user(
             )
         },
     )?;
-    Ok((StatusCode::CREATED, Json(user)))
+    Ok((StatusCode::CREATED, Json(versioned(user, |u| u))))
 }
 
 /// PUT /api/admin/users/:id — update a user.
@@ -453,12 +456,14 @@ pub async fn update_user(
     session: Option<axum::Extension<super::auth::AdminSessionCheck>>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<UpdateUserRequest>,
-) -> Result<Json<IamUser>, AdminError> {
+) -> Result<Json<Versioned<IamUser>>, AdminError> {
     let db = state
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
+
+    check_if_match(&headers, &db.get_user_by_id(user_id)?)?;
 
     // A disable is judged as the batch judges it: own user and last admin are 409.
     if body.enabled == Some(false) {
@@ -524,13 +529,13 @@ pub async fn update_user(
             || trigger_config_sync(&state),
             || audit_log("update_user", "admin", &user.name, &headers),
         )?;
-        return Ok(Json(mask_user(&user)));
+        return Ok(Json(versioned(user, mask_user)));
     };
     finish_key_rotation(&state, rebuild_result, &rotation.old_access_key_id).await?;
     audit_log("update_user", "admin", &user.name, &headers);
     audit_log("rotate_keys", "admin", &user.name, &headers);
     // The full user with the new secret: shown once.
-    Ok(Json(user))
+    Ok(Json(versioned(user, |u| u)))
 }
 
 /// THE tail of an IAM write that is already committed: the sync push and
@@ -796,6 +801,8 @@ async fn delete_user_inner(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
+    check_if_match(headers, &db.get_user_by_id(user_id)?)?;
+
     // A14: under the DB lock, so a concurrent delete or config change sees
     // this one. Deleting a missing id changes nothing (the delete answers 404).
     let users_now = db.load_users()?;
@@ -883,7 +890,7 @@ pub async fn rotate_user_keys(
     axum::extract::Path(user_id): axum::extract::Path<i64>,
     headers: HeaderMap,
     body: Option<Json<RotateKeysRequest>>,
-) -> Result<Json<IamUser>, AdminError> {
+) -> Result<Json<Versioned<IamUser>>, AdminError> {
     let db = state
         .config_db
         .as_ref()
@@ -905,7 +912,9 @@ pub async fn rotate_user_keys(
     check_rotation_keys(&new_access_key, &new_secret_key)?;
 
     // Capture the OLD key before rotation: sessions minted with it must die.
-    let old_access_key = db.get_user_by_id(user_id)?.access_key_id;
+    let current = db.get_user_by_id(user_id)?;
+    check_if_match(&headers, &current)?;
+    let old_access_key = current.access_key_id;
 
     // The same write as a user edit that rotates the keys.
     let user = db
@@ -933,7 +942,7 @@ pub async fn rotate_user_keys(
     );
     audit_log("rotate_keys", "admin", &user.name, &headers);
     // Return full user including new secret (shown only once)
-    Ok(Json(user))
+    Ok(Json(versioned(user, |u| u)))
 }
 
 #[cfg(test)]

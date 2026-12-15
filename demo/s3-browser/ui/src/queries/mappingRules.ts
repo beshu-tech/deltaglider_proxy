@@ -16,6 +16,7 @@ import {
   deleteMappingRule,
   type MappingRule,
 } from '../adminApi';
+import type { RowRef } from '../adminApi';
 import { qk } from './keys';
 
 export function useGroupMappingRules() {
@@ -43,22 +44,24 @@ export function useCreateMappingRule() {
 }
 
 interface UpdateMappingRuleVars {
-  id: number;
+  /** The row as the form read it. */
+  row: RowRef;
   patch: Parameters<typeof updateMappingRule>[1];
 }
 
 export function useUpdateMappingRule() {
   const invalidate = useInvalidateMappingRules();
   return useMutation<MappingRule, Error, UpdateMappingRuleVars>({
-    mutationFn: ({ id, patch }) => updateMappingRule(id, patch),
-    onSuccess: invalidate,
+    mutationFn: ({ row, patch }) => updateMappingRule(row, patch),
+    // Also after a refusal: a stale row must be read again.
+    onSettled: invalidate,
   });
 }
 
 export function useDeleteMappingRule() {
   const invalidate = useInvalidateMappingRules();
-  return useMutation<void, Error, number>({
+  return useMutation<void, Error, RowRef>({
     mutationFn: deleteMappingRule,
-    onSuccess: invalidate,
+    onSettled: invalidate,
   });
 }

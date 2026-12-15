@@ -64,6 +64,16 @@ fn version_key() -> &'static [u8; 32] {
     })
 }
 
+/// THE content hash of a version: a MAC of `value`, whose maps are sorted.
+/// `domain` keeps the versions of two kinds of content apart.
+pub(in crate::api::admin) fn content_hash(domain: &str, value: &serde_json::Value) -> String {
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(version_key())
+        .expect("HMAC takes a key of any size");
+    mac.update(domain.as_bytes());
+    mac.update(&serde_json::to_vec(value).unwrap_or_default());
+    hex::encode(&mac.finalize().into_bytes()[..16])
+}
+
 /// The version of `section` of `cfg`, or of the whole document (`None`).
 pub(super) fn config_version(cfg: &Config, section: Option<SectionName>) -> String {
     // The bootstrap hash is not an editable config field (apply and section
@@ -85,21 +95,14 @@ pub(super) fn config_version(cfg: &Config, section: Option<SectionName>) -> Stri
         Some(SectionName::Advanced) => serde_json::to_value(&sectioned.advanced),
     }
     .unwrap_or_default();
-    let hash = |domain: &str, value: &serde_json::Value| {
-        let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(version_key())
-            .expect("HMAC takes a key of any size");
-        mac.update(domain.as_bytes());
-        mac.update(&serde_json::to_vec(value).unwrap_or_default());
-        hex::encode(&mac.finalize().into_bytes()[..16])
-    };
     match (section, value.as_object()) {
         (Some(SectionName::Advanced), Some(fields)) => join_fields(
             &fields
                 .iter()
-                .map(|(k, v)| (k.clone(), hash(&format!("advanced.{k}="), v)))
+                .map(|(k, v)| (k.clone(), content_hash(&format!("advanced.{k}="), v)))
                 .collect(),
         ),
-        _ => hash(section.map_or("document", SectionName::as_str), &value),
+        _ => content_hash(section.map_or("document", SectionName::as_str), &value),
     }
 }
 
@@ -125,7 +128,7 @@ fn split_fields(version: &str) -> Option<BTreeMap<String, String>> {
 }
 
 /// The top-level fields a section patch names; `None`: judge the whole version.
-pub(super) type Touched = Option<Vec<String>>;
+pub(in crate::api::admin) type Touched = Option<Vec<String>>;
 
 /// Pure: the fields that a PUT of `body` to `section` touches.
 pub(super) fn touched(section: Option<SectionName>, body: Option<&serde_json::Value>) -> Touched {
@@ -198,7 +201,11 @@ fn sent_tags(headers: &HeaderMap) -> Option<Vec<String>> {
 /// Pure: does the request's `If-Match` name a version that no longer holds
 /// for a write of `touched`? No header, or `*`, never conflicts. A list
 /// matches when any entry matches.
-pub(super) fn if_match_conflicts(headers: &HeaderMap, current: &str, touched: &Touched) -> bool {
+pub(in crate::api::admin) fn if_match_conflicts(
+    headers: &HeaderMap,
+    current: &str,
+    touched: &Touched,
+) -> bool {
     sent_tags(headers).is_some_and(|tags| {
         !tags
             .iter()

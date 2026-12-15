@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use crate::iam::{normalize_permissions, validate_permissions, Group, Permission};
 
+use super::row_version::{check_if_match, versioned, Versioned};
 use super::users::{check_group_name, group_name_error, next_iam_copy_name, rebuild_iam_index};
 use super::{audit_log, trigger_config_sync, AdminError, AdminState};
 
@@ -81,7 +82,7 @@ pub struct AddGroupMemberRequest {
 /// GET /api/admin/groups — list all groups.
 pub async fn list_groups(
     State(state): State<Arc<AdminState>>,
-) -> Result<Json<Vec<Group>>, AdminError> {
+) -> Result<Json<Vec<Versioned<Group>>>, AdminError> {
     let db = match state.config_db.as_ref() {
         Some(db) => db,
         None => return Ok(Json(vec![])),
@@ -90,7 +91,9 @@ pub async fn list_groups(
     let groups = db.load_groups().inspect_err(|e| {
         tracing::error!("Failed to load groups: {}", e);
     })?;
-    Ok(Json(groups))
+    Ok(Json(
+        groups.into_iter().map(|g| versioned(g, |g| g)).collect(),
+    ))
 }
 
 /// POST /api/admin/groups — create a new group.
@@ -98,7 +101,7 @@ pub async fn create_group(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<CreateGroupRequest>,
-) -> Result<(StatusCode, Json<Group>), AdminError> {
+) -> Result<(StatusCode, Json<Versioned<Group>>), AdminError> {
     let db = state
         .config_db
         .as_ref()
@@ -159,7 +162,7 @@ pub async fn create_group(
 
     tracing::info!("IAM group '{}' created (id={})", group.name, group.id);
     audit_log("create_group", "admin", &group.name, &headers);
-    Ok((StatusCode::CREATED, Json(group)))
+    Ok((StatusCode::CREATED, Json(versioned(group, |g| g))))
 }
 
 /// POST /api/admin/groups/:id/clone — duplicate a group.
@@ -168,7 +171,7 @@ pub async fn clone_group(
     axum::extract::Path(group_id): axum::extract::Path<i64>,
     headers: HeaderMap,
     body: Option<Json<CloneGroupRequest>>,
-) -> Result<(StatusCode, Json<Group>), AdminError> {
+) -> Result<(StatusCode, Json<Versioned<Group>>), AdminError> {
     let db = state
         .config_db
         .as_ref()
@@ -210,7 +213,7 @@ pub async fn clone_group(
         &format!("{} -> {}", source.name, group.name),
         &headers,
     );
-    Ok((StatusCode::CREATED, Json(group)))
+    Ok((StatusCode::CREATED, Json(versioned(group, |g| g))))
 }
 
 /// PUT /api/admin/groups/:id — update a group.
@@ -219,12 +222,14 @@ pub async fn update_group(
     axum::extract::Path(group_id): axum::extract::Path<i64>,
     headers: HeaderMap,
     AdminJson(body): AdminJson<UpdateGroupRequest>,
-) -> Result<Json<Group>, AdminError> {
+) -> Result<Json<Versioned<Group>>, AdminError> {
     let db = state
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
+
+    check_if_match(&headers, &db.get_group_by_id(group_id)?)?;
 
     // Refuse a RENAME to a name outside the rule. A row that already carries
     // one (created before names were checked, or by declarative YAML) stays
@@ -302,7 +307,7 @@ pub async fn update_group(
     }
     tracing::info!("IAM group '{}' updated", group.name);
     audit_log("update_group", "admin", &group.name, &headers);
-    Ok(Json(group))
+    Ok(Json(versioned(group, |g| g)))
 }
 
 /// DELETE /api/admin/groups/:id — delete a group.
@@ -316,6 +321,7 @@ pub async fn delete_group(
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
+    check_if_match(&headers, &db.get_group_by_id(group_id)?)?;
     let target = group_target(&db, group_id);
 
     db.delete_group(group_id).inspect_err(|e| {

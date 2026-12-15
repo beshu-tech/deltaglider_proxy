@@ -1,7 +1,8 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { createGroup, deleteGroup, getGroups, updateGroup, type IamGroup, type IamPermission } from '../adminApi';
+import { createGroup, deleteGroup, getGroups, updateGroup, ConfigConflictError, type IamGroup, type IamPermission } from '../adminApi';
+import { isStaleVersion, unchecked, type RowRef } from '../adminApi';
 import { BREAKPOINT } from '../components/shared-styles';
 import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
@@ -91,12 +92,13 @@ function useDeleteGroupWork(onSessionExpired: () => void, after: (g: IamGroup) =
   const qc = useQueryClient();
   return async (g: IamGroup): Promise<string | null> => {
     try {
-      await deleteGroup(g.id);
+      await deleteGroup(g);
       after(g);
       void refetchIam(qc);
       toast({ title: `Group ${g.name} deleted` });
       return null;
     } catch (e) {
+      if (isStaleVersion(e)) void refetchIam(qc);
       if (!isSessionExpired(e)) return fieldSentence(failureText(e, 'The proxy did not delete the group'));
       onSessionExpired();
       return null;
@@ -240,7 +242,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
 }
 
 /** The description applies on Enter or when the field is left; Esc puts the stored text back. */
-function DescriptionRow({ stored, setting, isDisabled }: { stored: string; setting: ReturnType<typeof useInstantSetting<string>>; isDisabled: boolean }) {
+function DescriptionRow({ stored, setting, isDisabled, onStart }: { stored: string; onStart: () => void; setting: ReturnType<typeof useInstantSetting<string>>; isDisabled: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
     if (draft === null) return;
@@ -252,7 +254,10 @@ function DescriptionRow({ stored, setting, isDisabled }: { stored: string; setti
     <EntryRow
       label="Description"
       value={draft ?? setting.value}
-      onChange={setDraft}
+      onChange={(text) => {
+        if (draft === null) onStart();
+        setDraft(text);
+      }}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === 'Enter') commit();
@@ -271,15 +276,21 @@ function DescriptionRow({ stored, setting, isDisabled }: { stored: string; setti
 // The rule as it was when its dialog opened (null: a new rule).
 type RuleEdit = { held: IamPermission | null } | null;
 
-/** The rules of a group as a list write: no version in the IAM API, so a fresh read must equal what the page showed. */
+/** The rules of a group as a list write, with the version of the group. */
 function rulesTarget(groupId: number): ListTarget<IamPermission[]> {
   return {
     load: async () => {
       const g = (await getGroups()).find((x) => x.id === groupId);
       if (!g) throw new Error('The group was deleted');
-      return { value: g.permissions, version: null };
+      return { value: g.permissions, version: g.version };
     },
-    put: async (perms) => void (await updateGroup(groupId, { permissions: perms })),
+    put: async (perms, version) => {
+      try {
+        await updateGroup({ id: groupId, version }, { permissions: perms });
+      } catch (e) {
+        throw isStaleVersion(e) ? new ConfigConflictError('The group changed', null) : e;
+      }
+    },
     same: sameRules,
   };
 }
@@ -296,18 +307,24 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const page = usePageWrites(onSessionExpired);
   const [ruleEdit, setRuleEdit] = useState<RuleEdit>(null);
   const [adding, setAdding] = useState(false);
-  const [renaming, setRenaming] = useState(false);
+  // The group as it was when the dialog opened.
+  const [renaming, setRenaming] = useState<IamGroup | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [hidden, setHidden] = useState<Set<number>>(() => new Set());
   const memberNote = useId();
   const group = groups.data?.find((g) => g.name === name);
+  // The group as it was when the user began to type.
+  const described = useRef<RowRef | null>(null);
   const description = useInstantSetting(
     group?.description ?? '',
     page,
     async (text) => {
       if (!group) return null;
-      await updateGroup(group.id, { description: text });
-      await qc.invalidateQueries({ queryKey: qk.groups.list() });
+      try {
+        await updateGroup(described.current ?? group, { description: text });
+      } finally {
+        await qc.invalidateQueries({ queryKey: qk.groups.list() });
+      }
     },
     'The proxy did not save the description',
   );
@@ -336,7 +353,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const subject = `Members of ${group.name}`;
   const done = () => refetchIam(qc);
   const target = rulesTarget(group.id);
-  const seen = { value: group.permissions, version: null };
+  const seen = { value: group.permissions, version: group.version };
   const conflictText = `This change is not saved: the permission rules of ${group.name} changed in another tab or by another admin`;
 
   const removeRule = async (held: IamPermission) => {
@@ -372,7 +389,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
     const show = () => setHidden((s) => new Set([...s].filter((id) => id !== userId)));
     const ok = await page.run(
       async () => {
-        await updateGroup(group.id, { remove_member_ids: [userId] });
+        await updateGroup(unchecked(group.id), { remove_member_ids: [userId] });
         await refetchIam(qc);
       },
       { failText: 'The proxy did not remove the member', retry: () => void removeMember(userId, userName) },
@@ -384,7 +401,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   // From the dialog (a refusal stays in it) and from an Undo (a refusal is a toast with Retry).
   const addMembers = async (ids: number[], inDialog: boolean) => {
     const write = async () => {
-      await updateGroup(group.id, { add_member_ids: ids });
+      await updateGroup(unchecked(group.id), { add_member_ids: ids });
       await refetchIam(qc);
     };
     if (inDialog) await write();
@@ -399,7 +416,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const removeAdded = (ids: number[]) =>
     page.run(
       async () => {
-        await updateGroup(group.id, { remove_member_ids: ids });
+        await updateGroup(unchecked(group.id), { remove_member_ids: ids });
         await refetchIam(qc);
       },
       { failText: 'The proxy did not remove the members', retry: () => void removeAdded(ids) },
@@ -419,8 +436,8 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       </header>
 
       <BoxedGroup level={2} title="Group">
-        <DescriptionRow stored={group.description} setting={description} isDisabled={readOnly} />
-        {!readOnly && <ActionRow label="Rename Group…" onPress={() => setRenaming(true)} />}
+        <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = group; }} isDisabled={readOnly} />
+        {!readOnly && <ActionRow label="Rename Group…" onPress={() => setRenaming(group)} />}
       </BoxedGroup>
 
       <BoxedGroup level={2} title="Permissions" caption={group.permissions.some((p) => p.effect === 'Deny') ? 'A deny rule wins over an allow rule' : 'Every member gets these rules, added to its own'}>
@@ -501,12 +518,17 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
         <RenameGroupDialog
           group={group}
           groups={groups.data}
-          onClose={() => setRenaming(false)}
+          onClose={() => setRenaming(null)}
           onSessionExpired={onSessionExpired}
           rename={async (next) => {
-            await updateGroup(group.id, { name: next });
+            try {
+              await updateGroup(renaming, { name: next });
+            } catch (e) {
+              if (isStaleVersion(e)) void refetchIam(qc);
+              throw e;
+            }
             await refetchIam(qc);
-            setRenaming(false);
+            setRenaming(null);
             toast({ title: `Group renamed to ${next}` });
             navigate(groupHref(next), { replace: true });
           }}

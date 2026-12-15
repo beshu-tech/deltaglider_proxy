@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Conditional writes of the IAM rows: users, groups, providers, mapping rules.
+//!
+//! Every answer that carries a row carries its `version`; a write that sends
+//! it back in `If-Match` gets 409 `stale_version` when the row changed in
+//! between. A write without `If-Match` is not checked (scripts, the CLI).
+//!
+//! The version is a keyed hash of the row's content ([`content_hash`]), so
+//! every writer (the admin API, a sync merge, a backup import) moves it with
+//! no bookkeeping, and it is the same on every instance that shares the DB
+//! key. It leaves out what an editor does not own: group memberships (they
+//! change at every OIDC login, and an edit sends only the members it adds or
+//! removes), `updated_at`, and the row ids of the permissions.
+
+use axum::http::{HeaderMap, StatusCode};
+use serde::Serialize;
+use serde_json::Value;
+
+use super::config::version::{content_hash, if_match_conflicts};
+use super::AdminError;
+use crate::config_db::auth_providers::{AuthProviderConfig, GroupMappingRule};
+use crate::iam::{Group, IamUser};
+
+/// The code of the 409 of a stale `If-Match`.
+pub(super) const STALE_VERSION: &str = "stale_version";
+
+/// A row type with a version.
+pub(super) trait VersionedRow: Serialize {
+    /// The word for the row in a refusal; also the hash domain.
+    const KIND: &'static str;
+    /// Fields that an edit of the row does not own.
+    const NOT_VERSIONED: &'static [&'static str];
+}
+
+impl VersionedRow for IamUser {
+    const KIND: &'static str = "user";
+    const NOT_VERSIONED: &'static [&'static str] = &["group_ids"];
+}
+
+impl VersionedRow for Group {
+    const KIND: &'static str = "group";
+    const NOT_VERSIONED: &'static [&'static str] = &["member_ids"];
+}
+
+impl VersionedRow for AuthProviderConfig {
+    const KIND: &'static str = "provider";
+    const NOT_VERSIONED: &'static [&'static str] = &["updated_at"];
+}
+
+impl VersionedRow for GroupMappingRule {
+    const KIND: &'static str = "mapping rule";
+    const NOT_VERSIONED: &'static [&'static str] = &[];
+}
+
+/// A row in an answer, with its version next to its fields.
+#[derive(Serialize)]
+pub struct Versioned<T> {
+    #[serde(flatten)]
+    row: T,
+    version: String,
+}
+
+/// `row` as `mask` shows it, with the version of the UNMASKED row.
+pub(super) fn versioned<T: VersionedRow>(row: T, mask: impl FnOnce(T) -> T) -> Versioned<T> {
+    Versioned {
+        version: row_version(&row),
+        row: mask(row),
+    }
+}
+
+/// Pure: the version of a stored (unmasked) row.
+fn row_version<T: VersionedRow>(row: &T) -> String {
+    let mut value = serde_json::to_value(row).expect("an IAM row serializes");
+    if let Some(fields) = value.as_object_mut() {
+        for name in T::NOT_VERSIONED {
+            fields.remove(*name);
+        }
+        let permissions = fields.get_mut("permissions").and_then(Value::as_array_mut);
+        for permission in permissions.into_iter().flatten() {
+            if let Some(p) = permission.as_object_mut() {
+                p.remove("id");
+            }
+        }
+    }
+    content_hash(T::KIND, &value)
+}
+
+/// Refuse a write whose `If-Match` is not the version of the stored row.
+/// Call it under the config DB lock that the write holds.
+pub(super) fn check_if_match<T: VersionedRow>(
+    headers: &HeaderMap,
+    stored: &T,
+) -> Result<(), AdminError> {
+    if !if_match_conflicts(headers, &row_version(stored), &None) {
+        return Ok(());
+    }
+    Err(AdminError::coded(
+        STALE_VERSION,
+        StatusCode::CONFLICT,
+        format!(
+            "the {} changed after you loaded it, so nothing was saved. Reload it and \
+             make your change again",
+            T::KIND
+        ),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn user(v: Value) -> IamUser {
+        let mut base = json!({
+            "id": 1, "name": "dana", "access_key_id": "AK", "secret_access_key": "s1",
+            "permissions": [{"id": 7, "actions": ["read"], "resources": ["releases/*"]}],
+            "group_ids": [1],
+        });
+        base.as_object_mut()
+            .unwrap()
+            .extend(v.as_object().unwrap().clone());
+        serde_json::from_value(base).unwrap()
+    }
+
+    fn sent(version: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(axum::http::header::IF_MATCH, version.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn a_version_moves_with_what_an_editor_owns_only() {
+        let v = |c: Value| row_version(&user(c));
+        let base = v(json!({}));
+        for change in [
+            json!({"name": "dana2"}),
+            json!({"enabled": false}),
+            json!({"access_key_id": "AK2"}),
+            json!({"secret_access_key": "s2"}),
+            json!({"permissions": []}),
+            json!({"id": 2}),
+        ] {
+            assert_ne!(v(change.clone()), base, "{change}");
+        }
+        for same in [
+            json!({"group_ids": [1, 2]}),
+            json!({"permissions": [{"id": 9, "actions": ["read"], "resources": ["releases/*"]}]}),
+        ] {
+            assert_eq!(v(same.clone()), base, "{same}");
+        }
+    }
+
+    #[test]
+    fn only_a_stale_if_match_is_refused() {
+        let stored = user(json!({}));
+        let now = row_version(&stored);
+        assert!(check_if_match(&HeaderMap::new(), &stored).is_ok());
+        for good in [now.clone(), format!("\"{now}\""), "*".into()] {
+            assert!(check_if_match(&sent(&good), &stored).is_ok(), "{good}");
+        }
+        let stale = row_version(&user(json!({"name": "old"})));
+        for bad in [stale.as_str(), "", "\"\""] {
+            let e = check_if_match(&sent(bad), &stored).unwrap_err();
+            assert_eq!(e.status_code(), StatusCode::CONFLICT, "{bad:?}");
+            assert_eq!(e.code(), STALE_VERSION);
+        }
+    }
+
+    #[test]
+    fn an_answer_is_masked_and_keeps_the_version_of_the_stored_row() {
+        let stored = user(json!({}));
+        let answer = serde_json::to_value(versioned(stored.clone(), |u| IamUser {
+            secret_access_key: "****".into(),
+            ..u
+        }))
+        .unwrap();
+        assert_eq!(answer["version"], row_version(&stored));
+        assert_eq!(answer["name"], "dana");
+        assert!(answer.get("secret_access_key").is_none());
+    }
+}

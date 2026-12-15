@@ -22,11 +22,11 @@ import {
 
 const provider = (over: Partial<AuthProvider> = {}): AuthProvider => ({
   id: 1, name: 'google', provider_type: 'oidc', enabled: true, priority: 0, display_name: 'Google', client_id: 'cid',
-  client_secret: '****', issuer_url: 'https://accounts.google.com', scopes: 'openid email', extra_config: {}, created_at: '', updated_at: '', ...over,
+  client_secret: '****', issuer_url: 'https://accounts.google.com', scopes: 'openid email', extra_config: {}, created_at: '', updated_at: '', version: 'v1', ...over,
 });
 const GOOGLE = provider();
 const OKTA = provider({ id: 2, name: 'okta', display_name: 'Okta' });
-const rule = (over: Partial<MappingRule> = {}): MappingRule => ({ id: 7, provider_id: null, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@co.com', group_id: 3, created_at: '', ...over });
+const rule = (over: Partial<MappingRule> = {}): MappingRule => ({ id: 7, provider_id: null, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@co.com', group_id: 3, created_at: '', version: 'v1', ...over });
 const ENG = { id: 3, name: 'engineering' } as IamGroup;
 const ident = (over: Partial<ExternalIdentity> = {}): ExternalIdentity => ({ id: 1, user_id: 9, provider_id: 1, external_sub: 'sub-1', created_at: '', ...over });
 

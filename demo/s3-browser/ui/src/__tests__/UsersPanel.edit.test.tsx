@@ -73,3 +73,27 @@ test('a refused edit shows the refusal and sends nothing else', async () => {
   expect(http.callsTo('PUT', '/_/api/admin/users/1')).toHaveLength(1);
   expect(http.callsTo('POST', '/_/api/admin/users/1/rotate-keys')).toHaveLength(0);
 });
+
+test('a save sends the version the form was opened with, also after the list was read again; the next save sends the answered one', async () => {
+  http.on('GET', '/_/api/admin/users', json([{ ...DANA, version: 'v1' }]));
+  let reply = () => json({ error: 'stale_version', message: 'the user changed after you loaded it, so nothing was saved. Reload it and make your change again' }, 409);
+  http.on('PUT', '/_/api/admin/users/1', () => reply());
+  const user = userEvent.setup();
+  const { client } = renderWithQuery(<Host />);
+  const name = await screen.findByDisplayValue('dana');
+  await user.type(name, '2');
+  http.on('GET', '/_/api/admin/users', json([{ ...DANA, enabled: false, version: 'v2' }]));
+  await client.invalidateQueries();
+  const save = screen.getByRole('button', { name: 'Save user' });
+  await user.click(save);
+  expect((await screen.findAllByText(/user changed after you loaded it/i)).length).toBeGreaterThan(0);
+  const versions = () => http.callsTo('PUT', '/_/api/admin/users/1').map((c) => c.headers['if-match']);
+  expect(versions()).toEqual(['"v1"']);
+
+  reply = () => json({ ...DANA, name: 'dana2', version: 'v3' });
+  await user.click(save);
+  await waitFor(() => expect(versions()).toHaveLength(2));
+  await user.type(name, '3');
+  await user.click(save);
+  await waitFor(() => expect(versions()).toEqual(['"v1"', '"v1"', '"v3"']));
+});

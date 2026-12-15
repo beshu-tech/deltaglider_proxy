@@ -316,6 +316,8 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
     // its Add button emits).
     group ? permissionsToRows(group.permissions) : [{ _uiId: freshPermissionRowId(), effect: 'Allow', actions: [], resources: [] }],
   );
+  // The version the fields came from: a list refetch must not move it under the edit.
+  const [version, setVersion] = useState(() => group?.version ?? null);
   // The members as the form read them: a save sends the change against this
   // set, never the whole list (see memberDelta).
   const [startMemberIds] = useState<number[]>(() => group?.member_ids ?? []);
@@ -359,8 +361,8 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
         // part applies none. Only the members the admin toggled go: other
         // writers (another admin, a peer node, an OIDC login) may have
         // changed the rest since the form opened.
-        await updateGroupMutation.mutateAsync({
-          id: group.id,
+        const saved = await updateGroupMutation.mutateAsync({
+          row: { id: group.id, version },
           patch: {
             name: name.trim(),
             description: description.trim(),
@@ -368,6 +370,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
             ...memberDelta(startMemberIds, memberIds),
           },
         });
+        setVersion(saved.version);
         markClean();
       } else {
         const created = await createGroupMutation.mutateAsync({
@@ -408,7 +411,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
     if (!group || deleting) return;
     setDeleting(true);
     try {
-      await deleteGroupMutation.mutateAsync(group.id);
+      await deleteGroupMutation.mutateAsync({ id: group.id, version });
       onDeleted?.();
     } catch (e) {
       setError(plainError(e, 'The proxy could not delete the group.').text);

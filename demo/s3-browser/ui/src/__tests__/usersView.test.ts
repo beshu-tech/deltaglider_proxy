@@ -41,6 +41,7 @@ const user = (name: string, extra: Partial<IamUser> = {}): IamUser => ({
   access_key_id: `AK${name.toUpperCase()}`,
   enabled: true,
   created_at: '2026-12-01 10:00:00',
+  version: 'v1',
   permissions: [],
   ...extra,
 });
@@ -160,7 +161,7 @@ describe('rules in words', () => {
 });
 
 describe('the list', () => {
-  const engineering: IamGroup = { id: 1, name: 'Engineering', description: '', permissions: [], member_ids: [3], created_at: '' };
+  const engineering: IamGroup = { id: 1, name: 'Engineering', description: '', permissions: [], member_ids: [3], created_at: '', version: 'v1' };
   test('access in a few words; groups by membership', () => {
     expect(accessSummary(user('a'))).toBe('No access');
     expect(accessSummary(user('a', { group_ids: [1] }))).toBe('Group rules only');
@@ -193,7 +194,7 @@ describe('the list', () => {
   });
 
   test('the starting access reads as plain words', () => {
-    const group = (n: number): IamGroup => ({ id: 1, name: 'rc-engineering', description: '', permissions: Array.from({ length: n }, (_, id) => ({ id, effect: 'Allow' as const, actions: ['read'], resources: ['*'] })), member_ids: [], created_at: '' });
+    const group = (n: number): IamGroup => ({ id: 1, name: 'rc-engineering', description: '', permissions: Array.from({ length: n }, (_, id) => ({ id, effect: 'Allow' as const, actions: ['read'], resources: ['*'] })), member_ids: [], created_at: '', version: 'v1' });
     expect(startingAccessText(group(1), 'Read only')).toBe('Group rc-engineering (1 rule) and Read only');
     expect(startingAccessText(group(0), '')).toBe('Group rc-engineering (no rules)');
     expect(startingAccessText(undefined, 'Read only')).toBe('Read only');
@@ -202,7 +203,7 @@ describe('the list', () => {
 });
 
 describe('bulk add to a group', () => {
-  const g = { id: 1, name: 'Engineering', description: '', permissions: [], member_ids: [4], created_at: '' };
+  const g = { id: 1, name: 'Engineering', description: '', permissions: [], member_ids: [4], created_at: '', version: 'v1' };
   const pick = (...ids: number[]) => ids.map((id) => user(`u${id}`, { id }));
   test('the plan splits the selection into who joins and who is in the group already', () => {
     const plan = bulkGroupPlan(pick(3, 4, 5), g);

@@ -72,6 +72,8 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
   const [name, setName] = useState(() => user?.name ?? '');
   const [accessKeyId, setAccessKeyId] = useState(() => user?.access_key_id ?? '');
   const [secretKey, setSecretKey] = useState('');
+  // The version the fields came from: a list refetch must not move it under the edit.
+  const [version, setVersion] = useState(() => user?.version ?? null);
   const [enabled, setEnabled] = useState(() => user?.enabled ?? true);
   const [initialPermissions] = useState<PermissionRow[]>(() =>
     user
@@ -143,7 +145,8 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
           ...(akChanged ? { access_key_id: accessKeyId.trim() } : {}),
           ...(skChanged ? { secret_access_key: secretKey.trim() } : {}),
         };
-        const rotated = await updateUserMutation.mutateAsync({ id: user.id, patch: req });
+        const rotated = await updateUserMutation.mutateAsync({ row: { id: user.id, version }, patch: req });
+        setVersion(rotated.version);
         if (akChanged || skChanged) {
           const browserAk = getCredentials().accessKeyId;
           // Compare against both old AK and new AK to avoid self-lockout when user changes their own AK
@@ -182,7 +185,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
     if (!user || deleting) return;
     setDeleting(true);
     try {
-      await deleteUserMutation.mutateAsync(user.id);
+      await deleteUserMutation.mutateAsync({ id: user.id, version });
       onDeleted?.();
     } catch (e) {
       setError(plainError(e, 'The proxy could not delete the user.'));

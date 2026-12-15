@@ -1,5 +1,6 @@
 // === Group Mapping Rules ===
 import { adminJson, adminRequest } from './core';
+import { ifMatch, type RowRef } from './rowVersion';
 
 export interface MappingRule {
   id: number;
@@ -10,6 +11,8 @@ export interface MappingRule {
   match_value: string;
   group_id: number;
   created_at: string;
+  /** Moves with every change of the row; a write sends it back (see RowRef). */
+  version: string;
 }
 
 interface CreateMappingRuleRequest {
@@ -42,17 +45,19 @@ export async function createMappingRule(req: CreateMappingRuleRequest): Promise<
   });
 }
 
-export async function updateMappingRule(id: number, req: UpdateMappingRuleRequest): Promise<MappingRule> {
-  return adminJson(`/api/admin/ext-auth/mappings/${id}`, {
+export async function updateMappingRule(row: RowRef, req: UpdateMappingRuleRequest): Promise<MappingRule> {
+  return adminJson(`/api/admin/ext-auth/mappings/${row.id}`, {
     method: 'PUT',
     body: req,
+    headers: ifMatch(row),
     context: 'Update group mapping',
   });
 }
 
-export async function deleteMappingRule(id: number): Promise<void> {
-  await adminRequest(`/api/admin/ext-auth/mappings/${id}`, {
+export async function deleteMappingRule(row: RowRef): Promise<void> {
+  await adminRequest(`/api/admin/ext-auth/mappings/${row.id}`, {
     method: 'DELETE',
+    headers: ifMatch(row),
     context: 'Delete group mapping',
   });
 }

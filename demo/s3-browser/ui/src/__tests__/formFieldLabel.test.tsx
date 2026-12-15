@@ -71,7 +71,7 @@ test('a mapping rule row names every control', async () => {
   const colors = new Proxy({}, { get: () => '#000' }) as never;
   renderWithQuery(
     <MappingRuleRow
-      rule={{ id: 1, provider_id: null, priority: 0, match_type: 'claim_value', match_field: 'hd', match_value: 'acme', group_id: 2, created_at: '' }}
+      rule={{ id: 1, provider_id: null, priority: 0, match_type: 'claim_value', match_field: 'hd', match_value: 'acme', group_id: 2, created_at: '', version: 'v1' }}
       providers={[]}
       groups={[{ id: 2, name: 'Engineering' } as never]}
       colors={colors}

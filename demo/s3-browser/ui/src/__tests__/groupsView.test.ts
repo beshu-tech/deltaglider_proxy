@@ -14,8 +14,8 @@ import {
   visibleGroups,
 } from '../next/groupsView';
 
-const group = (id: number, name: string, over: Partial<IamGroup> = {}): IamGroup => ({ id, name, description: '', permissions: [], member_ids: [], created_at: '', ...over });
-const user = (id: number, name: string, over: Partial<IamUser> = {}): IamUser => ({ id, name, access_key_id: `AK${id}`, enabled: true, created_at: '', permissions: [], group_ids: [], ...over });
+const group = (id: number, name: string, over: Partial<IamGroup> = {}): IamGroup => ({ id, name, description: '', permissions: [], member_ids: [], created_at: '', version: 'v1', ...over });
+const user = (id: number, name: string, over: Partial<IamUser> = {}): IamUser => ({ id, name, access_key_id: `AK${id}`, enabled: true, created_at: '', version: 'v1', permissions: [], group_ids: [], ...over });
 
 const ENG = group(1, 'engineering', { description: 'Build and release', member_ids: [3, 4], permissions: [{ id: 1, effect: 'Allow', actions: ['read'], resources: ['*'] }] });
 const OPS = group(2, 'ops', { member_ids: [4] });

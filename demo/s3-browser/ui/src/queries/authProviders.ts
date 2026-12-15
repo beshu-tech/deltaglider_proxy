@@ -16,6 +16,7 @@ import {
   deleteAuthProvider,
   type AuthProvider,
 } from '../adminApi';
+import type { RowRef } from '../adminApi';
 import { qk } from './keys';
 
 export function useAuthProviders() {
@@ -43,22 +44,24 @@ export function useCreateAuthProvider() {
 }
 
 interface UpdateAuthProviderVars {
-  id: number;
+  /** The row as the form read it. */
+  row: RowRef;
   patch: Parameters<typeof updateAuthProvider>[1];
 }
 
 export function useUpdateAuthProvider() {
   const invalidate = useInvalidateAuthProviders();
   return useMutation<AuthProvider, Error, UpdateAuthProviderVars>({
-    mutationFn: ({ id, patch }) => updateAuthProvider(id, patch),
-    onSuccess: invalidate,
+    mutationFn: ({ row, patch }) => updateAuthProvider(row, patch),
+    // Also after a refusal: a stale row must be read again.
+    onSettled: invalidate,
   });
 }
 
 export function useDeleteAuthProvider() {
   const invalidate = useInvalidateAuthProviders();
-  return useMutation<void, Error, number>({
+  return useMutation<void, Error, RowRef>({
     mutationFn: deleteAuthProvider,
-    onSuccess: invalidate,
+    onSettled: invalidate,
   });
 }

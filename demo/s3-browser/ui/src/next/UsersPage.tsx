@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
 import { addGroupMember, getUsers, setUsersEnabled, updateGroup, updateUser, type IamGroup, type IamPermission, type IamUser } from '../adminApi';
+import { isStaleVersion, unchecked } from '../adminApi';
 import { BREAKPOINT } from '../components/shared-styles';
 import { generateSecret } from '../credentialGeneration';
 import { isSessionExpired } from '../errorHandling';
@@ -100,7 +101,11 @@ function useFailed(onSessionExpired: () => void) {
   const toast = useToast();
   return (e: unknown, fallback: string, retry?: () => void) => {
     if (isSessionExpired(e)) onSessionExpired();
-    else toast({ title: fieldSentence(failureText(e, fallback)), action: retry ? { label: 'Retry', onAction: retry } : undefined });
+    else toast({
+      title: fieldSentence(failureText(e, fallback)),
+      // A Retry would send the same stale version again.
+      action: retry && !isStaleVersion(e) ? { label: 'Retry', onAction: retry } : undefined,
+    });
   };
 }
 
@@ -162,7 +167,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 
   const setEnabled = async (u: IamUser, enabled: boolean) => {
     try {
-      await updateUser(u.id, { enabled });
+      await updateUser(unchecked(u.id), { enabled });
       invalidate();
       toast({ title: `User ${u.name} ${enabled ? 'enabled' : 'disabled'}` });
     } catch (e) {
@@ -172,7 +177,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 
   const remove = async (u: IamUser): Promise<string | null> => {
     try {
-      await deleteUser.mutateAsync(u.id);
+      await deleteUser.mutateAsync(u);
       setDeleting(null);
       toast({ title: `User ${u.name} deleted` });
       return null;
@@ -450,7 +455,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   const addAll = async (g: IamGroup): Promise<string | null> => {
     const plan = bulkGroupPlan(chosen, g);
     try {
-      await updateGroup(g.id, { add_member_ids: chosen.map((u) => u.id) });
+      await updateGroup(unchecked(g.id), { add_member_ids: chosen.map((u) => u.id) });
       invalidate();
       setAdding(false);
       onSelectedChange(new Set());
@@ -515,7 +520,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     page,
     async (on) => {
       if (!found) return null;
-      await updateUser(found.id, { enabled: on });
+      await updateUser(unchecked(found.id), { enabled: on });
       await refresh();
     },
     'The proxy did not change the user',
@@ -539,8 +544,14 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const member = groupsOf(user, groupList).filter((g) => !hiddenGroups.has(g.id));
   const others = groupList.filter((g) => !member.some((m) => m.id === g.id));
 
-  const saveRules = async (perms: IamPermission[]) => {
-    await updateUser(user.id, { permissions: perms });
+  // `row` is the user whose rules `perms` was made from.
+  const saveRules = async (perms: IamPermission[], row: IamUser = user) => {
+    try {
+      await updateUser(row, { permissions: perms });
+    } catch (e) {
+      if (isStaleVersion(e)) void refresh();
+      throw e;
+    }
     await refresh();
   };
 
@@ -552,7 +563,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         toast({ title: 'The rules changed since the removal, so nothing was restored' });
         return;
       }
-      await saveRules(before);
+      await saveRules(before, now);
       toast({ title: 'Permission rule restored' });
     } catch (e) {
       failed(e, 'The proxy did not restore the rule');
@@ -601,7 +612,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         return next;
       });
     try {
-      await updateGroup(g.id, { remove_member_ids: [user.id] });
+      await updateGroup(unchecked(g.id), { remove_member_ids: [user.id] });
       await Promise.all([refresh(), qc.invalidateQueries({ queryKey: qk.groups.list() })]);
       show();
       toast({ title: `${user.name} removed from ${g.name}`, action: { label: 'Undo', undo: true, onAction: () => void addToGroup(g) } });
@@ -613,20 +624,21 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
 
   const rotate = async (): Promise<string | null> => {
     try {
-      const rotated = await updateUser(user.id, { secret_access_key: generateSecret() });
+      const rotated = await updateUser(user, { secret_access_key: generateSecret() });
       // The key this browser signs with: sign with the new secret (as the classic form does).
       if (rotated.secret_access_key && getCredentials().accessKeyId === user.access_key_id) setCredentials(rotated.access_key_id, rotated.secret_access_key);
       await refresh();
       setRotating(keysOf(rotated, { notes: ['The old secret key no longer works'] }));
       return null;
     } catch (e) {
+      if (isStaleVersion(e)) void refresh();
       return failedText(e, 'The proxy did not rotate the secret key');
     }
   };
 
   const remove = async (): Promise<string | null> => {
     try {
-      await deleteUser.mutateAsync(user.id);
+      await deleteUser.mutateAsync(user);
       setDeleting(false);
       // Back must not land on the page of a deleted user.
       navigate(LIST_HREF, { replace: true });

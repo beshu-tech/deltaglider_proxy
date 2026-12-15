@@ -889,3 +889,121 @@ async fn a_moved_issuer_with_no_new_secret_clears_the_stored_secret() {
     assert!(resp.status().is_success(), "{}", resp.status());
     assert!(!stored_secret_is_set(&admin, &endpoint, "dest-move-renamed").await);
 }
+
+// ============================================================================
+// Conditional writes of the IAM rows (#222)
+// ============================================================================
+
+/// The row `id` as the list route answers it.
+async fn listed(admin: &reqwest::Client, list_url: &str, id: i64) -> serde_json::Value {
+    let rows: Vec<serde_json::Value> = admin
+        .get(list_url)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    rows.into_iter()
+        .find(|r| r["id"] == id)
+        .unwrap_or_else(|| panic!("no row {id} at {list_url}"))
+}
+
+/// Two admins load one row. The first saves; the second's write is stale and
+/// must change nothing, on every IAM write API that replaces a row.
+#[tokio::test]
+async fn a_stale_write_of_an_iam_row_is_refused_and_changes_nothing() {
+    let (server, admin) = setup().await;
+    let api = format!("{}/_/api/admin", server.endpoint());
+    let group = create_group(&admin, &server.endpoint(), "Engineering").await;
+    let provider = create_provider(&admin, &server.endpoint(), "corp").await;
+    let rule = create_mapping_rule(
+        &admin,
+        &server.endpoint(),
+        "email_domain",
+        "acme.example",
+        group["id"].as_i64().unwrap(),
+    )
+    .await;
+    let user: serde_json::Value = admin
+        .post(format!("{api}/users"))
+        .json(&json!({"name": "dana", "permissions": []}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    for (route, created, field, theirs, mine) in [
+        ("users", &user, "name", json!("dana-a"), json!("dana-b")),
+        ("groups", &group, "description", json!("a"), json!("b")),
+        (
+            "ext-auth/providers",
+            &provider,
+            "scopes",
+            json!("openid"),
+            json!("email"),
+        ),
+        ("ext-auth/mappings", &rule, "priority", json!(5), json!(6)),
+    ] {
+        let list = format!("{api}/{route}");
+        let id = created["id"].as_i64().unwrap();
+        let row = format!("{list}/{id}");
+        let seen = listed(&admin, &list, id).await["version"].clone();
+        assert_eq!(seen, created["version"], "{route}: create and list agree");
+        let if_match = format!("\"{}\"", seen.as_str().unwrap());
+        let put = |value: &serde_json::Value, if_match: Option<&str>| {
+            let req = admin.put(&row).json(&json!({ field: value }));
+            match if_match {
+                Some(v) => req.header("If-Match", v),
+                None => req,
+            }
+            .send()
+        };
+
+        let first = put(&theirs, Some(&if_match)).await.unwrap();
+        assert_eq!(first.status(), StatusCode::OK, "{route}");
+        let first: serde_json::Value = first.json().await.unwrap();
+        assert_ne!(
+            first["version"], seen,
+            "{route}: the answer moves the version"
+        );
+
+        let stale = put(&mine, Some(&if_match)).await.unwrap();
+        assert_eq!(stale.status(), StatusCode::CONFLICT, "{route}");
+        let stale: serde_json::Value = stale.json().await.unwrap();
+        assert_eq!(stale["error"], "stale_version", "{route}");
+        let delete = admin.delete(&row).header("If-Match", &if_match);
+        assert_eq!(
+            delete.send().await.unwrap().status(),
+            StatusCode::CONFLICT,
+            "{route}: a stale delete"
+        );
+        let stored = listed(&admin, &list, id).await;
+        assert_eq!(stored[field], theirs, "{route}: the first edit is kept");
+        assert_eq!(stored["version"], first["version"], "{route}");
+
+        // No If-Match: not checked (scripts).
+        assert_eq!(put(&mine, None).await.unwrap().status(), StatusCode::OK);
+    }
+
+    // A key rotation is checked too; a membership change is no edit of the row.
+    let id = user["id"].as_i64().unwrap();
+    let rotate = admin
+        .post(format!("{api}/users/{id}/rotate-keys"))
+        .header("If-Match", "\"stale\"");
+    assert_eq!(rotate.send().await.unwrap().status(), StatusCode::CONFLICT);
+    let users = format!("{api}/users");
+    let before = listed(&admin, &users, id).await;
+    let joined = admin
+        .post(format!("{api}/groups/{}/members", group["id"]))
+        .json(&json!({ "user_id": id }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(joined.status(), StatusCode::OK);
+    let after = listed(&admin, &users, id).await;
+    assert_ne!(after["group_ids"], before["group_ids"]);
+    assert_eq!(after["version"], before["version"]);
+}

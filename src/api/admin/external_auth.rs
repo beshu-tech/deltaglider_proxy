@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::config_db::auth_providers::{
-    CreateAuthProviderRequest, CreateMappingRuleRequest, UpdateAuthProviderRequest,
-    UpdateMappingRuleRequest,
+    AuthProviderConfig, CreateAuthProviderRequest, CreateMappingRuleRequest,
+    UpdateAuthProviderRequest, UpdateMappingRuleRequest,
 };
 use crate::iam::external_auth::mapping;
 use crate::iam::external_auth::types::ExternalAuthError;
@@ -23,6 +23,7 @@ use crate::iam::keygen;
 use crate::rate_limiter;
 use crate::session::AuthMethod;
 
+use super::row_version::{check_if_match, versioned};
 use super::{
     audit_log, audit_log_traffic, trigger_config_sync, users::rebuild_iam_index, AdminError,
     AdminState,
@@ -738,10 +739,11 @@ pub async fn oauth_callback(
 
 /// Hide a provider's client secret in an API response. Every response that
 /// carries a provider goes through this: list, create and update.
-fn mask_client_secret(p: &mut crate::config_db::auth_providers::AuthProviderConfig) {
+fn mask_client_secret(mut p: AuthProviderConfig) -> AuthProviderConfig {
     if p.client_secret.is_some() {
         p.client_secret = Some("****".to_string());
     }
+    p
 }
 
 /// 422 naming the problem.
@@ -763,9 +765,12 @@ fn check_provider(
 pub async fn list_providers(
     State(state): State<Arc<AdminState>>,
 ) -> Result<impl IntoResponse, AdminError> {
-    let mut providers =
+    let providers =
         super::with_config_db(&state, "load auth providers", |db| db.load_auth_providers()).await?;
-    providers.iter_mut().for_each(mask_client_secret);
+    let providers: Vec<_> = providers
+        .into_iter()
+        .map(|p| versioned(p, mask_client_secret))
+        .collect();
     Ok(Json(providers))
 }
 
@@ -782,7 +787,7 @@ pub async fn create_provider(
     ) {
         return invalid_provider(e);
     }
-    let mut provider = match super::with_config_db(&state, "create auth provider", |db| {
+    let provider = match super::with_config_db(&state, "create auth provider", |db| {
         db.create_auth_provider(&body)
     })
     .await
@@ -797,8 +802,42 @@ pub async fn create_provider(
     }
     trigger_config_sync(&state);
 
-    mask_client_secret(&mut provider);
-    (StatusCode::CREATED, Json(provider)).into_response()
+    (
+        StatusCode::CREATED,
+        Json(versioned(provider, mask_client_secret)),
+    )
+        .into_response()
+}
+
+/// The check and the write of a provider edit, under ONE config DB lock:
+/// the row that is judged is the row that is written.
+async fn update_provider_row(
+    state: &Arc<AdminState>,
+    id: i64,
+    req_headers: &HeaderMap,
+    body: &UpdateAuthProviderRequest,
+) -> Result<AuthProviderConfig, Response> {
+    let refused = |e: AdminError| e.into_response();
+    let db = state
+        .config_db
+        .as_ref()
+        .ok_or_else(|| refused(AdminError::no_config_db()))?;
+    let db = db.lock().await;
+    let current = db.get_auth_provider(id).map_err(|e| refused(e.into()))?;
+    check_if_match(req_headers, &current).map_err(refused)?;
+    // Validate the provider as it will be after the update.
+    check_provider(
+        body.provider_type
+            .as_deref()
+            .unwrap_or(&current.provider_type),
+        body.issuer_url.as_deref().or(current.issuer_url.as_deref()),
+        body.extra_config.as_ref().or(current.extra_config.as_ref()),
+    )
+    .map_err(invalid_provider)?;
+    db.update_auth_provider(id, body).map_err(|e| {
+        tracing::warn!("Failed to update auth provider {id}: {e}");
+        refused(e.into())
+    })
 }
 
 /// PUT /api/admin/ext-auth/providers/:id — update a provider.
@@ -808,30 +847,9 @@ pub async fn update_provider(
     req_headers: HeaderMap,
     AdminJson(body): AdminJson<UpdateAuthProviderRequest>,
 ) -> Response {
-    // Validate the provider as it will be after the update.
-    let current =
-        match super::with_config_db(&state, "load auth provider", |db| db.get_auth_provider(id))
-            .await
-        {
-            Ok(p) => p,
-            Err(status) => return status.into_response(),
-        };
-    if let Err(e) = check_provider(
-        body.provider_type
-            .as_deref()
-            .unwrap_or(&current.provider_type),
-        body.issuer_url.as_deref().or(current.issuer_url.as_deref()),
-        body.extra_config.as_ref().or(current.extra_config.as_ref()),
-    ) {
-        return invalid_provider(e);
-    }
-    let mut updated = match super::with_config_db(&state, "update auth provider", |db| {
-        db.update_auth_provider(id, &body)
-    })
-    .await
-    {
+    let updated = match update_provider_row(&state, id, &req_headers, &body).await {
         Ok(p) => p,
-        Err(status) => return status.into_response(),
+        Err(refusal) => return refusal,
     };
 
     audit_log("update_auth_provider", "", &updated.name, &req_headers);
@@ -840,8 +858,7 @@ pub async fn update_provider(
     }
     trigger_config_sync(&state);
 
-    mask_client_secret(&mut updated);
-    Json(updated).into_response()
+    Json(versioned(updated, mask_client_secret)).into_response()
 }
 
 /// DELETE /api/admin/ext-auth/providers/:id — delete a provider.
@@ -850,12 +867,17 @@ pub async fn delete_provider(
     Path(id): Path<i64>,
     req_headers: HeaderMap,
 ) -> Result<impl IntoResponse, AdminError> {
-    let target = super::with_config_db(&state, "delete auth provider", |db| {
-        let name = db.get_auth_provider(id).ok().map(|p| p.name);
-        db.delete_auth_provider(id)
-            .map(|()| super::named_target(name.as_deref(), id))
-    })
-    .await?;
+    let target = {
+        let db = state
+            .config_db
+            .as_ref()
+            .ok_or_else(AdminError::no_config_db)?;
+        let db = db.lock().await;
+        let current = db.get_auth_provider(id)?;
+        check_if_match(&req_headers, &current)?;
+        db.delete_auth_provider(id)?;
+        super::named_target(Some(&current.name), id)
+    };
 
     audit_log("delete_auth_provider", "", &target, &req_headers);
     rebuild_external_auth(&state).await?;
@@ -1023,6 +1045,7 @@ pub async fn list_mappings(
         db.load_group_mapping_rules()
     })
     .await?;
+    let rules: Vec<_> = rules.into_iter().map(|r| versioned(r, |r| r)).collect();
     Ok(Json(rules))
 }
 
@@ -1054,7 +1077,7 @@ pub async fn create_mapping(
     trigger_config_sync(&state);
     audit_log("create_mapping_rule", "admin", &target, &req_headers);
 
-    Ok((StatusCode::CREATED, Json(rule)))
+    Ok((StatusCode::CREATED, Json(versioned(rule, |r| r))))
 }
 
 /// PUT /api/admin/ext-auth/mappings/:id — update a mapping rule.
@@ -1084,6 +1107,7 @@ pub async fn update_mapping(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
+    check_if_match(&req_headers, &db.get_group_mapping_rule(id)?)?;
     let rule = db.update_group_mapping_rule(id, &body).inspect_err(|e| {
         tracing::warn!("Failed to update mapping rule: {}", e);
     })?;
@@ -1094,7 +1118,7 @@ pub async fn update_mapping(
     trigger_config_sync(&state);
     audit_log("update_mapping_rule", "admin", &target, &req_headers);
 
-    Ok(Json(rule))
+    Ok(Json(versioned(rule, |r| r)))
 }
 
 /// DELETE /api/admin/ext-auth/mappings/:id — delete a mapping rule.
@@ -1108,12 +1132,9 @@ pub async fn delete_mapping(
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
-    let target = db
-        .load_group_mapping_rules()
-        .ok()
-        .and_then(|rs| rs.into_iter().find(|r| r.id == id))
-        .map(|r| rule_target(&db, &r))
-        .unwrap_or_else(|| format!("rule {id}"));
+    let rule = db.get_group_mapping_rule(id)?;
+    check_if_match(&req_headers, &rule)?;
+    let target = rule_target(&db, &rule);
 
     db.delete_group_mapping_rule(id).inspect_err(|e| {
         tracing::warn!("Failed to delete mapping rule: {}", e);

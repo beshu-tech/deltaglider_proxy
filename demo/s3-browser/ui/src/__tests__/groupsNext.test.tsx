@@ -9,7 +9,7 @@ import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const READ_ALL = { id: 5, effect: 'Allow', actions: ['read'], resources: ['*'] };
-const ENG = { id: 1, name: 'engineering', description: 'Build and release', permissions: [READ_ALL], member_ids: [3], created_at: '2026-12-01 10:00:00' };
+const ENG = { id: 1, name: 'engineering', description: 'Build and release', permissions: [READ_ALL], member_ids: [3], created_at: '2026-12-01 10:00:00', version: 'g1' };
 const OPS = { id: 2, name: 'ops', description: '', permissions: [], member_ids: [], created_at: '2026-12-01 10:00:00' };
 const CI = { id: 3, name: 'ci-uploader', access_key_id: 'AKCI', enabled: true, created_at: '', permissions: [], group_ids: [1] };
 const DANA = { id: 4, name: 'dana', access_key_id: 'AKDANA', enabled: false, created_at: '', permissions: [], group_ids: [] };
@@ -36,6 +36,8 @@ const list = (search = '', creating = false, onCreatingChange = vi.fn()) => (
   <GroupsList search={search} navigate={navigate} onSessionExpired={vi.fn()} creating={creating} onCreatingChange={onCreatingChange} />
 );
 const detail = (name = 'engineering') => <GroupDetail name={name} navigate={navigate} onSessionExpired={vi.fn()} />;
+const versions = () => http.callsTo('PUT', '/_/api/admin/groups/1').map((c) => c.headers['if-match']);
+const STALE = () => json({ error: 'stale_version', message: 'the group changed after you loaded it, so nothing was saved. Reload it and make your change again' }, 409);
 const puts = () => http.callsTo('PUT', '/_/api/admin/groups/1').map((c) => c.body);
 
 test('the list: rows are links to the group, with the description, the rules and the member count; the filter is the URL’s', async () => {
@@ -128,7 +130,7 @@ test('the detail: the description applies on Enter; a refusal puts the stored te
   expect(puts()).toHaveLength(2);
 });
 
-test('a rule: Add Rule reads the rules again, then writes the list with the new rule', async () => {
+test('a rule: Add Rule writes the list with the new rule and the version of the group', async () => {
   const user = userEvent.setup();
   http.on('PUT', '/_/api/admin/groups/1', json(ENG));
   screenOf(detail());
@@ -140,25 +142,43 @@ test('a rule: Add Rule reads the rules again, then writes the list with the new 
   await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
   await screen.findByText('Permission rule added');
   expect(puts()).toEqual([{ permissions: [expect.objectContaining({ resources: ['*'], actions: ['read'] }), expect.objectContaining({ resources: ['releases/*'], actions: ['write'] })] }]);
+  expect(versions()).toEqual(['"g1"']);
 });
 
-test('a rule list changed elsewhere: nothing is written, the edit waits in the banner, and Reload and Apply adds it to the new list', async () => {
+test('a rule list changed elsewhere: the proxy refuses the stale version, the edit waits in the banner, and Reload and Apply adds it to the new list', async () => {
   const user = userEvent.setup();
-  http.on('PUT', '/_/api/admin/groups/1', json(ENG));
+  http.on('PUT', '/_/api/admin/groups/1', (req) => (req.headers['if-match'] === '"g2"' ? json(ENG) : STALE()));
   screenOf(detail());
   await user.click(await screen.findByRole('button', { name: 'Add Permission Rule…' }));
   const dialog = screen.getByRole('dialog', { name: 'Add Permission Rule' });
   await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' }), 'releases/*');
   await user.click(within(dialog).getByRole('checkbox', { name: /^Write/ }));
   // Another admin removed the read rule after the page loaded.
-  http.on('GET', '/_/api/admin/groups', json([{ ...ENG, permissions: [] }, OPS]));
+  http.on('GET', '/_/api/admin/groups', json([{ ...ENG, permissions: [], version: 'g2' }, OPS]));
   await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
   expect(await screen.findByText(/^This change is not saved: the permission rules of engineering changed/)).toBeInTheDocument();
-  expect(puts()).toEqual([]);
+  expect(versions()).toEqual(['"g1"']);
   await user.click(screen.getByRole('button', { name: 'Reload and Apply' }));
-  await waitFor(() => expect(puts()).toEqual([{ permissions: [expect.objectContaining({ resources: ['releases/*'] })] }]));
+  await waitFor(() => expect(versions()).toEqual(['"g1"', '"g2"']));
+  expect(puts()[1]).toEqual({ permissions: [expect.objectContaining({ resources: ['releases/*'] })] });
   expect(await screen.findByText('Change applied')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Reload and Apply' })).toBeNull();
+});
+
+test('the description sends the version from when the user began to type, and a stale one offers no Retry', async () => {
+  const user = userEvent.setup();
+  http.on('PUT', '/_/api/admin/groups/1', STALE);
+  const { client } = screenOf(detail());
+  const field = await screen.findByRole('textbox', { name: 'Description' });
+  await user.type(field, '!');
+  // A background refetch under the edit brings the text of another admin.
+  http.on('GET', '/_/api/admin/groups', json([{ ...ENG, description: 'Theirs', version: 'g2' }, OPS]));
+  await client.invalidateQueries();
+  await user.type(field, '{Enter}');
+  expect(await screen.findByText(/The group changed after you loaded it/i)).toBeInTheDocument();
+  expect(versions()).toEqual(['"g1"']);
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  await waitFor(() => expect(field).toHaveValue('Theirs'));
 });
 
 test('a member removed at once, with Undo that adds it back; Add Members adds several in one request', async () => {

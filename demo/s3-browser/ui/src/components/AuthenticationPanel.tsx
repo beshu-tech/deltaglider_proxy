@@ -7,6 +7,7 @@ import {
 } from '../adminApi';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { oauthCallbackUrl } from '../oauthCallback';
+import { isStaleVersion } from '../adminApi';
 import { useAuthProviders, useCreateAuthProvider, useUpdateAuthProvider, useDeleteAuthProvider } from '../queries/authProviders';
 import { useGroupMappingRules, useCreateMappingRule, useUpdateMappingRule, useDeleteMappingRule } from '../queries/mappingRules';
 import { useExternalIdentities } from '../queries/externalIdentities';
@@ -155,6 +156,13 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
     }
   };
 
+  const dropPendingRule = (id: number) =>
+    setPendingRules((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+
   // Flush any pending local rule edits to the server before an action that
   // refetches (e.g. "Add rule"), so the server snapshot doesn't overwrite them.
   const flushPendingRules = async () => {
@@ -173,19 +181,26 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
         continue;
       }
       if (!pendingRules[rule.id]) continue;
-      await updateRuleMutation.mutateAsync({
-        id: rule.id,
-        patch: {
-          match_type: rule.match_type,
-          match_field: rule.match_field,
-          match_value: rule.match_value,
-          group_id: rule.group_id,
-          provider_id: rule.provider_id,
-          priority: rule.priority,
-        },
-      });
+      try {
+        await updateRuleMutation.mutateAsync({
+          row: rule,
+          patch: {
+            match_type: rule.match_type,
+            match_field: rule.match_field,
+            match_value: rule.match_value,
+            group_id: rule.group_id,
+            provider_id: rule.provider_id,
+            priority: rule.priority,
+          },
+        });
+      } catch (e) {
+        // The row shows the stored rule again, so the operator edits what is there now.
+        if (isStaleVersion(e)) dropPendingRule(rule.id);
+        throw e;
+      }
+      // Each saved rule at once: a later refusal must not send it again with its old version.
+      dropPendingRule(rule.id);
     }
-    setPendingRules({});
   };
 
   const saveRules = async () => {
@@ -372,6 +387,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                   match_value: '',
                   group_id: groups[0].id,
                   created_at: '',
+                  version: '',
                 },
               ]);
             }}
@@ -403,7 +419,8 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                 // index (the documented admin-editor bug class).
                 setPendingRules((prev) => ({
                   ...prev,
-                  [rule.id]: { ...prev[rule.id], ...(req as Partial<typeof rule>) },
+                  // `rule` as shown: the first edit keeps its version, a refetch does not move it.
+                  [rule.id]: { version: rule.version, ...prev[rule.id], ...(req as Partial<typeof rule>) },
                 }));
               }}
               onDelete={async () => {
@@ -413,12 +430,8 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                   return;
                 }
                 try {
-                  await deleteRuleMutation.mutateAsync(rule.id);
-                  setPendingRules((prev) => {
-                    const next = { ...prev };
-                    delete next[rule.id];
-                    return next;
-                  });
+                  await deleteRuleMutation.mutateAsync(rule);
+                  dropPendingRule(rule.id);
                 } catch (e) {
                   message.error(plainError(e, 'The proxy could not delete the rule.').text);
                 }
@@ -555,6 +568,8 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
   const updateMutation = useUpdateAuthProvider();
   const deleteMutation = useDeleteAuthProvider();
 
+  // The version the fields came from: a list refetch must not move it under the edit.
+  const [version, setVersion] = useState(() => provider?.version ?? null);
   const [formName, setFormName] = useState(() => provider?.name ?? '');
   const [formDisplayName, setFormDisplayName] = useState(() => provider?.display_name ?? '');
   const [formIssuerUrl, setFormIssuerUrl] = useState(() => provider?.issuer_url ?? 'https://accounts.google.com');
@@ -632,7 +647,8 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
           extra_config: extraConfig,
         };
         if (formClientSecret) patch.client_secret = formClientSecret;
-        await updateMutation.mutateAsync({ id: provider.id, patch });
+        const saved = await updateMutation.mutateAsync({ row: { id: provider.id, version }, patch });
+        setVersion(saved.version);
         message.success('Provider updated');
       }
       markClean();
@@ -656,7 +672,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       danger: true,
     }))) return;
     try {
-      await deleteMutation.mutateAsync(provider.id);
+      await deleteMutation.mutateAsync({ id: provider.id, version });
       message.success('Provider deleted');
       onDeleted?.();
     } catch (e) {

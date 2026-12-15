@@ -1,5 +1,6 @@
 // === IAM User Management ===
 import { adminJson, adminRequest } from './core';
+import { ifMatch, type RowRef } from './rowVersion';
 
 export interface IamPermission {
   id: number;
@@ -23,6 +24,8 @@ export interface IamUser {
    *  user (UX-5). */
   group_ids?: number[];
   auth_source?: string; // "local" or "external"
+  /** Moves with every change of the row; a write sends it back (see RowRef). */
+  version: string;
 }
 
 export interface CreateUserRequest {
@@ -62,8 +65,8 @@ export async function cloneUser(
   return adminJson(`/api/admin/users/${id}/clone`, { method: 'POST', body: req });
 }
 
-export async function updateUser(id: number, req: UpdateUserRequest): Promise<IamUser> {
-  return adminJson(`/api/admin/users/${id}`, { method: 'PUT', body: req });
+export async function updateUser(row: RowRef, req: UpdateUserRequest): Promise<IamUser> {
+  return adminJson(`/api/admin/users/${row.id}`, { method: 'PUT', body: req, headers: ifMatch(row) });
 }
 
 /** Enable or disable many users in ONE request; the answer names the ids that changed. A refusal applies none. */
@@ -71,6 +74,6 @@ export async function setUsersEnabled(userIds: number[], enabled: boolean): Prom
   return adminJson('/api/admin/users', { method: 'PATCH', body: { user_ids: userIds, enabled } });
 }
 
-export async function deleteUser(id: number): Promise<void> {
-  await adminRequest(`/api/admin/users/${id}`, { method: 'DELETE', context: `Delete user ${id}` });
+export async function deleteUser(row: RowRef): Promise<void> {
+  await adminRequest(`/api/admin/users/${row.id}`, { method: 'DELETE', headers: ifMatch(row), context: `Delete user ${row.id}` });
 }

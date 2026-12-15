@@ -21,7 +21,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 test.each([
   ['create user', () => useCreateUser(), { name: 'x', permissions: [] }],
-  ['update user (a rotation)', () => useUpdateUser(), { id: 1, patch: { secret_access_key: SECRET } }],
+  ['update user (a rotation)', () => useUpdateUser(), { row: { id: 1, version: 'v1' }, patch: { secret_access_key: SECRET } }],
   ['clone user', () => useCloneUser(), { id: 1 }],
 ] as const)('%s: the secret leaves the MutationCache when the screen unmounts', async (_name, useHook, vars) => {
   const { result, client, unmount } = renderHookWithQuery(useHook as () => { mutateAsync: (v: never) => Promise<unknown> });
