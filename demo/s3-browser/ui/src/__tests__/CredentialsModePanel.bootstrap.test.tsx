@@ -113,3 +113,14 @@ test('the access key help says the key signs only while no IAM user exists, and 
   expect(await screen.findByText('S3 clients sign with this key only while no IAM user exists.')).toBeInTheDocument();
   expect(screen.queryByText(/can read and write/)).toBeNull();
 });
+
+test('the Alert states what the server does now, not the unsaved choice of the mode radio', async () => {
+  http.on('GET', '/_/api/admin/config', json({ access_key_id: null, auth_enabled: true, env_overrides: [] }));
+  const user = userEvent.setup();
+  renderWithQuery(<CredentialsModePanel />);
+  const now = `${signingState({ pair: null, authMode: 'auto', iamUsers: [] }).below}.`;
+  expect(await screen.findByText(now)).toBeInTheDocument();
+  await user.click(screen.getByRole('radio', { name: /Open access/ }));
+  expect(screen.getByRole('radio', { name: /Open access/ })).toBeChecked();
+  expect(screen.getByText(now)).toBeInTheDocument();
+});

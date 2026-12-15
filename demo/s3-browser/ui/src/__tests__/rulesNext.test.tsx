@@ -359,7 +359,7 @@ test('Edit Rule goes to the URL of the rule; the URL opens the editor, and closi
   const navigate = vi.fn();
   const first = view('replication', '', navigate);
   await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
-  expect(navigate).toHaveBeenCalledWith('/_/admin/storage/replication?ui=next&rule=r1', undefined);
+  expect(navigate).toHaveBeenCalledWith('/_/admin/storage/replication?ui=next&rule=r1', { replace: true });
   first.unmount();
   view('replication', '?ui=next&rule=r1', navigate);
   const dialog = await screen.findByRole('dialog');
@@ -385,4 +385,17 @@ test('an old classic link (?job=kind:rule) opens that rule on its page; a link o
   view('lifecycle', '?job=replication%3Ar1');
   expect(await screen.findByRole('heading', { name: 'Lifecycle' })).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('the open editor keeps its fields when another admin removes the rule from the list', async () => {
+  const user = userEvent.setup();
+  const { client } = view('replication', '?ui=next&rule=r1');
+  const name = within(await screen.findByRole('dialog')).getByRole('textbox', { name: 'Name' });
+  await user.type(name, '-new');
+  stored.body.replication = { ...(stored.body.replication as object), rules: [] };
+  stored.version += 1;
+  await client.invalidateQueries();
+  expect(await screen.findByText('No rules')).toBeInTheDocument();
+  expect(name).toBeInTheDocument();
+  expect(name).toHaveValue('r1-new');
 });

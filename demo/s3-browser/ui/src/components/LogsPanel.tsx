@@ -59,9 +59,9 @@ function levelColour(level: string): string {
 }
 
 /** Stable identity of a log line across prepends (an index moves when the
- *  live tail adds lines on top). */
-function lineKey(e: LogEntry): string {
-  return String(e.seq);
+ *  live tail adds lines on top; `seq` starts again with a new proxy process). */
+function lineKey(bootId: string | null, e: LogEntry): string {
+  return `${bootId ?? ''}:${e.seq}`;
 }
 
 export default function LogsPanel({ onSessionExpired }: Props) {
@@ -114,6 +114,7 @@ export default function LogsPanel({ onSessionExpired }: Props) {
     getScrollElement: () => parentRef.current,
     estimateSize: () => 30,
     overscan: 12,
+    getItemKey: (i) => lineKey(tail.state.bootId, entries[i]),
   });
 
   return (
@@ -197,7 +198,7 @@ export default function LogsPanel({ onSessionExpired }: Props) {
           {rowVirtualizer.getVirtualItems().map((vi) => {
             const e = entries[vi.index];
             const hasFields = e.fields && Object.keys(e.fields).length > 0;
-            const key = lineKey(e);
+            const key = lineKey(tail.state.bootId, e);
             const open = wrapAll || expanded.has(key);
             const fieldText = hasFields
               ? Object.entries(e.fields).map(([k, v]) => `${k}=${String(v)}`)

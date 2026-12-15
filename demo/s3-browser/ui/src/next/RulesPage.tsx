@@ -144,6 +144,8 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
   const jobs = useJobs();
   const origins = useBucketOrigins();
   const [edit, setEdit] = useState<Edit>(null);
+  // The URL's rule as the editor opened it: a later read of the list must not close the editor or change its base.
+  const [opened, setOpened] = useState<Rule | null>(null);
   const [tickOpen, setTickOpen] = useState(false);
   const [ask, setAsk] = useState<Ask>(null);
   const [preview, setPreview] = useState<{ id: string; name: string; run: boolean; rule: Rule } | null>(null);
@@ -363,7 +365,7 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
     const stoppable = row?.status === 'running' ? row.run_id : undefined;
     return [
       [
-        { id: 'edit', label: 'Edit Rule…', onAction: () => navigate(ruleHref(kind, rule.name)) },
+        { id: 'edit', label: 'Edit Rule…', onAction: () => navigate(ruleHref(kind, rule.name), { replace: true }) },
         { id: 'duplicate', label: 'Duplicate Rule…', onAction: () => setEdit({ held: null, start: duplicateOf(rule, rules) }) },
       ],
       [
@@ -399,7 +401,8 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
 
   // A rule named in the URL opens its editor; Add and Duplicate are local.
   const wanted = ruleInQuery(search, kind);
-  const urlRule = wanted ? (rules.find((r) => r.name === wanted) ?? null) : null;
+  const urlRule = !wanted ? null : opened?.name === wanted ? opened : (rules.find((r) => r.name === wanted) ?? null);
+  if (opened !== urlRule) setOpened(urlRule);
   const editing: Edit = edit ?? (urlRule ? { held: urlRule } : null);
   const held = editing?.held ?? null;
   const saveRule = async (rule: Rule) => {

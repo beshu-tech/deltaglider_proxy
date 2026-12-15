@@ -22,11 +22,13 @@ const entry: LogEntry = {
   fields: { bucket: 'releases', key: 'builds/v1.zip' },
 };
 
+let boot: { id: string; message: string };
 // jsdom has no layout: give the scroll box and each row a size so the
 // virtualizer renders rows.
 beforeEach(() => {
   mockLayout(30);
-  mockFetch().on('GET', LOGS, json({ entries: [entry], limit: 2000, truncated: false, last_seq: 1 }));
+  boot = { id: 'boot-a', message: entry.message };
+  mockFetch().on('GET', LOGS, () => json({ entries: [{ ...entry, message: boot.message }], limit: 2000, truncated: false, last_seq: 1, boot_id: boot.id }));
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -70,4 +72,13 @@ test('"Wrap lines" shows every line in full', async () => {
   expect(row).toHaveStyle({ whiteSpace: 'normal' });
   expect(row).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getByText('bucket=releases')).toBeInTheDocument();
+});
+
+test('after a proxy restart the new line with the same number is closed', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<LogsPanel />);
+  await user.click(await screen.findByRole('button', { name: /a very long message/ }));
+  boot = { id: 'boot-b', message: 'the first line of the new process' };
+  await user.click(screen.getByRole('button', { name: /Refresh/ }));
+  expect(await screen.findByRole('button', { name: /the first line of the new process/ })).toHaveAttribute('aria-expanded', 'false');
 });

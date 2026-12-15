@@ -7,11 +7,11 @@ export const ENABLE_HELP =
 
 /** Hint of the empty Event Log. */
 export const RECORDS_HINT =
-  'The proxy records an event only while something reads it: delivery with a destination that is on, or a replication rule that is on. A reader that stopped less than an hour ago counts too.';
+  'The proxy records an event only while something reads it: delivery with a destination that is on, or a replication rule that is on while Replication is on. A reader that stopped less than an hour ago counts too.';
 
 /** Help of Delivered retention. */
 export const RETENTION_HELP =
-  'Delivered events older than this are deleted. With 0s there is no age limit, but Delivered max rows still limits them.';
+  'Delivered events older than this are deleted, once event-driven replication has read them. With 0s there is no age limit, but Delivered max rows still limits them.';
 
 /** The description of the Destinations card: the text of the new page. */
 export const DESTINATIONS_HELP = DESTINATIONS_CAPTION;

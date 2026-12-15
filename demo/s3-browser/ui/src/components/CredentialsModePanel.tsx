@@ -120,6 +120,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
 
   const {
     value: form,
+    baseline,
     setValue: setForm,
     discard,
     isDirty,
@@ -158,6 +159,8 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
   // value read-only (an edit would be overridden by the environment).
   const authEnv = useEnvOverride('access.authentication');
   const authMode: AuthMode = (authEnv ? authEnv.value : form.authentication) === 'none' ? 'none' : 'auto';
+  // What the server runs with: the saved value, never the unsaved choice of the radio.
+  const savedAuthMode: AuthMode = (authEnv ? authEnv.value : baseline.authentication) === 'none' ? 'none' : 'auto';
 
   // ── Mutators ───────────────────────────────────────────
   // All write through `setForm((prev) => …)` so a burst of edits — or the
@@ -238,7 +241,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
     }
     const ok = await confirmDialog({
       title: 'Remove the bootstrap credentials?',
-      content: `${removeBootstrapText({ pair: runningKeyId ?? null, authMode, iamUsers })}.`,
+      content: `${removeBootstrapText({ pair: runningKeyId ?? null, authMode: savedAuthMode, iamUsers })}.`,
       okText: 'Remove',
       danger: true,
     });
@@ -381,7 +384,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
           title="S3 authentication mode"
           description="Whether S3 clients must sign their requests."
         />
-        {runtimeConfig && users.data && <SigningAlert facts={{ pair: runtimeConfig.access_key_id ?? null, authMode, iamUsers: users.data }} />}
+        {runtimeConfig && users.data && <SigningAlert facts={{ pair: runtimeConfig.access_key_id ?? null, authMode: savedAuthMode, iamUsers: users.data }} />}
         <div>
           {authEnv && (
             <Text type="secondary" data-testid="auth-mode-env-note" style={{ fontSize: 12, display: 'block', marginBottom: SPACE.xs }}>
