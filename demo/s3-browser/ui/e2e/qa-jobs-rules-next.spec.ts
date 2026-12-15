@@ -6,7 +6,7 @@
  * Lifecycle: the Run Now question counts the due objects from a new preview, and the run deletes
  * exactly those; the row then says so from the run record. Replication: Run Now copies, and the
  * row shows the count the run stored. Delete Rule removes the rule and leaves the copies. Delete on
- * Destination removes a copy after a source delete; a paused rule refuses a rename; Resume asks, then
+ * Destination removes a copy after a source delete; a rename of a paused rule keeps the pause; Resume asks, then
  * the next pass removes the copy of an object deleted during the pause.
  */
 import * as fs from 'node:fs';
@@ -54,7 +54,8 @@ const runIds = async (page: Page, id: string) => (await runsOf(page, id)).map((r
 async function quietRule(page: Page, id: string) {
   const job = `/_/api/admin/jobs/${encodeURIComponent(id)}`;
   await page.request.post(`${job}/pause`);
-  await page.request.post(`${job}/kill`);
+  const { run_id } = (await (await page.request.get(job)).json()) as { run_id?: number };
+  if (run_id !== undefined) await page.request.post(`${job}/kill?run_id=${run_id}`);
   // Delete Rule is refused while a run is live: try until the run ended.
   await expect.poll(async () => (await page.request.post(`${job}/delete`)).status(), { timeout: 60_000 }).toBeLessThan(300);
   const section = await page.request.get('/_/api/admin/config/section/storage');
@@ -146,7 +147,7 @@ test('replication: Run Now copies, the row shows the stored count, and Delete Ru
   expect(await count(dst, 'a/')).toBe(3);
 });
 
-test('replication: Delete on Destination follows a source delete; a paused rule refuses a rename; Resume asks, then makes up the skipped delete', async ({ page }) => {
+test('replication: Delete on Destination follows a source delete; a rename of a paused rule keeps the pause; Resume asks, then makes up the skipped delete', async ({ page }) => {
   test.setTimeout(300_000);
   const src = `qa-msrc-${SUFFIX}`;
   const dst = `qa-mdst-${SUFFIX}`;
@@ -196,13 +197,13 @@ async function mirrorSteps(page: Page, { src, dst, rule, id }: { src: string; ds
   await page.getByRole('menuitem', { name: 'Pause' }).click();
   await expect(page.getByText('Paused', { exact: true })).toBeVisible({ timeout: 15_000 });
 
-  // A rename would drop the pause: the dialog refuses it.
+  // The dialog offers the rename and says that the pause stays.
   await page.getByRole('button', { name: `${rule} Menu` }).click();
   await page.getByRole('menuitem', { name: 'Edit Rule…' }).click();
   const edit = page.getByRole('dialog', { name: 'Edit Rule' });
   await edit.getByRole('textbox', { name: 'Name' }).fill(`${rule}-x`);
-  await expect(edit.getByText('Resume the rule first: a rename drops its pause')).toBeVisible();
-  await expect(edit.getByRole('button', { name: 'Save Rule' })).toBeDisabled();
+  await expect(edit.getByText(/The rule keeps its pause, its next run and its run history under the new name/)).toBeVisible();
+  await expect(edit.getByRole('button', { name: 'Save Rule' })).toBeEnabled();
   await page.keyboard.press('Escape');
 
   // Paused: the delete event is dropped, so the copy stays.

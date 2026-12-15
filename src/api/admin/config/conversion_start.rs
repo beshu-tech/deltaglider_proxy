@@ -42,6 +42,7 @@ use serde::Serialize;
 use super::transition::TransitionError;
 use crate::api::handlers::AppState;
 use crate::config::Config;
+use crate::config_db::job_store::RuleKind;
 use crate::deltaglider::DynEngine;
 use crate::maintenance::conversion::{NotQueued, QueuedReencrypt, ReencryptParams};
 use crate::storage::encrypting::conversion::{
@@ -312,6 +313,83 @@ fn active_job_refusal(bucket: &str, job: &crate::config_db::job_store::JobRun) -
     )
 }
 
+/// The jobs DB for a check of `what` before an apply. `bounded`: the caller
+/// holds the config write lock, so the wait has an end (503).
+async fn lock_jobs_db<'a>(
+    db: &'a tokio::sync::Mutex<crate::config_db::JobsDb>,
+    bounded: bool,
+    what: &str,
+) -> Result<tokio::sync::MutexGuard<'a, crate::config_db::JobsDb>, TransitionError> {
+    if !bounded {
+        return Ok(db.lock().await);
+    }
+    tokio::time::timeout(JOBS_DB_WAIT, db.lock())
+        .await
+        .map_err(|_| TransitionError {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            message: format!(
+                "the jobs database stayed busy, so the proxy could not check {what}. Try again"
+            ),
+            details: None,
+        })
+}
+
+/// 409 when `new` removes or renames a rule whose run is active
+/// (`config_apply::removed_rule_runs`). `bounded` as in [`refuse_active_jobs`]:
+/// an apply, so a renamed rule also gets its pause before it is live. Returns
+/// the running rules that this paused, for [`undo_rename_seeds`].
+pub(crate) async fn refuse_running_rules(
+    app: &AppState,
+    old: &Config,
+    new: &Config,
+    bounded: bool,
+) -> Result<Vec<(RuleKind, String)>, TransitionError> {
+    let Some(db) = app.jobs_db.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let db = lock_jobs_db(db, bounded, "the removed rules for active runs").await?;
+    let refused = |status, message| TransitionError {
+        status,
+        message,
+        details: None,
+    };
+    let checked = crate::config_apply::removed_rule_runs(&db, old, new).and_then(|why| {
+        let seeded = match why {
+            None if bounded => crate::config_apply::seed_renamed_rules(&db, old, new)?,
+            _ => Vec::new(),
+        };
+        Ok((why, seeded))
+    });
+    match checked {
+        Ok((None, seeded)) => Ok(seeded),
+        Ok((Some(why), _)) => Err(refused(StatusCode::CONFLICT, why)),
+        Err(e) => Err(refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("could not check the removed and renamed rules: {e}"),
+        )),
+    }
+}
+
+/// After a refused transition: take back what [`refuse_running_rules`] wrote.
+/// Best effort: a rule that stays paused shows it.
+pub(crate) async fn undo_rename_seeds(
+    app: &AppState,
+    running: &Config,
+    paused: &[(RuleKind, String)],
+) {
+    let Some(db) = app.jobs_db.as_ref() else {
+        return;
+    };
+    if let Ok(db) = lock_jobs_db(db, true, "the renamed rules").await {
+        for (kind, name) in paused {
+            if let Err(e) = db.jobs().rule_set_paused(*kind, name, false) {
+                tracing::warn!("{} rule '{name}' stays paused: {e}", kind.as_str());
+            }
+        }
+        crate::config_apply::reconcile_job_rules(&db, running);
+    }
+}
+
 /// 409 when a job other than a delete is active on one of `buckets`.
 /// `bounded`: the caller holds the config write lock, so the wait for the
 /// jobs DB is bounded (and the apply fails when it ends).
@@ -323,19 +401,12 @@ pub(crate) async fn refuse_active_jobs(
     let Some(db) = app.jobs_db.as_ref().filter(|_| !buckets.is_empty()) else {
         return Ok(());
     };
-    let db = if bounded {
-        tokio::time::timeout(JOBS_DB_WAIT, db.lock())
-            .await
-            .map_err(|_| TransitionError {
-                status: StatusCode::SERVICE_UNAVAILABLE,
-                message: "the jobs database stayed busy, so the proxy could not check the \
-                          buckets that start to encrypt for active jobs. Try again"
-                    .into(),
-                details: None,
-            })?
-    } else {
-        db.lock().await
-    };
+    let db = lock_jobs_db(
+        db,
+        bounded,
+        "the buckets that start to encrypt for active jobs",
+    )
+    .await?;
     let mut refusals = Vec::new();
     for bucket in buckets {
         match db.jobs().oneoff_holder_of_bucket(bucket) {
@@ -578,7 +649,12 @@ pub(crate) async fn enqueue(
         })
         .collect();
     let results = crate::maintenance::conversion::queue_reencrypt(
-        app, config, db, &requests, "config", headers,
+        app,
+        config,
+        db,
+        &requests,
+        crate::maintenance::conversion::CONFIG_ORIGIN,
+        headers,
     )
     .await;
     // The response says "purge" only for a job that will do it (`open`

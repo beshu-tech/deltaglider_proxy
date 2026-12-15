@@ -464,7 +464,7 @@ pub async fn create_bucket_on_backend(
     }
     drop(probe);
 
-    use super::config::{HeldRefusal, Internal, InternalRefusal, OnPersistError};
+    use super::config::{HeldRefusal, Internal, InternalRefusal, OnPersistError, RunningRules};
     let applied = super::config::run_internal_held(
         &state,
         Internal {
@@ -472,6 +472,7 @@ pub async fn create_bucket_on_backend(
             action: "admin_create_bucket",
             target: &format!("{bucket_key}@{backend_name}"),
             on_persist_error: OnPersistError::Report,
+            running_rules: RunningRules::Check,
         },
         std::future::ready(()),
         |cfg, _| route_bucket(cfg, &bucket_key, &backend_name, encryption.as_ref()),
@@ -612,7 +613,7 @@ async fn apply_backend_edit(
     ok: StatusCode,
     edit: impl FnOnce(&mut Config) -> Result<(), (StatusCode, String)>,
 ) -> (StatusCode, Json<BackendMutationResponse>) {
-    use super::config::{HeldRefusal, Internal, InternalRefusal, OnPersistError};
+    use super::config::{HeldRefusal, Internal, InternalRefusal, OnPersistError, RunningRules};
     let applied = super::config::run_internal_held(
         state,
         Internal {
@@ -620,6 +621,7 @@ async fn apply_backend_edit(
             action,
             target: name,
             on_persist_error: OnPersistError::Report,
+            running_rules: RunningRules::Check,
         },
         std::future::ready(()),
         |cfg, _| edit(cfg),

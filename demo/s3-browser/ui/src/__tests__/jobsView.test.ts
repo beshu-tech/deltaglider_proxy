@@ -80,7 +80,8 @@ test('status helpers', () => {
   assert.equal(jobStatusLabel(row({ enabled: false })), 'disabled');
   // A run in progress wins over pause: the run goes on (regression: the row
   // said "paused" while the run kept copying).
-  assert.equal(jobStatusLabel(row({ paused: true, status: 'running' })), 'running · pauses after this run');
+  assert.equal(jobStatusLabel(row({ paused: true, status: 'running' })), 'running · pausing');
+  assert.equal(jobStatusLabel(row({ paused: true, pause_waived: true, status: 'running' })), 'running');
   assert.equal(jobStatusTone(row({ paused: true, status: 'running' })), 'processing');
   assert.equal(jobStatusLabel(row({ enabled: false, status: 'running' })), 'running', 'a run-once of a disabled rule');
   // queued and cancelling are not "running".

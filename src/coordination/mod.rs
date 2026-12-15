@@ -8,14 +8,13 @@
 //! at startup:
 //!   - [`LocalLease`] — wraps the existing SQLite CAS (`config_db/job_store.rs`).
 //!     Zero cross-node visibility, zero S3 traffic. The single-instance default
-//!     (no coordination bucket). Subsystems still on this lease under
-//!     multi-instance (lifecycle / maintenance / parity) can double-run — a
-//!     peer never sees another node's SQLite lease.
+//!     (no coordination bucket). A peer never sees another node's SQLite lease.
 //!   - [`S3Lease`] — the lease as a CAS'd object in the coordination bucket,
 //!     visible to every node → real leader failover on dead-leader TTL lapse.
 //!     Gated on the boot-validated coordination bucket supporting conditional
-//!     writes. Only REPLICATION is wired through it; lifecycle, maintenance
-//!     and parity stay node-local.
+//!     writes. Rule runs, verify, scan and bucket jobs take it.
+//!
+//! [`PeerControl`] carries the pause and the kill of a rule between nodes.
 //!
 //! The trait deliberately mirrors `job_store`'s two-predicate tiling: acquire/steal
 //! on `expires_at < now` (strict), renew while `expires_at >= now` (non-strict), so
@@ -32,6 +31,7 @@ pub mod encryption_witness;
 pub mod health;
 pub mod if_match;
 pub mod lease;
+pub mod peers;
 pub mod reference_lock;
 #[cfg(test)]
 mod rgw_dialect_tests;
@@ -43,6 +43,7 @@ pub use capability::{BackendCapabilityCache, CapabilityVerdict, VerifiedVia};
 pub use encryption_witness::{EncryptionWitness, WitnessStatus};
 pub use health::{BackendHealthCache, HealthVerdict};
 pub use lease::{CoordinationLease, DynCoordinationLease, LeaseError, LocalLease};
+pub use peers::PeerControl;
 pub use reference_lock::{DynReferenceLock, ReferenceLock, S3ReferenceLock};
 pub use s3_lease::S3Lease;
 pub use status::CoordinationStatus;

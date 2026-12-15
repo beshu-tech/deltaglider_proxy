@@ -10,7 +10,7 @@
 //! - `Stop` is why a run stopped before its end.
 //! - `Control` is THE reader of stop requests: an operator cancel or kill
 //!   (`job_runs.status = cancelling`), an operator pause (the rule's
-//!   `paused` flag), a lost lease. Every kind stops through it.
+//!   `paused` flag), a changed rule, a lost lease. Every kind stops through it.
 //! - `RunCtx` is one run: its id, its `Control` and its lease keeper.
 //!   It is the only place that renews a job lease.
 //! - `ObjectWalk` (`walk.rs`) is THE paged walk of every job loop but the
@@ -18,10 +18,12 @@
 
 pub(crate) mod control;
 pub mod deferral;
+mod live_rules;
 mod run_ctx;
 pub(crate) mod walk;
 
 pub(crate) use control::Control;
+pub use live_rules::{LiveRules, Rename, RuleDefinition, RuleSet};
 pub use run_ctx::RuleLease;
 pub(crate) use run_ctx::{OneoffLease, RunCtx};
 pub(crate) use walk::{Gate, ListError, ObjectWalk, OnBudget, Page, WalkEnd, WalkStep};
@@ -223,6 +225,9 @@ pub(crate) trait JobKind {
 pub(crate) enum Stop {
     /// The operator paused the rule. The cursor stays: a resume continues.
     Paused,
+    /// A config apply changed, disabled or removed the rule. The run ends
+    /// `deferred` with its cursor; the next one runs the rule as it is now.
+    RuleChanged,
     /// The operator asked to cancel (kill).
     Cancelled,
     /// The run's lease was not renewed. The run's row is left UNTOUCHED (no
@@ -246,6 +251,7 @@ impl std::fmt::Display for Stop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Stop::Paused => f.write_str("paused"),
+            Stop::RuleChanged => f.write_str("the rule changed"),
             Stop::Cancelled => f.write_str("cancelled"),
             Stop::LeaseLost => f.write_str("lease lost"),
             Stop::ShuttingDown => f.write_str("shutting down"),

@@ -121,6 +121,7 @@ describe.each([['bulkCopy'], ['bulkMove']] as const)('%s', (op) => {
     });
     expect(http.callsTo('POST', path)[0].body).toEqual({
       kind,
+      via: 'file-browser',
       params: {
         source_bucket: 'releases',
         dest_bucket: 'archive',
@@ -175,6 +176,7 @@ describe('bulkDelete', () => {
     expect(http.callsTo('POST', DELETE_JOB).map((c) => c.body)).toEqual([
       {
         kind: 'delete',
+        via: 'file-browser',
         params: { bucket: 'releases', prefixes: ['builds/nightly/'], keys: ['builds/app-1.0.zip'], expected: 3 },
       },
     ]);
@@ -211,6 +213,7 @@ describe('bulkDelete', () => {
     expect(confirm).toHaveBeenCalledWith({ objects: 10_001, folders: 1, files: 0 });
     expect(http.callsTo('POST', DELETE_JOB)[0].body).toEqual({
       kind: 'delete',
+      via: 'file-browser',
       params: { bucket: 'releases', prefixes: ['builds/nightly/'], keys: [], expected: 10_001 },
     });
     expect(outcome).toMatchObject({ total: 10_001, jobId: 9 });

@@ -14,7 +14,7 @@ import { CloseOutlined, DeleteOutlined, FilterOutlined, HistoryOutlined, PlusOut
 import { useQueryClient } from '@tanstack/react-query';
 import Dropdown from '../KeyboardDropdown';
 import type { RunEntry, RunFilters } from '../../adminApi';
-import { runJobAction } from '../../adminApi';
+import { killRun, runJobAction } from '../../adminApi';
 import {
   cancelConfirmText,
   isActiveJobStatus,
@@ -182,7 +182,8 @@ export default function JobsPanel({ search }: Props) {
   const runAction = async (run: RunEntry, action: RunAction) => {
     setBusy(`${run.id}:${action}`);
     try {
-      await runJobAction(run.job_id, ACTION_UI[action].wire);
+      if (action === 'kill' && run.run_id !== undefined) await killRun(run.job_id, run.run_id);
+      else await runJobAction(run.job_id, ACTION_UI[action].wire);
       messageApi.success(ACTION_UI[action].done);
       if (action === 'remove' && openJob === run.id) closeDrawer();
       refresh(run);

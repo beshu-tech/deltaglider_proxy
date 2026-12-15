@@ -155,8 +155,8 @@ test('a copy of a missing object shows the object and its error in the failures'
   await page.goto(`${JOBS}&job=maintenance%3A${id}`);
   await expect(page.getByText('Completed, 1 failed')).toBeVisible({ timeout: 60_000 });
   const failures = page.locator('.kit-group').filter({ has: page.getByRole('heading', { name: 'Failures' }) });
-  // A one-off failure names its source key only (jobs.rs failures: no bucket, no destination).
-  const row = failures.locator('.kit-row').filter({ has: page.locator('code', { hasText: /^missing\.txt$/ }) });
+  // A one-off failure names its object with the bucket, and its destination.
+  const row = failures.locator('.kit-row').filter({ has: page.locator('code', { hasText: `${src}/missing.txt → ${dst}/in/missing.txt` }) });
   await expect(row).toBeVisible({ timeout: 30_000 });
   await expect(row).toContainText(/missing\.txt: Object not found/);
   expect(await count(dst, 'in/')).toBe(1);

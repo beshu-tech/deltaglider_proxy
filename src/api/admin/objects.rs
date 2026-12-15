@@ -29,6 +29,7 @@
 
 use crate::api::admin::extract::AdminQuery;
 use crate::api::handlers::AppState;
+use crate::config_db::job_store::StartedVia;
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -568,6 +569,7 @@ pub(crate) async fn start_delete_job(
     session: &BulkSession,
     owner: &super::auth::SessionOwner,
     headers: &axum::http::HeaderMap,
+    via: StartedVia,
     req: DeleteJobRequest,
 ) -> Result<(StatusCode, Json<JobStarted>), AdminError> {
     use crate::maintenance::delete::{self as job, DeleteParams};
@@ -673,7 +675,7 @@ pub(crate) async fn start_delete_job(
         &bucket,
         job::PHASE,
         &params,
-        &actor,
+        (&actor, via),
         not_before,
         repeat,
     )
@@ -708,6 +710,7 @@ pub(crate) async fn start_transfer_job(
     session: &BulkSession,
     headers: &axum::http::HeaderMap,
     moving: bool,
+    via: StartedVia,
     req: TransferRequest,
 ) -> Result<(StatusCode, Json<JobStarted>), AdminError> {
     use crate::maintenance::bulk_copy::{self as job, StorageId, TransferItem, TransferParams};
@@ -759,7 +762,16 @@ pub(crate) async fn start_transfer_job(
         }
     }
     let kind = if moving { job::MOVE } else { job::COPY };
-    let job_id = create_bulk_job(state, kind, &source, job::PHASE, &params, &actor, None).await?;
+    let job_id = create_bulk_job(
+        state,
+        kind,
+        &source,
+        job::PHASE,
+        &params,
+        (&actor, via),
+        None,
+    )
+    .await?;
     let what = format!(
         "{} -> {}/{} items={}",
         &*source,
@@ -787,10 +799,21 @@ async fn create_bulk_job(
     bucket: &str,
     phase: &str,
     params: &impl Serialize,
-    actor: &BulkActor,
+    (actor, via): (&BulkActor, StartedVia),
     not_before: Option<i64>,
 ) -> Result<i64, AdminError> {
-    match create_bulk_job_once(state, kind, bucket, phase, params, actor, not_before, None).await? {
+    match create_bulk_job_once(
+        state,
+        kind,
+        bucket,
+        phase,
+        params,
+        (actor, via),
+        not_before,
+        None,
+    )
+    .await?
+    {
         Created::New(id) => Ok(id),
         Created::Repeat(j) => Ok(j.id),
     }
@@ -864,7 +887,7 @@ async fn create_bulk_job_once(
     bucket: &str,
     phase: &str,
     params: &impl Serialize,
-    actor: &BulkActor,
+    (actor, via): (&BulkActor, StartedVia),
     not_before: Option<i64>,
     repeat: Option<(&str, &str)>,
 ) -> Result<Created, AdminError> {
@@ -880,20 +903,16 @@ async fn create_bulk_job_once(
             return Ok(Created::Repeat(Box::new(j)));
         }
     }
-    let created = match not_before {
-        Some(at) => db.jobs().oneoff_create_not_before(
-            kind,
-            &bucket,
-            phase,
-            Some(&params),
-            actor.label(),
-            now,
-            at,
-        ),
-        None => db
-            .jobs()
-            .oneoff_create(kind, &bucket, phase, Some(&params), actor.label(), now),
-    }?;
+    let created = db.jobs().oneoff_create_browser(
+        kind,
+        &bucket,
+        phase,
+        Some(&params),
+        actor.label(),
+        via,
+        now,
+        not_before,
+    )?;
     drop(db);
     let job_id =
         created.ok_or_else(|| AdminError::conflict(format!("the {kind} job was refused")))?;

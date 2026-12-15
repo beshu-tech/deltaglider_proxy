@@ -100,7 +100,8 @@ pub struct RunCounters {
     pub not_due: i64,
     /// Re-encrypt: objects converted although a client could not read them.
     pub adopted: i64,
-    /// Re-encrypt: objects a client wrote after the job read them.
+    /// Re-encrypt, delete: objects a client changed after the job (or the
+    /// browser) read them.
     pub changed: i64,
     /// Move: items whose destination is their own source.
     pub in_place: i64,
@@ -116,6 +117,40 @@ impl RunCounters {
     }
 }
 
+impl JobRun {
+    /// How many failure rows a one-off recorded in all (the ring keeps the
+    /// newest): one per failed object, a sample of the adopted ones, and the
+    /// changed ones of a delete (a re-encrypt only counts those).
+    pub fn failure_rows(&self) -> i64 {
+        let c = &self.counters;
+        let changed = if self.kind == "delete" { c.changed } else { 0 };
+        c.failed + changed + c.adopted.min(ADOPTED_SAMPLES)
+    }
+}
+
+/// Where a browser job was started: the client says so in its `POST /jobs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartedVia {
+    FileBrowser,
+    Api,
+}
+
+impl StartedVia {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FileBrowser => "file-browser",
+            Self::Api => "api",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::FileBrowser, Self::Api]
+            .into_iter()
+            .find(|v| v.as_str() == s)
+    }
+}
+
 /// One run row: a rule run, or a one-off job.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobRun {
@@ -126,6 +161,9 @@ pub struct JobRun {
     /// How the run started: `scheduler`, `run-now` (rule runs), or who
     /// started a one-off.
     pub origin: String,
+    /// Where a browser job (delete, copy, move) was started ([`StartedVia`]);
+    /// `None` for every other run, and for a job of an older release.
+    pub via: Option<StartedVia>,
     /// The bucket of a one-off ("" for a rule run).
     pub bucket: String,
     pub params: Option<String>,
@@ -162,6 +200,18 @@ impl JobRun {
         .then_some(self.lease_expires_at)
         .flatten()
     }
+
+    /// This active rule run goes on although its rule is paused: run-now
+    /// started it on the paused rule, and no resume came since.
+    pub fn pause_waived(&self) -> bool {
+        self.rule.is_some()
+            && !self.status.is_terminal()
+            && self
+                .params
+                .as_deref()
+                .and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok())
+                .is_some_and(|p| p["pause_waived"] == true)
+    }
 }
 
 #[cfg(test)]
@@ -178,6 +228,7 @@ impl JobRun {
             kind: kind.into(),
             rule: None,
             origin: "admin".into(),
+            via: None,
             bucket: bucket.into(),
             params: None,
             status,
@@ -199,7 +250,7 @@ impl JobRun {
 
 const RUN_COLUMNS: &str = "id, kind, rule, origin, COALESCE(bucket, ''), params, status, phase, \
      counters, cursor, cursor_scope, lease_owner, lease_expires_at, created_at, started_at, \
-     finished_at, updated_at, note";
+     finished_at, updated_at, note, json_extract(scope, '$.via')";
 
 fn row_to_run(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobRun> {
     let counters: Option<String> = r.get(8)?;
@@ -226,6 +277,10 @@ fn row_to_run(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobRun> {
         finished_at: r.get(15)?,
         updated_at: r.get(16)?,
         note: r.get(17)?,
+        via: r
+            .get::<_, Option<String>>(18)?
+            .as_deref()
+            .and_then(StartedVia::parse),
     })
 }
 

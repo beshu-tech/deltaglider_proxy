@@ -457,7 +457,16 @@ fn jobs_start_only_through_the_one_start_route() {
             // The re-encrypt job that boot queues for a never-encrypted bucket.
             "src/maintenance/conversion.rs",
         ],
-        |src| calls_to(src, &["oneoff_create", "oneoff_create_scoped"]),
+        |src| {
+            calls_to(
+                src,
+                &[
+                    "oneoff_create",
+                    "oneoff_create_scoped",
+                    "oneoff_create_browser",
+                ],
+            )
+        },
     ));
     assert!(
         offenders.is_empty(),

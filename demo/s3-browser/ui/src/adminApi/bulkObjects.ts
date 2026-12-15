@@ -39,9 +39,9 @@ export interface JobStarted {
   repeat?: boolean;
 }
 
-/** THE start request of every job kind. */
-export function startJobRequest(kind: StartJobKind, params: unknown): { kind: StartJobKind; params: unknown } {
-  return { kind, params };
+/** THE start request of every job kind. `via` names the file browser as the origin of its own jobs. */
+export function startJobRequest(kind: StartJobKind, params: unknown): { kind: StartJobKind; params: unknown; via?: 'file-browser' } {
+  return kind === 'delete' || kind === 'copy' || kind === 'move' ? { kind, params, via: 'file-browser' } : { kind, params };
 }
 
 export const JOBS_START_PATH = '/api/admin/jobs';

@@ -1249,7 +1249,7 @@ async fn execute_phases(
             0,
             format!(
                 "{adopted} object(s) adopted after the conversion's cutoff: clients could not \
-                 read them, the job converted them (the Failures tab lists up to {} of them)",
+                 read them, the job converted them (the job's failures list names up to {} of them)",
                 crate::config_db::job_store::ADOPTED_SAMPLES
             ),
         );
@@ -2067,7 +2067,7 @@ pub(crate) fn after_run(
         Err(Stop::ShuttingDown) => AfterRun::ReleaseForResume,
         Err(Stop::Cancelled) => AfterRun::Settle,
         // A one-off has no pause; a pause would hand the row back like a defer.
-        Err(Stop::Deferred(_) | Stop::Paused) => AfterRun::Defer,
+        Err(Stop::Deferred(_) | Stop::Paused | Stop::RuleChanged) => AfterRun::Defer,
         Err(Stop::Failed(_) | Stop::FailedTransient(_)) if shutting_down => {
             AfterRun::ReleaseForResume
         }

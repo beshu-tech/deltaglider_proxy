@@ -86,19 +86,31 @@ export function runName(run: RunEntry): string {
   return isRuleRun(run) ? (parseJobId(run.job_id)?.key ?? run.name) : run.scope.bucket;
 }
 
-/** How the run started, and who started it. */
+/** What the proxy starts by itself. */
+const PROXY_ORIGINS: Record<string, string> = {
+  quota: 'The proxy, for a quota check',
+  boot: 'The proxy, at start-up',
+  config: 'The proxy, after a configuration change',
+};
+
+/** How the run started, and who started it (job_runs.rs run_origin). */
 export function runOriginLabel(run: Pick<RunEntry, 'origin' | 'started_by'>): string {
+  const by = run.started_by ? ` · ${run.started_by}` : '';
   switch (run.origin) {
     case 'schedule':
       return 'Schedule';
     case 'run-now':
       return 'Run now';
     case 'file-browser':
-      return run.started_by ? `File browser · ${run.started_by}` : 'File browser';
+      return `File browser${by}`;
+    case 'api':
+      return `API${by}`;
     case 'admin':
-      return run.started_by && run.started_by !== 'admin' ? `Admin · ${run.started_by}` : 'Admin';
+      return run.started_by === 'admin' ? 'Admin' : `Admin${by}`;
+    case 'unknown':
+      return run.started_by || 'Not recorded';
     default:
-      return run.origin;
+      return PROXY_ORIGINS[run.origin] ?? run.origin;
   }
 }
 

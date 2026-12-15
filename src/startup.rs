@@ -1486,12 +1486,18 @@ pub async fn build_coordination_lease(
     jobs_db: &Arc<tokio::sync::Mutex<deltaglider_proxy::config_db::JobsDb>>,
     db_keys: &deltaglider_proxy::config_db::ConfigDbKeys,
     boot: &CoordinationBoot,
-) -> Arc<deltaglider_proxy::coordination::DynCoordinationLease<'static>> {
+) -> (
+    Arc<deltaglider_proxy::coordination::DynCoordinationLease<'static>>,
+    Option<Arc<deltaglider_proxy::coordination::PeerControl>>,
+) {
     use deltaglider_proxy::coordination::{
         durable_node_id, process_boot_ids, DynCoordinationLease, LocalLease, S3Lease,
     };
 
-    let local = || DynCoordinationLease::new_arc(LocalLease::new(jobs_db.clone()));
+    let local = || {
+        let lease = DynCoordinationLease::new_arc(LocalLease::new(jobs_db.clone()));
+        (lease, None)
+    };
 
     let sync_bucket = match &config.config_sync_bucket {
         Some(b) if !b.is_empty() => b.clone(),
@@ -1553,10 +1559,18 @@ pub async fn build_coordination_lease(
                     .parent()
                     .unwrap_or_else(|| std::path::Path::new(".")),
             );
-            DynCoordinationLease::new_arc(
+            let peers = Arc::new(deltaglider_proxy::coordination::PeerControl::new(
+                client.clone(),
+                sync_bucket.clone(),
+                node_id.clone(),
+            ));
+            peers.spawn(jobs_db.clone());
+            let lease = DynCoordinationLease::new_arc(
                 S3Lease::with_boot(client, sync_bucket, node_id, boot_ids)
-                    .with_profile_cell(boot.profile.clone()),
-            )
+                    .with_profile_cell(boot.profile.clone())
+                    .after_pauses(jobs_db.lock().await.pauses_settled.clone()),
+            );
+            (lease, Some(peers))
         }
         Err(e) => {
             warn!("Job-plane lease: coordination client build failed ({e}) — node-local fallback");

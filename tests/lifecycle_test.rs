@@ -621,17 +621,94 @@ async fn test_lifecycle_pause_and_kill_stop_a_running_run_with_live_progress() {
         r["status"] == "running" && r["progress"]["deleted"].as_i64().unwrap_or(0) >= 1
     })
     .await;
-    assert_eq!(
-        job_post(&admin, &endpoint, "slow-expire", "kill").await,
-        202
-    );
+    let kill = |query: String| {
+        let (admin, endpoint) = (admin.clone(), endpoint.clone());
+        async move { job_post(&admin, &endpoint, "slow-expire", &format!("kill{query}")).await }
+    };
+    assert_eq!(kill(String::new()).await, 400, "a kill names its run");
+    assert_eq!(kill(format!("?run_id={}", run_id - 1)).await, 409);
+    assert_eq!(kill(format!("?run_id={run_id}")).await, 202);
     let run = common::wait_for_job_run(&admin, &endpoint, "lifecycle:slow-expire", run_id).await;
     assert_eq!(run["status"], "cancelled", "{run}");
     assert_eq!(
-        job_post(&admin, &endpoint, "slow-expire", "kill").await,
+        kill(format!("?run_id={run_id}")).await,
         409,
         "no run left to kill"
     );
+}
+
+/// An apply refuses to rename a rule while it runs; an edit stops the run;
+/// a new name alone keeps the pause and the history of an idle rule.
+#[tokio::test]
+async fn test_a_rule_change_meets_its_run() {
+    let server = TestServer::builder()
+        .bucket("life-slow")
+        .env("DGP_TEST_LIFECYCLE_OBJECT_STALL_MS", "60")
+        .extra_yaml_storage_section(SLOW_LIFECYCLE_YAML)
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let client = server.s3_client().await;
+    for i in 0..60 {
+        let put = client
+            .put_object()
+            .bucket("life-slow")
+            .key(format!("old/{i:03}.txt"));
+        put.body(ByteStream::from(b"expired".to_vec()))
+            .send()
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    let admin = admin_http_client(&endpoint).await;
+    let put_rule = |name: &str, expire_after: &str| {
+        let rule = serde_json::json!({
+            "name": name, "enabled": true, "bucket": "life-slow", "prefix": "old/",
+            "expire_after": expire_after, "batch_size": 4,
+        });
+        let put = admin
+            .put(format!("{endpoint}/_/api/admin/config/section/storage"))
+            .json(&serde_json::json!({ "lifecycle": { "rules": [rule] } }));
+        async move {
+            let r = put.send().await.unwrap();
+            (r.status().as_u16(), r.text().await.unwrap())
+        }
+    };
+    let run: Value = admin
+        .post(format!(
+            "{endpoint}/_/api/admin/jobs/lifecycle:slow-expire/run-now"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let run_id = run["run_id"].as_i64().expect("run id");
+    wait_for_row(&admin, &endpoint, "slow-expire", |r| {
+        r["status"] == "running"
+    })
+    .await;
+
+    let (code, text) = put_rule("renamed", "1ms").await;
+    assert_eq!(code, 409, "{text}");
+    assert!(text.contains("has an active run"), "{text}");
+
+    let (code, text) = put_rule("slow-expire", "2ms").await;
+    assert_eq!(code, 200, "{text}");
+    let run = common::wait_for_job_run(&admin, &endpoint, "lifecycle:slow-expire", run_id).await;
+    assert_eq!(run["status"], "deferred", "the edit stopped the run: {run}");
+    assert!(run["objects_deleted"].as_i64().unwrap() < 60, "{run}");
+
+    assert_eq!(
+        job_post(&admin, &endpoint, "slow-expire", "pause").await,
+        204
+    );
+    let (code, text) = put_rule("renamed", "2ms").await;
+    assert_eq!(code, 200, "{text}");
+    let row = lifecycle_row(&admin, &endpoint, "renamed").await;
+    assert_eq!(row["paused"], true, "{row}");
+    assert_eq!(row["run_id"].as_i64(), Some(run_id), "{row}");
 }
 
 /// #6: a new enabled rule is first due one tick after the proxy sees it,

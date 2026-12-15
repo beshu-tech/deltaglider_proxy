@@ -1113,6 +1113,13 @@ mod readiness_tests {
             "an apply cannot read the jobs DB",
         ),
         (
+            "src/api/admin/config/conversion_start.rs",
+            "=StatusCode::SERVICE_UNAVAILABLE,",
+            1,
+            Reach::PerRequest,
+            "an apply cannot read the runs of the rules it removes",
+        ),
+        (
             "src/s3_adapter_s3s/object.rs",
             "=SlowDown,",
             1,

@@ -42,6 +42,7 @@ pub(crate) const JOBS_TABLES: &[&str] = &[
     "sync_floors",
     "verify_results",
     "scan_results",
+    "rule_memory",
     "census",
     "census_prefix",
 ];
@@ -58,6 +59,17 @@ pub struct JobsDb {
     /// `event_outbox`, `replication::parity_store`, `lifecycle::scan_store`).
     pub(crate) conn: Connection,
     local_path: PathBuf,
+    /// The rules of the live config, published by
+    /// `config_apply::reconcile_job_rules` (memory only): a run compares
+    /// the rule it started with. `None` until the first publish.
+    pub(crate) live_rules: std::cell::RefCell<Option<crate::jobs::LiveRules>>,
+    /// The rows of a renamed rule did not move: the next reconcile compares
+    /// with the rules of the last good one.
+    pub(crate) rename_failed: std::cell::Cell<bool>,
+    /// Wakes the round of `coordination::peers` when the live rules changed.
+    pub(crate) rules_changed: std::sync::Arc<tokio::sync::Notify>,
+    /// The rules whose shared pause is in this DB (`S3Lease::after_pauses`).
+    pub pauses_settled: crate::jobs::RuleSet,
     /// How many commits ran through [`JobsDb::durable`] (tests: the proof
     /// that a save runs with `synchronous = FULL`).
     #[cfg(test)]
@@ -148,6 +160,10 @@ impl JobsDb {
         Ok(Self {
             conn,
             local_path: local_path.to_path_buf(),
+            live_rules: Default::default(),
+            rename_failed: Default::default(),
+            rules_changed: Default::default(),
+            pauses_settled: Default::default(),
             #[cfg(test)]
             durable_runs: Default::default(),
         })
@@ -290,6 +306,10 @@ impl JobsDb {
         Ok(Self {
             conn,
             local_path: PathBuf::from(":memory:"),
+            live_rules: Default::default(),
+            rename_failed: Default::default(),
+            rules_changed: Default::default(),
+            pauses_settled: Default::default(),
             #[cfg(test)]
             durable_runs: Default::default(),
         })
@@ -421,6 +441,17 @@ CREATE TABLE IF NOT EXISTS scan_results (
     completed_at INTEGER NOT NULL,
     result_json  TEXT NOT NULL,
     PRIMARY KEY (bucket, what)
+);
+-- What each rule did at the last reconcile (a rename while the proxy was
+-- down is found with it), and the shared pause it last obeyed (peers.rs).
+CREATE TABLE IF NOT EXISTS rule_memory (
+    kind       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    definition TEXT,
+    pause_rev  TEXT,
+    -- The name before a rename, until a round read the pause of that name.
+    was        TEXT,
+    PRIMARY KEY (kind, name)
 );
 ";
 

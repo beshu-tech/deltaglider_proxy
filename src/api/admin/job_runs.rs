@@ -57,14 +57,30 @@ impl Cursor {
     }
 }
 
-/// How a run started: `schedule`, `run-now`, `file-browser` (a bulk delete, copy or move),
-/// `admin` (a one-off started in the admin UI or API).
-pub(super) fn run_origin(kind: &str, triggered_by: &str) -> String {
-    match (kind, triggered_by) {
-        ("replication" | "lifecycle", "scheduler") => "schedule".into(),
-        ("replication" | "lifecycle", t) => t.to_string(),
-        (k, _) if super::objects::BULK_KINDS.contains(&k) => "file-browser".into(),
-        _ => "admin".into(),
+/// How a run started, and who started it (a person or a principal; `None`
+/// when the proxy did). The origins: `schedule`, `run-now`; `file-browser` or
+/// `api` (a delete, copy or move; `unknown` for one of an older release);
+/// `admin` (another one-off of an admin); `quota` (the scan of a quota
+/// check), `boot` (the re-encrypt that a boot queued), `config` (the
+/// re-encrypt that a config apply queued).
+fn run_origin(r: &JobRun) -> (&'static str, Option<String>) {
+    let who = || Some(r.origin.clone());
+    if r.rule.is_some() {
+        // A rule run starts by its schedule or by run-now only.
+        return match r.origin.as_str() {
+            "run-now" => ("run-now", None),
+            _ => ("schedule", None),
+        };
+    }
+    if super::objects::BULK_KINDS.contains(&r.kind.as_str()) {
+        // The stored text is the principal's name, whatever it says.
+        return (r.via.map_or("unknown", |v| v.as_str()), who());
+    }
+    match r.origin.as_str() {
+        super::bucket_scan::QUOTA_ORIGIN => ("quota", None),
+        crate::maintenance::conversion::BOOT_ORIGIN => ("boot", None),
+        crate::maintenance::conversion::CONFIG_ORIGIN => ("config", None),
+        _ => ("admin", who()),
     }
 }
 
@@ -102,10 +118,9 @@ pub struct RunView {
     /// The job that ran: `replication:<rule>`, `lifecycle:<rule>`,
     /// `maintenance:<n>`.
     pub job_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run_id: Option<i64>,
-    pub origin: String,
-    /// Who started a one-off (`admin`, or the IAM user name).
+    pub origin: &'static str,
+    /// Who started a one-off (`admin`, or the IAM user name); absent when
+    /// the proxy started it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
 }
@@ -247,18 +262,18 @@ pub async fn list_runs(
 }
 
 /// The list entry of one run; `None` for a rule run whose rule is gone.
-fn run_view(
+pub(super) fn run_view(
     r: JobRun,
     repl_rules: &[crate::config_sections::ReplicationRule],
     lc_rules: &[crate::config_sections::LifecycleRule],
 ) -> Option<RunView> {
+    let (origin, started_by) = run_origin(&r);
     let Some(rule_name) = r.rule.clone() else {
         let job = maintenance_job_view(&r);
         return Some(RunView {
             job_id: job.id.clone(),
-            run_id: None,
-            origin: run_origin(&r.kind, &r.origin),
-            started_by: Some(r.origin.clone()),
+            origin,
+            started_by,
             job,
         });
     };
@@ -305,12 +320,15 @@ fn run_view(
         finished_at: r.finished_at,
         last_error: None,
         failed_total: Some(failed),
+        not_before: None,
+        run_id: Some(r.id),
+        pause_waived: r.pause_waived(),
+        peer_runs: Vec::new(),
         detail,
     };
     Some(RunView {
-        origin: run_origin(&r.kind, &r.origin),
-        started_by: None,
-        run_id: Some(r.id),
+        origin,
+        started_by,
         job,
         job_id,
     })
@@ -340,12 +358,35 @@ mod tests {
         }
     }
 
+    /// The proxy's own runs are never reported as an admin's, and a principal
+    /// with the name of one of them stays a person.
     #[test]
-    fn origins() {
-        assert_eq!(run_origin("replication", "scheduler"), "schedule");
-        assert_eq!(run_origin("lifecycle", "run-now"), "run-now");
-        assert_eq!(run_origin("delete", "dana"), "file-browser");
-        assert_eq!(run_origin("reencrypt", "admin"), "admin");
+    fn origins_tell_the_proxy_from_a_person() {
+        use crate::config_db::job_store::{RunStatus, StartedVia};
+        let one = |kind: &str, origin: &str, via| {
+            let mut r = JobRun::oneoff_for_test(kind, "releases", RunStatus::Completed, "");
+            (r.origin, r.via) = (origin.into(), via);
+            r
+        };
+        let (fb, api) = (Some(StartedVia::FileBrowser), Some(StartedVia::Api));
+        for (kind, origin, via, want, who) in [
+            ("scan", "quota", None, "quota", None),
+            ("reencrypt", "boot", None, "boot", None),
+            ("reencrypt", "config", None, "config", None),
+            ("reencrypt", "admin", None, "admin", Some("admin")),
+            ("delete", "dana", fb, "file-browser", Some("dana")),
+            ("copy", "admin", api, "api", Some("admin")),
+            ("move", "quota", api, "api", Some("quota")),
+            ("delete", "dana", None, "unknown", Some("dana")),
+        ] {
+            let got = run_origin(&one(kind, origin, via));
+            assert_eq!(got, (want, who.map(String::from)), "{kind} by {origin}");
+        }
+        for (origin, want) in [("scheduler", "schedule"), ("run-now", "run-now")] {
+            let mut r = one("replication", origin, None);
+            r.rule = Some("nightly".into());
+            assert_eq!(run_origin(&r), (want, None));
+        }
     }
 
     #[test]

@@ -30,7 +30,7 @@ import type {
   ReplicationRuleConfig,
   StorageSectionBody,
 } from '../../adminApi';
-import { getJobRuns, runJobAction } from '../../adminApi';
+import { getJobRuns, killRun, runJobAction } from '../../adminApi';
 import type { JobAction, JobDisplayRow, JobRow, JobWatch } from '../../jobsView';
 import {
   availableActions,
@@ -708,7 +708,7 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
     }
     setActionBusy(`${row.id}:${action}`);
     try {
-      const result = await runJobAction(row.id, action);
+      const result = action === 'kill' && row.run_id !== undefined ? await killRun(row.id, row.run_id) : await runJobAction(row.id, action);
       if (action === 'run-now') {
         messageApi.success(runNowMessage(row.kind, result));
       } else {

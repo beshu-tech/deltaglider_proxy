@@ -95,11 +95,11 @@ export function ReplicationRuleDialog({ held, start, rules, ctx, save, onClose, 
   const warning = useId();
   const [form, setForm] = useState<ReplicationForm>(() => replicationFormOf(held ?? start ?? null, rules));
   const { touch, shown } = useTouched<ReplicationField>();
+  const rule = carryUnknown('replication', held ?? start, replicationRuleOf(form));
   const errors = { ...replicationErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name)) };
-  const blocked = renameBlock(held, form.name, ctx.row);
+  const blocked = renameBlock(held, rule, ctx.row);
   if (blocked && !errors.name) errors.name = blocked;
   const valid = Object.keys(errors).length === 0;
-  const rule = carryUnknown('replication', held ?? start, replicationRuleOf(form));
   const effect = valid ? replicationEffect(held, rule, ctx) : null;
   const s = useSave(() => save(rule), onSessionExpired);
   const set = <K extends keyof ReplicationForm>(k: K, field?: ReplicationField) => (value: ReplicationForm[K]) => {
@@ -152,11 +152,11 @@ export function LifecycleRuleDialog({ held, start, rules, ctx, save, onClose, on
   const warning = useId();
   const [form, setForm] = useState<LifecycleForm>(() => lifecycleFormOf(held ?? start ?? null, rules));
   const { touch, shown } = useTouched<LifecycleField>();
+  const rule = carryUnknown('lifecycle', held ?? start, lifecycleRuleOf(form));
   const errors = { ...lifecycleErrors(form, rules.filter((r) => r.name !== held?.name).map((r) => r.name)) };
-  const blocked = renameBlock(held, form.name, ctx.row);
+  const blocked = renameBlock(held, rule, ctx.row);
   if (blocked && !errors.name) errors.name = blocked;
   const valid = Object.keys(errors).length === 0;
-  const rule = carryUnknown('lifecycle', held ?? start, lifecycleRuleOf(form));
   const effect = valid ? lifecycleEffect(held, rule, ctx) : null;
   const s = useSave(() => save(rule), onSessionExpired);
   const set = <K extends keyof LifecycleForm>(k: K, field?: LifecycleField) => (value: LifecycleForm[K]) => {

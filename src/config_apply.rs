@@ -19,6 +19,7 @@
 //! is refused (see `TransitionCtx::Background`).
 
 use crate::config_db::job_store::RuleKind;
+use crate::jobs::LiveRules;
 use std::sync::Arc;
 
 use crate::api::handlers::AppState;
@@ -64,7 +65,51 @@ pub async fn build_engine(app: &AppState, cfg: &Config) -> Result<DynEngine, Str
 /// rows forever: only a rule delete through the admin API dropped them.
 /// Runs after every config apply and at boot. Never fails the caller: a
 /// failed purge leaves rows that the next apply or boot drops.
+///
+/// It also publishes the live rules: a run of a rule that changed or went
+/// stops at its next check (`jobs::Control`). A rule that only changed its
+/// name keeps its rows, so a paused rule stays paused; a name and a
+/// definition changed in one apply are a new rule.
 pub fn reconcile_job_rules(db: &crate::config_db::JobsDb, cfg: &Config) {
+    let live = LiveRules::of_config(cfg);
+    let before = db
+        .live_rules
+        .replace(Some(live.clone()))
+        .filter(|_| !db.rename_failed.take())
+        .unwrap_or_else(|| LiveRules::remembered(db));
+    let moves = before.renames(&live);
+    let renamed = db.jobs().rules_rename(&moves);
+    match &renamed {
+        Ok(()) => {
+            for m in &moves {
+                tracing::info!("{} rule '{}' is now '{}'", m.kind.as_str(), m.from, m.to);
+            }
+        }
+        Err(e) => {
+            tracing::error!(
+                "could not move the rows of {} renamed rule(s), the next apply or start tries again: {e}",
+                moves.len()
+            );
+            db.rename_failed.set(true);
+            for m in &moves {
+                if let Err(e) = db.jobs().rule_seed_rename(m.kind, &m.from, &m.to) {
+                    tracing::error!("rule '{}' does not run, its pause is unknown: {e}", m.to);
+                    if let Some(live) = db.live_rules.borrow_mut().as_mut() {
+                        live.forget(m.kind, &m.to);
+                    }
+                }
+            }
+        }
+    }
+    // These read their shared pause before they run again.
+    for (kind, name) in before.removed(&live) {
+        db.pauses_settled.remove(kind, name);
+    }
+    for m in &moves {
+        db.pauses_settled.remove(m.kind, &m.from);
+        db.pauses_settled.remove(m.kind, &m.to);
+    }
+    db.rules_changed.notify_one();
     let replication: Vec<String> = cfg
         .replication
         .rules
@@ -72,21 +117,32 @@ pub fn reconcile_job_rules(db: &crate::config_db::JobsDb, cfg: &Config) {
         .map(|r| r.name.clone())
         .collect();
     let lifecycle: Vec<String> = cfg.lifecycle.rules.iter().map(|r| r.name.clone()).collect();
-    for (what, result) in [
-        (
-            "replication",
-            db.jobs()
-                .rules_reconcile(RuleKind::Replication, &replication),
-        ),
-        (
-            "lifecycle",
-            db.jobs().rules_reconcile(RuleKind::Lifecycle, &lifecycle),
-        ),
-    ] {
+    // The old names keep their rows until the rename succeeds.
+    let purge = if renamed.is_ok() {
+        vec![
+            (
+                "replication",
+                db.jobs()
+                    .rules_reconcile(RuleKind::Replication, &replication),
+            ),
+            (
+                "lifecycle",
+                db.jobs().rules_reconcile(RuleKind::Lifecycle, &lifecycle),
+            ),
+        ]
+    } else {
+        Vec::new()
+    };
+    for (what, result) in purge {
         match result {
             Ok(0) => {}
             Ok(n) => tracing::info!("dropped the runtime rows of {n} removed {what} rule(s)"),
             Err(e) => tracing::warn!("could not drop the rows of removed {what} rules: {e}"),
+        }
+    }
+    if renamed.is_ok() {
+        if let Err(e) = db.jobs().rules_remember(live.definitions()) {
+            tracing::warn!("could not keep the rules for the next start: {e}");
         }
     }
     // A lifecycle rule enabled by this apply (or found at boot) without a
@@ -107,6 +163,50 @@ pub fn reconcile_job_rules(db: &crate::config_db::JobsDb, cfg: &Config) {
             );
         }
     }
+}
+
+/// Why `new` may not replace `old` now: it removes or renames a rule whose
+/// run is active on this instance, as a rule delete refuses it.
+pub(crate) fn removed_rule_runs(
+    db: &crate::config_db::JobsDb,
+    old: &Config,
+    new: &Config,
+) -> Result<Option<String>, crate::config_db::ConfigDbError> {
+    let (old, new) = (LiveRules::of_config(old), LiveRules::of_config(new));
+    // A swap of names removes none, but the rows of both rules move.
+    let renames = old.renames(&new);
+    let moved = renames
+        .iter()
+        .flat_map(|m| [(m.kind, m.from.as_str()), (m.kind, m.to.as_str())]);
+    for (kind, name) in old.removed(&new).into_iter().chain(moved) {
+        if let Some(run) = db.jobs().rule_active_run(kind, name)? {
+            return Ok(Some(format!(
+                "{} rule '{name}' has an active run ({}, {}), and this change removes or \
+                 renames the rule. Stop the run or wait for its end, then apply again",
+                kind.as_str(),
+                run.id,
+                run.status
+            )));
+        }
+    }
+    Ok(None)
+}
+
+/// Give the new name of each renamed rule its pause and its schedule while
+/// the old config is still live; [`reconcile_job_rules`] moves the rest.
+/// Returns the rules of the old config that this paused.
+pub(crate) fn seed_renamed_rules(
+    db: &crate::config_db::JobsDb,
+    old: &Config,
+    new: &Config,
+) -> Result<Vec<(RuleKind, String)>, crate::config_db::ConfigDbError> {
+    let mut paused = Vec::new();
+    for m in LiveRules::of_config(old).renames(&LiveRules::of_config(new)) {
+        if db.jobs().rule_seed_rename(m.kind, &m.from, &m.to)? {
+            paused.push((m.kind, m.to));
+        }
+    }
+    Ok(paused)
 }
 
 /// Hot-swap an engine built by [`build_engine`] into `app.engine`.
@@ -254,6 +354,232 @@ mod tests {
     use super::*;
     use crate::config_db::job_store::FailureInsert;
     use std::os::unix::fs::PermissionsExt;
+
+    fn lifecycle_rules(rules: &[(&str, &str)]) -> Config {
+        let rules: String = rules
+            .iter()
+            .map(|(name, age)| {
+                format!("    - name: {name}\n      enabled: true\n      bucket: releases\n      expire_after: {age}\n")
+            })
+            .collect();
+        Config::from_yaml_str(&format!(
+            "storage:\n  lifecycle:\n    enabled: true\n    rules:\n{rules}"
+        ))
+        .unwrap()
+    }
+
+    /// The same over a restart: the rule was renamed in the file while the
+    /// proxy was down, or before the process could reconcile.
+    #[test]
+    fn a_rule_renamed_before_a_boot_stays_paused() {
+        let db = crate::config_db::JobsDb::in_memory("testpass").unwrap();
+        let kind = RuleKind::Lifecycle;
+        reconcile_job_rules(&db, &lifecycle_rules(&[("old", "30d")]));
+        db.jobs().rule_set_paused(kind, "old", true).unwrap();
+        db.live_rules.replace(None);
+        reconcile_job_rules(&db, &lifecycle_rules(&[("new", "30d")]));
+        assert!(db.jobs().rule_state(kind, "new").unwrap().unwrap().paused);
+        assert!(db.jobs().rule_state(kind, "old").unwrap().is_none());
+    }
+
+    /// Names swapped, or handed on, in one apply: the rule that was paused is
+    /// paused under its new name, with its own history.
+    #[test]
+    fn a_swap_and_a_chain_of_names_keep_the_pause() {
+        let kind = RuleKind::Lifecycle;
+        for new in [[("a", "90d"), ("b", "30d")], [("b", "30d"), ("c", "90d")]] {
+            for seeded in [true, false] {
+                let db = crate::config_db::JobsDb::in_memory("testpass").unwrap();
+                let jobs = db.jobs();
+                let old = lifecycle_rules(&[("a", "30d"), ("b", "90d")]);
+                let new = lifecycle_rules(&new);
+                reconcile_job_rules(&db, &old);
+                jobs.rule_set_paused(kind, "a", true).unwrap();
+                let run = jobs.rule_run_begin(kind, "a", 1, "scheduler").unwrap();
+                let why = removed_rule_runs(&db, &old, &new).unwrap();
+                assert!(why.is_some(), "a run of a moving rule refuses the apply");
+                let done = crate::config_db::job_store::RunStatus::Completed;
+                jobs.rule_run_finish(run, done, 2, Default::default(), 3)
+                    .unwrap();
+                if seeded {
+                    let paused = seed_renamed_rules(&db, &old, &new).unwrap();
+                    assert_eq!(paused, [(kind, "b".to_string())]);
+                }
+                reconcile_job_rules(&db, &new);
+                assert!(jobs.rule_state(kind, "b").unwrap().unwrap().paused);
+                let newest = jobs.rule_latest_run(kind, "b").unwrap();
+                assert_eq!(newest.map(|r| r.id), Some(run));
+            }
+        }
+    }
+
+    /// A rule edited into what a removed paused rule did, and the reverse.
+    #[test]
+    fn a_rule_that_takes_the_name_of_another_keeps_either_pause() {
+        let kind = RuleKind::Lifecycle;
+        for paused in ["a", "b"] {
+            let db = crate::config_db::JobsDb::in_memory("testpass").unwrap();
+            let old = lifecycle_rules(&[("a", "30d"), ("b", "90d")]);
+            reconcile_job_rules(&db, &old);
+            db.jobs().rule_set_paused(kind, paused, true).unwrap();
+            reconcile_job_rules(&db, &lifecycle_rules(&[("a", "90d")]));
+            assert!(db.jobs().rule_state(kind, "a").unwrap().unwrap().paused);
+        }
+    }
+
+    /// The database refuses the rename: the old name keeps its rows, the new
+    /// one is paused, and the next reconcile finishes the rename. Only the rename
+    /// meets the trigger, so a purge of the old name would show.
+    #[test]
+    fn a_rename_that_fails_loses_no_pause() {
+        let db = crate::config_db::JobsDb::in_memory("testpass").unwrap();
+        let kind = RuleKind::Lifecycle;
+        reconcile_job_rules(&db, &lifecycle_rules(&[("old", "30d")]));
+        db.jobs().rule_set_paused(kind, "old", true).unwrap();
+        let run = db
+            .jobs()
+            .rule_run_begin(kind, "old", 1, "scheduler")
+            .unwrap();
+        db.conn
+            .execute_batch(
+                "CREATE TRIGGER no_move BEFORE DELETE ON job_rules
+                 WHEN OLD.name LIKE char(1) || '%'
+                 BEGIN SELECT RAISE(ABORT, 'disk'); END",
+            )
+            .unwrap();
+        let new = lifecycle_rules(&[("new", "30d")]);
+        reconcile_job_rules(&db, &new);
+        let paused = |name: &str| db.jobs().rule_state(kind, name).unwrap().map(|s| s.paused);
+        assert_eq!((paused("old"), paused("new")), (Some(true), Some(true)));
+        db.conn.execute_batch("DROP TRIGGER no_move").unwrap();
+        let latest = |name: &str| db.jobs().rule_latest_run(kind, name).unwrap().map(|r| r.id);
+        // An apply in the same process, without a restart.
+        reconcile_job_rules(&db, &new);
+        assert_eq!((paused("old"), paused("new")), (None, Some(true)));
+        assert_eq!((latest("old"), latest("new")), (None, Some(run)));
+    }
+
+    /// Not even the pause reaches the new name: the rule is not live, so no
+    /// run of it goes on, until a reconcile moves the rows.
+    #[test]
+    fn a_renamed_rule_without_its_pause_is_not_live() {
+        let db = crate::config_db::JobsDb::in_memory("testpass").unwrap();
+        let kind = RuleKind::Lifecycle;
+        reconcile_job_rules(&db, &lifecycle_rules(&[("old", "30d")]));
+        db.jobs().rule_set_paused(kind, "old", true).unwrap();
+        db.conn
+            .execute_batch(
+                "CREATE TRIGGER no_row BEFORE INSERT ON job_rules WHEN NEW.name = 'new'
+                 BEGIN SELECT RAISE(ABORT, 'disk'); END",
+            )
+            .unwrap();
+        let new = lifecycle_rules(&[("new", "30d")]);
+        let live = || db.live_rules.borrow().as_ref().unwrap().has(kind, "new");
+        reconcile_job_rules(&db, &new);
+        assert!(!live());
+        db.conn.execute_batch("DROP TRIGGER no_row").unwrap();
+        reconcile_job_rules(&db, &new);
+        assert!(live());
+        assert!(db.jobs().rule_state(kind, "new").unwrap().unwrap().paused);
+    }
+
+    /// One apply clones a paused rule and edits the original.
+    #[test]
+    fn a_paused_rule_edited_next_to_its_clone_stays_paused() {
+        let db = crate::config_db::JobsDb::in_memory("testpass").unwrap();
+        let kind = RuleKind::Lifecycle;
+        reconcile_job_rules(&db, &lifecycle_rules(&[("a", "30d")]));
+        db.jobs().rule_set_paused(kind, "a", true).unwrap();
+        db.pauses_settled.insert(kind, "a");
+        reconcile_job_rules(&db, &lifecycle_rules(&[("a", "7d"), ("b", "30d")]));
+        for name in ["a", "b"] {
+            let state = db.jobs().rule_state(kind, name).unwrap().unwrap();
+            assert!(state.paused, "{name}");
+            assert!(!db.pauses_settled.has(kind, name), "{name}");
+        }
+    }
+
+    /// A rule that goes, or gets its name from another, reads its shared
+    /// pause again before it runs; the others go on.
+    #[test]
+    fn a_rule_that_went_or_moved_is_no_longer_settled() {
+        let db = crate::config_db::JobsDb::in_memory("testpass").unwrap();
+        let kind = RuleKind::Lifecycle;
+        let rules = [("a", "30d"), ("b", "90d"), ("gone", "1d"), ("stays", "2d")];
+        reconcile_job_rules(&db, &lifecycle_rules(&rules));
+        for (name, _) in rules {
+            db.pauses_settled.insert(kind, name);
+        }
+        let new = lifecycle_rules(&[("a", "90d"), ("b", "30d"), ("stays", "2d")]);
+        reconcile_job_rules(&db, &new);
+        let settled = ["a", "b", "gone", "stays"].map(|n| db.pauses_settled.has(kind, n));
+        assert_eq!(settled, [false, false, false, true]);
+    }
+
+    /// Between the apply and its reconcile, a scheduler sees the new name.
+    #[test]
+    fn a_renamed_rule_is_paused_before_its_reconcile() {
+        let db = crate::config_db::JobsDb::in_memory("testpass").unwrap();
+        let kind = RuleKind::Lifecycle;
+        let (old, new) = (
+            lifecycle_rules(&[("old", "30d")]),
+            lifecycle_rules(&[("new", "30d")]),
+        );
+        reconcile_job_rules(&db, &old);
+        db.jobs().rule_set_paused(kind, "old", true).unwrap();
+        seed_renamed_rules(&db, &old, &new).unwrap();
+        db.jobs().rule_ensure(kind, "new", 0).unwrap();
+        let state = || db.jobs().rule_state(kind, "new").unwrap().unwrap();
+        assert!(state().paused);
+        reconcile_job_rules(&db, &new);
+        assert!(state().paused);
+        assert!(db.jobs().rule_state(kind, "old").unwrap().is_none());
+    }
+
+    /// #219: a rename dropped the pause, so a paused delete rule ran again.
+    #[test]
+    fn a_renamed_rule_stays_paused_and_keeps_its_history() {
+        let db = crate::config_db::JobsDb::in_memory("k").unwrap();
+        let (jobs, kind) = (db.jobs(), RuleKind::Lifecycle);
+        reconcile_job_rules(&db, &lifecycle_rules(&[("old", "30d")]));
+        jobs.rule_set_paused(kind, "old", true).unwrap();
+        let run = jobs.rule_run_begin(kind, "old", 1, "scheduler").unwrap();
+        reconcile_job_rules(&db, &lifecycle_rules(&[("new", "30d")]));
+        assert!(jobs.rule_state(kind, "old").unwrap().is_none());
+        assert!(jobs.rule_state(kind, "new").unwrap().unwrap().paused);
+        assert_eq!(jobs.rule_latest_run(kind, "new").unwrap().unwrap().id, run);
+        // Another definition is another rule.
+        reconcile_job_rules(&db, &lifecycle_rules(&[("newer", "90d")]));
+        assert!(!jobs.rule_state(kind, "newer").unwrap().unwrap().paused);
+    }
+
+    #[test]
+    fn a_change_that_removes_a_rule_waits_for_its_run() {
+        let db = crate::config_db::JobsDb::in_memory("k").unwrap();
+        let (jobs, kind) = (db.jobs(), RuleKind::Lifecycle);
+        let old = lifecycle_rules(&[("a", "30d"), ("b", "30d")]);
+        jobs.rule_ensure(kind, "a", 0).unwrap();
+        let run = jobs.rule_run_begin(kind, "a", 1, "scheduler").unwrap();
+        let refused =
+            |new: &[(&str, &str)]| removed_rule_runs(&db, &old, &lifecycle_rules(new)).unwrap();
+        let why = refused(&[("a2", "30d"), ("b", "30d")]).expect("a rename is refused");
+        assert!(why.contains("'a'"), "{why}");
+        assert!(refused(&[("b", "30d")]).is_some(), "a removal");
+        assert_eq!(
+            refused(&[("a", "90d")]),
+            None,
+            "an edit stops the run instead"
+        );
+        jobs.rule_run_finish(
+            run,
+            crate::config_db::job_store::RunStatus::Completed,
+            2,
+            Default::default(),
+            3,
+        )
+        .unwrap();
+        assert_eq!(refused(&[("b", "30d")]), None);
+    }
 
     /// #6: an apply that enables a new lifecycle rule schedules its first
     /// run one tick later; a disabled rule gets no schedule, and a rule

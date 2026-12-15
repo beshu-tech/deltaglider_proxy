@@ -4,7 +4,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider } from 'react-aria-components';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { JobRunEntry, RunEntry } from '../adminApi';
+import type { RunEntry } from '../adminApi';
 import { ToastProvider } from '../kit/Toast';
 import { JobsList } from '../next/JobsPage';
 import { STOP_ANSWER_MS } from '../next/jobStop';
@@ -34,18 +34,6 @@ const oneOff = (over: Partial<RunEntry> = {}): RunEntry => ({
 });
 const ruleRun = (over: Partial<RunEntry> = {}): RunEntry =>
   oneOff({ id: 'replication:nightly#4', job_id: 'replication:nightly', run_id: 4, kind: 'replication', name: 'nightly', origin: 'schedule', started_by: undefined, trigger: 'continuous', detail: {}, ...over });
-const entry = (id: number, status: JobRunEntry['status']): JobRunEntry => ({
-  id,
-  status,
-  triggered_by: 'scheduler',
-  started_at: 1,
-  objects_scanned: 0,
-  objects_processed: 0,
-  objects_skipped: 0,
-  bytes: 0,
-  errors: 0,
-});
-
 beforeEach(() => {
   listed = [oneOff()];
   http = mockFetch();
@@ -127,8 +115,7 @@ test('a stop with no answer says the outcome is unknown and offers Retry; it nev
 
 test('a waiting delayed delete shows its time; a stop cancels it at once', async () => {
   const at = Math.floor(Date.now() / 1000) + 45;
-  listed = [oneOff({ status: 'queued', started_at: null, created_at: at - 10, progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 } })];
-  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: { id: 7, kind: 'delete', status: 'queued', not_before: at }, failures: [] }));
+  listed = [oneOff({ status: 'queued', not_before: at, started_at: null, created_at: at - 10, progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 } })];
   http.on('POST', '/_/api/admin/jobs/maintenance%3A7/cancel', json({ status: 'cancelled' }));
   const user = userEvent.setup();
   view('?job=maintenance%3A7');
@@ -145,17 +132,6 @@ test('a waiting delayed delete shows its time; a stop cancels it at once', async
   await waitFor(() => expect(http.callsTo('GET', RUNS).length).toBeGreaterThan(reads));
   expect(await screen.findByText('Stopped', { selector: '.kit-status > span' })).toBeInTheDocument();
   expect(screen.getByText('Stopped. The job was waiting, so it ended before it changed any further object')).toBeInTheDocument();
-});
-
-test('Stop Run checks that this run is the newest running one before it sends the kill', async () => {
-  listed = [ruleRun()];
-  http.on('GET', '/_/api/admin/jobs/replication%3Anightly/runs', json({ runs: [entry(5, 'running'), entry(4, 'completed')] }));
-  const user = userEvent.setup();
-  view('?job=replication%3Anightly%234');
-  await user.click(await screen.findByRole('button', { name: 'Stop Run…' }));
-  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop Run' }));
-  expect(await screen.findByText('The run ended: Completed')).toBeInTheDocument();
-  expect(http.callsTo('POST', '/_/api/admin/jobs/replication%3Anightly/kill')).toHaveLength(0);
 });
 
 test('a failed object shows in the detail with its error', async () => {
@@ -218,48 +194,51 @@ test('a one-off that the list does not hold is read on its own, with no render l
   expect(h1).toHaveFocus();
 });
 
-test('a rule run that the list does not hold is read from its rule, with no render loop', async () => {
+test('a rule run that the list does not hold is read by its id, with no render loop', async () => {
   listed = [];
   movingClock();
-  http.on('GET', '/_/api/admin/jobs/replication%3Anightly/runs', json({ runs: [entry(5, 'running'), entry(4, 'completed')] }));
+  http.on('GET', '/_/api/admin/jobs/replication%3Anightly%234', json(ruleRun({ status: 'completed' })));
   view('?job=replication%3Anightly%234');
   expect(await screen.findByRole('heading', { level: 1, name: /Replication · / })).toBeInTheDocument();
   await settled();
 });
 
-test('a rule run older than the newest 100 is not called gone', async () => {
+test('a rule run that the proxy no longer keeps is "no longer listed"', async () => {
   listed = [];
-  http.on('GET', '/_/api/admin/jobs/replication%3Anightly/runs', json({ runs: Array.from({ length: 100 }, (_, i) => entry(500 - i, 'completed')) }));
+  http.on('GET', '/_/api/admin/jobs/replication%3Anightly%2312', json({ error: 'not found' }, 404));
   view('?job=replication%3Anightly%2312');
-  expect(await screen.findByRole('heading', { name: 'This Run Is Older Than the Page Reads' })).toBeInTheDocument();
-  expect(screen.queryByText(/no longer keeps it/)).toBeNull();
+  expect(await screen.findByRole('heading', { name: 'This Run Is No Longer Listed' })).toBeInTheDocument();
 });
 
-test('Stop Run sends the kill when this run is the newest running one', async () => {
-  listed = [ruleRun()];
-  http.on('GET', '/_/api/admin/jobs/replication%3Anightly/runs', json({ runs: [entry(4, 'running'), entry(3, 'completed')] }));
-  http.on('POST', '/_/api/admin/jobs/replication%3Anightly/kill', json({ killing: true, instance_local: true }, 202));
+const KILL = '/_/api/admin/jobs/replication%3Anightly/kill';
+const stopRun = async () => {
   const user = userEvent.setup();
   view('?job=replication%3Anightly%234');
   await user.click(await screen.findByRole('button', { name: 'Stop Run…' }));
   await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop Run' }));
+  return user;
+};
+
+test('Stop Run names its run, with no read before it', async () => {
+  listed = [ruleRun()];
+  http.on('POST', KILL, json({ killing: true, run_id: 4 }, 202));
+  const user = await stopRun();
   expect(await screen.findByText('The proxy is stopping the run')).toBeInTheDocument();
-  expect(http.callsTo('POST', '/_/api/admin/jobs/replication%3Anightly/kill')).toHaveLength(1);
-  // The run then ends completed: the kill went by rule name, so it may have stopped a newer run.
+  expect(http.callsTo('POST', KILL).map((c) => c.path)).toEqual([`${KILL}?run_id=4`]);
+  expect(http.calls.filter((c) => c.path.includes('/runs?limit'))).toHaveLength(0);
   listed = [ruleRun({ status: 'completed' })];
   await user.click(screen.getByRole('button', { name: 'Check Again' }));
-  expect(await screen.findByText(/^The run ended: Completed\. The proxy stops the running run of a rule by the rule name/)).toBeInTheDocument();
+  expect(await screen.findByText('The run ended: Completed. The stop reached it, but it came to its end before the stop took effect')).toBeInTheDocument();
 });
 
 test('Stop Run of a run already stopping follows that stop, and ends when the run ends', async () => {
   listed = [ruleRun()];
-  http.on('GET', '/_/api/admin/jobs/replication%3Anightly/runs', json({ runs: [entry(4, 'cancelling')] }));
-  const user = userEvent.setup();
-  view('?job=replication%3Anightly%234');
-  await user.click(await screen.findByRole('button', { name: 'Stop Run…' }));
-  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop Run' }));
+  http.on('POST', KILL, () => {
+    listed = [ruleRun({ status: 'cancelling' })];
+    return json({ error: 'run 4 is not running' }, 409);
+  });
+  const user = await stopRun();
   expect(await screen.findByText('The proxy is stopping the run')).toBeInTheDocument();
-  expect(screen.queryByText(/not running yet/)).toBeNull();
   listed = [ruleRun({ status: 'cancelled' })];
   await user.click(screen.getByRole('button', { name: 'Check Again' }));
   expect(await screen.findByText('The run ended: Stopped')).toBeInTheDocument();
@@ -289,8 +268,7 @@ test('the stop line is a live region that is there before the first message', as
 
 test('after a stop the Stop row goes away and focus moves to the heading, not to the page body', async () => {
   const at = Math.floor(Date.now() / 1000) + 45;
-  listed = [oneOff({ status: 'queued', started_at: null, created_at: at - 10, progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 } })];
-  http.on('GET', '/_/api/admin/objects/jobs/7', json({ job: { id: 7, kind: 'delete', status: 'queued', not_before: at }, failures: [] }));
+  listed = [oneOff({ status: 'queued', not_before: at, started_at: null, created_at: at - 10, progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 } })];
   http.on('POST', '/_/api/admin/jobs/maintenance%3A7/cancel', () => {
     listed = [oneOff({ status: 'cancelled', progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 } })];
     return json({ status: 'cancelled' });
@@ -314,16 +292,13 @@ test('the Stop dialog closes when the run ends while it is open', async () => {
   await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus());
 });
 
-test('a waiting job whose start time the page could not read does not claim it waits for a worker', async () => {
+test('a waiting job with no start time says that it waits to start', async () => {
   listed = [oneOff({ status: 'queued', started_at: null, progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 } })];
-  http.on('GET', '/_/api/admin/objects/jobs/7', json({ error: 'boom' }, 500));
   const user = userEvent.setup();
   view('?job=maintenance%3A7');
-  await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/objects/jobs/7')).toHaveLength(1));
   await user.click(await screen.findByRole('button', { name: 'Stop Job…' }));
   const dialog = await screen.findByRole('alertdialog');
-  expect(dialog).toHaveTextContent(/^.*The job waits to start\. A stop/);
-  expect(dialog).not.toHaveTextContent(/for a worker/);
+  expect(dialog).toHaveTextContent(/The job waits to start/);
 });
 
 /** A request that answers only when the test says so. */
@@ -354,19 +329,6 @@ describe('a stop with no answer never traps the page', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(screen.getByRole('button', { name: 'Retry Stop' })).toBeInTheDocument();
     expect(screen.getByText(/not known whether the stop arrived/)).toBeInTheDocument();
-  });
-
-  test('a Stop Run whose check read never answers ends at the deadline too, and sends no kill', async () => {
-    listed = [ruleRun()];
-    http.on('GET', '/_/api/admin/jobs/replication%3Anightly/runs', () => new Promise<Response>(() => undefined));
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    view('?job=replication%3Anightly%234');
-    await user.click(await screen.findByRole('button', { name: 'Stop Run…' }));
-    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop Run' }));
-    await act(() => vi.advanceTimersByTimeAsync(STOP_ANSWER_MS));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(screen.getByRole('button', { name: 'Retry Stop' })).toBeInTheDocument();
-    expect(http.callsTo('POST', '/_/api/admin/jobs/replication%3Anightly/kill')).toHaveLength(0);
   });
 });
 

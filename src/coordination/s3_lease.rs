@@ -34,7 +34,8 @@ use serde::{Deserialize, Serialize};
 use super::claim::{plan_renew, RenewAction};
 use super::claim::{Claim, ClaimBody, ClaimRead, RenewStep, TakeAction};
 use super::lease::{CoordinationLease, LeaseError};
-use crate::jobs::Kind;
+use crate::config_db::job_store::RuleKind;
+use crate::jobs::{Kind, RuleSet};
 
 /// The lease object body. `epoch` is monotonic (bumped on every steal) — a
 /// diagnostic + future fence token; it is NOT used to fence customer-bucket
@@ -86,6 +87,9 @@ const READ_TTL_SECS: i64 = 300;
 /// so one failed round-trip doesn't drop a lease the owner still legitimately
 /// holds (edge case E5). Mirrors replication's heartbeat resilience.
 const RENEW_MAX_ATTEMPTS: u32 = 3;
+
+/// How often an acquire looks for the shared pause, every 50 ms (2 s).
+const PAUSE_WAIT_STEPS: u32 = 40;
 
 /// The lease's reclaim rule: a live lease that the PREVIOUS PROCESS of this
 /// node wrote (same `node_id`, and its `boot_id` is `previous_boot_id`, the
@@ -146,6 +150,9 @@ pub struct S3Lease {
     /// The id of this node's previous process: self-reclaim applies only to
     /// a lease it wrote. `None` = no self-reclaim (a lease frees at its TTL).
     previous_boot_id: Option<String>,
+    /// The rules whose shared pause this process obeyed: no other rule
+    /// starts, or a fresh instance would run a paused one. `None`: no gate.
+    pauses: Option<RuleSet>,
 }
 
 impl S3Lease {
@@ -175,7 +182,34 @@ impl S3Lease {
             node_id,
             boot_id: boot.current,
             previous_boot_id: boot.previous,
+            pauses: None,
         }
+    }
+
+    /// Refuse the lease of a rule until `settled` has it.
+    pub fn after_pauses(mut self, settled: RuleSet) -> Self {
+        self.pauses = Some(settled);
+        self
+    }
+
+    /// Whether the shared pause of the rule is known. A round reads it at once
+    /// after a config change, so this waits a moment.
+    async fn pause_is_known(&self, kind: Kind, rule: &str) -> bool {
+        let kind = match kind {
+            Kind::Replication => RuleKind::Replication,
+            Kind::Lifecycle => RuleKind::Lifecycle,
+            _ => return true,
+        };
+        let Some(settled) = &self.pauses else {
+            return true;
+        };
+        for _ in 0..PAUSE_WAIT_STEPS {
+            if settled.has(kind, rule) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        settled.has(kind, rule)
     }
 
     /// Set what the CAS probe found about `If-Match` on DELETE. The default
@@ -229,6 +263,11 @@ impl CoordinationLease for S3Lease {
         now: i64,
         ttl_secs: i64,
     ) -> Result<bool, LeaseError> {
+        if !self.pause_is_known(kind, rule).await {
+            return Err(LeaseError::Backend(format!(
+                "the proxy did not read the pause of rule '{rule}' from the coordination bucket yet"
+            )));
+        }
         let key = Self::object_key(kind, rule)?;
         let expires_at = now.saturating_add(ttl_secs.max(1));
         self.claim

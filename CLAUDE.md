@@ -359,9 +359,11 @@ single-instance planes below are addressed.
   the lease body carries a per-process `boot_id`, and `<dir>/boot-id` records it for
   the next boot (`process_boot_ids`), so workers in one live process AND live twins
   sharing a node id block each other). Rule delete takes the same lease through its purge.
-  **Still node-local:** DELETE/COPY/MOVE jobs — those still double-run under round-robin. **Cross-node kill/pause,
-  resume-from-cursor on takeover, and post-failover run-history are NOT delivered**
-  (cursor / `cancelling`+`paused` rows / run_history stay node-local) — a cross-node
+  Pause and kill of a rule reach every node through `coordination/peers.rs` (objects below
+  `_dgp/control/`, one round per 10 s copies them into the local jobs DB; `peer_runs` on the job row). The
+  409 for removing or renaming a running rule sees local runs only.
+  **Still node-local:** DELETE/COPY/MOVE jobs — those still double-run under round-robin. **Resume-from-cursor
+  on takeover and post-failover run-history are NOT delivered** (cursor and run rows stay node-local) — a cross-node
   takeover RESTARTS the run (safe: idempotent copy / generation-pin / delete only after
   re-confirming the source key is absent — just wasteful). A non-CAS coordination backend (B2/501) falls back
   to `LocalLease` (every node runs; tolerable churn) — never a SPOF.

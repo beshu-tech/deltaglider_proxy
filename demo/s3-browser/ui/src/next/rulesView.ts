@@ -20,6 +20,11 @@ export type LcAction = 'delete' | 'retain-newest' | 'transition';
 
 const lines = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** JSON with sorted object keys: a stored rule and a form's rule order them differently. */
+const canon = (v: unknown) =>
+  JSON.stringify(v, (_k, x: unknown) =>
+    x !== null && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x,
+  );
 
 // ── Replication form ─────────────────────────────────────────────
 
@@ -287,7 +292,7 @@ export interface Effect {
 const lcDeletes = (r: LifecycleRuleConfig) => typeof r.action !== 'object' || r.action.type === 'retain-newest' || Boolean(r.action.delete_source_after_success);
 const lcDest = (r: LifecycleRuleConfig) => (typeof r.action === 'object' && r.action.type !== 'retain-newest' ? r.action.destination.bucket : null);
 /** The fields that decide what a run acts on: anything but the name, the switch and the batch size. */
-const reach = (r: object) => JSON.stringify({ ...r, name: '', enabled: true, batch_size: 0 });
+const reach = (r: object) => canon({ ...r, name: '', enabled: true, batch_size: 0 });
 
 function plaintextLine(src: string, dst: string | null, encrypts: RuleContext['encrypts']): string | null {
   if (!dst || encrypts(src) !== true || encrypts(dst) !== false) return null;
@@ -296,11 +301,14 @@ function plaintextLine(src: string, dst: string | null, encrypts: RuleContext['e
 
 const isActive = (row: RuleContext['row']) => row !== null && (row.status === 'running' || row.status === 'cancelling' || row.status === 'queued');
 
-/** Why a rename is refused now; null: allowed. A rename drops every local row of the old name: pause, run record and local lease. */
-export function renameBlock(held: { name: string } | null, nextName: string, row: RuleContext['row']): string | null {
-  if (!held || held.name === nextName.trim() || !row) return null;
-  if (row.paused) return 'Resume the rule first: a rename drops its pause';
-  if (isActive(row)) return 'Stop the run first: after a rename, Stop Run and Pause cannot reach the run. It stops at its next lease renewal, or with a coordination bucket it can go on to its end';
+/** The rule does something else; a new name or interval alone does not stop a run (jobs/live_rules.rs). */
+const changed = (held: object, next: object) => canon({ ...held, name: '', interval: '' }) !== canon({ ...next, name: '', interval: '' });
+
+/** Why a rename is refused now; null: allowed. Server: config_apply.rs reconcile_job_rules, removed_rule_runs. */
+export function renameBlock(held: Named | null, next: Named, row: RuleContext['row']): string | null {
+  if (!held || held.name === next.name.trim() || !row) return null;
+  if (isActive(row)) return 'Stop the run first: the proxy refuses a rename while the rule runs';
+  if (row.paused && changed(held, next)) return 'Save the new name alone, then the other changes: a rename together with another change drops the pause';
   return null;
 }
 
@@ -315,13 +323,17 @@ function dueIn(ctx: RuleContext, check: string): string {
 function replicationWhen(held: ReplicationRuleConfig | null, next: ReplicationRuleConfig, ctx: RuleContext): string {
   if (!ctx.on) return 'Replication is off, so the rule does not run until you turn it on';
   if (!next.enabled) return 'The rule is off, so it runs only when you press Run Once';
-  const fresh = held === null || held.name !== next.name;
+  const fresh = held === null || (held.name !== next.name && changed(held, next));
   return fresh ? `It runs at the next check, within ${ctx.tick}` : `Saving does not start a run: ${dueIn(ctx, ctx.tick)}`;
 }
 
 /** A bucket and prefix as one value; the separator cannot be in a bucket name. */
 const spot = (s: { bucket: string; prefix: string }) => JSON.stringify([s.bucket, s.prefix]);
-const renameLine = (old: string) => `The proxy takes it as a new rule: the run history of ${old} is removed. A pause or a run of ${old} on another proxy instance cannot be seen from here`;
+const renameLine = (held: Named, next: Named) =>
+  changed(held, next)
+    ? `A new name together with another change makes it a new rule for the proxy: the run history of ${held.name} is removed`
+    : 'The rule keeps its pause, its next run and its run history under the new name';
+const STOPS_RUN = 'The run in progress stops at its next check, and the next run uses the changed rule';
 
 /** What saving `next` over `held` (null: a new rule) does to objects. */
 export function replicationEffect(held: ReplicationRuleConfig | null, next: ReplicationRuleConfig, ctx: RuleContext): Effect {
@@ -346,9 +358,8 @@ export function replicationEffect(held: ReplicationRuleConfig | null, next: Repl
     lines.push(plain);
   }
   if (held && newDest) lines.push(`The copies in ${place(held.destination.bucket, held.destination.prefix)} stay there: the proxy does not delete them`);
-  if (renamed) lines.push(renameLine(held.name));
-  // A run reads its rule once, at its start: an edit does not reach it.
-  if (held && reaches && isActive(ctx.row)) lines.push('The run in progress goes on with the rule as it was, also its deletes: Stop Run ends it');
+  if (renamed) lines.push(renameLine(held, next));
+  if (held && changed(held, next) && isActive(ctx.row)) lines.push(STOPS_RUN);
   if (destructive || renamed) lines.push(replicationWhen(held, next, ctx));
   return { lines, destructive };
 }
@@ -356,16 +367,16 @@ export function replicationEffect(held: ReplicationRuleConfig | null, next: Repl
 /** When the saved lifecycle rule first acts. Server: lifecycle/mod.rs:24-31, config_apply.rs:92-107, scheduler.rs:20-26. */
 function lifecycleWhen(held: LifecycleRuleConfig | null, next: LifecycleRuleConfig, ctx: RuleContext): string {
   if (!ctx.on) return 'Lifecycle is off, so no rule runs until you turn it on';
-  const fresh = held === null || held.name !== next.name || ctx.row === null || ctx.row.next_due_at == null;
+  const fresh = held === null || (held.name !== next.name && changed(held, next)) || ctx.row === null || ctx.row.next_due_at == null;
   if (fresh) return `Its first run is about ${ctx.tick} after you save it, so you can preview it before`;
-  const active = ctx.row?.status === 'running' || ctx.row?.status === 'cancelling';
-  return `The change applies from the next run: ${dueIn(ctx, '30 seconds')}${active ? '. The run in progress goes on with the rule as it was' : ''}`;
+  if (changed(held, next) && isActive(ctx.row)) return STOPS_RUN;
+  return `The change applies from the next run: ${dueIn(ctx, '30 seconds')}`;
 }
 
 export function lifecycleEffect(held: LifecycleRuleConfig | null, next: LifecycleRuleConfig, ctx: RuleContext): Effect {
   const lines: string[] = [];
   const renamed = held !== null && held.name !== next.name;
-  if (renamed) lines.push(renameLine(held.name));
+  if (renamed) lines.push(renameLine(held, next));
   // A rule that is off never runs, not even by Run Now (api/admin/lifecycle.rs:159-172).
   if (!next.enabled) return { lines, destructive: false };
   const reaches = held === null || !held.enabled || reach(held) !== reach(next);
@@ -409,16 +420,13 @@ export function effectiveTick(kind: RuleKind, raw: string): string {
   return secs === null ? '1h' : secs < 60 ? '1m' : raw.trim();
 }
 
-type RowFacts = Pick<JobRow, 'status' | 'enabled' | 'paused' | 'detail'>;
+type RowFacts = Pick<JobRow, 'status' | 'enabled' | 'paused' | 'pause_waived' | 'detail'>;
 
-/**
- * The state of a rule in words, from its jobs row: a run in progress first, then the switches. `runOnce`: the newest
- * run was started by Run Now, which a pause from before it does not stop (worker.rs:456-465, control.rs:40).
- */
-export function ruleState(row: RowFacts | undefined, on: boolean, runOnce = false): { text: string; tone: 'ok' | 'warn' | 'bad' | 'neutral' } {
+/** The state of a rule in words, from its jobs row: a run in progress first, then the switches. */
+export function ruleState(row: RowFacts | undefined, on: boolean): { text: string; tone: 'ok' | 'warn' | 'bad' | 'neutral' } {
   if (!row) return { text: 'Not saved yet', tone: 'neutral' };
   // A pause stops a run at its next check (jobs/control.rs:30-45).
-  if (row.status === 'running') return { text: row.paused ? (runOnce ? 'Running once; the rule stays paused' : 'Pausing') : 'Running', tone: 'neutral' };
+  if (row.status === 'running') return { text: row.paused ? (row.pause_waived ? 'Running once; the rule stays paused' : 'Pausing') : 'Running', tone: 'neutral' };
   if (row.status === 'cancelling') return { text: 'Stopping', tone: 'neutral' };
   if (row.status === 'queued') return { text: 'Waiting to start', tone: 'neutral' };
   if (row.enabled === false) return { text: 'Off', tone: 'neutral' };
@@ -427,6 +435,12 @@ export function ruleState(row: RowFacts | undefined, on: boolean, runOnce = fals
   const held = row.detail?.deferred;
   if (typeof held === 'string' && held) return { text: `Held: ${fieldSentence(held)}`, tone: 'warn' };
   return { text: 'On', tone: 'ok' };
+}
+
+/** The runs of the rule on other proxy instances, or null. */
+export function peerRunsText(row: Pick<JobRow, 'peer_runs'> | undefined): string | null {
+  const nodes = [...new Set((row?.peer_runs ?? []).map((p) => p.node))];
+  return nodes.length > 0 ? `Runs on another proxy instance: ${nodes.join(', ')}` : null;
 }
 
 /** "Copies prod-artifacts/builds/ to backup-artifacts" — the row's subtitle. */
@@ -535,19 +549,21 @@ export function previewEffect(p: LifecyclePreview): Effect & { shown: number; to
   return { lines, destructive, shown: p.candidates.length, total: p.objects_affected };
 }
 
-/** What Stop Run does. Server: jobs.rs:1074-1094 (replication, cursor kept), lifecycle.rs:130-154 (cursor dropped). Both: this proxy instance only. */
+/** What Stop Run does (replication keeps its cursor, lifecycle drops it). Server: jobs.rs kill_run. */
 export function stopText(kind: RuleKind): string {
   return kind === 'replication'
-    ? 'The run stops after the objects in transfer, in about a second. What it copied stays, and the next run goes on from where it stopped. Only a run on this proxy instance stops'
-    : 'The run stops at the next object. What it did stays, and the next run starts again from the first object. Only a run on this proxy instance stops';
+    ? 'The run stops after the objects in transfer, in about a second. What it copied stays, and the next run goes on from where it stopped'
+    : 'The run stops at the next object. What it did stays, and the next run starts again from the first object';
 }
+
+const PAUSE_REACH = 'With a coordination bucket the other proxy instances pause it too, within seconds; without one the pause acts on this instance only';
 
 /** What Pause does. Server: control.rs:30-45, replication.rs:341-384, lifecycle.rs:73-123. */
 export function pauseText(kind: RuleKind, running: boolean): string {
   const run = running ? 'The run in progress stops at its next check. ' : '';
   return kind === 'replication'
-    ? `${run}The rule does not run on schedule and does not copy new writes until Resume. Run Once still runs it. The pause acts on this proxy instance only`
-    : `${run}The rule does not run until Resume, and Run Now is refused. The pause acts on this proxy instance only`;
+    ? `${run}The rule does not run on schedule and does not copy new writes until Resume. Run Once still runs it. ${PAUSE_REACH}`
+    : `${run}The rule does not run until Resume, and Run Now is refused. ${PAUSE_REACH}`;
 }
 
 /**

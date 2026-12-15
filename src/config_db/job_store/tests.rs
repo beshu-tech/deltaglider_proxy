@@ -586,7 +586,7 @@ fn a_kill_request_flips_the_running_run_and_is_observable() {
     jobs.rule_ensure(R, "r", 100).unwrap();
     let id = jobs.rule_run_begin(R, "r", 200, "scheduler").unwrap();
     assert!(!jobs.run_cancel_requested(id).unwrap());
-    assert!(jobs.rule_run_request_kill(R, "r").unwrap());
+    assert!(jobs.rule_run_request_kill(R, "r", id).unwrap());
     assert!(jobs.run_cancel_requested(id).unwrap());
     // The jobs list reads the run's live status.
     assert_eq!(
@@ -596,7 +596,7 @@ fn a_kill_request_flips_the_running_run_and_is_observable() {
     assert_eq!(state(&db, R, "r").last_status, Some(RunStatus::Cancelling));
     jobs.rule_run_finish(id, RunStatus::Cancelled, 300, RunCounters::default(), 900)
         .unwrap();
-    assert!(!jobs.rule_run_request_kill(R, "r").unwrap());
+    assert!(!jobs.rule_run_request_kill(R, "r", id).unwrap());
     assert_eq!(
         jobs.rule_latest_run(R, "r").unwrap().unwrap().status,
         RunStatus::Cancelled
@@ -771,7 +771,7 @@ fn boot_reconcile_settles_a_cancelling_run_as_cancelled() {
     let jobs = db.jobs();
     jobs.rule_ensure(R, "r", 0).unwrap();
     let run = jobs.rule_run_begin(R, "r", 10, "scheduler").unwrap();
-    jobs.rule_run_request_kill(R, "r").unwrap();
+    jobs.rule_run_request_kill(R, "r", run).unwrap();
     assert_eq!(jobs.rules_reconcile_on_boot(R, 10).unwrap(), 1);
     assert_eq!(jobs.run(run).unwrap().unwrap().status, RunStatus::Cancelled);
 }
@@ -1377,7 +1377,16 @@ fn a_delayed_oneoff_waits_for_its_not_before() {
     let now = 1_000;
     let id = db
         .jobs()
-        .oneoff_create_not_before("delete", "b", "deleting", None, "dana", now, now + 10)
+        .oneoff_create_browser(
+            "delete",
+            "b",
+            "deleting",
+            None,
+            "dana",
+            StartedVia::Api,
+            now,
+            Some(now + 10),
+        )
         .unwrap()
         .unwrap();
     let row = job(&db, id);
@@ -1397,7 +1406,16 @@ fn a_delayed_oneoff_waits_for_its_not_before() {
 
     let undo = db
         .jobs()
-        .oneoff_create_not_before("delete", "b", "deleting", None, "dana", now, now + 10)
+        .oneoff_create_browser(
+            "delete",
+            "b",
+            "deleting",
+            None,
+            "dana",
+            StartedVia::Api,
+            now,
+            Some(now + 10),
+        )
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -1419,7 +1437,16 @@ fn a_cancel_is_one_durable_commit() {
     let db = db();
     let id = db
         .jobs()
-        .oneoff_create_not_before("delete", "b", "deleting", None, "dana", 1, 11)
+        .oneoff_create_browser(
+            "delete",
+            "b",
+            "deleting",
+            None,
+            "dana",
+            StartedVia::Api,
+            1,
+            Some(11),
+        )
         .unwrap()
         .unwrap();
     let before = db.durable_runs.load(Relaxed);
@@ -1732,4 +1759,100 @@ fn the_request_id_look_up_uses_its_index() {
         .oneoff_by_request("delete", "b", "o", "r")
         .unwrap();
     assert_eq!(found.map(|j| j.id), Some(id));
+}
+
+/// #219: a stop sent for an ended run never reaches the run after it.
+#[test]
+fn a_kill_stops_only_the_run_it_names() {
+    let db = db();
+    let jobs = db.jobs();
+    jobs.rule_ensure(R, "r", 0).unwrap();
+    let old = jobs.rule_run_begin(R, "r", 10, "scheduler").unwrap();
+    jobs.rule_run_finish(old, RunStatus::Completed, 20, RunCounters::default(), 30)
+        .unwrap();
+    let new = jobs.rule_run_begin(R, "r", 40, "scheduler").unwrap();
+    assert!(!jobs.rule_run_request_kill(R, "r", old).unwrap());
+    assert!(!jobs.rule_run_request_kill(R, "other", new).unwrap());
+    assert!(!jobs.rule_run_request_kill(L, "r", new).unwrap());
+    assert_eq!(jobs.run(new).unwrap().unwrap().status, RunStatus::Running);
+    assert!(jobs.rule_run_request_kill(R, "r", new).unwrap());
+}
+
+/// #219: the runs of a rule page back to the first one.
+#[test]
+fn the_runs_of_a_rule_page_by_id() {
+    let db = db();
+    let jobs = db.jobs();
+    jobs.rule_ensure(R, "r", 0).unwrap();
+    let ids: Vec<i64> = (0..5)
+        .map(|i| jobs.rule_run_begin(R, "r", i, "scheduler").unwrap())
+        .collect();
+    let page = |before| -> Vec<i64> {
+        let runs = jobs.rule_runs_before(R, "r", before, 2).unwrap();
+        runs.iter().map(|r| r.id).collect()
+    };
+    assert_eq!(page(None), [ids[4], ids[3]]);
+    assert_eq!(page(Some(ids[3])), [ids[2], ids[1]]);
+    assert_eq!(page(Some(ids[1])), [ids[0]]);
+    assert!(page(Some(ids[0])).is_empty());
+}
+
+/// #219: the total is the number of recorded rows. A delete records a row per
+/// changed object, a re-encrypt only counts them.
+#[test]
+fn the_failure_total_is_the_number_of_recorded_rows() {
+    let db = db();
+    let jobs = db.jobs();
+    let check = |id: i64, want: i64| {
+        assert_eq!(jobs.run(id).unwrap().unwrap().failure_rows(), want);
+        assert_eq!(jobs.oneoff_failures(id, 1_000).unwrap().len() as i64, want);
+    };
+    let delete = create(&db, "delete", "b", "objects", None, 1).unwrap();
+    for key in ["a", "b"] {
+        jobs.oneoff_count_changed(delete).unwrap();
+        jobs.oneoff_record_failure(delete, key, None, "changed", 10)
+            .unwrap();
+    }
+    check(delete, 2);
+    let adopted = crate::maintenance::conversion::ADOPTED_AFTER_CUTOFF;
+    let reencrypt = create(&db, "reencrypt", "b", "objects", None, 1).unwrap();
+    jobs.oneoff_count_changed(reencrypt).unwrap();
+    for _ in 0..ADOPTED_SAMPLES + 5 {
+        jobs.oneoff_record_adoption(reencrypt, "k", adopted)
+            .unwrap();
+    }
+    check(reencrypt, ADOPTED_SAMPLES);
+}
+
+#[test]
+fn a_browser_job_keeps_where_it_started() {
+    let db = db();
+    let id = db
+        .jobs()
+        .oneoff_create_browser(
+            "copy",
+            "b",
+            "copying",
+            None,
+            "dana",
+            StartedVia::FileBrowser,
+            1,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    let j = job(&db, id);
+    assert_eq!(
+        (j.via, j.not_before()),
+        (Some(StartedVia::FileBrowser), None)
+    );
+    let rule = {
+        db.jobs().rule_ensure(R, "r", 0).unwrap();
+        db.jobs().rule_run_begin(R, "r", 1, "scheduler").unwrap()
+    };
+    assert!(
+        db.jobs().oneoff(rule).unwrap().is_none(),
+        "a rule run is no one-off"
+    );
+    assert!(db.jobs().oneoff(id).unwrap().is_some());
 }

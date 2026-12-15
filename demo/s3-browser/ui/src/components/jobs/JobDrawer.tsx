@@ -42,7 +42,7 @@ import { useNow } from '../../hooks/useNow';
 import StrategyBand from './StrategyBand';
 import { formatBytes } from '../../utils';
 import { qk } from '../../queries/keys';
-import { useJob, useJobFailures, useJobRuns } from '../../queries/jobs';
+import { useRun, useJobFailures, useJobRuns } from '../../queries/jobs';
 import TimeAgo from '../TimeAgo';
 import RecordList from './RecordList';
 import FailuresList from './FailuresList';
@@ -136,7 +136,7 @@ export default function JobDrawer({
   // The list carries the recent one-offs only: a link to an older one reads
   // it by id.
   const isOneOffId = parsed?.subsystem === 'maintenance';
-  const fetched = useJob(isOneOffId && !listedRow ? jobId : null);
+  const fetched = useRun(isOneOffId && !listedRow ? jobId : null);
   const serverRow = listedRow ?? (isOneOffId ? (fetched.data ?? null) : null);
   const ruleKind = parsed?.subsystem === 'replication' ? 'replication' : parsed?.subsystem === 'lifecycle' ? 'lifecycle' : null;
   const verb = serverRow ? lifecycleVerbOf?.(serverRow) : undefined;

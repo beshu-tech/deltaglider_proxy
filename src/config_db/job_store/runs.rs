@@ -65,6 +65,11 @@ impl JobStore<'_> {
             .optional()?)
     }
 
+    /// One one-off job by id; `None` for the id of a rule run.
+    pub fn oneoff(&self, id: i64) -> Result<Option<JobRun>, ConfigDbError> {
+        Ok(self.run(id)?.filter(|r| r.rule.is_none()))
+    }
+
     /// True when an operator asked the run to stop (cancelling, or already
     /// cancelled).
     pub fn run_cancel_requested(&self, id: i64) -> Result<bool, ConfigDbError> {

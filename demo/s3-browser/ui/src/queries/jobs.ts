@@ -7,7 +7,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   cancelVerifyParity,
-  getJob,
+  getRun,
   getJobFailures,
   getJobRuns,
   getJobs,
@@ -45,10 +45,10 @@ export function useJobs(opts?: { enabled?: boolean; watches?: readonly JobWatch[
  * One job by id, for a deep link to a job the list does not carry (an old
  * one-off). Polls while the job is live.
  */
-export function useJob(id: string | null) {
+export function useRun(id: string | null) {
   return useQuery({
     queryKey: qk.jobs.one(id ?? ''),
-    queryFn: () => getJob(id as string),
+    queryFn: () => getRun(id as string),
     enabled: !!id,
     retry: false,
     refetchInterval: (query) => (query.state.data && isActiveJobStatus(query.state.data.status) ? ACTIVE_POLL_MS : false),

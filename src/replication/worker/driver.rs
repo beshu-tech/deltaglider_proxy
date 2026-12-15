@@ -825,8 +825,8 @@ pub(super) async fn drive_walk(
                 }
                 Ok(ControlVerdict::Deferred) => {
                     info!(
-                        "replication rule '{}' deferred mid-walk: its destination is gated \
-                         (cursor preserved for resume)",
+                        "replication rule '{}' deferred mid-walk: its destination is gated, \
+                         or the rule changed (cursor preserved for resume)",
                         s.rule.name
                     );
                     flags.stopped_deferred = true;

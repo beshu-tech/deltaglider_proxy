@@ -166,6 +166,8 @@ pub struct AdminState {
 pub struct JobPlane {
     pub db: Arc<tokio::sync::Mutex<JobsDb>>,
     pub lease: Arc<crate::coordination::DynCoordinationLease<'static>>,
+    /// Pauses and kills across instances, `Some` exactly with an S3 lease.
+    pub peers: Option<Arc<crate::coordination::PeerControl>>,
 }
 
 impl AdminState {

@@ -402,7 +402,7 @@ pub async fn run_begun_rule(
         &rule.name,
         run_id,
         lease,
-        false,
+        crate::jobs::RuleDefinition::lifecycle(rule),
     );
     run.control.watch(STOP_POLL).await;
     let progress = RunProgress::new(db.clone(), run_id);
@@ -684,7 +684,10 @@ async fn run_or_preview(
         // A budget overrun keeps the last saved cursor: the next run goes on.
         (Some(Halt::Done), _) | (None, Ok(_)) => {}
         (None, Err(Stop::ShuttingDown)) => return Err(Stop::ShuttingDown.to_string()),
-        (None, Err(stop @ (Stop::Paused | Stop::Cancelled | Stop::LeaseLost))) => {
+        (
+            None,
+            Err(stop @ (Stop::Paused | Stop::RuleChanged | Stop::Cancelled | Stop::LeaseLost)),
+        ) => {
             stopped_by = Some(stop);
         }
         (None, Err(Stop::Deferred(_))) => step.deferred = true,
@@ -1098,7 +1101,8 @@ fn next_due_delay(status: &str, delay_secs: i64) -> i64 {
 const DEFERRED_RETRY_SECS: i64 = 60;
 
 /// A run that its control stopped: `paused` (the cursor stays, a resume
-/// continues there), `cancelled` (a kill: the cursor is dropped, the next
+/// continues there), `deferred` (the rule changed: the cursor stays too),
+/// `cancelled` (a kill: the cursor is dropped, the next
 /// run starts from the top) or `failed` (the lease was lost).
 async fn settle_stopped(
     db: &Option<Arc<Mutex<JobsDb>>>,
@@ -1115,6 +1119,7 @@ async fn settle_stopped(
     );
     match stop {
         Stop::Paused => out.status = RunStatus::Paused.as_str().to_string(),
+        Stop::RuleChanged => out.status = RunStatus::Deferred.as_str().to_string(),
         Stop::Cancelled => {
             out.status = RunStatus::Cancelled.as_str().to_string();
             if let (Some(db), Some(scope)) = (db.as_ref(), cursor_scope) {
@@ -1260,7 +1265,10 @@ async fn run_or_preview_retain_newest(
             );
             incomplete_collect = Some(MAINTENANCE_DEFER_REASON);
         }
-        (None, Err(stop @ (Stop::Paused | Stop::Cancelled | Stop::LeaseLost))) => {
+        (
+            None,
+            Err(stop @ (Stop::Paused | Stop::RuleChanged | Stop::Cancelled | Stop::LeaseLost)),
+        ) => {
             incomplete_collect = Some("stopped");
             collect_stop = Some(stop);
         }
@@ -2720,7 +2728,7 @@ mod tests {
     async fn a_pause_kill_or_lost_lease_stops_the_run_at_the_next_object() {
         use crate::background::LeaseAlive;
         use crate::jobs::Control;
-        for status in ["paused", "cancelled", "failed"] {
+        for status in ["paused", "deferred", "cancelled", "failed"] {
             let dir = tempfile::tempdir().unwrap();
             let engine = fs_engine(dir.path()).await;
             store_all(&engine, &["x/1.bin", "x/2.bin"]).await;
@@ -2750,8 +2758,10 @@ mod tests {
                         .unwrap()),
                     "cancelled" => assert!(db
                         .jobs()
-                        .rule_run_request_kill(RuleKind::Lifecycle, &rule.name)
+                        .rule_run_request_kill(RuleKind::Lifecycle, &rule.name, id)
                         .unwrap()),
+                    // An apply removed the rule.
+                    "deferred" => *db.live_rules.borrow_mut() = Some(Default::default()),
                     _ => {}
                 }
                 id
@@ -2766,7 +2776,7 @@ mod tests {
                 RuleKind::Lifecycle,
                 &rule.name,
                 lease,
-                false,
+                Some(crate::jobs::RuleDefinition::lifecycle(&rule)),
             );
             control.watch(super::STOP_POLL).await;
             let progress = super::RunProgress::new(db.clone(), run_id);
@@ -3746,7 +3756,7 @@ mod heartbeat_db_error_tests {
             "r",
             1,
             Some(local_lease(&db, "X", 30, 1)),
-            false,
+            crate::jobs::RuleDefinition::for_test(),
         );
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         db.lock()

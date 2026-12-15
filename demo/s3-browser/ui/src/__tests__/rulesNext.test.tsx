@@ -246,15 +246,34 @@ test('Duplicate keeps the fields the form does not show', async () => {
   expect(rules[1]).toEqual({ ...R1, name: 'r1-copy' });
 });
 
-test('a rename of a paused rule is refused in the dialog: the rename would drop the pause', async () => {
+test('a paused rule takes a new name alone; with another change the dialog refuses it', async () => {
   http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1', { paused: true })] }));
   const user = userEvent.setup();
   view('replication');
   await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
   const dialog = await screen.findByRole('dialog');
   await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), '-new');
-  expect(within(dialog).getByText('Resume the rule first: a rename drops its pause')).toBeInTheDocument();
+  expect(within(dialog).getByText(/The rule keeps its pause, its next run and its run history/)).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeEnabled();
+  await user.click(within(dialog).getByRole('switch', { name: 'Delete on Destination' }));
+  expect(within(dialog).getByText(/^Save the new name alone, then the other changes/)).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
+});
+
+test('Stop Run names the run of the row, and a run on another instance names that instance', async () => {
+  const peer_runs = [{ instance: 'i-2', node: 'node-b', run_id: 3, status: 'running' }];
+  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1', { status: 'running', run_id: 9, peer_runs } as Partial<JobRow>)] }));
+  http.on('POST', '/_/api/admin/jobs/replication%3Ar1/kill', json({ killing: true }, 202));
+  const user = userEvent.setup();
+  view('replication');
+  expect(await screen.findByText('Runs on another proxy instance: node-b')).toBeInTheDocument();
+  for (const name of ['Stop Run…', 'Stop Run on node-b…']) {
+    await user.click(within(await openMenu('r1')).getByRole('menuitem', { name }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop Run' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  }
+  const sent = http.calls.filter((c) => c.method === 'POST' && c.path.includes('/kill')).map((c) => c.path.split('?')[1]);
+  expect(sent).toEqual(['run_id=9', 'run_id=3&instance=i-2']);
 });
 
 test('Resume of a paused rule with deletes asks first', async () => {
@@ -271,62 +290,24 @@ test('Resume of a paused rule with deletes asks first', async () => {
   await waitFor(() => expect(http.calls.filter((c) => c.path.endsWith('/resume'))).toHaveLength(1));
 });
 
-test('a paused rule that runs: Run Once goes to its end, a scheduled run is pausing', async () => {
-  // Another admin's run of a paused rule: the jobs API does not say whether the pause is waived, so it is Pausing.
+test('a paused rule that runs is Pausing, unless the run waives the pause', async () => {
   let r1 = row('replication', 'r1', { paused: true, status: 'running' });
   http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [r1] }));
-  http.on('GET', '/_/api/admin/jobs/replication%3Ar1', () => json(r1));
-  runs = [run(9, 'running')];
-  const { unmount } = view('replication');
+  view('replication');
   expect(await screen.findByText('Pausing')).toBeInTheDocument();
-  // It must not turn into Running once within the suite's wait budget.
-  await expect(screen.findByText('Running once; the rule stays paused')).rejects.toThrow();
-  unmount();
-
-  // Run Once from this page while the rule is paused: the pause does not stop it.
-  r1 = row('replication', 'r1', { paused: true, status: 'completed' });
-  runs = [run(9, 'completed')];
-  http.on('POST', '/_/api/admin/jobs/replication%3Ar1/run-now', () => {
-    r1 = { ...r1, status: 'running' };
-    runs = [run(10, 'running'), ...runs];
-    return json({ run_id: 0 }, 202);
-  });
-  const user = userEvent.setup();
-  view('replication');
-  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Run Once' }));
+  r1 = { ...r1, pause_waived: true };
   expect(await screen.findByText('Running once; the rule stays paused', {}, { timeout: 5000 })).toBeInTheDocument();
-  // Once the rule is seen unpaused the waiver ends: a new pause stops the run.
-  r1 = { ...r1, paused: false };
-  await waitFor(() => expect(screen.queryByText('Running once; the rule stays paused')).toBeNull(), { timeout: 5000 });
-  r1 = { ...r1, paused: true };
-  expect(await screen.findByText('Pausing', {}, { timeout: 5000 })).toBeInTheDocument();
-}, 30_000);
-
-test('Run Now of a rule that was not paused at the send shows Pausing once a pause comes', async () => {
-  let r1 = row('replication', 'r1');
-  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [r1] }));
-  http.on('GET', '/_/api/admin/jobs/replication%3Ar1', () => json(r1));
-  http.on('POST', '/_/api/admin/jobs/replication%3Ar1/run-now', () => {
-    r1 = { ...r1, status: 'running', paused: true };
-    runs = [run(10, 'running'), ...runs];
-    return json({ run_id: 0 }, 202);
-  });
-  const user = userEvent.setup();
-  view('replication');
-  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Run Now' }));
-  expect(await screen.findByText('Pausing', {}, { timeout: 5000 })).toBeInTheDocument();
 });
 
-test('a rename reads the rule state again before the save: a pause set since the last poll refuses it', async () => {
-  http.on('GET', '/_/api/admin/jobs/replication%3Ar1', () => json(row('replication', 'r1', { paused: true })));
+test('a rename reads the rule state again before the save: a run started since the last poll refuses it', async () => {
+  http.on('GET', '/_/api/admin/jobs/replication%3Ar1', () => json(row('replication', 'r1', { status: 'running' })));
   const user = userEvent.setup();
   view('replication');
   await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Edit Rule…' }));
   const dialog = await screen.findByRole('dialog');
   await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), '-new');
-  expect(within(dialog).getByText(/A pause or a run of r1 on another proxy instance cannot be seen from here/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/Resume the rule first: a rename drops its pause/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Stop the run first: the proxy refuses a rename while the rule runs/)).toBeInTheDocument();
   expect(puts()).toHaveLength(0);
 });
 
@@ -352,9 +333,9 @@ test('the Delete on Destination caption: a pass that lists no source object dele
 });
 
 test.each([
-  ['replication', 'No rule starts, on schedule or on writes, and Run Now is refused. A run in progress goes on: Stop Run ends it'],
-  ['lifecycle', 'No rule starts, and Run Now is refused. A run in progress goes on: Stop Run ends it'],
-] as const)('with the %s switch off, the page says a run in progress goes on', async (kind, text) => {
+  ['replication', 'No rule starts, on schedule or on writes, and Run Now is refused. A run in progress stops at its next check'],
+  ['lifecycle', 'No rule starts, and Run Now is refused. A run in progress stops at its next check'],
+] as const)('with the %s switch off, the page says a run in progress stops', async (kind, text) => {
   stored.body[kind] = { ...(stored.body[kind] as object), enabled: false };
   view(kind);
   expect(await screen.findByText(text)).toBeInTheDocument();

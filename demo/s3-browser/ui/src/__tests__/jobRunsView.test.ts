@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import type { JobRunEntry, RunEntry } from '../adminApi';
+import type { RunEntry } from '../adminApi';
 import {
   bucketChoices,
   canRemove,
@@ -8,14 +8,10 @@ import {
   failuresCaption,
   jobsParams,
   kindChoices,
-  missingRuleRun,
   oldRuleFilter,
-  oneOffRecord,
   parseJobsQuery,
   removeAsk,
   RETENTION_NOTE,
-  RULE_RUNS_READ,
-  ruleRunRecord,
   runActions,
   runCountsText,
   runNote,
@@ -36,7 +32,7 @@ const FACTS = {
   cancelQueued: 'api/admin/maintenance.rs:718-764 + config_db/job_store/oneoffs.rs:810-839: a cancel of a queued one-off settles it `cancelled` at once (200 cancelled); a running one, or a queued migrate that ran, turns `cancelling` (200 cancelling); else 409',
   repeatCancel: 'config_db/job_store/status.rs:136-137: Cancel moves only queued and running; a cancel of a `cancelling` job is a 409',
   remove: 'api/admin/maintenance.rs:692-713 + oneoffs.rs:511: Remove deletes the row of an ended one-off and its failures; 409 while active, 404 unknown; it changes no object',
-  killRepl: 'api/admin/jobs.rs:1074-1094: Stop Run acts by rule name on the running run, this node only; 409 when none runs. replication/worker.rs:924-945: a killed run is `cancelled`, the cursor is kept',
+  killRepl: 'api/admin/jobs.rs kill_run: Stop Run names the run id; 409 when that run does not run. replication/worker.rs settle_run: a killed run is `cancelled`, the cursor is kept',
   killLc: 'api/admin/lifecycle.rs:130-154; lifecycle/worker.rs:337 (250 ms stop poll), 1101: a kill stops at the next object and drops the cursor',
   deletePage: 'maintenance/delete.rs:46 (PAGE_KEYS 1000), 287: a delete job checks its stop between pages',
   copyPage: 'maintenance/bulk_copy.rs:46 (500 per page), 171-190 sources_to_delete: a move deletes the sources of a page only when every copy of it landed',
@@ -49,12 +45,11 @@ const FACTS = {
   failedFilter: 'config_db/job_store/runs.rs runs_page: `failed` = status failed, or completed with failed > 0',
   note: 'api/admin/jobs.rs:327-432 maintenance_job_view: last_error = the row note (an error, a deferral reason, a cleanup note)',
   retention: 'oneoffs.rs:59 (90 days), worker.rs:272; rules.rs:97-104, 607-632 (≤1000 per rule, no-op runs > 30 days dropped); job_runs.rs:249-268 (runs of a deleted rule not listed)',
-  instance: 'jobs DB node-local (config_db/jobs_db.rs); jobs.rs:1086-1090: kill and cancel reach this instance only',
+  instance: 'jobs DB node-local (config_db/jobs_db.rs): the list and a cancel of a one-off are of this instance only',
   replSkips: 'replication/planner.rs:28-43, 238-266 (dest same or newer, identical, skip-if-dest-exists, excluded, internal, folder marker); replication/worker/driver.rs:312-328, 683 (objects skipped after repeated failures): all count as skipped',
   lcSkips: 'lifecycle/worker.rs:56-72 (not_due and excluded are parts of skipped), 987, 1789 (a move whose destination check failed keeps its source), 2007 (the source changed)',
-  origin: 'api/admin/job_runs.rs:62-69 (every one-off but a browser job is `admin`), 261 (started_by = the stored origin); bucket_scan.rs:51, 308 (`quota`); maintenance/conversion.rs:703-709 (`boot`)',
+  origin: 'api/admin/job_runs.rs run_origin: `quota`, `boot` and `config` are runs that the proxy started, with no started_by; `api` and `file-browser` name the route of a delete, copy or move',
   kinds: 'jobs/mod.rs:102-136 + job_runs.rs:156-164: verify and scan are one-off kinds the kind filter accepts',
-  runsRead: 'api/admin/jobs.rs:845 (`/jobs/:id/runs` gives at most 100 runs); rules.rs:104 (the proxy keeps up to 1,000 per rule)',
   removeRoute: 'api/admin/jobs.rs:134-136: `delete` on a rule id deletes the RULE; on `maintenance:<n>` it removes the job record',
   failureRows: 'maintenance/delete.rs:479-490: only a delete job records its skipped (kept) objects as failures; replication, lifecycle, copy and backfill skips have no failure row',
 } as const;
@@ -70,7 +65,7 @@ const run = (over: Partial<RunEntry> = {}): RunEntry => ({
   trigger: 'oneoff',
   status: 'running',
   progress: { processed: 0, bytes: 0, failed: 0, skipped: 0 },
-  origin: 'file-browser',
+  origin: 'api/admin/job_runs.rs run_origin: `quota`, `boot` and `config` are runs that the proxy started, with no started_by; `api` and `file-browser` name the route of a delete, copy or move',
   started_by: 'dana',
   detail: { prefixes: ['old/'], objects: 0 },
   ...over,
@@ -157,8 +152,11 @@ describe('progress and time', () => {
 
 describe('who started a run', () => {
   test(`a job the proxy queued names the proxy, not an admin (${FACTS.origin})`, () => {
-    expect(startedByText({ origin: 'admin', started_by: 'quota' })).toBe('The proxy, for a quota check');
-    expect(startedByText({ origin: 'admin', started_by: 'boot' })).toBe('The proxy, at start-up');
+    expect(startedByText({ origin: 'quota' })).toBe('The proxy, for a quota check');
+    expect(startedByText({ origin: 'boot' })).toBe('The proxy, at start-up');
+    expect(startedByText({ origin: 'config' })).toBe('The proxy, after a configuration change');
+    expect(startedByText({ origin: 'api', started_by: 'ci-uploader' })).toBe('API · ci-uploader');
+    expect(startedByText({ origin: 'unknown', started_by: 'dana' })).toBe('dana');
     expect(startedByText({ origin: 'admin', started_by: 'admin' })).toBe('Admin');
     expect(startedByText({ origin: 'file-browser', started_by: 'dana' })).toBe('File browser · dana');
   });
@@ -226,10 +224,8 @@ describe('Stop confirmation: true in every branch', () => {
     );
   });
 
-  test('a waiting job: "for a worker" only when the page read that it has no start time', () => {
-    expect(ask(run({ status: 'queued' }), undefined).text).toMatch(/^The job waits to start\. A stop/);
-    expect(stopAsk(run({ status: 'queued' }), { notBefore: null, nowMs: NOW, time }).text).toMatch(/^The job waits for a worker\. A stop/);
-    expect(ask(run({ kind: 'reencrypt', status: 'queued', detail: {} })).text).toMatch(/^The job waits to start\./);
+  test('a waiting job with no start time waits to start', () => {
+    expect(ask(run({ status: 'queued' })).text).toMatch(/^The job waits to start\. A stop/);
   });
 
   test(`a move keeps the sources of a page with a failed copy (${FACTS.copyPage})`, () => {
@@ -264,7 +260,7 @@ describe('Stop confirmation: true in every branch', () => {
   test(`a rule run uses the reviewed rule texts (${FACTS.killRepl}; ${FACTS.killLc})`, () => {
     const r = ask(run({ kind: 'replication', id: 'replication:nightly#4', job_id: 'replication:nightly', run_id: 4 }));
     expect(r.title).toBe('Stop the Run of nightly?');
-    expect(r.text).toMatch(/the next run goes on from where it stopped\. Only a run on this proxy instance stops$/);
+    expect(r.text).toMatch(/the next run goes on from where it stopped$/);
     const l = ask(run({ kind: 'lifecycle', id: 'lifecycle:logs#2', job_id: 'lifecycle:logs', run_id: 2 }));
     expect(l.text).toMatch(/The run stops at the next object\. What it did stays, and the next run starts again from the first object/);
   });
@@ -297,16 +293,6 @@ describe('records and links', () => {
     expect(canRemove('lifecycle:logs')).toBe(false);
   });
 
-  test(`a rule run the page cannot find: older than what it reads, or gone (${FACTS.runsRead})`, () => {
-    const ids = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({ id: from - i }));
-    expect(missingRuleRun(ids(500, RULE_RUNS_READ), 12).title).toBe('This Run Is Older Than the Page Reads');
-    expect(missingRuleRun(ids(500, RULE_RUNS_READ), 12).description).toBe(
-      'The page reads only the newest 100 runs of this rule, and this run is not among them. The proxy keeps up to 1,000 runs per rule, so it may still keep this one',
-    );
-    expect(missingRuleRun(ids(50, 40), 12).title).toBe('This Run Is No Longer Listed');
-    expect(missingRuleRun(ids(500, RULE_RUNS_READ), 450).title).toBe('This Run Is No Longer Listed');
-  });
-
   test(`the Failures group shows only where the proxy records failure rows (${FACTS.failureRows})`, () => {
     const p = (failed: number, skipped: number) => ({ processed: 0, bytes: 0, failed, skipped });
     expect(showsFailures({ kind: 'replication', progress: p(0, 4) })).toBe(false);
@@ -315,31 +301,6 @@ describe('records and links', () => {
     expect(showsFailures({ kind: 'copy', progress: p(0, 2) })).toBe(false);
     // A re-encrypt keeps up to 100 rows of objects it adopted, outside `failed` (oneoffs.rs:671-684, maintenance/worker.rs:1860-1864).
     expect(showsFailures({ kind: 'reencrypt', progress: p(0, 0) })).toBe(true);
-  });
-
-  test('a rule run record maps the run counters', () => {
-    const entry: JobRunEntry = {
-      id: 3,
-      triggered_by: 'scheduler',
-      started_at: 100,
-      finished_at: 160,
-      status: 'completed',
-      objects_scanned: 9,
-      objects_processed: 4,
-      objects_skipped: 5,
-      objects_deleted: 1,
-      bytes: 4096,
-      errors: 0,
-    };
-    const r = ruleRunRecord(entry, 'replication:nightly', undefined);
-    expect(r).toMatchObject({ id: 'replication:nightly#3', run_id: 3, kind: 'replication', name: 'nightly', origin: 'schedule' });
-    expect(r.progress).toMatchObject({ processed: 4, skipped: 5, deleted: 1, failed: 0, bytes: 4096 });
-  });
-
-  test('a one-off read keeps the origin of the listed record', () => {
-    const listed = run();
-    const r = oneOffRecord({ ...listed, status: 'completed' }, listed);
-    expect(r).toMatchObject({ status: 'completed', origin: 'file-browser', started_by: 'dana', job_id: 'maintenance:7' });
   });
 
   test('query round trip drops unknown values and keeps the open run', () => {
@@ -357,25 +318,20 @@ describe('records and links', () => {
     expect(failuresCaption({ kind: 'delete' })).toMatch(/kept because it changed/);
     expect(failuresCaption({ kind: 'copy' })).toBeUndefined();
     expect(failureObject({ bucket: 'releases', object_key: 'a.zip', dest_key: 'b/a.zip' })).toBe('releases/a.zip → b/a.zip');
+    expect(failureObject({ bucket: 'releases', object_key: 'a.zip', dest_bucket: 'downloads', dest_key: 'a.zip' })).toBe('releases/a.zip → downloads/a.zip');
     expect(failureObject({ object_key: '' })).toBe('the whole job');
   });
 
-  test(`retention words and the runs read come from the server constants (${FACTS.retention}; ${FACTS.runsRead})`, () => {
+  test(`retention words come from the server constants (${FACTS.retention})`, () => {
     const rs = (file: string) => readFileSync(new URL(`../../../../../src/${file}`, import.meta.url), 'utf8');
     const days = (src: string, name: string) => Number(new RegExp(`${name}: i64 = (\\d+) \\* 86_400`).exec(src)?.[1]);
     const rules = rs('config_db/job_store/rules.rs');
     const oneOffDays = days(rs('config_db/job_store/oneoffs.rs'), 'ONEOFF_RETENTION_SECS');
     const noopDays = days(rules, 'RUN_NOOP_RETENTION_SECS');
     const perRule = Number(/RUN_HISTORY_MAX_PER_RULE: i64 = ([\d_]+);/.exec(rules)?.[1].replace(/_/g, ''));
-    // Only the body of `job_runs`: the next handler has a clamp of its own.
-    const body = /pub async fn job_runs\([\s\S]*?\n}\n/.exec(rs('api/admin/jobs.rs'))?.[0] ?? '';
-    const read = Number(/\.clamp\(1, (\d+)\)/.exec(body)?.[1]);
-    expect([oneOffDays, noopDays, perRule, read].every(Number.isFinite)).toBe(true);
+    expect([oneOffDays, noopDays, perRule].every(Number.isFinite)).toBe(true);
     expect(RETENTION_NOTE).toBe(
       `The proxy keeps an ended one-off job for ${oneOffDays} days. It keeps up to ${perRule.toLocaleString('en-US')} runs per rule, and a rule run that changed and failed nothing for ${noopDays} days. The runs of a deleted rule are not listed`,
     );
-    expect(RULE_RUNS_READ).toBe(read);
-    expect(missingRuleRun([], 1).title).toBeTruthy();
-    expect(missingRuleRun(Array.from({ length: read }, (_, i) => ({ id: 1000 - i })), 1).description).toContain(`up to ${perRule.toLocaleString('en-US')} runs per rule`);
   });
 });

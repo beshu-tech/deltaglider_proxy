@@ -62,6 +62,7 @@ test('Rename sends one move item with no_overwrite into the same folder, then sa
   const start = http.calls.find((c) => c.method === 'POST' && c.path === '/_/api/admin/jobs')!;
   expect(start.body).toEqual({
     kind: 'move',
+    via: 'file-browser',
     params: { source_bucket: 'releases', dest_bucket: 'releases', dest_prefix: 'docs/', items: [{ source_key: 'docs/readme.md', relative: 'README.md' }], no_overwrite: true },
   });
   expect(headObject).toHaveBeenCalledWith('docs/README.md', 'releases');

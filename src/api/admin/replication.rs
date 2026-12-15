@@ -97,7 +97,9 @@ pub async fn run_now(
     // The run takes the SAME per-rule lease as the scheduler and the event
     // consumer (the job plane's), so a run-now never overlaps a scheduled run
     // or a consumer drain on any instance.
-    let super::JobPlane { db: db_arc, lease } = state.job_plane()?.clone();
+    let super::JobPlane {
+        db: db_arc, lease, ..
+    } = state.job_plane()?.clone();
 
     let lease_owner = format!("run-now:{}", uuid::Uuid::new_v4());
     {
@@ -346,21 +348,8 @@ pub async fn pause(
     if !rule_in_config(&state, &name).await {
         return Err(AdminError::not_found("rule not found"));
     }
-    let db = state
-        .jobs_db
-        .as_ref()
-        .ok_or_else(AdminError::no_jobs_db)?
-        .lock()
-        .await;
-    let _ = db.jobs().rule_ensure(
-        RuleKind::Replication,
-        &name,
-        replication::current_unix_seconds(),
-    );
-    db.jobs()
-        .rule_set_paused(RuleKind::Replication, &name, true)?;
-    crate::audit::audit_log("replication_pause", "admin", &name, headers, "", "");
-    Ok(StatusCode::NO_CONTENT)
+    let now = replication::current_unix_seconds();
+    super::jobs::set_rule_paused(&state, RuleKind::Replication, &name, true, now, headers).await
 }
 
 pub async fn resume(
@@ -371,15 +360,6 @@ pub async fn resume(
     if !rule_in_config(&state, &name).await {
         return Err(AdminError::not_found("rule not found"));
     }
-    let db = state
-        .jobs_db
-        .as_ref()
-        .ok_or_else(AdminError::no_jobs_db)?
-        .lock()
-        .await;
     let now = replication::current_unix_seconds();
-    let _ = db.jobs().rule_ensure(RuleKind::Replication, &name, now);
-    db.jobs().rule_resume(RuleKind::Replication, &name, now)?;
-    crate::audit::audit_log("replication_resume", "admin", &name, headers, "", "");
-    Ok(StatusCode::NO_CONTENT)
+    super::jobs::set_rule_paused(&state, RuleKind::Replication, &name, false, now, headers).await
 }

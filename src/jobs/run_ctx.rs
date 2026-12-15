@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use tokio::sync::Mutex;
 
-use super::{Control, Kind};
+use super::{Control, Kind, RuleDefinition};
 use crate::background::{LeaseAlive, LeaseKeeper};
 use crate::config_db::job_store::{current_unix_seconds, RuleKind};
 use crate::config_db::JobsDb;
@@ -50,15 +50,15 @@ pub(crate) struct RunCtx {
 }
 
 impl RunCtx {
-    /// A rule run `run_id` of `name`, holding `lease` (`None`: nothing to
-    /// renew, as in a test).
+    /// A rule run `run_id` of `name` as `definition`, holding `lease`
+    /// (`None`: nothing to renew, as in a test).
     pub(crate) fn rule(
         db: Arc<Mutex<JobsDb>>,
         kind: RuleKind,
         name: &str,
         run_id: i64,
         lease: Option<RuleLease>,
-        pause_waived: bool,
+        definition: RuleDefinition,
     ) -> Self {
         let job = Kind::of_rule(kind);
         let keeper = lease.clone().map(|l| {
@@ -89,7 +89,7 @@ impl RunCtx {
             .as_ref()
             .map_or_else(LeaseAlive::always, LeaseKeeper::alive);
         Self {
-            control: Control::of_rule(db, run_id, kind, name, alive, pause_waived),
+            control: Control::of_rule(db, run_id, kind, name, alive, Some(definition)),
             keeper,
             release,
         }

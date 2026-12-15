@@ -2116,19 +2116,16 @@ async fn test_replication_heals_corrupt_dest_and_converges() {
 // The kill feature shipped three fix waves with ZERO tests calling the kill
 // action; these are the regression pins for the whole control surface.
 
-/// POST kill until the worker's run is killable (202) — tolerates the window
-/// before the background run row exists (409 "no running run to kill").
+/// POST kill of the rule's newest run until it is killable (202): the run
+/// row may not exist yet, and a run that does not run answers 409.
 async fn fire_kill(admin: &reqwest::Client, endpoint: &str, rule: &str) {
-    let url = format!("{endpoint}/_/api/admin/jobs/replication:{rule}/kill");
+    let job = format!("{endpoint}/_/api/admin/jobs/replication:{rule}");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        let code = admin
-            .post(&url)
-            .send()
-            .await
-            .expect("kill")
-            .status()
-            .as_u16();
+        let row: Value = admin.get(&job).send().await.unwrap().json().await.unwrap();
+        let run = row["run_id"].as_i64().unwrap_or(0);
+        let kill = admin.post(format!("{job}/kill?run_id={run}"));
+        let code = kill.send().await.expect("kill").status().as_u16();
         if code == 202 {
             return;
         }
@@ -3381,13 +3378,18 @@ async fn test_runs_list_merges_rule_runs_and_one_offs() {
         second["objects_processed"], 0,
         "nothing left to copy: {second}"
     );
-    let resp = admin
-        .post(format!("{ep}/_/api/admin/jobs"))
-        .json(&serde_json::json!({ "kind": "delete", "params": serde_json::json!({ "bucket": "repl-src", "keys": ["a.txt"], "expected": 1 }) }))
-        .send()
-        .await
-        .unwrap();
-    assert!(resp.status().is_success(), "delete job: {}", resp.status());
+    let start_delete = |key: &str, via: Option<&str>| {
+        let mut body = serde_json::json!({
+            "kind": "delete",
+            "params": { "bucket": "repl-src", "keys": [key], "expected": 1 },
+        });
+        if let Some(via) = via {
+            body["via"] = via.into();
+        }
+        let start = admin.post(format!("{ep}/_/api/admin/jobs")).json(&body);
+        async move { start.send().await.unwrap().status().as_u16() }
+    };
+    assert_eq!(start_delete("a.txt", Some("file-browser")).await, 202);
 
     let get = |query: &str| {
         let url = format!("{ep}/_/api/admin/jobs/runs{query}");
@@ -3436,6 +3438,33 @@ async fn test_runs_list_merges_rule_runs_and_one_offs() {
     assert!(!default.contains(&second_id), "{default:?}");
     assert!(default.contains(&first_id) || first["objects_processed"] == 0);
 
+    // One rule run by its id, with the facts of the list.
+    let one = admin
+        .get(format!(
+            "{ep}/_/api/admin/jobs/{}",
+            first_id.replace('#', "%23")
+        ))
+        .send()
+        .await
+        .unwrap();
+    let one: Value = one.json().await.unwrap();
+    assert_eq!(one["id"], first_id.as_str(), "{one}");
+    assert_eq!(one["origin"], "run-now", "{one}");
+
+    // The runs of the rule page by `before`.
+    let page = |query: String| {
+        let url = format!("{ep}/_/api/admin/jobs/replication:repl-a-to-b/runs{query}");
+        let get = admin.get(url);
+        async move { get.send().await.unwrap().json::<Value>().await.unwrap() }
+    };
+    let newest = page("?limit=1".into()).await;
+    assert_eq!(newest["runs"][0]["id"], second["id"], "{newest}");
+    let next = newest["next_before"]
+        .as_i64()
+        .expect("an older run follows");
+    let older = page(format!("?limit=1&before={next}")).await;
+    assert_eq!(older["runs"][0]["id"], first["id"], "{older}");
+
     // Filters.
     let rule = ids(&get("?noop=true&rule=replication:repl-a-to-b").await);
     assert_eq!(rule.len(), 2, "{rule:?}");
@@ -3470,6 +3499,11 @@ async fn test_runs_list_merges_rule_runs_and_one_offs() {
         .await
         .unwrap();
     assert_eq!(f["total"], 0, "{f}");
+
+    // A delete that names no origin came through the API.
+    assert_eq!(start_delete("b.txt", None).await, 202);
+    let newest = get("?kind=delete").await;
+    assert_eq!(newest["runs"][0]["origin"], "api", "{newest}");
 }
 
 /// The preview counts every object under the prefix, not the first 1,000:

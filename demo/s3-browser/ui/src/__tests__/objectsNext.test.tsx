@@ -232,6 +232,7 @@ test('a row delete starts a delayed job with the ETag; the row goes at once and 
   await vi.waitFor(() => expect(deleteStarts()).toHaveLength(1));
   expect(deleteStarts()[0].body).toEqual({
     kind: 'delete',
+    via: 'file-browser',
     params: {
       bucket: 'releases', prefixes: [], keys: ['a.txt'], expected: 1, delay_secs: 10,
       etags: { 'a.txt': '"e-a"' }, modified: { 'a.txt': Date.parse('2026-12-01T10:00:00.000Z') },

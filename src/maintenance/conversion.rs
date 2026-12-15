@@ -705,7 +705,7 @@ pub async fn start_at_boot(
         config,
         db,
         std::slice::from_ref(&request),
-        "boot",
+        BOOT_ORIGIN,
         &none,
     )
     .await;
@@ -728,6 +728,11 @@ pub async fn start_at_boot(
         }
     }
 }
+
+/// The `origin` of a re-encrypt that a boot queued.
+pub const BOOT_ORIGIN: &str = "boot";
+/// The `origin` of a re-encrypt that a config apply queued.
+pub const CONFIG_ORIGIN: &str = "config";
 
 /// One re-encrypt job to queue ([`queue_reencrypt`]).
 #[derive(Debug, Clone)]

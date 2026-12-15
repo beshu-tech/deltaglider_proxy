@@ -67,6 +67,8 @@ test('origins name who started a one-off', () => {
   assert.equal(runOriginLabel({ origin: 'schedule' }), 'Schedule');
   assert.equal(runOriginLabel({ origin: 'file-browser', started_by: 'dana' }), 'File browser · dana');
   assert.equal(runOriginLabel({ origin: 'admin', started_by: 'admin' }), 'Admin');
+  assert.equal(runOriginLabel({ origin: 'api', started_by: 'ci-uploader' }), 'API · ci-uploader');
+  assert.equal(runOriginLabel({ origin: 'quota' }), 'The proxy, for a quota check');
 });
 
 test('actions: cancel or kill while live, remove a finished one-off', () => {

@@ -696,7 +696,7 @@ pub async fn delete_finished_job(
 ) -> Result<(), AdminError> {
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
     let db = db.lock().await;
-    if db.jobs().run(id)?.is_none() {
+    if db.jobs().oneoff(id)?.is_none() {
         return Err(AdminError::not_found(format!("job {id} not found")));
     }
     if !db.jobs().oneoff_delete_finished(id)? {
@@ -714,7 +714,8 @@ pub async fn delete_finished_job(
     Ok(())
 }
 
-/// POST /_/api/admin/jobs/maintenance:<id>/cancel (routed via jobs.rs)
+/// POST /_/api/admin/jobs/maintenance:<id>/cancel (routed via jobs.rs).
+/// Every admin may cancel every one-off, a browser job of another user too.
 pub async fn cancel_job(
     State(state): State<Arc<AdminState>>,
     Path(id): Path<i64>,
@@ -723,7 +724,7 @@ pub async fn cancel_job(
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
     let (outcome, job) = {
         let db = db.lock().await;
-        let job = db.jobs().run(id)?;
+        let job = db.jobs().oneoff(id)?;
         let outcome = db.jobs().oneoff_request_cancel(id)?;
         // A job that never ran settles now, and its gate (bucket AND, for
         // migrate, the staging route) goes with the row. A migrate that
@@ -731,6 +732,7 @@ pub async fn cancel_job(
         state.s3_state.write_gate.sync_from(&db);
         (outcome, job)
     };
+    crate::maintenance::wake_workers(&state.s3_state.maintenance_notify);
     match outcome {
         CancelOutcome::CancelledImmediately => {
             if let Some(j) = &job {

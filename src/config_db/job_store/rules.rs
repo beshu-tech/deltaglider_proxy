@@ -4,7 +4,9 @@
 
 use rusqlite::{params, OptionalExtension};
 
-use super::status::{case_sql, from_sql, RunEvent, RunStatus};
+use crate::jobs::Rename;
+
+use super::status::{active_sql, case_sql, from_sql, RunEvent, RunStatus};
 use super::{
     current_unix_seconds, row_to_run, ConfigDbError, FailureInsert, JobRun, JobStore, LeaseRow,
     RunCounters, RUN_COLUMNS,
@@ -168,6 +170,9 @@ impl JobStore<'_> {
             "UPDATE job_rules SET paused = ? WHERE kind = ? AND name = ?",
             params![paused as i64, kind.as_str(), name],
         )?;
+        if !paused {
+            self.end_pause_waiver(kind, name)?;
+        }
         Ok(n > 0)
     }
 
@@ -209,7 +214,264 @@ impl JobStore<'_> {
               WHERE kind = ?2 AND name = ?3",
             params![now, kind.as_str(), name],
         )?;
+        self.end_pause_waiver(kind, name)?;
         Ok(n > 0)
+    }
+
+    /// A resume ends the waiver of a run that started on a paused rule: the
+    /// next pause stops it.
+    pub fn end_pause_waiver(&self, kind: RuleKind, name: &str) -> Result<(), ConfigDbError> {
+        self.conn().execute(
+            &format!(
+                "UPDATE job_runs SET params = json_remove(params, '$.pause_waived')
+                  WHERE kind = ? AND rule = ? AND params IS NOT NULL AND status IN {}",
+                active_sql()
+            ),
+            params![kind.as_str(), name],
+        )?;
+        Ok(())
+    }
+
+    /// Run `run_id` goes on although its rule is paused, until a resume.
+    pub fn rule_run_waive_pause(&self, run_id: i64) -> Result<(), ConfigDbError> {
+        self.conn().execute(
+            "UPDATE job_runs SET params = json_object('pause_waived', json('true'))
+              WHERE id = ? AND rule IS NOT NULL",
+            params![run_id],
+        )?;
+        Ok(())
+    }
+
+    /// Before a config that renames rule `from` is live: `to` starts with the
+    /// pause and the schedule of `from`, so no scheduler sees it without them.
+    /// True when `to` had a row, and this paused it.
+    pub fn rule_seed_rename(
+        &self,
+        kind: RuleKind,
+        from: &str,
+        to: &str,
+    ) -> Result<bool, ConfigDbError> {
+        let paused = |name: &str| -> Result<Option<bool>, ConfigDbError> {
+            Ok(self.rule_state(kind, name)?.map(|s| s.paused))
+        };
+        let flips = paused(from)? == Some(true) && paused(to)? == Some(false);
+        self.conn().execute(
+            "INSERT INTO job_rules (kind, name, paused, next_due_at, objects_lifetime, bytes_lifetime)
+             SELECT kind, ?1, paused, next_due_at, objects_lifetime, bytes_lifetime
+               FROM job_rules WHERE kind = ?3 AND name = ?2
+             ON CONFLICT (kind, name) DO UPDATE SET paused = MAX(paused, excluded.paused)",
+            params![to, from, kind.as_str()],
+        )?;
+        Ok(flips)
+    }
+
+    /// Give every row of each renamed rule to its new name: the pause, the
+    /// schedule, the cursor and the history go with it. A rule is paused when
+    /// its old name or the former rule of its new name was, and an edited rule
+    /// stays paused when its clone takes its rows: never too little.
+    pub fn rules_rename(&self, moves: &[Rename]) -> Result<(), ConfigDbError> {
+        if moves.is_empty() {
+            return Ok(());
+        }
+        // Names can be swapped, so every rule goes through a name of its own.
+        let parked = |m: &Rename| format!("\u{1}{}", m.from);
+        self.db.atomic(|db| {
+            let jobs = db.jobs();
+            for m in moves {
+                jobs.move_rule_rows(m.kind, &m.from, &parked(m))?;
+                db.conn.execute(
+                    "UPDATE OR REPLACE job_rules SET name = ?1 WHERE kind = ?3 AND name = ?2",
+                    params![parked(m), m.from, m.kind.as_str()],
+                )?;
+                db.conn.execute(
+                    "UPDATE OR REPLACE rule_memory SET name = ?1, was = COALESCE(was, ?2)
+                      WHERE kind = ?3 AND name = ?2",
+                    params![parked(m), m.from, m.kind.as_str()],
+                )?;
+            }
+            for m in moves {
+                let (kind, from) = (m.kind.as_str(), parked(m));
+                if m.replaces {
+                    let paused = jobs.rule_state(m.kind, &m.to)?.is_some_and(|s| s.paused);
+                    jobs.delete_rule_rows(m.kind, &m.to)?;
+                    if paused {
+                        jobs.rule_set_paused(m.kind, &from, true)?;
+                    }
+                }
+                jobs.rule_seed_rename(m.kind, &from, &m.to)?;
+                if let Some(s) = jobs
+                    .rule_state(m.kind, &from)?
+                    .filter(|s| m.stays && s.paused)
+                {
+                    // Edited, with a clone of what it did: both stay paused.
+                    jobs.rule_ensure(m.kind, &m.from, s.next_due_at)?;
+                    jobs.rule_set_paused(m.kind, &m.from, true)?;
+                }
+                jobs.move_rule_rows(m.kind, &from, &m.to)?;
+                db.conn.execute(
+                    "DELETE FROM job_rules WHERE kind = ? AND name = ?",
+                    params![kind, from],
+                )?;
+                db.conn.execute(
+                    "UPDATE OR REPLACE rule_memory SET name = ?1 WHERE kind = ?3 AND name = ?2",
+                    params![m.to, from, kind],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The runs, the failures and the kind's own rows of `from` go to `to`.
+    fn move_rule_rows(&self, kind: RuleKind, from: &str, to: &str) -> Result<(), ConfigDbError> {
+        for table in ["job_runs", "job_failures"] {
+            self.conn().execute(
+                &format!("UPDATE {table} SET rule = ?1 WHERE kind = ?3 AND rule = ?2"),
+                params![to, from, kind.as_str()],
+            )?;
+        }
+        for table in kind.own_rule_tables() {
+            self.conn().execute(
+                &format!("UPDATE OR REPLACE {table} SET rule_name = ?1 WHERE rule_name = ?2"),
+                params![to, from],
+            )?;
+        }
+        if kind == RuleKind::Replication {
+            // Its place in the event outbox, and its verify runs.
+            let listener = crate::replication::event_consumer::rule_listener;
+            self.conn().execute(
+                "UPDATE OR REPLACE listener_cursors SET listener_name = ?1 WHERE listener_name = ?2",
+                params![listener(to), listener(from)],
+            )?;
+            self.conn().execute(
+                "UPDATE job_runs SET scope = json_set(scope, '$.rule', ?1)
+                  WHERE rule IS NULL AND kind = 'verify' AND json_extract(scope, '$.rule') = ?2",
+                params![to, from],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Returns the number of rule rows removed (0 or 1).
+    fn delete_rule_rows(&self, kind: RuleKind, name: &str) -> Result<usize, ConfigDbError> {
+        let k = kind.as_str();
+        for sql in [
+            "DELETE FROM job_failures WHERE kind = ? AND rule = ?",
+            "DELETE FROM job_runs WHERE kind = ? AND rule = ?",
+            "DELETE FROM rule_memory WHERE kind = ? AND name = ?",
+        ] {
+            self.conn().execute(sql, params![k, name])?;
+        }
+        for table in kind.own_rule_tables() {
+            self.conn().execute(
+                &format!("DELETE FROM {table} WHERE rule_name = ?"),
+                params![name],
+            )?;
+        }
+        Ok(self.conn().execute(
+            "DELETE FROM job_rules WHERE kind = ? AND name = ?",
+            params![k, name],
+        )?)
+    }
+
+    /// The name of a rule before its rename, until
+    /// [`Self::rule_forget_rename`].
+    pub fn rule_renamed_from(
+        &self,
+        kind: RuleKind,
+        name: &str,
+    ) -> Result<Option<String>, ConfigDbError> {
+        let was = self
+            .conn()
+            .query_row(
+                "SELECT was FROM rule_memory WHERE kind = ? AND name = ?",
+                params![kind.as_str(), name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(was.flatten())
+    }
+
+    /// A round read the pause of the old name: from now on the rule has the
+    /// shared pause of its new name, of which it obeyed nothing yet.
+    pub fn rule_forget_rename(&self, kind: RuleKind, name: &str) -> Result<(), ConfigDbError> {
+        self.conn().execute(
+            "UPDATE rule_memory SET was = NULL, pause_rev = NULL WHERE kind = ? AND name = ?",
+            params![kind.as_str(), name],
+        )?;
+        Ok(())
+    }
+
+    /// What each rule did at the last [`Self::rules_remember`].
+    pub fn rules_remembered(&self) -> Result<Vec<(RuleKind, String, String)>, ConfigDbError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT kind, name, definition FROM rule_memory WHERE definition IS NOT NULL",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(kind, name, body)| Some((RuleKind::parse(&kind)?, name, body)))
+            .collect())
+    }
+
+    /// Keep what each rule does now, for the next start.
+    pub fn rules_remember<'r>(
+        &self,
+        rules: impl Iterator<Item = (RuleKind, &'r str, &'r str)>,
+    ) -> Result<(), ConfigDbError> {
+        self.db.atomic(|db| {
+            for (kind, name, definition) in rules {
+                db.conn.execute(
+                    "INSERT INTO rule_memory (kind, name, definition) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (kind, name) DO UPDATE SET definition = excluded.definition",
+                    params![kind.as_str(), name, definition],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The revision of the shared pause that this instance last obeyed.
+    pub fn rule_pause_rev(
+        &self,
+        kind: RuleKind,
+        name: &str,
+    ) -> Result<Option<String>, ConfigDbError> {
+        let rev = self
+            .conn()
+            .query_row(
+                "SELECT pause_rev FROM rule_memory WHERE kind = ? AND name = ?",
+                params![kind.as_str(), name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(rev.flatten())
+    }
+
+    pub fn rule_set_pause_rev(
+        &self,
+        kind: RuleKind,
+        name: &str,
+        rev: &str,
+    ) -> Result<(), ConfigDbError> {
+        self.conn().execute(
+            "INSERT INTO rule_memory (kind, name, pause_rev) VALUES (?1, ?2, ?3)
+             ON CONFLICT (kind, name) DO UPDATE SET pause_rev = excluded.pause_rev",
+            params![kind.as_str(), name, rev],
+        )?;
+        Ok(())
+    }
+
+    /// The active run of a rule (running or cancelling), if any.
+    pub fn rule_active_run(
+        &self,
+        kind: RuleKind,
+        name: &str,
+    ) -> Result<Option<JobRun>, ConfigDbError> {
+        Ok(self
+            .rule_latest_run(kind, name)?
+            .filter(|r| !r.status.is_terminal()))
     }
 
     /// A resume after a pause that STOPPED a run (its newest run is
@@ -271,6 +533,11 @@ impl JobStore<'_> {
                 .into_iter()
                 .filter(|n| !keep.contains(n.as_str())),
         );
+        gone.extend(
+            names("SELECT name FROM rule_memory WHERE kind = ?")?
+                .into_iter()
+                .filter(|n| !keep.contains(n.as_str())),
+        );
         for table in kind.own_rule_tables() {
             let mut stmt = self
                 .conn()
@@ -285,26 +552,8 @@ impl JobStore<'_> {
         }
         let mut removed = 0;
         self.db.atomic(|db| {
-            let conn = &db.conn;
             for name in &gone {
-                conn.execute(
-                    "DELETE FROM job_failures WHERE kind = ? AND rule = ?",
-                    params![k, name],
-                )?;
-                conn.execute(
-                    "DELETE FROM job_runs WHERE kind = ? AND rule = ?",
-                    params![k, name],
-                )?;
-                removed += conn.execute(
-                    "DELETE FROM job_rules WHERE kind = ? AND name = ?",
-                    params![k, name],
-                )?;
-                for table in kind.own_rule_tables() {
-                    conn.execute(
-                        &format!("DELETE FROM {table} WHERE rule_name = ?"),
-                        params![name],
-                    )?;
-                }
+                removed += db.jobs().delete_rule_rows(kind, name)?;
             }
             Ok(())
         })?;
@@ -521,16 +770,22 @@ impl JobStore<'_> {
         Ok(())
     }
 
-    /// Operator kill: the rule's running run is asked to stop
-    /// ([`RunEvent::Cancel`]). True when a running run was asked.
-    pub fn rule_run_request_kill(&self, kind: RuleKind, name: &str) -> Result<bool, ConfigDbError> {
+    /// Operator kill: run `run_id` of the rule is asked to stop
+    /// ([`RunEvent::Cancel`]). False when it is not a running run of the
+    /// rule: a newer run is never touched.
+    pub fn rule_run_request_kill(
+        &self,
+        kind: RuleKind,
+        name: &str,
+        run_id: i64,
+    ) -> Result<bool, ConfigDbError> {
         let n = self.conn().execute(
             &format!(
                 "UPDATE job_runs SET status = {}, updated_at = ?
-                  WHERE kind = ? AND rule = ? AND status = 'running'",
+                  WHERE id = ? AND kind = ? AND rule = ? AND status = 'running'",
                 case_sql(RunEvent::Cancel)
             ),
-            params![current_unix_seconds(), kind.as_str(), name],
+            params![current_unix_seconds(), run_id, kind.as_str(), name],
         )?;
         Ok(n > 0)
     }
@@ -589,13 +844,26 @@ impl JobStore<'_> {
         name: &str,
         limit: u32,
     ) -> Result<Vec<JobRun>, ConfigDbError> {
+        self.rule_runs_before(kind, name, None, limit)
+    }
+
+    /// The runs of a rule with an id below `before` (`None`: every run),
+    /// newest first.
+    pub fn rule_runs_before(
+        &self,
+        kind: RuleKind,
+        name: &str,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<JobRun>, ConfigDbError> {
         let mut stmt = self.conn().prepare(&format!(
             "SELECT {RUN_COLUMNS} FROM job_runs
-              WHERE kind = ? AND rule = ?
+              WHERE kind = ? AND rule = ? AND id < ?
               ORDER BY id DESC LIMIT ?"
         ))?;
+        let before = before.unwrap_or(i64::MAX);
         let rows = stmt
-            .query_map(params![kind.as_str(), name, limit], row_to_run)?
+            .query_map(params![kind.as_str(), name, before, limit], row_to_run)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }

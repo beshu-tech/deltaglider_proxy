@@ -299,7 +299,16 @@ pub(super) async fn run(
     // Apply: the write lock is held from the version check to the persist.
     let mut cfg = state.config.write().await;
     let mut discoveries = Vec::new();
-    let outcome = apply_locked(state, &mut cfg, &write, &mut refs, &mut discoveries, build).await;
+    let outcome = apply_locked(
+        state,
+        &mut cfg,
+        &write,
+        &mut refs,
+        &mut discoveries,
+        RunningRules::Check,
+        build,
+    )
+    .await;
     if let Outcome::Applied {
         persist: Ok(path) | Err((path, _)),
         ..
@@ -308,6 +317,9 @@ pub(super) async fn run(
         audit_write(&write, path);
     }
     drop(cfg);
+    if matches!(outcome, Outcome::Applied { .. }) {
+        reconcile_job_rules(state).await;
+    }
     run_discoveries(discoveries).await;
     let mut outcome = outcome;
     if let Outcome::Applied {
@@ -316,7 +328,6 @@ pub(super) async fn run(
         ..
     } = &mut outcome
     {
-        reconcile_job_rules(state).await;
         let no_headers = HeaderMap::new();
         let config = state.config.read().await.clone();
         super::conversion_start::enqueue(
@@ -347,6 +358,7 @@ async fn dry_run_gates(
         &state.s3_state.backend_capabilities,
     )
     .await?;
+    super::conversion_start::refuse_running_rules(&state.s3_state, old, new, false).await?;
     let engine = state.s3_state.engine.load_full();
     let planned =
         super::conversion_start::plan(&engine, old, new, super::conversion_start::COUNT_CAP)
@@ -362,11 +374,18 @@ async fn dry_run_gates(
 /// the config write lock is released and reads a copy of the config: a
 /// task that holds the jobs DB can wait for the config.
 async fn reconcile_job_rules(state: &Arc<AdminState>) {
-    let Some(db) = state.jobs_db.as_ref() else {
+    let Some(db) = state.jobs_db.clone() else {
         return;
     };
-    let cfg = state.config.read().await.clone();
-    crate::config_apply::reconcile_job_rules(&*db.lock().await, &cfg);
+    let config = state.config.clone();
+    // A task of its own: a client that goes away does not end it.
+    let done = tokio::spawn(async move {
+        let cfg = config.read().await.clone();
+        crate::config_apply::reconcile_job_rules(&*db.lock().await, &cfg);
+    });
+    if let Err(e) = done.await {
+        tracing::error!("the rules of the applied config did not reach the jobs: {e}");
+    }
 }
 
 /// The audit entry of an applied write.
@@ -406,6 +425,7 @@ async fn apply_locked(
     write: &ConfigWrite<'_>,
     refs: &mut ScrubMap,
     discoveries: &mut Vec<super::super::external_auth::ProviderDiscovery>,
+    running_rules: RunningRules,
     build: impl FnOnce(&Config) -> Result<Built, Rejection>,
 ) -> Outcome {
     refs.extend(cfg.env_refs.clone());
@@ -441,7 +461,25 @@ async fn apply_locked(
         headers,
         restoring: false,
     };
-    let report = match super::apply_config_transition(ctx, cfg, new_cfg).await {
+    // Before the transition: nothing is changed yet.
+    let rules_free = match running_rules {
+        RunningRules::Check => {
+            super::conversion_start::refuse_running_rules(&state.s3_state, cfg, &new_cfg, true)
+                .await
+        }
+        RunningRules::CheckedByCaller => Ok(Vec::new()),
+    };
+    let applied = match rules_free {
+        Ok(paused) => {
+            let applied = super::apply_config_transition(ctx, cfg, new_cfg).await;
+            if applied.is_err() && running_rules == RunningRules::Check {
+                super::conversion_start::undo_rename_seeds(&state.s3_state, cfg, &paused).await;
+            }
+            applied
+        }
+        Err(e) => Err(e),
+    };
+    let report = match applied {
         Ok(r) => r,
         Err(e) => {
             return Outcome::Rejected(Rejection {
@@ -766,6 +804,7 @@ pub(crate) async fn run_internal(
         action,
         target,
         on_persist_error: OnPersistError::Report,
+        running_rules: RunningRules::Check,
     };
     let held = run_internal_held(
         state,
@@ -791,6 +830,16 @@ pub(crate) struct Internal<'a> {
     pub action: &'static str,
     pub target: &'a str,
     pub on_persist_error: OnPersistError,
+    pub running_rules: RunningRules,
+}
+
+/// Who refuses a write that removes or renames a rule with an active run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunningRules {
+    /// The pipeline, which locks the jobs DB for it.
+    Check,
+    /// The caller's `edit`: it holds the jobs DB lock, so the pipeline must not wait for it.
+    CheckedByCaller,
 }
 
 /// What an internal write does when the config file write fails.
@@ -860,6 +909,7 @@ where
             &config_write,
             &mut refs,
             &mut discoveries,
+            write.running_rules,
             |running| {
                 let mut incoming = running.clone();
                 match edit(&mut incoming, &mut held) {
@@ -991,6 +1041,8 @@ pub(crate) async fn put_back_config(
     };
     drop(cfg);
     run_discoveries(discoveries).await;
+    // The runs compare their rule with the config that is live again.
+    reconcile_job_rules(state).await;
     result
 }
 
@@ -1664,8 +1716,12 @@ mod tests {
         let prepare = write.find("pub(super) fn prepare_with_refs(").unwrap();
         let check = write.find("incoming.check_persistable()").unwrap();
         assert!(prepare < check, "the check is outside prepare");
-        let prepared = write.find(".and_then(|b| prepare_with_refs(cfg, b, write, refs))");
-        let applied = write.find("let report = match super::apply_config_transition(");
+        let prepared = write
+            .find(".and_then(|b| prepare_with_refs(cfg, b, write, refs))")
+            .unwrap();
+        let applied = write
+            .find("super::apply_config_transition(ctx, cfg, new_cfg)")
+            .unwrap();
         assert!(
             prepared < applied,
             "an apply prepares before its transition"

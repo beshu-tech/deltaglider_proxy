@@ -50,6 +50,7 @@ export interface JobFailureEntry {
   bucket?: string | null;
   source_key?: string | null;
   dest_key?: string | null;
+  dest_bucket?: string | null;
   error: string;
   /** Replication: `run` (a scheduled or manual run) or `event` (a live copy). */
   trigger?: 'run' | 'event' | null;
@@ -252,8 +253,13 @@ export async function cancelVerifyParity(jobId: number): Promise<unknown> {
   return runJobAction(`maintenance:${jobId}`, 'cancel');
 }
 
-/** One job row by id (also a one-off that the list no longer carries). */
+/** One row of `getJobs` by its id. */
 export async function getJob(id: string): Promise<JobRow> {
+  return adminJson(`/api/admin/jobs/${encodeURIComponent(id)}`, { context: 'Job' });
+}
+
+/** One run by its id: a one-off (`maintenance:<n>`) or a rule run (`replication:<rule>#<run>`). */
+export async function getRun(id: string): Promise<RunEntry> {
   return adminJson(`/api/admin/jobs/${encodeURIComponent(id)}`, { context: 'Job' });
 }
 
@@ -279,11 +285,9 @@ export async function getJobFailures(
 export interface RunEntry extends JobRow {
   /** The job that ran: `replication:<rule>`, `lifecycle:<rule>`, `maintenance:<n>`. */
   job_id: string;
-  /** The run number of a rule run. */
-  run_id?: number;
-  /** `schedule`, `run-now`, `file-browser`, `admin`. */
+  /** `schedule`, `run-now`, `file-browser`, `api`, `admin`, `quota`, `boot`, `config`, `unknown`. */
   origin: string;
-  /** Who started a one-off. */
+  /** Who started a one-off; absent when the proxy started it. */
   started_by?: string;
 }
 
@@ -322,6 +326,12 @@ export async function runJobAction(id: string, action: JobAction, query = '', si
   });
   if (res.status === 204) return null;
   return safeJson(res);
+}
+
+/** Stop one run of a rule; `instance`: the proxy of a `peer_runs` entry. The proxy answers 409 when that run does not run. */
+export async function killRun(ruleId: string, runId: number, opts: { instance?: string; signal?: AbortSignal } = {}): Promise<unknown> {
+  const q = new URLSearchParams({ run_id: String(runId), ...(opts.instance ? { instance: opts.instance } : {}) });
+  return runJobAction(ruleId, 'kill', `?${q}`, opts.signal);
 }
 
 /** One object a lifecycle rule would act on (mirrors `PreviewObject`). */

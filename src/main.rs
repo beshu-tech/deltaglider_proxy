@@ -998,10 +998,12 @@ async fn async_main(
     // Built once here so it's in scope both for the schedulers below AND for the
     // AdminState (so run-now/verify/delete can check the active lease — H14/29/48).
     let job_plane = match jobs_db.as_ref() {
-        Some(db) => Some(deltaglider_proxy::api::admin::JobPlane {
-            db: db.clone(),
-            lease: build_coordination_lease(&config, db, &db_keys, &coordination_check).await,
-        }),
+        Some(db) => {
+            let (lease, peers) =
+                build_coordination_lease(&config, db, &db_keys, &coordination_check).await;
+            let db = db.clone();
+            Some(deltaglider_proxy::api::admin::JobPlane { db, lease, peers })
+        }
         None => None,
     };
 
@@ -1015,7 +1017,8 @@ async fn async_main(
         );
     let mut maintenance_worker = None;
     if !config_db_mismatch {
-        if let Some(deltaglider_proxy::api::admin::JobPlane { db, lease }) = job_plane.as_ref() {
+        if let Some(deltaglider_proxy::api::admin::JobPlane { db, lease, .. }) = job_plane.as_ref()
+        {
             maintenance_worker = Some(deltaglider_proxy::maintenance::worker::spawn_worker(
                 config_mutator.clone(),
                 db.clone(),
@@ -1028,7 +1031,8 @@ async fn async_main(
         }
         // Job-plane lease: S3-CAS (cross-node failover) when a validated
         // coordination bucket is configured, else node-local; every kind takes it.
-        if let Some(deltaglider_proxy::api::admin::JobPlane { db, lease }) = job_plane.as_ref() {
+        if let Some(deltaglider_proxy::api::admin::JobPlane { db, lease, .. }) = job_plane.as_ref()
+        {
             deltaglider_proxy::lifecycle::scheduler::spawn_scheduler(
                 shared_config.clone(),
                 db.clone(),

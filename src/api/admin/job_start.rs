@@ -18,6 +18,7 @@ use serde::Deserialize;
 use super::auth::BulkSession;
 use super::extract::{admin_params, AdminJson};
 use super::{AdminError, AdminState};
+use crate::config_db::job_store::StartedVia;
 use crate::jobs::Kind;
 
 /// The largest job start: a copy of 10 000 items, each two keys of up to
@@ -32,6 +33,10 @@ pub struct StartJob {
     /// The kind's own parameters.
     #[serde(default)]
     pub params: serde_json::Value,
+    /// Where a browser job (delete, copy, move) starts: the file browser
+    /// sends `file-browser`; absent means `api`.
+    #[serde(default)]
+    pub via: Option<StartedVia>,
 }
 
 /// Who may start a kind.
@@ -75,6 +80,7 @@ pub async fn start_job(
         return Err(super::auth::admin_session_required());
     }
     let p = req.params;
+    let via = req.via.unwrap_or(StartedVia::Api);
     use super::{maintenance as m, objects as o};
     Ok(match kind {
         Kind::Reencrypt => m::start_reencrypt(&state, &headers, admin_params(p)?)
@@ -92,14 +98,17 @@ pub async fn start_job(
         Kind::Scan => super::bucket_scan::start_scan(&state, &headers, admin_params(p)?)
             .await?
             .into_response(),
-        Kind::Delete => o::start_delete_job(&state, &session, &owner, &headers, admin_params(p)?)
-            .await?
-            .into_response(),
+        Kind::Delete => {
+            o::start_delete_job(&state, &session, &owner, &headers, via, admin_params(p)?)
+                .await?
+                .into_response()
+        }
         Kind::Copy | Kind::Move => o::start_transfer_job(
             &state,
             &session,
             &headers,
             kind == Kind::Move,
+            via,
             admin_params(p)?,
         )
         .await?

@@ -5,33 +5,35 @@
 //! - an operator cancel or kill moves the run row to `cancelling`
 //!   (`RunEvent::Cancel`);
 //! - an operator pause sets the rule's `paused` flag (`job_rules`);
+//! - a config apply that changes, disables or removes the rule publishes
+//!   the live rules on the jobs DB ([`LiveRules`]);
 //! - the run's lease keeper gives the lease up ([`LeaseAlive`]).
 //!
 //! The requests live in the jobs DB, so an operator request reaches the
 //! runner of THIS node (the jobs DB is node-local). [`verdict`] is the one
 //! decision; a request once seen stays seen.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::Mutex;
 
-use super::Stop;
+use super::{LiveRules, RuleDefinition, Stop};
 use crate::background::LeaseAlive;
-use crate::config_db::job_store::RuleKind;
+use crate::config_db::job_store::{RuleKind, RunStatus};
 use crate::config_db::JobsDb;
 
 /// Pure: THE stop decision. A cancel beats everything (an operator kill of
 /// a run whose lease lapsed still ends as cancelled where it can); a lost
 /// lease beats a pause (the run must not settle a row that is not its own
 /// any more). A pause the run started under is waived (a run-now of a
-/// paused rule) until the rule is seen unpaused once.
+/// paused rule) until a resume. A changed rule stops its run last.
 pub(crate) fn verdict(
     cancel_requested: bool,
     lease_ok: bool,
     paused: bool,
     pause_waived: bool,
+    rule_changed: bool,
 ) -> Option<Stop> {
     if cancel_requested {
         Some(Stop::Cancelled)
@@ -39,16 +41,20 @@ pub(crate) fn verdict(
         Some(Stop::LeaseLost)
     } else if paused && !pause_waived {
         Some(Stop::Paused)
+    } else if rule_changed {
+        Some(Stop::RuleChanged)
     } else {
         None
     }
 }
 
 /// What the DB said at the last read.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Seen {
     cancel: bool,
     paused: bool,
+    pause_waived: bool,
+    rule_changed: bool,
 }
 
 /// Where a run's requests live.
@@ -58,38 +64,47 @@ struct Source {
     run_id: i64,
     /// The rule whose `paused` flag pauses this run (`None`: a one-off).
     rule: Option<(RuleKind, String)>,
+    /// The rule as the run started with it (`None`: not compared).
+    definition: Option<RuleDefinition>,
 }
 
 impl Source {
-    /// (cancel, paused) from the DB. A DB error reads as "no request" (the
-    /// next read tries again).
-    async fn read(&self, cancel_only: bool) -> (bool, bool) {
+    /// The requests in the DB. A DB error reads as "no request" (the next
+    /// read tries again).
+    async fn read(&self) -> Seen {
         let db = self.db.lock().await;
-        let cancel = db.jobs().run_cancel_requested(self.run_id).unwrap_or(false);
-        let paused = match (&self.rule, cancel_only) {
-            (Some((kind, name)), false) => matches!(
-                db.jobs().rule_state(*kind, name),
-                Ok(Some(st)) if st.paused
-            ),
-            _ => false,
+        let run = db.jobs().run(self.run_id).ok().flatten();
+        let mut seen = Seen {
+            cancel: run
+                .as_ref()
+                .is_some_and(|r| matches!(r.status, RunStatus::Cancelling | RunStatus::Cancelled)),
+            ..Seen::default()
         };
-        (cancel, paused)
+        if let Some((kind, name)) = &self.rule {
+            let state = db.jobs().rule_state(*kind, name).ok().flatten();
+            seen.paused = state.is_some_and(|st| st.paused);
+            seen.pause_waived = run.is_some_and(|r| r.pause_waived());
+            let live = db.live_rules.borrow();
+            seen.rule_changed = self
+                .definition
+                .as_ref()
+                .zip(live.as_ref())
+                .is_some_and(|(mine, live)| !LiveRules::runs(live, *kind, name, mine));
+        }
+        seen
     }
 
-    async fn refresh(&self, seen: &parking_lot::Mutex<Seen>, cancel_only: bool) {
-        let (cancel, paused) = self.read(cancel_only).await;
+    async fn refresh(&self, seen: &parking_lot::Mutex<Seen>) {
+        let read = self.read().await;
         let mut seen = seen.lock();
-        seen.cancel |= cancel;
-        if !cancel_only {
-            seen.paused = paused;
-        }
+        let cancel = seen.cancel || read.cancel;
+        *seen = Seen { cancel, ..read };
     }
 }
 
 /// The stop requests of one run.
 pub(crate) struct Control {
     source: Source,
-    pause_waived: AtomicBool,
     lease: LeaseAlive,
     seen: Arc<parking_lot::Mutex<Seen>>,
     /// A task that reads the DB on a timer for [`Control::stop_now`]
@@ -113,27 +128,27 @@ impl Control {
                 db,
                 run_id,
                 rule: None,
+                definition: None,
             },
-            pause_waived: AtomicBool::new(false),
             lease,
             seen: Arc::default(),
             watcher: None,
         }
     }
 
-    /// The control of a run of rule `name`. `pause_waived`: the rule was
-    /// paused when an explicit run of it started.
+    /// The control of a run of rule `name` that started as `definition`
+    /// (`None`: a change of the rule does not stop it).
     pub(crate) fn of_rule(
         db: Arc<Mutex<JobsDb>>,
         run_id: i64,
         kind: RuleKind,
         name: &str,
         lease: LeaseAlive,
-        pause_waived: bool,
+        definition: Option<RuleDefinition>,
     ) -> Self {
         let mut c = Self::of_run(db, run_id, lease);
         c.source.rule = Some((kind, name.to_string()));
-        c.pause_waived = AtomicBool::new(pause_waived);
+        c.source.definition = definition;
         c
     }
 
@@ -141,12 +156,12 @@ impl Control {
     /// answers without a read (a run that checks between the keys of a
     /// batch, or per object).
     pub(crate) async fn watch(&mut self, poll: Duration) {
-        self.source.refresh(&self.seen, false).await;
+        self.source.refresh(&self.seen).await;
         let (source, seen) = (self.source.clone(), self.seen.clone());
         let task = tokio::spawn(async move {
             loop {
                 tokio::time::sleep(poll).await;
-                source.refresh(&seen, false).await;
+                source.refresh(&seen).await;
             }
         });
         if let Some(old) = self.watcher.replace(task.abort_handle()) {
@@ -162,18 +177,13 @@ impl Control {
 
     /// THE stop decision ([`verdict`]) on what was last read.
     pub(crate) fn stop_now(&self) -> Option<Stop> {
-        let (cancel, paused) = {
-            let seen = self.seen.lock();
-            (seen.cancel, seen.paused)
-        };
-        if !paused {
-            self.pause_waived.store(false, Ordering::Relaxed);
-        }
+        let seen = *self.seen.lock();
         verdict(
-            cancel,
+            seen.cancel,
             self.lease.is_alive(),
-            paused,
-            self.pause_waived.load(Ordering::Relaxed),
+            seen.paused,
+            seen.pause_waived,
+            seen.rule_changed,
         )
     }
 
@@ -181,7 +191,7 @@ impl Control {
     /// stop now.
     pub(crate) async fn check(&self) -> Result<(), Stop> {
         if !self.seen.lock().cancel {
-            self.source.refresh(&self.seen, false).await;
+            self.source.refresh(&self.seen).await;
         }
         match self.stop_now() {
             Some(stop) => Err(stop),
@@ -192,7 +202,7 @@ impl Control {
     /// Only the operator cancel (a drain that must not stop for a pause).
     pub(crate) async fn cancel_requested(&self) -> bool {
         if !self.seen.lock().cancel {
-            self.source.refresh(&self.seen, true).await;
+            self.source.refresh(&self.seen).await;
         }
         self.seen.lock().cancel
     }
@@ -201,26 +211,28 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config_db::job_store::RunStatus;
     use proptest::prelude::*;
 
     #[test]
     fn verdict_table() {
         use Stop::*;
-        // (cancel, lease_ok, paused, waived) -> verdict
-        let rows: [(bool, bool, bool, bool, Option<Stop>); 9] = [
-            (false, true, false, false, None),
-            (true, true, false, false, Some(Cancelled)),
-            (true, false, true, false, Some(Cancelled)),
-            (false, false, false, false, Some(LeaseLost)),
-            (false, false, true, false, Some(LeaseLost)),
-            (false, true, true, false, Some(Paused)),
-            (false, true, true, true, None),
-            (true, true, true, true, Some(Cancelled)),
-            (false, false, true, true, Some(LeaseLost)),
+        // (cancel, lease_ok, paused, waived, changed) -> verdict
+        let rows: [(bool, bool, bool, bool, bool, Option<Stop>); 12] = [
+            (false, true, false, false, false, None),
+            (true, true, false, false, false, Some(Cancelled)),
+            (true, false, true, false, true, Some(Cancelled)),
+            (false, false, false, false, false, Some(LeaseLost)),
+            (false, false, true, false, true, Some(LeaseLost)),
+            (false, true, true, false, false, Some(Paused)),
+            (false, true, true, false, true, Some(Paused)),
+            (false, true, true, true, false, None),
+            (false, true, true, true, true, Some(RuleChanged)),
+            (false, true, false, false, true, Some(RuleChanged)),
+            (true, true, true, true, false, Some(Cancelled)),
+            (false, false, true, true, false, Some(LeaseLost)),
         ];
-        for (c, l, p, w, want) in rows {
-            assert_eq!(verdict(c, l, p, w), want, "{c} {l} {p} {w}");
+        for (c, l, p, w, r, want) in rows {
+            assert_eq!(verdict(c, l, p, w, r), want, "{c} {l} {p} {w} {r}");
         }
     }
 
@@ -228,9 +240,9 @@ mod tests {
         /// Nothing asked and the lease held: the run goes on; any request
         /// stops it, and only a cancel ends it as cancelled.
         #[test]
-        fn verdict_stops_exactly_on_a_request(c: bool, l: bool, p: bool, w: bool) {
-            let v = verdict(c, l, p, w);
-            let asked = c || !l || (p && !w);
+        fn verdict_stops_exactly_on_a_request(c: bool, l: bool, p: bool, w: bool, r: bool) {
+            let v = verdict(c, l, p, w, r);
+            let asked = c || !l || (p && !w) || r;
             prop_assert_eq!(v.is_some(), asked);
             prop_assert_eq!(v == Some(Stop::Cancelled), c);
         }
@@ -259,7 +271,7 @@ mod tests {
             RuleKind::Lifecycle,
             "r",
             LeaseAlive::always(),
-            false,
+            None,
         );
         assert_eq!(c.check().await, Ok(()));
         db.lock()
@@ -272,7 +284,7 @@ mod tests {
             .lock()
             .await
             .jobs()
-            .rule_run_request_kill(RuleKind::Lifecycle, "r")
+            .rule_run_request_kill(RuleKind::Lifecycle, "r", id)
             .unwrap());
         assert_eq!(c.check().await, Err(Stop::Cancelled));
         assert_eq!(
@@ -281,10 +293,10 @@ mod tests {
         );
     }
 
-    /// A run-now of a paused rule runs; a pause clicked after the rule was
-    /// seen unpaused stops it.
+    /// A run-now of a paused rule runs; a pause clicked after a resume stops
+    /// it.
     #[tokio::test]
-    async fn a_waived_pause_ends_once_the_rule_is_seen_unpaused() {
+    async fn a_waived_pause_ends_with_a_resume() {
         let db = db();
         let id = rule_run(&db, "w").await;
         let pause = |on: bool| {
@@ -298,19 +310,72 @@ mod tests {
             }
         };
         pause(true).await;
+        db.lock().await.jobs().rule_run_waive_pause(id).unwrap();
         let c = Control::of_rule(
             db.clone(),
             id,
             RuleKind::Lifecycle,
             "w",
             LeaseAlive::always(),
-            true,
+            None,
         );
+        let shown = || async {
+            db.lock()
+                .await
+                .jobs()
+                .run(id)
+                .unwrap()
+                .unwrap()
+                .pause_waived()
+        };
         assert_eq!(c.check().await, Ok(()), "waived");
+        assert!(shown().await, "the API shows the waiver");
+        // A resume and a pause between two reads of the run: the pause counts.
         pause(false).await;
-        assert_eq!(c.check().await, Ok(()));
         pause(true).await;
+        assert!(!shown().await);
         assert_eq!(c.check().await, Err(Stop::Paused));
+    }
+
+    /// An apply that changes, disables or removes the rule stops its run; an
+    /// apply that leaves it as it was does not.
+    #[tokio::test]
+    async fn a_changed_rule_stops_its_run() {
+        let def = |body: &str| RuleDefinition {
+            body: body.into(),
+            enabled: true,
+            on: true,
+        };
+        let db = db();
+        let id = rule_run(&db, "c").await;
+        let c = Control::of_rule(
+            db.clone(),
+            id,
+            RuleKind::Lifecycle,
+            "c",
+            LeaseAlive::always(),
+            Some(def("30d")),
+        );
+        let publish = |name: &str, d: RuleDefinition| {
+            let (db, live) = (db.clone(), LiveRules::of([(RuleKind::Lifecycle, name, d)]));
+            async move { *db.lock().await.live_rules.borrow_mut() = Some(live) }
+        };
+        assert_eq!(c.check().await, Ok(()), "nothing published yet");
+        publish("c", def("30d")).await;
+        assert_eq!(c.check().await, Ok(()));
+        publish("c", def("90d")).await;
+        assert_eq!(c.check().await, Err(Stop::RuleChanged));
+        publish(
+            "c",
+            RuleDefinition {
+                on: false,
+                ..def("30d")
+            },
+        )
+        .await;
+        assert_eq!(c.check().await, Err(Stop::RuleChanged), "switched off");
+        publish("other", def("30d")).await;
+        assert_eq!(c.check().await, Err(Stop::RuleChanged), "removed");
     }
 
     /// A one-off has no pause; its cancel is sticky once seen.
@@ -348,14 +413,14 @@ mod tests {
             RuleKind::Lifecycle,
             "p",
             LeaseAlive::always(),
-            false,
+            None,
         );
         c.watch(Duration::from_millis(20)).await;
         assert_eq!(c.stop_now(), Some(Stop::Paused), "read at start");
         db.lock()
             .await
             .jobs()
-            .rule_run_request_kill(RuleKind::Lifecycle, "p")
+            .rule_run_request_kill(RuleKind::Lifecycle, "p", id)
             .unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while c.stop_now() != Some(Stop::Cancelled) && tokio::time::Instant::now() < deadline {

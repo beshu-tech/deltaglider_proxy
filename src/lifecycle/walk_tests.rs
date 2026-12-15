@@ -269,7 +269,7 @@ async fn a_stopped_retain_newest_collect_deletes_nothing() {
         RuleKind::Lifecycle,
         &rule.name,
         LeaseAlive::already_lost(),
-        false,
+        None,
     );
     control.watch(super::STOP_POLL).await;
     let progress = super::RunProgress::new(db.clone(), run_id);

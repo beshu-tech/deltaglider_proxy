@@ -19,6 +19,17 @@ export type JobAction = 'pause' | 'resume' | 'run-now' | 'preview' | 'cancel' | 
 /** THE run status: every job kind, every API. */
 export type RunStatus = 'queued' | 'running' | 'paused' | 'cancelling' | 'cancelled' | 'deferred' | 'completed' | 'failed';
 
+/** An active run of a rule on another proxy instance. */
+export interface PeerRun {
+  /** What a kill names. */
+  instance: string;
+  /** The node id of that instance. */
+  node: string;
+  run_id: number;
+  status: RunStatus;
+  started_at?: number;
+}
+
 export interface JobRow {
   id: string; // "replication:<rule>" | "lifecycle:<rule>" | "maintenance:<n>"
   kind: JobKind;
@@ -55,6 +66,14 @@ export interface JobRow {
   last_error?: string | null;
   /** Failures recorded for the latest run. */
   failed_total?: number | null;
+  /** A queued one-off does not start before this time (unix seconds). */
+  not_before?: number | null;
+  /** The run that the status is of (a rule's newest run). */
+  run_id?: number;
+  /** This active run goes on although its rule is paused (Run Now on a paused rule). */
+  pause_waived?: boolean;
+  /** Active runs of the rule on other proxy instances. */
+  peer_runs?: PeerRun[];
   detail: Record<string, unknown>;
 }
 
@@ -292,7 +311,7 @@ export function jobStrategyMix(
  * disable (the run continues); otherwise pause/disable win over the last
  * status.
  */
-type StatusInput = Pick<JobRow, 'status' | 'paused' | 'enabled'> & { progress?: { failed: number } };
+type StatusInput = Pick<JobRow, 'status' | 'paused' | 'pause_waived' | 'enabled'> & { progress?: { failed: number } };
 
 /** A completed run whose objects partly failed. */
 function completedWithFailures(row: StatusInput): boolean {
@@ -320,12 +339,12 @@ export function jobStatusTone(row: StatusInput): string {
 }
 
 /**
- * The status word the row should display. A run in progress wins: pausing a
- * rule does not stop the run that is going, it stops the NEXT one, so a
- * paused rule mid-run says so. Otherwise pause/disable beat the last status.
+ * The status word the row should display. A run in progress wins: a
+ * pause stops it at its next object, unless run-now started it on a rule
+ * that was already paused (`pause_waived`). Otherwise pause/disable beat the last status.
  */
 export function jobStatusLabel(row: StatusInput): string {
-  if (row.status === 'running') return row.paused ? 'running · pauses after this run' : 'running';
+  if (row.status === 'running') return row.paused && !row.pause_waived ? 'running · pausing' : 'running';
   if (row.status === 'cancelling') return 'cancelling';
   if (row.enabled === false) return 'disabled';
   if (row.paused) return 'paused';

@@ -1,13 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-aria-components';
-import { getBulkJob, getJobRuns, runJobAction, type RunEntry } from '../adminApi';
+import { killRun, runJobAction, type RunEntry } from '../adminApi';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
-import { ACTIVE_POLL_MS, isActiveJobStatus } from '../jobsView';
 import { withParams } from '../nextUi';
 import { useBucketNames } from '../queries/backends';
-import { useJob, useJobFailures, useRunList } from '../queries/jobs';
+import { useJobFailures, useRun, useRunList } from '../queries/jobs';
 import { qk } from '../queries/keys';
 import { isRuleRun } from '../runsView';
 import { relativeTime } from '../utils';
@@ -33,15 +32,11 @@ import {
   INSTANCE_NOTE,
   jobsParams,
   kindChoices,
-  missingRuleRun,
-  oneOffRecord,
   parseJobsQuery,
   removeAsk,
   oldRuleFilter,
   RETENTION_NOTE,
   ruleFilterText,
-  RULE_RUNS_READ,
-  ruleRunRecord,
   runActions,
   runCountsText,
   runHeading,
@@ -62,7 +57,7 @@ import {
   type JobsQuery,
   type StatusChoice,
 } from './jobRunsView';
-import { killCheck, removeFailure, STOP_ANSWER_MS, stepStop, stopLine, stopRefusal, stopRetryable, type StopEvent, type StopState } from './jobStop';
+import { removeFailure, STOP_ANSWER_MS, stepStop, stopLine, stopRefusal, stopRetryable, type StopEvent, type StopState } from './jobStop';
 
 interface PageProps {
   search: string;
@@ -71,7 +66,6 @@ interface PageProps {
 }
 
 const LIST_HREF = settingsHref({ page: 'jobs' });
-const BULK_KINDS = new Set(['delete', 'copy', 'move']);
 const clock = (ms: number) => new Date(ms).toLocaleTimeString();
 const focusLost = () => document.activeElement === null || document.activeElement === document.body || !document.activeElement.isConnected;
 
@@ -197,38 +191,15 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
 
   // A run the list does not hold is read on its own, while it is active.
   const own = listReady && !listed;
-  const oneOff = useJob(own && !rule ? jobId : null);
-  const ruleRuns = useQuery({
-    queryKey: [...qk.jobs.runs(jobId), 'detail'],
-    queryFn: () => getJobRuns(jobId, RULE_RUNS_READ),
-    enabled: own && rule,
-    retry: false,
-    refetchInterval: (query) => {
-      const mine = query.state.data?.runs.find((r) => r.id === runId);
-      return mine && isActiveJobStatus(mine.status) ? ACTIVE_POLL_MS : false;
-    },
-  });
-  useSessionExpiredOn(oneOff.error ?? ruleRuns.error, onSessionExpired);
-  const ruleEntry = ruleRuns.data?.runs.find((r) => r.id === runId);
-  // One record per answer: a new object on each render loops every effect that reads it.
-  const fresh = useMemo<RunEntry | undefined>(
-    () => listed ?? (oneOff.data ? oneOffRecord(oneOff.data, last.current) : ruleEntry ? ruleRunRecord(ruleEntry, jobId, last.current) : undefined),
-    [listed, oneOff.data, ruleEntry, jobId],
-  );
+  const read = useRun(own ? id : null);
+  useSessionExpiredOn(read.error, onSessionExpired);
   // A run that left the list (a filter) stays on screen, as last read, while its own read loads.
-  const record = fresh ?? (own && (oneOff.isLoading || ruleRuns.isLoading) ? last.current : undefined);
+  const record = listed ?? read.data ?? (own && read.isLoading ? last.current : undefined);
   if (record) last.current = record;
-  const missing = !record && ruleRuns.data !== undefined && !ruleEntry && runId !== null ? missingRuleRun(ruleRuns.data.runs, runId) : null;
-  const gone = !record && ((oneOff.error instanceof ApiError && oneOff.error.status === 404) || missing !== null);
-  const loading = !record && !gone && (!listReady || oneOff.isLoading || ruleRuns.isLoading);
-  const readError = !record && !gone && !loading ? (oneOff.error ?? ruleRuns.error) : null;
-
-  // A queued browser job may wait for a time (a delayed delete): one read of it.
-  const maintenanceId = !rule ? Number(jobId.replace(/^maintenance:/, '')) : NaN;
-  const queuedBulk = record?.status === 'queued' && BULK_KINDS.has(record.kind) && Number.isInteger(maintenanceId);
-  const bulk = useQuery({ queryKey: ['jobs', 'bulk', maintenanceId], queryFn: () => getBulkJob(maintenanceId), enabled: queuedBulk, retry: false, staleTime: Infinity });
-  // Read: a time or null (none); undefined: not known (no read, or it failed).
-  const notBefore = bulk.data ? (bulk.data.job.not_before ?? null) : undefined;
+  const gone = !record && read.error instanceof ApiError && read.error.status === 404;
+  const loading = !record && !gone && (!listReady || read.isLoading);
+  const readError = !record && !gone && !loading ? read.error : null;
+  const notBefore = record?.not_before ?? null;
 
   // A refetch of a disabled query still fetches (TanStack v5), so every refetch checks `withFailures`.
   const withFailures = record !== undefined && showsFailures(record);
@@ -241,8 +212,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
 
   const [stop, setStop] = useState<StopState | null>(null);
   const step = (e: StopEvent) => setStop((s) => stepStop(s, e));
-  // An older run is not gone: no read says anything about it.
-  const readStatus = record ? record.status : gone && !missing?.older ? null : undefined;
+  const readStatus = record ? record.status : gone ? null : undefined;
   useEffect(() => {
     if (readStatus !== undefined) setStop((s) => stepStop(s, { type: 'read', status: readStatus }));
   }, [readStatus]);
@@ -250,7 +220,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
   const [asking, setAsking] = useState<'stop' | 'remove' | null>(null);
   // The clock of the times shown: when the record's read answered.
   const [mountedAt] = useState(() => Date.now());
-  const now = (listed ? listUpdatedAt : oneOff.dataUpdatedAt || ruleRuns.dataUpdatedAt) || mountedAt;
+  const now = (listed ? listUpdatedAt : read.dataUpdatedAt) || mountedAt;
 
   // Focus: the heading once the run shows, and again when a Stop or Retry Stop row goes away under the focus.
   const heading = useRef<HTMLHeadingElement>(null);
@@ -285,25 +255,19 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
 
   const checkAgain = () => {
     onRefreshList();
-    if (own) void (rule ? ruleRuns.refetch() : oneOff.refetch());
+    if (own) void read.refetch();
     if (withFailures) void failures.refetch();
   };
 
-  /** Sends the stop: a kill only to the newest run of its rule while it runs; the line below says what came back. */
+  /** Sends the stop of this run; the line below says what came back. */
   const sendStop = async () => {
     step({ type: 'send' });
-    // One deadline for the check read and the POST: no answer by then is "not known", with Retry Stop.
+    // No answer by then is "not known", with Retry Stop.
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(new DOMException('The stop got no answer', 'TimeoutError')), STOP_ANSWER_MS);
     try {
-      if (rule && runId !== null) {
-        const check = killCheck((await getJobRuns(jobId, 20, deadline.signal)).runs, runId);
-        if (!check.send) {
-          check.events.forEach(step);
-          return;
-        }
-      }
-      step({ type: 'answer', body: await runJobAction(jobId, rule ? 'kill' : 'cancel', '', deadline.signal) });
+      const { signal } = deadline;
+      step({ type: 'answer', body: await (runId !== null ? killRun(jobId, runId, { signal }) : runJobAction(jobId, 'cancel', '', signal)) });
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
       step({ type: 'failed', refusal: stopRefusal(e) });
@@ -365,8 +329,8 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
         <Placeholder
           level={1}
           icon="warning"
-          title={missing?.title ?? 'This Job Is No Longer Listed'}
-          description={missing?.description ?? 'The proxy does not list it now, so this page cannot tell its state. It was removed, or the proxy no longer keeps it'}
+          title={rule ? 'This Run Is No Longer Listed' : 'This Job Is No Longer Listed'}
+          description={`The proxy does not list it now, so this page cannot tell its state. ${rule ? 'Its rule was deleted' : 'It was removed'}, or the proxy no longer keeps it`}
           action={<Link className="kit-btn kit-btn--pill" href={backHref}>Show All Jobs</Link>}
         />
       );

@@ -194,7 +194,7 @@ pub fn settle_status(done: i64, skipped: i64, failed: i64) -> (RunStatus, Option
     if failed <= 0 {
         return (RunStatus::Completed, None);
     }
-    let summary = format!("{failed} object(s) failed — see the job's Failures tab");
+    let summary = format!("{failed} object(s) failed — the job's failures list names them");
     if done <= 0 && skipped <= 0 {
         (RunStatus::Failed, Some(summary))
     } else {

@@ -109,7 +109,7 @@ impl JobStore<'_> {
     }
 
     /// The one INSERT of a one-off; `not_before` fills the lease columns
-    /// with the wait of [`JobStore::oneoff_create_not_before`].
+    /// with the wait of [`JobStore::oneoff_create_browser`].
     #[allow(clippy::too_many_arguments)]
     fn insert_oneoff(
         &self,
@@ -146,21 +146,22 @@ impl JobStore<'_> {
         }
     }
 
-    /// [`JobStore::oneoff_create`] of a job that no worker claims before
-    /// `not_before` (a delayed delete, #216): the lease columns hold the
-    /// wait, as for a deferral ([`JobStore::oneoff_defer`]).
+    /// Queue a browser job (delete, copy, move) started `via`. No worker
+    /// claims it before `not_before` (a delayed delete, #216): the lease
+    /// columns hold the wait, as for a deferral ([`JobStore::oneoff_defer`]).
     #[allow(clippy::too_many_arguments)]
-    pub fn oneoff_create_not_before(
+    pub fn oneoff_create_browser(
         &self,
         kind: &str,
         bucket: &str,
         initial_phase: &str,
         params_json: Option<&str>,
         origin: &str,
+        via: super::StartedVia,
         now: i64,
-        not_before: i64,
+        not_before: Option<i64>,
     ) -> Result<Option<i64>, ConfigDbError> {
-        let scope = serde_json::json!({ "bucket": bucket }).to_string();
+        let scope = serde_json::json!({ "bucket": bucket, "via": via.as_str() }).to_string();
         self.insert_oneoff(
             kind,
             &scope,
@@ -168,7 +169,7 @@ impl JobStore<'_> {
             params_json,
             origin,
             now,
-            Some(not_before),
+            not_before,
         )
     }
 

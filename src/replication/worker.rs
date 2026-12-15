@@ -418,7 +418,7 @@ pub async fn run_rule_gated(
 
     // Look up the saved continuation token to resume from a prior tick.
     // Cleared at the end of a successful complete pass.
-    let (run_id, continuation, paused_at_start, after_pause_stop) = {
+    let (run_id, continuation, after_pause_stop) = {
         let db = db.lock().await;
         db.jobs()
             .rule_ensure(RuleKind::Replication, &rule.name, started_at)?;
@@ -435,7 +435,12 @@ pub async fn run_rule_gated(
             started_at,
             triggered_by,
         )?;
-        (id, resume_token, paused_at_start, after_pause_stop)
+        // A run-now is a deliberate ONE-OFF: it runs even a rule that is
+        // paused when it starts. A pause clicked after a resume stops it.
+        if triggered_by == "run-now" && paused_at_start {
+            db.jobs().rule_run_waive_pause(id)?;
+        }
+        (id, resume_token, after_pause_stop)
     };
 
     info!(
@@ -453,8 +458,6 @@ pub async fn run_rule_gated(
     let cap = rule.batch_size.clamp(1, 10_000);
     let source_prefix = normalize_prefix(&rule.source.prefix);
     let dest_prefix = normalize_prefix(&rule.destination.prefix);
-    // A run-now is a deliberate ONE-OFF: it runs even a rule that is paused
-    // when it starts. A pause clicked DURING any run stops it.
     let ctrl = RunControl {
         run: RunCtx::rule(
             db.clone(),
@@ -462,7 +465,7 @@ pub async fn run_rule_gated(
             &rule.name,
             run_id,
             lease,
-            triggered_by == "run-now" && paused_at_start,
+            crate::jobs::RuleDefinition::replication(rule),
         ),
         db: db.clone(),
         rule_name: rule.name.clone(),
@@ -950,7 +953,8 @@ enum ControlVerdict {
     Continue,
     Killed,
     Paused,
-    /// A maintenance job or a failed health check gates the destination.
+    /// A maintenance job or a failed health check gates the destination, or
+    /// a config apply changed the rule.
     Deferred,
     LeaseLost,
 }
@@ -966,6 +970,7 @@ fn control_verdict_with_maintenance(stop: Option<&Stop>, maint_busy: bool) -> Co
         Some(Stop::Cancelled) => ControlVerdict::Killed,
         Some(Stop::LeaseLost) => ControlVerdict::LeaseLost,
         Some(Stop::Paused) => ControlVerdict::Paused,
+        Some(Stop::RuleChanged) => ControlVerdict::Deferred,
         Some(_) | None if maint_busy => ControlVerdict::Deferred,
         Some(_) | None => ControlVerdict::Continue,
     }
@@ -1230,6 +1235,7 @@ mod tests {
         assert_eq!(v(Some(&Stop::LeaseLost), true), LeaseLost);
         assert_eq!(v(Some(&Stop::Paused), true), Paused);
         assert_eq!(v(Some(&Stop::Paused), false), Paused);
+        assert_eq!(v(Some(&Stop::RuleChanged), false), Deferred);
     }
 
     #[test]
@@ -1673,7 +1679,7 @@ mod tests {
                 "r",
                 1,
                 Some(l.clone()),
-                false,
+                crate::jobs::RuleDefinition::for_test(),
             )
         };
         drop(ctx(&rule_lease));
@@ -1748,7 +1754,7 @@ mod tests {
                 ttl_secs: 300,
                 heartbeat_secs: 60,
             }),
-            false,
+            crate::jobs::RuleDefinition::for_test(),
         );
         tokio::time::sleep(std::time::Duration::from_secs(150)).await;
         assert!(lease.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);

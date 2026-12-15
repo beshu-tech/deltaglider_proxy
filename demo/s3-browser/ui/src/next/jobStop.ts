@@ -1,6 +1,5 @@
 // The Stop state machine of one run on the Jobs page: it says only what the server said, and no clock ends it. Pure.
-// Server: maintenance.rs:718-764 cancel_job (200 cancelled|cancelling, 409), jobs.rs:1074-1094 + lifecycle.rs:130-154 kill (202, 404, 409).
-import type { JobRunEntry } from '../adminApi';
+// Server: maintenance.rs cancel_job (200 cancelled|cancelling, 409), jobs.rs kill_run (202, 404, 409), which stops one run by its id.
 import { ApiError } from '../errorHandling';
 import { isActiveJobStatus } from '../jobsView';
 import { failureText } from './errorText';
@@ -10,10 +9,9 @@ export type StopState =
   | { phase: 'refused'; text: string }
   | { phase: 'not-active' }
   | { phase: 'unknown' }
-  /** `byName`: a kill, which stops the rule's running run by the rule name (jobs.rs:1066-1094), not by run id.
-   *  `reached`: a read saw this run `cancelling` after the kill, so the stop reached it. */
-  | { phase: 'accepted'; immediate: boolean; byName?: true; reached?: true }
-  | { phase: 'ended'; status: string; byName?: true; reached?: true }
+  | { phase: 'accepted'; immediate: boolean }
+  /** `late`: the proxy took the stop, but the run came to its end first. */
+  | { phase: 'ended'; status: string; late?: true }
   | { phase: 'unlisted' };
 
 export type StopEvent =
@@ -40,8 +38,7 @@ export function stepStop(s: StopState | null, e: StopEvent): StopState | null {
   if (!s) return s;
   if (e.type === 'answer') {
     if (s.phase !== 'sending') return s;
-    const body = e.body as { status?: unknown; killing?: unknown } | null;
-    if (body?.killing === true) return { phase: 'accepted', immediate: false, byName: true };
+    const body = e.body as { status?: unknown } | null;
     return { phase: 'accepted', immediate: body?.status === 'cancelled' };
   }
   if (e.type === 'failed') {
@@ -54,10 +51,9 @@ export function stepStop(s: StopState | null, e: StopEvent): StopState | null {
   if (s.phase === 'sending' || s.phase === 'refused' || s.phase === 'ended' || (s.phase === 'accepted' && s.immediate)) return s;
   if (e.status === null) return { phase: 'unlisted' };
   if (!isActiveJobStatus(e.status)) {
-    if (s.phase !== 'accepted' || !s.byName) return { phase: 'ended', status: e.status };
-    return s.reached ? { phase: 'ended', status: e.status, byName: true, reached: true } : { phase: 'ended', status: e.status, byName: true };
+    const late = s.phase === 'accepted' && e.status !== 'cancelled';
+    return late ? { phase: 'ended', status: e.status, late } : { phase: 'ended', status: e.status };
   }
-  if (e.status === 'cancelling' && s.phase === 'accepted' && s.byName && !s.reached) return { ...s, reached: true };
   // Still active: `cancelling` says that a stop arrived (this one, or one before it that made a repeat a 409).
   if (e.status === 'cancelling' && s.phase !== 'accepted') return { phase: 'accepted', immediate: false };
   if (s.phase === 'unlisted') return { phase: 'unknown' };
@@ -86,31 +82,10 @@ export function stopLine(s: StopState | null, noun: 'job' | 'run', statusWord: (
         ? 'Stopped. The job was waiting, so it ended before it changed any further object'
         : `The proxy is stopping the ${noun}`;
     case 'ended':
-      if (!s.byName || s.status === 'cancelled') return `The ${noun} ended: ${statusWord(s.status)}`;
-      // A run that was seen stopping can still settle completed or failed before its next stop check (worker.rs settle_run).
-      return s.reached
-        ? `The ${noun} ended: ${statusWord(s.status)}. The stop reached it, but it came to its end before the stop took effect`
-        : `The ${noun} ended: ${statusWord(s.status)}. The proxy stops the running run of a rule by the rule name, so the stop may have reached a newer run of this rule`;
+      return `The ${noun} ended: ${statusWord(s.status)}${s.late && noun === 'run' ? '. The stop reached it, but it came to its end before the stop took effect' : ''}`;
     case 'unlisted':
       return `The ${noun} is no longer listed, so the page cannot tell how it ended`;
   }
-}
-
-/**
- * Kill acts on the running run of a rule by its name (jobs.rs:1074-1094), not on a run id. The page sends it only when
- * the newest run of the rule is this run and it still runs; else it says what it read.
- */
-export function killCheck(runs: readonly JobRunEntry[], runId: number): { send: true } | { send: false; events: StopEvent[] } {
-  const newest = runs[0];
-  if (newest?.id === runId && newest.status === 'running') return { send: true };
-  const mine = runs.find((r) => r.id === runId);
-  // A stop is already under way (status.rs:136-137): follow it, never call it refused.
-  if (mine?.status === 'cancelling')
-    return { send: false, events: [{ type: 'failed', refusal: { kind: 'not-active' } }, { type: 'read', status: 'cancelling' }] };
-  if (mine && !isActiveJobStatus(mine.status))
-    return { send: false, events: [{ type: 'failed', refusal: { kind: 'not-active' } }, { type: 'read', status: mine.status }] };
-  const text = mine ? 'The run is not running yet, so the page did not send the stop' : 'Another run of this rule is the newest one, so the page did not send the stop';
-  return { send: false, events: [{ type: 'failed', refusal: { kind: 'refused', text } }] };
 }
 
 /** The text of a failed Remove: no answer leaves the outcome open. */
@@ -120,5 +95,5 @@ export function removeFailure(e: unknown): string {
   return 'The proxy did not answer, so it is not known whether the job was removed. Close this dialog and read the list again';
 }
 
-/** How long the page waits for the answer of a stop (its check read and its POST together): then it says the outcome is unknown. */
+/** How long the page waits for the answer of a stop: then it says the outcome is unknown. */
 export const STOP_ANSWER_MS = 15_000;

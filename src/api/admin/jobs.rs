@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use super::{AdminError, AdminState};
-use crate::config_db::job_store::{current_unix_seconds, JobRun, RuleKind, RunStatus};
+use crate::config_db::job_store::{current_unix_seconds, JobFailure, JobRun, RuleKind, RunStatus};
 use crate::jobs::{Action, Kind};
 use crate::maintenance::migrate;
 
@@ -90,6 +90,17 @@ fn kinds_of(sub: JobSubsystem) -> &'static [Kind] {
             Kind::Verify,
             Kind::Scan,
         ],
+    }
+}
+
+impl JobSubsystem {
+    /// The rule kind of the subsystem; `None` for the one-offs.
+    fn rule_kind(self) -> Option<RuleKind> {
+        match self {
+            Self::Replication => Some(RuleKind::Replication),
+            Self::Lifecycle => Some(RuleKind::Lifecycle),
+            Self::Maintenance => None,
+        }
     }
 }
 
@@ -210,6 +221,21 @@ pub struct JobView {
     /// Failures recorded for the latest run (the ring may keep fewer).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_total: Option<i64>,
+    /// A queued one-off does not start before this time (unix seconds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_before: Option<i64>,
+    /// The run that the status and the progress are of: the newest run of a
+    /// rule. A kill names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<i64>,
+    /// This active run goes on although its rule is paused: run-now started
+    /// it on a paused rule.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pause_waived: bool,
+    /// Active runs of this rule on other proxy instances, as they reported
+    /// them to the coordination bucket.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub peer_runs: Vec<crate::coordination::peers::PeerRun>,
     pub detail: serde_json::Value,
 }
 
@@ -274,6 +300,9 @@ pub struct JobFailureEntry {
     pub source_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dest_key: Option<String>,
+    /// The bucket of `dest_key`, when the job writes into another one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dest_bucket: Option<String>,
     pub error: String,
     /// What recorded the failure: `run` (a run of the rule) or `event` (the
     /// event-driven path, which copies between runs). Replication only.
@@ -427,6 +456,10 @@ pub(super) fn maintenance_job_view(j: &JobRun) -> JobView {
         last_error: j.note.clone(),
         // A one-off job is its one run: every failed object of it.
         failed_total: Some(j.counters.failed),
+        not_before: j.not_before(),
+        run_id: None,
+        pause_waived: false,
+        peer_runs: Vec::new(),
         detail,
     }
 }
@@ -493,6 +526,10 @@ fn lifecycle_job_view(
         finished_at: latest.as_ref().and_then(|r| r.finished_at),
         last_error,
         failed_total,
+        not_before: None,
+        run_id: latest.as_ref().map(|r| r.id),
+        pause_waived: latest.as_ref().is_some_and(JobRun::pause_waived),
+        peer_runs: Vec::new(),
         detail: serde_json::json!({
             "action": rule.action.kind(),
             "expire_after": rule.expire_after,
@@ -609,6 +646,51 @@ fn maintenance_run_entry(job: &JobRun) -> JobRunEntry {
     }
 }
 
+/// The one-off job of `maintenance:<key>`; 404 also for the id of a rule run.
+fn oneoff(db: &crate::config_db::JobsDb, key: &str) -> Result<JobRun, AdminError> {
+    let id: i64 = key.parse().map_err(|_| not_found())?;
+    db.jobs().oneoff(id)?.ok_or(not_found())
+}
+
+/// The bucket that a copy or move job writes into.
+fn oneoff_dest_bucket(job: &JobRun) -> Option<String> {
+    use crate::maintenance::bulk_copy as bc;
+    if ![bc::COPY, bc::MOVE].contains(&job.kind.as_str()) {
+        return None;
+    }
+    let params = bc::parse_params(job.params.as_deref()?).ok()?;
+    Some(params.dest_bucket)
+}
+
+/// PURE: one failure of a one-off. The row's `detail` is the destination key
+/// of a copy or move, and the source key of a verify (whose `object_key` is
+/// the key on the destination, so its `bucket` is not known here).
+fn oneoff_failure_entry(job: &JobRun, dest_bucket: Option<&str>, f: JobFailure) -> JobFailureEntry {
+    use crate::maintenance::bulk_copy as bc;
+    let verify = job.kind == crate::replication::verify::KIND;
+    let transfer = [bc::COPY, bc::MOVE].contains(&job.kind.as_str());
+    JobFailureEntry {
+        id: f.id,
+        run_id: None,
+        occurred_at: f.at,
+        bucket: (!verify).then(|| job.bucket.clone()),
+        source_key: if verify {
+            f.detail.clone()
+        } else {
+            transfer.then(|| f.object_key.clone())
+        },
+        dest_key: if verify {
+            Some(f.object_key.clone())
+        } else {
+            f.detail.filter(|_| transfer)
+        },
+        dest_bucket: dest_bucket.map(str::to_string),
+        object_key: f.object_key,
+        error: f.error,
+        trigger: None,
+    }
+}
+
 /// One-off rows that `GET /jobs` lists: every active one and this many of
 /// the newest. The answer counts the older ones it leaves out.
 const ONEOFF_LIST_LIMIT: usize = 200;
@@ -682,6 +764,10 @@ pub async fn list_jobs(
                 finished_at: latest.as_ref().and_then(|r| r.finished_at),
                 last_error,
                 failed_total: Some(failed_total),
+                not_before: None,
+                run_id: latest.as_ref().map(|r| r.id),
+                pause_waived: latest.as_ref().is_some_and(JobRun::pause_waived),
+                peer_runs: Vec::new(),
                 detail: serde_json::json!({
                     "interval": rule.interval,
                     "destination_prefix": rule.destination.prefix,
@@ -729,6 +815,13 @@ pub async fn list_jobs(
             .flatten()
             .map(|c| c.updated_at);
     }
+    if let Some(peers) = state.job_plane.as_ref().and_then(|p| p.peers.as_ref()) {
+        for j in &mut jobs {
+            if let Some(kind) = RuleKind::parse(&j.kind) {
+                j.peer_runs = peers.runs_of(kind, &j.name);
+            }
+        }
+    }
 
     Ok(Json(JobsOverview {
         workers: serde_json::json!({
@@ -748,29 +841,51 @@ pub async fn list_jobs(
 }
 
 /// GET /_/api/admin/jobs/:id — one job row. The list carries the most
-/// recent one-offs only, so a link to an older one-off reads it here.
+/// recent one-offs only, so a link to an older one-off reads it here. A
+/// one-off and a rule run (`<rule job id>#<run id>`) answer as in
+/// `GET /jobs/runs`, with their origin.
 pub async fn get_job(
     Path(id): Path<String>,
     State(state): State<Arc<AdminState>>,
-) -> Result<Json<JobView>, AdminError> {
+) -> Result<Response, AdminError> {
+    use super::job_runs::run_view;
     let (sub, key) = parse_job_id(&id).ok_or(not_found())?;
-    if sub == JobSubsystem::Maintenance {
-        let job_id: i64 = key.parse().map_err(|_| not_found())?;
+    let Some(kind) = sub.rule_kind() else {
         let db = state
             .jobs_db
             .as_ref()
             .ok_or_else(AdminError::no_jobs_db)?
             .lock()
             .await;
-        let job = db.jobs().run(job_id)?.ok_or(not_found())?;
-        return Ok(Json(maintenance_job_view(&job)));
+        let view = run_view(oneoff(&db, key)?, &[], &[]).ok_or(not_found())?;
+        return Ok(Json(view).into_response());
+    };
+    // A rule name holds no `#`.
+    if let Some((rule, run)) = key.split_once('#') {
+        let run_id: i64 = run.parse().map_err(|_| not_found())?;
+        let (repl, lc) = {
+            let cfg = state.config.read().await;
+            (cfg.replication.rules.clone(), cfg.lifecycle.rules.clone())
+        };
+        let run = state
+            .jobs_db
+            .as_ref()
+            .ok_or_else(AdminError::no_jobs_db)?
+            .lock()
+            .await
+            .jobs()
+            .run(run_id)?
+            .filter(|r| r.kind == kind.as_str() && r.rule.as_deref() == Some(rule))
+            .ok_or(not_found())?;
+        let view = run_view(run, &repl, &lc).ok_or(not_found())?;
+        return Ok(Json(view).into_response());
     }
     // A rule row is built from config + state exactly as the list builds it.
     let Json(all) = list_jobs(State(state)).await?;
     all.jobs
         .into_iter()
         .find(|j| j.id == id)
-        .map(Json)
+        .map(|j| Json(j).into_response())
         .ok_or(not_found())
 }
 
@@ -780,11 +895,18 @@ pub async fn get_job(
 pub struct ActionQuery {
     #[serde(default)]
     pub fresh: bool,
+    /// `kill`: the run to stop (required).
+    pub run_id: Option<i64>,
+    /// `kill`: the proxy instance of the run, from `peer_runs`; absent: the
+    /// one that answers.
+    pub instance: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct LimitQuery {
+pub struct RuleRunsQuery {
     pub limit: Option<u32>,
+    /// Only runs with a lower id: the `next_before` of the page before.
+    pub before: Option<i64>,
 }
 
 /// GET /_/api/admin/jobs/:id/verify — the newest verify run of a
@@ -835,10 +957,11 @@ pub async fn job_preview(
     job_action(Path((id, "preview".to_string())), state, query, headers).await
 }
 
-/// GET /_/api/admin/jobs/:id/runs
+/// GET /_/api/admin/jobs/:id/runs — newest first, at most 100 per page;
+/// `next_before` is there when older runs follow.
 pub async fn job_runs(
     Path(id): Path<String>,
-    AdminQuery(q): AdminQuery<LimitQuery>,
+    AdminQuery(q): AdminQuery<RuleRunsQuery>,
     State(state): State<Arc<AdminState>>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
     let (sub, key) = parse_job_id(&id).ok_or(not_found())?;
@@ -849,45 +972,53 @@ pub async fn job_runs(
         .ok_or_else(AdminError::no_jobs_db)?
         .lock()
         .await;
-    let runs: Vec<JobRunEntry> = match sub {
-        JobSubsystem::Replication => db
-            .jobs()
-            .rule_recent_runs(RuleKind::Replication, key, limit)?
-            .into_iter()
-            .map(|r| JobRunEntry {
-                id: r.id,
-                started_at: r.started_at.unwrap_or(r.created_at),
-                triggered_by: r.origin,
-                finished_at: r.finished_at,
-                status: r.status,
-                objects_scanned: r.counters.scanned,
-                objects_processed: r.counters.processed,
-                objects_skipped: r.counters.skipped,
-                objects_deleted: Some(r.counters.deleted),
-                bytes: r.counters.bytes,
-                errors: r.counters.failed,
-                delta_passthrough: r.counters.delta_passthrough,
-                bytes_egress_saved: r.counters.bytes_egress_saved,
-                reconstructed: r.counters.reconstructed,
-                objects_skipped_changed: None,
-            })
-            .collect(),
-        JobSubsystem::Lifecycle => {
-            // Lifecycle entries carry more than the shared shape (the
-            // copy/move split and why objects were skipped): answer here.
-            let runs = db
-                .jobs()
-                .rule_recent_runs(RuleKind::Lifecycle, key, limit)?;
-            let runs: Vec<serde_json::Value> = runs.into_iter().map(lifecycle_run_entry).collect();
-            return Ok(Json(serde_json::json!({ "runs": runs })));
-        }
-        JobSubsystem::Maintenance => {
-            let job_id: i64 = key.parse().map_err(|_| not_found())?;
-            let job = db.jobs().run(job_id)?.ok_or(not_found())?;
-            vec![maintenance_run_entry(&job)]
-        }
+    let Some(kind) = sub.rule_kind() else {
+        let entry = maintenance_run_entry(&oneoff(&db, key)?);
+        return Ok(Json(serde_json::json!({ "runs": [entry] })));
     };
-    Ok(Json(serde_json::json!({ "runs": runs })))
+    // One more than the page: says whether another page follows.
+    let mut rows = db.jobs().rule_runs_before(kind, key, q.before, limit + 1)?;
+    drop(db);
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next_before = rows.last().filter(|_| more).map(|r| r.id);
+    let runs: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|r| match kind {
+            RuleKind::Replication => {
+                serde_json::to_value(replication_run_entry(r)).unwrap_or_default()
+            }
+            // Lifecycle entries carry more than the shared shape (the
+            // copy/move split and why objects were skipped).
+            RuleKind::Lifecycle => lifecycle_run_entry(r),
+        })
+        .collect();
+    let mut body = serde_json::json!({ "runs": runs });
+    if let Some(next) = next_before {
+        body["next_before"] = next.into();
+    }
+    Ok(Json(body))
+}
+
+/// One replication run entry.
+fn replication_run_entry(r: JobRun) -> JobRunEntry {
+    JobRunEntry {
+        id: r.id,
+        started_at: r.started_at.unwrap_or(r.created_at),
+        triggered_by: r.origin,
+        finished_at: r.finished_at,
+        status: r.status,
+        objects_scanned: r.counters.scanned,
+        objects_processed: r.counters.processed,
+        objects_skipped: r.counters.skipped,
+        objects_deleted: Some(r.counters.deleted),
+        bytes: r.counters.bytes,
+        errors: r.counters.failed,
+        delta_passthrough: r.counters.delta_passthrough,
+        bytes_egress_saved: r.counters.bytes_egress_saved,
+        reconstructed: r.counters.reconstructed,
+        objects_skipped_changed: None,
+    }
 }
 
 /// Query of `GET /jobs/:id/failures`: how many, and optionally only the
@@ -912,6 +1043,9 @@ pub async fn job_failures(
         .ok_or_else(AdminError::no_jobs_db)?
         .lock()
         .await;
+    // How many failures there are in all, so the UI can say "20 most
+    // recent of 500".
+    let mut total = None;
     let failures: Vec<JobFailureEntry> = match sub {
         JobSubsystem::Replication => db
             .jobs()
@@ -925,6 +1059,7 @@ pub async fn job_failures(
                 bucket: None,
                 source_key: Some(f.object_key),
                 dest_key: Some(f.detail.unwrap_or_default()),
+                dest_bucket: None,
                 error: f.error,
                 trigger: Some(if f.run_id.is_some() { "run" } else { "event" }),
             })
@@ -941,54 +1076,30 @@ pub async fn job_failures(
                 bucket: Some(f.detail.unwrap_or_default()),
                 source_key: None,
                 dest_key: None,
+                dest_bucket: None,
                 error: f.error,
                 trigger: None,
             })
             .collect(),
         JobSubsystem::Maintenance => {
-            let job_id: i64 = key.parse().map_err(|_| not_found())?;
+            let job = oneoff(&db, key)?;
+            total = Some(job.failure_rows());
+            let dest_bucket = oneoff_dest_bucket(&job);
             db.jobs()
-                .oneoff_failures(job_id, limit as usize)?
+                .oneoff_failures(job.id, limit as usize)?
                 .into_iter()
-                .map(|f| JobFailureEntry {
-                    id: f.id,
-                    run_id: None,
-                    occurred_at: f.at,
-                    object_key: f.object_key,
-                    bucket: None,
-                    source_key: None,
-                    dest_key: None,
-                    error: f.error,
-                    trigger: None,
-                })
+                .map(|f| oneoff_failure_entry(&job, dest_bucket.as_deref(), f))
                 .collect()
         }
     };
-    // How many failures there are in all, so the UI can say "20 most
-    // recent of 500".
-    let total = match sub {
-        JobSubsystem::Replication => Some(db.jobs().rule_failure_count(
-            RuleKind::Replication,
-            key,
-            q.run_id,
-        )?),
-        JobSubsystem::Lifecycle => Some(db.jobs().rule_failure_count(
-            RuleKind::Lifecycle,
-            key,
-            q.run_id,
-        )?),
-        // A one-off row counts every failed object; the ring keeps the newest.
-        JobSubsystem::Maintenance => key
-            .parse::<i64>()
-            .ok()
-            .and_then(|id| db.jobs().run(id).ok().flatten())
-            .map(|j| j.counters.failed),
+    let total = match (total, sub.rule_kind()) {
+        (Some(total), _) => total,
+        (None, Some(kind)) => db.jobs().rule_failure_count(kind, key, q.run_id)?,
+        (None, None) => 0,
     };
-    let mut body = serde_json::json!({ "failures": failures });
-    if let Some(total) = total {
-        body["total"] = total.into();
-    }
-    Ok(Json(body))
+    Ok(Json(
+        serde_json::json!({ "failures": failures, "total": total }),
+    ))
 }
 
 /// POST /_/api/admin/jobs/:id/:action — uniform action dispatch. A 204
@@ -1064,35 +1175,134 @@ pub async fn job_action(
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         Route::LifecycleKill => {
-            let code = super::lifecycle::kill(state, name, &headers).await?;
-            Ok((
-                code,
-                Json(serde_json::json!({"killing": true, "instance_local": true})),
+            kill_run(
+                &state,
+                RuleKind::Lifecycle,
+                &name,
+                q.run_id,
+                q.instance.as_deref(),
+                &headers,
             )
-                .into_response())
+            .await
         }
         Route::ReplicationKill => {
-            let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
-            let flipped = {
-                let db = db.lock().await;
-                db.jobs()
-                    .rule_run_request_kill(RuleKind::Replication, &name)?
-            };
-            if !flipped {
-                return Err(AdminError::conflict("no running run to kill"));
-            }
-            crate::audit::audit_log("replication_kill", "admin", &name, &headers, "", "");
-            // NOTE: no sync push — job_runs is NODE-LOCAL (not in
-            // the IAM sync set), so a push cannot deliver the `cancelling` flip to
-            // a peer. Kill reaches only the instance holding the lease; true
-            // cross-instance kill is HA-roadmap work.
-            Ok((
-                StatusCode::ACCEPTED,
-                Json(serde_json::json!({"killing": true, "instance_local": true})),
+            kill_run(
+                &state,
+                RuleKind::Replication,
+                &name,
+                q.run_id,
+                q.instance.as_deref(),
+                &headers,
             )
-                .into_response())
+            .await
         }
     }
+}
+
+/// Kill run `run_id` of a rule: it stops at its next check and drops its
+/// cursor, so the next run starts from the top. The rule keeps its schedule.
+/// The id is required: a stop that arrives late must not reach a newer run.
+/// `instance` names the proxy of a `peer_runs` entry; absent: this one.
+async fn kill_run(
+    state: &Arc<AdminState>,
+    kind: RuleKind,
+    name: &str,
+    run_id: Option<i64>,
+    instance: Option<&str>,
+    headers: &HeaderMap,
+) -> Result<Response, AdminError> {
+    let run_id = run_id.ok_or_else(|| {
+        AdminError::invalid("kill needs run_id, the id of the run to stop (GET /jobs gives it)")
+    })?;
+    let in_config = {
+        let cfg = state.config.read().await;
+        match kind {
+            RuleKind::Replication => cfg.replication.rules.iter().any(|r| r.name == name),
+            RuleKind::Lifecycle => cfg.lifecycle.rules.iter().any(|r| r.name == name),
+        }
+    };
+    if !in_config {
+        return Err(AdminError::not_found("rule not found"));
+    }
+    let plane = state.job_plane()?;
+    let killed = match (instance, plane.peers.as_ref()) {
+        (None, _) => plane
+            .db
+            .lock()
+            .await
+            .jobs()
+            .rule_run_request_kill(kind, name, run_id)?,
+        (Some(i), Some(peers)) => peers
+            .kill(kind, name, i, run_id)
+            .await
+            .map_err(peers_unavailable)?,
+        (Some(_), None) => false,
+    };
+    let on = instance.map_or(String::new(), |i| format!(" on instance {i}"));
+    if !killed {
+        return Err(AdminError::conflict(format!(
+            "run {run_id} of rule '{name}' is not running{on}"
+        )));
+    }
+    let action = format!("{}_kill", kind.as_str());
+    let target = format!("{name} (run {run_id}{on})");
+    crate::audit::audit_log(&action, "admin", &target, headers, "", "");
+    let mut body = serde_json::json!({"killing": true, "run_id": run_id});
+    if let Some(i) = instance {
+        body["instance"] = i.into();
+    }
+    Ok((StatusCode::ACCEPTED, Json(body)).into_response())
+}
+
+fn peers_unavailable(e: String) -> AdminError {
+    tracing::warn!("a pause or kill did not reach the coordination bucket: {e}");
+    AdminError::unavailable(
+        "the coordination bucket did not confirm the request. It can still take effect within a \
+         minute: look at the rule before you try again. The server log has the details",
+    )
+}
+
+/// Pause or resume a rule of the live config on every proxy instance. The
+/// flag stops the scheduler and, at its next object, the run in progress.
+pub(super) async fn set_rule_paused(
+    state: &Arc<AdminState>,
+    kind: RuleKind,
+    name: &str,
+    paused: bool,
+    first_due: i64,
+    headers: &HeaderMap,
+) -> Result<StatusCode, AdminError> {
+    let plane = state.job_plane()?;
+    let local = |rev: Option<String>| async move {
+        let db = plane.db.lock().await;
+        // An apply can rename or remove the rule while this request waits.
+        let gone = matches!(&*db.live_rules.borrow(), Some(live) if !live.has(kind, name));
+        if gone {
+            return Err(AdminError::conflict(format!(
+                "rule '{name}' was renamed or removed during this request. Look at the rules, \
+                 then try again"
+            )));
+        }
+        let _ = db.jobs().rule_ensure(kind, name, first_due);
+        let now = current_unix_seconds();
+        crate::coordination::peers::set_local_pause(&db, kind, name, paused, now)?;
+        if let Some(rev) = rev {
+            db.jobs().rule_set_pause_rev(kind, name, &rev)?;
+        }
+        Ok(())
+    };
+    let does = crate::coordination::peers::local_rule(&*plane.db.lock().await, kind, name);
+    match plane.peers.as_ref() {
+        Some(peers) => peers
+            .set_pause(kind, name, paused, does, |rev| local(Some(rev)))
+            .await
+            .map_err(peers_unavailable)?,
+        None => local(None).await,
+    }?;
+    let word = if paused { "pause" } else { "resume" };
+    let action = format!("{}_{word}", kind.as_str());
+    crate::audit::audit_log(&action, "admin", name, headers, "", "");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Delete a replication/lifecycle rule: remove it from the YAML config,
@@ -1173,7 +1383,7 @@ async fn delete_rule_locked(
     headers: &HeaderMap,
     holds_rule_lease: bool,
 ) -> Result<(), AdminError> {
-    use super::config::{HeldRefusal, Internal, InternalRefusal, OnPersistError};
+    use super::config::{HeldRefusal, Internal, InternalRefusal, OnPersistError, RunningRules};
     let hold = async {
         let db = match state.jobs_db.as_ref() {
             Some(db) => Some(db.lock().await),
@@ -1194,6 +1404,7 @@ async fn delete_rule_locked(
             // diverge (a divergence would resurrect the rule on the next
             // restart).
             on_persist_error: OnPersistError::RollBack,
+            running_rules: RunningRules::CheckedByCaller,
         },
         hold,
         |cfg, (db, remaining)| {
@@ -1270,6 +1481,14 @@ async fn delete_rule_locked(
         // liveness check — no window for a run to start in between.
         |(db, remaining)| async move {
             if let Some(db) = db.as_ref() {
+                if let Some(live) = db.live_rules.borrow_mut().as_mut() {
+                    let kind = match sub {
+                        JobSubsystem::Replication => RuleKind::Replication,
+                        _ => RuleKind::Lifecycle,
+                    };
+                    live.forget(kind, name);
+                    db.pauses_settled.remove(kind, name);
+                }
                 let res = match sub {
                     JobSubsystem::Replication => {
                         db.jobs().rules_reconcile(RuleKind::Replication, &remaining)
@@ -1388,6 +1607,7 @@ mod tests {
             kind: kind.into(),
             rule: rule.map(String::from),
             origin: "run-now".into(),
+            via: None,
             bucket: if rule.is_some() { "" } else { "releases" }.into(),
             params: None,
             status,

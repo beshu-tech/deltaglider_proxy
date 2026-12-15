@@ -74,7 +74,7 @@ pub async fn pause(
     name: String,
     headers: &HeaderMap,
 ) -> Result<StatusCode, AdminError> {
-    set_paused(&state, &name, true, "lifecycle_pause", headers).await
+    set_paused(&state, &name, true, headers).await
 }
 
 /// Resume a paused lifecycle rule.
@@ -83,14 +83,13 @@ pub async fn resume(
     name: String,
     headers: &HeaderMap,
 ) -> Result<StatusCode, AdminError> {
-    set_paused(&state, &name, false, "lifecycle_resume", headers).await
+    set_paused(&state, &name, false, headers).await
 }
 
 async fn set_paused(
     state: &Arc<AdminState>,
     name: &str,
     paused: bool,
-    audit_action: &str,
     headers: &HeaderMap,
 ) -> Result<StatusCode, AdminError> {
     let tick = {
@@ -100,58 +99,8 @@ async fn set_paused(
         }
         lifecycle::scheduler::scheduler_tick(&cfg.lifecycle).as_secs() as i64
     };
-    let db = state
-        .jobs_db
-        .as_ref()
-        .ok_or_else(AdminError::no_jobs_db)?
-        .lock()
-        .await;
-    let now = lifecycle::current_unix_seconds();
-    let _ = db.jobs().rule_ensure(
-        RuleKind::Lifecycle,
-        name,
-        lifecycle::first_due_at(now, tick),
-    );
-    // The flag stops the scheduler and, at its next object, the run in progress.
-    db.jobs()
-        .rule_set_paused(RuleKind::Lifecycle, name, paused)?;
-    if !paused {
-        db.jobs()
-            .rule_due_now_if_stopped_by_pause(RuleKind::Lifecycle, name, now)?;
-    }
-    crate::audit::audit_log(audit_action, "admin", name, headers, "", "");
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Kill the run of a lifecycle rule in progress: it stops at the next
-/// object and drops its cursor, so the next run starts from the top. The
-/// rule keeps its schedule. Reaches only a run of THIS instance (the run
-/// rows are node-local), like a replication kill.
-pub async fn kill(
-    state: Arc<AdminState>,
-    name: String,
-    headers: &HeaderMap,
-) -> Result<StatusCode, AdminError> {
-    let in_config = {
-        let cfg = state.config.read().await;
-        cfg.lifecycle.rules.iter().any(|r| r.name == name)
-    };
-    if !in_config {
-        return Err(AdminError::not_found("rule not found"));
-    }
-    let killed = state
-        .jobs_db
-        .as_ref()
-        .ok_or_else(AdminError::no_jobs_db)?
-        .lock()
-        .await
-        .jobs()
-        .rule_run_request_kill(RuleKind::Lifecycle, &name)?;
-    if !killed {
-        return Err(AdminError::conflict("no running run to kill"));
-    }
-    crate::audit::audit_log("lifecycle_kill", "admin", &name, headers, "", "");
-    Ok(StatusCode::ACCEPTED)
+    let first_due = lifecycle::first_due_at(lifecycle::current_unix_seconds(), tick);
+    super::jobs::set_rule_paused(state, RuleKind::Lifecycle, name, paused, first_due, headers).await
 }
 
 /// Why run-now refuses a lifecycle rule, or `None` when it may run. Names
@@ -235,6 +184,7 @@ pub async fn run_now(
     let super::JobPlane {
         db: db_arc,
         lease: coordination,
+        ..
     } = state.job_plane()?.clone();
     let lease_owner = format!("run-now:{}", uuid::Uuid::new_v4());
     let now = lifecycle::current_unix_seconds();

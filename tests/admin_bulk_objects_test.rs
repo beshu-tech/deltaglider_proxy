@@ -1537,6 +1537,13 @@ async fn test_delete_job_cancel_compares_principals_not_names() {
         404,
         "an admin cancels any job"
     );
+    // The jobs page cancels by the job id: every admin, every job.
+    let by_job = |client: reqwest::Client| {
+        let url = format!("{ep}/_/api/admin/jobs/maintenance:{danas_job}/cancel");
+        async move { client.post(url).send().await.unwrap().status().as_u16() }
+    };
+    assert!([200, 409].contains(&by_job(admin.clone()).await));
+    assert_eq!(by_job(dana.clone()).await, 403, "a browser session may not");
 }
 
 /// A2 (#171): after a key rotation the owner of a delete job still cancels

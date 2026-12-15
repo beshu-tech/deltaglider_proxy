@@ -20,7 +20,7 @@ const row: RunEntry = {
   trigger: 'oneoff',
   status: 'completed',
   progress: { processed: 40, bytes: 1024, failed: 3, skipped: 0 },
-  last_error: "3 object(s) failed — see the job's Failures tab",
+  last_error: "3 object(s) failed; the job's failures list names them",
   detail: {},
 };
 
