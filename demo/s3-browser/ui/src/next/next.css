@@ -404,6 +404,11 @@
 .next-log__line + .next-log__line {
   border-top: 1px solid var(--kit-border);
 }
+/* The browser skips the rows far from the screen (2,000 at most); find in page and <details> still work. */
+.next-log__line {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 25px;
+}
 .next-log__summary {
   display: flex;
   align-items: baseline;
@@ -460,6 +465,9 @@
   display: block;
 }
 @media (pointer: coarse) {
+  .next-log__line {
+    contain-intrinsic-size: auto 45px;
+  }
   .next-log__summary {
     min-height: 44px;
     align-items: center;

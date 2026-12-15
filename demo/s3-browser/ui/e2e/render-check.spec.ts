@@ -2559,6 +2559,37 @@ test.describe('Request Rule Tester and System Logs', () => {
     expect.soft((await smallTouchTargets(page)).filter((t) => t.startsWith('summary ')), 'log lines, tablet').toEqual([]);
     await ctx.close();
   });
+
+  test('System Logs: of 2,000 lines the browser draws the ones near the screen, and the others stay in the page', async ({ page }) => {
+    const TOTAL = 2000;
+    const entries = Array.from({ length: TOTAL }, (_, i) => ({
+      seq: TOTAL - i,
+      ts: new Date(1_800_000_000_000 - i * 1000).toISOString(),
+      level: 'INFO',
+      target: 'deltaglider_proxy::api::handlers',
+      message: `request ${TOTAL - i} finished`,
+      fields: { bucket: 'releases', key: `app/v${i}.tar.gz` },
+    }));
+    // Only the list: the stream and the rest of the admin API stay real.
+    await page.route((url) => url.pathname === '/_/api/admin/logs', (route) =>
+      route.fulfill({ json: { entries, limit: TOTAL, truncated: false, last_seq: TOTAL, boot_id: '00000000-0000-4000-8000-000000000000' } }),
+    );
+    await signIn(page, LOGS);
+    const lines = page.getByRole('list', { name: 'Log lines' }).getByRole('listitem');
+    await expect(lines).toHaveCount(TOTAL, { timeout: 30_000 });
+    // checkVisibility with contentVisibilityAuto is false for what sits in the skipped content of a row.
+    const skipped = () => lines.evaluateAll((rows) => rows.filter((r) => !(r.firstElementChild as HTMLElement).checkVisibility({ contentVisibilityAuto: true })).length);
+    expect(await skipped(), 'rows the browser skips at the top of the list').toBeGreaterThan(TOTAL - 200);
+    // A skipped row is still in the page: its text is there for find in page, and it draws when it scrolls in.
+    const last = lines.last();
+    await expect(last).toContainText('request 1 finished');
+    await last.scrollIntoViewIfNeeded();
+    expect(await last.evaluate((r) => (r.firstElementChild as HTMLElement).checkVisibility({ contentVisibilityAuto: true }))).toBe(true);
+    expect(await skipped(), 'rows the browser skips at the bottom of the list').toBeGreaterThan(TOTAL - 200);
+    // A row opens, and its fields show.
+    await last.locator('summary').click();
+    await expect(last.getByText('key=app/v1999.tar.gz').last()).toBeVisible();
+  });
 });
 
 test.describe('Replication and Lifecycle', () => {

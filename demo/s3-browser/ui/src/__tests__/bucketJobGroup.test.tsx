@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
-import type { JobRow } from '../adminApi';
+import type { JobRow } from '../jobsView';
 import { BucketJobGroup } from '../next/BucketJobs';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
