@@ -11,22 +11,6 @@ use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{Attribute, BinOp, Expr, Pat, Token};
 
-/// Files that still hold such a bound until the sibling branch lands.
-/// Delete this constant when that branch is merged.
-const PENDING: &[&str] = &[
-    "src/api/admin/bucket_scan.rs",
-    "src/api/handlers/status.rs",
-    "src/api/s3s_hooks.rs",
-    "src/census/mod.rs",
-    "src/deltaglider/engine/ingest_tests.rs",
-    "src/deltaglider/engine/read_spool_tests.rs",
-    "src/event_delivery.rs",
-    "src/replication/event_consumer.rs",
-    "src/s3_adapter_s3s/multipart.rs",
-    "src/serve.rs",
-    "src/transfer.rs",
-];
-
 /// Allowed hits: `(file, fn name, reason)`. The aim is zero entries.
 const EXCEPTIONS: &[(&str, &str, &str)] = &[];
 
@@ -288,7 +272,7 @@ fn scan_text(rel: &str, text: &str, whole_file_is_test: bool) -> Vec<(usize, Str
     s.hits
 }
 
-/// `file:line (fn name)` for every hit under `src/`, `PENDING` and `EXCEPTIONS` not removed.
+/// `file:line (fn name)` for every hit under `src/`, `EXCEPTIONS` not removed.
 fn all_hits() -> Vec<(String, usize, String)> {
     use crate::source_scan::{out_of_line_test_modules, read, rel, rust_files};
     let files = rust_files("src");
@@ -309,10 +293,7 @@ fn no_test_asserts_an_upper_bound_on_elapsed_time() {
     let hits = all_hits();
     let bad: Vec<String> = hits
         .iter()
-        .filter(|(f, _, name)| {
-            !PENDING.contains(&f.as_str())
-                && !EXCEPTIONS.iter().any(|(ef, en, _)| ef == f && en == name)
-        })
+        .filter(|(f, _, name)| !EXCEPTIONS.iter().any(|(ef, en, _)| ef == f && en == name))
         .map(|(f, l, n)| format!("{f}:{l} in `{n}`"))
         .collect();
     assert!(
@@ -322,12 +303,6 @@ fn no_test_asserts_an_upper_bound_on_elapsed_time() {
          with a generous limit:\n{}",
         bad.join("\n")
     );
-    for p in PENDING {
-        assert!(
-            hits.iter().any(|(f, _, _)| f == p),
-            "PENDING names {p}, which has no hit: remove it"
-        );
-    }
     for (f, n, _) in EXCEPTIONS {
         assert!(
             hits.iter().any(|(hf, _, hn)| hf == f && hn == n),

@@ -273,6 +273,8 @@ Each item names the replacement. The sections below have the details.
 
 ### Fixed
 
+- **The rule editor tells the truth about a rename together with the on/off switch.** It said that the rule becomes a new one and loses its run history, and it refused the change for a paused rule. The proxy keeps the pause and the history, and the page now says so.
+- **The Logs page says that a long text is cut.** A text over 2048 bytes is cut in the log ring. The page said that lines show as the proxy wrote them.
 - **A requeued event gets all its attempts.** A requeue kept the used attempts, so one more failure failed the event again. The automatic cleanup could also delete a failed event within seconds of its last attempt, when the write that made it was older than 24 hours. The age now counts from the failure.
 - **Two admins who edit different advanced settings no longer block each other.** A change of the cache settings made the open event delivery page answer `409`. A section update of `advanced` now conflicts only when a field that it sends changed.
 - **The refusal of a private or `http://` event receiver names the destination and the right remedy.** When the change itself turned `allow_local` off, the message told the admin to turn it on.

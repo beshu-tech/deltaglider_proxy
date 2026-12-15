@@ -1107,7 +1107,9 @@ mod tests {
             conn.write_all(H2_GET_HOLD).unwrap();
             let start = Instant::now();
             let mut buf = [0u8; 1024];
-            while start.elapsed() < Duration::from_secs(5) {
+            // 25 silent reads of 200 ms: at least 5 s without a cut.
+            let mut silent = 0;
+            while silent < 25 {
                 match conn.read(&mut buf) {
                     Ok(0) => return Err(start.elapsed()),
                     Ok(_) => {}
@@ -1115,7 +1117,10 @@ mod tests {
                         if matches!(
                             e.kind(),
                             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                        ) => {}
+                        ) =>
+                    {
+                        silent += 1
+                    }
                     Err(_) => return Err(start.elapsed()),
                 }
             }
