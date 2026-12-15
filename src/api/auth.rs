@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
 /// The SigV4 replay window (`DGP_REPLAY_WINDOW_SECS`, see
 /// [`crate::config::RuntimeTuning`]), layered as an extension beside the
@@ -1031,10 +1031,13 @@ pub async fn sigv4_auth_middleware(
                 m.auth_attempts_total.with_label_values(&["failure"]).inc();
                 m.auth_failures_total.with_label_values(&[reason]).inc();
             }
-            info!(
-                "AUDIT | action=login_failed | user= | target={} | ip={} | ua={} | bucket= | path=",
-                reason, audit_ip, audit_ua
-            );
+            crate::audit::audit_event(&crate::audit::AuditEvent {
+                action: "login_failed",
+                target: reason,
+                ip: &audit_ip,
+                ua: &audit_ua,
+                ..Default::default()
+            });
         }
     };
     let record_auth_failure = {
@@ -1106,10 +1109,13 @@ pub async fn sigv4_auth_middleware(
             if let Some(m) = &metrics {
                 m.auth_failures_total.with_label_values(&["replay"]).inc();
             }
-            info!(
-                "AUDIT | action=replay_rejected | user= | target=replay | ip={} | ua={} | bucket= | path=",
-                audit_ip, audit_ua
-            );
+            crate::audit::audit_event(&crate::audit::AuditEvent {
+                action: "replay_rejected",
+                target: "replay",
+                ip: &audit_ip,
+                ua: &audit_ua,
+                ..Default::default()
+            });
         }
     };
 
@@ -1154,13 +1160,18 @@ pub async fn sigv4_auth_middleware(
         let anon_user =
             crate::admission::anonymous_principal(&snapshot, &admit.bucket, admit.grant.as_ref());
 
-        info!(
-            "AUDIT | action=public_read | user=$anonymous | bucket={} | matched_block={} | ip={} | method={}",
-            admit.bucket,
-            admit.matched_block,
-            audit_ip,
-            request.method()
-        );
+        crate::audit::audit_event(&crate::audit::AuditEvent {
+            action: "public_read",
+            user: "$anonymous",
+            ip: &audit_ip,
+            ua: &audit_ua,
+            bucket: &admit.bucket,
+            extra: &[
+                ("matched_block", &admit.matched_block.to_string()),
+                ("method", request.method().as_str()),
+            ],
+            ..Default::default()
+        });
 
         crate::iam::insert_request_principal(request.extensions_mut(), Arc::new(anon_user));
         return Ok(next.run(request).await);

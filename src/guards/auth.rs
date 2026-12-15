@@ -1339,3 +1339,30 @@ fn the_admission_verdict_guard_sees_a_call() {
     assert_eq!(n("fn f(p: &P) { p.evaluate(x); }"), 0);
     assert_eq!(n("fn f() { permissions::evaluate(p, a, b, k); }"), 0);
 }
+
+/// An audit line written by hand skips `sanitize` and never reaches the audit ring (#220 L5).
+#[test]
+fn audit_lines_are_written_only_by_the_audit_module() {
+    let needle = concat!("AUDIT", " |");
+    let offenders: Vec<String> = crate::source_scan::rust_files("src")
+        .iter()
+        .map(|p| crate::source_scan::rel(p))
+        .filter(|rel| rel != "src/audit.rs")
+        .flat_map(|rel| {
+            crate::source_scan::prod_lines(&crate::source_scan::read(&rel))
+                .into_iter()
+                .filter(|(_, l)| l.contains(needle) && !l.trim_start().starts_with("//"))
+                .map(|(n, _)| format!("{rel}:{n}"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        crate::source_scan::read("src/audit.rs").contains(needle),
+        "the guard saw the audit module's own line"
+    );
+    assert!(
+        offenders.is_empty(),
+        "write an audit entry with `crate::audit::audit_event`, not a log macro:\n{}",
+        offenders.join("\n")
+    );
+}
