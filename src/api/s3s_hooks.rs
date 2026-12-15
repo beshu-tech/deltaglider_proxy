@@ -325,24 +325,32 @@ mod tests {
         }
     }
 
-    /// Source guard: the access hook answers the recorded authorization
-    /// verdict only after it bound the identity to the key s3s verified.
+    /// Source guard, on the body of the live `check` only: nothing refuses
+    /// before `hook_verdict`, and the recorded verdict is read only there
+    /// and in the `Denied | Gates` arm, after the identity binding.
     #[test]
     fn the_authorization_verdict_is_answered_after_the_identity_is_verified() {
-        let text: String =
-            crate::source_scan::prod_lines(&crate::source_scan::read("src/api/s3s_hooks.rs"))
-                .into_iter()
-                .map(|(_, l)| format!("{l}\n"))
-                .collect();
-        let verified = text
-            .find("resolved_identity_is_verified(resolved")
-            .expect("the identity check");
-        let verdict = text
-            .find("HookVerdict::Denied\n")
-            .expect("the recorded verdict is answered");
-        assert!(
-            verified < verdict,
-            "the verdict is answered before the identity check"
+        let body = crate::source_scan::prod_fn_text("src/api/s3s_hooks.rs", "check");
+        let call = body
+            .find("hook_verdict(")
+            .expect("check calls hook_verdict");
+        let arm = body
+            .find("HookVerdict::Denied | HookVerdict::Gates")
+            .expect("the arm that answers the recorded verdict");
+        assert!(call < arm, "the arm comes before the verdict call");
+        let before_call = &body[..call];
+        for bad in ["return Err", "Err(", "AccessDenied"] {
+            assert!(
+                !before_call.contains(bad),
+                "`{bad}` before hook_verdict in check: a refusal there skips the identity binding"
+            );
+        }
+        let before_arm = &body[..arm];
+        assert_eq!(
+            before_arm.matches("denied").count(),
+            2,
+            "the recorded verdict is read before the Denied | Gates arm (only its binding and \
+             `denied.is_some()` are allowed)"
         );
     }
 

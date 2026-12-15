@@ -565,7 +565,7 @@ fn user_removals_without_lockout(src: &crate::source_scan::ast::Source) -> Vec<(
                 .iter()
                 .any(|x| x.func == c.func && x.line <= c.line && x.name == "allow_empty");
             !(call("check_lockout")
-                || call("lockout_refusal")
+                || call("config_lockout_refusal")
                 || call("import_lockout_check")
                 || allow)
         })
@@ -643,8 +643,8 @@ fn only_would_lock_out_decides_a_config_lockout() {
             })
             .collect()
     };
-    assert_eq!(callers("would_lock_out"), ["lockout_refusal"]);
-    let mut sites = callers("lockout_refusal");
+    assert_eq!(callers("would_lock_out"), ["config_lockout_refusal"]);
+    let mut sites = callers("config_lockout_refusal");
     sites.sort();
     assert_eq!(sites, ["commit_iam", "dry_run_lockout"]);
     assert_eq!(callers("dry_run_lockout"), ["dry_run_gates"]);

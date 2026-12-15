@@ -2459,6 +2459,61 @@ async fn trace_outcome_of_a_form_upload_is_the_form_handler_answer() {
     assert_outcome_is(&trace, real, "unsigned form under bootstrap credentials");
 }
 
+/// The trace endpoint refuses what it cannot judge as the live path does:
+/// `user_id` with credentials of the request, and a `form_key` that still
+/// holds the `${filename}` token (live fills it in before the key check).
+#[tokio::test]
+async fn trace_refuses_inputs_it_cannot_judge_like_live() {
+    let server = TestServer::builder().auth("T5BK", "T5BS").build().await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    let created = admin
+        .post(format!("{endpoint}/_/api/admin/users"))
+        .json(&json!({ "name": "t5b", "permissions": [{ "actions": ["*"], "resources": ["*"] }] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let id = created.json::<serde_json::Value>().await.unwrap()["id"].clone();
+    let post = |body: serde_json::Value| {
+        let admin = admin.clone();
+        let url = format!("{endpoint}/_/api/admin/config/trace");
+        async move { admin.post(url).json(&body).send().await.unwrap().status() }
+    };
+    let path = format!("/{}/k", server.bucket());
+    // Control: the same user_id with no credentials is judged.
+    assert_eq!(
+        post(json!({ "method": "GET", "path": path, "user_id": id })).await,
+        StatusCode::OK
+    );
+    let presigned = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AK%2F20260101%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Signature=00";
+    assert_eq!(
+        post(json!({ "method": "GET", "path": path, "query": presigned, "user_id": id })).await,
+        StatusCode::BAD_REQUEST,
+        "user_id + presigned query"
+    );
+    let auth = "AWS4-HMAC-SHA256 Credential=AK/20260101/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=00";
+    assert_eq!(
+        post(json!({ "method": "GET", "path": path, "headers": { "authorization": auth }, "user_id": id })).await,
+        StatusCode::BAD_REQUEST,
+        "user_id + Authorization"
+    );
+    let form = json!({ "content-type": "multipart/form-data; boundary=x" });
+    let form_path = format!("/{}", server.bucket());
+    assert_eq!(
+        post(json!({ "method": "POST", "path": form_path, "headers": form, "form_key": "up/${filename}" })).await,
+        StatusCode::BAD_REQUEST,
+        "form_key with the filename token"
+    );
+    assert_eq!(
+        post(
+            json!({ "method": "POST", "path": form_path, "headers": form, "form_key": "up/f.txt" })
+        )
+        .await,
+        StatusCode::OK
+    );
+}
+
 /// T6: a real request always has a client address; so has the trace: the
 /// one given, else the caller's.
 #[tokio::test]

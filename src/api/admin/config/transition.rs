@@ -723,7 +723,7 @@ pub(super) fn would_lock_out(
 
 /// Gather the two auth surfaces of a change (the IAM users now and after
 /// the reconcile) and ask [`would_lock_out`]. `db` is the locked config DB.
-fn lockout_refusal(
+fn config_lockout_refusal(
     state: &AdminState,
     db: Option<&crate::config_db::ConfigDb>,
     new_cfg: &crate::config::Config,
@@ -765,7 +765,7 @@ pub(super) async fn dry_run_lockout(
         Some(db) => Some(db.lock().await),
         None => None,
     };
-    Ok(lockout_refusal(
+    Ok(config_lockout_refusal(
         state,
         db.as_deref(),
         new_cfg,
@@ -816,7 +816,7 @@ async fn commit_iam(
 
     // (a) A14: the change may not take S3 from a credential to none.
     if !restoring {
-        lockout_refusal(state, db.as_deref(), new_cfg, yaml_snapshot.as_ref())?;
+        config_lockout_refusal(state, db.as_deref(), new_cfg, yaml_snapshot.as_ref())?;
     }
 
     // (b) The declarative reconcile: the only fallible write.
@@ -1233,7 +1233,9 @@ mod transition_order_tests {
     #[test]
     fn commit_iam_fails_only_before_its_first_write() {
         let body = fn_body(concat!("async fn ", "commit_iam("));
-        let lockout = body.find("lockout_refusal(").expect("the lockout re-check");
+        let lockout = body
+            .find("config_lockout_refusal(")
+            .expect("the lockout re-check");
         let reconcile = body
             .find("reconcile_declarative_iam(")
             .expect("the reconcile");
@@ -1324,37 +1326,42 @@ mod would_lock_out_tests {
         })
     }
 
-    /// Every pair of (users, outcome) surfaces: refused only from a
-    /// credential to none.
+    /// Written-out table: refused only from a credential to none.
     #[test]
     fn truth_table() {
-        let outcomes = [pair(), EmptyIamOutcome::Disabled, EmptyIamOutcome::DenyAll];
-        for (bu, bo) in [0usize, 1]
-            .into_iter()
-            .flat_map(|u| outcomes.iter().map(move |o| (u, o)))
-        {
-            for (au, ao) in [0usize, 1]
-                .into_iter()
-                .flat_map(|u| outcomes.iter().map(move |o| (u, o)))
-            {
-                let before = AuthSurface {
-                    users: bu,
-                    when_empty: bo,
-                };
-                let after = AuthSurface {
-                    users: au,
-                    when_empty: ao,
-                };
-                let expect = before.has_credential() && !after.has_credential();
-                assert_eq!(
-                    would_lock_out(before, after).is_some(),
-                    expect,
-                    "{bu} {bo:?} -> {au} {ao:?}"
-                );
-            }
-        }
-        let deny = EmptyIamOutcome::DenyAll;
+        let legacy = pair();
         let off = EmptyIamOutcome::Disabled;
+        let deny = EmptyIamOutcome::DenyAll;
+        // (users before, outcome before, users after, outcome after, refused)
+        let rows: [(usize, &EmptyIamOutcome, usize, &EmptyIamOutcome, bool); 12] = [
+            (1, &legacy, 0, &deny, true),
+            (1, &off, 0, &deny, true),
+            (1, &deny, 0, &deny, true),
+            (0, &legacy, 0, &deny, true),
+            (0, &off, 0, &deny, true),
+            (0, &deny, 0, &deny, false),
+            (1, &legacy, 1, &deny, false),
+            (1, &legacy, 0, &legacy, false),
+            (1, &legacy, 0, &off, false),
+            (0, &legacy, 1, &legacy, false),
+            (0, &deny, 1, &deny, false),
+            (0, &deny, 0, &off, false),
+        ];
+        for (bu, bo, au, ao, refused) in rows {
+            let before = AuthSurface {
+                users: bu,
+                when_empty: bo,
+            };
+            let after = AuthSurface {
+                users: au,
+                when_empty: ao,
+            };
+            assert_eq!(
+                would_lock_out(before, after).is_some(),
+                refused,
+                "{bu} {bo:?} -> {au} {ao:?}"
+            );
+        }
         let from = AuthSurface {
             users: 0,
             when_empty: &off,

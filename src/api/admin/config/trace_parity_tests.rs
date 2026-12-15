@@ -132,6 +132,7 @@ impl Drop for TrustedProxy {
 #[derive(Debug, Clone, Copy)]
 enum Signed {
     Header,
+    /// The trace endpoint cannot send this with `user_id` (400); the stage functions can.
     Presigned,
     Unsigned,
 }
@@ -308,15 +309,6 @@ fn trace_matches_live_on_the_named_cases() {
             None,
         ),
         (
-            "presigned",
-            user(true, reader.clone(), vec![]),
-            Method::GET,
-            "/bkt1/a/x",
-            Signed::Presigned,
-            office,
-            None,
-        ),
-        (
             "admin, IP in",
             user(true, ip_admin.clone(), vec![]),
             Method::PUT,
@@ -444,6 +436,8 @@ fn trace_matches_live_on_the_named_cases() {
         ),
     ];
     for (name, u, method, pq, signed, from, want) in cases {
+        // The endpoint answers 400 to `user_id` with a presigned query.
+        assert!(!matches!(signed, Signed::Presigned), "{name}");
         let (trace, live) = run_both(vec![u], vec![], method, pq, signed, from).expect(name);
         assert!(
             agrees(&trace, &live),
@@ -601,36 +595,62 @@ fn from_strategy() -> impl Strategy<Value = From> {
     ]
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(300))]
-    /// trace == live over (user, request, signature, IP).
-    #[test]
-    fn trace_equals_the_live_router(
-        own in prop::collection::vec(rule_strategy(), 0..4),
-        from_group in prop::collection::vec(rule_strategy(), 0..3),
-        in_group in any::<bool>(),
-        enabled in prop::bool::weighted(0.85),
-        (method, pq) in request_strategy(),
-        signed in signed_strategy(),
-        from in from_strategy(),
-    ) {
-        let _trust = TrustedProxy::install();
-        let groups = if in_group { vec![7] } else { vec![] };
-        if let Some((trace, live)) = run_both(
-            vec![user(enabled, own, groups)],
-            vec![group(from_group)],
-            method.clone(),
-            &pq,
-            signed,
-            from,
-        ) {
-            prop_assert!(
-                agrees(&trace, &live),
-                "{} {} {:?} from {:?}: trace {:?}, live {:?}",
-                method, pq, signed, from, trace, live
-            );
-        }
-    }
+const CASES: u32 = 300;
+
+/// trace == live over (user, request, signature, IP). A case that does not
+/// build is skipped, so the test counts the cases that ran and needs most of them.
+#[test]
+fn trace_equals_the_live_router() {
+    let ran = std::cell::Cell::new(0u32);
+    let config = ProptestConfig {
+        source_file: Some(file!()),
+        ..ProptestConfig::with_cases(CASES)
+    };
+    let mut runner = proptest::test_runner::TestRunner::new(config);
+    let strategy = (
+        prop::collection::vec(rule_strategy(), 0..4),
+        prop::collection::vec(rule_strategy(), 0..3),
+        any::<bool>(),
+        prop::bool::weighted(0.85),
+        request_strategy(),
+        signed_strategy(),
+        from_strategy(),
+    );
+    runner
+        .run(
+            &strategy,
+            |(own, from_group, in_group, enabled, (method, pq), signed, from)| {
+                let _trust = TrustedProxy::install();
+                let groups = if in_group { vec![7] } else { vec![] };
+                if let Some((trace, live)) = run_both(
+                    vec![user(enabled, own, groups)],
+                    vec![group(from_group)],
+                    method.clone(),
+                    &pq,
+                    signed,
+                    from,
+                ) {
+                    ran.set(ran.get() + 1);
+                    prop_assert!(
+                        agrees(&trace, &live),
+                        "{} {} {:?} from {:?}: trace {:?}, live {:?}",
+                        method,
+                        pq,
+                        signed,
+                        from,
+                        trace,
+                        live
+                    );
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(
+        ran.get() >= CASES * 9 / 10,
+        "only {} of {CASES} cases built a request",
+        ran.get()
+    );
 }
 
 /// The parity check fails on a trace that disagrees with the live answer.

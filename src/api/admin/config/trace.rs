@@ -566,6 +566,17 @@ fn signed_by(access_key: &str, headers: &axum::http::HeaderMap) -> axum::http::H
     axum::http::HeaderValue::from_str(&text).unwrap_or(axum::http::HeaderValue::from_static(""))
 }
 
+/// The live form handler substitutes `${filename}` before it checks the key,
+/// so the trace needs the final key.
+fn check_form_key(form_key: Option<&str>) -> Result<(), super::super::AdminError> {
+    if form_key.is_some_and(|k| k.contains("${filename}")) {
+        return Err(invalid(
+            "form_key contains ${filename}: give the final object key, with the file name filled in",
+        ));
+    }
+    Ok(())
+}
+
 /// `POST /_/api/admin/config/trace`: follow a synthetic request through
 /// the live path's stage functions (`trace_outcome`).
 pub async fn trace_config(
@@ -577,6 +588,7 @@ pub async fn trace_config(
     let method = axum::http::Method::from_bytes(body.method.to_ascii_uppercase().as_bytes())
         .map_err(|_| invalid("method is not an HTTP method"))?;
     let uri = trace_uri(&body.path, body.query.as_deref())?;
+    check_form_key(body.form_key.as_ref().map(|k| k.as_str()))?;
     let mut request_headers = trace_headers(&body.headers)?;
     // The live path always has a client address.
     let client_ip = trace_source_ip(body.source_ip, &headers, peer.map(|p| p.0 .0.ip()));
@@ -771,6 +783,15 @@ pub async fn trace_config_get(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The live form handler substitutes `${filename}` before it judges the key.
+    #[test]
+    fn a_form_key_with_the_filename_token_is_refused() {
+        assert!(check_form_key(None).is_ok());
+        assert!(check_form_key(Some("uploads/a.txt")).is_ok());
+        assert!(check_form_key(Some("uploads/${filename}")).is_err());
+        assert!(check_form_key(Some("${filename}")).is_err());
+    }
 
     /// T1 (#220): a trace signed by a user carries its credential, so an
     /// allow-anonymous block never takes it, also on a public prefix.
