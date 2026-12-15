@@ -21,11 +21,21 @@ export function fact(says: string, ...cites: Cite[]): ServerFact {
 const RUST_SRC = new URL('../../../../../src/', import.meta.url).pathname;
 const readRust = (file: string) => readFileSync(join(RUST_SRC, file), 'utf8');
 
-/** The code of the file above its first `#[cfg(test)] mod`, with the comment lines taken out. */
+/** The code of the file without its comment lines and its `#[cfg(test)] mod x { .. }` blocks (rustfmt closes a block at its own indent). */
 function codeOf(source: string): string {
+  const code: string[] = [];
+  let close: string | null = null;
   const lines = source.split('\n');
-  const tests = lines.findIndex((l, i) => /^\s*#\[cfg\(test\)\]/.test(l) && /^\s*(pub(\([a-z]+\))? )?mod \w+\s*\{/.test(lines[i + 1] ?? ''));
-  return (tests < 0 ? lines : lines.slice(0, tests)).filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  for (const [i, line] of lines.entries()) {
+    if (close !== null) {
+      if (line === close) close = null;
+      continue;
+    }
+    const mod = /^(\s*)(pub(\([a-z]+\))? )?mod \w+\s*\{$/.exec(line);
+    if (mod && /^\s*#\[cfg\(test\)\]/.test(lines[i - 1] ?? '')) close = `${mod[1]}}`;
+    else if (!/^\s*\/\//.test(line)) code.push(line);
+  }
+  return code.join('\n');
 }
 
 /** What is wrong with the cites of `facts`; empty when every token holds. `read` is for the test of this helper. */

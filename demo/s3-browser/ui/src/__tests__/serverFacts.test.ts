@@ -15,7 +15,14 @@ const SOURCE = [
   'fn a_test_helper_before_the_module() {}',
   'let kept_after_a_cfg_test_item = 1;',
   '#[cfg(test)]',
-  'mod tests { let t = only_in_the_tests(); }',
+  'pub(crate) mod test_clock {',
+  '    fn skew() { only_in_the_tests(); }',
+  '}',
+  'let kept_after_a_test_module = 1;',
+  '#[cfg(test)]',
+  'mod tests {',
+  '    fn t() { only_in_the_tests(); }',
+  '}',
 ].join('\n');
 const read = (file: string) => {
   if (file === 'a.rs') return SOURCE;
@@ -36,7 +43,10 @@ describe('citeProblems', () => {
   test('a cfg(test) item that is not a module does not end the code', () => {
     expect(problems(['a.rs', 'kept_after_a_cfg_test_item'])).toEqual([]);
   });
-  test('a token in the test module only fails', () => {
+  test('a test module in the middle does not end the code', () => {
+    expect(problems(['a.rs', 'kept_after_a_test_module'])).toEqual([]);
+  });
+  test('a token in the test modules only fails', () => {
     expect(problems(['a.rs', 'only_in_the_tests'])).toEqual([expect.stringContaining('not in the code')]);
   });
   test(`a token in more than ${MAX_TOKEN_HITS} places fails`, () => {
