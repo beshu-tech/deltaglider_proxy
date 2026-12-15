@@ -268,14 +268,19 @@ pub fn log_matches(entry: &LogEntry, query: &LogQuery) -> bool {
         if !q.is_empty() {
             let needle = q.to_ascii_lowercase();
             // The message first: the fields are serialized only when it misses.
-            if entry.message.to_ascii_lowercase().contains(&needle) {
+            if contains_lowercase(&entry.message, &needle) {
                 return true;
             }
             let fields = serde_json::to_string(&entry.fields).unwrap_or_default();
-            return fields.to_ascii_lowercase().contains(&needle);
+            return contains_lowercase(&fields, &needle);
         }
     }
     true
+}
+
+/// Whether `text`, in lowercase, holds `needle` (already lowercase).
+fn contains_lowercase(text: &str, needle: &str) -> bool {
+    text.to_ascii_lowercase().contains(needle)
 }
 
 /// The answer of a backlog request.

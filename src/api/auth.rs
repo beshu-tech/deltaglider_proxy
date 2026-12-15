@@ -33,6 +33,9 @@ use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use tracing::{debug, warn};
 
+/// The metric label and audit target of a replayed request.
+const REPLAY_REASON: &str = "replay";
+
 /// The SigV4 replay window (`DGP_REPLAY_WINDOW_SECS`, see
 /// [`crate::config::RuntimeTuning`]), layered as an extension beside the
 /// [`ReplayCache`]. The default and its reason live on
@@ -1108,12 +1111,14 @@ pub async fn sigv4_auth_middleware(
         let audit_ua = audit_ua.clone();
         move || {
             if let Some(m) = &metrics {
-                m.auth_failures_total.with_label_values(&["replay"]).inc();
+                m.auth_failures_total
+                    .with_label_values(&[REPLAY_REASON])
+                    .inc();
             }
             crate::audit::audit_event(&crate::audit::AuditEvent {
                 class: crate::audit::AuditClass::Traffic,
                 action: "replay_rejected",
-                target: "replay",
+                target: REPLAY_REASON,
                 ip: &audit_ip,
                 ua: &audit_ua,
                 ..Default::default()
