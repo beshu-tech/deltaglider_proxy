@@ -729,7 +729,7 @@ mod tests {
                 "fake",
                 &group,
                 &Default::default(),
-                std::time::Duration::from_secs(2),
+                std::time::Duration::from_secs(5),
             ),
         )
         .await
@@ -741,6 +741,28 @@ mod tests {
         // Stage 2 was cut: not proven.
         let profile = super::super::if_match::lookup_for(&group.backend).unwrap();
         assert_eq!(profile.conditional_complete, None);
+    }
+
+    /// Both stages end at the same `deadline`: a fresh one for stage 2 would
+    /// let the probe run for twice its budget.
+    #[test]
+    fn both_probe_stages_share_one_deadline() {
+        let src = crate::source_scan::ast::src()
+            .iter()
+            .find(|s| s.rel == "src/coordination/capability.rs")
+            .unwrap();
+        let here = |func| src.fn_name(func) == "establish_backend_verdict_within";
+        let cuts: Vec<_> = src
+            .prod
+            .calls
+            .iter()
+            .filter(|c| here(c.func) && c.segs.last().is_some_and(|s| s.starts_with("timeout")))
+            .map(|c| c.arg_idents[0].as_deref())
+            .collect();
+        assert_eq!(cuts, [Some("deadline"); 2]);
+        let set = src.prod.bindings.iter();
+        let set = set.filter(|b| here(b.func) && b.name == "deadline").count();
+        assert_eq!(set, 1, "the deadline is set once");
     }
 
     /// `Unknown` never replaces a proven verdict of the same definition.
