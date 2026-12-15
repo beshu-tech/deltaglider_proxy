@@ -292,14 +292,10 @@ async fn the_first_snapshot_is_kept_after_one_pass() {
             measure(&st, &spec("", true, Duration::from_secs(600)), |_, _| {}).await
         })
     };
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    while census.snapshot("b", "").unwrap().is_none() {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "no snapshot after the first pass"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::test_wait::until("a snapshot after the first pass", || {
+        census.snapshot("b", "").unwrap().is_some()
+    })
+    .await;
     assert_eq!(scope_lists(&fake).len(), 1, "more than one listing");
     assert!(!task.is_finished(), "the task is waiting for the writes");
     task.abort();

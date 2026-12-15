@@ -838,14 +838,13 @@ mod tests {
     /// Poll `done` until it holds or `secs` pass (no fixed yield count: a
     /// loaded host can need many more turns).
     async fn within(secs: u64, mut done: impl FnMut() -> bool) -> bool {
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
-        while tokio::time::Instant::now() < deadline {
-            if done() {
-                return true;
+        let waited = tokio::time::timeout(std::time::Duration::from_secs(secs), async {
+            while !done() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        done()
+        })
+        .await;
+        waited.is_ok()
     }
 
     /// A client that goes away stops the producer at once, also when it

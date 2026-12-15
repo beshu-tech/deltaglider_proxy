@@ -1081,7 +1081,13 @@ mod tests {
         // The stall watchdog rests on ProgressClock: after a tick, stalled_for
         // starts climbing; another tick resets it.
         let clock = ProgressClock::new();
+        let mark = || {
+            clock
+                .last_progress
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
         clock.tick();
+        let first = mark();
         std::thread::sleep(Duration::from_millis(30));
         let stalled = clock.stalled_for();
         assert!(
@@ -1089,8 +1095,15 @@ mod tests {
             "stall should accrue after a tick: {stalled:?}"
         );
         clock.tick();
+        // The stall counts from the new mark: the mark moved by the whole sleep,
+        // and the stall cannot be longer than the time since the mark.
+        let second = mark();
         assert!(
-            clock.stalled_for() < Duration::from_millis(20),
+            second - first >= Duration::from_millis(20).as_nanos() as u64,
+            "a fresh tick moves the mark"
+        );
+        assert!(
+            clock.stalled_for() <= clock.total_elapsed() - Duration::from_nanos(second),
             "a fresh tick resets the stall window"
         );
     }

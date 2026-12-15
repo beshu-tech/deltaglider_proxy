@@ -3586,18 +3586,11 @@ mod tests {
             10,
         );
         assert!(fake.cut_at(run, |r| r.starts_with("DELETE /b/run/")).await);
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
+        crate::test_wait::until_async("the deleted key got its event", || async {
             crate::event_outbox::flush_appends(&db).await;
-            if db.lock().await.event_outbox_count(None).unwrap() > 0 {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the deleted key lost its event"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+            db.lock().await.event_outbox_count(None).unwrap() > 0
+        })
+        .await;
         tokio::time::sleep(std::time::Duration::from_millis(600)).await;
         crate::event_outbox::flush_appends(&db).await;
         let rows = db.lock().await.event_outbox_since(0, 10).unwrap();

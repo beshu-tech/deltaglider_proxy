@@ -228,16 +228,15 @@ async fn a_thousand_parallel_bodies_stay_inside_the_ram_budget() {
 async fn a_small_body_never_queues_for_the_spool() {
     let rig = Rig::new(MemoryBudget::new(0)).await;
     let hog = rig.engine.spool.acquire(SPOOL_MIB * MIB).await.unwrap();
-    let started = std::time::Instant::now();
-    let err = rig.ingest(chunks(b"tiny", 4), plan(4)).await.unwrap_err();
+    // A refusal at once is ready on the first poll; a queued body would be pending.
+    let err = futures::FutureExt::now_or_never(rig.ingest(chunks(b"tiny", 4), plan(4)))
+        .expect("the small body queued for the spool")
+        .unwrap_err();
     assert!(
         matches!(err, IngestError::Engine(EngineError::Overloaded(_))),
         "{err:?}"
     );
-    assert!(
-        started.elapsed() < std::time::Duration::from_millis(500),
-        "it waited"
-    );
+    assert_eq!(rig.engine.spool.waiters(), 0, "it left no waiter");
     drop(hog);
     rig.assert_restored("after a refused small body");
 }

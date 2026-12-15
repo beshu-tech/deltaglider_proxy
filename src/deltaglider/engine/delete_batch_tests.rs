@@ -227,11 +227,7 @@ async fn the_post_commit_step_of_a_key_survives_a_cut_caller() {
         .await;
     assert!(cut, "the batch was cut in its first DELETE");
 
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-    while seen.lock().is_empty() {
-        assert!(tokio::time::Instant::now() < deadline, "the step was lost");
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    crate::test_wait::until("the step was kept", || !seen.lock().is_empty()).await;
     tokio::time::sleep(std::time::Duration::from_millis(600)).await;
     assert_eq!(seen.lock().clone(), vec![keys[0].clone()]);
 }

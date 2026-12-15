@@ -737,6 +737,25 @@ impl MultipartStore {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Test-only: run `f` with the `uploads` write lock held.
+    #[cfg(test)]
+    pub(crate) fn with_uploads_write_locked<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _held = self.uploads.write();
+        f()
+    }
+
+    /// Test-only: the size of the relay file of a part, once it exists.
+    #[cfg(test)]
+    pub(crate) fn relay_part_len(&self, upload_id: &str, part_number: u32) -> Option<u64> {
+        let prefix = format!("part-{part_number:05}-");
+        fs::read_dir(self.relay_dir_for_upload(upload_id))
+            .ok()?
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+            .and_then(|e| e.metadata().ok())
+            .map(|m| m.len())
+    }
+
     /// The spool the relay parts live in.
     pub fn spool(&self) -> &SpoolDir {
         &self.spool

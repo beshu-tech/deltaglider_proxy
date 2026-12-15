@@ -434,10 +434,12 @@ mod supervisor_tests {
                 }
             }
         });
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while ticks.load(Ordering::SeqCst) < 3 && std::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        let _ = tokio::time::timeout(Duration::from_secs(30), async {
+            while ticks.load(Ordering::SeqCst) < 3 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
         task.abort();
         let _ = task.await;
         let after = ticks.load(Ordering::SeqCst);

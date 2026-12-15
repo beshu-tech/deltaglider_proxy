@@ -3114,16 +3114,14 @@ storage:
         let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         let fake = f.fake.clone();
         let watch = async {
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-            let mut seen = false;
-            while !seen && tokio::time::Instant::now() < deadline {
-                seen = gate.inflight_writes("dst") > 0
+            let seen = crate::test_wait::within(|| {
+                gate.inflight_writes("dst") > 0
                     && fake
                         .requests()
                         .iter()
-                        .any(|r| ops.iter().any(|op| r.starts_with(&format!("{op} /dst/"))));
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
+                        .any(|r| ops.iter().any(|op| r.starts_with(&format!("{op} /dst/"))))
+            })
+            .await;
             fake.release_stalls();
             seen
         };
@@ -3184,28 +3182,22 @@ storage:
         f.fake.stall("PUT", "dst/");
         f.fake.stall("COPY", "dst/");
         let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
-        let started = std::time::Instant::now();
         tokio::time::timeout(
-            std::time::Duration::from_secs(10),
+            std::time::Duration::from_secs(30),
             f.drain_gated(None, &gate),
         )
         .await
         .expect("a copy that never ends held the drain past its object timeout");
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
         assert!(
             gate.inflight_writes("dst") > 0,
             "the count ended while the commit was still pending"
         );
         assert_eq!(f.cursor().await, 0, "the event is held for a retry");
         f.fake.release_stalls();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while gate.inflight_writes("dst") > 0 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the count outlived the commit"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        crate::test_wait::until("the count ended with the commit", || {
+            gate.inflight_writes("dst") == 0
+        })
+        .await;
     }
 
     /// Mirror deletes work at level critical: an event DELETE is admitted as

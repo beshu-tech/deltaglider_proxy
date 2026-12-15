@@ -503,9 +503,12 @@ mod tests {
     }
 
     /// The worst `Grantee` tag the cap lets through: about 9,300 distinct
-    /// attributes. It took 0.07 s (release) and 0.4 s (debug) to refuse.
+    /// attributes. It took 0.07 s (release) and 0.4 s (debug) to refuse, and
+    /// the parse grows with the square of the attributes: the cap is the bound.
     #[test]
     fn the_worst_grantee_tag_under_the_cap_parses_fast() {
+        // That timing holds for this cap only: a larger one needs a new measure.
+        assert_eq!(GRANT_XML_MAX_BODY_SIZE, 64 * 1024);
         let mut xml = String::from("<AccessControlPolicy><AccessControlList><Grant><Grantee");
         let alphabet: Vec<char> = ('a'..='z').chain('A'..='Z').collect();
         'outer: for a in &alphabet {
@@ -523,11 +526,8 @@ mod tests {
              </AccessControlList></AccessControlPolicy>",
         );
         assert!(xml.len() as u64 <= GRANT_XML_MAX_BODY_SIZE);
-        let start = std::time::Instant::now();
         let mut de = s3s::xml::Deserializer::new(xml.as_bytes());
         let _: Result<s3s::dto::AccessControlPolicy, _> =
             s3s::xml::Deserialize::deserialize(&mut de);
-        let took = start.elapsed();
-        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
     }
 }

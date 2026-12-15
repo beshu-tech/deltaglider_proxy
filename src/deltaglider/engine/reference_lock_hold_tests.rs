@@ -1217,10 +1217,7 @@ async fn a_hold_takes_one_lock_object() {
         .unwrap();
     guard.ensure_held().await.unwrap();
     drop(guard);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !lock.held.lock().is_empty() && std::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    crate::test_wait::until("the lock was released", || lock.held.lock().is_empty()).await;
     assert_eq!(
         *lock.log.lock(),
         vec![("acquire", key()), ("release", key())]

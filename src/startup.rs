@@ -2786,10 +2786,12 @@ mod tests {
                 }
             },
         );
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while runs.load(Ordering::SeqCst) < 3 && std::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        let _ = tokio::time::timeout(Duration::from_secs(30), async {
+            while runs.load(Ordering::SeqCst) < 3 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
         assert!(
             runs.load(Ordering::SeqCst) >= 3,
             "later ticks must still run after a panicking tick (got {})",

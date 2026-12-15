@@ -44,10 +44,31 @@ use serde::{Deserialize, Serialize};
 use super::{ConfigDbError, JobsDb};
 
 pub fn current_unix_seconds() -> i64 {
-    std::time::SystemTime::now()
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+        .unwrap_or(0);
+    #[cfg(test)]
+    let now = now + test_clock::skew();
+    now
+}
+
+/// Test seam: a test moves the clock of the job plane forward on ITS thread
+/// (a test runs on one thread), so a lease or a wait ends with no sleep.
+#[cfg(test)]
+pub(crate) mod test_clock {
+    thread_local! {
+        static SKEW: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    }
+
+    pub(crate) fn skew() -> i64 {
+        SKEW.with(|s| s.get())
+    }
+
+    /// Move this thread's job-plane clock forward by `secs`.
+    pub(crate) fn advance(secs: i64) {
+        SKEW.with(|s| s.set(s.get() + secs));
+    }
 }
 
 /// The job store of a jobs DB: `db.jobs()`.

@@ -708,14 +708,13 @@ fn the_idle_wait_is_half_a_ttl_or_the_next_due_row() {
 
 /// Wait (up to `secs`) until job `id` settles; its row.
 async fn settled(db: &Arc<Mutex<JobsDb>>, id: i64, secs: u64) -> JobRun {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
-    loop {
-        let row = db.lock().await.jobs().run(id).unwrap().unwrap();
-        if row.status == "completed" || tokio::time::Instant::now() >= deadline {
-            return row;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(secs), async {
+        while db.lock().await.jobs().run(id).unwrap().unwrap().status != "completed" {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    })
+    .await;
+    db.lock().await.jobs().run(id).unwrap().unwrap()
 }
 
 /// P6.6: the worker drains the queue when it starts (a job that the
@@ -940,12 +939,15 @@ async fn keep_the_write_gate(e: &Env) {
 /// A re-encrypt (legacy rows have no conditional writes: they gate their
 /// bucket) that finds the disk of its bucket full waits, with its mark on the
 /// gate: a delete into the bucket passes meanwhile; the wait goes on while the
-/// disk stays full; and when it ends, ON THE REAL CLOCK (the row is claimed
-/// after its wait has passed, so the mark has expired by then), a delete that
-/// the wait admitted and that is still running holds the job: the job does not
-/// run before it ends. No restart, no faked `now`.
+/// disk stays full; and when it ends, on the clock of the job plane (the row
+/// is claimed after its wait has passed, so the mark has expired by then), a
+/// delete that the wait admitted and that is still running holds the job: the
+/// job does not run before it ends. The wait is an hour of that clock; the test
+/// moves the clock past it, so no host speed decides.
 #[tokio::test]
-async fn a_reencrypt_that_waits_for_disk_resumes_on_the_real_clock_and_drains_the_deletes() {
+async fn a_reencrypt_that_waits_for_disk_resumes_when_its_wait_ends_and_drains_the_deletes() {
+    use crate::config_db::job_store::test_clock::advance;
+    const WAIT: i64 = 3600;
     let e = env_own_spool(4).await;
     keep_the_write_gate(&e).await;
     let watch = watch_with(&e.state, 3);
@@ -964,7 +966,7 @@ async fn a_reencrypt_that_waits_for_disk_resumes_on_the_real_clock_and_drains_th
     let job = e.claim().await.unwrap();
     let id = job.id;
     gate.sync_from(&*e.db.lock().await);
-    e.run_waiting(job, 1).await;
+    e.run_waiting(job, WAIT).await;
     let r = row(id).await;
     assert_eq!(r.status, "queued", "{r:?}");
     assert!(
@@ -987,16 +989,15 @@ async fn a_reencrypt_that_waits_for_disk_resumes_on_the_real_clock_and_drains_th
     );
     assert_eq!(gate.write_blocked("b"), None, "a delete job passes");
 
-    // The wait ends on the real clock: the claim finds the row only now, and
-    // the mark has expired. Still critical: the job waits on, the mark is
-    // renewed.
+    // The wait ends: the claim finds the row only now, and the mark has
+    // expired. Still critical: the job waits on, the mark is renewed.
     assert!(e.claim().await.is_none(), "claimed before its wait ended");
-    tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+    advance(WAIT + 1);
     assert!(!gate.is_disk_deferred(id), "the mark expired with the wait");
     assert!(gate.has_disk_mark(id), "but the job's mark is still there");
     let job = e.claim().await.expect("claimable once its wait is over");
     gate.sync_from(&*e.db.lock().await);
-    e.run_waiting(job, 1).await;
+    e.run_waiting(job, WAIT).await;
     assert_eq!(row(id).await.status, "queued");
     assert!(
         gate.is_disk_deferred(id),
@@ -1006,13 +1007,13 @@ async fn a_reencrypt_that_waits_for_disk_resumes_on_the_real_clock_and_drains_th
     // Space again. A delete that the wait admitted is STILL RUNNING when the
     // wait ends: the job must not run before it is over.
     set_free(&watch, 50);
-    tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+    advance(WAIT + 1);
     let in_flight_delete = gate.begin_write("b");
     let job = e.claim().await.expect("claimable");
     gate.sync_from(&*e.db.lock().await);
     let finished = std::sync::atomic::AtomicBool::new(false);
     let run = async {
-        e.run_waiting(job, 1).await;
+        e.run_waiting(job, WAIT).await;
         finished.store(true, std::sync::atomic::Ordering::SeqCst);
     };
     let release = async {
@@ -1039,6 +1040,8 @@ async fn a_reencrypt_that_waits_for_disk_resumes_on_the_real_clock_and_drains_th
 /// would wait up to the request timeout and then fail the job).
 #[tokio::test]
 async fn a_reencrypt_without_the_write_gate_sets_no_mark_and_never_drains() {
+    use crate::config_db::job_store::test_clock::advance;
+    const WAIT: i64 = 3600;
     let e = env_own_spool(4).await;
     let watch = watch_with(&e.state, 3);
     e.state
@@ -1062,7 +1065,7 @@ async fn a_reencrypt_without_the_write_gate_sets_no_mark_and_never_drains() {
         gate.sync_from(&db);
     }
     assert!(!gate.arms_job(id), "a conditional job holds no bucket");
-    e.run_waiting(job, 1).await;
+    e.run_waiting(job, WAIT).await;
     let r = row(id).await;
     assert_eq!(r.status, "queued");
     assert!(
@@ -1074,11 +1077,12 @@ async fn a_reencrypt_without_the_write_gate_sets_no_mark_and_never_drains() {
 
     // Space again, and a client write in flight at the resume.
     set_free(&watch, 50);
-    tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+    advance(WAIT + 1);
     let client_write = gate.begin_write("b");
     let job = e.claim().await.expect("claimable");
     gate.sync_from(&*e.db.lock().await);
-    tokio::time::timeout(std::time::Duration::from_secs(5), e.run_waiting(job, 1))
+    // A resume that drained would wait for the request timeout (30 min).
+    tokio::time::timeout(std::time::Duration::from_secs(30), e.run_waiting(job, WAIT))
         .await
         .expect("the resume waited for a client write that the job does not gate");
     drop(client_write);

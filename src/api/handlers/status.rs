@@ -1833,19 +1833,23 @@ mod readiness_tests {
         let took = started.elapsed();
         assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!((body.config_db, body.jobs_db), ("locked", "locked"));
-        assert!(
-            took < CONFIG_DB_READY_WAIT * 3 / 2,
-            "the two waits ran one after the other: {took:?}"
+        assert_eq!(
+            took, CONFIG_DB_READY_WAIT,
+            "the two waits ran one after the other"
         );
     }
 
     /// A check that misses the deadline counts as failed.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_check_past_the_deadline_is_failed() {
         let hung = std::future::pending::<bool>();
-        let started = std::time::Instant::now();
-        assert!(!within_ready_deadline(hung, false).await);
-        assert!(started.elapsed() < READY_DEADLINE * 2);
+        let started = tokio::time::Instant::now();
+        // Virtual time: an unbounded check ends here at ten deadlines, not never.
+        let failed = tokio::time::timeout(READY_DEADLINE * 10, within_ready_deadline(hung, false))
+            .await
+            .expect("the check was not bounded");
+        assert!(!failed);
+        assert_eq!(started.elapsed(), READY_DEADLINE);
         assert!(within_ready_deadline(async { true }, false).await);
     }
 

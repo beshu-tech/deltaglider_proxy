@@ -442,23 +442,14 @@ mod tests {
             .unwrap()
     }
 
-    /// The rule's newest run once it settled. The wall-clock bound only
-    /// stops a hang; no assertion reads the time.
+    /// The rule's newest run once it settled.
     async fn settled_run(env: &Env, rule: &str) -> crate::config_db::job_store::JobRun {
-        let hang = std::time::Instant::now() + Duration::from_secs(120);
-        loop {
-            if let Some(run) = latest_run(env, rule)
+        crate::test_wait::some_async("the run settled", || async {
+            latest_run(env, rule)
                 .await
                 .filter(|r| r.status.is_terminal())
-            {
-                return run;
-            }
-            assert!(
-                std::time::Instant::now() < hang,
-                "hang: the run never settled"
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        })
+        .await
     }
 
     /// Make `rule` due now (a rule the scheduler has not seen yet is due

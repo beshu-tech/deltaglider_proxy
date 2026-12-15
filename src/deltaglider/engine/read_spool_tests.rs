@@ -55,6 +55,16 @@ async fn engine_with_spool(
     range_ttl_secs: u64,
     make: impl FnOnce(std::path::PathBuf) -> crate::deltaglider::spool::SpoolDir,
 ) -> (tempfile::TempDir, Arc<DynEngine>, Faults) {
+    engine_with_acquire_timeout(threshold, range_ttl_secs, 5, make).await
+}
+
+/// [`engine_with_spool`] where a spool acquire waits `acquire_secs`.
+async fn engine_with_acquire_timeout(
+    threshold: u64,
+    range_ttl_secs: u64,
+    acquire_secs: u64,
+    make: impl FnOnce(std::path::PathBuf) -> crate::deltaglider::spool::SpoolDir,
+) -> (tempfile::TempDir, Arc<DynEngine>, Faults) {
     let dir = tempfile::tempdir().unwrap();
     let faulty = FaultyFs::new(
         FilesystemBackend::new(dir.path().join("data"))
@@ -65,7 +75,7 @@ async fn engine_with_spool(
     let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(faulty);
     let mut config = Config::default();
     config.tuning.spool_threshold_bytes = Some(threshold);
-    config.tuning.spool_acquire_timeout_secs = 5;
+    config.tuning.spool_acquire_timeout_secs = acquire_secs;
     config.range_spool_ttl_secs = range_ttl_secs;
     let mut engine = DeltaGliderEngine::new_with_backend(Arc::new(backend), &config, None);
     engine.spool = Arc::new(make(dir.path().join("spool")));
@@ -492,7 +502,7 @@ async fn a_reference_fill_never_waits_for_budget_inside_the_slot() {
             sha,
         );
         let joined = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
+            std::time::Duration::from_secs(30),
             engine.range_spools.get_or_fill(key, || async {
                 Err::<crate::deltaglider::spool::Spool, _>("the holder's own fill")
             }),
@@ -505,6 +515,16 @@ async fn a_reference_fill_never_waits_for_budget_inside_the_slot() {
         drop(full);
         let (got, _) = get.await.unwrap().unwrap();
         assert_eq!(got, body);
+    })
+    .await
+}
+
+/// [`engine_with`] (threshold 1 KiB, no range TTL) whose acquire waits an hour.
+async fn engine_with_never_timing_out(
+    spool_mib: u64,
+) -> (tempfile::TempDir, Arc<DynEngine>, Faults) {
+    engine_with_acquire_timeout(1024, 0, 3600, |dir| {
+        crate::deltaglider::spool::SpoolDir::new(dir, spool_mib * MIB).unwrap()
     })
     .await
 }
@@ -537,25 +557,24 @@ fn copy_request<'a>(source_key: &'a str) -> crate::transfer::ObjectTransferReque
 async fn a_copy_that_holds_its_source_spool_never_waits_for_more() {
     crate::deltaglider::spool::as_background(async {
         // Source 2 MiB + destination 2 MiB > a 3 MiB spool.
-        let (_dir, engine, _) = engine_with(1024, 3, 0).await;
+        let (_dir, engine, _) = engine_with_never_timing_out(3).await;
         let body = noise(12, 2 * MIB as usize);
         legacy_reference(&engine, "a.zip", &body, &body).await;
-        let started = std::time::Instant::now();
-        let err = crate::transfer::copy_object_with_retries(&engine, copy_request("rel/a.zip"))
-            .await
-            .expect_err("the copy cannot fit the spool");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "the copy waited {:?} for spool budget: {err}",
-            started.elapsed()
-        );
+        // A copy that waited would stay until the hour-long acquire timeout.
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            crate::transfer::copy_object_with_retries(&engine, copy_request("rel/a.zip")),
+        )
+        .await
+        .expect("the copy waited for spool budget")
+        .expect_err("the copy cannot fit the spool");
         assert!(err.to_string().contains("Object too large"), "{err}");
         assert_eq!(engine.spool.free_mib(), 3);
 
         // Another holder (the stream of a concurrent copy of another source)
         // holds 2 MiB of a 4 MiB spool: the copy holds its source's 2 MiB and
         // finds nothing left for its destination.
-        let (_dir, engine, _) = engine_with(1024, 4, 0).await;
+        let (_dir, engine, _) = engine_with_never_timing_out(4).await;
         legacy_reference(&engine, "a.zip", &body, &body).await;
         let other = noise(13, 2 * MIB as usize);
         let meta = crate::types::FileMetadata::new_reference(
@@ -587,15 +606,14 @@ async fn a_copy_that_holds_its_source_spool_never_waits_for_more() {
             panic!("a large reference object streams")
         };
         assert_eq!(engine.spool.free_mib(), 2);
-        let started = std::time::Instant::now();
-        let err = crate::transfer::copy_object_with_retries(&engine, copy_request("rel/a.zip"))
-            .await
-            .expect_err("no budget for the destination while the other stream lives");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(4),
-            "the copy waited {:?} for spool budget while it held its source: {err}",
-            started.elapsed()
-        );
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            crate::transfer::copy_object_with_retries(&engine, copy_request("rel/a.zip")),
+        )
+        .await
+        .expect("the copy waited for spool budget while it held its source")
+        .expect_err("no budget for the destination while the other stream lives");
+        assert!(err.class.retryable(), "{err}");
         drop(held);
         assert_eq!(engine.spool.free_mib(), 4);
         crate::transfer::copy_object_with_retries(&engine, copy_request("rel/a.zip"))
@@ -702,14 +720,7 @@ async fn a_read_charge_lives_with_its_stream_not_with_the_cache() {
     drop(response);
     assert_eq!(engine.spool.read_held("ci-uploader"), (0, 0));
     // 5. The TTL ends the file and frees its budget.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while engine.spool.free_mib() < 4 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the file did not expire"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
+    crate::test_wait::until("the file expired", || engine.spool.free_mib() >= 4).await;
 }
 
 // ---- the fill of a read is charged before it reserves anything ----
@@ -821,15 +832,10 @@ fn spawn_get(
 
 /// Wait until `who` is charged `mib` (or time runs out).
 async fn wait_for_charge(engine: &DynEngine, who: &str, mib: usize) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while engine.spool.read_held(who).0 != mib {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{who} is charged {} MiB, not {mib}",
-            engine.spool.read_held(who).0
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    crate::test_wait::until(&format!("{who} is charged {mib} MiB"), || {
+        engine.spool.read_held(who).0 == mib
+    })
+    .await;
 }
 
 /// A fill with its own reference copy holds three files (output, delta,

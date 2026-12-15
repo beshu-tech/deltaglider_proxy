@@ -837,20 +837,14 @@ mod write_path_tests {
             .expect("no usage known yet");
         // The quota check queued a whole-bucket scan job; the worker runs it.
         let db = f.state.jobs_db.clone().unwrap();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        let job = loop {
-            let active = db
-                .lock()
+        let job = crate::test_wait::some_async("a usage scan", || async {
+            db.lock()
                 .await
                 .jobs()
                 .oneoff_latest_by(crate::jobs::Kind::Scan, "totals:b", true)
-                .unwrap();
-            if let Some(job) = active {
-                break job;
-            }
-            assert!(tokio::time::Instant::now() < deadline, "no usage scan");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        };
+                .unwrap()
+        })
+        .await;
         assert_eq!(job.origin, "quota");
         let spec = crate::census::scan::MeasureSpec {
             bucket: "b",
@@ -931,11 +925,10 @@ mod write_path_tests {
             .expect("the event append waited for the jobs DB mutex");
         }
         drop(held);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while outbox_keys(&f.state).await.len() < 2 {
-            assert!(tokio::time::Instant::now() < deadline, "events lost");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until_async("the queued events landed", || async {
+            outbox_keys(&f.state).await.len() >= 2
+        })
+        .await;
         // A later event lands after the queued ones.
         enqueue_object_events(&f.state, &[event("c.zip")]).await;
         crate::event_outbox::flush_appends(&db).await;
@@ -975,14 +968,13 @@ mod dropped_write_tests {
 
     /// The object exists and exactly one event is stored, a while after the cut.
     async fn lands_with_one_event(state: &Arc<AppState>, key: &str) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while state.engine.load().head("b", key).await.is_err() || events(state).await == 0 {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "{key}: the write or its event was lost with the dropped request"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        crate::test_wait::until_async(
+            &format!("{key}: the write and its event survived the dropped request"),
+            || async {
+                state.engine.load().head("b", key).await.is_ok() && events(state).await > 0
+            },
+        )
+        .await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(events(state).await, 1, "{key}: exactly one event");
     }
@@ -1064,13 +1056,11 @@ mod dropped_write_tests {
             },
         );
         assert!(fake.cut_at(copy, |r| r.starts_with("PUT /b/")).await);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while state.engine.load().head("b", "run/copy.zip").await.is_err()
-            || events(&state).await == before
-        {
-            assert!(tokio::time::Instant::now() < deadline, "copy or event lost");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        crate::test_wait::until_async("the copy and its event", || async {
+            state.engine.load().head("b", "run/copy.zip").await.is_ok()
+                && events(&state).await != before
+        })
+        .await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(events(&state).await, before + 1, "exactly one event");
     }
@@ -1112,11 +1102,10 @@ mod dropped_write_tests {
             fake.cut_at(copy, |r| r.starts_with("PUT /b/pics/b.jpg"))
                 .await
         );
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while engine.head("b", "pics/b.jpg").await.is_err() || events(&state).await == before {
-            assert!(tokio::time::Instant::now() < deadline, "copy or event lost");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        crate::test_wait::until_async("the copy and its event", || async {
+            engine.head("b", "pics/b.jpg").await.is_ok() && events(&state).await != before
+        })
+        .await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(events(&state).await, before + 1, "exactly one event");
     }

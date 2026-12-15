@@ -710,7 +710,7 @@ mod tests {
         put_raw(&endpoint, "a.txt", b"x").await;
         usage.apply_delta("b", 7, 70, 7);
         usage.flush_pending();
-        fake.set_delay_ms("LIST", 2_000);
+        fake.stall("LIST", "");
         let (db, job, mut run) = claimed_scan();
         run.control.watch(Duration::from_millis(20)).await;
         db.lock()
@@ -718,13 +718,13 @@ mod tests {
             .jobs()
             .oneoff_request_cancel(job.id)
             .unwrap();
-        let at = std::time::Instant::now();
-        let stop = run_scan(&state, &db, &run, &job).await.unwrap_err();
+        // The LIST never answers, so only a cancel can end the walk.
+        let stop = tokio::time::timeout(Duration::from_secs(30), run_scan(&state, &db, &run, &job))
+            .await
+            .expect("the walk ran on")
+            .unwrap_err();
+        fake.release_stalls();
         assert!(matches!(stop, Stop::Cancelled), "{stop:?}");
-        assert!(
-            at.elapsed() < Duration::from_millis(1_500),
-            "the walk ran on"
-        );
         assert!(usage.snapshot("b", "").unwrap().is_none());
         assert_eq!(usage.read("b").unwrap().unwrap().object_count, 7);
     }
@@ -851,7 +851,7 @@ mod tests {
     async fn a_cancel_stops_the_efficiency_walk() {
         let (state, fake, endpoint, _) = counted_state().await;
         put_raw(&endpoint, "a.txt", b"x").await;
-        fake.set_delay_ms("LIST", 2_000);
+        fake.stall("LIST", "");
         let (db, job, mut run) = claimed(ScanWhat::DeltaEfficiency);
         run.control.watch(Duration::from_millis(20)).await;
         db.lock()
@@ -859,12 +859,12 @@ mod tests {
             .jobs()
             .oneoff_request_cancel(job.id)
             .unwrap();
-        let at = std::time::Instant::now();
-        let stop = run_scan(&state, &db, &run, &job).await.unwrap_err();
+        // The LIST never answers, so only a cancel can end the walk.
+        let stop = tokio::time::timeout(Duration::from_secs(30), run_scan(&state, &db, &run, &job))
+            .await
+            .expect("the walk ran on")
+            .unwrap_err();
+        fake.release_stalls();
         assert!(matches!(stop, Stop::Cancelled), "{stop:?}");
-        assert!(
-            at.elapsed() < Duration::from_millis(1_500),
-            "the walk ran on"
-        );
     }
 }

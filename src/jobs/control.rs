@@ -422,10 +422,7 @@ mod tests {
             .jobs()
             .rule_run_request_kill(RuleKind::Lifecycle, "p", id)
             .unwrap();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while c.stop_now() != Some(Stop::Cancelled) && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        crate::test_wait::within(|| c.stop_now() == Some(Stop::Cancelled)).await;
         assert_eq!(c.check().await, Err(Stop::Cancelled));
     }
 

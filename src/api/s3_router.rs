@@ -890,22 +890,14 @@ mod backend_share_tests {
         tx.send(Ok(bytes::Bytes::from_static(b"head")))
             .await
             .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while gate.inflight_writes("downloads") == 0 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the verified write never counted in flight"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until("the verified write counted in flight", || {
+            gate.inflight_writes("downloads") > 0
+        })
+        .await;
         assert_eq!(gate.inflight_writes("downloads"), 1);
         drop(tx);
         let _ = put.await.unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while gate.inflight_writes("downloads") != 0 {
-            assert!(std::time::Instant::now() < deadline, "the count leaked");
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until("the count ended", || gate.inflight_writes("downloads") == 0).await;
     }
 
     fn request(method: &str, path: &str) -> axum::http::Request<axum::body::Body> {
@@ -1139,21 +1131,15 @@ mod backend_share_tests {
             (4, crate::config::tuning::DEFAULT_BACKEND_SHARE_PERCENT)
         );
         assert_eq!(crate::config::tuning::DEFAULT_BACKEND_SHARE_PERCENT, 75);
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         // The request above the share is refused at once, and the share's
         // worth of HEADs is held.
         // A HEAD of an object asks the backend for the key and for its delta
         // form at once: two HEADs for each held request.
         const HEADS_PER_REQUEST: usize = 2;
-        while fake.peak_in_flight("HEAD") < SHARE * HEADS_PER_REQUEST || ended.lock().is_empty() {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the slow requests never reached the backend: {:?} / {:?}",
-                fake.requests(),
-                ended.lock()
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        crate::test_wait::until("the slow requests reached the backend", || {
+            fake.peak_in_flight("HEAD") >= SHARE * HEADS_PER_REQUEST && !ended.lock().is_empty()
+        })
+        .await;
         assert_eq!(
             fake.peak_in_flight("HEAD"),
             SHARE * HEADS_PER_REQUEST,

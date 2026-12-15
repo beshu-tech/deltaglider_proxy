@@ -1194,9 +1194,11 @@ mod tests {
                 })
             })
             .collect();
-        let start = std::time::Instant::now();
+        // Counts, not a time box: enough stamped scans, or a cap on the tries.
+        const STAMPS: u32 = 100;
+        const MAX_TRIES: u32 = 100_000;
         let (mut tries, mut stamps, mut wrong) = (0u32, 0u32, 0u32);
-        while start.elapsed() < std::time::Duration::from_secs(2) && wrong == 0 {
+        while stamps < STAMPS && tries < MAX_TRIES && wrong == 0 {
             tries += 1;
             let ticket = db.begin_scan("b");
             let listed = visible.load(SeqCst);

@@ -470,15 +470,7 @@ mod tests {
         config
     }
 
-    async fn until(what: &str, mut ok: impl FnMut() -> bool) {
-        for _ in 0..100 {
-            if ok() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!("timed out: {what}");
-    }
+    use crate::test_wait::until;
 
     /// Single flight: calls while the task runs start no second task; the
     /// running task retries the providers a rebuild swapped in (not the

@@ -563,10 +563,6 @@ mod tests {
     use std::time::{Duration, Instant};
 
     const REQUESTS: usize = 10;
-    /// Ten responses on one connection. With nodelay each takes about 1 ms
-    /// on loopback (the body waits 1 ms); without it each waits for the
-    /// client's delayed ACK (about 40 ms: measured 418 ms in total).
-    const BUDGET: Duration = Duration::from_millis(150);
 
     /// A 4 KiB body with a known length, sent as a stream.
     fn app(peers: Arc<Mutex<HashSet<SocketAddr>>>) -> Router {
@@ -614,32 +610,64 @@ mod tests {
     trait ReadWrite: Read + Write {}
     impl<T: Read + Write> ReadWrite for T {}
 
-    /// A warm-up GET (opens the connection, handshakes), then `REQUESTS`
-    /// GETs one after the other on the SAME connection; returns their time.
-    fn timed_gets(conn: &mut impl ReadWrite) -> Duration {
-        get_once(conn);
-        let start = Instant::now();
-        for _ in 0..REQUESTS {
+    /// `REQUESTS` GETs one after the other on the SAME connection.
+    fn keep_alive_gets(conn: &mut impl ReadWrite) {
+        for _ in 0..=REQUESTS {
             get_once(conn);
         }
-        start.elapsed()
     }
 
     fn connect(addr: SocketAddr) -> std::net::TcpStream {
         let tcp = std::net::TcpStream::connect(addr).unwrap();
         // Client side off the table: only the server's socket option counts.
         tcp.set_nodelay(true).unwrap();
-        tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         tcp
     }
 
-    fn assert_fast(elapsed: Duration, peers: &Mutex<HashSet<SocketAddr>>, listener: &str) {
+    /// TCP_NODELAY of the server's end of the connection whose client end is
+    /// `client` (to `listener`): found among this process's sockets.
+    fn server_end_has_nodelay(client: SocketAddr, listener: SocketAddr) -> bool {
+        for fd in 3..4096 {
+            // SAFETY: getpeername/getsockopt only read an fd that may be closed or no socket.
+            unsafe {
+                let mut peer: libc::sockaddr_in = std::mem::zeroed();
+                let mut len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+                if libc::getpeername(fd, std::ptr::addr_of_mut!(peer).cast(), &mut len) != 0
+                    || peer.sin_family != libc::AF_INET as libc::sa_family_t
+                    || u16::from_be(peer.sin_port) != client.port()
+                {
+                    continue;
+                }
+                let mut own: libc::sockaddr_in = std::mem::zeroed();
+                let mut len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+                if libc::getsockname(fd, std::ptr::addr_of_mut!(own).cast(), &mut len) != 0
+                    || u16::from_be(own.sin_port) != listener.port()
+                {
+                    continue;
+                }
+                let mut on: libc::c_int = -1;
+                let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+                let got = libc::getsockopt(
+                    fd,
+                    libc::IPPROTO_TCP,
+                    libc::TCP_NODELAY,
+                    std::ptr::addr_of_mut!(on).cast(),
+                    &mut size,
+                );
+                assert_eq!(got, 0, "getsockopt failed on fd {fd}");
+                return on != 0;
+            }
+        }
+        panic!("no server socket has the peer {client}");
+    }
+
+    /// Nagle holds the second write of a response (head, then body) until the
+    /// client's delayed ACK (about 40 ms each); NODELAY on the accepted
+    /// socket is what prevents it.
+    fn assert_nodelay(nodelay: bool, peers: &Mutex<HashSet<SocketAddr>>, listener: &str) {
         assert_eq!(peers.lock().unwrap().len(), 1, "one keep-alive connection");
-        assert!(
-            elapsed < BUDGET,
-            "{REQUESTS} keep-alive GETs took {elapsed:?} (budget {BUDGET:?}): \
-             TCP_NODELAY is off on the {listener} listener"
-        );
+        assert!(nodelay, "TCP_NODELAY is off on the {listener} listener");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -654,11 +682,16 @@ mod tests {
             ListenerLimits::default(),
         ));
 
-        let elapsed = tokio::task::spawn_blocking(move || timed_gets(&mut connect(addr)))
-            .await
-            .unwrap();
+        let nodelay = tokio::task::spawn_blocking(move || {
+            let mut conn = connect(addr);
+            keep_alive_gets(&mut conn);
+            // The connection is still open: read the server's end now.
+            server_end_has_nodelay(conn.local_addr().unwrap(), addr)
+        })
+        .await
+        .unwrap();
         server.abort();
-        assert_fast(elapsed, &peers, "plain");
+        assert_nodelay(nodelay, &peers, "plain");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -682,20 +715,22 @@ mod tests {
             ListenerLimits::default(),
         ));
 
-        let elapsed = tokio::task::spawn_blocking(move || {
+        let nodelay = tokio::task::spawn_blocking(move || {
             let client = rustls::ClientConfig::builder()
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(AnyCert))
                 .with_no_client_auth();
             let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
             let conn = rustls::ClientConnection::new(Arc::new(client), name).unwrap();
-            timed_gets(&mut rustls::StreamOwned::new(conn, connect(addr)))
+            let mut stream = rustls::StreamOwned::new(conn, connect(addr));
+            keep_alive_gets(&mut stream);
+            server_end_has_nodelay(stream.sock.local_addr().unwrap(), addr)
         })
         .await
         .unwrap();
         handle.shutdown();
         let _ = server.await;
-        assert_fast(elapsed, &peers, "TLS");
+        assert_nodelay(nodelay, &peers, "TLS");
     }
 
     /// Limits with a short header timeout, for the tests.
@@ -709,15 +744,14 @@ mod tests {
         }
     }
 
-    /// Read until the server closes `conn`; how long that took. A test
-    /// read timeout ends it (and fails the test) when the server never
-    /// closes it.
-    fn time_to_close(conn: &mut impl Read) -> Duration {
-        let start = Instant::now();
+    /// Read until the server closes `conn`. The test read timeout (20 s)
+    /// ends it, and fails the test with `why`, when the server never closes
+    /// it; every limit under test is 1 s, and the defects keep it 30 s or more.
+    fn wait_for_close(conn: &mut impl Read, why: &str) {
         let mut buf = [0u8; 1024];
         loop {
             match conn.read(&mut buf) {
-                Ok(0) => return start.elapsed(),
+                Ok(0) => return,
                 Ok(_) => continue,
                 Err(e)
                     if matches!(
@@ -725,13 +759,10 @@ mod tests {
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
                 {
-                    panic!(
-                        "the server kept the connection open for {:?}",
-                        start.elapsed()
-                    )
+                    panic!("the server kept the connection open: {why}")
                 }
                 // A reset is a close too.
-                Err(_) => return start.elapsed(),
+                Err(_) => return,
             }
         }
     }
@@ -751,31 +782,29 @@ mod tests {
             std::future::pending(),
             short(1, 16),
         ));
-        let took = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let mut conn = connect(addr);
             conn.write_all(HALF_REQUEST).unwrap();
-            time_to_close(&mut conn)
+            wait_for_close(&mut conn, "a half-sent request kept its connection");
         })
         .await
         .unwrap();
         server.abort();
-        assert!(took < Duration::from_secs(5), "closed after {took:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn tls_closes_a_half_sent_request_after_the_header_timeout() {
         let (addr, handle, server) = tls_server(short(1, 16)).await;
-        let took = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let mut conn = tls_connect(addr);
             conn.write_all(HALF_REQUEST).unwrap();
             conn.flush().unwrap();
-            time_to_close(&mut conn)
+            wait_for_close(&mut conn, "a half-sent request kept its connection");
         })
         .await
         .unwrap();
         handle.shutdown();
         let _ = server.await;
-        assert!(took < Duration::from_secs(5), "closed after {took:?}");
     }
 
     /// Open connections were not capped: each idle or half-sent connection
@@ -797,15 +826,13 @@ mod tests {
             get_once(&mut first);
             let mut second = connect(addr);
             let _ = second.write_all(b"GET / HTTP/1.1\r\nhost: test\r\n\r\n");
-            assert!(
-                time_to_close(&mut second) < Duration::from_secs(5),
-                "the connection above the cap was served"
-            );
+            wait_for_close(&mut second, "the connection above the cap was served");
             // The first one is still served.
             get_once(&mut first);
             drop(first);
             // Its slot frees when the server sees the close.
-            let deadline = Instant::now() + Duration::from_secs(5);
+            // Tries, not a clock: each one waits at most 0.5 s.
+            let mut tries = 0;
             loop {
                 let mut third = connect(addr);
                 third
@@ -821,7 +848,8 @@ mod tests {
                 if served {
                     break;
                 }
-                assert!(Instant::now() < deadline, "the slot was never freed");
+                tries += 1;
+                assert!(tries < 120, "the slot was never freed");
                 std::thread::sleep(Duration::from_millis(50));
             }
         })
@@ -878,31 +906,29 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn plain_closes_an_idle_h2_connection_after_the_idle_limit() {
         let (addr, server) = serve_h2_app(short(1, 16)).await;
-        let took = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let mut conn = connect(addr);
             conn.write_all(H2_HELLO).unwrap();
-            time_to_close(&mut conn)
+            wait_for_close(&mut conn, "an idle h2 connection stayed open");
         })
         .await
         .unwrap();
         server.abort();
-        assert!(took < Duration::from_secs(5), "closed after {took:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn tls_closes_an_idle_h2_connection_after_the_idle_limit() {
         let (addr, handle, server) = tls_server(short(1, 16)).await;
-        let took = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let mut conn = tls_connect(addr);
             conn.write_all(H2_HELLO).unwrap();
             conn.flush().unwrap();
-            time_to_close(&mut conn)
+            wait_for_close(&mut conn, "an idle h2 connection stayed open");
         })
         .await
         .unwrap();
         handle.shutdown();
         let _ = server.await;
-        assert!(took < Duration::from_secs(5), "closed after {took:?}");
     }
 
     /// A request in flight is never idle: one that runs 2.5 s survives a
@@ -926,32 +952,7 @@ mod tests {
         assert_eq!(body, "done");
         // The client keeps its connection pooled and answers pings; only
         // the server's idle limit can free the slot.
-        let deadline = Instant::now() + Duration::from_secs(6);
-        loop {
-            let served = tokio::task::spawn_blocking(move || {
-                let mut c = connect(addr);
-                c.set_read_timeout(Some(Duration::from_millis(500)))
-                    .unwrap();
-                let _ = c.write_all(b"GET /slow HTTP/1.1\r\nhost: test\r\n\r\n");
-                let mut byte = [0u8; 1];
-                // Served: the handler is still asleep, so the read times
-                // out. A refused connection is closed (EOF or reset).
-                matches!(
-                    c.read(&mut byte),
-                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
-                )
-            })
-            .await
-            .unwrap();
-            if served {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the idle h2 connection kept its slot"
-            );
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
+        time_until_slot_frees(addr).await;
         drop(client);
         server.abort();
     }
@@ -964,21 +965,56 @@ mod tests {
         }
     }
 
+    /// With the connection cap at 1, a second connection is served only once
+    /// the first one freed its slot: how long that takes. The 60 s bound is
+    /// for a slot that stays held (the idle limits under test are 1 to 4 s).
+    async fn time_until_slot_frees(addr: SocketAddr) -> Duration {
+        let start = Instant::now();
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let served = tokio::task::spawn_blocking(move || {
+                    let mut c = connect(addr);
+                    c.set_read_timeout(Some(Duration::from_millis(300)))
+                        .unwrap();
+                    let _ = c.write_all(b"GET /slow HTTP/1.1\r\nhost: test\r\n\r\n");
+                    let mut byte = [0u8; 1];
+                    // Served: the handler sleeps, so the read times out. A
+                    // refused connection is closed (EOF or reset).
+                    matches!(
+                        c.read(&mut byte),
+                        Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
+                    )
+                })
+                .await
+                .unwrap();
+                if served {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("the connection kept its slot");
+        start.elapsed()
+    }
+
     /// A connection that only sent the HTTP/2 preface is closed by the
     /// header timeout (1 s), not by the longer HTTP/2 idle timeout (60 s):
     /// the slot-holding flood stays closed.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_preface_only_h2_connection_closes_at_the_header_timeout() {
         let (addr, server) = serve_h2_app(with_h2_idle(short(1, 16), 60)).await;
-        let took = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let mut conn = connect(addr);
             conn.write_all(H2_HELLO).unwrap();
-            time_to_close(&mut conn)
+            wait_for_close(
+                &mut conn,
+                "a preface-only h2 connection waited for the h2 idle timeout",
+            );
         })
         .await
         .unwrap();
         server.abort();
-        assert!(took < Duration::from_secs(5), "closed after {took:?}");
     }
 
     /// HTTP/1.1 keeps its behaviour: a keep-alive connection that is idle
@@ -987,16 +1023,15 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_h1_keep_alive_connection_still_closes_at_the_header_timeout() {
         let (addr, server) = serve_h2_app(with_h2_idle(short(1, 16), 60)).await;
-        let took = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let mut conn = connect(addr);
             conn.write_all(b"GET /fast HTTP/1.1\r\nhost: test\r\n\r\n")
                 .unwrap();
-            time_to_close(&mut conn)
+            wait_for_close(&mut conn, "an idle h1 keep-alive connection stayed open");
         })
         .await
         .unwrap();
         server.abort();
-        assert!(took < Duration::from_secs(5), "closed after {took:?}");
     }
 
     /// A reverse proxy keeps an idle upstream connection longer than the
@@ -1019,31 +1054,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(body, "ok");
-        let done = Instant::now();
-        // The cap is 1 connection: a second one is served only once the
-        // idle h2 connection has freed its slot.
-        let freed_after = loop {
-            let served = tokio::task::spawn_blocking(move || {
-                let mut c = connect(addr);
-                c.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
-                let _ = c.write_all(b"GET /slow HTTP/1.1\r\nhost: test\r\n\r\n");
-                let mut byte = [0u8; 1];
-                matches!(
-                    c.read(&mut byte),
-                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
-                )
-            })
-            .await
-            .unwrap();
-            if served {
-                break done.elapsed();
-            }
-            assert!(
-                done.elapsed() < Duration::from_secs(9),
-                "the idle h2 connection kept its slot"
-            );
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        };
+        let freed_after = time_until_slot_frees(addr).await;
         drop(client);
         server.abort();
         assert!(
@@ -1057,7 +1068,7 @@ mod tests {
     /// keeps the header limit (1 s here), not the idle limit (4 s).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_h2_connection_that_got_only_refusals_keeps_the_header_limit() {
-        let (addr, server) = serve_h2_app(with_h2_idle(short(1, 1), 4)).await;
+        let (addr, server) = serve_h2_app(with_h2_idle(short(1, 1), 600)).await;
         let client = reqwest::Client::builder()
             .http2_prior_knowledge()
             .build()
@@ -1069,35 +1080,10 @@ mod tests {
             .unwrap()
             .status();
         assert_eq!(status, 403);
-        let done = Instant::now();
-        let freed_after = loop {
-            let served = tokio::task::spawn_blocking(move || {
-                let mut c = connect(addr);
-                c.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
-                let _ = c.write_all(b"GET /slow HTTP/1.1\r\nhost: test\r\n\r\n");
-                let mut byte = [0u8; 1];
-                matches!(
-                    c.read(&mut byte),
-                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
-                )
-            })
-            .await
-            .unwrap();
-            if served {
-                break done.elapsed();
-            }
-            assert!(
-                done.elapsed() < Duration::from_secs(9),
-                "the connection kept its slot"
-            );
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        };
+        // The idle limit is 10 minutes: only the 1 s header limit can free the slot.
+        time_until_slot_frees(addr).await;
         drop(client);
         server.abort();
-        assert!(
-            freed_after < Duration::from_secs(3),
-            "a refused h2 connection idled for {freed_after:?}"
-        );
     }
 
     /// `GET /hold` as one HTTP/2 HEADERS frame (stream 1, END_STREAM): the
@@ -1168,13 +1154,14 @@ mod tests {
             get_once(&mut first);
             let mut second = connect(addr);
             let _ = second.write_all(b"GET / HTTP/1.1\r\nhost: test\r\n\r\n");
-            assert!(
-                time_to_close(&mut second) < Duration::from_secs(5),
-                "a second connection of the same address was served"
+            wait_for_close(
+                &mut second,
+                "a second connection of the same address was served",
             );
             get_once(&mut first);
             drop(first);
-            let deadline = Instant::now() + Duration::from_secs(5);
+            // Tries, not a clock: each one waits at most 0.5 s.
+            let mut tries = 0;
             loop {
                 let mut third = connect(addr);
                 third
@@ -1187,10 +1174,8 @@ mod tests {
                 if served {
                     break;
                 }
-                assert!(
-                    Instant::now() < deadline,
-                    "the address slot was never freed"
-                );
+                tries += 1;
+                assert!(tries < 120, "the address slot was never freed");
                 std::thread::sleep(Duration::from_millis(50));
             }
         })
@@ -1226,9 +1211,9 @@ mod tests {
             // The listener cap (3) is the one that closes the fourth.
             let mut fourth = connect(addr);
             let _ = fourth.write_all(b"GET / HTTP/1.1\r\nhost: test\r\n\r\n");
-            assert!(
-                time_to_close(&mut fourth) < Duration::from_secs(5),
-                "the listener cap did not apply to a trusted peer"
+            wait_for_close(
+                &mut fourth,
+                "the listener cap did not apply to a trusted peer",
             );
         })
         .await

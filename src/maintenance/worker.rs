@@ -2483,7 +2483,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             drop(w);
         });
-        drain_inflight_writes_within(&gate, "b", std::time::Duration::from_secs(5))
+        drain_inflight_writes_within(&gate, "b", std::time::Duration::from_secs(30))
             .await
             .expect("drains once the background write ends");
         release.await.unwrap();
@@ -2537,16 +2537,42 @@ mod tests {
         )
     }
 
+    /// The lease expiry of run `id`: unix seconds.
+    async fn lease_expiry(db: &Arc<Mutex<JobsDb>>, id: i64) -> i64 {
+        db.lock()
+            .await
+            .conn
+            .query_row(
+                "SELECT lease_expires_at FROM job_runs WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    /// Let the keeper's heartbeat run: `secs` of virtual time (tokio) and of
+    /// the job-plane clock, in steps of one heartbeat.
+    async fn pass(secs: u64) {
+        for _ in 0..secs {
+            crate::config_db::job_store::test_clock::advance(1);
+            tokio::time::advance(std::time::Duration::from_secs(1)).await;
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+        }
+    }
+
     /// D11: one listing page (1000 objects of copy work) can take longer than
     /// the lease TTL. Without a keeper the lease lapses, the requeue scan
     /// hands the job back to the queue and the write gate opens mid-job. The
-    /// run's keeper renews on a timer for the whole job.
-    #[tokio::test]
+    /// run's keeper renews on a timer for the whole job. Both clocks are
+    /// virtual: a 3.5 s page costs no time and no host speed decides.
+    #[tokio::test(start_paused = true)]
     async fn lease_keeper_holds_the_lease_through_a_long_page() {
         let ttl = 2;
         // Control: without the keeper, a 3.5s "page" lapses a 2s lease.
         let (db, _) = claimed_job(ttl);
-        tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
+        crate::config_db::job_store::test_clock::advance(4);
         assert_eq!(
             db.lock().await.jobs().oneoff_requeue_abandoned().unwrap(),
             1
@@ -2554,18 +2580,22 @@ mod tests {
 
         let (db, id) = claimed_job(ttl);
         let _run = oneoff_run(&db, id, "inst", ttl);
-        tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
+        pass(4).await;
         assert_eq!(
             db.lock().await.jobs().oneoff_requeue_abandoned().unwrap(),
             0,
             "the lease lapsed while the keeper ran"
+        );
+        assert!(
+            lease_expiry(&db, id).await >= current_unix_seconds(),
+            "the keeper renewed"
         );
     }
 
     /// A renewal that ERRORS (a busy or briefly unreadable DB) is not a
     /// refusal: the keeper must try again, not stop for good and let the
     /// lease lapse mid-job.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn lease_keeper_survives_a_transient_db_error() {
         // Renewals every second: a TTL of 4 s leaves room for the retry.
         let ttl = 4;
@@ -2576,10 +2606,15 @@ mod tests {
             async move { db.lock().await.conn.execute_batch(q).unwrap() }
         };
         sql("ALTER TABLE job_runs RENAME TO job_runs_away").await;
-        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        pass(1).await;
         sql("ALTER TABLE job_runs_away RENAME TO job_runs").await;
-        tokio::time::sleep(std::time::Duration::from_millis(2300)).await;
+        let before = lease_expiry(&db, id).await;
+        pass(2).await;
         assert!(run.control.lease_alive(), "a DB error read as a lost lease");
+        assert!(
+            lease_expiry(&db, id).await > before,
+            "the keeper stopped at a DB error"
+        );
         assert_eq!(
             db.lock().await.jobs().oneoff_requeue_abandoned().unwrap(),
             0,
@@ -2593,10 +2628,7 @@ mod tests {
     async fn a_refused_renewal_stops_the_run() {
         let (db, id) = claimed_job(60);
         let run = oneoff_run(&db, id, "other", 60);
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-        while run.control.lease_alive() && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+        crate::test_wait::until("the refused renewal", || !run.control.lease_alive()).await;
         assert_eq!(run.control.check().await, Err(Stop::LeaseLost));
     }
 

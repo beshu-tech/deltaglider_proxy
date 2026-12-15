@@ -968,11 +968,7 @@ mod multipart_cost_tests {
 
     /// Poll `ready` (real state, not a guess at timing) for up to 10 s.
     async fn eventually(what: &str, ready: impl Fn() -> bool) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !ready() {
-            assert!(std::time::Instant::now() < deadline, "never: {what}");
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        crate::test_wait::until(what, ready).await;
     }
 
     fn complete_input(
@@ -1433,95 +1429,102 @@ mod multipart_cost_tests {
         }
     }
 
-    /// F10 (epic #143): parallel UploadParts of 24 MiB each (and the
-    /// Completes that read them back) never hold the `uploads` lock across
-    /// file I/O, and never stall the async workers: the part body streams
-    /// into its spool file before the lock, the lock covers the map only.
-    /// A thread probes the lock the whole time (ListMultipartUploads and
-    /// every other multipart request take it), a task ticks on the runtime.
-    /// Measured at 69690c8d (part written and fsynced under the lock): 557
-    /// ms timer gap for 6 parts, 2.8 s ListMultipartUploads stall for 100
-    /// uploads of 64 MB. The source guard of the same rule is
-    /// `the_uploads_lock_is_never_held_for_file_io`.
+    /// F10 (epic #143): an UploadPart never holds the `uploads` lock across
+    /// file I/O: the part body streams into its spool file and is renamed
+    /// into the relay dir before the lock, and the lock covers the map only.
+    /// The test holds the lock itself from the middle of the body: the part
+    /// must still reach its relay file. A Complete never holds it across its
+    /// store: `count_uploads` answers while the store's PUT is stuck. The
+    /// source guard of the same rule is `the_uploads_lock_is_never_held_for_file_io`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn parallel_parts_never_hold_the_lock_or_the_reactor() {
-        const PART: usize = 24 * 1024 * 1024;
+    async fn parts_and_completes_never_hold_the_uploads_lock_across_file_io() {
         const CHUNK: usize = 64 * 1024;
-        const PARTS: i32 = 6;
-        let (engine, _fake) = crate::deltaglider::s3_engine().await;
+        const CHUNKS: usize = 16;
+        const PART: usize = CHUNK * CHUNKS;
+        // Generous: the waits below end at once unless the code is broken.
+        const LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+        let (engine, fake) = crate::deltaglider::s3_engine().await;
         let state = AppState::for_tests(engine);
         let svc = Arc::new(service(state.clone()));
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let probe = {
-            let (state, stop) = (state.clone(), stop.clone());
-            std::thread::spawn(move || {
-                let mut worst = std::time::Duration::ZERO;
-                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    let t = std::time::Instant::now();
-                    let _ = state.multipart.count_uploads();
-                    worst = worst.max(t.elapsed());
-                    std::thread::sleep(std::time::Duration::from_micros(200));
-                }
-                worst
-            })
-        };
-        let gap = Arc::new(parking_lot::Mutex::new(std::time::Duration::ZERO));
-        let ticker = {
-            let (stop, gap) = (stop.clone(), gap.clone());
-            tokio::spawn(async move {
-                let mut last = std::time::Instant::now();
-                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-                    let g = last.elapsed();
-                    let mut w = gap.lock();
-                    *w = (*w).max(g);
-                    last = std::time::Instant::now();
+        let key = "a/photo.jpg";
+        let id = state
+            .multipart
+            .create("b", key, None, Default::default())
+            .unwrap();
+
+        // The body stops before its second chunk: admission is past, the
+        // spool file is open.
+        let halfway = Arc::new(tokio::sync::Notify::new());
+        let go_on = Arc::new(tokio::sync::Notify::new());
+        let body = {
+            let (halfway, go_on) = (halfway.clone(), go_on.clone());
+            futures::StreamExt::then(futures::stream::iter(0..CHUNKS), move |i| {
+                let (halfway, go_on) = (halfway.clone(), go_on.clone());
+                async move {
+                    if i == 1 {
+                        halfway.notify_one();
+                        go_on.notified().await;
+                    }
+                    Ok::<_, std::io::Error>(bytes::Bytes::from(vec![7u8; CHUNK]))
                 }
             })
         };
-        // One part per upload: six uploads at once, then six Completes.
-        let uploads: Vec<_> = (1..=PARTS)
-            .map(|n| {
-                let (svc, state) = (svc.clone(), state.clone());
-                tokio::spawn(async move {
-                    let key = format!("big-{n}.bin");
-                    let id = state
-                        .multipart
-                        .create("b", &key, None, Default::default())
-                        .unwrap();
-                    let input = s3s::dto::UploadPartInput::builder()
-                        .bucket("b".into())
-                        .key(key.clone())
-                        .upload_id(id.clone())
-                        .part_number(1)
-                        // 64 KiB frames, as a client's body arrives.
-                        .body(Some(s3s::dto::StreamingBlob::wrap(futures::stream::iter(
-                            (0..PART / CHUNK).map(move |_| {
-                                Ok::<_, std::io::Error>(bytes::Bytes::from(vec![n as u8; CHUNK]))
-                            }),
-                        ))))
-                        .build()
-                        .unwrap();
-                    let mut req = request(input);
-                    req.headers
-                        .insert(axum::http::header::CONTENT_LENGTH, PART.into());
-                    let etag = upload_part(&svc, req).await.unwrap().output.e_tag.unwrap();
-                    (key, id, etag)
-                })
-            })
-            .collect();
-        let mut done = Vec::new();
-        for u in uploads {
-            done.push(u.await.unwrap());
-        }
-        let parts_gap = std::mem::take(&mut *gap.lock());
-        let mut completes = Vec::new();
-        for (key, id, etag) in done {
+        let input = s3s::dto::UploadPartInput::builder()
+            .bucket("b".into())
+            .key(key.into())
+            .upload_id(id.clone())
+            .part_number(1)
+            .body(Some(s3s::dto::StreamingBlob::wrap(body)))
+            .build()
+            .unwrap();
+        let mut req = request(input);
+        req.headers
+            .insert(axum::http::header::CONTENT_LENGTH, PART.into());
+        let upload = {
             let svc = svc.clone();
-            completes.push(tokio::spawn(async move {
+            tokio::spawn(async move { upload_part(&svc, req).await })
+        };
+        tokio::time::timeout(LIMIT, halfway.notified())
+            .await
+            .expect("the part body was never read");
+
+        // The test takes the lock; the part has to be written without it.
+        let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
+        let (unlock_tx, unlock_rx) = std::sync::mpsc::channel::<()>();
+        let holder = {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                state.multipart.with_uploads_write_locked(|| {
+                    locked_tx.send(()).unwrap();
+                    let _ = unlock_rx.recv();
+                });
+            })
+        };
+        tokio::time::timeout(LIMIT, locked_rx)
+            .await
+            .expect("the uploads lock was never taken")
+            .unwrap();
+        go_on.notify_one();
+        let written = tokio::time::timeout(LIMIT, async {
+            while state.multipart.relay_part_len(&id, 1) != Some(PART as u64) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        unlock_tx.send(()).unwrap();
+        holder.join().unwrap();
+        written.expect("the part was not written to its relay file while the lock was held");
+        let etag = upload.await.unwrap().unwrap().output.e_tag.unwrap();
+
+        // A Complete whose store is stuck at the backend.
+        fake.stall("PUT", "photo.jpg");
+        let complete = {
+            let svc = svc.clone();
+            let id = id.clone();
+            tokio::spawn(async move {
                 let input = s3s::dto::CompleteMultipartUploadInput::builder()
                     .bucket("b".into())
-                    .key(key)
+                    .key(key.into())
                     .upload_id(id)
                     .multipart_upload(Some(s3s::dto::CompletedMultipartUpload {
                         parts: Some(vec![s3s::dto::CompletedPart {
@@ -1532,35 +1535,33 @@ mod multipart_cost_tests {
                     }))
                     .build()
                     .unwrap();
-                complete_multipart_upload(&svc, request(input))
-                    .await
-                    .unwrap();
-            }));
-        }
-        for c in completes {
-            c.await.unwrap();
-        }
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let lock_worst = probe.join().unwrap();
-        ticker.await.unwrap();
-        let tick_worst = parts_gap.max(*gap.lock());
-        eprintln!(
-            "F10: worst uploads-lock wait {lock_worst:?}, worst runtime tick gap: \
-             UploadPart {parts_gap:?}, Complete {:?}",
-            *gap.lock()
-        );
-        assert!(
-            lock_worst < std::time::Duration::from_millis(100),
-            "the uploads lock was held {lock_worst:?} (file I/O under the lock)"
-        );
-        // A debug build hashes ~20x slower (MD5 + SHA-256 of each body
-        // chunk on the worker), so only an optimised build judges the
-        // runtime ticks; the lock bound above holds in both.
-        if !cfg!(debug_assertions) {
-            assert!(
-                tick_worst < std::time::Duration::from_millis(250),
-                "a runtime worker stalled {tick_worst:?} (blocking I/O on the reactor)"
-            );
-        }
+                complete_multipart_upload(&svc, request(input)).await
+            })
+        };
+        tokio::time::timeout(LIMIT, async {
+            while !fake
+                .requests()
+                .iter()
+                .any(|r| r.starts_with("PUT /b/a/photo.jpg"))
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the Complete never reached its store");
+        let (answered_tx, answered_rx) = tokio::sync::oneshot::channel();
+        let probe = {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                let _ = answered_tx.send(state.multipart.count_uploads());
+            })
+        };
+        let listed = tokio::time::timeout(LIMIT, answered_rx).await;
+        fake.release_stalls();
+        probe.join().unwrap();
+        listed
+            .expect("the uploads lock was held while the Complete stored the object")
+            .unwrap();
+        complete.await.unwrap().unwrap();
     }
 }

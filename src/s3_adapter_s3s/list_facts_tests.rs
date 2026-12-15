@@ -183,18 +183,15 @@ async fn listed_storage_facts_equal_the_head_on_s3_with_no_head() {
         // The facts of the 4 objects whose listing differs (3 deltas, and
         // with encryption every object but the marker) land in the
         // background.
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
         let want = if enc { 5 } else { 3 };
-        while fake
-            .requests()
-            .iter()
-            .filter(|r| r.starts_with("PUT /b/.dg/facts/"))
-            .count()
-            < want
-            && tokio::time::Instant::now() < deadline
-        {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        crate::test_wait::within(|| {
+            fake.requests()
+                .iter()
+                .filter(|r| r.starts_with("PUT /b/.dg/facts/"))
+                .count()
+                >= want
+        })
+        .await;
         let node = format!("cold-{enc}");
         let cold = if enc {
             encrypted(for_test_endpoint_as_node(&endpoint, &node))

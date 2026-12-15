@@ -1017,11 +1017,7 @@ mod tests {
         assert_eq!(cache.len(), 2, "the oldest entry is evicted");
         assert_eq!(sd.free_mib(), 62);
         // The TTL drops the rest and releases their budget.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while sd.free_mib() < 64 {
-            assert!(Instant::now() < deadline, "entries did not expire");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        crate::test_wait::until("the entries expired", || sd.free_mib() >= 64).await;
         assert_eq!(cache.len(), 0);
     }
 
@@ -1144,11 +1140,7 @@ mod tests {
         let cache = store(&sd, Duration::from_millis(100), MIB);
         drop(reference(&cache, &sd, &mib_of(1, 2)).await);
         assert!(names(&sd).is_empty());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while sd.free_mib() < 64 {
-            assert!(Instant::now() < deadline, "the entry did not expire");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        crate::test_wait::until("the entry expired", || sd.free_mib() >= 64).await;
     }
 
     /// The kept files outlive the process: the next start takes them back
@@ -1250,11 +1242,7 @@ mod tests {
         assert!(std::fs::read(file.unwrap().path()).unwrap() == a);
         assert_eq!(names(&sd), names_of(&cache, &[&b]), "not kept");
         // The entry of the overtaken fill goes when its lock is free.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while cache.len() > 1 {
-            assert!(Instant::now() < deadline, "the forgotten entry stayed");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until("the forgotten entry went", || cache.len() <= 1).await;
     }
 
     /// The kept reference with content `bytes`, asked by an engine whose

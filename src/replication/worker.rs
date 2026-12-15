@@ -1683,10 +1683,7 @@ mod tests {
             )
         };
         drop(ctx(&rule_lease));
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-        while released() == 0 && tokio::time::Instant::now() < deadline {
-            tokio::task::yield_now().await;
-        }
+        crate::test_wait::within(|| released() > 0).await;
         assert_eq!(released(), 1, "the dropped run must release its lease");
         // finish() is the normal exit: the caller releases, the run does not.
         ctx(&rule_lease).finish();
@@ -1941,16 +1938,14 @@ mod request_count_tests {
             Some(gate.clone()),
         );
         let watch = async {
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-            let mut seen = false;
-            while !seen && tokio::time::Instant::now() < deadline {
-                seen = gate.inflight_writes("dst") > 0
+            let seen = crate::test_wait::within(|| {
+                gate.inflight_writes("dst") > 0
                     && fake
                         .requests()
                         .iter()
-                        .any(|r| r.starts_with(&format!("{op} /dst/")));
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
+                        .any(|r| r.starts_with(&format!("{op} /dst/")))
+            })
+            .await;
             fake.release_stalls();
             seen
         };

@@ -2408,17 +2408,20 @@ mod tests {
     /// counted, so a maintenance job that arms meanwhile defers until it
     /// ends. A copy that never ends is cut at its object timeout, as a
     /// transient (retryable) failure.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_copy_that_never_ends_is_cut_at_its_object_timeout() {
-        let started = std::time::Instant::now();
-        let err = admitted::bounded(
-            Some(std::time::Duration::from_millis(50)),
-            std::future::pending(),
+        let started = tokio::time::Instant::now();
+        let timeout = std::time::Duration::from_millis(50);
+        // Virtual time: with no cut, the outer limit ends the test, not a hang.
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            admitted::bounded(Some(timeout), std::future::pending()),
         )
         .await
+        .expect("the copy was never cut")
         .unwrap_err();
         assert_eq!(err.class, CopyClass::Transient, "{err:?}");
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(started.elapsed(), timeout, "cut at the object timeout");
     }
     use crate::config::Config;
     use crate::deltaglider::DeltaGliderEngine;
@@ -2950,14 +2953,10 @@ mod tests {
             );
             heal_stripped_dest_delta(&eng, &lock, request, &head, size, None).await;
         });
-        let started = std::time::Instant::now();
-        while faults.fired(crate::storage::FaultPoint::PutDelta, "dst/p/a2.zip") == 0 {
-            assert!(
-                started.elapsed() < std::time::Duration::from_secs(5),
-                "the heal never reached its write"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until("the heal reached its write", || {
+            faults.fired(crate::storage::FaultPoint::PutDelta, "dst/p/a2.zip") > 0
+        })
+        .await;
         task.abort();
         let _ = task.await;
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -2966,14 +2965,7 @@ mod tests {
             "the count ended while the heal write was still pending"
         );
         release.notify_one();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while gate.inflight_writes("dst") > 0 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the count never ended"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until("the count ended", || gate.inflight_writes("dst") == 0).await;
     }
 
     /// D1: the fast path reads its SOURCE outside the counted commit. A
@@ -3055,14 +3047,11 @@ mod tests {
         faults
             .drive_until_fired(copy, crate::storage::FaultPoint::OpenDelta, "src/p/b.zip")
             .await;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while gate.inflight_writes("dst") > 0 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "a detached task still holds the count after the caller was cut"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        crate::test_wait::until(
+            "the detached task ended the count after the caller was cut",
+            || gate.inflight_writes("dst") == 0,
+        )
+        .await;
         assert!(
             engine.head("dst", "p/b.zip").await.is_err(),
             "nothing is written to the destination"
@@ -4251,31 +4240,20 @@ mod multipart_abort_tests {
         });
         // Let the copy reach the (stalled) upload_part, then kill it — the
         // abort guard's Drop must abort even while part-task Arcs unwind.
-        let started = std::time::Instant::now();
-        while spy.parts_started.load(Ordering::SeqCst) == 0 {
-            assert!(
-                started.elapsed() < Duration::from_secs(5),
-                "the copy never reached its part upload"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until("the copy reached its part upload", || {
+            spy.parts_started.load(Ordering::SeqCst) > 0
+        })
+        .await;
         assert!(
             spy.aborts.lock().unwrap().is_empty(),
             "nothing aborts before the copy is cut"
         );
         task.abort();
 
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            if spy.aborts.lock().unwrap().len() == 1 {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "guard-drop abort never reached the backend"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        crate::test_wait::until("the guard-drop abort reached the backend", || {
+            spy.aborts.lock().unwrap().len() == 1
+        })
+        .await;
     }
 
     /// A cut DURING the Complete request leaves no parts: the guard stays
@@ -4301,27 +4279,19 @@ mod multipart_abort_tests {
             );
             let _ = stream_copy_passthrough(&eng, &lock, req, &meta).await;
         });
-        let started = std::time::Instant::now();
-        while spy.completes_started.load(Ordering::SeqCst) == 0 {
-            assert!(
-                started.elapsed() < Duration::from_secs(5),
-                "the copy never reached its Complete request"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until("the copy reached its Complete request", || {
+            spy.completes_started.load(Ordering::SeqCst) > 0
+        })
+        .await;
         assert!(
             spy.aborts.lock().unwrap().is_empty(),
             "nothing aborts before the copy is cut"
         );
         task.abort();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while spy.aborts.lock().unwrap().len() != 1 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "a cut during Complete left the upload on the backend"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        crate::test_wait::until("a cut during Complete aborted the upload", || {
+            spy.aborts.lock().unwrap().len() == 1
+        })
+        .await;
     }
 
     /// Runs a streamed copy under an admission, with a Complete that stays
@@ -4354,14 +4324,10 @@ mod multipart_abort_tests {
             let copy = stream_copy_passthrough(&engine, &lock, req, &meta);
             let _ = admitted::bounded(None, copy).await;
         });
-        let started = std::time::Instant::now();
-        while spy.completes_started.load(Ordering::SeqCst) == 0 {
-            assert!(
-                started.elapsed() < Duration::from_secs(5),
-                "the copy never reached its Complete request"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until("the copy reached its Complete request", || {
+            spy.completes_started.load(Ordering::SeqCst) > 0
+        })
+        .await;
         task.abort();
         let _ = task.await;
         // Let any (wrong) abort or count release run.
@@ -4384,14 +4350,7 @@ mod multipart_abort_tests {
             "no abort under a live Complete"
         );
         spy.release_complete.notify_one();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while gate.inflight_writes("dstb") > 0 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the count never ended"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until("the count ended", || gate.inflight_writes("dstb") == 0).await;
         assert_eq!(
             spy.completes_done.load(Ordering::SeqCst),
             1,
@@ -4430,11 +4389,10 @@ mod multipart_abort_tests {
             );
             stream_copy_passthrough(&engine, &lock, req, &meta).await
         });
-        let started = std::time::Instant::now();
-        while spy.completes_started.load(Ordering::SeqCst) == 0 {
-            assert!(started.elapsed() < Duration::from_secs(5), "no Complete");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::test_wait::until("a Complete request", || {
+            spy.completes_started.load(Ordering::SeqCst) > 0
+        })
+        .await;
         assert!(
             gate.inflight_background_writes("dstb") > 0,
             "the count ended while the Complete was pending"

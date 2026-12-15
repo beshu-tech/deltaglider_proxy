@@ -67,6 +67,9 @@ mod test_root;
 #[cfg(test)]
 mod test_log_capture;
 
+#[cfg(test)]
+mod test_wait;
+
 /// THE source scanner that every source guard uses (`src/source_scan.rs`).
 #[cfg(test)]
 pub(crate) mod source_scan;
