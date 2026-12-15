@@ -119,8 +119,10 @@ export function VerifyPage({ rule, onSessionExpired }: Props) {
   const stop = () => {
     if (s?.job_id != null) cancel.mutate(s.job_id);
   };
-  const runRule = () =>
+  const runRule = () => {
+    if (runNow.isPending || pending !== null) return;
     runNow.mutate(rule, { onSuccess: () => setPending({ baselineLastRunAt: ruleRow?.last_run_at ?? null, sawActive: false }) });
+  };
 
   // A press that removes its own button hands the focus to the heading.
   useLayoutEffect(() => {
@@ -228,7 +230,7 @@ export function VerifyPage({ rule, onSessionExpired }: Props) {
                   }
                 />
               ))}
-              {offersRunNow(rows) && <ActionRow label={runNow.isPending || pending ? 'Running the Rule…' : 'Run the Rule Now'} onPress={runRule} isDisabled={runNow.isPending || pending !== null} />}
+              {offersRunNow(rows) && <ActionRow label={runNow.isPending || pending ? 'Running the Rule…' : 'Run the Rule Now'} onPress={runRule} />}
             </BoxedGroup>
           )}
           {!outcome.in_sync && rows.length === 0 && (outcome.unresolved ?? 0) === 0 && size === null && (

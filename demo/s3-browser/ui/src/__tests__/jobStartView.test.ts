@@ -37,7 +37,7 @@ test('the re-encrypt list holds only buckets the server says a job can change, a
   expect(rows.map((r) => r.bucket)).toEqual(['releases', 'db-archive']);
   expect(skipped).toBe(2);
   expect(rows[1]).toMatchObject({ backend: 'aws-dr' });
-  expect(rows[1].encryption).toMatch(/, legacy key old-key$/);
+  expect(rows[1].setting).toMatch(/, legacy key old-key$/);
 });
 
 test('the search matches bucket or backend in any case; an empty search keeps all', () => {

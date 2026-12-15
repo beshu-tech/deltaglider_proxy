@@ -48,7 +48,7 @@ describe('ConversionRow', () => {
     row(view({ open: false, versioned: true }));
     await user.click(screen.getByRole('button', { name: 'Resume the conversion of releases' }));
     expect(http.callsTo('POST', START)).toHaveLength(0);
-    await user.click(await screen.findByRole('checkbox', { name: /Also Delete the Old Unencrypted Versions/ }));
+    await user.click(await screen.findByRole('checkbox', { name: /Also delete the old unencrypted versions/ }));
     await user.click(screen.getByRole('button', { name: 'Resume' }));
     await waitFor(() => expect(http.callsTo('POST', START)).toHaveLength(1));
     expect(http.callsTo('POST', START)[0].body).toEqual({ kind: 'reencrypt', params: { buckets: ['releases'], purge_plaintext_versions: true, open_window: true } });

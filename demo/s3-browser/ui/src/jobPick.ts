@@ -13,7 +13,7 @@ export interface PickRow {
   bucket: string;
   backend: string;
   /** Re-Encrypt only: the encryption of the bucket, with its legacy key. */
-  encryption?: string;
+  setting?: string;
 }
 
 /** Every bucket, with the backend that the server resolved for it (`backend_name`: routes, aliases, the default). */
@@ -32,7 +32,7 @@ export function reencryptRows(origins: readonly PickOrigin[]): { rows: PickRow[]
       continue;
     }
     const enc = describeBucketEncryption(eff).label;
-    rows.push({ bucket: o.name, backend: eff.backend, encryption: eff.legacy_key_id ? `${enc}, legacy key ${eff.legacy_key_id}` : enc });
+    rows.push({ bucket: o.name, backend: eff.backend, setting: eff.legacy_key_id ? `${enc}, legacy key ${eff.legacy_key_id}` : enc });
   }
   return { rows, skipped };
 }

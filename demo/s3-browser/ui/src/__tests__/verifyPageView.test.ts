@@ -84,10 +84,10 @@ describe('the verdict', () => {
     expect(ruleContextText(outcome({ conflict_policy: 'skip-if-dest-exists', replicate_deletes: true }))).toBe('Conflict policy: skip if destination exists · Mirror delete: on');
     expect(differenceRows(outcome())).toEqual([]);
     expect(differenceRows(outcome({ in_sync: false, missing_on_dest: 1200, orphan_on_dest: 2, checksum_mismatch: 3, unverifiable: 4 })).map((r) => [r.label, r.value])).toEqual([
-      ['Missing on Destination', '1,200'],
-      ['Extra on Destination', '2'],
-      ['Checksum Mismatch', '3'],
-      ['Matched on Size Only', '4'],
+      ['Missing on destination', '1,200'],
+      ['Extra on destination', '2'],
+      ['Checksum mismatch', '3'],
+      ['Matched on size only', '4'],
     ]);
   });
 

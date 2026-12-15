@@ -115,8 +115,8 @@ export function ConversionRow({ bucket, view, backend, capability, onSessionExpi
         action={
           state.kind === 'running' ? undefined : (
             <Button
-              isDisabled={Boolean(blocked) || busy}
-              isPending={busy && !asking}
+              isDisabled={Boolean(blocked)}
+              isPending={busy}
               aria-label={`Resume the conversion of ${bucket}`}
               aria-describedby={blocked ? note : undefined}
               onPress={() => (ask ? setAsking(true) : void resume(false))}
@@ -146,7 +146,7 @@ export function ConversionRow({ bucket, view, backend, capability, onSessionExpi
             ? `The proxy could not read whether the backend keeps old versions of bucket ${bucket}: ${fieldSentence(view.versioning_error)}. If it keeps them, the job encrypts the current objects, and their old unencrypted versions stay on the backend`
             : `The backend keeps old versions of bucket ${bucket}. The job encrypts the current objects; their old unencrypted versions stay on the backend`}
         </p>
-        <CheckRow title="Also Delete the Old Unencrypted Versions" subtitle="This cannot be undone. Encrypted versions and current objects are kept" isSelected={purge} onChange={setPurge} />
+        <CheckRow title="Also delete the old unencrypted versions" subtitle="This cannot be undone. Encrypted versions and current objects are kept" isSelected={purge} onChange={setPurge} />
       </Dialog>
     </>
   );

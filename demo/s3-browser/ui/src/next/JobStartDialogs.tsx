@@ -67,7 +67,7 @@ function BucketPicker({ rows, job, selected, onChange, note, searchable = true }
           labelledBy={label}
           value={selected}
           onChange={onChange}
-          options={visible.map((r) => ({ value: r.bucket, label: r.bucket, subtitle: r.encryption ? `on ${r.backend} · ${r.encryption}` : r.backend ? `on ${r.backend}` : undefined }))}
+          options={visible.map((r) => ({ value: r.bucket, label: r.bucket, subtitle: r.setting ? `on ${r.backend} · ${r.setting}` : r.backend ? `on ${r.backend}` : undefined }))}
         />
       )}
     </BoxedGroup>

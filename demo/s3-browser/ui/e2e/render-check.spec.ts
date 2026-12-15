@@ -2733,15 +2733,19 @@ test.describe('Replication and Lifecycle', () => {
     }
   }
 
-  test('Replication: the classic Verify opens the classic interface and stays there', async ({ page }) => {
+  test('Replication: Verify the Copies runs on the new interface, with no link to the classic one', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signIn(page, REPLICATION);
     await page.getByRole('button', { name: 'rc-repl Menu' }).click({ timeout: 30_000 });
-    await page.getByRole('menuitem', { name: 'Runs…' }).click();
-    await page.getByRole('link', { name: /Verify the Copies/ }).click();
-    await expect(page).toHaveURL(/tab=verify.*ui=classic|ui=classic.*tab=verify/);
-    await expect(page.getByRole('tab', { name: 'Verify' })).toBeVisible({ timeout: 30_000 });
-    expect(page.url()).not.toContain('ui=next');
+    await page.getByRole('menuitem', { name: 'Verify Copies…' }).click();
+    await expect(page).toHaveURL(/verify=rc-repl/);
+    expect(page.url()).not.toContain('ui=classic');
+    await expect(page.getByRole('heading', { level: 1, name: 'Verify the Copies' })).toBeVisible({ timeout: 30_000 });
+    await check(page, testInfo, 'verify-idle');
+    await page.getByRole('button', { name: 'Run Audit' }).click();
+    await expect(page.getByText('Result', { exact: true })).toBeVisible({ timeout: 60_000 });
+    await check(page, testInfo, 'verify-result');
+    expect(await page.locator('a[href*="ui=classic"]').count()).toBe(0);
   });
 
   test('Replication: a refused, a doubled and a slow write', async ({ page, baseURL }) => {

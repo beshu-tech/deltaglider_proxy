@@ -236,7 +236,7 @@ export default function ReencryptProposalModal({
                     {r.bucket}
                   </Text>{' '}
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    on {r.backend} · {r.encryption}
+                    on {r.backend} · {r.setting}
                   </Text>
                 </Checkbox>
               ))}

@@ -161,7 +161,7 @@ describe('Backend: the other modes and the downgrade', () => {
     expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled();
     expect(screen.getByText('Enter the KMS key ARN or alias')).toBeInTheDocument();
     await user.type(screen.getByRole('textbox', { name: /KMS Key ARN or Alias/ }), 'alias/prod');
-    await user.click(screen.getByRole('checkbox', { name: /Enable S3 Bucket Keys/ }));
+    await user.click(screen.getByRole('checkbox', { name: /Enable S3 bucket keys/ }));
     await user.click(screen.getByRole('button', { name: 'Review' }));
     await screen.findByRole('button', { name: 'Apply Encryption' });
     expect((validates()[0].body as { backends: Array<{ encryption: object }> }).backends[0].encryption).toEqual({ mode: 'sse-kms', kms_key_id: 'alias/prod', bucket_key_enabled: false });
@@ -318,7 +318,7 @@ describe('Bucket', () => {
     const user = userEvent.setup();
     bucketDialog(eff({ bucket_modes: ['none', 'aes256-gcm-proxy'] }));
     await user.click(screen.getByRole('radio', { name: /Encrypt With a Bucket Key/ }));
-    await user.click(screen.getByRole('radio', { name: 'Paste a Key' }));
+    await user.click(screen.getByRole('radio', { name: 'Paste a key' }));
     const field = screen.getByLabelText('Key');
     await user.type(field, 'abc');
     expect(screen.getAllByText('A key is exactly 64 hexadecimal characters (0-9, a-f)').length).toBeGreaterThan(0);

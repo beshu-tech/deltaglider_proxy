@@ -116,6 +116,7 @@ function useChangeFlow(onSessionExpired: () => void) {
       done({ started: res.conversions ?? [], answer: res });
     }, 'The proxy did not apply the change');
   const back = () => {
+    if (busy) return;
     setStep('choose');
     setError(null);
   };
@@ -243,7 +244,7 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
       <ActionDialog
         title={rotating ? `Review the New Key of ${backend.name}` : `Review the Encryption of ${backend.name}`}
         onEscape={flow.back}
-        cancel={{ label: 'Back', onPress: flow.back, isDisabled: flow.busy }}
+        cancel={{ label: 'Back', onPress: flow.back }}
         action={{
           label: 'Apply Encryption',
           variant: downgrade ? 'destructive' : 'suggested',
@@ -310,7 +311,7 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
       {choice === 'sse-kms' && (
         <BoxedGroup title="KMS Key" captionId={kmsNote} caption="An ARN or an alias of a key in AWS KMS">
           <EntryRow label="KMS Key ARN or Alias" mono isRequired value={kmsId} onChange={setKmsId} describedBy={kmsNote} placeholder="arn:aws:kms:us-east-1:123456789012:key/abcd-efgh" />
-          <CheckRow title="Enable S3 Bucket Keys" subtitle="Fewer KMS requests on bursty traffic" isSelected={bucketKey} onChange={setBucketKey} />
+          <CheckRow title="Enable S3 bucket keys" subtitle="Fewer KMS requests on bursty traffic" isSelected={bucketKey} onChange={setBucketKey} />
         </BoxedGroup>
       )}
       {choice && appliesToNewWrites(backend.name, choice) && <p className="next-dialog-note">{appliesToNewWrites(backend.name, choice)}</p>}
@@ -355,7 +356,7 @@ function BucketKeyRows({ bucket, backend, input, onChange, usedKeyIds, downloade
           labelledBy={sourceLabel}
           value={input.source}
           onChange={(source) => onChange({ ...input, source, key: source === 'generate' ? generateAesKeyHex() : '', tail: '' })}
-          options={[{ value: 'generate', label: 'Generate a Key' }, { value: 'paste', label: 'Paste a Key' }]}
+          options={[{ value: 'generate', label: 'Generate a key' }, { value: 'paste', label: 'Paste a key' }]}
         />
       </section>
       <BoxedGroup caption={problems.keyId ?? 'Stamped on every object: letters, digits, dots, underscores and hyphens'}>
@@ -447,7 +448,7 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
       <ActionDialog
         title={`Review the Encryption of ${bucket}`}
         onEscape={flow.back}
-        cancel={{ label: 'Back', onPress: flow.back, isDisabled: flow.busy }}
+        cancel={{ label: 'Back', onPress: flow.back }}
         action={{ label: 'Apply Encryption', variant: downgrade ? 'destructive' : 'suggested', isDisabled: noChanges(flow.plan), isPending: flow.busy, onPress: () => void flow.apply(make, confirm, done) }}
       >
         <PlanRows
@@ -502,7 +503,7 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
       {editing && selected === 'sse-kms' && !rotating && (
         <BoxedGroup title="KMS Key" captionId={kmsNote} caption="An ARN or an alias of a key in AWS KMS">
           <EntryRow label="KMS Key ARN or Alias" mono isRequired value={kms.id} onChange={(id) => setKms({ ...kms, id })} describedBy={kmsNote} placeholder="arn:aws:kms:eu-central-1:123456789012:key/abcd-efgh" />
-          <CheckRow title="Enable S3 Bucket Keys" subtitle="Fewer KMS requests" isSelected={kms.bucketKey} onChange={(bucketKey) => setKms({ ...kms, bucketKey })} />
+          <CheckRow title="Enable S3 bucket keys" subtitle="Fewer KMS requests" isSelected={kms.bucketKey} onChange={(bucketKey) => setKms({ ...kms, bucketKey })} />
         </BoxedGroup>
       )}
       {editing && selected === 'off' && !rotating && eff.encrypts && (
