@@ -2408,7 +2408,7 @@ async fn trace_outcome_of_a_form_upload_is_the_form_handler_answer() {
         let trace = trace_of(
             &admin,
             &endpoint,
-            json!({ "method": "POST", "path": path, "headers": { "content-type": form_type }, "form_key": key }),
+            json!({ "method": "POST", "path": path, "headers": { "content-type": form_type, "content-length": "400" }, "form_key": key }),
         )
         .await;
         let real = real_status(
@@ -2445,7 +2445,7 @@ async fn trace_outcome_of_a_form_upload_is_the_form_handler_answer() {
     let trace = trace_of(
         &admin,
         &endpoint,
-        json!({ "method": "POST", "path": path, "headers": { "content-type": form_type }, "form_key": "ok.txt" }),
+        json!({ "method": "POST", "path": path, "headers": { "content-type": form_type, "content-length": "400" }, "form_key": "ok.txt" }),
     )
     .await;
     let real = real_status(
@@ -2457,6 +2457,96 @@ async fn trace_outcome_of_a_form_upload_is_the_form_handler_answer() {
     .await;
     assert_eq!(real, 403);
     assert_outcome_is(&trace, real, "unsigned form under bootstrap credentials");
+}
+
+/// The trace judges a form upload by the same checks as the live handler, in
+/// its order: the declared length (411, too large), the boundary, then the key.
+#[tokio::test]
+async fn trace_of_a_form_upload_judges_the_length_and_the_key_like_live() {
+    let server = TestServer::builder()
+        .open_access()
+        .max_object_size(1000)
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let path = format!("/{}", server.bucket());
+    let admin = admin_http_client(&endpoint).await;
+    let form_type = "multipart/form-data; boundary=x";
+    let url = format!("{endpoint}{path}");
+
+    // No Content-Length.
+    let trace = trace_of(
+        &admin,
+        &endpoint,
+        json!({ "method": "POST", "path": path, "headers": { "content-type": form_type }, "form_key": "ok.txt" }),
+    )
+    .await;
+    // Raw requests: the handler refuses on the declared length before it
+    // reads a byte, so the body need not be sent.
+    let raw = |extra: &'static str| {
+        let addr = endpoint.trim_start_matches("http://").to_string();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: {form_type}\r\n{extra}Connection: close\r\n\r\n"
+        );
+        async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut sock = tokio::net::TcpStream::connect(&addr).await.unwrap();
+            sock.write_all(request.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            sock.read_to_string(&mut answer).await.unwrap();
+            answer
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<u16>()
+                .unwrap()
+        }
+    };
+    let real = raw("").await;
+    assert_eq!(real, 411, "live: no Content-Length");
+    assert_outcome_is(&trace, real, "no Content-Length");
+
+    // A form longer than the largest object plus the form overhead (4 MiB).
+    let big = 5 * 1024 * 1024;
+    let trace = trace_of(
+        &admin,
+        &endpoint,
+        json!({ "method": "POST", "path": path, "headers": { "content-type": form_type, "content-length": big.to_string() }, "form_key": "ok.txt" }),
+    )
+    .await;
+    let real = raw("Content-Length: 5242880\r\n").await;
+    assert!(
+        (400..500).contains(&real) && real != 411,
+        "live: too large, got {real}"
+    );
+    assert_outcome_is(&trace, real, "form over the largest object");
+
+    // A key of the reserved space is refused before the file is read.
+    let trace = trace_of(
+        &admin,
+        &endpoint,
+        json!({ "method": "POST", "path": path, "headers": { "content-type": form_type, "content-length": "400" }, "form_key": ".dg/x.txt" }),
+    )
+    .await;
+    let real = real_status(
+        reqwest::Method::POST,
+        url.clone(),
+        &[],
+        Some(upload_form(".dg/x.txt")),
+    )
+    .await;
+    assert!(real >= 400, "live: reserved key, got {real}");
+    assert_outcome_is(&trace, real, "key under .dg/");
+
+    // Control: a small form with a plain key reaches the operation in both.
+    let trace = trace_of(
+        &admin,
+        &endpoint,
+        json!({ "method": "POST", "path": path, "headers": { "content-type": form_type, "content-length": "400" }, "form_key": "ok.txt" }),
+    )
+    .await;
+    let real = real_status(reqwest::Method::POST, url, &[], Some(upload_form("ok.txt"))).await;
+    assert_outcome_is(&trace, real, "plain form");
 }
 
 /// The trace endpoint refuses what it cannot judge as the live path does:

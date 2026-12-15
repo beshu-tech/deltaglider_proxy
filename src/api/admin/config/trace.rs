@@ -193,6 +193,8 @@ pub(crate) struct TraceState<'a> {
     pub locked: bool,
     /// `CoordinationStatus::credential_view` accepts the IAM database.
     pub iam_confirmed: bool,
+    /// The largest object the engine stores: the bound of a form's length.
+    pub max_object_size: u64,
 }
 
 /// A traced request.
@@ -412,10 +414,18 @@ fn form_upload(
     bucket: &str,
 ) -> TraceOutcome {
     use crate::api::auth;
+    use crate::api::handlers::form_post as form;
     use crate::api::S3Error;
     use TraceStage as S;
     if crate::security::validate_bucket_name(bucket).is_err() {
         return TraceOutcome::refused(S::FormUpload, &S3Error::InvalidBucketName(bucket.into()));
+    }
+    // The live handler judges the length and the boundary before any field.
+    if let Err(e) = form::form_body_len(input.headers, state.max_object_size) {
+        return TraceOutcome::refused(S::FormUpload, &e);
+    }
+    if let Err(e) = form::form_boundary(input.headers) {
+        return TraceOutcome::refused(S::FormUpload, &e);
     }
     let user = match auth::signer_store(state.iam) {
         None => None,
@@ -450,6 +460,10 @@ fn form_upload(
         .and_then(|rules| rules.refusal(crate::admission::Effect::Write, bucket, key))
     {
         return TraceOutcome::refused(S::Admission, &S3Error::from(&refusal));
+    }
+    // The live handler refuses a key of the reserved space before the file is read.
+    if let Err(e) = crate::api::handlers::object_helpers::check_client_key(bucket, key) {
+        return TraceOutcome::refused(S::FormUpload, &e);
     }
     TraceOutcome::unknown(S::Operation, "PostObject")
 }
@@ -648,6 +662,7 @@ pub async fn trace_config(
             iam: &iam_state,
             locked: state.s3_state.config_db_key_mismatch,
             iam_confirmed,
+            max_object_size: state.s3_state.engine.load().max_object_size(),
         },
     );
     let Traced {
@@ -826,6 +841,7 @@ mod tests {
             iam: &iam,
             locked: false,
             iam_confirmed: true,
+            max_object_size: 1 << 20,
         };
         let uri: axum::http::Uri = "/pub/a.txt".parse().unwrap();
         let trace = |headers: &axum::http::HeaderMap, signer| {

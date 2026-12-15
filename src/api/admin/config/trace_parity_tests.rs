@@ -217,6 +217,7 @@ async fn both(
             iam: &iam_now,
             locked: false,
             iam_confirmed: true,
+            max_object_size: 1 << 20,
         },
     );
 
@@ -487,6 +488,7 @@ fn the_trace_names_the_group_of_the_deciding_rule() {
             iam: &iam,
             locked: false,
             iam_confirmed: true,
+            max_object_size: 1 << 20,
         },
     );
     let t = traced.iam.expect("a signer has an IAM trace");
@@ -596,12 +598,18 @@ fn from_strategy() -> impl Strategy<Value = From> {
 }
 
 const CASES: u32 = 300;
+const MIN_REACHED: u32 = 5;
+const MIN_REFUSED: u32 = 100;
+const MIN_STAGES: usize = 6;
 
 /// trace == live over (user, request, signature, IP). A case that does not
 /// build is skipped, so the test counts the cases that ran and needs most of them.
 #[test]
 fn trace_equals_the_live_router() {
     let ran = std::cell::Cell::new(0u32);
+    let reached = std::cell::Cell::new(0u32);
+    let refused = std::cell::Cell::new(0u32);
+    let stages = std::cell::RefCell::new(std::collections::BTreeSet::<String>::new());
     let config = ProptestConfig {
         source_file: Some(file!()),
         ..ProptestConfig::with_cases(CASES)
@@ -631,6 +639,12 @@ fn trace_equals_the_live_router() {
                     from,
                 ) {
                     ran.set(ran.get() + 1);
+                    if live.reached_operation {
+                        reached.set(reached.get() + 1);
+                    } else {
+                        refused.set(refused.get() + 1);
+                    }
+                    stages.borrow_mut().insert(format!("{:?}", trace.stage));
                     prop_assert!(
                         agrees(&trace, &live),
                         "{} {} {:?} from {:?}: trace {:?}, live {:?}",
@@ -650,6 +664,30 @@ fn trace_equals_the_live_router() {
         ran.get() >= CASES * 9 / 10,
         "only {} of {CASES} cases built a request",
         ran.get()
+    );
+    // Count the spread too: cases that reached the operation, cases refused
+    // before it, and the distinct stages the traces ended at.
+    println!(
+        "parity: ran {} reached {} refused {} stages {:?}",
+        ran.get(),
+        reached.get(),
+        refused.get(),
+        stages.borrow()
+    );
+    assert!(
+        reached.get() >= MIN_REACHED,
+        "only {} reached the operation",
+        reached.get()
+    );
+    assert!(
+        refused.get() >= MIN_REFUSED,
+        "only {} were refused",
+        refused.get()
+    );
+    assert!(
+        stages.borrow().len() >= MIN_STAGES,
+        "only the stages {:?}",
+        stages.borrow()
     );
 }
 
