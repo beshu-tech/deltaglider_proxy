@@ -10,6 +10,8 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import ReloginModal from '../components/ReloginModal';
+import { queryClient } from '../queries/client';
+import { getCredentials, setCredentials } from '../s3client';
 import { requestRelogin } from '../sessionRelogin';
 import { useSectionEditor } from '../useSectionEditor';
 import { json, mockFetch } from '../test/fetchMock';
@@ -44,6 +46,7 @@ test('the modal signs in with the admin password and resolves true', async () =>
 test('the modal signs in an IAM admin with an access key', async () => {
   http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
   http.on('POST', '/_/api/admin/login-as', json({ ok: true }));
+  http.on('PUT', '/_/api/admin/session/s3-credentials', json({ ok: true }));
   const user = userEvent.setup();
   renderWithQuery(<ReloginModal />);
   let answer: Promise<boolean> = Promise.resolve(false);
@@ -54,6 +57,33 @@ test('the modal signs in an IAM admin with an access key', async () => {
   await user.click(within(dialog).getByRole('button', { name: 'Sign in' }));
   expect(await answer).toBe(true);
   expect(http.callsTo('POST', '/_/api/admin/login-as')[0].body).toEqual({ access_key_id: 'REVIEWADMIN', secret_access_key: 'secret-1234' });
+});
+
+test('a sign-in as another user empties the query cache; the same user keeps it', async () => {
+  http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
+  http.on('POST', '/_/api/admin/login-as', json({ ok: true }));
+  http.on('PUT', '/_/api/admin/session/s3-credentials', json({ ok: true }));
+  const user = userEvent.setup();
+  renderWithQuery(<ReloginModal />);
+  const signInAs = async (key: string) => {
+    let answer: Promise<boolean> = Promise.resolve(false);
+    act(() => { answer = requestRelogin(); });
+    const dialog = await screen.findByRole('dialog', { name: /Your session expired/ });
+    const keyField = await within(dialog).findByLabelText('Access key ID');
+    await user.clear(keyField);
+    await user.type(keyField, key);
+    await user.type(within(dialog).getByLabelText('Secret access key'), 'secret-1234');
+    await user.click(within(dialog).getByRole('button', { name: 'Sign in' }));
+    expect(await answer).toBe(true);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  };
+  await setCredentials('FIRSTADMIN', 'secret-1234');
+  queryClient.setQueryData(['users'], ['what FIRSTADMIN read']);
+  await signInAs('FIRSTADMIN');
+  expect(queryClient.getQueryData(['users'])).toBeDefined();
+  await signInAs('OTHERADMIN');
+  expect(queryClient.getQueryData(['users'])).toBeUndefined();
+  expect(getCredentials().accessKeyId).toBe('OTHERADMIN');
 });
 
 test('a 401 on validate asks for the sign-in, then validates the same edits again', async () => {

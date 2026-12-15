@@ -1,7 +1,7 @@
 // The classic pages say what a stop does with the words of the new Jobs page (src/next/jobRunsView.ts, jobStop.ts).
 import type { RunEntry } from '../../adminApi';
 import type { JobRow } from '../../jobsView';
-import { cancelConfirmText } from '../../jobsView';
+import { cancelTitle } from '../../jobsView';
 import { removeAsk, stopAsk } from '../../next/jobRunsView';
 import { stepStop, stopLine } from '../../next/jobStop';
 
@@ -16,7 +16,7 @@ function asRun(row: JobRow): RunEntry {
 /** The confirmation of Cancel for a one-off (title as the classic pages name the action). */
 export function cancelConfirm(row: JobRow, nowMs: number = Date.now()): { title: string; content: string } {
   const ask = stopAsk(asRun(row), { notBefore: row.not_before ?? null, nowMs, time });
-  return { title: cancelConfirmText(row).title, content: sentence(ask.text) };
+  return { title: cancelTitle(row), content: sentence(ask.text) };
 }
 
 /** The confirmation of Remove for an ended one-off. */

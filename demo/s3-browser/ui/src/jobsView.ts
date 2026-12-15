@@ -1447,26 +1447,10 @@ export function killRunText(kind: string): string {
     : 'The run stops at the next object. What it did stays, and the next run starts again from the first object.';
 }
 
-/**
- * What Cancel of a one-off does, for its confirmation (the classic pages use stopAsk of the new Jobs page; only BucketJobs still reads this). A migration
- * cancelled before the switch deletes the copies it made so far.
- */
-export function cancelConfirmText(row: Pick<JobRow, 'kind' | 'phase' | 'scope'>): { title: string; content: string } {
-  const bucket = row.scope.bucket;
-  if (row.kind === 'migrate') {
-    const preFlip = row.phase == null || ['stage', 'copy', 'verify'].includes(row.phase);
-    return {
-      title: `Cancel the migration of "${bucket}"?`,
-      content: preFlip
-        ? 'The proxy deletes the copies it made on the target backend so far, and the bucket stays on its current backend. A new migration starts the copy again from the beginning.'
-        : 'The bucket already uses the new backend. Cancel stops the clean-up of the old copies; the bucket stays on the new backend.',
-    };
-  }
-  return {
-    title: `Cancel the ${kindLabel(row.kind).toLowerCase()} job of "${bucket}"?`,
-    content:
-      'The job stops at the next safe point. The objects it already processed stay processed; a new job does the rest.',
-  };
+/** The title of the Cancel confirmation of a one-off on the classic pages. */
+export function cancelTitle(row: Pick<JobRow, 'kind' | 'scope'>): string {
+  const what = row.kind === 'migrate' ? 'migration' : `${kindLabel(row.kind).toLowerCase()} job`;
+  return `Cancel the ${what} of "${row.scope.bucket}"?`;
 }
 
 /**

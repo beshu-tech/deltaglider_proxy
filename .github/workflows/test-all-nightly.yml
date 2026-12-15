@@ -320,12 +320,17 @@ jobs:
         run: cd demo/s3-browser/ui && npm ci && PROD=true npm run build
       - name: cargo build --release
         run: scripts/ci-memwatch.sh cargo build --locked --release --bin deltaglider_proxy
-      - name: Install Playwright Chromium
-        run: cd demo/s3-browser/ui && npx playwright install chromium
+      # Firefox runs e2e/cross-browser.spec.ts. The builder image holds only Chromium's system libraries.
+      - name: Install Playwright Chromium and Firefox
+        env:
+          HOME: /root # Firefox refuses a HOME that root does not own
+        run: cd demo/s3-browser/ui && npx playwright install chromium && npx playwright install --with-deps firefox
       - name: Smoke, open access, full matrix
         env:
           DELTAGLIDER_PROXY_BIN: ${{ github.workspace }}/target/release/deltaglider_proxy
           E2E_AUTH: open
+          E2E_FIREFOX: "1"
+          HOME: /root
           RENDER_CHECK_MATRIX: full
           E2E_WORKERS: "3"
         run: ./scripts/e2e-smoke.sh

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Input, Modal, Typography } from 'antd';
 import { adminLogin, loginAs, whoami } from '../adminApi';
 import type { WhoamiResponse } from '../adminApi';
+import { setCredentials } from '../s3client';
 import { signInChoices } from '../signInChoices';
 import { plainError, type PlainError } from '../plainError';
 import PlainErrorAlert from './PlainErrorAlert';
@@ -57,8 +58,13 @@ export default function ReloginModal() {
     try {
       const keys = signInChoices(mode).primary === 'keys';
       const result = keys ? await loginAs(accessKey.trim(), secretKey) : await adminLogin(password);
-      if (result.ok) finish(true);
-      else setError(plainError(result.error ?? '', 'Sign-in failed. Check the credentials and try again.'));
+      if (!result.ok) {
+        setError(plainError(result.error ?? '', 'Sign-in failed. Check the credentials and try again.'));
+        return;
+      }
+      // Another user empties what the first one read; the new session also needs the keys.
+      if (keys) await setCredentials(accessKey.trim(), secretKey);
+      finish(true);
     } catch (e) {
       setError(plainError(e, 'Sign-in failed. Check the credentials and try again.'));
     } finally {

@@ -8,7 +8,7 @@ import {
   IDLE_POLL_MS,
   WATCH_WINDOW_MS,
   availableActions,
-  cancelConfirmText,
+  cancelTitle,
   editedRuleIds,
   failuresCountText,
   groupFailureErrors,
@@ -250,15 +250,9 @@ test('oneOffDefinition of a move: destination, the existing-object rule, and the
   assert.equal(d['Target'], undefined, 'the destination row replaces the target row');
 });
 
-// Cancel of a migration before the switch deletes the staged copies: the
-// confirmation must say so.
-test('cancelConfirmText names what Cancel throws away', () => {
-  const pre = cancelConfirmText({ kind: 'migrate', phase: 'copy', scope: { bucket: 'releases' } });
-  assert.match(pre.title, /migration of "releases"/);
-  assert.match(pre.content, /deletes the copies/);
-  const post = cancelConfirmText({ kind: 'migrate', phase: 'cleanup', scope: { bucket: 'releases' } });
-  assert.doesNotMatch(post.content, /deletes the copies/);
-  assert.match(cancelConfirmText({ kind: 'reencrypt', phase: 'objects', scope: { bucket: 'b' } }).title, /re-encrypt job/);
+test('cancelTitle names the job and its bucket', () => {
+  assert.equal(cancelTitle({ kind: 'migrate', scope: { bucket: 'releases' } }), 'Cancel the migration of "releases"?');
+  assert.match(cancelTitle({ kind: 'reencrypt', scope: { bucket: 'b' } }), /re-encrypt job of "b"/);
 });
 
 test('availableActions: cancel only while it can still act; no Run now while a run stops', () => {
