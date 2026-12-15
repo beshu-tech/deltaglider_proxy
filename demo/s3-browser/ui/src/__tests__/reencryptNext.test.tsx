@@ -55,11 +55,11 @@ describe('Re-Encrypt Bucket', () => {
   test('sends the classic request for one bucket', async () => {
     serve(bucketKeyEff({ legacy_key_id: 'old' }));
     http.on('POST', JOBS, started);
-    renderWithQuery(<ReencryptProposalModal open transition="rotate" buckets={['releases']} onClose={() => {}} />);
+    const { unmount } = renderWithQuery(<ReencryptProposalModal open transition="rotate" buckets={['releases']} onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: /Start now \(1 bucket\)/ }));
     await waitFor(() => expect(starts()).toHaveLength(1));
     const classic = starts()[0];
-    document.body.innerHTML = '';
+    unmount();
 
     const { user, dialog } = await openDialog();
     expect(within(dialog).getByText(/Objects stored before stay encrypted under the older key/)).toBeInTheDocument();
@@ -131,11 +131,11 @@ describe('Re-Encrypt Bucket', () => {
 
   test('not offered when the server says the job has nothing to change; disabled while a job runs', async () => {
     serve(eff());
-    page();
+    const { unmount } = page();
     await screen.findByRole('heading', { level: 1, name: 'releases' });
     await waitFor(() => expect(http.callsTo('GET', JOBS).length).toBeGreaterThan(0));
     expect(screen.queryByRole('button', { name: 'Re-Encrypt Bucket…' })).toBeNull();
-    document.body.innerHTML = '';
+    unmount();
 
     serve(bucketKeyEff());
     jobs = [{ id: 'maintenance:9', kind: 'reencrypt', name: 'releases', scope: { bucket: 'releases' }, trigger: 'oneoff', status: 'running', phase: null, percent: 10, progress: { processed: 1, total: 10, bytes: 0, failed: 0, skipped: 0 }, detail: {} }];
@@ -157,10 +157,10 @@ describe('Re-Encrypt Bucket', () => {
     ['rotate', bucketKeyEff({ legacy_key_id: 'old' })],
     ['decrypt', eff({ source: 'bucket', reencrypt: true, legacy_key_id: 'old' })],
   ] as const)('both interfaces say the same about stored objects: %s', async (transition, effective) => {
-    renderWithQuery(<ReencryptProposalModal open transition={transition} buckets={['releases']} onClose={() => {}} />);
+    const { unmount } = renderWithQuery(<ReencryptProposalModal open transition={transition} buckets={['releases']} onClose={() => {}} />);
     await screen.findByRole('button', { name: /Start now/ });
     expect(document.body.textContent).toContain(REENCRYPT_CHANGE[transition]);
-    document.body.innerHTML = '';
+    unmount();
     serve(effective);
     const { dialog } = await openDialog();
     expect(dialog.textContent).toContain(REENCRYPT_CHANGE[transition]);
