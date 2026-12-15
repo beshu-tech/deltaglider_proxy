@@ -55,6 +55,10 @@ finish() {
   exit 0
 }
 ui() { (cd "$UI" && "$@"); }
+ui_server_facts() {
+  # shellcheck disable=SC2046
+  (cd "$UI" && npx vitest run $(grep -rl "test/serverFacts'" src/__tests__))
+}
 ui_scope_lib_tests() {
   # shellcheck disable=SC2046
   cargo test --locked --lib -- $(grep -vE '^\s*(#|$)' scripts/ui-scope-rust-tests.txt)
@@ -71,6 +75,9 @@ if [[ "$SCOPE" != rust ]]; then
   run typecheck ui npm run typecheck
   run knip ui npm run knip
   run vitest ui npm run test:all
+else
+  # The UI tests that cite Rust code by file and token (src/test/serverFacts.ts).
+  run server-facts ui_server_facts
 fi
 
 # 3. The embedded UI (ci.yml `build-ui`): every scope, the binary embeds it.

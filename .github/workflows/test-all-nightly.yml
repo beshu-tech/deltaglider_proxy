@@ -276,6 +276,8 @@ jobs:
         run: cd demo/s3-browser/ui && npm ci && npm run build
       - name: cargo build --release
         run: scripts/ci-memwatch.sh cargo build --locked --release --bin deltaglider_proxy
+      - name: cargo build (debug, for the spec that needs a test seam)
+        run: scripts/ci-memwatch.sh cargo build --locked --bin deltaglider_proxy
       - name: Install Playwright Chromium
         # Browser only: system libraries are in the builder image.
         run: cd demo/s3-browser/ui && npx playwright install chromium

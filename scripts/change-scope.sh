@@ -9,7 +9,8 @@
 #       tests/all: the lib tests in scripts/ui-scope-rust-tests.txt, `--bins`, fmt,
 #       the UI checks and the e2e smoke still run.
 # rust: only Rust sources and test inputs (src/, tests/, benches/, fuzz/, Cargo.*,
-#       toolchain and lint configs), docs/** and *.md. No frontend lint or vitest.
+#       toolchain and lint configs), docs/** and *.md. No frontend lint; of vitest
+#       only the tests that cite Rust code (gate.sh `server-facts`).
 # all:  anything else, a mix of ui and rust, no change, or a base that does not resolve.
 # Pushes to main, tags and manual runs never ask: CI runs everything there.
 set -euo pipefail
