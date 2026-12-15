@@ -51,7 +51,7 @@ use std::sync::Arc;
 use crate::config::{BackendConfig, Config};
 
 use super::config::password::BootstrapAuthority;
-use super::users::rebuild_iam_index;
+use super::users::{after_iam_write, rebuild_iam_index};
 use super::{audit_log, trigger_config_sync, AdminError, AdminState};
 
 #[derive(Serialize)]
@@ -1979,11 +1979,11 @@ async fn apply_oauth_client_secrets(state: &Arc<AdminState>, secrets: &BackupSec
     }
     drop(db);
     if updated > 0 {
+        trigger_config_sync(state);
         // The live providers hold the secret they were built with.
         if let Err(e) = super::external_auth::rebuild_external_auth(state).await {
             tracing::warn!("Full-backup: OAuth providers not rebuilt: {e}");
         }
-        trigger_config_sync(state);
     }
 }
 
@@ -2025,7 +2025,7 @@ async fn import_backup_iam(
         })?;
 
     // Rebuild IAM index + external auth manager
-    rebuild_iam_index(&db, &state.iam_state)?;
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     // Reload OAuth providers into memory (otherwise imported providers
     // won't work until restart). A replace can also leave none.
     if let Some(ref ext_auth) = state.external_auth {
@@ -2040,21 +2040,19 @@ async fn import_backup_iam(
     if let Some(ref ext_auth) = state.external_auth {
         ext_auth.spawn_discovery();
     }
-    trigger_config_sync(&state);
-
-    audit_log(
-        "import_backup",
-        "admin",
-        &format!(
-            "{mode:?}: {}u+{}g+{}ext_id created, {}u+{}g deleted, {ended} sessions ended",
-            result.users_created,
-            result.groups_created,
-            result.external_identities_created,
-            result.users_deleted,
-            result.groups_deleted,
-        ),
-        &headers,
+    let target = format!(
+        "{mode:?}: {}u+{}g+{}ext_id created, {}u+{}g deleted, {ended} sessions ended",
+        result.users_created,
+        result.groups_created,
+        result.external_identities_created,
+        result.users_deleted,
+        result.groups_deleted,
     );
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("import_backup", "admin", &target, &headers),
+    )?;
 
     Ok(Json(result))
 }

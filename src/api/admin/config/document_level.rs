@@ -919,18 +919,34 @@ pub async fn apply_declarative_iam(
     // the entire IAM set, so we must not silently auto-author a `legacy-admin`
     // row the imported document didn't declare — same contract as the
     // declarative config-apply path (config/mod.rs).
-    if let Err(e) = super::super::users::rebuild_iam_index_declarative(
+    let rebuild_result = super::super::users::rebuild_iam_index_declarative(
         &db,
         &state.iam_state,
         state.iam_state.load().when_empty(),
-    ) {
-        // The message names the status only, as it always did.
-        return Err(AdminError::internal(format!(
+    )
+    .map_err(|e| {
+        AdminError::internal(format!(
             "rebuild_iam_index after IAM import: {:?}",
             e.status_code()
-        )));
-    }
+        ))
+    });
     drop(db);
+    let rebuild_result = super::super::users::after_iam_write(
+        rebuild_result,
+        || {
+            if !stats.is_noop() {
+                super::super::trigger_config_sync(&state);
+            }
+        },
+        || {
+            for (action, names) in stats.audit_entries() {
+                for name in names {
+                    audit_log(action, "iam-yaml-import", name, &headers);
+                }
+            }
+        },
+    );
+    // The live providers follow the DB also when the index rebuild failed.
     if stats.providers_changed() {
         if let Err(e) = super::super::external_auth::rebuild_external_auth(&state).await {
             return Err(AdminError::internal(format!(
@@ -939,15 +955,7 @@ pub async fn apply_declarative_iam(
             )));
         }
     }
-
-    if !stats.is_noop() {
-        super::super::trigger_config_sync(&state);
-    }
-    for (action, names) in stats.audit_entries() {
-        for name in names {
-            audit_log(action, "iam-yaml-import", name, &headers);
-        }
-    }
+    rebuild_result?;
     tracing::info!("[iam-yaml-import] {}", stats.summary_line());
 
     Ok(Json(summarise_stats(&stats)))

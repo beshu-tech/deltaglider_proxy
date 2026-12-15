@@ -338,7 +338,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
             let (error, warnings, existing, diff) = match r.stage {
                 Stage::Transition => (
                     format!(
-                        "Failed to apply section '{}' (no state changed): {}",
+                        "Section '{}' refused (no state changed): {}",
                         section.as_str(),
                         r.error
                     ),

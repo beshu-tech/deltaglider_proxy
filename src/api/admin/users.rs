@@ -531,9 +531,11 @@ pub async fn update_user(
         )?;
         return Ok(Json(versioned(user, mask_user)));
     };
-    finish_key_rotation(&state, rebuild_result, &rotation.old_access_key_id).await?;
-    audit_log("update_user", "admin", &user.name, &headers);
-    audit_log("rotate_keys", "admin", &user.name, &headers);
+    let audit = || {
+        audit_log("update_user", "admin", &user.name, &headers);
+        audit_log("rotate_keys", "admin", &user.name, &headers);
+    };
+    finish_key_rotation(&state, rebuild_result, &rotation.old_access_key_id, audit).await?;
     // The full user with the new secret: shown once.
     Ok(Json(versioned(user, |u| u)))
 }
@@ -541,7 +543,7 @@ pub async fn update_user(
 /// THE tail of an IAM write that is already committed: the sync push and
 /// the audit lines run whatever the index rebuild gave, then its error
 /// comes back (a rebuild failure must not hide a durable change).
-fn after_iam_write(
+pub(super) fn after_iam_write(
     rebuild_result: Result<(), AdminError>,
     sync: impl FnOnce(),
     audit: impl FnOnce(),
@@ -553,16 +555,16 @@ fn after_iam_write(
 
 /// THE tail of every key rotation (the edit and `rotate-keys` share it): the
 /// old identity's live sessions die (the revoke push carries the DB, so no
-/// separate sync trigger), also when the rebuild failed: the rotation is
-/// already durable. The caller audits after this returns `Ok`: a failed
-/// rebuild answers 500 and writes no audit line.
+/// separate sync trigger) and the audit lines are written, also when the
+/// rebuild failed: the rotation is already durable.
 async fn finish_key_rotation(
     state: &Arc<AdminState>,
     rebuild_result: Result<(), AdminError>,
     old_access_key_id: &str,
+    audit: impl FnOnce(),
 ) -> Result<(), AdminError> {
     revoke_rotated_identity(state, old_access_key_id).await;
-    rebuild_result
+    after_iam_write(rebuild_result, || (), audit)
 }
 
 /// The keys of a user edit that rotates them.
@@ -847,14 +849,17 @@ async fn delete_user_inner(
             user_id
         );
     }
-    rebuild_result?;
+    after_iam_write(
+        rebuild_result,
+        || (),
+        || audit_log("delete_user", "admin", &target, headers),
+    )?;
 
     tracing::info!(
         "IAM user {} deleted ({} users remaining)",
         user_id,
         remaining
     );
-    audit_log("delete_user", "admin", &target, headers);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -933,14 +938,14 @@ pub async fn rotate_user_keys(
     // even when the rebuild errs (the rotation is already durable).
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
-    finish_key_rotation(&state, rebuild_result, &old_access_key).await?;
+    let audit = || audit_log("rotate_keys", "admin", &user.name, &headers);
+    finish_key_rotation(&state, rebuild_result, &old_access_key, audit).await?;
 
     tracing::info!(
         "IAM user '{}' keys rotated (new: {})",
         user.name,
         user.access_key_id
     );
-    audit_log("rotate_keys", "admin", &user.name, &headers);
     // Return full user including new secret (shown only once)
     Ok(Json(versioned(user, |u| u)))
 }

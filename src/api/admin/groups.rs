@@ -12,7 +12,9 @@ use std::sync::Arc;
 use crate::iam::{normalize_permissions, validate_permissions, Group, Permission};
 
 use super::row_version::{check_if_match, versioned, Versioned};
-use super::users::{check_group_name, group_name_error, next_iam_copy_name, rebuild_iam_index};
+use super::users::{
+    after_iam_write, check_group_name, group_name_error, next_iam_copy_name, rebuild_iam_index,
+};
 use super::{audit_log, trigger_config_sync, AdminError, AdminState};
 
 #[derive(Deserialize)]
@@ -149,19 +151,23 @@ pub async fn create_group(
     }
 
     // Reload group to include member_ids in the response
-    let group = if !body.member_ids.is_empty() {
+    let reloaded = if !body.member_ids.is_empty() {
         db.get_group_by_id(group.id).inspect_err(|e| {
             tracing::error!("Failed to reload group after adding members: {}", e);
-        })?
+        })
     } else {
-        group
+        Ok(group.clone())
     };
 
-    rebuild_iam_index(&db, &state.iam_state)?;
-    trigger_config_sync(&state);
-
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("create_group", "admin", &group.name, &headers),
+    )?;
+    let group = reloaded?;
     tracing::info!("IAM group '{}' created (id={})", group.name, group.id);
-    audit_log("create_group", "admin", &group.name, &headers);
     Ok((StatusCode::CREATED, Json(versioned(group, |g| g))))
 }
 
@@ -203,16 +209,21 @@ pub async fn clone_group(
             tracing::warn!("Failed to clone group {} as '{}': {}", group_id, name, e);
         })?;
 
-    rebuild_iam_index(&db, &state.iam_state)?;
-    trigger_config_sync(&state);
-
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || {
+            audit_log(
+                "clone_group",
+                "admin",
+                &format!("{} -> {}", source.name, group.name),
+                &headers,
+            )
+        },
+    )?;
     tracing::info!("IAM group '{}' cloned to '{}'", source.name, group.name);
-    audit_log(
-        "clone_group",
-        "admin",
-        &format!("{} -> {}", source.name, group.name),
-        &headers,
-    );
     Ok((StatusCode::CREATED, Json(versioned(group, |g| g))))
 }
 
@@ -291,22 +302,25 @@ pub async fn update_group(
 
     // The audit lines of the member changes (the same two the per-member
     // endpoints write), built once under the lock: ONE user load, ONE group
-    // lookup. They are written after the rebuild and the sync trigger, like
-    // every other IAM write: a failed rebuild answers 500 and audits nothing.
+    // lookup.
     let member_audit = changes
         .as_ref()
         .map(|(add, remove)| member_audit_lines(&db, group_id, add, remove))
         .unwrap_or_default();
 
-    rebuild_iam_index(&db, &state.iam_state)?;
-    trigger_config_sync(&state);
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
-
-    for (action, target) in &member_audit {
-        audit_log(action, "admin", target, &headers);
-    }
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || {
+            for (action, target) in &member_audit {
+                audit_log(action, "admin", target, &headers);
+            }
+            audit_log("update_group", "admin", &group.name, &headers);
+        },
+    )?;
     tracing::info!("IAM group '{}' updated", group.name);
-    audit_log("update_group", "admin", &group.name, &headers);
     Ok(Json(versioned(group, |g| g)))
 }
 
@@ -328,11 +342,14 @@ pub async fn delete_group(
         tracing::warn!("Failed to delete group {}: {}", group_id, e);
     })?;
 
-    rebuild_iam_index(&db, &state.iam_state)?;
-    trigger_config_sync(&state);
-
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("delete_group", "admin", &target, &headers),
+    )?;
     tracing::info!("IAM group {} deleted", group_id);
-    audit_log("delete_group", "admin", &target, &headers);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -364,11 +381,14 @@ pub async fn add_group_member(
         group_target(&db, group_id)
     );
 
-    rebuild_iam_index(&db, &state.iam_state)?;
-    trigger_config_sync(&state);
-
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("add_member", "admin", &target, &headers),
+    )?;
     tracing::info!("User {} added to group {}", body.user_id, group_id);
-    audit_log("add_member", "admin", &target, &headers);
     Ok(StatusCode::OK)
 }
 
@@ -399,11 +419,14 @@ pub async fn remove_group_member(
         group_target(&db, group_id)
     );
 
-    rebuild_iam_index(&db, &state.iam_state)?;
-    trigger_config_sync(&state);
-
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("remove_member", "admin", &target, &headers),
+    )?;
     tracing::info!("User {} removed from group {}", user_id, group_id);
-    audit_log("remove_member", "admin", &target, &headers);
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -18,6 +18,8 @@ mod coordination;
 #[cfg(test)]
 mod engine;
 #[cfg(test)]
+mod iam_tail;
+#[cfg(test)]
 mod jobs;
 #[cfg(test)]
 mod schema;

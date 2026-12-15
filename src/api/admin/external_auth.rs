@@ -25,8 +25,9 @@ use crate::session::AuthMethod;
 
 use super::row_version::{check_if_match, versioned};
 use super::{
-    audit_log, audit_log_traffic, trigger_config_sync, users::rebuild_iam_index, AdminError,
-    AdminState,
+    audit_log, audit_log_traffic, trigger_config_sync,
+    users::{after_iam_write, rebuild_iam_index},
+    AdminError, AdminState,
 };
 
 /// Monotonic external-auth (OAuth/OIDC provider) version counter.
@@ -797,10 +798,11 @@ pub async fn create_provider(
     };
 
     audit_log("create_auth_provider", "", &body.name, &req_headers);
+    // The row is durable: the peers get it also when the rebuild fails.
+    trigger_config_sync(&state);
     if let Err(status) = rebuild_external_auth(&state).await {
         return status.into_response();
     }
-    trigger_config_sync(&state);
 
     (
         StatusCode::CREATED,
@@ -853,10 +855,11 @@ pub async fn update_provider(
     };
 
     audit_log("update_auth_provider", "", &updated.name, &req_headers);
+    // The row is durable: the peers get it also when the rebuild fails.
+    trigger_config_sync(&state);
     if let Err(status) = rebuild_external_auth(&state).await {
         return status.into_response();
     }
-    trigger_config_sync(&state);
 
     Json(versioned(updated, mask_client_secret)).into_response()
 }
@@ -880,8 +883,8 @@ pub async fn delete_provider(
     };
 
     audit_log("delete_auth_provider", "", &target, &req_headers);
-    rebuild_external_auth(&state).await?;
     trigger_config_sync(&state);
+    rebuild_external_auth(&state).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1068,14 +1071,14 @@ pub async fn create_mapping(
     })?;
     let target = rule_target(&db, &rule);
 
-    // Canonical post-mutation order (see users.rs / groups.rs): rebuild the
-    // IAM index so group resolution reflects the new rule, THEN trigger
-    // config sync, THEN audit. Skipping the rebuild left stale group
-    // resolution / split-brain across instances.
-    rebuild_iam_index(&db, &state.iam_state)?;
+    // The rebuild makes group resolution reflect the new rule.
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
-    trigger_config_sync(&state);
-    audit_log("create_mapping_rule", "admin", &target, &req_headers);
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("create_mapping_rule", "admin", &target, &req_headers),
+    )?;
 
     Ok((StatusCode::CREATED, Json(versioned(rule, |r| r))))
 }
@@ -1113,10 +1116,13 @@ pub async fn update_mapping(
     })?;
     let target = rule_target(&db, &rule);
 
-    rebuild_iam_index(&db, &state.iam_state)?;
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
-    trigger_config_sync(&state);
-    audit_log("update_mapping_rule", "admin", &target, &req_headers);
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("update_mapping_rule", "admin", &target, &req_headers),
+    )?;
 
     Ok(Json(versioned(rule, |r| r)))
 }
@@ -1140,10 +1146,13 @@ pub async fn delete_mapping(
         tracing::warn!("Failed to delete mapping rule: {}", e);
     })?;
 
-    rebuild_iam_index(&db, &state.iam_state)?;
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
-    trigger_config_sync(&state);
-    audit_log("delete_mapping_rule", "admin", &target, &req_headers);
+    after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("delete_mapping_rule", "admin", &target, &req_headers),
+    )?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1269,11 +1278,9 @@ pub async fn sync_memberships(
     }
 
     if users_updated > 0 {
-        // Propagate a rebuild failure (this handler returns Result) rather
-        // than silently leaving a stale IAM index after mutating memberships.
-        rebuild_iam_index(&db, &state.iam_state)?;
+        let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
         drop(db);
-        trigger_config_sync(&state);
+        after_iam_write(rebuild_result, || trigger_config_sync(&state), || ())?;
     }
 
     Ok(Json(SyncResult {

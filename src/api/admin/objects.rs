@@ -322,11 +322,8 @@ impl BulkActor {
                 {
                     return false;
                 }
-                let mut ctx = (**context).clone();
-                ctx.insert(
-                    "s3:prefix".to_string(),
-                    iam_rs::ContextValue::String(prefix.to_string()),
-                );
+                // A folder walk is a LIST of the prefix with no delimiter and no limit.
+                let ctx = crate::iam::decision::list_context(context, prefix, None, None);
                 let (verdict, _) =
                     crate::iam::decision::list_decision(user, bucket, prefix, context, &ctx);
                 matches!(verdict, crate::iam::decision::Verdict::Allowed(_))
@@ -1727,6 +1724,67 @@ mod tests {
         ]);
         assert!(!actor.may_list("releases", "team/"));
         assert!(!actor.may_list("releases", ""));
+    }
+
+    /// The folder walk decides as the S3 LIST of the same prefix does, also
+    /// for rules with a condition on each LIST key.
+    #[test]
+    fn may_list_agrees_with_the_s3_list_under_every_list_condition() {
+        use crate::iam::decision::{authorize, Verdict};
+        let conditions = [
+            serde_json::json!({"StringEquals": {"s3:delimiter": "/"}}),
+            serde_json::json!({"StringNotEquals": {"s3:delimiter": "/"}}),
+            serde_json::json!({"NumericLessThanEquals": {"s3:max-keys": "10"}}),
+            serde_json::json!({"NumericGreaterThan": {"s3:max-keys": "10"}}),
+            serde_json::json!({"StringLike": {"s3:prefix": "team/*"}}),
+            serde_json::json!({"StringNotLike": {"s3:prefix": "team/*"}}),
+        ];
+        let rule = |effect: &str, resource: &str, conditions| crate::iam::Permission {
+            id: 0,
+            effect: effect.into(),
+            actions: vec!["read".into(), "list".into()],
+            resources: vec![resource.into()],
+            conditions,
+        };
+        let (mut yes, mut no) = (0, 0);
+        for condition in conditions {
+            for perms in [
+                vec![rule("Allow", "releases", Some(condition.clone()))],
+                vec![
+                    rule("Allow", "releases", None),
+                    rule("Allow", "releases/*", None),
+                    rule("Deny", "releases", Some(condition.clone())),
+                ],
+            ] {
+                let user =
+                    std::sync::Arc::new(crate::iam::AuthenticatedUser::new("u", "AK", perms));
+                let actor = super::BulkActor::User {
+                    user: user.clone(),
+                    context: Box::new(iam_rs::Context::new()),
+                    rules: None,
+                    client_ip: None,
+                };
+                for prefix in ["", "team/", "other/"] {
+                    let uri = format!("/releases?list-type=2&prefix={prefix}");
+                    let target =
+                        crate::api::request_target::RequestTarget::from_uri(&uri.parse().unwrap())
+                            .unwrap();
+                    let s3 = authorize(&user, &axum::http::Method::GET, &target, None).verdict;
+                    let s3 = matches!(s3, Verdict::Allowed(_));
+                    assert_eq!(
+                        actor.may_list("releases", prefix),
+                        s3,
+                        "{condition} {prefix:?}"
+                    );
+                    if s3 {
+                        yes += 1
+                    } else {
+                        no += 1
+                    }
+                }
+            }
+        }
+        assert!(yes > 0 && no > 0, "allowed {yes}, refused {no}");
     }
 
     /// An operator `deny` + `path_glob` refuses the key for a user session

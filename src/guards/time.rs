@@ -73,7 +73,7 @@ fn requires_test(m: &syn::Meta) -> bool {
     }
 }
 
-fn is_test_item(attrs: &[Attribute]) -> bool {
+pub(super) fn is_test_item(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|a| {
         a.path().segments.last().is_some_and(|s| s.ident == "test")
             || (a.path().is_ident("cfg")

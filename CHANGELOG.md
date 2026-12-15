@@ -273,6 +273,8 @@ Each item names the replacement. The sections below have the details.
 
 ### Fixed
 
+- **A saved IAM change reaches the peers and the audit log also when the live index cannot be rebuilt.** The requests that change groups, group members, mapping rules and OAuth providers, that restore an IAM backup or that import IAM YAML answered `500` before the config sync and the audit entry ran. A key rotation and a user delete wrote no audit entry in that case. The answer is still `500`.
+- **A refused dry run of a config section no longer says "Failed to apply".** The error now starts with `Section '<name>' refused (no state changed):`, for a dry run and for an apply.
 - **The rule editor tells the truth about a rename together with the on/off switch.** It said that the rule becomes a new one and loses its run history, and it refused the change for a paused rule. The proxy keeps the pause and the history, and the page now says so.
 - **The rule editor no longer promises a run of a paused rule.** It gave the time of the next run. The page now says that no scheduled run starts until you resume the rule.
 - **The Logs page says that a long text is cut.** A text over 2048 bytes is cut in the log ring. The page said that lines show as the proxy wrote them.

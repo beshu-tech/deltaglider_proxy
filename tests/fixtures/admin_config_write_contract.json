@@ -201,7 +201,7 @@
           }
         }
       },
-      "error": "Failed to apply section 'advanced' (no state changed): config refused: event_delivery.destinations[local].url is refused by the outbound-URL policy: URL scheme 'http' is not allowed (use https://). This URL works only with event_delivery.allow_local on: change or remove destination 'local', or have that setting on",
+      "error": "Section 'advanced' refused (no state changed): config refused: event_delivery.destinations[local].url is refused by the outbound-URL policy: URL scheme 'http' is not allowed (use https://). This URL works only with event_delivery.allow_local on: change or remove destination 'local', or have that setting on",
       "ok": false,
       "requires_restart": false,
       "warnings": [

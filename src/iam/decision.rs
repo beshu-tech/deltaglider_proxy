@@ -95,23 +95,14 @@ pub fn authorize<'a>(
     }
 
     if action == S3Action::List {
-        // AWS evaluates a LIST with no `prefix` as `s3:prefix == ""`.
-        context.insert(
-            "s3:prefix".to_string(),
-            iam_rs::ContextValue::String(target.query_value("prefix").unwrap_or_default().into()),
+        context = list_context(
+            &base_context,
+            target.query_value("prefix").unwrap_or_default(),
+            target.query_value("delimiter"),
+            target
+                .query_value("max-keys")
+                .and_then(|v| v.parse::<f64>().ok()),
         );
-        if let Some(delimiter) = target.query_value("delimiter") {
-            context.insert(
-                "s3:delimiter".to_string(),
-                iam_rs::ContextValue::String(delimiter.to_string()),
-            );
-        }
-        if let Some(n) = target
-            .query_value("max-keys")
-            .and_then(|v| v.parse::<f64>().ok())
-        {
-            context.insert("s3:max-keys".to_string(), iam_rs::ContextValue::Number(n));
-        }
     }
 
     if action == S3Action::List && key.is_empty() {
@@ -133,6 +124,29 @@ pub fn authorize<'a>(
         let reason = denial_reason(user, action, bucket, key, &context);
         decided(Verdict::Denied, reason, context)
     }
+}
+
+/// THE policy context of a LIST. AWS evaluates a LIST with no `prefix` as
+/// `s3:prefix == ""`; a delimiter or a limit that the LIST does not send is absent.
+pub fn list_context(
+    base_context: &Context,
+    prefix: &str,
+    delimiter: Option<&str>,
+    max_keys: Option<f64>,
+) -> Context {
+    use iam_rs::ContextValue;
+    let mut context = base_context.clone();
+    context.insert("s3:prefix".into(), ContextValue::String(prefix.into()));
+    if let Some(delimiter) = delimiter {
+        context.insert(
+            "s3:delimiter".into(),
+            ContextValue::String(delimiter.into()),
+        );
+    }
+    if let Some(n) = max_keys {
+        context.insert("s3:max-keys".into(), ContextValue::Number(n));
+    }
+    context
 }
 
 /// THE decision of a LIST of `bucket` under `prefix`, four ways:
