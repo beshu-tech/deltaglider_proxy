@@ -684,7 +684,7 @@ mod tests {
 
     /// A Complete that the backend does not answer ends at
     /// `DGP_S3_COMPLETE_TIMEOUT_SECS` (here 1 s; the backend answers after
-    /// 20 s), not at the hour of an upload without a deadline: a hung Complete
+    /// an hour), not at the hour of an upload without a deadline: a hung Complete
     /// would hold the object lock, the request slots and the spool.
     #[tokio::test]
     async fn a_complete_that_is_not_answered_ends_at_the_complete_timeout() {
@@ -699,9 +699,9 @@ mod tests {
             created,
             part.to_string(),
             part.to_string(),
-            format!("@20000@{part}"),
-            format!("@20000@{part}"),
-            format!("@20000@{part}"),
+            format!("@3600000@{part}"),
+            format!("@3600000@{part}"),
+            format!("@3600000@{part}"),
         ])
         .await;
         let mut s3 = production_backend(&endpoint)
@@ -709,11 +709,13 @@ mod tests {
             .with_put_limits(MIN_PART_BYTES, MIN_PART_BYTES);
         s3.complete_timeout = std::time::Duration::from_secs(1);
         let (_dir, path, meta) = file_and_meta(MIN_PART_BYTES as usize + 1);
-        let started = std::time::Instant::now();
-        let err = s3
-            .put_object_file_with_metadata("b", "k", &[path.as_path()], &meta)
-            .await
-            .expect_err("no answer");
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            s3.put_object_file_with_metadata("b", "k", &[path.as_path()], &meta),
+        )
+        .await
+        .expect("the Complete outlived its timeout")
+        .expect_err("no answer");
         let mut completes = 0;
         while let Ok(l) = lines.try_recv() {
             completes += usize::from(l.starts_with("post /b/k?uploadid="));
@@ -724,11 +726,6 @@ mod tests {
         assert!(
             (1..=3).contains(&completes),
             "{completes} Complete attempts"
-        );
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(15),
-            "ended after {:?}",
-            started.elapsed()
         );
     }
 

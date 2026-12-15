@@ -190,17 +190,17 @@ impl Faults {
         key: &str,
     ) {
         let mut work = Box::pin(work);
-        let started = std::time::Instant::now();
-        while self.fired(point, key) == 0 {
-            assert!(
-                started.elapsed() < std::time::Duration::from_secs(60),
-                "{point:?} on {key} never fired"
-            );
-            tokio::select! {
-                _ = &mut work => panic!("the work ended before {point:?} on {key} fired"),
-                _ = tokio::time::sleep(std::time::Duration::from_millis(10)) => {}
+        let until_fired = async {
+            while self.fired(point, key) == 0 {
+                tokio::select! {
+                    _ = &mut work => panic!("the work ended before {point:?} on {key} fired"),
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(10)) => {}
+                }
             }
-        }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(60), until_fired)
+            .await
+            .unwrap_or_else(|_| panic!("{point:?} on {key} never fired"));
     }
 
     pub(crate) fn fired(&self, point: FaultPoint, key: &str) -> usize {

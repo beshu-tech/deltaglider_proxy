@@ -1831,15 +1831,18 @@ mod stale_probe_tests {
     async fn a_slow_sweep_leaves_the_capability_verdict_unchanged() {
         let (endpoint, fake) = crate::storage::fake_s3::start().await;
         // The upload listing is the sweep's alone (the probe's own cleanup lists versions).
-        fake.set_delay_ms("LIST_UPLOADS", 30_000);
-        let started = std::time::Instant::now();
-        let verdict = crate::coordination::capability::establish_backend_verdict_within(
-            "n",
-            &group(endpoint),
-            &Default::default(),
-            std::time::Duration::from_secs(6),
+        fake.stall("LIST_UPLOADS", "");
+        let verdict = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            crate::coordination::capability::establish_backend_verdict_within(
+                "n",
+                &group(endpoint),
+                &Default::default(),
+                std::time::Duration::from_secs(6),
+            ),
         )
-        .await;
+        .await
+        .expect("the probe waited for the held sweep");
         assert!(
             matches!(
                 verdict,
@@ -1847,7 +1850,6 @@ mod stale_probe_tests {
             ),
             "{verdict:?}"
         );
-        assert!(started.elapsed() < std::time::Duration::from_secs(6));
     }
 
     /// The probe of the coordination bucket sweeps first too.
@@ -1890,14 +1892,16 @@ mod stale_probe_tests {
     #[tokio::test]
     async fn a_slow_sweep_ends_at_its_deadline() {
         let (client, fake) = fake_client().await;
-        fake.set_delay_ms("LIST_VERSIONS", 5000);
-        let started = std::time::Instant::now();
-        sweep_stale_probes(
-            &client,
-            "b",
-            tokio::time::Instant::now() + std::time::Duration::from_millis(300),
+        fake.stall("LIST_VERSIONS", "");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            sweep_stale_probes(
+                &client,
+                "b",
+                tokio::time::Instant::now() + std::time::Duration::from_millis(300),
+            ),
         )
-        .await;
-        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        .await
+        .expect("the sweep outlived its deadline");
     }
 }

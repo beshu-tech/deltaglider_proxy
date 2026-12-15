@@ -934,8 +934,12 @@ mod tests {
     /// A batch is written concurrently now, one write per key.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_batch_of_facts_writes_runs_concurrently() {
+        const N: usize = 32;
         let (endpoint, fake) = crate::storage::fake_s3::start().await;
-        fake.set_put_delay_ms(100);
+        // No write is answered until all N are in flight together.
+        let paths: Vec<String> = (0..N).map(|i| format!("/p/k{i:02}")).collect();
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        fake.rendezvous("PUT", &paths);
         let conf = aws_sdk_s3::config::Builder::new()
             .behavior_version(aws_sdk_s3::config::BehaviorVersion::latest())
             .region(aws_sdk_s3::config::Region::new("us-east-1"))
@@ -948,13 +952,11 @@ mod tests {
             .build();
         let queue =
             FactsCleanupQueue::start(Client::from_conf(conf), NativeEncryptionConfig::None.into());
-        const N: usize = 32;
-        let started = std::time::Instant::now();
         for i in 0..N {
-            let _ = queue.write("b", &format!("p/k{i}"), format!(".dg/facts/p/k{i}"));
+            let _ = queue.write("b", &format!("p/k{i:02}"), format!(".dg/facts/p/k{i:02}"));
         }
         // The same key twice in one batch is written once.
-        let _ = queue.write("b", "p/k0", ".dg/facts/p/k0".to_string());
+        let _ = queue.write("b", "p/k00", ".dg/facts/p/k00".to_string());
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         let puts = || {
             fake.requests()
@@ -969,14 +971,9 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert_eq!(puts(), N, "every key written, a repeated key once");
         assert!(
-            fake.peak_puts_in_flight() > 1,
-            "facts writes ran one at a time"
-        );
-        // One at a time would take N x 100 ms = 3.2 s.
-        assert!(
-            started.elapsed() < Duration::from_millis(1600),
-            "{:?} for {N} writes",
-            started.elapsed()
+            fake.rendezvous_met("PUT"),
+            "facts writes ran one at a time: peak {} in flight",
+            fake.peak_puts_in_flight()
         );
     }
 
@@ -1003,14 +1000,14 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_slow_delete_cleanup_does_not_hold_up_facts_writes() {
         let (endpoint, fake) = crate::storage::fake_s3::start().await;
-        fake.set_delay_ms("LIST", 300);
+        // The cleanup's LISTs are held until the end of the test.
+        fake.stall("LIST", "b");
         let queue =
             FactsCleanupQueue::start(fake_client(&endpoint), NativeEncryptionConfig::None.into());
-        // One key in each of 20 directories: 20 facts LISTs, 6 s.
         for i in 0..20 {
             queue.enqueue("b", &format!("d{i:02}/k.html"), None);
         }
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while !fake
             .requests()
             .iter()
@@ -1023,22 +1020,20 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        let queued = std::time::Instant::now();
         let _ = queue.write("b", "p/x.zip.delta", ".dg/facts/p/x".to_string());
         let written = || {
             fake.requests()
                 .iter()
                 .any(|r| r.starts_with("PUT /b/.dg/facts/p/x"))
         };
-        while !written() && queued.elapsed() < Duration::from_secs(10) {
+        while !written() && std::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(written(), "the facts write was never sent");
         assert!(
-            queued.elapsed() < Duration::from_millis(1500),
-            "the facts write waited {:?} for the delete cleanup",
-            queued.elapsed()
+            written(),
+            "the facts write waited for the delete cleanup, whose LIST is still held"
         );
+        fake.release_stalls();
     }
 
     /// F58 (epic #143): the facts queues were unbounded channels, so a

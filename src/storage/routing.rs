@@ -3288,7 +3288,7 @@ mod tests {
     /// it meanwhile. The request that found it stale paid the HeadBucket.
     #[tokio::test]
     async fn a_stale_resolution_is_served_while_one_probe_refreshes_it() {
-        let (routing, fake) = fake_routing(300).await;
+        let (routing, fake) = fake_routing(0).await;
         routing.resolve_existing_named("b").await;
         age_resolution(
             &routing,
@@ -3296,15 +3296,20 @@ mod tests {
             RESOLVE_TTL + std::time::Duration::from_secs(1),
         );
         fake.clear();
-        let started = std::time::Instant::now();
-        let all =
-            futures::future::join_all((0..8).map(|_| routing.resolve_existing_named("b"))).await;
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(200),
-            "the stale answer waited for the probe ({:?})",
-            started.elapsed()
-        );
+        // The probe is held: an answer that waits for it never comes.
+        fake.stall("HEAD_BUCKET", "/b");
+        let all = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            futures::future::join_all((0..8).map(|_| routing.resolve_existing_named("b"))),
+        )
+        .await
+        .expect("the stale answer waited for the probe");
         assert!(all.iter().all(|(name, _, _)| name == "primary"));
+        assert!(
+            routing.resolver.cached_resolution("b").is_none(),
+            "the answers came while the probe was still held"
+        );
+        fake.release_stalls();
         // The one refresh lands and makes the entry fresh again.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while routing.resolver.cached_resolution("b").is_none() {

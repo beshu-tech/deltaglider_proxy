@@ -1432,23 +1432,34 @@ impl DiskProbe for StuckProbe {
     }
 }
 
+/// `probe.measure(path)` on a thread of its own, with a 30 s bound that only
+/// ends a hang: a measure that waits for its probe never returns.
+fn measure_bounded(probe: &Arc<TimedProbe>, path: &str) -> Option<PathFacts> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (probe, path) = (probe.clone(), PathBuf::from(path));
+    std::thread::spawn(move || {
+        let _ = tx.send(probe.measure(&path));
+    });
+    rx.recv_timeout(Duration::from_secs(30))
+        .expect("the measure waited for its probe: the monitor is frozen")
+}
+
 #[test]
 fn a_hung_measure_times_out_keeps_one_thread_and_recovers() {
     let open = Arc::new((Mutex::new(false), parking_lot::Condvar::new()));
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let probe = TimedProbe::new(
+    let probe = Arc::new(TimedProbe::new(
         Arc::new(StuckProbe {
             open: open.clone(),
             calls: calls.clone(),
         }),
         Duration::from_millis(50),
-    );
+    ));
     let path = Path::new("/hung-nfs");
-    let t = Instant::now();
-    assert_eq!(probe.measure(path), None, "a hung mount: no answer");
-    assert!(
-        t.elapsed() < Duration::from_secs(5),
-        "the monitor is not frozen"
+    assert_eq!(
+        measure_bounded(&probe, "/hung-nfs"),
+        None,
+        "a hung mount: no answer"
     );
     assert_eq!(probe.hung_paths(), 1);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -1536,16 +1547,16 @@ impl DiskProbe for PanicOnce {
 /// of the measure thread frees it on every exit. The next measure works.
 #[test]
 fn a_panicking_measure_frees_its_path() {
-    let probe = TimedProbe::new(
+    // A timeout of an hour: only the end of the thread can answer in time.
+    let probe = Arc::new(TimedProbe::new(
         Arc::new(PanicOnce(std::sync::atomic::AtomicBool::new(false))),
-        Duration::from_secs(5),
-    );
+        Duration::from_secs(3600),
+    ));
     let path = Path::new("/panics");
-    let t = Instant::now();
-    assert_eq!(probe.measure(path), None, "a panic is no answer");
-    assert!(
-        t.elapsed() < Duration::from_secs(4),
-        "no wait for the timeout"
+    assert_eq!(
+        measure_bounded(&probe, "/panics"),
+        None,
+        "a panic is no answer"
     );
     let deadline = Instant::now() + Duration::from_secs(5);
     while probe.hung_paths() > 0 && Instant::now() < deadline {

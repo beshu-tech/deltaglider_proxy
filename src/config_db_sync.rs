@@ -2618,24 +2618,23 @@ mod tests {
             crate::iam::IamState::Disabled,
         ));
         let ext = Arc::new(ExternalAuthManager::new());
-        let started = std::time::Instant::now();
-        reopen_and_rebuild_iam(
-            &config_db,
-            PASS,
-            &iam,
-            &Some(ext.clone()),
-            None,
-            &remote_path,
-            0,
-            "test",
+        // The IdP never answers: a rebuild that waits for discovery never ends.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            reopen_and_rebuild_iam(
+                &config_db,
+                PASS,
+                &iam,
+                &Some(ext.clone()),
+                None,
+                &remote_path,
+                0,
+                "test",
+            ),
         )
         .await
+        .expect("the sync rebuild waited on discovery")
         .expect("the merge applies");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(3),
-            "the sync rebuild waited on discovery: {:?}",
-            started.elapsed()
-        );
         assert!(ext.get_provider("corp").is_some());
         assert!(ext.discovery_running(), "discovery runs in the background");
     }

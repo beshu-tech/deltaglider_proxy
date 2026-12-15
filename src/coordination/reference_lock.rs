@@ -1006,8 +1006,8 @@ mod tests {
     async fn a_lock_request_to_a_hung_coordination_bucket_ends() {
         let (endpoint, fake) = crate::storage::fake_s3::start().await;
         // The acquire writes first: the PUT is the request that hangs.
-        fake.set_delay_ms("PUT", 30_000);
-        fake.set_delay_ms("GET", 30_000);
+        fake.stall("PUT", "");
+        fake.stall("GET", "");
         let client =
             crate::config_db_sync::ConfigDbSync::build_client(&crate::config::BackendConfig::S3 {
                 endpoint: Some(endpoint),
@@ -1023,19 +1023,14 @@ mod tests {
         let lock = S3ReferenceLock::new(client, "coord".into(), "node".into())
             .with_profile(Default::default())
             .with_tunables(120, 1);
-        let started = std::time::Instant::now();
+        // Short of the client's own 30 s deadline, so only the lock's ends it.
         let res = tokio::time::timeout(
-            Duration::from_secs(10),
+            Duration::from_secs(20),
             lock.try_acquire("k", "o", crate::event_outbox::current_unix_seconds()),
         )
         .await
         .expect("a lock request hung on the coordination bucket");
         assert!(res.is_err(), "{res:?}");
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "took {:?}",
-            started.elapsed()
-        );
     }
 
     /// A lock over [`crate::coordination::test_s3::Lossy`]: a PUT can land

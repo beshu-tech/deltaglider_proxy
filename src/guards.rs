@@ -29,3 +29,5 @@ mod storage;
 mod tests_harness;
 #[cfg(test)]
 mod text;
+#[cfg(test)]
+mod time;

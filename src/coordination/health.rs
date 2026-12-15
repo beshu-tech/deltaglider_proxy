@@ -1995,10 +1995,10 @@ mod ready_probe_tests {
 
     /// A probe that panics gives no verdict, ends the wait at once, and the
     /// next request starts a new probe.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_panicked_probe_does_not_wedge_the_flight() {
         let cache = Arc::new(BackendHealthCache::default());
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let answer = cache
             .ready_probe(
                 async {
@@ -2011,7 +2011,8 @@ mod ready_probe_tests {
             )
             .await;
         assert_eq!(answer, "timeout");
-        assert!(started.elapsed() < Duration::from_secs(2), "no full wait");
+        // Virtual time moves only when every task waits: it did not.
+        assert_eq!(started.elapsed(), Duration::ZERO, "no wait for the 5 s");
         assert_eq!(
             cache
                 .ready_probe(async { "ready" }, Duration::from_secs(2))

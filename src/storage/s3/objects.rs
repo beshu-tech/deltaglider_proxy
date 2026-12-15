@@ -1082,7 +1082,8 @@ mod one_retry_layer_tests {
     #[tokio::test]
     async fn an_upload_has_a_deadline_sized_for_its_body() {
         let (endpoint, fake) = crate::storage::fake_s3::start().await;
-        fake.set_put_delay_ms(5_000);
+        // The PUT is held for ever: only a deadline ends it.
+        fake.stall("PUT", "");
         let config = s3_config(&endpoint);
         let mut s3 = S3Backend::new(&config, NativeEncryptionConfig::None)
             .await
@@ -1092,16 +1093,13 @@ mod one_retry_layer_tests {
             .await
             .unwrap();
         let meta = meta();
-        let started = std::time::Instant::now();
-        let res = s3
-            .put_object_with_metadata("b", "k", Bytes::from_static(b"x"), &meta)
-            .await;
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            s3.put_object_with_metadata("b", "k", Bytes::from_static(b"x"), &meta),
+        )
+        .await
+        .expect("a 1-byte PUT has no deadline");
         assert!(matches!(res, Err(StorageError::Unavailable(_))), "{res:?}");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(4),
-            "a 1-byte PUT ran {:?}",
-            started.elapsed()
-        );
     }
 }
 

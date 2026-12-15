@@ -776,16 +776,15 @@ mod tests {
             std::time::Duration::from_millis(100),
         );
         let engine = engine_on(slow);
-        fake.set_delay_ms("HEAD", 400);
-        let started = std::time::Instant::now();
-        let page = list(&engine, "rel/").await;
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(3),
-            "the page waited for every HEAD"
-        );
+        // Every HEAD is held: only the 100 ms budget answers the page (the
+        // default budget is 15 s, past this limit).
+        fake.stall("HEAD", ".delta");
+        let page = tokio::time::timeout(std::time::Duration::from_secs(10), list(&engine, "rel/"))
+            .await
+            .expect("the page waited for every HEAD");
         assert_eq!(page.objects.len(), 6);
         assert!(page.objects.iter().all(|(_, m)| m.file_size < 65_536));
-        fake.set_delay_ms("HEAD", 0);
+        fake.release_stalls();
         let healed = async {
             loop {
                 let page = list(&engine, "rel/").await;
@@ -994,17 +993,16 @@ mod tests {
     #[tokio::test]
     async fn a_walk_sends_no_inline_head_but_a_client_list_does() {
         let (engine, fake, _) = deltas_without_facts("rel", 6).await;
-        fake.set_delay_ms("HEAD", 300);
         fake.clear();
-        let started = std::time::Instant::now();
-        let page = walk(&engine, "rel/").await;
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(250),
-            "a walk page waited for HEADs"
-        );
+        // Every HEAD is held: a walk page that waits for one runs into the
+        // 15 s inline budget, past this limit.
+        fake.stall("HEAD", ".delta");
+        let page = tokio::time::timeout(std::time::Duration::from_secs(10), walk(&engine, "rel/"))
+            .await
+            .expect("a walk page waited for HEADs");
         assert!(sizes_of(&page).iter().all(|s| *s < 65_536));
         // The background healer repairs them; a client LIST is right.
-        fake.set_delay_ms("HEAD", 0);
+        fake.release_stalls();
         let healed = async {
             loop {
                 let page = list(&engine, "rel/").await;
