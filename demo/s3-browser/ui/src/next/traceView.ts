@@ -73,8 +73,8 @@ const userOf = (s: Sender): number | null => (s.startsWith('user:') ? Number(s.s
 /** A SigV4 Authorization header with no real signature: the server reads it as "signed" (the trace cannot verify it). */
 const SIGNED_HEADER = 'AWS4-HMAC-SHA256 Credential=TRACE/20260101/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=0';
 
-/** The browser form upload shape: the server tells a form POST by its content type. */
-const FORM_TYPE = 'multipart/form-data; boundary=trace';
+/** What a browser sends with a form upload: the server tells a form POST by its type, and refuses one without a length. */
+const FORM_HEADERS = { 'content-type': 'multipart/form-data; boundary=trace', 'content-length': '1024' };
 
 /** Whether the form asks for a browser form upload: a POST to a bucket with a form key. */
 const formAsked = (f: TraceForm): boolean => f.method === 'POST' && Boolean(f.bucket.trim()) && !f.key && Boolean(f.formKey.trim());
@@ -105,7 +105,7 @@ export function traceBody(f: TraceForm): TraceBody | null {
   const headers: Record<string, string> = {};
   // A form carries its own signature fields, never an Authorization header.
   if (formAsked(f)) {
-    headers['content-type'] = FORM_TYPE;
+    Object.assign(headers, FORM_HEADERS);
     body.form_key = f.formKey.trim();
   } else if (f.sender === 'signed') {
     headers.authorization = SIGNED_HEADER;

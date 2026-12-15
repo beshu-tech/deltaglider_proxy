@@ -141,7 +141,7 @@ describe('Request Rule Tester', () => {
     await user.type(screen.getByRole('textbox', { name: 'Form Key' }), 'up/k.txt');
     await user.click(screen.getByRole('button', { name: 'Test Request' }));
     await within(screen.getByRole('status', { name: 'Test answer' })).findByText('Reaches the operation');
-    expect(http.callsTo('POST', '/_/api/admin/config/trace')[0].body).toEqual({ method: 'POST', path: '/releases', form_key: 'up/k.txt', headers: { 'content-type': expect.stringMatching(/^multipart\/form-data/) } });
+    expect(http.callsTo('POST', '/_/api/admin/config/trace')[0].body).toEqual({ method: 'POST', path: '/releases', form_key: 'up/k.txt', headers: { 'content-type': expect.stringMatching(/^multipart\/form-data/), 'content-length': expect.stringMatching(/^[1-9]/) } });
   });
 
   test('a Form Key with the server-refused ${filename} token shows the server text at the field, not under No Answer', async () => {

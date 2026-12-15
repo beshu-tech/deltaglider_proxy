@@ -25,7 +25,7 @@ describe('traceBody: the request the server tests', () => {
     ['signed with no user: an Authorization header, no authenticated flag', form({ bucket: 'b', sender: 'signed' }), { method: 'GET', path: '/b', headers: { authorization: expect.stringMatching(/^AWS4-HMAC-SHA256 Credential=/) } }],
     ['a user: user_id and no header (the server signs for the user)', form({ bucket: 'b', sender: 'user:7' }), { method: 'GET', path: '/b', user_id: 7 }],
     ['an address', form({ bucket: 'b', ip: ' 2001:db8::1 ' }), { method: 'GET', path: '/b', source_ip: '2001:db8::1' }],
-    ['a form upload: form_key and a multipart content type, no Authorization', form({ method: 'POST', bucket: 'b', formKey: 'up/k.txt', sender: 'signed' }), { method: 'POST', path: '/b', form_key: 'up/k.txt', headers: { 'content-type': expect.stringMatching(/^multipart\/form-data/) } }],
+    ['a form upload: form_key and a multipart content type, no Authorization', form({ method: 'POST', bucket: 'b', formKey: 'up/k.txt', sender: 'signed' }), { method: 'POST', path: '/b', form_key: 'up/k.txt', headers: { 'content-type': expect.stringMatching(/^multipart\/form-data/), 'content-length': expect.stringMatching(/^[1-9]/) } }],
   ])('%s', (_n, f, body) => {
     expect(traceBody(f)).toEqual(body);
   });
