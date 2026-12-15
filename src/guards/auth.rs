@@ -643,7 +643,11 @@ const ADMISSION_CHECKS: [(&str, &[&str]); 5] = [
     ("list_refusal", &[]),
     (
         "refusal",
-        &["src/api/admin/objects.rs", "src/api/handlers/form_post.rs"],
+        &[
+            "src/api/admin/objects.rs",
+            "src/api/handlers/form_post.rs",
+            "src/api/admin/config/trace.rs",
+        ],
     ),
 ];
 
@@ -1178,7 +1182,7 @@ fn one_iam_decision_path() {
     assert_eq!(
         authorize_callers,
         [
-            "src/api/admin/config/trace.rs::trace_iam",
+            "src/api/admin/config/trace.rs::live_answer",
             "src/iam/middleware.rs::authorization_middleware",
         ],
         "the live path and the trace call the one decision"
@@ -1201,4 +1205,82 @@ fn the_decision_path_guard_sees_a_second_list_decision() {
     assert_eq!(n("fn f(u: &U) { u.can_with_context(a, b, k, c); }"), 1);
     assert_eq!(n("fn f(u: &U) { user_can_see_listed_key(u, b, k, c); }"), 1);
     assert_eq!(n("fn f(u: &U) { u.permissions(); u.is_admin(ip); }"), 0);
+}
+
+/// The functions that make an admission verdict or the `$anonymous`
+/// principal, and where each may be called outside `src/admission/`.
+const ADMISSION_VERDICT_CALLS: [&str; 3] = ["evaluate", "anonymous_grant", "build_anonymous_user"];
+
+/// (file, function, why it may call an [`ADMISSION_VERDICT_CALLS`] function).
+const OTHER_ADMISSION_VERDICT_CALLERS: &[(&str, &str, &str)] = &[(
+    "src/fuzz_entry.rs",
+    "admission_spec",
+    "the fuzz harness drives the evaluator itself",
+)];
+
+/// A path call of an admission function: unqualified (imported) or through
+/// an admission module. `permissions::evaluate` is IAM's own.
+fn is_admission_path(call: &crate::source_scan::ast::Call) -> bool {
+    !call.method
+        && (call.segs.len() == 1
+            || call
+                .segs
+                .iter()
+                .any(|s| matches!(s.as_str(), "admission" | "evaluator" | "grant")))
+}
+
+/// ONE admission verdict (#220): outside `src/admission/` no code evaluates
+/// the chain, grants anonymous access or builds `$anonymous` itself. The
+/// middleware and the trace call `admission::middleware::admit` and
+/// `admission::anonymous_principal`.
+#[test]
+fn one_admission_verdict() {
+    let mut bad = Vec::new();
+    let mut seen = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        if src.rel.starts_with("src/admission/") {
+            continue;
+        }
+        for name in ADMISSION_VERDICT_CALLS {
+            for call in src.prod.calls_named(name).filter(|c| is_admission_path(c)) {
+                let at = (src.rel.as_str(), src.fn_name(call.func));
+                if OTHER_ADMISSION_VERDICT_CALLERS
+                    .iter()
+                    .any(|(file, f, _)| (*file, *f) == at)
+                {
+                    seen.push(at.1.to_string());
+                } else {
+                    bad.push(format!("{}::{} calls `{name}`", at.0, at.1));
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "a second admission verdict; call `admission::middleware::admit`:\n{}",
+        bad.join("\n")
+    );
+    for (_, f, _) in OTHER_ADMISSION_VERDICT_CALLERS {
+        assert!(
+            seen.iter().any(|s| s == f),
+            "`{f}` no longer calls it: remove it"
+        );
+    }
+}
+
+/// The admission-verdict guard sees a path call and skips a method call.
+#[test]
+fn the_admission_verdict_guard_sees_a_call() {
+    let n = |code: &str| {
+        let src = crate::source_scan::ast::parse("src/api/x.rs", code);
+        ADMISSION_VERDICT_CALLS
+            .iter()
+            .flat_map(|name| src.prod.calls_named(name).filter(|c| is_admission_path(c)))
+            .count()
+    };
+    assert_eq!(n("fn f() { crate::admission::evaluate(c, r); }"), 1);
+    assert_eq!(n("fn f() { anonymous_grant(d, r); }"), 1);
+    assert_eq!(n("fn f() { grant::build_anonymous_user(b, p, g); }"), 1);
+    assert_eq!(n("fn f(p: &P) { p.evaluate(x); }"), 0);
+    assert_eq!(n("fn f() { permissions::evaluate(p, a, b, k); }"), 0);
 }

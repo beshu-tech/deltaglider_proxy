@@ -36,6 +36,19 @@ impl S3Op {
     }
 }
 
+/// Pure: s3s's own path classification (`s3s::path::parse_path_style`, as
+/// `prepare` runs it with our config: AWS names, no slash normalization):
+/// `(status, code)` of a path s3s refuses before it checks the signature.
+pub fn path_refusal(target: &RequestTarget) -> Option<(u16, &'static str)> {
+    use s3s::path::ParseS3PathError as E;
+    match s3s::path::parse_path_style(&target.path) {
+        Ok(_) => None,
+        Err(E::InvalidBucketName) => Some((400, "InvalidBucketName")),
+        Err(E::KeyTooLong) => Some((400, "KeyTooLongError")),
+        Err(_) => Some((400, "InvalidURI")),
+    }
+}
+
 /// The path shape of s3s (`s3s::path::S3Path`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {

@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Admission-trace admin handler (Phase 2).
+//! Request-trace admin handler.
 //!
-//! `POST /_/api/admin/config/trace` — dry-run a synthetic request through
-//! the admission chain and return the decision the live request path
-//! would produce. This is the first slice of the "explain what would
-//! happen to this request" tool described in the plan. Later phases
-//! layer identity / IAM / parameters / routing decisions on top of the
-//! same handler shape.
+//! `POST /_/api/admin/config/trace` — follow a synthetic request through the
+//! pure stage functions of the live S3 path, in its layer order, and return
+//! where it stops (`trace_outcome`). No stage is modelled twice.
 
 use crate::api::admin::extract::{AdminJson, AdminQuery};
 use axum::extract::State;
@@ -15,15 +12,17 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::super::AdminState;
+use crate::api::admin::path_guard::AdminObjectPath;
 
-/// Synthetic request for the trace endpoint. Mirrors the fields the live
-/// admission middleware extracts from `axum::http::Request`, but operator-
-/// friendly: path goes in as a single string and we parse `bucket`/`key`
-/// the same way the middleware does.
+/// Synthetic request for the trace endpoint. `authenticated` is not an
+/// input: as on the live path, it follows from an `Authorization` header or
+/// a presigned query.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TraceRequest {
     /// HTTP method (case-insensitive; we uppercase it before matching).
     pub method: String,
@@ -33,19 +32,18 @@ pub struct TraceRequest {
     /// with and without a leading `?`.
     #[serde(default)]
     pub query: Option<String>,
-    /// Whether the synthetic request carries SigV4 credentials. Matches the
-    /// middleware's Authorization-header-or-presigned-query detection.
+    /// Request headers by name (`authorization`, `content-type`, ...).
     #[serde(default)]
-    pub authenticated: bool,
-    /// Synthetic source IP. When `None`, operator-authored source_ip
-    /// predicates evaluate false (fail-closed policy). Accepts any
-    /// string parseable as an `IpAddr` (`"203.0.113.5"`, `"2001:db8::1"`).
+    pub headers: BTreeMap<String, String>,
+    /// Client address. When `None`, the caller's, by the live extraction.
     #[serde(default)]
     pub source_ip: Option<std::net::IpAddr>,
-    /// Trace the request as signed by this IAM user: `authenticated` is
-    /// then true, and the response carries the `iam` decision.
+    /// Trace the request as signed by this IAM user (a verified signature).
     #[serde(default)]
     pub user_id: Option<i64>,
+    /// The `key` field of a form upload: the request line names only the bucket.
+    #[serde(default)]
+    pub form_key: Option<AdminObjectPath>,
 }
 
 #[derive(Serialize)]
@@ -54,8 +52,7 @@ pub struct TraceResponse {
     /// can verify parsing (e.g. case-folding on the bucket, percent-decoding
     /// on the key).
     pub resolved: TraceResolved,
-    /// Admission-layer decision. Phase 2.5+ will add sibling fields for
-    /// identity, iam, parameters, and routing.
+    /// Admission-layer decision for the request line.
     pub admission: crate::admission::Decision,
     /// What an `allow-anonymous` decision grants this request (the same
     /// function the live path uses). `null` for any other decision, and
@@ -74,6 +71,69 @@ pub struct TraceResponse {
     /// the live authorization middleware calls.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub iam: Option<IamTrace>,
+    /// THE answer of the live path: where it stops, its status and why.
+    pub outcome: TraceOutcome,
+}
+
+/// The layer of the live path that decides a request.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceStage {
+    /// The CORS layer answers every OPTIONS request.
+    Cors,
+    /// A second `Authorization` header, an over-long key or query text.
+    InputLimits,
+    /// An admission block (`deny` / `reject`, also on a form key).
+    Admission,
+    /// The auth mode: a locked config DB, an unconfirmed IAM database.
+    AuthMode,
+    /// The SigV4 credential: missing, malformed, SigV2, or not verifiable here.
+    Signature,
+    /// The access key id has no enabled user.
+    Identity,
+    /// The IAM decision of the principal.
+    Policy,
+    /// An operation the anonymous principal may not run.
+    Access,
+    /// The `HEAD /` connection probe.
+    HeadProbe,
+    /// A request shape the router or s3s refuses.
+    Router,
+    /// The browser form upload handler.
+    FormUpload,
+    /// The S3 operation runs.
+    Operation,
+}
+
+/// Where the live path stops, its status (`null`: the trace cannot know)
+/// and why: the S3 error code, the block, the audit label or the operation.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct TraceOutcome {
+    pub stage: TraceStage,
+    pub status: Option<u16>,
+    pub reason: String,
+}
+
+impl TraceOutcome {
+    fn answer(stage: TraceStage, status: u16, reason: impl Into<String>) -> Self {
+        Self {
+            stage,
+            status: Some(status),
+            reason: reason.into(),
+        }
+    }
+
+    fn refused(stage: TraceStage, error: &crate::api::S3Error) -> Self {
+        Self::answer(stage, error.status_code().as_u16(), error.code())
+    }
+
+    fn unknown(stage: TraceStage, reason: impl Into<String>) -> Self {
+        Self {
+            stage,
+            status: None,
+            reason: reason.into(),
+        }
+    }
 }
 
 /// The IAM part of a trace.
@@ -84,8 +144,8 @@ pub struct IamTrace {
     /// Where the request was decided: `admission` (a block refused it),
     /// `identity` (the user is disabled) or `policy` (the user's rules).
     pub stage: &'static str,
-    /// The admission block name, `user_disabled`, `invalid_path`, or the
-    /// policy reason (`allow_matched`, `explicit_deny`, `no_allow`, ...).
+    /// The admission block name, `user_disabled`, or the policy reason
+    /// (`allow_matched`, `explicit_deny`, `no_allow`, ...).
     pub reason: String,
     /// The S3 action the policy checked (`read`, `write`, `delete`, `list`, `admin`).
     pub action: Option<&'static str>,
@@ -104,7 +164,7 @@ pub struct TraceRule {
     pub source: crate::iam::RuleSource,
 }
 
-/// The address of a user trace: the one given, else the caller's, by the live extraction.
+/// The address of a trace: the one given, else the caller's, by the live extraction.
 pub(crate) fn trace_source_ip(
     given: Option<std::net::IpAddr>,
     headers: &axum::http::HeaderMap,
@@ -113,49 +173,297 @@ pub(crate) fn trace_source_ip(
     given.or_else(|| crate::rate_limiter::extract_client_ip_with_peer(headers, peer))
 }
 
-/// Pure: the IAM decision of a request signed by `user_id`, after the
-/// admission `decision`. The same calls as the live path: the admission
-/// short-circuit, [`crate::iam::IamIndex::resolve`] (SigV4), then
-/// [`crate::iam::decision::authorize`] (the authorization middleware).
-/// `None` for a user id that is not in the index.
-pub(crate) fn trace_iam(
-    admission: &crate::admission::Decision,
-    index: &crate::iam::IamIndex,
-    user_id: i64,
-    method: &axum::http::Method,
-    path: &str,
-    query: Option<&str>,
-    source_ip: Option<std::net::IpAddr>,
-) -> Option<IamTrace> {
-    use crate::iam::decision::{authorize, deciding_rules, Verdict};
-    let user = index.get_by_id(user_id)?;
-    let refused = |stage, reason: String| IamTrace {
-        user: user.name.clone(),
-        allowed: false,
-        stage,
-        reason,
-        action: None,
-        list_scope: None,
-        rules: Vec::new(),
-    };
-    match admission {
-        crate::admission::Decision::Deny { matched }
-        | crate::admission::Decision::Reject { matched, .. } => {
-            return Some(refused("admission", matched.to_string()));
-        }
-        _ => {}
+/// The request a trace follows.
+pub(crate) struct TraceInput<'a> {
+    pub method: &'a axum::http::Method,
+    pub uri: &'a axum::http::Uri,
+    pub headers: &'a axum::http::HeaderMap,
+    pub client_ip: Option<std::net::IpAddr>,
+    /// The IAM user whose signature the trace takes as verified.
+    pub signer: Option<&'a crate::iam::IamUser>,
+    pub form_key: Option<&'a str>,
+}
+
+/// The server state a trace reads, as the live path reads it.
+pub(crate) struct TraceState<'a> {
+    pub chain: &'a Arc<crate::admission::AdmissionChain>,
+    pub snapshot: &'a crate::bucket_policy::PublicPrefixSnapshot,
+    pub iam: &'a crate::iam::IamState,
+    /// No config DB key opens the config DB.
+    pub locked: bool,
+    /// `CoordinationStatus::credential_view` accepts the IAM database.
+    pub iam_confirmed: bool,
+}
+
+/// A traced request.
+pub(crate) struct Traced {
+    pub info: crate::admission::middleware::OwnedRequestInfo,
+    pub admission: crate::admission::middleware::Admission,
+    pub iam: Option<IamTrace>,
+    pub outcome: TraceOutcome,
+}
+
+/// THE trace: the live path's pure stage functions, in the live layer order.
+/// Not modelled: copy sources, batch-delete keys, lockouts, the maintenance
+/// and backend-health gates and the operation itself.
+pub(crate) fn trace_outcome(input: &TraceInput<'_>, state: &TraceState<'_>) -> Traced {
+    let info = crate::admission::middleware::request_info(
+        input.method,
+        input.uri,
+        input.headers,
+        input.client_ip,
+    );
+    let admission = crate::admission::middleware::admit(state.chain, &info);
+    let mut iam = None;
+    let outcome = live_answer(input, state, &info, &admission, &mut iam);
+    Traced {
+        info,
+        admission,
+        iam,
+        outcome,
     }
-    let principal = match index.resolve(&user.access_key_id) {
-        crate::iam::PrincipalLookup::Enabled(p) => p,
-        _ => return Some(refused("identity", "user_disabled".into())),
+}
+
+fn live_answer(
+    input: &TraceInput<'_>,
+    state: &TraceState<'_>,
+    info: &crate::admission::middleware::OwnedRequestInfo,
+    admission: &crate::admission::middleware::Admission,
+    iam: &mut Option<IamTrace>,
+) -> TraceOutcome {
+    use crate::admission::Decision;
+    use crate::api::auth::{self, AuthRoute};
+    use crate::api::S3Error;
+    use TraceStage as S;
+    let (method, uri, headers) = (input.method, input.uri, input.headers);
+    let refused_iam = |stage, reason: &str| {
+        input.signer.map(|user| IamTrace {
+            user: user.name.clone(),
+            allowed: false,
+            stage,
+            reason: reason.to_string(),
+            action: None,
+            list_scope: None,
+            rules: Vec::new(),
+        })
     };
-    let query = query.map(|q| q.strip_prefix('?').unwrap_or(q));
-    let Ok(target) = crate::api::request_target::RequestTarget::parse(path, query) else {
-        return Some(refused("policy", "invalid_path".into()));
+
+    if crate::cors::cors_answers(method) {
+        return TraceOutcome::answer(S::Cors, 200, "preflight");
+    }
+    if let Err(e) = crate::api::input_limits::check_request(headers, uri) {
+        return TraceOutcome::refused(S::InputLimits, &e);
+    }
+    match &admission.decision {
+        Decision::Deny { matched } => {
+            *iam = refused_iam("admission", matched);
+            let status = S3Error::AccessDenied.status_code().as_u16();
+            return TraceOutcome::answer(S::Admission, status, matched.as_str());
+        }
+        Decision::Reject {
+            matched, status, ..
+        } => {
+            *iam = refused_iam("admission", matched);
+            let status = crate::admission::middleware::reject_status(*status).as_u16();
+            return TraceOutcome::answer(S::Admission, status, matched.as_str());
+        }
+        Decision::AllowAnonymous { .. } | Decision::Continue { .. } => {}
+    }
+
+    let route = auth::auth_route(
+        method,
+        uri,
+        headers,
+        state.locked,
+        state.iam,
+        matches!(admission.decision, Decision::AllowAnonymous { .. }),
+    );
+    let mut principal = None;
+    let mut store = None;
+    let mut unverifiable = false;
+    let mut identity_refused = None;
+    match route {
+        AuthRoute::Sigv2Refused => {
+            return TraceOutcome::refused(S::Signature, &auth::sigv2_refusal());
+        }
+        AuthRoute::Locked => return TraceOutcome::refused(S::AuthMode, &auth::config_db_locked()),
+        AuthRoute::Open => {
+            if let Some(e) = auth::open_access_refusal(uri) {
+                return TraceOutcome::refused(S::Signature, &e);
+            }
+            // s3s still checks a signature in open mode (key = secret).
+            unverifiable = info.authenticated;
+        }
+        AuthRoute::Preflight | AuthRoute::Probe | AuthRoute::FormPost => {}
+        AuthRoute::Anonymous => {
+            principal = Some(Arc::new(crate::admission::anonymous_principal(
+                state.snapshot,
+                &info.bucket,
+                admission.grant.as_ref(),
+            )));
+        }
+        AuthRoute::Credential(signers) => {
+            let params = match auth::SigV4Params::of_request(uri, headers) {
+                Ok(params) => params,
+                Err((e, _)) => return TraceOutcome::refused(S::Signature, &e),
+            };
+            if matches!(signers, auth::SignerStore::Iam(_)) && !state.iam_confirmed {
+                return TraceOutcome::refused(S::AuthMode, &auth::iam_unconfirmed());
+            }
+            match auth::resolve_signer(signers, &params.access_key) {
+                Ok(user) => {
+                    unverifiable =
+                        input.signer.map(|u| u.access_key_id.as_str()) != Some(&params.access_key);
+                    principal = Some(user);
+                    store = Some(signers);
+                }
+                Err(reason) => {
+                    *iam = refused_iam("identity", reason);
+                    identity_refused = Some(reason);
+                }
+            }
+        }
+    }
+
+    let target = crate::api::request_target::RequestTarget::from_uri(uri);
+    let mut denied = false;
+    if let Some(user) = &principal {
+        match &target {
+            Ok(target) => {
+                let decision =
+                    crate::iam::decision::authorize(user, method, target, input.client_ip);
+                denied = matches!(decision.verdict, crate::iam::decision::Verdict::Denied);
+                if let (Some(signer), Some(auth::SignerStore::Iam(index))) = (input.signer, store) {
+                    *iam = Some(iam_trace(signer, user, &decision, index));
+                }
+            }
+            // The authorization middleware records an undecodable target as a denial.
+            Err(_) => denied = true,
+        }
+    }
+
+    match crate::api::s3_router::interception(method, uri, headers) {
+        Some(crate::api::s3_router::Interception::FormUpload(bucket)) => {
+            return form_upload(input, state, admission, &bucket);
+        }
+        Some(crate::api::s3_router::Interception::MultipartRefused) => {
+            return TraceOutcome::refused(S::Router, &crate::api::s3_router::multipart_refusal());
+        }
+        Some(crate::api::s3_router::Interception::HeadProbe) => {
+            return TraceOutcome::answer(S::HeadProbe, 200, "probe");
+        }
+        None => {}
+    }
+    let Ok(target) = target else {
+        return TraceOutcome::answer(S::Router, 400, "InvalidURI");
     };
-    let decision = authorize(principal, method, &target, source_ip);
-    let sources = index.rule_sources(&user.access_key_id);
-    let rules = deciding_rules(principal, &decision)
+    // s3s classifies the path before it checks the signature.
+    if let Some((status, code)) = crate::api::s3_op::path_refusal(&target) {
+        return TraceOutcome::answer(S::Router, status, code);
+    }
+    // s3s fails the signature of a key id with no user, against a secret nobody has.
+    if let Some(reason) = identity_refused {
+        let status = S3Error::SignatureDoesNotMatch.status_code().as_u16();
+        return TraceOutcome::answer(S::Identity, status, reason);
+    }
+    if unverifiable {
+        return TraceOutcome::unknown(
+            S::Signature,
+            "the trace cannot verify a signature; give a user_id",
+        );
+    }
+    let op = match crate::api::s3_op::s3_op(method, &target, headers) {
+        crate::api::s3_op::S3Op::Op(op) => op,
+        crate::api::s3_op::S3Op::Unknown => {
+            return TraceOutcome::answer(S::Router, 501, "NotImplemented");
+        }
+        crate::api::s3_op::S3Op::BadOperationId => {
+            return TraceOutcome::answer(S::Router, 400, "InvalidRequest");
+        }
+    };
+    if let Err(e) = crate::api::s3s_hooks::check_grant_xml_body_size(
+        op,
+        headers.get(axum::http::header::CONTENT_LENGTH),
+    ) {
+        let status = e.status_code().map_or(400, |s| s.as_u16());
+        return TraceOutcome::answer(S::Router, status, e.code().as_str());
+    }
+    // The trace takes the signature of the named signer as verified.
+    let verified = principal
+        .as_deref()
+        .filter(|u| !u.is_anonymous())
+        .map(|u| u.access_key_id.as_str());
+    use crate::api::s3s_hooks::{hook_verdict, HookVerdict};
+    match hook_verdict(op, false, principal.as_deref(), verified, denied) {
+        HookVerdict::Unresolved | HookVerdict::Mismatch => {
+            TraceOutcome::refused(S::Signature, &S3Error::SignatureDoesNotMatch)
+        }
+        HookVerdict::AnonymousOperation => TraceOutcome::refused(S::Access, &S3Error::AccessDenied),
+        HookVerdict::Denied => TraceOutcome::refused(S::Policy, &S3Error::AccessDenied),
+        HookVerdict::Gates => TraceOutcome::unknown(S::Operation, op),
+    }
+}
+
+/// The form handler's checks before it reads the file, in its order.
+fn form_upload(
+    input: &TraceInput<'_>,
+    state: &TraceState<'_>,
+    admission: &crate::admission::middleware::Admission,
+    bucket: &str,
+) -> TraceOutcome {
+    use crate::api::auth;
+    use crate::api::S3Error;
+    use TraceStage as S;
+    if crate::security::validate_bucket_name(bucket).is_err() {
+        return TraceOutcome::refused(S::FormUpload, &S3Error::InvalidBucketName(bucket.into()));
+    }
+    let user = match auth::signer_store(state.iam) {
+        None => None,
+        Some(_) if !state.iam_confirmed => {
+            return TraceOutcome::refused(S::AuthMode, &auth::iam_unconfirmed());
+        }
+        Some(signers) => {
+            // Without a user_id the form has no signature fields.
+            let Some(signer) = input.signer else {
+                return TraceOutcome::refused(S::FormUpload, &S3Error::AccessDenied);
+            };
+            match auth::resolve_signer(signers, &signer.access_key_id) {
+                Ok(user) => Some(user),
+                Err(_) => {
+                    return TraceOutcome::refused(S::FormUpload, &S3Error::SignatureDoesNotMatch);
+                }
+            }
+        }
+    };
+    let Some(key) = input.form_key else {
+        return TraceOutcome::unknown(S::FormUpload, "give the form_key");
+    };
+    if let Some(user) = &user {
+        if !crate::api::handlers::form_post::form_write_allowed(user, bucket, key, input.client_ip)
+        {
+            return TraceOutcome::refused(S::FormUpload, &S3Error::AccessDenied);
+        }
+    }
+    if let Some(refusal) = admission
+        .rules
+        .as_ref()
+        .and_then(|rules| rules.refusal(crate::admission::Effect::Write, bucket, key))
+    {
+        return TraceOutcome::refused(S::Admission, &S3Error::from(&refusal));
+    }
+    TraceOutcome::unknown(S::Operation, "PostObject")
+}
+
+/// Explains the IAM decision of `signer` and the rules that made it.
+fn iam_trace(
+    signer: &crate::iam::IamUser,
+    principal: &crate::iam::AuthenticatedUser,
+    decision: &crate::iam::decision::AuthzDecision<'_>,
+    index: &crate::iam::IamIndex,
+) -> IamTrace {
+    use crate::iam::decision::{deciding_rules, Verdict};
+    let sources = index.rule_sources(&signer.access_key_id);
+    let rules = deciding_rules(principal, decision)
         .into_iter()
         .map(|i| TraceRule {
             rule: principal.permissions()[i].clone(),
@@ -176,8 +484,8 @@ pub(crate) fn trace_iam(
         ),
         Verdict::Denied => (false, None),
     };
-    Some(IamTrace {
-        user: user.name.clone(),
+    IamTrace {
+        user: signer.name.clone(),
         allowed,
         stage: "policy",
         reason: serde_json::to_value(decision.reason)
@@ -187,7 +495,7 @@ pub(crate) fn trace_iam(
         action: Some(decision.target.action.as_str()),
         list_scope,
         rules,
-    })
+    }
 }
 
 #[derive(Serialize)]
@@ -196,117 +504,162 @@ pub struct TraceResolved {
     pub bucket: String,
     pub key: Option<String>,
     pub list_prefix: Option<String>,
+    /// An `Authorization` header or a presigned query, as admission reads it.
     pub authenticated: bool,
-    /// The client address the trace used (given, or the caller's for a `user_id`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The client address the trace used: the one given, else the caller's.
     pub source_ip: Option<std::net::IpAddr>,
 }
 
-/// `POST /_/api/admin/config/trace` — evaluate a synthetic request against
-/// the current admission chain.
-///
-/// The trace handler is deliberately thin: it builds a [`RequestInfo`](crate::admission::evaluator::RequestInfo) from
-/// the body using the same normalization rules as the live middleware, then
-/// calls [`crate::admission::evaluate`]. The point is that **the same
-/// evaluator backs live traffic and trace requests** — operators can trust
-/// that a green trace means the real path would produce the same decision.
+/// A trace that the request does not allow.
+fn invalid(why: impl Into<String>) -> super::super::AdminError {
+    super::super::AdminError::invalid(why.into())
+}
+
+/// The URI of a trace request: `path`, then `query` with or without its `?`.
+fn trace_uri(path: &str, query: Option<&str>) -> Result<axum::http::Uri, super::super::AdminError> {
+    let path = if path.is_empty() { "/" } else { path };
+    let query = query
+        .map(|q| q.strip_prefix('?').unwrap_or(q))
+        .unwrap_or("");
+    let text = if query.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{query}")
+    };
+    let uri: axum::http::Uri = text
+        .parse()
+        .map_err(|_| invalid("path and query do not make a request target"))?;
+    crate::api::request_target::RequestTarget::from_uri(&uri)
+        .map_err(|_| invalid("the path does not decode"))?;
+    Ok(uri)
+}
+
+/// The headers of a trace request.
+fn trace_headers(
+    given: &BTreeMap<String, String>,
+) -> Result<axum::http::HeaderMap, super::super::AdminError> {
+    let mut headers = axum::http::HeaderMap::new();
+    for (name, value) in given {
+        let name = axum::http::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| invalid(format!("header name {name:?} is not valid")))?;
+        let value = axum::http::HeaderValue::from_str(value)
+            .map_err(|_| invalid(format!("the value of header {name} is not valid")))?;
+        headers.append(name, value);
+    }
+    Ok(headers)
+}
+
+/// The `Authorization` header of a request signed by `access_key`. It signs
+/// every `x-amz-*` header, as an SDK does.
+fn signed_by(access_key: &str, headers: &axum::http::HeaderMap) -> axum::http::HeaderValue {
+    let mut signed: Vec<&str> = vec!["host"];
+    signed.extend(
+        headers
+            .keys()
+            .map(|k| k.as_str())
+            .filter(|k| k.starts_with("x-amz-")),
+    );
+    let text = format!(
+        "AWS4-HMAC-SHA256 Credential={access_key}/20260101/us-east-1/s3/aws4_request, SignedHeaders={}, Signature=0",
+        signed.join(";")
+    );
+    axum::http::HeaderValue::from_str(&text).unwrap_or(axum::http::HeaderValue::from_static(""))
+}
+
+/// `POST /_/api/admin/config/trace`: follow a synthetic request through
+/// the live path's stage functions (`trace_outcome`).
 pub async fn trace_config(
     State(state): State<Arc<AdminState>>,
     headers: axum::http::HeaderMap,
     peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
-    AdminJson(mut body): AdminJson<TraceRequest>,
+    AdminJson(body): AdminJson<TraceRequest>,
 ) -> Result<impl IntoResponse, super::super::AdminError> {
-    let chain = state.admission_chain.load_full();
-    // A request signed by a user: the live path sees a signed request, and
-    // always a client address: the caller's, by the live extraction, unless given.
-    if body.user_id.is_some() {
-        body.authenticated = true;
-        body.source_ip = trace_source_ip(body.source_ip, &headers, peer.map(|p| p.0 .0.ip()));
-    }
+    let method = axum::http::Method::from_bytes(body.method.to_ascii_uppercase().as_bytes())
+        .map_err(|_| invalid("method is not an HTTP method"))?;
+    let uri = trace_uri(&body.path, body.query.as_deref())?;
+    let mut request_headers = trace_headers(&body.headers)?;
+    // The live path always has a client address.
+    let client_ip = trace_source_ip(body.source_ip, &headers, peer.map(|p| p.0 .0.ip()));
+    let iam_state = state.iam_state.load();
+    let iam_confirmed = state.credential_view(&iam_state).is_ok();
 
-    // Route through the same parser the live middleware uses so trace
-    // output tracks real traffic exactly. `from_raw` handles path
-    // trimming, bucket lowercasing, key percent-decoding, query
-    // `?prefix=` extraction, method uppercasing, and IP normalisation.
-    let owned = crate::admission::middleware::OwnedRequestInfo::from_raw(
-        &body.method,
-        &body.path,
-        body.query.as_deref().unwrap_or(""),
-        body.authenticated,
-        body.source_ip,
-    );
-    // `RequestInfo` borrows from `owned`; confining it to a block
-    // ends the borrow before we move out of `owned` below.
-    let (decision, anonymous_grant) = {
-        let req_info = owned.as_ref();
-        let decision = crate::admission::evaluate(&chain, &req_info);
-        let grant = crate::admission::anonymous_grant(&decision, &req_info);
-        (decision, grant)
-    };
-    // The same construction as the live middleware.
-    let rules = crate::admission::ResourceRules::new(
-        chain.clone(),
-        &owned.method,
-        owned.source_ip,
-        owned.authenticated,
-    )
-    .map(|rules| match &decision {
-        crate::admission::Decision::AllowAnonymous { matched } => {
-            rules.admitted_anonymously_by(matched)
-        }
-        _ => rules,
-    });
-    let per_resource_rules = rules.is_some();
-    let listing_filtered = owned.key.is_empty()
-        && !owned.bucket.is_empty()
-        && matches!(owned.method.as_str(), "GET" | "HEAD")
-        && rules
-            .as_ref()
-            .is_some_and(|r| r.affects_bucket(&owned.bucket));
-
-    let iam = match body.user_id {
+    let signer = match body.user_id {
         None => None,
         Some(id) => {
-            let method =
-                axum::http::Method::from_bytes(body.method.to_ascii_uppercase().as_bytes())
-                    .map_err(|_| {
-                        super::super::AdminError::invalid("method is not an HTTP method")
-                    })?;
-            let iam_state = state.iam_state.load();
-            // The live path refuses IAM users while the database is unconfirmed; so does the trace.
-            let iam_view = state.credential_view(&iam_state).map_err(|_| {
-                super::super::AdminError::unavailable(
+            // The user's key comes from the IAM database, which the live path does not read yet.
+            if !iam_confirmed {
+                return Err(super::super::AdminError::unavailable(
                     "the IAM database is not confirmed yet: the proxy refuses every IAM user until it is",
-                )
-            })?;
-            let crate::iam::IamState::Iam(index) = iam_view else {
-                return Err(super::super::AdminError::invalid(
-                    "user_id needs IAM users: the proxy has none",
                 ));
+            }
+            let crate::iam::IamState::Iam(index) = iam_state.as_ref() else {
+                return Err(invalid("user_id needs IAM users: the proxy has none"));
             };
-            let trace = trace_iam(
-                &decision,
-                index,
-                id,
-                &method,
-                &body.path,
-                body.query.as_deref(),
-                body.source_ip,
-            )
-            .ok_or_else(|| super::super::AdminError::not_found(format!("User {id} not found")))?;
-            Some(trace)
+            let user = index.get_by_id(id).ok_or_else(|| {
+                super::super::AdminError::not_found(format!("User {id} not found"))
+            })?;
+            Some(user.clone())
         }
     };
+    if let Some(user) = &signer {
+        let form =
+            crate::api::handlers::form_post::form_post_bucket(&method, &uri, &request_headers)
+                .is_some();
+        if !form {
+            if crate::admission::middleware::carries_credentials(
+                &request_headers,
+                uri.query().unwrap_or(""),
+            ) {
+                return Err(invalid(
+                    "user_id signs the request: give no Authorization header or presigned query",
+                ));
+            }
+            let value = signed_by(&user.access_key_id, &request_headers);
+            request_headers.insert(axum::http::header::AUTHORIZATION, value);
+        }
+    }
 
-    // `TraceResolved` echoes the parsed inputs back so operators can
-    // verify the parser agreed with their mental model.
+    let chain = state.admission_chain.load_full();
+    let snapshot = state.public_prefix_snapshot.load_full();
+    let traced = trace_outcome(
+        &TraceInput {
+            method: &method,
+            uri: &uri,
+            headers: &request_headers,
+            client_ip,
+            signer: signer.as_ref(),
+            form_key: body.form_key.as_ref().map(|k| k.as_str()),
+        },
+        &TraceState {
+            chain: &chain,
+            snapshot: &snapshot,
+            iam: &iam_state,
+            locked: state.s3_state.config_db_key_mismatch,
+            iam_confirmed,
+        },
+    );
+    let Traced {
+        info,
+        admission,
+        iam,
+        outcome,
+    } = traced;
+    let per_resource_rules = admission.rules.is_some();
+    let listing_filtered = info.key.is_empty()
+        && !info.bucket.is_empty()
+        && matches!(info.method.as_str(), "GET" | "HEAD")
+        && admission
+            .rules
+            .as_ref()
+            .is_some_and(|r| r.affects_bucket(&info.bucket));
+    let authenticated = info.authenticated;
+    let source_ip = info.source_ip;
     let OwnedRequestInfoView {
         method,
         bucket,
         key,
         list_prefix,
-        ..
-    } = OwnedRequestInfoView::from(owned);
+    } = OwnedRequestInfoView::from(info);
 
     Ok((
         StatusCode::OK,
@@ -316,14 +669,15 @@ pub async fn trace_config(
                 bucket,
                 key,
                 list_prefix,
-                authenticated: body.authenticated,
-                source_ip: body.source_ip,
+                authenticated,
+                source_ip,
             },
-            admission: decision,
-            anonymous_grant,
+            admission: admission.decision,
+            anonymous_grant: admission.grant,
             per_resource_rules,
             listing_filtered,
             iam,
+            outcome,
         }),
     ))
 }
@@ -361,6 +715,7 @@ impl From<crate::admission::middleware::OwnedRequestInfo> for OwnedRequestInfoVi
 /// for "open the trace page to see the current chain" UX without
 /// forcing the operator to fill every field.
 #[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct TraceQuery {
     #[serde(default = "default_method")]
     method: String,
@@ -369,11 +724,11 @@ pub struct TraceQuery {
     #[serde(default)]
     query: Option<String>,
     #[serde(default)]
-    authenticated: bool,
-    #[serde(default)]
     source_ip: Option<std::net::IpAddr>,
     #[serde(default)]
     user_id: Option<i64>,
+    #[serde(default)]
+    form_key: Option<AdminObjectPath>,
 }
 
 fn default_method() -> String {
@@ -388,8 +743,8 @@ fn default_path() -> String {
 /// trace URLs. Reuses the POST handler's evaluator path exactly —
 /// there is no "GET semantics vs POST semantics" split.
 ///
-/// Accepts the same five fields as POST, URL-encoded:
-/// `?method=&path=&query=&authenticated=&source_ip=`. Every field has
+/// Accepts the POST fields but `headers`, URL-encoded:
+/// `?method=&path=&query=&source_ip=&user_id=&form_key=`. Every field has
 /// a sensible default so partial URLs still produce a response (the
 /// UI's Trace page can deep-link to just `?source_ip=203.0.113.5` to
 /// test one IP against the default GET `/`).
@@ -403,11 +758,86 @@ pub async fn trace_config_get(
         method: query.method,
         path: query.path,
         query: query.query,
-        authenticated: query.authenticated,
+        headers: BTreeMap::new(),
         source_ip: query.source_ip,
         user_id: query.user_id,
+        form_key: query.form_key,
     };
     trace_config(State(state), headers, peer, AdminJson(body))
         .await
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// T1 (#220): a trace signed by a user carries its credential, so an
+    /// allow-anonymous block never takes it, also on a public prefix.
+    #[test]
+    fn a_user_trace_is_never_admitted_anonymously() {
+        let user = crate::iam::IamUser {
+            id: 1,
+            name: "u1".into(),
+            access_key_id: "AKT1".into(),
+            secret_access_key: "s".into(),
+            enabled: true,
+            created_at: String::new(),
+            permissions: vec![],
+            group_ids: vec![],
+            auth_source: "local".into(),
+            iam_policies: vec![],
+        };
+        let mut buckets = std::collections::BTreeMap::new();
+        buckets.insert(
+            "pub".to_string(),
+            crate::bucket_policy::BucketPolicyConfig {
+                public_prefixes: vec![String::new()],
+                ..Default::default()
+            },
+        );
+        let chain = crate::admission::build_shared_chain_from_parts(&buckets, &[]).load_full();
+        let snapshot = crate::bucket_policy::PublicPrefixSnapshot::from_config(&buckets);
+        let iam = crate::iam::IamState::Iam(crate::iam::IamIndex::from_users(vec![user.clone()]));
+        let state = TraceState {
+            chain: &chain,
+            snapshot: &snapshot,
+            iam: &iam,
+            locked: false,
+            iam_confirmed: true,
+        };
+        let uri: axum::http::Uri = "/pub/a.txt".parse().unwrap();
+        let trace = |headers: &axum::http::HeaderMap, signer| {
+            trace_outcome(
+                &TraceInput {
+                    method: &axum::http::Method::GET,
+                    uri: &uri,
+                    headers,
+                    client_ip: None,
+                    signer,
+                    form_key: None,
+                },
+                &state,
+            )
+        };
+        let unsigned = trace(&axum::http::HeaderMap::new(), None);
+        assert!(matches!(
+            unsigned.admission.decision,
+            crate::admission::Decision::AllowAnonymous { .. }
+        ));
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            signed_by(&user.access_key_id, &headers),
+        );
+        let signed = trace(&headers, Some(&user));
+        assert!(signed.info.authenticated);
+        assert!(matches!(
+            signed.admission.decision,
+            crate::admission::Decision::Continue { .. }
+        ));
+        // No rule of the user allows the read: the policy refuses it.
+        assert_eq!(signed.outcome.stage, TraceStage::Policy);
+        assert!(signed.iam.is_some_and(|t| !t.allowed));
+    }
 }

@@ -33,7 +33,6 @@ async fn test_trace_echoes_resolved_inputs() {
             "method": "get",
             "path": "/My-Bucket/some%20key",
             "query": "prefix=releases%2F",
-            "authenticated": false
         }))
         .send()
         .await
@@ -65,7 +64,6 @@ async fn test_trace_continue_when_no_admission_rules() {
         .json(&json!({
             "method": "GET",
             "path": "/any-bucket/any-key",
-            "authenticated": false
         }))
         .send()
         .await
@@ -114,7 +112,6 @@ async fn test_acceptance_anonymous_get_on_public_bucket_allowed() {
         .json(&json!({
             "method": "GET",
             "path": "/mybucket/releases/v1.zip",
-            "authenticated": false
         }))
         .send()
         .await
@@ -145,7 +142,6 @@ async fn test_acceptance_anonymous_get_on_private_bucket_denied() {
         .json(&json!({
             "method": "GET",
             "path": "/private-bucket/secret.txt",
-            "authenticated": false
         }))
         .send()
         .await
@@ -202,7 +198,7 @@ async fn test_acceptance_authenticated_put_on_public_bucket_goes_through_auth() 
         .json(&json!({
             "method": "PUT",
             "path": "/mybucket/releases/v1.zip",
-            "authenticated": true
+            "headers": { "authorization": "AWS4-HMAC-SHA256 Credential=AK/20260101/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=0" }
         }))
         .send()
         .await
@@ -231,7 +227,6 @@ async fn test_chain_rebuilds_on_bucket_policy_hot_reload() {
         .json(&json!({
             "method": "GET",
             "path": "/rolling/releases/a.zip",
-            "authenticated": false
         }))
         .send()
         .await
@@ -262,7 +257,6 @@ async fn test_chain_rebuilds_on_bucket_policy_hot_reload() {
         .json(&json!({
             "method": "GET",
             "path": "/rolling/releases/a.zip",
-            "authenticated": false
         }))
         .send()
         .await
@@ -304,7 +298,6 @@ async fn test_trace_parses_path_components_same_as_middleware() {
         .json(&json!({
             "method": "HEAD",
             "path": "/PARSE-BUCKET/deep/path/file%20name.txt",
-            "authenticated": false
         }))
         .send()
         .await
@@ -402,7 +395,6 @@ admission:
         .json(&json!({
             "method": "GET",
             "path": "/any-bucket/any-key",
-            "authenticated": false,
             "source_ip": "203.0.113.42"
         }))
         .send()
@@ -420,7 +412,6 @@ admission:
         .json(&json!({
             "method": "GET",
             "path": "/any-bucket/any-key",
-            "authenticated": false,
             "source_ip": "198.51.100.1"
         }))
         .send()
@@ -458,7 +449,6 @@ admission:
         .json(&json!({
             "method": "GET",
             "path": "/b/k",
-            "authenticated": false
         }))
         .send()
         .await
@@ -607,7 +597,6 @@ admission:
         .json(&json!({
             "method": "GET",
             "path": "/releases/v1.zip",
-            "authenticated": false
         }))
         .send()
         .await
@@ -623,7 +612,6 @@ admission:
         .json(&json!({
             "method": "GET",
             "path": "/releases/v1.tar.gz",
-            "authenticated": false
         }))
         .send()
         .await
@@ -689,7 +677,6 @@ admission:
         .json(&json!({
             "method": "GET",
             "path": "/any/any",
-            "authenticated": false,
             "source_ip": "203.0.113.5"
         }))
         .send()
@@ -773,7 +760,6 @@ blocks:
         .json(&json!({
             "method": "GET",
             "path": "/docs/readme.md",
-            "authenticated": false,
             "source_ip": "203.0.113.5"
         }))
         .send()
@@ -791,7 +777,6 @@ blocks:
         .json(&json!({
             "method": "GET",
             "path": "/docs/readme.md",
-            "authenticated": false,
             "source_ip": "198.51.100.7"
         }))
         .send()
@@ -944,7 +929,7 @@ async fn trace_anon(
 ) -> serde_json::Value {
     admin
         .post(format!("{endpoint}/_/api/admin/config/trace"))
-        .json(&json!({ "method": method, "path": path, "query": query, "authenticated": false }))
+        .json(&json!({ "method": method, "path": path, "query": query }))
         .send()
         .await
         .unwrap()
@@ -2203,4 +2188,358 @@ admission:
     )
     .await;
     assert!(facts(&sibling));
+}
+
+// ═══════════════════════════════════════════════════
+// The trace outcome is the answer of the real request (#220)
+// ═══════════════════════════════════════════════════
+
+/// `POST /config/trace` with `body`; the answer, which must be 200.
+async fn trace_of(
+    admin: &reqwest::Client,
+    endpoint: &str,
+    body: serde_json::Value,
+) -> serde_json::Value {
+    let r = admin
+        .post(format!("{endpoint}/_/api/admin/config/trace"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    let text = r.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "trace {body}: {text}");
+    serde_json::from_str(&text).unwrap()
+}
+
+/// The status of a real request with no signature.
+async fn real_status(
+    method: reqwest::Method,
+    url: String,
+    headers: &[(&str, &str)],
+    body: Option<reqwest::multipart::Form>,
+) -> u16 {
+    let method_has_body = method == reqwest::Method::PUT;
+    let mut req = reqwest::Client::new().request(method, url);
+    for (name, value) in headers {
+        req = req.header(*name, *value);
+    }
+    if let Some(form) = body {
+        req = req.multipart(form);
+    } else if method_has_body {
+        req = req.body("x");
+    }
+    req.send().await.unwrap().status().as_u16()
+}
+
+/// The trace answers what the real request gets: the status it names, or,
+/// with no status, the S3 operation, which answers 2xx here.
+fn assert_outcome_is(trace: &serde_json::Value, real: u16, what: &str) {
+    let outcome = &trace["outcome"];
+    if outcome["status"].is_null() {
+        assert_eq!(
+            outcome["stage"], "operation",
+            "{what}: real {real}, trace {trace}"
+        );
+        assert!(
+            (200..300).contains(&real),
+            "{what}: real {real}, trace {trace}"
+        );
+    } else {
+        assert_eq!(outcome["status"], real, "{what}: trace {trace}");
+    }
+}
+
+/// T2: the anonymous principal runs only GetObject, HeadObject and the two
+/// LISTs (the s3s access hook), and a public prefix grants a LIST only
+/// inside it (`list_decision`). The trace answers what live answers.
+#[tokio::test]
+async fn trace_outcome_is_the_final_anonymous_verdict() {
+    let server = TestServer::builder()
+        .bucket("releases")
+        .auth("T2ADMINK", "T2ADMINS")
+        .bucket_policy("releases", "public_prefixes: [\"pub/\"]")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    common::put_object(
+        &server.http(),
+        &endpoint,
+        "releases",
+        "pub/a.txt",
+        b"x".to_vec(),
+        "text/plain",
+    )
+    .await;
+    let admin = admin_http_client(&endpoint).await;
+    for (method, path, query) in [
+        ("HEAD", "/releases", ""),
+        ("GET", "/releases", "location"),
+        ("GET", "/releases", "versions"),
+        ("GET", "/releases/pub/a.txt", "acl"),
+        ("GET", "/releases", "list-type=2"),
+        ("GET", "/releases", ""),
+        ("GET", "/releases/pub/a.txt", ""),
+        ("GET", "/releases", "list-type=2&prefix=pub/"),
+    ] {
+        let trace = trace_of(
+            &admin,
+            &endpoint,
+            json!({ "method": method, "path": path, "query": query }),
+        )
+        .await;
+        let url = if query.is_empty() {
+            format!("{endpoint}{path}")
+        } else {
+            format!("{endpoint}{path}?{query}")
+        };
+        let real = real_status(method.parse().unwrap(), url, &[], None).await;
+        assert_outcome_is(&trace, real, &format!("{method} {path}?{query}"));
+    }
+}
+
+/// T3: under open access the proxy checks no signature and no user rule;
+/// the trace reads the mode from the server.
+#[tokio::test]
+async fn trace_outcome_follows_open_access() {
+    let server = TestServer::builder().open_access().build().await;
+    let endpoint = server.endpoint();
+    let bucket = server.bucket().to_string();
+    common::put_object(
+        &reqwest::Client::new(),
+        &endpoint,
+        &bucket,
+        "a.txt",
+        b"x".to_vec(),
+        "text/plain",
+    )
+    .await;
+    let admin = admin_http_client(&endpoint).await;
+    for (method, path) in [
+        ("GET", format!("/{bucket}/a.txt")),
+        ("HEAD", format!("/{bucket}/a.txt")),
+        ("PUT", format!("/{bucket}/b.txt")),
+        ("GET", format!("/{bucket}")),
+    ] {
+        let trace = trace_of(&admin, &endpoint, json!({ "method": method, "path": path })).await;
+        let real = real_status(
+            method.parse().unwrap(),
+            format!("{endpoint}{path}"),
+            &[],
+            None,
+        )
+        .await;
+        assert_outcome_is(&trace, real, &format!("{method} {path}"));
+    }
+    // The same request under bootstrap credentials is refused at the signature.
+    let signed = TestServer::builder().auth("T3K", "T3S").build().await;
+    let endpoint = signed.endpoint();
+    let bucket = signed.bucket().to_string();
+    let admin = admin_http_client(&endpoint).await;
+    let path = format!("/{bucket}/a.txt");
+    let trace = trace_of(&admin, &endpoint, json!({ "method": "GET", "path": path })).await;
+    let real = real_status(reqwest::Method::GET, format!("{endpoint}{path}"), &[], None).await;
+    assert_eq!(real, 403);
+    assert_outcome_is(&trace, real, "unsigned GET under bootstrap credentials");
+}
+
+/// T4: the CORS layer answers every OPTIONS before the admission rules.
+#[tokio::test]
+async fn trace_outcome_of_options_is_the_cors_answer() {
+    let server = TestServer::builder().auth("T4K", "T4S").build().await;
+    let endpoint = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let admin = admin_http_client(&endpoint).await;
+    apply_admission_yaml(
+        &admin,
+        &endpoint,
+        "admission:\n  blocks:\n    - name: deny-all\n      match: {}\n      action: deny\n",
+    )
+    .await;
+    let path = format!("/{bucket}/k");
+    for method in ["OPTIONS", "GET"] {
+        let trace = trace_of(&admin, &endpoint, json!({ "method": method, "path": path })).await;
+        let real = real_status(
+            method.parse().unwrap(),
+            format!("{endpoint}{path}"),
+            &[
+                ("origin", "https://example.com"),
+                ("access-control-request-method", "GET"),
+            ],
+            None,
+        )
+        .await;
+        assert_outcome_is(&trace, real, method);
+    }
+}
+
+fn upload_form(key: &str) -> reqwest::multipart::Form {
+    reqwest::multipart::Form::new()
+        .text("key", key.to_string())
+        .part(
+            "file",
+            reqwest::multipart::Part::bytes(b"payload".to_vec())
+                .file_name("f.txt")
+                .mime_str("text/plain")
+                .unwrap(),
+        )
+}
+
+/// T5: a browser form upload is judged by the form handler on the key of
+/// the form, not as a write on key "" of the request line; a signed
+/// multipart POST is refused before any rule.
+#[tokio::test]
+async fn trace_outcome_of_a_form_upload_is_the_form_handler_answer() {
+    let server = TestServer::builder().open_access().build().await;
+    let endpoint = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let admin = admin_http_client(&endpoint).await;
+    apply_admission_yaml(
+        &admin,
+        &endpoint,
+        &format!(
+            "admission:\n  blocks:\n    - name: no-secret\n      match:\n        bucket: {bucket}\n        path_glob: \"secret/*\"\n      action: deny\n"
+        ),
+    )
+    .await;
+    let path = format!("/{bucket}");
+    let form_type = "multipart/form-data; boundary=x";
+    for key in ["ok.txt", "secret/x.txt"] {
+        let trace = trace_of(
+            &admin,
+            &endpoint,
+            json!({ "method": "POST", "path": path, "headers": { "content-type": form_type }, "form_key": key }),
+        )
+        .await;
+        let real = real_status(
+            reqwest::Method::POST,
+            format!("{endpoint}{path}"),
+            &[],
+            Some(upload_form(key)),
+        )
+        .await;
+        assert_outcome_is(&trace, real, key);
+    }
+    // A multipart POST with an Authorization header is no form upload: 400.
+    let auth = "AWS4-HMAC-SHA256 Credential=AK/20260101/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=00";
+    let trace = trace_of(
+        &admin,
+        &endpoint,
+        json!({ "method": "POST", "path": path, "headers": { "content-type": form_type, "authorization": auth } }),
+    )
+    .await;
+    let real = real_status(
+        reqwest::Method::POST,
+        format!("{endpoint}{path}"),
+        &[("authorization", auth)],
+        Some(upload_form("ok.txt")),
+    )
+    .await;
+    assert_eq!(real, 400);
+    assert_outcome_is(&trace, real, "signed multipart POST");
+    // Under bootstrap credentials a form with no signature fields is refused.
+    let signed = TestServer::builder().auth("T5K", "T5S").build().await;
+    let endpoint = signed.endpoint();
+    let path = format!("/{}", signed.bucket());
+    let admin = admin_http_client(&endpoint).await;
+    let trace = trace_of(
+        &admin,
+        &endpoint,
+        json!({ "method": "POST", "path": path, "headers": { "content-type": form_type }, "form_key": "ok.txt" }),
+    )
+    .await;
+    let real = real_status(
+        reqwest::Method::POST,
+        format!("{endpoint}{path}"),
+        &[],
+        Some(upload_form("ok.txt")),
+    )
+    .await;
+    assert_eq!(real, 403);
+    assert_outcome_is(&trace, real, "unsigned form under bootstrap credentials");
+}
+
+/// T6: a real request always has a client address; so has the trace: the
+/// one given, else the caller's.
+#[tokio::test]
+async fn trace_always_has_a_client_address() {
+    let server = TestServer::builder().auth("T6K", "T6S").build().await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    let trace = trace_of(
+        &admin,
+        &endpoint,
+        json!({ "method": "GET", "path": "/b/k" }),
+    )
+    .await;
+    assert_eq!(trace["resolved"]["source_ip"], "127.0.0.1", "{trace}");
+    let trace = trace_of(
+        &admin,
+        &endpoint,
+        json!({ "method": "GET", "path": "/b/k", "source_ip": "203.0.113.5" }),
+    )
+    .await;
+    assert_eq!(trace["resolved"]["source_ip"], "203.0.113.5", "{trace}");
+}
+
+/// T8: `authenticated` is what live derives: an Authorization header or a
+/// presigned query. The body cannot claim it.
+#[tokio::test]
+async fn trace_derives_authenticated_from_the_request() {
+    let server = TestServer::builder().auth("T8K", "T8S").build().await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    let trace = trace_of(
+        &admin,
+        &endpoint,
+        json!({ "method": "GET", "path": "/b/k", "headers": { "authorization": "AWS4-HMAC-SHA256 Credential=x" } }),
+    )
+    .await;
+    assert_eq!(trace["resolved"]["authenticated"], true, "{trace}");
+    let trace = trace_of(
+        &admin,
+        &endpoint,
+        json!({ "method": "GET", "path": "/b/k", "query": "X-Amz-Signature=ab" }),
+    )
+    .await;
+    assert_eq!(trace["resolved"]["authenticated"], true, "{trace}");
+    let r = admin
+        .post(format!("{endpoint}/_/api/admin/config/trace"))
+        .json(&json!({ "method": "GET", "path": "/b/k", "authenticated": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        r.status(),
+        StatusCode::BAD_REQUEST,
+        "the body claimed a signature"
+    );
+}
+
+/// T9: the `HEAD /` probe and the input limits answer before the rules.
+#[tokio::test]
+async fn trace_outcome_of_the_probe_and_the_input_limits() {
+    let server = TestServer::builder().auth("T9K", "T9S").build().await;
+    let endpoint = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let admin = admin_http_client(&endpoint).await;
+    let long = "k".repeat(1025);
+    for (method, path) in [
+        ("HEAD", "/".to_string()),
+        ("GET", format!("/{bucket}/{long}")),
+    ] {
+        let trace = trace_of(&admin, &endpoint, json!({ "method": method, "path": path })).await;
+        let real = real_status(
+            method.parse().unwrap(),
+            format!("{endpoint}{path}"),
+            &[],
+            None,
+        )
+        .await;
+        assert_outcome_is(
+            &trace,
+            real,
+            &format!("{method} {}", &path[..path.len().min(40)]),
+        );
+    }
 }

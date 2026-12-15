@@ -756,7 +756,6 @@ async fn trace_get_matches_post_output() {
         .json(&json!({
             "method": "GET",
             "path": "/my-bucket/key",
-            "authenticated": false
         }))
         .send()
         .await
@@ -767,7 +766,7 @@ async fn trace_get_matches_post_output() {
     // GET with the same inputs as query params.
     let get_resp = admin
         .get(format!(
-            "{}/_/api/admin/config/trace?method=GET&path=/my-bucket/key&authenticated=false",
+            "{}/_/api/admin/config/trace?method=GET&path=/my-bucket/key",
             server.endpoint()
         ))
         .send()
