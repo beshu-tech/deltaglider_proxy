@@ -233,3 +233,184 @@ async fn an_open_mode_browser_session_gets_the_browser_view() {
     assert_eq!(sorted_keys(&v), BROWSER_KEYS, "{text}");
     assert!(!text.contains('/'), "{text}");
 }
+
+const CLEAN_UPLOADS: &str = "/_/api/admin/storage/cleanup/uploads";
+const CLEAN_CACHE: &str = "/_/api/admin/storage/cleanup/cache";
+
+/// Both cleanup routes are admin-only: no session is 401, a browser session 403.
+#[tokio::test]
+async fn the_cleanup_routes_are_admin_only() {
+    let server = TestServer::builder()
+        .auth("SST4", "SST4SECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let anon = reqwest::Client::builder().no_proxy().build().unwrap();
+    let admin = admin_http_client(&ep).await;
+    let lift = lift_client(&ep, &admin).await;
+    for route in [CLEAN_UPLOADS, CLEAN_CACHE] {
+        let r = anon.post(format!("{ep}{route}")).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "{route}");
+        let r = lift.post(format!("{ep}{route}")).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN, "{route}");
+        let r = admin.post(format!("{ep}{route}")).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{route}");
+    }
+}
+
+async fn mpu_with_part(
+    s3: &aws_sdk_s3::Client,
+    bucket: &str,
+    key: &str,
+) -> (String, aws_sdk_s3::operation::upload_part::UploadPartOutput) {
+    let up = s3
+        .create_multipart_upload()
+        .bucket(bucket)
+        .key(key)
+        .send()
+        .await
+        .unwrap();
+    let id = up.upload_id().unwrap().to_string();
+    let part = s3
+        .upload_part()
+        .bucket(bucket)
+        .key(key)
+        .upload_id(&id)
+        .part_number(1)
+        .body(vec![5u8; 1000].into())
+        .send()
+        .await
+        .unwrap();
+    (id, part)
+}
+
+/// An upload that idled less than an hour stays; the admin view counts what
+/// the button would remove and the POST removes exactly that, with an audit row.
+#[tokio::test]
+async fn remove_unfinished_uploads_takes_only_the_idle_ones_and_audits() {
+    // One server with the production hour: nothing is idle.
+    let server = TestServer::builder()
+        .auth("SST5", "SST5SECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let s3 = server.s3_client().await;
+    let (id, part) = mpu_with_part(&s3, server.bucket(), "fresh.bin").await;
+    let (_, full) = settled(&admin, &ep).await;
+    assert_eq!(full["cleanup"]["unfinished_uploads"]["count"], 0, "{full}");
+    let r: Value = admin
+        .post(format!("{ep}{CLEAN_UPLOADS}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["removed"], 0, "{r}");
+    s3.upload_part()
+        .bucket(server.bucket())
+        .key("fresh.bin")
+        .upload_id(&id)
+        .part_number(2)
+        .body(vec![5u8; 10].into())
+        .send()
+        .await
+        .expect("a fresh upload takes parts after the click");
+    drop(part);
+
+    // One server where one second counts as idle.
+    let server = TestServer::builder()
+        .auth("SST6", "SST6SECRET")
+        .env("DGP_TEST_UNFINISHED_IDLE_SECS", "1")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let s3 = server.s3_client().await;
+    let (id, _) = mpu_with_part(&s3, server.bucket(), "old.bin").await;
+    let mut shown = Value::Null;
+    for _ in 0..50 {
+        let (_, full) = settled(&admin, &ep).await;
+        shown = full["cleanup"]["unfinished_uploads"].clone();
+        if shown["count"] == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(shown["count"], 1, "{shown}");
+    assert_eq!(shown["bytes"], 1024 * 1024, "one MiB of spool: {shown}");
+    let done: Value = admin
+        .post(format!("{ep}{CLEAN_UPLOADS}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(done["removed"], 1, "{done}");
+    assert_eq!(done["freed_bytes"], shown["bytes"], "{done}");
+    let err = s3
+        .upload_part()
+        .bucket(server.bucket())
+        .key("old.bin")
+        .upload_id(&id)
+        .part_number(2)
+        .body(vec![5u8; 10].into())
+        .send()
+        .await
+        .expect_err("the removed upload is gone");
+    assert!(format!("{err:?}").contains("NoSuchUpload"), "{err:?}");
+    let (_, full) = settled(&admin, &ep).await;
+    assert_eq!(full["cleanup"]["unfinished_uploads"]["count"], 0, "{full}");
+    let audit: Value = admin
+        .get(format!("{ep}/_/api/admin/audit?limit=100"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = audit["entries"].as_array().or(audit.as_array()).unwrap();
+    assert!(
+        rows.iter()
+            .any(|e| e["action"] == "storage_remove_unfinished_uploads"),
+        "{audit}"
+    );
+}
+
+/// Clearing the cache with nothing cached frees nothing and still audits.
+#[tokio::test]
+async fn clear_cached_files_with_an_empty_cache_frees_nothing() {
+    let server = TestServer::builder()
+        .auth("SST7", "SST7SECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let (_, full) = settled(&admin, &ep).await;
+    assert_eq!(full["cleanup"]["cached_bytes"], 0, "{full}");
+    let r: Value = admin
+        .post(format!("{ep}{CLEAN_CACHE}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["freed_bytes"], 0, "{r}");
+    let audit: Value = admin
+        .get(format!("{ep}/_/api/admin/audit?limit=100"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = audit["entries"].as_array().or(audit.as_array()).unwrap();
+    assert!(
+        rows.iter()
+            .any(|e| e["action"] == "storage_clear_cached_files"),
+        "{audit}"
+    );
+}

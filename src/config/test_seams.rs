@@ -64,6 +64,10 @@ pub struct TestSeams {
     /// `DGP_TEST_CONVERSION_WINDOW_SECS`: the length of a conversion window
     /// (default 7 days), so a test can see a deadline pass.
     pub conversion_window_secs: Option<i64>,
+    /// `DGP_TEST_UNFINISHED_IDLE_SECS`: how long an open multipart upload
+    /// must be idle before "Remove unfinished uploads" takes it (production:
+    /// 1 h), so a test can remove one without waiting.
+    pub unfinished_idle_secs: Option<i64>,
     /// `DGP_TEST_REWRITE_STALL=<point>:<ms>[:<signal file>]`: the
     /// re-encrypt job's in-place rewrite of an object sleeps `ms` at
     /// `point` ([`RewriteStall`]), so a test can write the object in that
@@ -225,6 +229,8 @@ impl TestSeams {
                 .filter(|n| *n >= 0),
             conversion_window_secs: lookup_parse::<i64>(env, "DGP_TEST_CONVERSION_WINDOW_SECS")
                 .filter(|n| *n > 0),
+            unfinished_idle_secs: lookup_parse::<i64>(env, "DGP_TEST_UNFINISHED_IDLE_SECS")
+                .filter(|n| *n >= 0),
             rewrite_stall: env("DGP_TEST_REWRITE_STALL").and_then(|v| RewriteStallSeam::parse(&v)),
             keep_write_gate: lookup_parse(env, "DGP_TEST_KEEP_WRITE_GATE").unwrap_or(false),
             atomicity_probe_delay_ms: lookup_parse(env, "DGP_TEST_ATOMICITY_PROBE_DELAY_MS")
@@ -279,6 +285,7 @@ pub const SEAM_ENV_VARS: &[&str] = &[
     "DGP_TEST_FORCE_NONCAS_WHILE_FILE",
     "DGP_TEST_CONVERSION_GRACE_SECS",
     "DGP_TEST_CONVERSION_WINDOW_SECS",
+    "DGP_TEST_UNFINISHED_IDLE_SECS",
     "DGP_TEST_REWRITE_STALL",
     "DGP_TEST_KEEP_WRITE_GATE",
     "DGP_TEST_ATOMICITY_PROBE_DELAY_MS",
@@ -379,6 +386,7 @@ mod tests {
             ("DGP_TEST_FORCE_NONCAS_BACKEND", " b2sim, ,other "),
             ("DGP_TEST_CONVERSION_GRACE_SECS", "0"),
             ("DGP_TEST_CONVERSION_WINDOW_SECS", "30"),
+            ("DGP_TEST_UNFINISHED_IDLE_SECS", "2"),
             ("DGP_TEST_REWRITE_STALL", "before-lock:3000"),
             ("DGP_TEST_COPY_OBJECT_MAX_BYTES", "5242880"),
             ("DGP_TEST_COPY_PART_BYTES", "6291456"),
@@ -423,6 +431,7 @@ mod tests {
         }
         assert_eq!(t.conversion_grace_secs, Some(0));
         assert_eq!(t.conversion_window_secs, Some(30));
+        assert_eq!(t.unfinished_idle_secs, Some(2));
         assert_eq!(t.complete_stall_ms, 1500);
         assert_eq!(t.complete_keepalive_after_ms, Some(250));
         assert_eq!(t.fail_part_once, Some(2));
@@ -449,6 +458,7 @@ mod tests {
             ("DGP_TEST_MAX_JOB_PAGES", "0"),
             ("DGP_TEST_CONVERSION_GRACE_SECS", "-1"),
             ("DGP_TEST_CONVERSION_WINDOW_SECS", "0"),
+            ("DGP_TEST_UNFINISHED_IDLE_SECS", "-1"),
             // Under the 5 MiB floor: S3 would refuse such a part.
             ("DGP_TEST_COPY_OBJECT_MAX_BYTES", "5242879"),
             ("DGP_TEST_COPY_PART_BYTES", "1024"),

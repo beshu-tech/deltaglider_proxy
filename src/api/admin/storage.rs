@@ -13,8 +13,11 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
-use super::AdminState;
+use serde::Serialize;
+
+use super::{audit_log, AdminState};
 use crate::capacity::{capacity_status, CapacityInputs, CapacityStatus};
+use crate::multipart::Unfinished;
 
 /// Read the inputs of the decision from the running process. The spool is
 /// read with `would_refuse`: a poll never evicts cached files.
@@ -33,6 +36,30 @@ fn status_now(state: &AdminState) -> CapacityStatus {
     })
 }
 
+/// What the two cleanup buttons would free now. Admin view only.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Cleanup {
+    /// Open uploads that idled for an hour and have no part in flight.
+    pub unfinished_uploads: Unfinished,
+    /// Spool bytes of cached files that no reader uses.
+    pub cached_bytes: u64,
+}
+
+/// The admin answer: the decision and the two cleanup counts.
+#[derive(Debug, Serialize)]
+struct AdminView {
+    #[serde(flatten)]
+    status: CapacityStatus,
+    cleanup: Cleanup,
+}
+
+fn cleanup_now(state: &AdminState) -> Cleanup {
+    Cleanup {
+        unfinished_uploads: state.s3_state.multipart.unfinished(),
+        cached_bytes: state.s3_state.engine.load().spool_dir().cached_bytes(),
+    }
+}
+
 pub async fn storage_status(
     State(state): State<Arc<AdminState>>,
     crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
@@ -40,8 +67,55 @@ pub async fn storage_status(
 ) -> Response {
     let status = status_now(&state);
     if super::auth::request_is_admin_gui(&state, &headers, connect_info.as_ref()) {
-        Json(status).into_response()
+        Json(AdminView {
+            status,
+            cleanup: cleanup_now(&state),
+        })
+        .into_response()
     } else {
         Json(status.browser_view()).into_response()
     }
+}
+
+#[derive(Debug, Serialize)]
+pub struct CleanupDone {
+    pub removed: u64,
+    pub freed_bytes: u64,
+}
+
+/// POST `/storage/cleanup/uploads`: remove the unfinished uploads. The
+/// request names no upload: the server judges each one when it removes it.
+pub async fn cleanup_uploads(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Json<CleanupDone> {
+    let done = state.s3_state.multipart.remove_unfinished();
+    audit_log(
+        "storage_remove_unfinished_uploads",
+        "admin",
+        &format!("{} uploads, {} bytes", done.count, done.bytes),
+        &headers,
+    );
+    Json(CleanupDone {
+        removed: done.count,
+        freed_bytes: done.bytes,
+    })
+}
+
+/// POST `/storage/cleanup/cache`: drop the cached files that no reader uses.
+pub async fn cleanup_cache(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+) -> Json<CleanupDone> {
+    let freed = state.s3_state.engine.load().spool_dir().clear_cached();
+    audit_log(
+        "storage_clear_cached_files",
+        "admin",
+        &format!("{freed} bytes"),
+        &headers,
+    );
+    Json(CleanupDone {
+        removed: 0,
+        freed_bytes: freed,
+    })
 }

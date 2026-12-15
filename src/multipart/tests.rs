@@ -1799,6 +1799,7 @@ fn the_uploads_lock_is_never_held_for_file_io() {
         "take_for_abort",
         "take_uploads_for_bucket",
         "take_expired",
+        "take_unfinished",
         "active_relay_dirs",
         "complete_parts",
     ] {
@@ -2261,4 +2262,123 @@ fn part_bytes_return_on_abort_complete_and_expiry() {
     );
     assert!(!full(&store), "expiry returned the bytes");
     assert!(store.payer_bytes.lock().is_empty(), "no entry stays at 0");
+}
+
+// "Remove unfinished uploads" (issue #204, invariants 5 and 6).
+
+#[test]
+fn removable_table_takes_only_an_idle_open_upload_with_no_part_in_flight() {
+    let now = Utc::now();
+    let idle = now - Duration::hours(1);
+    let fresh = now - Duration::minutes(59);
+    use MultipartState::{Completing, Open};
+    let rows = [
+        (Open, 0, idle, true),
+        (Open, 0, now - Duration::hours(30), true),
+        (Open, 0, fresh, false),
+        (Open, 0, now, false),
+        (Open, MIB, idle, false),
+        (Completing, 0, idle, false),
+        (Completing, 0, now - Duration::hours(30), false),
+        (Completing, MIB, idle, false),
+    ];
+    for (state, admitted, last, want) in rows {
+        assert_eq!(
+            removable(state, admitted, last, now, UNFINISHED_IDLE),
+            want,
+            "{state:?} admitted {admitted} last {last}"
+        );
+    }
+}
+
+#[test]
+fn remove_unfinished_counts_what_it_removes_and_frees_the_bytes() {
+    let store = unshared(10 * MIB);
+    let a = store.create("b", "a", None, HashMap::new()).unwrap();
+    let c = store.create("b", "c", None, HashMap::new()).unwrap();
+    let done = store.create("b", "done", None, HashMap::new()).unwrap();
+    put(&store, &a, "b", "a", 1, vec![1u8; 700]).unwrap();
+    put(&store, &c, "b", "c", 1, vec![1u8; 2 * MIB as usize]).unwrap();
+    let etag = put(&store, &done, "b", "done", 1, vec![1u8; 100]).unwrap();
+    store
+        .complete_parts(&done, "b", "done", &[(1, etag)])
+        .unwrap();
+    let later = Utc::now() + Duration::hours(2);
+    // Nothing is idle yet: the button shows nothing.
+    assert_eq!(store.unfinished(), Unfinished::default());
+    let shown = store.unfinished_at(later);
+    assert_eq!(
+        shown,
+        Unfinished {
+            count: 2,
+            bytes: 3 * MIB
+        }
+    );
+    let removed = store.remove_unfinished_at(later);
+    assert_eq!(removed, shown, "the button and the action agree");
+    assert!(!store.has_upload(&a) && !store.has_upload(&c));
+    assert!(store.has_upload(&done), "a Completing upload stays");
+    assert_eq!(store.in_flight_bytes(), MIB, "only the Completing part");
+    assert_eq!(store.remove_unfinished_at(later), Unfinished::default());
+}
+
+#[test]
+fn a_part_in_flight_protects_its_upload_until_it_ends() {
+    let store = unshared(10 * MIB);
+    let id = store.create("b", "k", None, HashMap::new()).unwrap();
+    let later = Utc::now() + Duration::hours(2);
+    let admission = store.admit_part("test-owner", &id, "b", "k", 1, 5).unwrap();
+    assert_eq!(store.unfinished_at(later), Unfinished::default());
+    assert_eq!(store.remove_unfinished_at(later), Unfinished::default());
+    assert!(store.has_upload(&id));
+    drop(admission);
+    assert_eq!(store.unfinished_at(later).count, 1);
+    assert_eq!(store.remove_unfinished_at(later).count, 1);
+}
+
+/// A part that is admitted at the moment of the removal either wins (its
+/// upload stays while the part streams) or loses (NoSuchUpload): never a
+/// part that streams into an upload that was removed.
+#[test]
+fn a_part_admitted_during_the_removal_never_loses_its_upload() {
+    let later = Utc::now() + Duration::hours(2);
+    let spin = |n: usize| (0..n).for_each(|_| std::hint::spin_loop());
+    let (mut won, mut lost) = (0, 0);
+    for round in 0..300 {
+        let store = std::sync::Arc::new(unshared(10 * MIB));
+        let id = store.create("b", "k", None, HashMap::new()).unwrap();
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let remover = {
+            let (store, gate) = (store.clone(), gate.clone());
+            std::thread::spawn(move || {
+                gate.wait();
+                if round % 2 == 1 {
+                    spin((round % 40) * 500);
+                }
+                store.remove_unfinished_at(later)
+            })
+        };
+        gate.wait();
+        // Vary who starts first, so both outcomes happen.
+        if round % 2 == 0 {
+            spin((round % 40) * 500);
+        }
+        let admitted = store.admit_part("test-owner", &id, "b", "k", 1, 5);
+        let removed = remover.join().unwrap();
+        match admitted {
+            Ok(admission) => {
+                won += 1;
+                assert_eq!(removed.count, 0, "removed an upload with a part in flight");
+                assert!(store.has_upload(&id));
+                drop(admission);
+            }
+            Err(e) => {
+                lost += 1;
+                assert_eq!(removed.count, 1);
+                assert!(matches!(e, S3Error::NoSuchUpload(_)), "{e:?}");
+            }
+        }
+    }
+    assert_eq!(won + lost, 300);
+    assert!(won > 0 && lost > 0, "one side always won: {won} / {lost}");
 }

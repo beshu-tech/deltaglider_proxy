@@ -225,6 +225,15 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             post(admin::validate_section),
         )
         .route("/_/api/admin/password", put(admin::change_password))
+        // Storage cleanup: admin-only; each takes no body and no id list.
+        .route(
+            "/_/api/admin/storage/cleanup/uploads",
+            post(admin::cleanup_uploads),
+        )
+        .route(
+            "/_/api/admin/storage/cleanup/cache",
+            post(admin::cleanup_cache),
+        )
         .route("/_/api/admin/test-s3", post(admin::test_s3_connection))
         // Operator-triggered config-sync pull. Useful for multi-replica
         // deployments that want immediate propagation instead of

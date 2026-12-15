@@ -23,23 +23,24 @@ afterEach(() => {
   queryClient.clear();
 });
 
+const NOTHING = { unfinished_uploads: { count: 0, bytes: 0 }, cached_bytes: 0 };
 const disk = { path: '/var/lib/dgp', free_bytes: 41 * GB, total_bytes: 500 * GB };
 const cases: [string, object, string[]][] = [
-  ['healthy', { state: 'healthy', largest_file: 37 * GB }, ['Storage is healthy', 'You can upload files up to 37 GiB.', 'Change the limit']],
-  ['checking', { state: 'checking', largest_file: 37 * GB }, ['Checking the disk', 'You can upload files up to 37 GiB.']],
+  ['healthy', { state: 'healthy', largest_file: 37 * GB, cleanup: NOTHING }, ['Storage is healthy', 'You can upload files up to 37 GiB.', 'Change the limit']],
+  ['checking', { state: 'checking', largest_file: 37 * GB, cleanup: NOTHING }, ['Checking the disk', 'You can upload files up to 37 GiB.']],
   [
     'filling_up',
-    { state: 'filling_up', largest_file: 37 * GB, disk, measured_secs_ago: 3 },
+    { state: 'filling_up', largest_file: 37 * GB, disk, measured_secs_ago: 3, cleanup: NOTHING },
     ['The disk is filling up', 'Uploads will pause when /var/lib/dgp is full. It has 41 GiB left.', 'Free up space on that disk.'],
   ],
   [
     'large_paused',
-    { state: 'large_paused', largest_file: 37 * GB, disk, measured_secs_ago: 3 },
+    { state: 'large_paused', largest_file: 37 * GB, disk, measured_secs_ago: 3, cleanup: NOTHING },
     ['Large uploads are paused', 'The disk /var/lib/dgp is full. Small files may still upload. Downloads still work.', 'Uploads resume by themselves when space is free.'],
   ],
   [
     'large_paused without a disk',
-    { state: 'large_paused', largest_file: 37 * GB, disk: null, measured_secs_ago: null },
+    { state: 'large_paused', largest_file: 37 * GB, disk: null, measured_secs_ago: null, cleanup: NOTHING },
     ['Large uploads are paused', 'The disk is full. Small files may still upload. Downloads still work.', 'Uploads resume by themselves when space is free.'],
   ],
   [
@@ -50,6 +51,7 @@ const cases: [string, object, string[]][] = [
       backends: [{ name: 'hetzner-fsn1', path: '/mnt/a', free_bytes: 0 }, { name: 'local-disk', path: '/mnt/b', free_bytes: 0 }],
       large_uploads_paused: true,
       measured_secs_ago: 3,
+      cleanup: NOTHING,
     },
     [
       'Uploads are paused',
@@ -93,6 +95,72 @@ describe('the Storage card', () => {
     expect(await within(card).findByRole('radiogroup', { name: 'Largest file' })).toBeInTheDocument();
     await user.click(within(card).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('radiogroup', { name: 'Largest file' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the cleanup buttons', () => {
+  const UPLOADS = '/_/api/admin/storage/cleanup/uploads';
+  const CACHE = '/_/api/admin/storage/cleanup/cache';
+  const withCleanup = (state: object, cleanup: object) => ({ ...state, cleanup });
+  const filling = cases.find(([n]) => n === 'filling_up')![1];
+  const both = { unfinished_uploads: { count: 3, bytes: 3 * GB }, cached_bytes: 2 * GB };
+
+  test.each(['filling_up', 'large_paused', 'backend_paused'])('%s shows both buttons with their counts', async (state) => {
+    const body = cases.find(([n]) => n === state)![1];
+    mockFetch().on('GET', STATUS, json(withCleanup(body, both)));
+    renderWithQuery(<StorageCard />);
+    expect(await screen.findByRole('button', { name: 'Remove 3 unfinished uploads (3 GiB)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear cached files (2 GiB)' })).toBeInTheDocument();
+  });
+
+  test('filling up asks to free space or clean up here, only while a button shows', async () => {
+    mockFetch().on('GET', STATUS, json(withCleanup(filling, both)));
+    const { unmount } = renderWithQuery(<StorageCard />);
+    expect(await screen.findByText('Free up space on that disk, or clean up here:')).toBeInTheDocument();
+    unmount();
+    queryClient.clear();
+    mockFetch().on('GET', STATUS, json(filling));
+    renderWithQuery(<StorageCard />);
+    expect(await screen.findByText('Free up space on that disk.')).toBeInTheDocument();
+  });
+
+  test('a button is hidden when its count is 0, and healthy shows none', async () => {
+    mockFetch().on('GET', STATUS, json(withCleanup(filling, { unfinished_uploads: { count: 1, bytes: GB }, cached_bytes: 0 })));
+    const { unmount } = renderWithQuery(<StorageCard />);
+    expect(await screen.findByRole('button', { name: 'Remove 1 unfinished upload (1 GiB)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Clear cached files/ })).not.toBeInTheDocument();
+    unmount();
+    queryClient.clear();
+    mockFetch().on('GET', STATUS, json(withCleanup(cases[0][1], both)));
+    renderWithQuery(<StorageCard />);
+    await screen.findByText('Storage is healthy');
+    expect(screen.queryByRole('button', { name: /^(Remove|Clear)/ })).not.toBeInTheDocument();
+  });
+
+  test('a click posts with no body and no id, then reads the status again', async () => {
+    const http = mockFetch()
+      .on('GET', STATUS, json(withCleanup(filling, both)))
+      .on('POST', UPLOADS, json({ removed: 3, freed_bytes: 3 * GB }))
+      .on('POST', CACHE, json({ removed: 0, freed_bytes: 2 * GB }));
+    const user = userEvent.setup();
+    renderWithQuery(<StorageCard />);
+    await user.click(await screen.findByRole('button', { name: /^Remove 3 unfinished uploads/ }));
+    await waitFor(() => expect(http.callsTo('POST', UPLOADS)).toHaveLength(1));
+    expect(http.callsTo('POST', UPLOADS)[0].body).toBeUndefined();
+    expect(await screen.findByText('Removed 3 uploads. 3 GiB is free.')).toBeInTheDocument();
+    await waitFor(() => expect(http.callsTo('GET', STATUS).length).toBeGreaterThan(1));
+    await user.click(screen.getByRole('button', { name: /^Clear cached files/ }));
+    expect(await screen.findByText('Cleared 2 GiB of cached files.')).toBeInTheDocument();
+  });
+
+  test('nothing to remove says so', async () => {
+    mockFetch()
+      .on('GET', STATUS, json(withCleanup(filling, both)))
+      .on('POST', UPLOADS, json({ removed: 0, freed_bytes: 0 }));
+    const user = userEvent.setup();
+    renderWithQuery(<StorageCard />);
+    await user.click(await screen.findByRole('button', { name: /^Remove 3 unfinished uploads/ }));
+    expect(await screen.findByText('Nothing to remove.')).toBeInTheDocument();
   });
 });
 

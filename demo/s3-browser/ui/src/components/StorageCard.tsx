@@ -1,11 +1,17 @@
 import { useState } from 'react';
-import { Button } from 'antd';
+import { Button, message } from 'antd';
 import { CheckCircleOutlined, ClockCircleOutlined, PauseCircleOutlined, WarningOutlined } from '@ant-design/icons';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useColors } from '../ThemeContext';
 import { cssVar, tint } from '../themeVars';
-import { storageCardCopy, type StorageTone } from '../storageStatusView';
-import { isAdminStatus } from '../adminApi';
+import {
+  cacheClearedToast,
+  cleanupButtons,
+  storageCardCopy,
+  uploadsRemovedToast,
+  type StorageTone,
+} from '../storageStatusView';
+import { clearCachedFiles, isAdminStatus, plainError, removeUnfinishedUploads } from '../adminApi';
 import { useStorageStatus } from '../queries/storageStatus';
 import { qk } from '../queries/keys';
 import { StorageLimitEditor } from './advancedPanels';
@@ -45,8 +51,19 @@ export default function StorageCard({ onSessionExpired }: { onSessionExpired?: (
   const { TEXT_PRIMARY, TEXT_MUTED, BORDER } = useColors();
   const [editing, setEditing] = useState(false);
   const queryClient = useQueryClient();
+  // One request at a time: both buttons read the same status afterwards.
+  const cleanup = useMutation({
+    mutationFn: async (which: 'uploads' | 'cache') => {
+      if (which === 'uploads') return uploadsRemovedToast(await removeUnfinishedUploads());
+      return cacheClearedToast(await clearCachedFiles());
+    },
+    onSuccess: (text) => void message.success(text),
+    onError: (e) => void message.error(plainError(e, 'The proxy could not clean up.').text),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: qk.storageStatus() }),
+  });
   if (!data || !isAdminStatus(data)) return null;
   const copy = storageCardCopy(data);
+  const buttons = cleanupButtons(data);
   const edge = copy.tone === 'ACCENT_AMBER' || copy.tone === 'ACCENT_RED' ? tint(cssVar(copy.tone), 55) : undefined;
   return (
     <div style={{ ...cardStyle, marginBottom: 0, ...(edge ? { borderColor: edge } : {}) }} data-testid="storage-card">
@@ -66,6 +83,20 @@ export default function StorageCard({ onSessionExpired }: { onSessionExpired?: (
             <Line key={line} text={line} paths={copy.paths} />
           ))}
           {copy.hint && <div style={{ color: TEXT_MUTED }}>{copy.hint}</div>}
+          {(buttons.uploads || buttons.cache) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: SPACE.sm, marginTop: SPACE.xs }}>
+              {buttons.uploads && (
+                <Button disabled={cleanup.isPending} loading={cleanup.isPending && cleanup.variables === 'uploads'} onClick={() => cleanup.mutate('uploads')}>
+                  {buttons.uploads}
+                </Button>
+              )}
+              {buttons.cache && (
+                <Button disabled={cleanup.isPending} loading={cleanup.isPending && cleanup.variables === 'cache'} onClick={() => cleanup.mutate('cache')}>
+                  {buttons.cache}
+                </Button>
+              )}
+            </div>
+          )}
           {copy.changeLimit && !editing && (
             <div>
               <Button type="link" size="small" onClick={() => setEditing(true)} style={{ padding: 0 }}>

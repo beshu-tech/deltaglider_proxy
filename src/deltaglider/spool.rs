@@ -517,9 +517,12 @@ pub struct SpoolDir {
 /// A holder of spool files that are optional (a cache): it drops one when
 /// an acquire finds the budget short, before the acquire waits or fails.
 pub(crate) trait SpoolEvictor: Send + Sync {
-    /// Drop one idle file; `false` when there is none. The file's budget
-    /// returns once no reader holds it.
+    /// Drop one idle file; `false` when there is none. A file that a reader
+    /// holds is never taken.
     fn evict_one(&self) -> bool;
+
+    /// The spool bytes that `evict_one` would free, over all its idle files.
+    fn cached_bytes(&self) -> u64;
 }
 
 /// `io::ErrorKind` of a reservation refused to an op that already holds a
@@ -771,27 +774,42 @@ impl SpoolDir {
 
     /// What a new write would meet now, with NO side effect: the same level
     /// check as [`Self::write_refusal`], and the same use check computed on
-    /// `used` (cached files count as used: no evictable-bytes figure exists).
-    /// A real write evicts cached files first, so on a node whose cache holds
-    /// the budget this can say `Use` where a write would pass.
+    /// `used` less the cached files that a real write evicts first, so the
+    /// two agree. `used` in the answer is that figure.
     pub fn would_refuse(&self) -> Option<WouldRefuse> {
         if self.gate.refusal().is_some() {
             return Some(WouldRefuse::Level);
         }
         let th = self.gate.by_use()?;
-        let (budget, used) = (self.max_bytes(), self.used_bytes());
+        let budget = self.max_bytes();
+        let used = self.used_bytes().saturating_sub(self.cached_bytes());
         crate::disk_watch::use_refusal(&th, budget, used).map(|_| WouldRefuse::Use { budget, used })
+    }
+
+    /// Spool bytes that cached files hold and that no reader uses: what
+    /// [`Self::clear_cached`] frees.
+    pub fn cached_bytes(&self) -> u64 {
+        self.live_evictors().iter().map(|e| e.cached_bytes()).sum()
+    }
+
+    /// Drop every cached file that no reader uses. Returns the bytes freed.
+    pub fn clear_cached(&self) -> u64 {
+        let before = self.cached_bytes();
+        while self.evict_one_cached() {}
+        before.saturating_sub(self.cached_bytes())
+    }
+
+    fn live_evictors(&self) -> Vec<Arc<dyn SpoolEvictor>> {
+        self.evictors
+            .lock()
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .collect()
     }
 
     /// Drop one cached file of any evictor; `false` when none is left.
     fn evict_one_cached(&self) -> bool {
-        let evictors: Vec<_> = self
-            .evictors
-            .lock()
-            .iter()
-            .filter_map(std::sync::Weak::upgrade)
-            .collect();
-        evictors.iter().any(|e| e.evict_one())
+        self.live_evictors().iter().any(|e| e.evict_one())
     }
 
     /// Spool bytes reserved now (the budget in use), for the gauge. The
@@ -1870,6 +1888,13 @@ mod tests {
             fn evict_one(&self) -> bool {
                 self.0.lock().pop().is_some()
             }
+            fn cached_bytes(&self) -> u64 {
+                self.0
+                    .lock()
+                    .iter()
+                    .map(|s| s.reserved_mib() as u64 * MIB)
+                    .sum()
+            }
         }
         let dir = tempfile::tempdir().unwrap();
         let spool = SpoolDir::new(dir.path().join("s"), 64 * MIB).unwrap();
@@ -1904,6 +1929,13 @@ mod tests {
             fn evict_one(&self) -> bool {
                 self.0.lock().pop().is_some()
             }
+            fn cached_bytes(&self) -> u64 {
+                self.0
+                    .lock()
+                    .iter()
+                    .map(|s| s.reserved_mib() as u64 * MIB)
+                    .sum()
+            }
         }
         let dir = tempfile::tempdir().unwrap();
         let spool = SpoolDir::new(dir.path().join("s"), 64 * MIB).unwrap();
@@ -1920,15 +1952,15 @@ mod tests {
             .collect();
         let cache = Arc::new(Cache(parking_lot::Mutex::new(files)));
         spool.register_evictor(Arc::downgrade(&cache) as std::sync::Weak<dyn SpoolEvictor>);
-        // By use, judged on `used` (cached files count): refused, nothing dropped.
-        assert_eq!(
-            spool.would_refuse(),
-            Some(WouldRefuse::Use {
-                budget: 64 * MIB,
-                used: 40 * MIB
-            })
-        );
+        // The cached files make way for a real write, so the status passes.
+        assert_eq!(spool.would_refuse(), None);
         assert_eq!(cache.0.lock().len(), 4, "a status read evicts nothing");
+        assert_eq!(spool.write_refusal(), None, "and a real write passes too");
+        assert_eq!(cache.0.lock().len(), 3, "it evicted only what it needed");
+        // Refill the cache for the level check below.
+        let refill = spool.try_acquire(10 * MIB).unwrap();
+        cache.0.lock().push(refill);
+        assert_eq!(cache.0.lock().len(), 4);
         // By level: refused, nothing dropped, however often it is asked.
         spool.gate().set(crate::disk_watch::Level::High);
         for _ in 0..3 {
@@ -1941,6 +1973,51 @@ mod tests {
         assert_eq!(spool.write_refusal(), None);
     }
 
+    /// Cached files count as free for the status, and a held one counts as used.
+    #[test]
+    fn would_refuse_counts_only_the_cache_that_a_write_can_evict() {
+        const MIB: u64 = 1024 * 1024;
+        struct Cache(parking_lot::Mutex<Vec<Spool>>);
+        impl SpoolEvictor for Cache {
+            fn evict_one(&self) -> bool {
+                self.0.lock().pop().is_some()
+            }
+            fn cached_bytes(&self) -> u64 {
+                self.0
+                    .lock()
+                    .iter()
+                    .map(|s| s.reserved_mib() as u64 * MIB)
+                    .sum()
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let spool = SpoolDir::new(dir.path().join("s"), 64 * MIB).unwrap();
+        let mut th = crate::disk_watch::Thresholds::new(
+            &crate::config::tuning::RuntimeTuning::default().disk_monitor,
+            MIB,
+        );
+        th.low_floor = 0;
+        th.high_floor = 32 * MIB;
+        th.critical_floor = 0;
+        spool.gate().set_by_use(Some(th));
+        let cache = Arc::new(Cache(Default::default()));
+        spool.register_evictor(Arc::downgrade(&cache) as std::sync::Weak<dyn SpoolEvictor>);
+        let _held = spool.try_acquire(20 * MIB).unwrap();
+        for _ in 0..3 {
+            cache.0.lock().push(spool.try_acquire(10 * MIB).unwrap());
+        }
+        assert_eq!(spool.cached_bytes(), 30 * MIB);
+        assert_eq!(spool.would_refuse(), None, "50 MiB used, 30 MiB cached");
+        assert_eq!(spool.write_refusal(), None, "a real write agrees");
+        let _more = spool.try_acquire(20 * MIB).unwrap();
+        assert!(spool.would_refuse().is_some(), "40 MiB held by requests");
+        assert!(spool.write_refusal().is_some(), "a real write agrees");
+        assert_eq!(spool.cached_bytes(), 0, "the refusal emptied the cache");
+        cache.0.lock().push(spool.try_acquire(MIB).unwrap());
+        assert_eq!(spool.clear_cached(), MIB);
+        assert_eq!(spool.cached_bytes(), 0);
+    }
+
     /// A refusal by the disk level drops the cached files once, when the
     /// level rises, not at every question: a cache that fills again during
     /// the episode is not emptied by each refused write.
@@ -1951,6 +2028,13 @@ mod tests {
         impl SpoolEvictor for Cache {
             fn evict_one(&self) -> bool {
                 self.0.lock().pop().is_some()
+            }
+            fn cached_bytes(&self) -> u64 {
+                self.0
+                    .lock()
+                    .iter()
+                    .map(|s| s.reserved_mib() as u64 * MIB)
+                    .sum()
             }
         }
         let dir = tempfile::tempdir().unwrap();

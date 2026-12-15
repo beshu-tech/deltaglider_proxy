@@ -862,6 +862,18 @@ impl RangeSpoolCache {
     /// skipped): the oldest with a TTL, or the least recently used kept
     /// file. The caller discards it outside every lock.
     fn take_victim(&self, keep: Option<&RangeSpoolKey>, class: Class) -> Option<Entry> {
+        self.take_victim_of(keep, class, false)
+    }
+
+    /// [`Self::take_victim`]; with `idle_only` a file that a reader holds is
+    /// skipped (taking it frees no budget). A reader clones the file under
+    /// the slot lock, so the count cannot rise while the lock is held.
+    fn take_victim_of(
+        &self,
+        keep: Option<&RangeSpoolKey>,
+        class: Class,
+        idle_only: bool,
+    ) -> Option<Entry> {
         let slots: Vec<(RangeSpoolKey, Arc<Slot>)> = self
             .slots
             .lock()
@@ -877,6 +889,9 @@ impl RangeSpoolCache {
                 continue;
             };
             let Some(e) = entry.as_ref() else { continue };
+            if idle_only && Arc::strong_count(&e.spool) > 1 {
+                continue;
+            }
             let at = match (class, e.kept.is_some()) {
                 (Class::Timed, false) => e.created,
                 (Class::Kept, true) => e.used,
@@ -887,7 +902,16 @@ impl RangeSpoolCache {
             }
         }
         let (_, slot) = first?;
-        let taken = slot.entry.try_lock().ok()?.take();
+        let mut entry = slot.entry.try_lock().ok()?;
+        if idle_only
+            && entry
+                .as_ref()
+                .is_some_and(|e| Arc::strong_count(&e.spool) > 1)
+        {
+            return None;
+        }
+        let taken = entry.take();
+        drop(entry);
         self.prune_empty();
         taken
     }
@@ -897,8 +921,8 @@ impl SpoolEvictor for RangeSpoolCache {
     /// Entries with a TTL go first, then the kept reference files.
     fn evict_one(&self) -> bool {
         let victim = self
-            .take_victim(None, Class::Timed)
-            .or_else(|| self.take_victim(None, Class::Kept));
+            .take_victim_of(None, Class::Timed, true)
+            .or_else(|| self.take_victim_of(None, Class::Kept, true));
         match victim {
             Some(entry) => {
                 entry.discard();
@@ -906,6 +930,28 @@ impl SpoolEvictor for RangeSpoolCache {
             }
             None => false,
         }
+    }
+
+    fn cached_bytes(&self) -> u64 {
+        self.idle_bytes()
+    }
+}
+
+impl RangeSpoolCache {
+    /// Spool bytes of the entries that no reader holds (a slot that is
+    /// filling is not counted).
+    fn idle_bytes(&self) -> u64 {
+        self.slots
+            .lock()
+            .values()
+            .filter_map(|s| {
+                let entry = s.entry.try_lock().ok()?;
+                let e = entry
+                    .as_ref()
+                    .filter(|e| Arc::strong_count(&e.spool) == 1)?;
+                Some(e.spool.reserved_mib() as u64 * 1024 * 1024)
+            })
+            .sum()
     }
 }
 
@@ -1019,6 +1065,33 @@ mod tests {
         // The TTL drops the rest and releases their budget.
         crate::test_wait::until("the entries expired", || sd.free_mib() >= 64).await;
         assert_eq!(cache.len(), 0);
+    }
+
+    /// "Clear cached files" drops idle entries only: a file that a reader
+    /// holds stays cached and is not counted as free.
+    #[tokio::test]
+    async fn clearing_the_cache_never_takes_an_entry_that_a_reader_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let sd = SpoolDir::new(dir.path().to_path_buf(), 8 * MIB).unwrap();
+        let cache = RangeSpoolCache::new(Duration::from_secs(600), MAX_ENTRIES);
+        sd.register_evictor(Arc::downgrade(&cache) as Weak<dyn SpoolEvictor>);
+        let held = cache
+            .get_or_fill(key("a"), || sd.acquire(MIB))
+            .await
+            .unwrap();
+        cache
+            .get_or_fill(key("b"), || sd.acquire(MIB))
+            .await
+            .unwrap();
+        assert_eq!(sd.cached_bytes(), MIB, "the held file is not counted");
+        assert_eq!(sd.clear_cached(), MIB);
+        assert_eq!(sd.free_mib(), 7, "the held file keeps its budget");
+        assert!(cache.peek(&key("a")).is_some(), "the held entry survived");
+        assert!(cache.peek(&key("b")).is_none());
+        drop(held);
+        assert_eq!(sd.cached_bytes(), MIB, "idle once the reader is gone");
+        assert_eq!(sd.clear_cached(), MIB);
+        assert_eq!(sd.free_mib(), 8);
     }
 
     /// A spool acquire that finds the budget short evicts idle cached

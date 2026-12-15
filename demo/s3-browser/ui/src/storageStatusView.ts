@@ -32,6 +32,7 @@ export interface StorageCardCopy {
 const RESUME = 'Uploads resume by themselves when space is free.';
 
 export function storageCardCopy(s: AdminStorageStatus): StorageCardCopy {
+  const buttons = cleanupButtons(s);
   const limit = `You can upload files up to ${sizeWords(s.largest_file)}.`;
   switch (s.state) {
     case 'healthy':
@@ -43,7 +44,7 @@ export function storageCardCopy(s: AdminStorageStatus): StorageCardCopy {
         title: 'The disk is filling up',
         tone: 'ACCENT_AMBER',
         lines: [`Uploads will pause when ${s.disk.path} is full. It has ${sizeWords(s.disk.free_bytes)} left.`],
-        hint: 'Free up space on that disk.',
+        hint: buttons.uploads || buttons.cache ? 'Free up space on that disk, or clean up here:' : 'Free up space on that disk.',
         changeLimit: false,
         paths: [s.disk.path],
       };
@@ -63,6 +64,38 @@ export function storageCardCopy(s: AdminStorageStatus): StorageCardCopy {
       return { title: 'Uploads are paused', tone: 'ACCENT_RED', lines, hint: RESUME, changeLimit: false, paths: s.backends.map((b) => b.path) };
     }
   }
+}
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
+export interface CleanupButtons {
+  /** "Remove {n} unfinished uploads ({bytes})"; absent when there is none. */
+  uploads?: string;
+  /** "Clear cached files ({bytes})"; absent when nothing is cached. */
+  cache?: string;
+}
+
+/** The cleanup buttons of a state that is not healthy; each is hidden when its count is 0. */
+export function cleanupButtons(s: AdminStorageStatus): CleanupButtons {
+  if (s.state === 'healthy' || s.state === 'checking') return {};
+  const { unfinished_uploads: u, cached_bytes } = s.cleanup;
+  return {
+    uploads:
+      u.count > 0 ? `Remove ${u.count} unfinished ${plural(u.count, 'upload', 'uploads')} (${sizeWords(u.bytes)})` : undefined,
+    cache: cached_bytes > 0 ? `Clear cached files (${sizeWords(cached_bytes)})` : undefined,
+  };
+}
+
+/** The toast after "Remove unfinished uploads". */
+export function uploadsRemovedToast(done: { removed: number; freed_bytes: number }): string {
+  if (done.removed === 0) return 'Nothing to remove.';
+  return `Removed ${done.removed} ${plural(done.removed, 'upload', 'uploads')}. ${sizeWords(done.freed_bytes)} is free.`;
+}
+
+/** The toast after "Clear cached files". */
+export function cacheClearedToast(done: { freed_bytes: number }): string {
+  if (done.freed_bytes === 0) return 'Nothing to remove.';
+  return `Cleared ${sizeWords(done.freed_bytes)} of cached files.`;
 }
 
 /** The banner line on every admin page; null when nothing is wrong. */

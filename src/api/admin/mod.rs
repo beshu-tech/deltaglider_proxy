@@ -103,7 +103,7 @@ pub use object_search::search_objects;
 pub use objects::{cancel_bulk_job, download_zip, get_bulk_job, list_all as list_all_objects};
 pub use scanner::{get_all_usage, get_bucket_usage};
 pub use sessions::{list_sessions, revoke_session, revoke_user_sessions};
-pub use storage::storage_status;
+pub use storage::{cleanup_cache, cleanup_uploads, storage_status};
 pub use users::{
     clone_user, create_user, delete_user, get_canned_policies, list_users, rotate_user_keys,
     set_users_enabled, update_user, CloneUserRequest, CreateUserRequest, RotateKeysRequest,

@@ -1905,6 +1905,55 @@ impl MultipartStore {
         expired.iter().filter_map(|id| uploads.remove(id)).collect()
     }
 
+    /// What "Remove unfinished uploads" would remove now.
+    pub fn unfinished(&self) -> Unfinished {
+        self.unfinished_at(Utc::now())
+    }
+
+    fn unfinished_at(&self, now: DateTime<Utc>) -> Unfinished {
+        let uploads = self.uploads.read();
+        let admitted = self.admitted.lock();
+        let mut total = Unfinished::default();
+        for u in uploads
+            .values()
+            .filter(|u| removable_upload(u, &admitted, now))
+        {
+            total.count += 1;
+            total.bytes += held_bytes(u);
+        }
+        total
+    }
+
+    /// Remove every unfinished upload ([`removable`]): the same test as the
+    /// count, judged under the `uploads` write lock and the `admitted` lock
+    /// at the moment of removal. The caller sends no id list.
+    pub fn remove_unfinished(&self) -> Unfinished {
+        self.remove_unfinished_at(Utc::now())
+    }
+
+    fn remove_unfinished_at(&self, now: DateTime<Utc>) -> Unfinished {
+        let mut done = Unfinished::default();
+        for u in self.take_unfinished(now) {
+            done.count += 1;
+            done.bytes += self.discard_upload(u);
+        }
+        done
+    }
+
+    /// The map half of [`Self::remove_unfinished`]: the test and the take
+    /// happen under the `uploads` write lock and the `admitted` lock (in that
+    /// order), so a part that is admitted cannot slip in between.
+    fn take_unfinished(&self, now: DateTime<Utc>) -> Vec<MultipartUpload> {
+        let mut uploads = self.uploads.write();
+        let admitted = self.admitted.lock();
+        let ids: Vec<String> = uploads
+            .values()
+            .filter(|u| removable_upload(u, &admitted, now))
+            .map(|u| u.upload_id.clone())
+            .collect();
+        ids.iter().filter_map(|id| uploads.remove(id)).collect()
+    }
+
     /// Remove orphan relay temp artifacts that don't belong to a currently-
     /// tracked upload. `min_age` guards the race with a part whose relay dir
     /// is made before its upload is in the snapshot, for the PERIODIC sweep
@@ -1981,6 +2030,58 @@ impl MultipartStore {
     fn relay_dir_for_upload(&self, upload_id: &str) -> PathBuf {
         self.relay_root_dir().join(upload_id)
     }
+}
+
+/// How long an upload must be idle before "Remove unfinished uploads" takes
+/// it. SDKs send parts back to back, so a live client never reaches it
+/// between two parts; a slow part is covered by the admitted-part check.
+pub const UNFINISHED_IDLE: Duration = Duration::hours(1);
+
+/// [`UNFINISHED_IDLE`]; a debug build lets a test seam replace it.
+fn unfinished_idle() -> Duration {
+    crate::config::test_seams::test_seams()
+        .unfinished_idle_secs
+        .map_or(UNFINISHED_IDLE, Duration::seconds)
+}
+
+/// Uploads that the operator may remove, and the spool bytes they hold.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Unfinished {
+    pub count: u64,
+    pub bytes: u64,
+}
+
+/// Pure: may "Remove unfinished uploads" take an upload? Only one that is
+/// `Open`, has no part in flight (`admitted_bytes == 0`) and was idle for at
+/// least `idle` ([`UNFINISHED_IDLE`]). Any other state is never removed.
+fn removable(
+    state: MultipartState,
+    admitted_bytes: u64,
+    last_activity: DateTime<Utc>,
+    now: DateTime<Utc>,
+    idle: Duration,
+) -> bool {
+    match state {
+        MultipartState::Open => {
+            admitted_bytes == 0 && now.signed_duration_since(last_activity) >= idle
+        }
+        MultipartState::Completing => false,
+    }
+}
+
+fn removable_upload(u: &MultipartUpload, admitted: &Admitted, now: DateTime<Utc>) -> bool {
+    removable(
+        u.state,
+        admitted.of(&u.upload_id),
+        u.last_activity,
+        now,
+        unfinished_idle(),
+    )
+}
+
+/// The spool bytes that the parts of `u` hold.
+fn held_bytes(u: &MultipartUpload) -> u64 {
+    u.parts.values().map(|p| part_charge(p.size)).sum()
 }
 
 /// The upload `found` as `upload_id`, if it is Open and is for
