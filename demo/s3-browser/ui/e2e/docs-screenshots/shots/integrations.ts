@@ -68,6 +68,8 @@ export const INTEGRATIONS_SHOTS: Shot[] = [
   {
     id: 'events-endpoint',
     route: ROUTE,
+    // The name field and the headers do not fit on the default screen.
+    viewport: { width: 1040, height: 1100 },
     alt: 'A webhook destination named events holds a URL and an Authorization header; callout 3 marks the name, callout 4 marks the URL, and callout 5 marks the header.',
     setup: async (page) => {
       await fillWebhook(page);
