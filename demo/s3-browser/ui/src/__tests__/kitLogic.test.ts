@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { checkedKeys, collapseCrumbs, nextSort, paneMode, secondsLeft, toastTimeout } from '../kit/logic';
+import { checkedKeys, collapseCrumbs, nextSort, paneMode, secondsLeft, toastLift, toastTimeout } from '../kit/logic';
 import { BREAKPOINT } from '../components/shared-styles';
 
 describe('kit logic', () => {
@@ -42,6 +42,14 @@ describe('kit logic', () => {
     expect(toastTimeout({ title: 'Deleted', action: undo, until: 7_000 }, 1_000)).toBe(6000);
     expect(toastTimeout({ title: 'Deleted', action: undo, until: 30_000 }, 1_000)).toBe(10000);
     expect(toastTimeout({ title: 'Deleted', action: undo, until: 500 }, 1_000)).toBe(0);
+  });
+
+  test('a toast rises above the bar at the bottom of the viewport, and ignores a bar elsewhere', () => {
+    expect(toastLift([], 800)).toBe(0);
+    expect(toastLift([{ top: 740, bottom: 800 }], 800)).toBe(60);
+    expect(toastLift([{ top: 740, bottom: 800 }, { top: 730.4, bottom: 800 }], 800)).toBe(70);
+    // The top bar, a hidden bar (no height) and a bar below the fold do not count.
+    expect(toastLift([{ top: 0, bottom: 56 }, { top: 700, bottom: 700 }, { top: 900, bottom: 960 }], 800)).toBe(0);
   });
 
   test('toast: the seconds left round up and never go below 0', () => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, IconButton } from './Button';
-import { isUndoKey, secondsLeft, toastTimeout, type ToastMessage } from './logic';
+import { isUndoKey, secondsLeft, toastLift, toastTimeout, type ToastMessage } from './logic';
 import { ToastContext } from './toastContext';
 
 
@@ -73,11 +73,32 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [toast, close]);
 
+  // The toast rises above a bottom bar (view switcher, action bar), also one that shows or goes while it is up.
+  const region = useRef<HTMLDivElement>(null);
+  const shown = toast !== null;
+  useEffect(() => {
+    const el = region.current;
+    if (!el || !shown) return;
+    const lift = () => {
+      const bars = [...document.querySelectorAll('.kit-switcher--bottom, .kit-actionbar')].map((b) => b.getBoundingClientRect());
+      el.style.setProperty('--kit-toast-lift', `${toastLift(bars, window.innerHeight)}px`);
+    };
+    lift();
+    const watch = new MutationObserver(lift);
+    watch.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('resize', lift);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener('resize', lift);
+      el.style.removeProperty('--kit-toast-lift');
+    };
+  }, [shown]);
+
   const value = useMemo(() => show, [show]);
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="kit-toast-region" role="status" aria-live="polite">
+      <div ref={region} className="kit-toast-region" role="status" aria-live="polite">
         {toast && (
           <div
             key={toast.id}

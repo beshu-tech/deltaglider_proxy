@@ -51,6 +51,8 @@
   --kit-radius: 4px;
 
   /* Derived: never set these in an application. */
+  /* The height a toast rises by above a bottom bar; Toast.tsx sets it on the toast region. */
+  --kit-toast-lift: 0px;
   --kit-hover: color-mix(in srgb, var(--kit-text) 7%, transparent);
   --kit-active: color-mix(in srgb, var(--kit-text) 12%, transparent);
   --kit-hover-strong: color-mix(in srgb, var(--kit-text) 16%, transparent);

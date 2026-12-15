@@ -596,7 +596,7 @@
 .kit-toast-region {
   position: fixed;
   inset-inline: 0;
-  bottom: 24px;
+  bottom: calc(24px + var(--kit-toast-lift));
   display: flex;
   justify-content: center;
   pointer-events: none;

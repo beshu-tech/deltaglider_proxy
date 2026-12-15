@@ -300,6 +300,7 @@ Each item names the replacement. The sections below have the details.
 - **Stop on a bucket page asks with the right words.** The new interface took the text of the old page: "The job stops at the next safe point". The proxy has no such point. A delete, copy or move stops after its current page, a migration undoes its copies before the switch-over, and a waiting job ends at once. The page now uses the texts of the Jobs page.
 - **Stop Run of a replication rule no longer says that the transfers in progress finish.** The run stops in about a second and cancels the copies in transfer. The cursor is saved every few objects, so the next run checks again the objects it handled since the last save. The live counts of a rule say that they are of this instance, and that a delete is no copy.
 - **System Logs draws only the lines near the screen.** The new page put up to 2,000 lines in the page at once. The browser now skips the lines far from the screen; find in page and the open line of a row still work.
+- **A toast no longer covers the bottom bar of the new interface on a phone.** At 390 px the toast hid the view switcher and the action bar of a selection. It now rises above the bar that shows, also when the bar appears while the toast is up.
 
 ## v2.3.3 — 2026-11-30
 

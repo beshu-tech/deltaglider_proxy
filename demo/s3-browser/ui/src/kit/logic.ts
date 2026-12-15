@@ -77,6 +77,16 @@ export function toastTimeout(t: ToastMessage, now = Date.now()): number {
   return t.until === undefined ? usual : Math.max(0, Math.min(usual, t.until - now));
 }
 
+/** The height a toast rises by to clear the bars that sit at the bottom of the viewport (a view switcher, an action bar). Pure. */
+export function toastLift(bars: ReadonlyArray<{ top: number; bottom: number }>, viewportHeight: number): number {
+  let lift = 0;
+  for (const b of bars) {
+    const atBottom = b.bottom > b.top && b.bottom > viewportHeight / 2 && b.top < viewportHeight;
+    if (atBottom) lift = Math.max(lift, viewportHeight - b.top);
+  }
+  return Math.round(lift);
+}
+
 /** Whole seconds until `until`, rounded up; 0 once it passed. Pure. */
 export function secondsLeft(until: number, now = Date.now()): number {
   return Math.max(0, Math.ceil((until - now) / 1000));

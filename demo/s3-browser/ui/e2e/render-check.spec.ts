@@ -970,6 +970,39 @@ test('Objects screen: with a touch screen every control has a 44 px target', asy
   await ctx.close();
 });
 
+test('390 px: a toast sits above the view switcher and above the action bar, not on them', async ({ browser, baseURL }) => {
+  const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  await page.goto(`/_/browse/${BUCKET}/?ui=next`);
+  await expect(page.getByRole('link', { name: 'notes.txt' })).toBeVisible({ timeout: 30_000 });
+  /** The toast and the bar must not overlap; the bar's links stay what a press at their centre hits. */
+  const clear = async (bar: string, what: string) => {
+    const toast = page.locator('.kit-toast');
+    await expect(toast, `${what}: a toast shows`).toBeVisible();
+    const t = (await toast.boundingBox())!;
+    const b = (await page.locator(bar).boundingBox())!;
+    expect(t.y + t.height, `${what}: the toast ends above the bar`).toBeLessThanOrEqual(b.y);
+    expect(t.y, `${what}: the toast is on screen`).toBeGreaterThanOrEqual(0);
+    const hit = await page.locator(bar).locator('a, button').first().evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return top !== null && el.contains(top);
+    });
+    expect(hit, `${what}: the first control of the bar is not covered`).toBe(true);
+  };
+  await page.getByRole('button', { name: 'notes.txt Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Copy Path' }).click();
+  await clear('.kit-switcher--bottom', 'view switcher');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  // The action bar comes while the toast is up: the toast follows it.
+  await page.getByRole('button', { name: 'notes.txt Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Copy Path' }).click();
+  await page.getByRole('checkbox', { name: 'Select notes.txt' }).check({ force: true });
+  await expect(page.getByRole('toolbar', { name: 'Actions for Selection' })).toBeVisible();
+  await clear('.kit-actionbar', 'action bar');
+  await ctx.close();
+});
+
 // The tablet width shows the sidebar tree and the header links: they are touch targets too.
 const TABLET_PAGES = [
   `/_/browse/${BUCKET}/?ui=next`,
