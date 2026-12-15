@@ -11,8 +11,10 @@ import {
 } from '../adminApi';
 import { applySection } from '../applySection';
 import { backendKind } from '../backendSummary';
-import { backendBucketCountText, backendBucketCounts } from '../bucketEncryption';
-import { envOverrideHelp, findEnvOverride } from '../envOverrides';
+import { backendBucketCountText, backendBucketCounts, bucketsWhoseEncryptionChanged, dominantTransition, type ReencryptTransition } from '../bucketEncryption';
+import { buildClearLegacySectionBody } from '../backendEncryptionPayload';
+import { needsAtomicWrites, atomicWrites } from '../atomicWrites';
+import { backendEncryptionEnvPath, envOverrideHelp, findEnvOverride } from '../envOverrides';
 import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { failureText } from './errorText';
@@ -28,6 +30,11 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { AddBackendDialog, EditConnectionDialog } from './BackendDialogs';
+import { BackendEncryptionDialog, type Applied } from './EncryptionDialogs';
+import { CheckAgainButton, ConversionRow, LegacyKeyGroup } from './EncryptionRows';
+import { appliedText, keyChangeBlocked, KEY_SLOT_REASON, refusalText } from './encryptionView';
+import { applyChange, writeFailure } from './encryptionWrite';
+import { ReencryptProposalDialog } from './JobStartDialogs';
 import {
   atomicWritesWords,
   backendSubtitle,
@@ -38,7 +45,7 @@ import {
   removeBlockedReason,
 } from './backendsView';
 import { withParams } from '../nextUi';
-import { classicPage, leafCaption, settingsHref } from './settingsNav';
+import { leafCaption, settingsHref } from './settingsNav';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 import { useCopy } from './useObjectActions';
@@ -49,7 +56,6 @@ interface PageProps {
 }
 
 const LIST_HREF = settingsHref({ page: 'backends' });
-const CLASSIC_BACKENDS = classicPage('storage/backends');
 
 /** The backend list and the shared reads; a failed first load is the page's one state. */
 function useBackendData(onSessionExpired: () => void) {
@@ -140,8 +146,11 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [askDefault, setAskDefault] = useState<{ from: string } | null>(null);
+  const [encrypting, setEncrypting] = useState<'change' | 'rotate' | null>(null);
+  const [proposal, setProposal] = useState<{ buckets: string[]; transition: ReencryptTransition } | null>(null);
   const editReasonId = useId();
   const removeReasonId = useId();
+  const encReasonId = useId();
   const page = usePageWrites(onSessionExpired);
   // The confirmation the next default write carries (set by the dialog that asked for it).
   const confirmNext = useRef<ConfirmHeaders | undefined>(undefined);
@@ -205,6 +214,50 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
   const envDefault = b.name === 'default' ? findEnvOverride(config.data?.env_overrides, 'storage.backends[default].type') : null;
   const removeReason = removeBlockedReason({ isDefault, buckets: here.length, backends: all.length });
   const encryptionCounts = origins.data ? backendBucketCounts(origins.data.buckets)[b.name] : undefined;
+  // An env variable that sets the key or the KMS id makes the encryption read-only here.
+  const encEnv =
+    findEnvOverride(config.data?.env_overrides, backendEncryptionEnvPath(b.name, 'key')) ??
+    findEnvOverride(config.data?.env_overrides, backendEncryptionEnvPath(b.name, 'kms_key_id'));
+  // The conversions of the buckets that follow this backend's encryption: one row each.
+  const conversions = (origins.data?.buckets ?? []).flatMap((o) => {
+    const e = o.effective_encryption;
+    return e && e.source !== 'bucket' && e.backend === b.name && e.conversion?.run ? [{ bucket: o.name, view: e.conversion }] : [];
+  });
+  const slotBlocked = keyChangeBlocked(enc);
+  const rotateReason = slotBlocked ? KEY_SLOT_REASON : needsAtomicWrites(b.name, atomicWrites(b.capability));
+  // Why a change is off: the key slot blocks every change, a missing atomic write blocks only a new key.
+  const encReason = encEnv ? envOverrideHelp(encEnv).replace('this value', "this backend's encryption key") : slotBlocked ? KEY_SLOT_REASON : enc.mode === 'aes256-gcm-proxy' ? rotateReason : null;
+
+  /** After the write: the toast, the page banner, fresh lists, then the offer of a re-encrypt for the buckets whose setting changed. */
+  const encryptionApplied = async (a: Applied) => {
+    const before = origins.data?.buckets ?? [];
+    setEncrypting(null);
+    page.report(a.answer);
+    toast({ title: appliedText(b.name, a.started) });
+    await refresh();
+    const after = (await origins.refetch()).data?.buckets ?? [];
+    // A bucket whose conversion the apply started has its job already.
+    const converting = new Set(a.started.map((c) => c.bucket));
+    const changed = bucketsWhoseEncryptionChanged(before, after).filter((c) => !converting.has(c.bucket));
+    if (changed.length > 0) setProposal({ transition: dominantTransition(changed), buckets: changed.map((c) => c.bucket) });
+  };
+
+  /** Clear Legacy Key: null when done, else the sentence that says why not. */
+  const clearLegacy = async (): Promise<string | null> => {
+    try {
+      const res = await applyChange(qc, (storage) => buildClearLegacySectionBody(b.name, storage), undefined);
+      if (!res.ok) return refusalText(res.error);
+      page.report(res);
+      qc.removeQueries({ queryKey: qk.backends.legacyKeyUsage(b.name) });
+      toast({ title: `Legacy key cleared on backend ${b.name}` });
+      await refresh();
+      return null;
+    } catch (e) {
+      if (!isSessionExpired(e)) return writeFailure(e, 'The proxy did not clear the legacy key');
+      onSessionExpired();
+      return null;
+    }
+  };
 
   const testConnection = async () => {
     setTesting(true);
@@ -265,10 +318,15 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
             label="Atomic Writes"
             below={b.capability?.verdict === 'cas-verified' ? undefined : (b.capability_words ?? undefined)}
             value={<StatusText tone={atomic.tone}>{atomic.label}</StatusText>}
+            action={b.capability?.verdict === 'cas-verified' ? undefined : <CheckAgainButton backend={b.name} onSessionExpired={onSessionExpired} />}
           />
         )}
         {(b.read_only_buckets ?? []).length > 0 && (
-          <PropertyRow label="Read-Only Buckets" below={`${nameList(b.read_only_buckets ?? [])}: encrypted, and this backend has no atomic writes`} />
+          <PropertyRow
+            label="Read-Only Buckets"
+            below={`${nameList(b.read_only_buckets ?? [])}: encrypted, and this backend has no atomic writes. Reads work and writes are refused. Move them to a backend with atomic writes with a migrate job`}
+            action={<CheckAgainButton backend={b.name} onSessionExpired={onSessionExpired} />}
+          />
         )}
       </BoxedGroup>
 
@@ -327,12 +385,25 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         />
       </BoxedGroup>
 
-      <BoxedGroup level={2} title="Encryption">
+      <BoxedGroup level={2} title="Encryption" captionId={encReasonId} caption={encReason ?? undefined}>
         <PropertyRow label="New Writes" below={backendBucketCountText(encryptionCounts) ?? undefined} value={encryptionWords(enc)} />
         {enc.mode === 'aes256-gcm-proxy' && enc.key_id && <PropertyRow label="Key ID" mono value={enc.key_id} />}
         {enc.mode === 'sse-kms' && enc.kms_key_id && <PropertyRow label="KMS Key" mono below={enc.kms_key_id} />}
-        <LinkRow {...CLASSIC_BACKENDS} title="Change Encryption" subtitle="On the classic Backends page, with a review of the objects it converts" />
+        {!encEnv && <ActionRow label="Change Encryption…" onPress={() => setEncrypting('change')} isDisabled={slotBlocked} describedBy={slotBlocked ? encReasonId : undefined} />}
+        {!encEnv && enc.mode === 'aes256-gcm-proxy' && (
+          <ActionRow label="Rotate Key…" onPress={() => setEncrypting('rotate')} isDisabled={rotateReason !== null} describedBy={rotateReason ? encReasonId : undefined} />
+        )}
       </BoxedGroup>
+
+      {conversions.length > 0 && (
+        <BoxedGroup level={2} title="Conversions" caption="Until the deadline, clients read the unencrypted objects of these buckets while a re-encrypt job encrypts them">
+          {conversions.map((c) => (
+            <ConversionRow key={c.bucket} bucket={c.bucket} view={c.view} backend={b.name} capability={b.capability} onSessionExpired={onSessionExpired} />
+          ))}
+        </BoxedGroup>
+      )}
+
+      {enc.shim_active && <LegacyKeyGroup owner={`backend ${b.name}`} backend={b.name} readOnly={Boolean(encEnv)} clear={clearLegacy} />}
 
       <BoxedGroup level={2} caption={removeReason ?? undefined} captionId={removeReasonId}>
         <ActionRow
@@ -356,6 +427,12 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
             void refresh();
           }}
         />
+      )}
+      {encrypting && (
+        <BackendEncryptionDialog backend={b} intent={encrypting} onClose={() => setEncrypting(null)} onApplied={(a) => void encryptionApplied(a)} onSessionExpired={onSessionExpired} />
+      )}
+      {proposal && (
+        <ReencryptProposalDialog buckets={proposal.buckets} transition={proposal.transition} backendName={b.name} onClose={() => setProposal(null)} onSessionExpired={onSessionExpired} />
       )}
       <Dialog
         isOpen={removing}

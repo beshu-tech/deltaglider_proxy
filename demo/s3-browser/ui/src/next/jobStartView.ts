@@ -1,4 +1,7 @@
 // Pure words and rules of the two one-off jobs that the Jobs page starts: Heal Metadata and Re-Encrypt of several buckets.
+import type { ReencryptTransition } from '../bucketEncryption';
+import { REENCRYPT_CHANGE } from '../reencryptWords';
+import { reencryptWhileText } from './bucketJobsView';
 import { fieldSentence } from './usersView';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -44,4 +47,21 @@ export function actionLabel(job: 'heal' | 'reencrypt', count: number): string {
 /** One refused bucket as a sentence ("releases: bucket not found"). */
 export function refusalLine(e: { bucket: string; error: string }): string {
   return `${e.bucket}: ${fieldSentence(e.error)}`;
+}
+
+export const PROPOSAL_TITLE: Record<ReencryptTransition, string> = {
+  encrypt: 'Encrypt Existing Objects?',
+  rotate: 'Re-Encrypt Existing Objects With the New Key?',
+  decrypt: 'Decrypt Existing Objects?',
+};
+
+/** What the offer after an encryption change says: the change, and what the background job does. */
+export function proposalExplain(transition: ReencryptTransition, backendName?: string): string {
+  const after = backendName ? ` (after the change on ${backendName})` : '';
+  return `${REENCRYPT_CHANGE[transition]}. A background job rewrites every object whose stored state does not match the current setting of its bucket${after}. Objects that match are skipped, and the job goes on after a restart`;
+}
+
+/** Writes during the job of the offer: only a decrypt can hold the write gate. */
+export function proposalWhile(transition: ReencryptTransition): string {
+  return reencryptWhileText(transition);
 }

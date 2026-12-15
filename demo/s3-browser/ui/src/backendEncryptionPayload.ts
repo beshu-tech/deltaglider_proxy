@@ -16,7 +16,7 @@
 
 /** Mirror of `BackendEncryptionPatch` in BackendEncryptionEditor, kept
  *  React-free here so this module has no component imports. */
-interface EncryptionPatch {
+export interface EncryptionPatch {
   mode: string;
   key?: string;
   key_id?: string | null;

@@ -9,7 +9,9 @@ import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, CheckRow, CheckRows, EmptyRow, EntryRow } from '../kit/BoxedList';
 import { LoadingState } from '../kit/StatePage';
 import { useToast } from '../kit/toastContext';
+import type { ReencryptTransition } from '../bucketEncryption';
 import { Callout, DialogStatus, LinkedText } from './DialogParts';
+import { proposalExplain, PROPOSAL_TITLE, proposalWhile } from './jobStartView';
 import { failureText } from './errorText';
 import {
   actionLabel,
@@ -34,8 +36,9 @@ interface Refusal {
 }
 
 /** The buckets a job can start on: a search and the checked list. Enter in the search never starts the job. */
-function BucketPicker({ rows, job, selected, onChange, note }: {
+function BucketPicker({ rows, job, selected, onChange, note, searchable = true }: {
   rows: PickRow[];
+  searchable?: boolean;
   job: Job;
   selected: string[];
   onChange: (next: string[]) => void;
@@ -46,7 +49,7 @@ function BucketPicker({ rows, job, selected, onChange, note }: {
   const visible = searchRows(rows, search);
   return (
     <BoxedGroup title="Buckets" captionId={label} caption={note ?? 'Nothing is selected until you choose it'}>
-      {rows.length > 0 && (
+      {searchable && rows.length > 0 && (
         <EntryRow
           label="Search Buckets"
           value={search}
@@ -64,7 +67,7 @@ function BucketPicker({ rows, job, selected, onChange, note }: {
           labelledBy={label}
           value={selected}
           onChange={onChange}
-          options={visible.map((r) => ({ value: r.bucket, label: r.bucket, subtitle: r.encryption ? `on ${r.backend} · ${r.encryption}` : `on ${r.backend}` }))}
+          options={visible.map((r) => ({ value: r.bucket, label: r.bucket, subtitle: r.encryption ? `on ${r.backend} · ${r.encryption}` : r.backend ? `on ${r.backend}` : undefined }))}
         />
       )}
     </BoxedGroup>
@@ -175,6 +178,37 @@ export function ReencryptBucketsDialog({ onClose, onSessionExpired }: { onClose:
       <Listing loading={origins.isLoading} failed={origins.error}>
         <BucketPicker rows={rows} job="reencrypt" selected={selected} onChange={setSelected} note={skippedText(skipped)} />
       </Listing>
+      <Refusals list={refusals} job="reencrypt" />
+      <DialogStatus busy={busy} busyText="Starting the re-encryption…" error={error} />
+    </ActionDialog>
+  );
+}
+
+/**
+ * The offer after an encryption change: a re-encrypt of the buckets whose
+ * setting changed, preselected. Later closes it; the manual action stays on
+ * the bucket page and on the Jobs page.
+ */
+export function ReencryptProposalDialog({ buckets, transition, backendName, onClose, onSessionExpired }: {
+  buckets: string[];
+  transition: ReencryptTransition;
+  backendName?: string;
+  onClose: () => void;
+  onSessionExpired: () => void;
+}) {
+  const rows = useMemo(() => buckets.map((bucket) => ({ bucket, backend: '' })), [buckets]);
+  const [selected, setSelected] = useState<string[]>(buckets);
+  const { busy, refusals, error, run } = useStart('reencrypt', onClose, onSessionExpired);
+  return (
+    <ActionDialog
+      title={PROPOSAL_TITLE[transition]}
+      onEscape={onClose}
+      cancel={{ label: 'Later', onPress: onClose }}
+      action={{ label: actionLabel('reencrypt', selected.length), isDisabled: selected.length === 0, isPending: busy, onPress: () => void run(() => startReencrypt(selected), selected, setSelected) }}
+    >
+      <p className="next-dialog-note">{proposalExplain(transition, backendName)}</p>
+      <Callout>{proposalWhile(transition)}</Callout>
+      <BucketPicker rows={rows} job="reencrypt" selected={selected} onChange={setSelected} searchable={false} />
       <Refusals list={refusals} job="reencrypt" />
       <DialogStatus busy={busy} busyText="Starting the re-encryption…" error={error} />
     </ActionDialog>

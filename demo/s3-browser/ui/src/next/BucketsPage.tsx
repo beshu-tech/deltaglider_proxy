@@ -3,7 +3,8 @@ import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ConfigConflictError, getSectionVersioned, probeBackendCapability, type AdminConfig } from '../adminApi';
 import { applySection } from '../applySection';
-import { describeBucketEncryption } from '../bucketEncryption';
+import { atomicWrites, needsAtomicWrites } from '../atomicWrites';
+import { bucketEncryptionBody, bucketsWhoseEncryptionChanged, choiceBlocked, confirmFor, describeBucketEncryption, dominantTransition, type ReencryptTransition } from '../bucketEncryption';
 import { policyToRow } from '../components/bucketPolicyPayload';
 import { BREAKPOINT } from '../components/shared-styles';
 import { bucketMismatch } from '../encryptionWitness';
@@ -18,7 +19,7 @@ import { qk } from '../queries/keys';
 import { createBucket, deleteBucket } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { formatBytes } from '../utils';
-import { ActionRow, BoxedGroup, EmptyRow, EntryRow, LinkRow, PropertyRow, RadioRows, SelectRow } from '../kit/BoxedList';
+import { ActionRow, BoxedGroup, EmptyRow, EntryRow, PropertyRow, RadioRows, SelectRow } from '../kit/BoxedList';
 import { Button, IconButton } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
 import { NO_VALUE, type MenuEntry } from '../kit/logic';
@@ -30,6 +31,11 @@ import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
 import { AddPrefixDialog, DeleteBucketDialog, NewBucketDialog } from './BucketDialogs';
 import { BucketJobGroup } from './BucketJobs';
+import { BucketEncryptionDialog, type Applied } from './EncryptionDialogs';
+import { ConversionRow, LegacyKeyGroup } from './EncryptionRows';
+import { appliedText, refusalText } from './encryptionView';
+import { applyChange, writeFailure } from './encryptionWrite';
+import { ReencryptProposalDialog } from './JobStartDialogs';
 import { MigrateDialog } from './MigrateDialog';
 import { ReencryptDialog } from './ReencryptDialog';
 import { useBucketJob } from './useBucketJob';
@@ -56,7 +62,7 @@ import {
 } from './bucketsView';
 import { FilterField, LoadFailed } from './ListParts';
 import type { ListTarget, WriteAnswer } from './settingWrite';
-import { classicPage, leafCaption, settingsHref } from './settingsNav';
+import { leafCaption, settingsHref } from './settingsNav';
 import { useInstantSetting, usePageWrites, type PageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
 import { WriteBanner } from './WriteBanner';
@@ -71,8 +77,6 @@ type StorageWire = { buckets?: Record<string, Policy | null> };
 
 const LIST_HREF = settingsHref({ page: 'buckets' });
 const bucketHref = (name: string) => settingsHref({ page: 'bucket', name });
-// Encryption changes (a new key, plaintext, a key removal) stay on the classic page: its review dialog is the one the server's gates expect.
-const CLASSIC_BUCKETS = classicPage('storage/buckets');
 
 /** The reads of both pages: settings, buckets, counters; refetched after every write. */
 function useBucketData(onSessionExpired: () => void) {
@@ -392,10 +396,12 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
   const [checking, setChecking] = useState(false);
   const [migrating, setMigrating] = useState(false);
   const [reencrypting, setReencrypting] = useState(false);
+  const [encrypting, setEncrypting] = useState<'change' | 'rotate' | null>(null);
+  const [proposal, setProposal] = useState<{ transition: ReencryptTransition } | null>(null);
   const backends = useBackends();
   const job = useBucketJob(name, () => void refetchBuckets(qc));
   const [problems, setProblems] = useState<Record<string, string | undefined>>({});
-  const notes = { pub: useId(), quota: useId(), ratio: useId(), alias: useId(), migrate: useId(), reencrypt: useId() };
+  const notes = { pub: useId(), quota: useId(), ratio: useId(), alias: useId(), migrate: useId(), reencrypt: useId(), enc: useId(), rotate: useId() };
   const report = useMemo(() => {
     const at = (k: string) => (p: string | undefined) => setProblems((cur) => (cur[k] === p ? cur : { ...cur, [k]: p }));
     return { quota: at('quota'), ratio: at('ratio'), alias: at('alias') };
@@ -486,6 +492,45 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
   };
 
   const enc = describeBucketEncryption(row.effective);
+  const eff = row.effective ?? null;
+  // The verdict of the bucket's own backend wins over the backend list's.
+  const capability = eff ? (eff.capability ?? backends.data?.backends.find((x) => x.name === eff.backend)?.capability) : undefined;
+  const ownKey = eff !== null && eff.source === 'bucket' && eff.mode === 'aes256-gcm-proxy' && eff.has_key;
+  const rotateReason = eff ? (choiceBlocked(eff, 'off') ?? needsAtomicWrites(eff.backend, atomicWrites(capability))) : null;
+  const encReason = eff?.key_env ? `The bucket key comes from the environment variable ${eff.key_env}. Change it in the deployment, not here` : null;
+
+  /** After the write: the toast, the page banner, fresh lists, then the offer of a re-encrypt when the bucket's setting changed. */
+  const encryptionApplied = async (a: Applied & { converting: boolean }) => {
+    const before = eff;
+    setEncrypting(null);
+    page.report(a.answer);
+    toast({ title: appliedText(name, a.started) });
+    await refetchBuckets(qc);
+    const after = qc.getQueryData<{ buckets: Array<{ name: string; effective_encryption?: typeof eff }> }>(qk.backends.origins())?.buckets.find((o) => o.name === name)?.effective_encryption ?? null;
+    // The apply started the conversion (window and job): nothing to offer. The answer says so; a refetch cannot, because a small conversion can end before it.
+    if (a.converting || after?.conversion?.run) return;
+    const changed = bucketsWhoseEncryptionChanged([{ name, effective_encryption: before }], [{ name, effective_encryption: after }]);
+    if (changed.length > 0) setProposal({ transition: dominantTransition(changed) });
+  };
+
+  /** Clear Legacy Key of this bucket: null when done, else the sentence that says why not. */
+  const clearLegacy = async (): Promise<string | null> => {
+    if (!eff) return null;
+    const change = { kind: 'clear-legacy' } as const;
+    try {
+      const res = await applyChange(qc, () => bucketEncryptionBody(name, eff, change), confirmFor(name, eff, change));
+      if (!res.ok) return refusalText(res.error);
+      page.report(res);
+      qc.removeQueries({ queryKey: qk.backends.legacyKeyUsage(eff.backend, name) });
+      toast({ title: `Legacy key cleared on bucket ${name}` });
+      await refetchBuckets(qc);
+      return null;
+    } catch (e) {
+      if (!isSessionExpired(e)) return writeFailure(e, 'The proxy did not clear the legacy key');
+      onSessionExpired();
+      return null;
+    }
+  };
   const witnessRefused = Boolean(config.data && bucketMismatch(witness.data?.mismatches ?? [], config.data, name, row.effective?.backend ?? row.backend));
   const globalRatio = config.data?.max_delta_ratio ?? 0.75;
   const globalOn = globalRatio > 0;
@@ -533,12 +578,23 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
 
       <BoxedGroup level={2} title="Storage" captionId={notes.quota} caption={<Caption problem={problems.quota} note={quotaUseText(s.quota_bytes, row.usage) ?? 'With a quota, an upload that goes past it is refused'} />}>
         <PropertyRow label="Backend" mono value={row.backend ?? NO_VALUE} />
-        <PropertyRow label="Encryption" value={enc.label} />
-        <LinkRow {...CLASSIC_BUCKETS} title="Change Encryption" subtitle="On the classic Buckets page, with a review of the objects it converts" />
         {!row.missing && <PropertyRow label="Size" value={row.usage ? formatBytes(row.usage.logical_bytes) : NO_VALUE} below={sizeBelow} />}
         {s.replication_target_only && <PropertyRow label="Replication Target Only" below="Only replication writes here; a client write is refused. Set it in the YAML configuration" />}
         <TextSettingRow label="Quota in GiB" stored={quotaText(s.quota_bytes)} setting={quota} check={(t) => (quotaInput(t).ok ? undefined : (quotaInput(t) as { error: string }).error)} placeholder="No quota" mono noteId={notes.quota} onProblem={report.quota} />
       </BoxedGroup>
+
+      <BoxedGroup level={2} title="Encryption" captionId={notes.enc} caption={encReason ?? (eff ? undefined : enc.tooltip)}>
+        <PropertyRow label="New Writes" value={enc.label} />
+        {eff?.conversion?.run && <ConversionRow bucket={name} view={eff.conversion} backend={eff.backend} capability={capability} onSessionExpired={onSessionExpired} />}
+        {eff && !eff.key_env && <ActionRow label="Change Encryption…" onPress={() => setEncrypting('change')} />}
+        {eff && ownKey && !eff.key_env && (
+          <ActionRow label="Rotate Key…" onPress={() => setEncrypting('rotate')} isDisabled={rotateReason !== null} describedBy={rotateReason ? notes.rotate : undefined} />
+        )}
+      </BoxedGroup>
+      {eff && ownKey && !eff.key_env && rotateReason && <p id={notes.rotate} className="next-caption">{rotateReason}</p>}
+      {eff && eff.source === 'bucket' && eff.legacy_key_id && (
+        <LegacyKeyGroup owner={`bucket ${name}`} backend={eff.backend} bucket={name} readOnly={Boolean(eff.key_env)} clear={clearLegacy} />
+      )}
 
       {reencryptable && (
         <BoxedGroup level={2} captionId={notes.reencrypt} caption={job.active ? 'A job runs on this bucket: wait for it to end, or stop it' : 'Rewrites the stored objects that do not match the encryption setting'}>
@@ -616,6 +672,12 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
             toast({ title: `Re-encryption of ${name} started` });
           }}
         />
+      )}
+      {encrypting && eff && (
+        <BucketEncryptionDialog bucket={name} eff={eff} capability={capability} intent={encrypting} onClose={() => setEncrypting(null)} onApplied={(a) => void encryptionApplied(a)} onSessionExpired={onSessionExpired} />
+      )}
+      {proposal && (
+        <ReencryptProposalDialog buckets={[name]} transition={proposal.transition} onClose={() => setProposal(null)} onSessionExpired={onSessionExpired} />
       )}
       {adding && <AddPrefixDialog bucket={name} existing={prefixes} add={addPrefix} onClose={() => setAdding(false)} onSessionExpired={onSessionExpired} />}
       <DeleteBucketDialog

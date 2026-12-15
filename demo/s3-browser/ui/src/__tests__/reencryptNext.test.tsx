@@ -10,7 +10,6 @@ import { BucketDetail } from '../next/BucketsPage';
 import { bucketKeyEff, eff } from '../test/encryption';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
-import { classicPage } from '../next/settingsNav';
 import { REENCRYPT_CHANGE } from '../reencryptWords';
 
 const JOBS = '/_/api/admin/jobs';
@@ -145,11 +144,13 @@ describe('Re-Encrypt Bucket', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Re-Encryption' })).toBeInTheDocument();
   });
 
-  test('an encryption change links to the classic page', async () => {
+  test('an encryption change opens its dialog on this page, not a link to another interface', async () => {
     serve(bucketKeyEff());
+    const user = userEvent.setup();
     page();
-    const link = await screen.findByRole('link', { name: /^Change Encryption/ });
-    expect(link).toHaveAttribute('href', classicPage('storage/buckets').href);
+    expect(screen.queryByRole('link', { name: /^Change Encryption/ })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Change Encryption…' }));
+    expect(await screen.findByRole('dialog', { name: 'Change Encryption of releases' })).toBeInTheDocument();
   });
 
   test.each([
