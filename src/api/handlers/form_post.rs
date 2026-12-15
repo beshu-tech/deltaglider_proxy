@@ -1223,15 +1223,10 @@ where
             Err(e) => {
                 // Mirror the IAM middleware's PUT-denial audit so operators can see
                 // form-POST 403s in the admin audit ring (not just stdout warns).
-                // Only a refusal after the signature verified is a record.
-                let (class, user) = match e.verified_user.as_deref() {
-                    Some(name) => (crate::audit::AuditClass::Record, name),
-                    None => (crate::audit::AuditClass::Traffic, "$form_post"),
-                };
-                crate::audit::audit_log_class(
-                    class,
+                // Traffic: a signed form repeats freely. The signer's name stays.
+                crate::audit::audit_traffic(
                     "s3_post_denied",
-                    user,
+                    e.verified_user.as_deref().unwrap_or("$form_post"),
                     "",
                     headers,
                     bucket,
@@ -1258,10 +1253,7 @@ where
             rules.refusal(crate::admission::Effect::Write, bucket, &head.resolved_key)
         })
     {
-        // A signed form is a record; an unsigned one (open access) is traffic.
-        let class = crate::audit::AuditClass::of_principal(auth.user.as_deref());
-        crate::audit::audit_log_class(
-            class,
+        crate::audit::audit_traffic(
             "s3_post_denied",
             auth.user.as_ref().map_or("$form_post", |u| u.name.as_str()),
             "",
@@ -1334,8 +1326,7 @@ where
         .as_ref()
         .map(|u| u.name.as_str())
         .unwrap_or("anonymous");
-    crate::audit::audit_log_class(
-        crate::audit::AuditClass::of_principal(auth.user.as_deref()),
+    crate::audit::audit_traffic(
         "s3_post",
         user_name,
         "",

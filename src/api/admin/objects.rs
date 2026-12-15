@@ -690,7 +690,8 @@ pub(crate) async fn start_delete_job(
         req.delay_secs,
         actor.label()
     );
-    super::audit_log(
+    super::audit_log_bulk(
+        session,
         "bulk_delete_job_started",
         actor.label(),
         &format!("job:{job_id}"),
@@ -767,7 +768,8 @@ pub(crate) async fn start_transfer_job(
         params.items.len()
     );
     info!("bulk {verb} job #{job_id}: {what}, by {}", actor.label());
-    super::audit_log(
+    super::audit_log_bulk(
+        session,
         &format!("bulk_{verb}_job_started"),
         actor.label(),
         &format!("job:{job_id} {what}"),
@@ -962,7 +964,8 @@ pub async fn cancel_bulk_job(
         CancelOutcome::CancelRequested => "cancelling",
         CancelOutcome::NotActive => return Err(AdminError::conflict("the job is not active")),
     };
-    super::audit_log(
+    super::audit_log_bulk(
+        &session,
         &format!("bulk_{kind}_job_cancel"),
         actor.label(),
         &format!("job:{id}"),
@@ -1382,7 +1385,8 @@ pub async fn download_zip(
         .iter()
         .filter(|f| **f == ZipFailure::AccessDenied)
         .count();
-    super::audit_log(
+    super::audit_log_bulk(
+        &session,
         "bulk_zip",
         actor.label(),
         &format!(
@@ -2032,7 +2036,10 @@ mod tests {
                     depth == 0
                 })
                 .map_or(body.len(), |(i, _)| i);
-            if body[..end].contains("audit_log(") {
+            if ["audit_log(", "audit_log_bulk(", "audit_log_traffic("]
+                .iter()
+                .any(|w| body[..end].contains(w))
+            {
                 found.push(body[..end].chars().take(80).collect());
             }
         }
@@ -2049,6 +2056,11 @@ mod tests {
             spawned_audits("tokio::spawn(async move { f(g()); super::audit_log(\"x\") });").len(),
             1,
             "the guard sees an audit in a spawned task"
+        );
+        assert_eq!(
+            spawned_audits("tokio::spawn(async { audit_log_bulk(&s, \"x\") });").len(),
+            1,
+            "the bulk helper is an audit write too"
         );
         assert!(spawned_audits("tokio::spawn(async { f() }); audit_log(\"x\");").is_empty());
         fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

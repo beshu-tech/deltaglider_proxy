@@ -194,8 +194,7 @@ impl S3Access for VerifiedIdentityS3sAccess {
                 if let Some(denied) = denied {
                     // Audit-log every IAM denial with the resolved (action,
                     // bucket, key) the check evaluated.
-                    crate::audit::audit_log_class(
-                        crate::audit::AuditClass::of_principal(resolved.as_deref()),
+                    crate::audit::audit_traffic(
                         "access_denied",
                         &denied.user,
                         &format!("{:?}", denied.action),
@@ -326,6 +325,41 @@ mod tests {
         }
     }
 
+    /// The `?` of `text` that do not end the `check_grant_xml_body_size(..)`
+    /// call. A `?` inside its arguments counts; the call is not cut out.
+    fn stray_questions(text: &str) -> usize {
+        let name = "check_grant_xml_body_size(";
+        let at = text.find(name).expect("the allowed size check");
+        let open = at + name.len();
+        let mut depth = 1usize;
+        let close = text[open..]
+            .char_indices()
+            .find(|&(_, c)| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+            .map(|(i, _)| open + i)
+            .expect("the size check is closed");
+        let ends_call = text[close + 1..].starts_with('?');
+        text.matches('?').count() - usize::from(ends_call)
+    }
+
+    #[test]
+    fn the_hook_guard_sees_a_question_mark_inside_the_size_check_arguments() {
+        let ok = "check_grant_xml_body_size(op, cx.headers().get(h))?;\nlet x = 1;";
+        assert_eq!(stray_questions(ok), 0);
+        let inside = "check_grant_xml_body_size(op, cx.identity()?)?;";
+        assert_eq!(stray_questions(inside), 1);
+        let after = "check_grant_xml_body_size(op, h)?;\nlet v = other()?;";
+        assert_eq!(stray_questions(after), 1);
+        let before = "let v = other()?;\ncheck_grant_xml_body_size(op, h);";
+        assert_eq!(stray_questions(before), 1);
+    }
+
     /// Source guard, on the body of the live `check` only: nothing refuses
     /// before `hook_verdict`, and the recorded verdict is read only there
     /// and in the `Denied | Gates` arm, after the identity binding.
@@ -346,18 +380,13 @@ mod tests {
                 "`{bad}` before hook_verdict in check: a refusal there skips the identity binding"
             );
         }
-        // `?` refuses too. Allowed: the grant XML size check, which reads only
-        // the operation and Content-Length, never the identity.
-        let allowed = ["check_grant_xml_body_size(", ")?;"];
-        let at = before_call
-            .find(allowed[0])
-            .expect("the allowed size check");
-        let end = at + before_call[at..].find(allowed[1]).unwrap() + allowed[1].len();
-        let rest = format!("{}{}", &before_call[..at], &before_call[end..]);
-        assert!(
-            !rest.contains('?'),
-            "`?` before hook_verdict in check (other than the identity-free size check): \
-             a refusal there skips the identity binding"
+        // `?` refuses too. Allowed: the one that ends the grant XML size check,
+        // which reads only the operation and Content-Length, never the identity.
+        assert_eq!(
+            stray_questions(before_call),
+            0,
+            "`?` before hook_verdict in check (other than the one that ends the identity-free \
+             size check): a refusal there skips the identity binding"
         );
         let before_arm = &body[..arm];
         assert_eq!(

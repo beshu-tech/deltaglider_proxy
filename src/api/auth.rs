@@ -1034,8 +1034,7 @@ pub async fn sigv4_auth_middleware(
                 m.auth_attempts_total.with_label_values(&["failure"]).inc();
                 m.auth_failures_total.with_label_values(&[reason]).inc();
             }
-            crate::audit::audit_event(&crate::audit::AuditEvent {
-                class: crate::audit::AuditClass::Traffic,
+            crate::audit::audit_traffic_event(&crate::audit::AuditEvent {
                 action: "login_failed",
                 target: reason,
                 ip: &audit_ip,
@@ -1115,8 +1114,7 @@ pub async fn sigv4_auth_middleware(
                     .with_label_values(&[REPLAY_REASON])
                     .inc();
             }
-            crate::audit::audit_event(&crate::audit::AuditEvent {
-                class: crate::audit::AuditClass::Traffic,
+            crate::audit::audit_traffic_event(&crate::audit::AuditEvent {
                 action: "replay_rejected",
                 target: REPLAY_REASON,
                 ip: &audit_ip,
@@ -1167,8 +1165,7 @@ pub async fn sigv4_auth_middleware(
         let anon_user =
             crate::admission::anonymous_principal(&snapshot, &admit.bucket, admit.grant.as_ref());
 
-        crate::audit::audit_event(&crate::audit::AuditEvent {
-            class: crate::audit::AuditClass::Traffic,
+        crate::audit::audit_traffic_event(&crate::audit::AuditEvent {
             action: "public_read",
             user: "$anonymous",
             ip: &audit_ip,

@@ -555,11 +555,12 @@ async fn a_form_shows_the_iam_verdict_only_after_its_signature_verifies() {
     assert!(rig.stored("f/x.jpg").await.is_none());
 }
 
-/// A form refused after its signature verified is a record of that user; an
-/// unverified one is traffic that names no user.
+/// A signed form that the policy refuses is traffic that keeps the signer's
+/// name: the form is a bearer token, so its holder can repeat it. A flood of
+/// them leaves every record.
 #[tokio::test]
-async fn a_form_denial_is_a_record_only_once_the_signature_verified() {
-    use crate::audit::{recent_audit, ring_limit, AuditClass};
+async fn a_refused_signed_form_is_traffic_with_the_signers_name() {
+    use crate::audit::{audit_log, recent_audit, ring_limit, AuditClass};
     use crate::iam::{IamIndex, IamUser, Permission};
     let rig = Rig::new().await;
     let reader = IamUser {
@@ -582,9 +583,21 @@ async fn a_form_denial_is_a_record_only_once_the_signature_verified() {
     };
     rig.iam
         .store(Arc::new(IamState::Iam(IamIndex::from_users(vec![reader]))));
+    audit_log(
+        "form_flood_record",
+        "admin",
+        "kept",
+        &axum::http::HeaderMap::new(),
+        "",
+        "",
+    );
     let data = body(KIB);
-    let signed = Form::valid("audit-class/verified.jpg", data.clone(), &[]);
-    rig.post_form(&signed).await.unwrap_err();
+    let flood = ring_limit() / 2 + 3;
+    for i in 0..flood {
+        let signed = Form::valid(&format!("audit-class/flood-{i}.jpg"), data.clone(), &[]);
+        let err = rig.post_form(&signed).await.unwrap_err();
+        assert_eq!(err.code(), "AccessDenied", "{err:?}");
+    }
     let forged = Form::signed(
         "audit-class/forged.jpg",
         data,
@@ -593,17 +606,23 @@ async fn a_form_denial_is_a_record_only_once_the_signature_verified() {
         "2099-01-01T00:00:00Z",
     );
     rig.post_form(&forged).await.unwrap_err();
-    let find = |key: &str| {
-        recent_audit(ring_limit())
-            .into_iter()
-            .find(|e| e.action == "s3_post_denied" && e.path == key)
-            .unwrap_or_else(|| panic!("no entry for {key}"))
-    };
-    let verified = find("audit-class/verified.jpg");
-    assert_eq!(verified.class, AuditClass::Record, "{verified:?}");
-    assert_eq!(verified.user, "form-reader");
-    let unverified = find("audit-class/forged.jpg");
+    let all = recent_audit(ring_limit());
+    let signed = all
+        .iter()
+        .find(|e| e.action == "s3_post_denied" && e.path.starts_with("audit-class/flood-"))
+        .expect("a signed denial is in the ring");
+    assert_eq!(signed.class, AuditClass::Traffic, "{signed:?}");
+    assert_eq!(signed.user, "form-reader");
+    let unverified = all
+        .iter()
+        .find(|e| e.action == "s3_post_denied" && e.path == "audit-class/forged.jpg")
+        .expect("the forged denial is in the ring");
     assert_eq!(unverified.class, AuditClass::Traffic, "{unverified:?}");
+    assert!(
+        all.iter()
+            .any(|e| e.action == "form_flood_record" && e.class == AuditClass::Record),
+        "the flood evicted a record"
+    );
 }
 
 /// Every refusal during or after the file: the right code, nothing

@@ -225,29 +225,19 @@ pub struct AuditEntry {
     pub extra: std::collections::BTreeMap<String, String>,
 }
 
-/// Which ring an audit entry lands in.
+/// Which ring an audit entry lands in. The class follows the plane and the
+/// session, never the identity or its name.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditClass {
-    /// An action of a verified identity (admin changes, IAM denials of a user).
-    /// Records keep their own ring: traffic never evicts one.
+    /// An event that only a verified admin can cause (an admin-API action of
+    /// an admin GUI session) or that the system causes. Records keep their own
+    /// ring: traffic never evicts one.
     #[default]
     Record,
-    /// An event any anonymous client can trigger at will (failed logins,
-    /// public reads, refusals of an anonymous request).
+    /// Every other event: S3 data-plane events whoever signed them, and admin
+    /// API events without an admin GUI session. Anyone can repeat these.
     Traffic,
-}
-
-impl AuditClass {
-    /// The class of an event of `principal`: a record for a verified identity,
-    /// traffic for none or the synthetic anonymous principal. Decided by what
-    /// the principal IS, never by its name.
-    pub fn of_principal(principal: Option<&crate::iam::AuthenticatedUser>) -> Self {
-        match principal {
-            Some(u) if !u.is_anonymous() => AuditClass::Record,
-            _ => AuditClass::Traffic,
-        }
-    }
 }
 
 /// The two bounded rings. Each class has its own capacity, so a flood of one
@@ -364,7 +354,8 @@ pub fn with_pinned_directives(spec: &str) -> String {
 }
 
 /// Emit a structured audit log line for any mutation operation. The entry is
-/// a record; use [`audit_log_class`] for an event with no verified identity.
+/// a record, so call it only for an admin GUI action or a system event; every
+/// other event goes through [`audit_traffic`].
 ///
 /// Format: `AUDIT | action=X | user=X | target=X | ip=X | ua=X | bucket=X | path=X`
 ///
@@ -384,7 +375,7 @@ pub fn audit_log(
     bucket: &str,
     path: &str,
 ) {
-    audit_log_class(
+    emit_log(
         AuditClass::Record,
         action,
         user,
@@ -395,8 +386,29 @@ pub fn audit_log(
     );
 }
 
-/// [`audit_log`] with an explicit [`AuditClass`].
-pub fn audit_log_class(
+/// [`audit_log`] for traffic: THE helper of every event that anyone can
+/// repeat (the whole S3 plane, admin events without an admin GUI session).
+/// `user` is the real name when one is known.
+pub fn audit_traffic(
+    action: &str,
+    user: &str,
+    target: &str,
+    headers: &HeaderMap,
+    bucket: &str,
+    path: &str,
+) {
+    emit_log(
+        AuditClass::Traffic,
+        action,
+        user,
+        target,
+        headers,
+        bucket,
+        path,
+    );
+}
+
+fn emit_log(
     class: AuditClass,
     action: &str,
     user: &str,
@@ -406,24 +418,24 @@ pub fn audit_log_class(
     path: &str,
 ) {
     let (ip, ua) = extract_client_info(headers);
-    audit_event(&AuditEvent {
+    emit(
         class,
-        action,
-        user,
-        target,
-        ip: &ip,
-        ua: &ua,
-        bucket,
-        path,
-        extra: &[],
-    });
+        &AuditEvent {
+            action,
+            user,
+            target,
+            ip: &ip,
+            ua: &ua,
+            bucket,
+            path,
+            extra: &[],
+        },
+    );
 }
 
 /// One audit event for [`audit_event`]; the caller already knows `ip` and `ua`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AuditEvent<'a> {
-    /// The ring of the entry; a record unless the event is traffic.
-    pub class: AuditClass,
     pub action: &'a str,
     pub user: &'a str,
     pub target: &'a str,
@@ -435,10 +447,18 @@ pub struct AuditEvent<'a> {
     pub extra: &'a [(&'a str, &'a str)],
 }
 
-/// Sanitise `ev`, log it as an `AUDIT |` line and push it onto the audit
-/// ring. [`audit_log`] calls it; so does any caller that has no `HeaderMap`
-/// or that records more fields.
+/// Sanitise `ev`, log it as an `AUDIT |` line and push it onto the record
+/// ring. For a caller that has no `HeaderMap` or that records more fields.
 pub fn audit_event(ev: &AuditEvent<'_>) {
+    emit(AuditClass::Record, ev);
+}
+
+/// [`audit_event`] for traffic (see [`audit_traffic`]).
+pub fn audit_traffic_event(ev: &AuditEvent<'_>) {
+    emit(AuditClass::Traffic, ev);
+}
+
+fn emit(class: AuditClass, ev: &AuditEvent<'_>) {
     let s_action = sanitize(ev.action);
     let s_user = sanitize(&audit_user(
         ev.user,
@@ -467,7 +487,7 @@ pub fn audit_event(ev: &AuditEvent<'_>) {
         &extra_text
     );
     push_ring(AuditEntry {
-        class: ev.class,
+        class,
         seq: 0,
         timestamp: Utc::now(),
         action: s_action,
@@ -575,8 +595,7 @@ mod audit_event_tests {
 
     #[test]
     fn audit_event_sanitises_and_pushes_extra_fields_to_the_ring() {
-        audit_event(&AuditEvent {
-            class: AuditClass::Traffic,
+        audit_traffic_event(&AuditEvent {
             action: "public_read",
             user: "$anonymous",
             target: "t\nx",
@@ -680,31 +699,19 @@ mod ring_tests {
         assert!(rings.newest(0).is_empty());
     }
 
-    fn user(name: &str, access_key_id: &str) -> crate::iam::AuthenticatedUser {
-        crate::iam::AuthenticatedUser::new(name, access_key_id, vec![])
-    }
-
     #[test]
-    fn the_class_comes_from_the_principal_not_from_its_name() {
-        assert_eq!(AuditClass::of_principal(None), AuditClass::Traffic);
-        let anon = user(crate::iam::ANONYMOUS_USER_NAME, "");
-        assert_eq!(AuditClass::of_principal(Some(&anon)), AuditClass::Traffic);
-        // A signed user NAMED `anonymous` is a real identity: its entries are records.
-        let named = user("anonymous", "AKREAL");
-        assert_eq!(AuditClass::of_principal(Some(&named)), AuditClass::Record);
-        let other = user("ci-uploader", "AKCI");
-        assert_eq!(AuditClass::of_principal(Some(&other)), AuditClass::Record);
-    }
-
-    #[test]
-    fn audit_log_makes_a_record_whatever_the_user_name() {
+    fn the_class_comes_from_the_helper_not_from_the_user_name() {
         let h = HeaderMap::new();
-        audit_log("access_denied", "anonymous", "t", &h, "b-named-anon", "");
-        let e = recent_audit(ring_limit())
-            .into_iter()
-            .find(|e| e.bucket == "b-named-anon")
-            .expect("in the ring");
-        assert_eq!(e.class, AuditClass::Record);
+        // A user NAMED `anonymous` through the record helper is a record; the
+        // traffic helper with a real user name is traffic.
+        audit_log("x", "anonymous", "t", &h, "b-class-record", "");
+        audit_traffic("x", "ci-uploader", "t", &h, "b-class-traffic", "");
+        let all = recent_audit(ring_limit());
+        let class_of = |bucket: &str| all.iter().find(|e| e.bucket == bucket).map(|e| e.class);
+        assert_eq!(class_of("b-class-record"), Some(AuditClass::Record));
+        assert_eq!(class_of("b-class-traffic"), Some(AuditClass::Traffic));
+        let kept = all.iter().find(|e| e.bucket == "b-class-traffic").unwrap();
+        assert_eq!(kept.user, "ci-uploader");
     }
 
     #[test]

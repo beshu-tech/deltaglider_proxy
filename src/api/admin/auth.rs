@@ -17,7 +17,7 @@ use crate::iam::{Group, IamIndex, IamState, IamUser};
 use crate::rate_limiter;
 use crate::session::{AuthMethod, S3SessionCredentials, SessionKind, SessionStore};
 
-use super::{audit_log_traffic, AdminError, AdminState};
+use super::{audit_log, audit_log_traffic, AdminError, AdminState};
 
 /// Marker type inserted by [`require_admin_gui_session`] into request extensions.
 /// Handlers that must never run under a browser-lift session take
@@ -417,18 +417,35 @@ pub(super) fn mint_session(
 ) -> String {
     drop_prior_session(state, headers);
     let (action, user, target) = login_audit_fields(&auth_method, user_name);
-    // Open access has no identity: any client can mint this session at will.
-    let class = if matches!(auth_method, AuthMethod::OpenLift) {
-        crate::audit::AuditClass::Traffic
-    } else {
-        crate::audit::AuditClass::Record
-    };
     let token =
         state
             .sessions
             .create_session(request_client_ip(headers, connect_info), auth_method, kind);
-    crate::audit::audit_log_class(class, action, &user, &target, headers, "", "");
+    // Valid credentials bound an admin GUI session: a record. Any other
+    // browser session (a lift) is traffic.
+    if session_is_record(kind) {
+        audit_log(action, &user, &target, headers);
+    } else {
+        audit_log_traffic(action, &user, &target, headers);
+    }
     token
+}
+
+/// Pure: does a login that creates a session of `kind` write a record?
+pub(super) fn session_is_record(kind: SessionKind) -> bool {
+    match kind {
+        SessionKind::AdminGui => true,
+        SessionKind::S3BrowserLift => false,
+    }
+}
+
+/// Pure: does a bulk object route of `session` write a record? Only an admin
+/// GUI session does; an IAM user or an open-access session is traffic.
+pub(crate) fn bulk_is_record(session: &BulkSession) -> bool {
+    match session {
+        BulkSession::AdminGui { .. } => true,
+        BulkSession::IamUser { .. } | BulkSession::Open => false,
+    }
 }
 
 /// Audit `(action, user, target)` for a successful login. Pure; unit-tested.
@@ -657,7 +674,7 @@ pub async fn login(
     if !valid {
         guard.record_failure();
         tracing::warn!("Failed login attempt from {}", guard.ip());
-        audit_log_traffic("login_failed", "bootstrap", &req_headers);
+        audit_log_traffic("login_failed", "", "bootstrap", &req_headers);
         return (
             StatusCode::UNAUTHORIZED,
             HeaderMap::new(),
@@ -1050,7 +1067,7 @@ pub async fn login_as(
                 "Failed login-as attempt from {} (unknown access key, {label})",
                 guard.ip()
             );
-            audit_log_traffic("login_failed", &label, &req_headers);
+            audit_log_traffic("login_failed", "", &label, &req_headers);
             return Err(StatusCode::FORBIDDEN.into());
         }
     };
@@ -1062,7 +1079,7 @@ pub async fn login_as(
             guard.ip(),
             body.access_key_id
         );
-        audit_log_traffic("login_failed", &body.access_key_id, &req_headers);
+        audit_log_traffic("login_failed", "", &body.access_key_id, &req_headers);
         return Err(StatusCode::FORBIDDEN.into());
     }
 
@@ -1146,6 +1163,7 @@ pub async fn browser_session_connect(
         guard.record_failure();
         audit_log_traffic(
             "browser_session_connect_denied",
+            "",
             "non_iam_mode",
             &req_headers,
         );
@@ -1159,7 +1177,7 @@ pub async fn browser_session_connect(
             "Failed browser-session-connect from {} (unknown access key, {label})",
             guard.ip()
         );
-        audit_log_traffic("login_failed", &label, &req_headers);
+        audit_log_traffic("login_failed", "", &label, &req_headers);
         return Err(StatusCode::FORBIDDEN.into());
     };
 
@@ -1170,7 +1188,7 @@ pub async fn browser_session_connect(
             guard.ip(),
             access_key_id
         );
-        audit_log_traffic("login_failed", access_key_id, &req_headers);
+        audit_log_traffic("login_failed", "", access_key_id, &req_headers);
         return Err(StatusCode::FORBIDDEN.into());
     }
 
@@ -1247,7 +1265,12 @@ pub async fn open_browser_connect(
     let iam_state = state.iam_state.load();
     if !matches!(&**iam_state, IamState::Disabled) {
         guard.record_failure();
-        audit_log_traffic("open_browser_connect_denied", "auth_required", &req_headers);
+        audit_log_traffic(
+            "open_browser_connect_denied",
+            "",
+            "auth_required",
+            &req_headers,
+        );
         return Err(StatusCode::FORBIDDEN.into());
     }
 
@@ -1852,6 +1875,36 @@ mod tests {
              /api/admin/config/apply instead of mutating users/groups/providers through this \
              endpoint.\"}"
         );
+    }
+
+    /// The class of a bulk route and of a login follows the session kind:
+    /// an admin GUI session writes records, every lift writes traffic.
+    #[test]
+    fn the_audit_class_follows_the_session_kind() {
+        use crate::maintenance::principal::AdminWho;
+        let table = [
+            (
+                BulkSession::AdminGui {
+                    who: AdminWho::Bootstrap,
+                    client_ip: None,
+                },
+                true,
+            ),
+            (
+                BulkSession::IamUser {
+                    access_key_id: "AKCI".into(),
+                    user_id: 1,
+                    client_ip: None,
+                },
+                false,
+            ),
+            (BulkSession::Open, false),
+        ];
+        for (session, record) in table {
+            assert_eq!(bulk_is_record(&session), record, "{session:?}");
+        }
+        assert!(session_is_record(SessionKind::AdminGui));
+        assert!(!session_is_record(SessionKind::S3BrowserLift));
     }
 
     /// Issue #92: every successful login writes an audit entry, and the

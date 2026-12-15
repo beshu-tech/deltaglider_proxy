@@ -489,8 +489,7 @@ pub(super) async fn delete_objects(
         )
         .is_some()
         {
-            crate::audit::audit_log_class(
-                crate::audit::AuditClass::of_principal(auth_user.as_deref()),
+            crate::audit::audit_traffic(
                 "access_denied",
                 auth_user.as_ref().map_or("anonymous", |u| u.name.as_str()),
                 "DeleteObjects",
@@ -503,8 +502,7 @@ pub(super) async fn delete_objects(
         }
         if let Some(user) = auth_user.as_ref() {
             if !user.can_with_context(S3Action::Delete, &input.bucket, &key, &policy_context) {
-                crate::audit::audit_log_class(
-                    crate::audit::AuditClass::of_principal(Some(user)),
+                crate::audit::audit_traffic(
                     "access_denied",
                     &user.name,
                     "DeleteObjects",

@@ -23,7 +23,10 @@ use crate::iam::keygen;
 use crate::rate_limiter;
 use crate::session::AuthMethod;
 
-use super::{audit_log, trigger_config_sync, users::rebuild_iam_index, AdminError, AdminState};
+use super::{
+    audit_log, audit_log_traffic, trigger_config_sync, users::rebuild_iam_index, AdminError,
+    AdminState,
+};
 
 /// Monotonic external-auth (OAuth/OIDC provider) version counter.
 ///
@@ -504,8 +507,7 @@ pub async fn oauth_callback(
                 identity.email.as_deref().unwrap_or("<no email>"),
                 pending.provider_name
             );
-            audit_log(
-                "external_login_refused",
+            audit_login_refused(
                 identity.email.as_deref().unwrap_or(""),
                 &pending.provider_name,
                 &req_headers,
@@ -1422,6 +1424,12 @@ fn error_page(title: &str, message: &str) -> impl IntoResponse {
     axum::response::Html(crate::api::error_page::themed_error_html(title, message))
 }
 
+/// An unmatched external login is traffic: any account at a public IdP can
+/// repeat it. The email stays as the user.
+fn audit_login_refused(email: &str, provider: &str, headers: &axum::http::HeaderMap) {
+    audit_log_traffic("external_login_refused", email, provider, headers);
+}
+
 /// A first login (no linked identity yet) creates a user only when a group
 /// mapping rule matches it, or when the provider's `extra_config` sets
 /// `provision_unmapped: true`. Otherwise any account at the IdP (any Google
@@ -1478,6 +1486,26 @@ mod tests {
         oauth_state_cookie, sanitize_next_param, validate_mapping_rule, validate_match_type,
     };
     use axum::http::HeaderMap;
+
+    #[test]
+    fn an_unmatched_external_login_is_traffic_with_the_email() {
+        use crate::audit::{audit_log, recent_audit, ring_limit, AuditClass};
+        let h = HeaderMap::new();
+        audit_log("ext_refused_record", "admin", "kept", &h, "", "");
+        for _ in 0..ring_limit() / 2 + 3 {
+            super::audit_login_refused("eve@idp.example", "ext-refused-provider", &h);
+        }
+        let all = recent_audit(ring_limit());
+        let refused = all
+            .iter()
+            .find(|e| e.action == "external_login_refused" && e.target == "ext-refused-provider")
+            .expect("in the ring");
+        assert_eq!(refused.class, AuditClass::Traffic);
+        assert_eq!(refused.user, "eve@idp.example");
+        assert!(all
+            .iter()
+            .any(|e| e.action == "ext_refused_record" && e.class == AuditClass::Record));
+    }
 
     #[test]
     fn a_first_login_needs_a_matching_rule_or_the_opt_in() {

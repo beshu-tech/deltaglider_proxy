@@ -371,18 +371,32 @@ pub(crate) fn audit_log(
     crate::audit::audit_log(action, admin_user, target, headers, "", "");
 }
 
-/// [`audit_log`] for an event with no verified identity (a failed login): any
-/// client can cause it, so it is traffic and never evicts a record.
-pub(crate) fn audit_log_traffic(action: &str, target: &str, headers: &axum::http::HeaderMap) {
-    crate::audit::audit_log_class(
-        crate::audit::AuditClass::Traffic,
-        action,
-        "",
-        target,
-        headers,
-        "",
-        "",
-    );
+/// [`audit_log`] for an admin-API event without a verified admin GUI session
+/// (a failed login, a refused connect): anyone can repeat it, so it is
+/// traffic and never evicts a record. `user` is the real name when one is known.
+pub(crate) fn audit_log_traffic(
+    action: &str,
+    user: &str,
+    target: &str,
+    headers: &axum::http::HeaderMap,
+) {
+    crate::audit::audit_traffic(action, user, target, headers, "", "");
+}
+
+/// [`audit_log`] for a bulk object route: a record for an admin GUI session,
+/// traffic for a browser or open-access session (see `auth::bulk_is_record`).
+pub(crate) fn audit_log_bulk(
+    session: &auth::BulkSession,
+    action: &str,
+    user: &str,
+    target: &str,
+    headers: &axum::http::HeaderMap,
+) {
+    if auth::bulk_is_record(session) {
+        audit_log(action, user, target, headers);
+    } else {
+        audit_log_traffic(action, user, target, headers);
+    }
 }
 
 /// Audit target for an IAM row: `name (id N)`, or `id N` when the name is
