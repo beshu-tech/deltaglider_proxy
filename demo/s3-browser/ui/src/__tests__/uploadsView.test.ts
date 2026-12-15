@@ -46,3 +46,10 @@ test('the toast after a batch opens the folder when something arrived', () => {
   expect(uploadBatchToast([item('error'), item('error')], open)).toEqual({ title: 'No files were uploaded, 2 failed' });
   expect(uploadBatchToast([item('cancelled')], open)).toBeNull();
 });
+
+test('a paused upload row says it in words: no status code, no error code (#204)', () => {
+  const paused = new ApiError('Upload object x failed (503) [SlowDown]: Reduce your request rate', 503, 'SlowDown', undefined, 'uploads-paused');
+  const text = uploadRowStatus(item('error', { error: paused }));
+  expect(text).toBe("Uploads are paused. The server's disk is full. Try again later.");
+  expect(text).not.toMatch(/503|SlowDown|uploads-paused/);
+});

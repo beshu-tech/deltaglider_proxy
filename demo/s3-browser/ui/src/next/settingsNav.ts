@@ -30,6 +30,9 @@ export function classicPage(path: string, query?: Record<string, string>): { hre
   return { href: settingsRoute(path) ? withClassicFlag(url) : url, leaves: CLASSIC_NOTE };
 }
 
+/** The first-run setup wizard: a classic page, opened from Go To. */
+export const setupWizardPage = () => classicPage('setup');
+
 /** The views of the switcher (admins): one place per destination, so the Settings sidebar leaves them out. Pure. */
 export function switcherViews(objectsHref: string, settings: string): SwitcherView[] {
   return [

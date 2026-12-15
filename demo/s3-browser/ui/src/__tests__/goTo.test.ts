@@ -30,6 +30,13 @@ describe('Go To items', () => {
     expect(dashboard?.leaves).toBeUndefined();
   });
 
+  test('the setup wizard opens its marked classic page, for admins only', () => {
+    const wizard = goToItems(src()).find((i) => i.id === 'settings:setup');
+    expect(wizard).toMatchObject({ label: 'Setup Wizard', href: '/_/admin/setup' });
+    expect(wizard?.leaves).toMatch(/\S/);
+    expect(goToItems(src({ canAdmin: false })).some((i) => i.id === 'settings:setup')).toBe(false);
+  });
+
   test('a user who cannot administer gets no settings pages, users or backends', () => {
     const items = goToItems(src({ canAdmin: false, users: [{ name: 'ann' }], backends: [{ name: 'b1' }] }));
     expect(items.map((i) => i.id)).toEqual(['bucket:photos', 'bucket:releases']);

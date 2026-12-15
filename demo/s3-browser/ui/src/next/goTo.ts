@@ -2,7 +2,7 @@
 import { ADMIN_IA } from '../components/adminNavigation';
 import type { IconName } from '../kit/Icon';
 import { recentsStore, scoreMatch } from '../paletteCommands';
-import { SETTINGS_HOME, settingsGroups, settingsHref, switcherViews } from './settingsNav';
+import { SETTINGS_HOME, settingsGroups, settingsHref, setupWizardPage, switcherViews } from './settingsNav';
 
 export interface GoToItem {
   id: string;
@@ -50,6 +50,8 @@ export function goToItems(src: GoToSources): GoToItem[] {
   for (const g of settingsGroups()) {
     for (const r of g.rows) out.push(item(`settings:${r.id}`, { label: r.label, detail: g.category, href: r.href ?? '', leaves: r.leaves, icon: 'settings' }));
   }
+  const setup = setupWizardPage();
+  out.push(item('settings:setup', { label: 'Setup Wizard', detail: 'First run', href: setup.href, leaves: setup.leaves, icon: 'settings' }));
   for (const u of src.users ?? []) out.push(item(`user:${u.name}`, { label: u.name, href: settingsHref({ page: 'user', name: u.name }), icon: 'settings' }));
   for (const g of src.groups ?? []) out.push(item(`group:${g.name}`, { label: g.name, href: settingsHref({ page: 'group', name: g.name }), icon: 'settings' }));
   for (const b of src.backends ?? []) out.push(item(`backend:${b.name}`, { label: b.name, href: settingsHref({ page: 'backend', name: b.name }), icon: 'server' }));
