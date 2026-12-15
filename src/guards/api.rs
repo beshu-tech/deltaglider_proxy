@@ -411,57 +411,216 @@ fn the_census_has_one_totals_walk_and_one_quota_rule() {
     assert_eq!(n, 1, "the scan job runs the totals walk once");
 }
 
-/// The audit class comes from what the caller KNOWS about the request, never
-/// from a user name: an IAM user can be named `anonymous`, and `audit.rs`
-/// would then put that user's records in the ring that anyone can flood.
-#[test]
-fn the_audit_class_is_never_decided_by_a_user_name() {
-    let text = crate::source_scan::prod_text(&crate::source_scan::read("src/audit.rs"));
-    // The one allowed name test swaps the `admin` placeholder for the session actor.
-    let text = text.replace("user == \"admin\"", "");
-    for bad in [
-        "ANONYMOUS_USER_NAME",
-        "\"anonymous\"",
-        "\"$anonymous\"",
-        "user ==",
-        "user.eq",
-        ".name ==",
-    ] {
-        assert!(
-            !text.contains(bad),
-            "src/audit.rs compares a user name (`{bad}`): the caller sets the class"
-        );
-    }
+use crate::source_scan::ast::{self, Source};
+
+/// The helpers that write a traffic entry.
+const TRAFFIC_HELPERS: [&str; 3] = ["audit_traffic", "audit_traffic_event", "audit_log_traffic"];
+/// Every function that writes an audit entry; each one fixes the class.
+const AUDIT_WRITERS: [&str; 6] = [
+    "audit_log",
+    "audit_event",
+    "audit_log_bulk",
+    "audit_traffic",
+    "audit_traffic_event",
+    "audit_log_traffic",
+];
+
+/// Lines of the production uses of a traffic helper or of a path that ends in
+/// `Traffic` (also behind `use .. as ..`, a glob of `AuditClass`, a pattern).
+fn traffic_uses(s: &Source) -> Vec<usize> {
+    s.prod
+        .paths
+        .iter()
+        .filter(|p| {
+            let last = p.segs.last().map(String::as_str);
+            let glob = last == Some("*") && p.segs.iter().any(|x| x == "AuditClass");
+            glob || last == Some("Traffic") || last.is_some_and(|l| TRAFFIC_HELPERS.contains(&l))
+        })
+        .map(|p| p.line)
+        .collect()
 }
 
-/// `AuditClass::Traffic` is named only where the request has no verified
-/// identity. A new file that names it must be added here, after a review.
-#[test]
-fn audit_traffic_is_named_only_at_the_listed_files() {
-    const LISTED: [&str; 5] = [
-        "src/audit.rs",
-        "src/api/auth.rs",
-        "src/api/admin/mod.rs",
-        "src/api/admin/auth.rs",
-        "src/api/handlers/form_post.rs",
-    ];
-    let naming: Vec<String> = crate::source_scan::prod_sources("src")
-        .into_iter()
-        .filter(|(_, text)| {
-            text.lines()
-                .filter(|l| !l.trim_start().starts_with("//"))
-                .any(|l| l.contains("AuditClass::Traffic"))
-        })
-        .map(|(rel, _)| rel)
-        .collect();
-    let unlisted: Vec<_> = naming
+/// The S3 data plane: a request signed by anyone reaches it, so it never
+/// writes a record.
+fn is_s3_plane(rel: &str) -> bool {
+    rel.starts_with("src/s3_adapter_s3s/")
+        || rel.starts_with("src/admission/")
+        || (rel.starts_with("src/api/") && !rel.starts_with("src/api/admin/"))
+}
+
+/// Lines in `s` that write a record or name the audit class enum.
+fn record_writes(s: &Source) -> Vec<usize> {
+    s.prod
+        .paths
         .iter()
-        .filter(|f| !LISTED.contains(&f.as_str()))
+        .filter(|p| {
+            let last = p.segs.last().map(String::as_str);
+            p.segs.iter().any(|x| x == "AuditClass")
+                || last == Some("Record")
+                || last.is_some_and(|l| {
+                    AUDIT_WRITERS.contains(&l)
+                        && !["audit_traffic", "audit_traffic_event"].contains(&l)
+                })
+        })
+        .map(|p| p.line)
+        .collect()
+}
+
+/// The S3 plane writes traffic only, through `audit::audit_traffic` and
+/// `audit_traffic_event`: a presigned form or URL is a bearer token and
+/// any signer can repeat a refused request, so no S3 event may fill the
+/// record ring.
+#[test]
+fn the_s3_plane_never_writes_a_record() {
+    let planes: Vec<_> = ast::src().iter().filter(|s| is_s3_plane(&s.rel)).collect();
+    // Floor: the plane includes the files that write audit entries today.
+    for must in [
+        "src/api/auth.rs",
+        "src/api/s3s_hooks.rs",
+        "src/api/handlers/form_post.rs",
+        "src/s3_adapter_s3s/object.rs",
+        "src/s3_adapter_s3s/copy.rs",
+    ] {
+        assert!(
+            planes.iter().any(|s| s.rel == must),
+            "{must} is in the plane"
+        );
+    }
+    let bad: Vec<String> = planes
+        .iter()
+        .flat_map(|s| {
+            record_writes(s)
+                .into_iter()
+                .map(|l| format!("{}:{l}", s.rel))
+        })
+        .collect();
+    assert!(bad.is_empty(), "the S3 plane writes a record: {bad:?}");
+}
+
+/// Prod uses of the traffic helpers and of `Traffic`, per file. A new use in
+/// any file fails until this table changes, after a review of the class.
+#[test]
+fn traffic_is_written_only_at_the_listed_files() {
+    const LISTED: [(&str, usize); 9] = [
+        ("src/api/admin/auth.rs", 9),
+        ("src/api/admin/external_auth.rs", 2),
+        ("src/api/admin/mod.rs", 2),
+        ("src/api/auth.rs", 3),
+        ("src/api/handlers/form_post.rs", 3),
+        ("src/api/s3s_hooks.rs", 1),
+        ("src/audit.rs", 3),
+        ("src/s3_adapter_s3s/copy.rs", 2),
+        ("src/s3_adapter_s3s/object.rs", 2),
+    ];
+    let found: std::collections::BTreeMap<String, usize> = ast::src()
+        .iter()
+        .map(|s| (s.rel.clone(), traffic_uses(s).len()))
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    let want: std::collections::BTreeMap<String, usize> = LISTED
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(f, n)| (f.to_string(), *n))
+        .collect();
+    assert_eq!(found, want, "traffic uses per file changed");
+}
+
+#[test]
+fn the_traffic_scan_sees_aliases_and_patterns() {
+    let src = "use crate::audit::AuditClass::Traffic as T;\n\
+               use crate::audit::AuditClass as C;\n\
+               use crate::audit::audit_traffic as at;\n\
+               fn f(c: C) { let _ = C::Traffic; match c { C::Traffic => {} _ => {} } at(); }\n\
+               #[cfg(test)] mod t { fn g() { let _ = crate::audit::AuditClass::Traffic; } }";
+    let s = ast::parse("src/x.rs", src);
+    // The `use` leaves count (an alias is then a counted name), the test module does not.
+    assert_eq!(traffic_uses(&s).len(), 4, "{:?}", traffic_uses(&s));
+    let plane = ast::parse(
+        "src/api/x.rs",
+        "fn f() { crate::audit::audit_log(); let _ = AuditClass::Record; }",
+    );
+    assert_eq!(record_writes(&plane).len(), 2);
+}
+
+/// Does `s` name an audit class or write an audit entry in production code?
+fn names_audit(s: &Source) -> bool {
+    s.prod.paths.iter().any(|p| {
+        p.segs.iter().any(|x| x == "AuditClass")
+            || p.segs
+                .last()
+                .is_some_and(|l| AUDIT_WRITERS.contains(&l.as_str()))
+    })
+}
+
+/// The class never comes from a user name: an IAM user can be named
+/// `anonymous`, and a name test would put that user's entries in the ring
+/// that anyone can flood. Every production file that writes an audit entry or
+/// names a class is scanned, for a comparison of a name with a literal.
+#[test]
+fn the_audit_class_is_never_decided_by_a_user_name() {
+    let names = |s: &Source| -> Vec<usize> {
+        if !names_audit(s) {
+            return Vec::new();
+        }
+        let bad_lit = |side: &ast::Side| {
+            side.strings
+                .iter()
+                .any(|l| matches!(l.as_str(), "anonymous" | "$anonymous"))
+                || side.idents.iter().any(|i| i == "ANONYMOUS_USER_NAME")
+        };
+        let who = |side: &ast::Side| {
+            side.idents
+                .iter()
+                .any(|i| matches!(i.as_str(), "user" | "name" | "user_name" | "who"))
+        };
+        let mut lines: Vec<usize> = s
+            .prod
+            .cmps
+            .iter()
+            .filter(|c| {
+                bad_lit(&c.lhs)
+                    || bad_lit(&c.rhs)
+                    || (c.lhs.literal && who(&c.rhs) && c.lhs.strings != ["admin"])
+                    || (c.rhs.literal && who(&c.lhs) && c.rhs.strings != ["admin"])
+            })
+            .map(|c| c.line)
+            .collect();
+        lines.extend(
+            s.prod
+                .calls
+                .iter()
+                .filter(|c| {
+                    c.method
+                        && ast::TEXT_METHODS.contains(&c.name.as_str())
+                        && c.arg_strings
+                            .iter()
+                            .any(|l| matches!(l.as_str(), "anonymous" | "$anonymous"))
+                })
+                .map(|c| c.line),
+        );
+        lines
+    };
+    let bad: Vec<String> = ast::src()
+        .iter()
+        .flat_map(|s| names(s).into_iter().map(|l| format!("{}:{l}", s.rel)))
         .collect();
     assert!(
-        unlisted.is_empty(),
-        "unlisted files name Traffic: {unlisted:?}"
+        bad.is_empty(),
+        "an audit file compares a user name: {bad:?}"
     );
-    // Floor: the scan found the listed files (it cannot pass blind).
-    assert_eq!(naming.len(), LISTED.len(), "found {naming:?}");
+    // Floor: the scan reaches the files that name a class or write an entry.
+    let reached: Vec<&str> = ast::src()
+        .iter()
+        .filter(|s| names_audit(s))
+        .map(|s| s.rel.as_str())
+        .collect();
+    for must in ["src/audit.rs", "src/api/admin/auth.rs", "src/api/auth.rs"] {
+        assert!(reached.contains(&must), "{must} is scanned: {reached:?}");
+    }
+    // And the check itself sees a comparison (it cannot pass blind).
+    let probe = ast::parse(
+        "src/x.rs",
+        "fn f(user: &str) -> bool { audit_traffic(); user == \"anonymous\" }",
+    );
+    assert_eq!(names(&probe).len(), 1);
 }
