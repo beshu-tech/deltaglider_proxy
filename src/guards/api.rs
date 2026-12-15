@@ -501,7 +501,7 @@ fn the_s3_plane_never_writes_a_record() {
 /// any file fails until this table changes, after a review of the class.
 #[test]
 fn traffic_is_written_only_at_the_listed_files() {
-    const LISTED: [(&str, usize); 9] = [
+    const LISTED: [(&str, usize); 10] = [
         ("src/api/admin/auth.rs", 9),
         ("src/api/admin/external_auth.rs", 2),
         ("src/api/admin/mod.rs", 2),
@@ -509,6 +509,7 @@ fn traffic_is_written_only_at_the_listed_files() {
         ("src/api/handlers/form_post.rs", 3),
         ("src/api/s3s_hooks.rs", 1),
         ("src/audit.rs", 3),
+        ("src/maintenance/worker.rs", 1),
         ("src/s3_adapter_s3s/copy.rs", 2),
         ("src/s3_adapter_s3s/object.rs", 2),
     ];

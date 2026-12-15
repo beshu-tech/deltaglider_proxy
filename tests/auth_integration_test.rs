@@ -4003,7 +4003,7 @@ async fn failed_logins_never_store_an_unknown_access_key_verbatim() {
     );
 }
 
-/// A failed login has no verified identity, so it is traffic: a flood of them
+/// A failed login has no admin session, so it is traffic: a flood of them
 /// fills the traffic ring and leaves every admin record in the other ring.
 #[tokio::test]
 async fn failed_admin_logins_never_push_out_a_record() {

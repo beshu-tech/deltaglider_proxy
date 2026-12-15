@@ -113,6 +113,15 @@ mod tests {
     use super::*;
     use crate::jobs::Action;
 
+    /// A kind that a browser session can start writes traffic; every other kind writes records.
+    #[test]
+    fn a_browser_kind_audits_as_traffic() {
+        for kind in Kind::ALL {
+            let browser = start_tier(kind) == Some(StartTier::Browser);
+            assert_eq!(kind.audits_as_record(), !browser, "{kind:?}");
+        }
+    }
+
     /// The start table against the kinds' capabilities: a rule kind has no
     /// start; every started kind can be cancelled and removed; a browser
     /// kind holds no bucket and takes no lease (it runs as its principal,

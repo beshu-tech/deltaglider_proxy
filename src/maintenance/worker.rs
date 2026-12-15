@@ -644,6 +644,24 @@ async fn run_kind<K: JobKind<Outcome = ()>>(kind: K, run: &RunCtx, id: i64) -> R
     kind.run(run).await
 }
 
+/// One audit entry of a one-off job: a record, or traffic for a kind that any browser session can start.
+fn audit_job(job: &JobRun, action: &str, bucket: &str) {
+    let record = Kind::parse(&job.kind).is_none_or(Kind::audits_as_record);
+    let write = if record {
+        crate::audit::audit_log
+    } else {
+        crate::audit::audit_traffic
+    };
+    write(
+        action,
+        job.origin.as_str(),
+        &format!("job:{}", job.id),
+        &axum::http::HeaderMap::new(),
+        bucket,
+        "",
+    );
+}
+
 /// Execute one claimed job to a terminal state. Never panics the loop:
 /// every failure path settles the row and releases the gate.
 pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) {
@@ -666,14 +684,7 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
         job.phase,
         job.cursor.is_some()
     );
-    crate::audit::audit_log(
-        &format!("maintenance_{}_start", job.kind),
-        job.origin.as_str(),
-        &format!("job:{}", job.id),
-        &axum::http::HeaderMap::new(),
-        &bucket,
-        "",
-    );
+    audit_job(&job, &format!("maintenance_{}_start", job.kind), &bucket);
 
     let kind = Kind::parse(&job.kind);
     let bucket_lease = take_shared_lease(kind, coordination, holder, &job).await;
@@ -901,14 +912,7 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
             .map(|e| format!(" ({e})"))
             .unwrap_or_default()
     );
-    crate::audit::audit_log(
-        &format!("maintenance_{}_{status}", job.kind),
-        job.origin.as_str(),
-        &format!("job:{}", job.id),
-        &axum::http::HeaderMap::new(),
-        &bucket,
-        "",
-    );
+    audit_job(&job, &format!("maintenance_{}_{status}", job.kind), &bucket);
 }
 
 /// The row of `job` as the DB holds it now (the claimed row when the DB

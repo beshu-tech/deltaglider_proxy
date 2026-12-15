@@ -98,6 +98,11 @@ impl Kind {
         Self::Scan,
     ];
 
+    /// False for the kinds that any browser session can start: their audit entries are traffic.
+    pub const fn audits_as_record(self) -> bool {
+        !matches!(self, Self::Delete | Self::Copy | Self::Move)
+    }
+
     /// The wire and database word (`job_runs.kind`).
     pub const fn as_str(self) -> &'static str {
         match self {

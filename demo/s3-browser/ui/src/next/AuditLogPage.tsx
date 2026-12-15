@@ -125,7 +125,7 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
       <ListHead title="Audit Log" path="diagnostics/audit" refreshing={audit.isFetching && !audit.isLoading && !auto} onRefresh={() => void audit.refetch()} />
       <div className="next-stack">
         <BoxedGroup caption="The most recent entries, kept in memory: a restart clears them. The proxy log keeps the long-term record">
-          <SelectRow title="Class" subtitle="Records: actions of admins and jobs. Traffic: anonymous S3 requests and failed sign-ins" value={kind} onChange={(v) => setQuery({ kind: v })} options={AUDIT_KINDS} />
+          <SelectRow title="Class" subtitle="Records: actions of admins and of the proxy. Traffic: S3 requests, failed sign-ins and actions without an admin session" value={kind} onChange={(v) => setQuery({ kind: v })} options={AUDIT_KINDS} />
           <SwitchRow title="Refresh Automatically" subtitle="Every 3 seconds, while this tab is in view" isSelected={auto} onChange={setAuto} />
         </BoxedGroup>
         {content}

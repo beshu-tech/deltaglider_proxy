@@ -8,7 +8,7 @@ export type AuditColumn = 'time' | 'action' | 'user';
 const DEFAULT_SORT: TableSort<AuditColumn> = { column: 'time', order: 'descend' };
 const COLUMNS: readonly AuditColumn[] = ['time', 'action', 'user'];
 
-/** Which class of entry to show: `record` (admin and job actions), `traffic` (anonymous S3 traffic) or both. */
+/** Which class of entry to show: `record` (admin and job actions), `traffic` (S3 events and actions without an admin session) or both. */
 export type AuditKind = 'all' | 'record' | 'traffic';
 export const AUDIT_KINDS: Array<{ value: AuditKind; label: string }> = [
   { value: 'all', label: 'All' },

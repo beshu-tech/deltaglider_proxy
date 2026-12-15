@@ -10,7 +10,7 @@ import { adminJson } from './core';
  */
 export interface AuditEntry {
   timestamp: string; // ISO-8601 UTC
-  /** `record`: an action of an admin or a job; `traffic`: anonymous S3 traffic (each class has its own ring). */
+  /** `record`: an action of an admin or of the proxy; `traffic`: every S3 event and every action without an admin session (each class has its own ring). */
   class: 'record' | 'traffic';
   action: string;
   user: string;
