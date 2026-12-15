@@ -23,7 +23,7 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::VecDeque;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 tokio::task_local! {
     /// TCP peer of the request being served, set by [`scope_request_peer`].
@@ -205,6 +205,11 @@ pub fn extract_client_info_with_peer(
 /// the GUI doesn't have to worry about control-chars / pipe glyphs.
 #[derive(Debug, Clone, Serialize)]
 pub struct AuditEntry {
+    /// Which ring holds the entry: `record` or `traffic`.
+    pub class: AuditClass,
+    /// Process-wide push order; breaks a timestamp tie. Not serialized.
+    #[serde(skip)]
+    pub seq: u64,
     /// ISO-8601 UTC timestamp with millis — human-readable and
     /// trivial to sort client-side.
     pub timestamp: DateTime<Utc>,
@@ -220,43 +225,100 @@ pub struct AuditEntry {
     pub extra: std::collections::BTreeMap<String, String>,
 }
 
-/// Global audit ring. Bounded VecDeque under a parking_lot Mutex —
-/// writes are cheap (push-pop O(1)) and the read side takes one
-/// lock per admin-panel fetch, so contention is a non-issue.
-///
-/// Wrapped in `OnceLock` so the first push creates it lazily with
-/// the right capacity (from `DGP_AUDIT_RING_SIZE`, default 500).
-static AUDIT_RING: OnceLock<Mutex<VecDeque<AuditEntry>>> = OnceLock::new();
+/// Which ring an audit entry lands in.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditClass {
+    /// An action of a verified identity (admin changes, IAM denials of a user).
+    /// Records keep their own ring: traffic never evicts one.
+    #[default]
+    Record,
+    /// An event any anonymous client can trigger at will (failed logins,
+    /// public reads, refusals of an anonymous request).
+    Traffic,
+}
 
-/// The audit-ring capacity (`DGP_AUDIT_RING_SIZE`, default 500; a `0` reads
-/// as the default, because an empty ring would drop every entry).
+/// The class `audit_log` gives an event that names no class: an event of the
+/// anonymous principal is traffic, every other event is a record.
+fn class_of(user: &str) -> AuditClass {
+    if user == crate::iam::ANONYMOUS_USER_NAME || user == "anonymous" {
+        AuditClass::Traffic
+    } else {
+        AuditClass::Record
+    }
+}
+
+/// The two bounded rings. Each class has its own capacity, so a flood of one
+/// class never evicts the other.
+#[derive(Default)]
+struct Rings {
+    records: VecDeque<Arc<AuditEntry>>,
+    traffic: VecDeque<Arc<AuditEntry>>,
+    next_seq: u64,
+}
+
+impl Rings {
+    /// Push `entry` to the ring of its class; the oldest entry of that ring
+    /// falls off when the ring holds `cap` entries.
+    fn push(&mut self, mut entry: AuditEntry, cap: usize) {
+        self.next_seq += 1;
+        entry.seq = self.next_seq;
+        let ring = match entry.class {
+            AuditClass::Record => &mut self.records,
+            AuditClass::Traffic => &mut self.traffic,
+        };
+        while ring.len() >= cap.max(1) {
+            ring.pop_front();
+        }
+        ring.push_back(Arc::new(entry));
+    }
+
+    /// The newest `limit` entries of both rings, newest first. Clones `Arc`s
+    /// only, at most `limit` from each ring.
+    fn newest(&self, limit: usize) -> Vec<Arc<AuditEntry>> {
+        let take = |r: &VecDeque<Arc<AuditEntry>>| r.iter().rev().take(limit).cloned().collect();
+        merge_newest(take(&self.records), take(&self.traffic), limit)
+    }
+}
+
+/// Merge two newest-first lists into one newest-first list of at most
+/// `limit` entries: by timestamp, then by push order.
+fn merge_newest(
+    a: Vec<Arc<AuditEntry>>,
+    b: Vec<Arc<AuditEntry>>,
+    limit: usize,
+) -> Vec<Arc<AuditEntry>> {
+    let mut all = a;
+    all.extend(b);
+    all.sort_by(|x, y| (y.timestamp, y.seq).cmp(&(x.timestamp, x.seq)));
+    all.truncate(limit);
+    all
+}
+
+/// Global audit rings under one parking_lot Mutex: a push is O(1) and a read
+/// takes the lock only to clone a few `Arc`s.
+static AUDIT_RING: OnceLock<Mutex<Rings>> = OnceLock::new();
+
+/// The capacity of EACH ring (`DGP_AUDIT_RING_SIZE`, default 500, at most
+/// 100000; a `0` reads as the default, because an empty ring would drop every
+/// entry).
 fn ring_capacity() -> usize {
     crate::config::tuning::current().audit_ring_size
 }
 
-fn ring() -> &'static Mutex<VecDeque<AuditEntry>> {
-    AUDIT_RING.get_or_init(|| Mutex::new(VecDeque::with_capacity(ring_capacity())))
+fn ring() -> &'static Mutex<Rings> {
+    AUDIT_RING.get_or_init(|| Mutex::new(Rings::default()))
 }
 
-/// Push a sanitised entry to the ring. When the ring is at
-/// capacity, the oldest entry falls off the back (ring buffer
-/// semantics) so pushes stay O(1) and memory stays flat.
 fn push_ring(entry: AuditEntry) {
-    let cap = ring_capacity();
-    let mut guard = ring().lock();
-    while guard.len() >= cap {
-        guard.pop_front();
-    }
-    guard.push_back(entry);
+    ring().lock().push(entry, ring_capacity());
 }
 
-/// Snapshot the most recent `limit` audit entries, newest first.
-/// Returns a cloned Vec so the caller can serialise without
-/// holding the lock across await points.
+/// The most recent `limit` audit entries of both rings, newest first. The lock
+/// covers only the `Arc` clones; the entries are copied after it is released.
 pub fn recent_audit(limit: usize) -> Vec<AuditEntry> {
-    let guard = ring().lock();
-    let take = limit.min(guard.len());
-    guard.iter().rev().take(take).cloned().collect()
+    let snapshot = ring().lock().newest(limit);
+    snapshot.iter().map(|e| (**e).clone()).collect()
 }
 
 /// A log filter spec with the audit trail pinned at INFO. `audit_log`
@@ -311,8 +373,22 @@ pub fn audit_log(
     bucket: &str,
     path: &str,
 ) {
+    audit_log_class(class_of(user), action, user, target, headers, bucket, path);
+}
+
+/// [`audit_log`] with an explicit [`AuditClass`].
+pub fn audit_log_class(
+    class: AuditClass,
+    action: &str,
+    user: &str,
+    target: &str,
+    headers: &HeaderMap,
+    bucket: &str,
+    path: &str,
+) {
     let (ip, ua) = extract_client_info(headers);
     audit_event(&AuditEvent {
+        class,
         action,
         user,
         target,
@@ -327,6 +403,8 @@ pub fn audit_log(
 /// One audit event for [`audit_event`]; the caller already knows `ip` and `ua`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AuditEvent<'a> {
+    /// The ring of the entry; a record unless the event is traffic.
+    pub class: AuditClass,
     pub action: &'a str,
     pub user: &'a str,
     pub target: &'a str,
@@ -370,6 +448,8 @@ pub fn audit_event(ev: &AuditEvent<'_>) {
         &extra_text
     );
     push_ring(AuditEntry {
+        class: ev.class,
+        seq: 0,
         timestamp: Utc::now(),
         action: s_action,
         user: s_user,
@@ -382,10 +462,10 @@ pub fn audit_event(ev: &AuditEvent<'_>) {
     });
 }
 
-/// The most entries the audit ring holds (`DGP_AUDIT_RING_SIZE`): the ceiling
-/// of `GET /audit?limit`.
+/// The most entries both audit rings hold together: the ceiling of
+/// `GET /audit?limit`.
 pub fn ring_limit() -> usize {
-    ring_capacity()
+    ring_capacity().saturating_mul(2)
 }
 
 #[cfg(test)]
@@ -477,6 +557,7 @@ mod audit_event_tests {
     #[test]
     fn audit_event_sanitises_and_pushes_extra_fields_to_the_ring() {
         audit_event(&AuditEvent {
+            class: AuditClass::Traffic,
             action: "public_read",
             user: "$anonymous",
             target: "t\nx",
@@ -486,7 +567,7 @@ mod audit_event_tests {
             path: "",
             extra: &[("matched_block", "blk|1"), ("method", "GET")],
         });
-        let e = recent_audit(ring_capacity())
+        let e = recent_audit(ring_limit())
             .into_iter()
             .find(|e| e.bucket == "b-event-test")
             .expect("in the ring");
@@ -496,5 +577,102 @@ mod audit_event_tests {
         assert_eq!(e.extra["method"], "GET");
         let json = serde_json::to_value(&e).unwrap();
         assert_eq!(json["extra"]["method"], "GET");
+        assert_eq!(json["class"], "traffic");
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    fn entry(class: AuditClass, action: &str, ms: i64) -> AuditEntry {
+        AuditEntry {
+            class,
+            seq: 0,
+            timestamp: DateTime::<Utc>::from_timestamp_millis(1_700_000_000_000 + ms).unwrap(),
+            action: action.into(),
+            user: String::new(),
+            target: String::new(),
+            ip: String::new(),
+            ua: String::new(),
+            bucket: String::new(),
+            path: String::new(),
+            extra: Default::default(),
+        }
+    }
+
+    fn actions(v: &[Arc<AuditEntry>]) -> Vec<&str> {
+        v.iter().map(|e| e.action.as_str()).collect()
+    }
+
+    #[test]
+    fn traffic_pushes_leave_every_record() {
+        let mut rings = Rings::default();
+        for i in 0..5 {
+            rings.push(entry(AuditClass::Record, &format!("r{i}"), i), 5);
+        }
+        for i in 0..50 {
+            rings.push(entry(AuditClass::Traffic, "login_failed", 100 + i), 5);
+        }
+        let all = rings.newest(100);
+        assert_eq!(
+            all.iter().filter(|e| e.class == AuditClass::Record).count(),
+            5
+        );
+        assert_eq!(
+            all.iter()
+                .filter(|e| e.class == AuditClass::Traffic)
+                .count(),
+            5
+        );
+    }
+
+    #[test]
+    fn a_ring_drops_its_own_oldest_entry_at_capacity() {
+        let mut rings = Rings::default();
+        for i in 0..4 {
+            rings.push(entry(AuditClass::Record, &format!("r{i}"), i), 3);
+        }
+        assert_eq!(actions(&rings.newest(10)), ["r3", "r2", "r1"]);
+    }
+
+    #[test]
+    fn the_merge_is_newest_first_with_the_push_order_as_tie_break() {
+        let mut rings = Rings::default();
+        rings.push(entry(AuditClass::Record, "a", 10), 9);
+        rings.push(entry(AuditClass::Traffic, "b", 20), 9);
+        rings.push(entry(AuditClass::Record, "c", 20), 9);
+        rings.push(entry(AuditClass::Traffic, "d", 5), 9);
+        assert_eq!(actions(&rings.newest(10)), ["c", "b", "a", "d"]);
+    }
+
+    #[test]
+    fn the_limit_keeps_the_newest_entries_of_both_rings() {
+        let mut rings = Rings::default();
+        for i in 0..10 {
+            let class = if i % 2 == 0 {
+                AuditClass::Record
+            } else {
+                AuditClass::Traffic
+            };
+            rings.push(entry(class, &format!("e{i}"), i), 10);
+        }
+        assert_eq!(actions(&rings.newest(3)), ["e9", "e8", "e7"]);
+        assert!(rings.newest(0).is_empty());
+    }
+
+    #[test]
+    fn an_anonymous_user_is_traffic_and_any_other_is_a_record() {
+        assert_eq!(class_of("$anonymous"), AuditClass::Traffic);
+        assert_eq!(class_of("anonymous"), AuditClass::Traffic);
+        assert_eq!(class_of("ci-uploader"), AuditClass::Record);
+        assert_eq!(class_of("admin"), AuditClass::Record);
+    }
+
+    #[test]
+    fn the_class_is_on_the_wire() {
+        let json = serde_json::to_value(entry(AuditClass::Traffic, "x", 0)).unwrap();
+        assert_eq!(json["class"], "traffic");
+        assert!(json.get("seq").is_none());
     }
 }

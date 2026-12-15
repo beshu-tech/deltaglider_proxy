@@ -1250,7 +1250,7 @@ The server reads these variables when it starts, and again when an admin apply r
 | `DGP_LOG_FORMAT` | `text` | Stdout log format: `text` or `json` (one JSON object per line) |
 | `DGP_LOG_RING_SIZE` | `2000` | In-memory operational-log ring capacity (admin Logs viewer); at most `100000` |
 | `DGP_LOG_RING_LEVEL` | `info` | Minimum severity captured into the log ring/stream |
-| `DGP_AUDIT_RING_SIZE` | `500` | In-memory audit ring capacity (admin Audit log viewer) |
+| `DGP_AUDIT_RING_SIZE` | `500` | Capacity of each of the two in-memory audit rings, `record` and `traffic` (admin Audit log viewer); at most `100000` |
 | `DGP_BLOCKING_THREADS` | 512 | Max tokio blocking threads |
 | `DGP_SHUTDOWN_TIMEOUT_SECS` | 10 | How long, in seconds, the proxy waits for work on its blocking threads when it stops. When the proxy gets SIGTERM, it first stops accepting connections and waits for the running requests (up to 10 seconds), then lets a running maintenance job stop and writes the queued events (up to 10 seconds each). Only after these steps does the process wait for blocking work, for example an xdelta3 run, which can take up to two hours. After this many seconds the process exits and the operating system ends any child xdelta3 process, because the pipes to it close. The longest stop is the sum of the steps: 10 + 10 + 10 + 10 = 40 seconds with the default. Set `terminationGracePeriodSeconds` in Kubernetes to more than that sum, because the Kubernetes default of 30 seconds is shorter; the Helm chart uses 60. The minimum is 1 |
 | `DGP_REQUEST_TIMEOUT_SECS` | 300 | Per-request timeout (returns 504) |

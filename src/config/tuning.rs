@@ -587,8 +587,8 @@ tunables! {
             env "DGP_READY_RETRIES", "Server", "2", "Extra /_/ready backend attempts after the first before reporting not-ready, with a short backoff (default: 2)";
         num ready_cache_ttl_secs: i64 = Num::new(0).at_least(0);
             env "DGP_READY_CACHE_TTL_SECS", "Server", "300", "Last-known-good window for /_/ready. 0 (default) = strict: the ListBuckets probe must succeed. When >0, a throttled list falls back to a cheap HEAD reachability check, then to a backend call that succeeded within this many seconds — so a provider LIST throttle doesn't pull a serving node out of rotation";
-        num audit_ring_size: usize = Num::new(500).zero_is_default();
-            env "DGP_AUDIT_RING_SIZE", "Server", "500", "In-memory audit-log ring buffer capacity (default: 500)";
+        num audit_ring_size: usize = Num::new(500).zero_is_default().between(1, 100_000);
+            env "DGP_AUDIT_RING_SIZE", "Server", "500", "Capacity of each of the two in-memory audit rings (records and traffic) behind the admin Audit page (default: 500, at most 100000; a larger value reads as 100000).";
         num log_ring_size: usize = Num::new(2000).zero_is_default().between(1, 100_000);
             env "DGP_LOG_RING_SIZE", "Server", "2000", "Max entries in the in-memory log ring powering the admin GUI log viewer (default: 2000, at most 100000; a larger value reads as 100000).";
         text log_ring_level: tracing::Level = custom(|env, name| crate::logs::level_from_str(&env(name).unwrap_or_default()).unwrap_or(tracing::Level::INFO));
@@ -1078,6 +1078,17 @@ mod tests {
         );
         assert_eq!(from(&[("DGP_LOG_RING_SIZE", "0")]).log_ring_size, 2000);
         assert_eq!(from(&[("DGP_LOG_RING_SIZE", "300")]).log_ring_size, 300);
+    }
+
+    /// The audit ring has a ceiling; 0 still reads as the default.
+    #[test]
+    fn the_audit_ring_size_has_a_ceiling() {
+        assert_eq!(
+            from(&[("DGP_AUDIT_RING_SIZE", "5000000")]).audit_ring_size,
+            100_000
+        );
+        assert_eq!(from(&[("DGP_AUDIT_RING_SIZE", "0")]).audit_ring_size, 500);
+        assert_eq!(from(&[("DGP_AUDIT_RING_SIZE", "300")]).audit_ring_size, 300);
     }
 
     /// `0` reads as `1` on every `Floor1` setting: the whole tuning struct

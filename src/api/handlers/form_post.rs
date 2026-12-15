@@ -1189,9 +1189,12 @@ where
                 // Mirror the IAM middleware's PUT-denial audit so operators can see
                 // form-POST 403s in the admin audit ring (not just stdout warns) —
                 // the surface that produced the original hard-to-diagnose prod 403.
-                audit_log_s3(
+                // No verified identity: any anonymous client can cause this entry.
+                crate::audit::audit_log_class(
+                    crate::audit::AuditClass::Traffic,
                     "s3_post_denied",
                     "$form_post",
+                    "",
                     headers,
                     bucket,
                     &head.resolved_key,
@@ -1217,9 +1220,17 @@ where
             rules.refusal(crate::admission::Effect::Write, bucket, &head.resolved_key)
         })
     {
-        audit_log_s3(
+        // A signed form is a record; an unsigned one (open access) is traffic.
+        let class = if auth.user.is_some() {
+            crate::audit::AuditClass::Record
+        } else {
+            crate::audit::AuditClass::Traffic
+        };
+        crate::audit::audit_log_class(
+            class,
             "s3_post_denied",
             "$form_post",
+            "",
             headers,
             bucket,
             &head.resolved_key,

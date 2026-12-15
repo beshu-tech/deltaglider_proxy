@@ -3,7 +3,7 @@
 //! Audit log viewer handler (Wave 11 of the admin UI revamp).
 //!
 //! GET `/_/api/admin/audit?limit=N` returns the last N entries from
-//! the in-memory audit ring (`crate::audit::recent_audit`). Ordering
+//! the two in-memory audit rings (`crate::audit::recent_audit`). Ordering
 //! is newest-first so the GUI can render the list without having to
 //! re-sort.
 //!
@@ -19,7 +19,7 @@ use serde::Deserialize;
 const DEFAULT_LIMIT: usize = 100;
 
 /// The `limit` of an answer: `requested` (default 100) kept within 1 and the
-/// ring size, so a ring above 500 (`DGP_AUDIT_RING_SIZE`) is reachable.
+/// size of both rings together (twice `DGP_AUDIT_RING_SIZE`).
 fn effective_limit(requested: Option<usize>, ring_size: usize) -> usize {
     requested
         .unwrap_or(DEFAULT_LIMIT)
@@ -29,7 +29,7 @@ fn effective_limit(requested: Option<usize>, ring_size: usize) -> usize {
 #[derive(Deserialize)]
 pub struct AuditQuery {
     /// How many of the most-recent entries to return. Clamped to
-    /// `[1, ring size]`. Defaults to 100 when absent.
+    /// `[1, size of both rings]`. Defaults to 100 when absent.
     limit: Option<usize>,
 }
 

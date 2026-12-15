@@ -18,7 +18,7 @@ The audit log also records three events of the S3 path before IAM: `login_failed
 
 If the audit log shows nothing for the failing request, the denial happened somewhere that the audit log does not cover, for example in a request rule. Use tracing to find it.
 
-The audit log is an **in-memory** ring buffer (default 500 entries, `DGP_AUDIT_RING_SIZE` to raise it) that is empty again after every restart. The `limit` of a request can be as large as the ring. The ring size exists only as an environment variable; the YAML file and the admin UI cannot set it. The persistent audit source is stdout. Every `audit_log()` call also emits a `tracing::info!` line. Ship those lines into your log pipeline for retention.
+The audit log is an **in-memory** pair of ring buffers that is empty again after every restart. One ring holds the `record` entries (the actions of verified identities), and the other holds the `traffic` entries (events that an anonymous client can cause, such as a failed login or a public read). A flood of traffic therefore never pushes out a record. Each ring has 500 entries by default; `DGP_AUDIT_RING_SIZE` sets the size of each ring, up to 100000. The `limit` of a request can be as large as both rings together. The ring size exists only as an environment variable; the YAML file and the admin UI cannot set it. The persistent audit source is stdout. Every `audit_log()` call also emits a `tracing::info!` line. Ship those lines into your log pipeline for retention.
 
 ## 2. Trace a synthetic request
 
@@ -83,7 +83,7 @@ The prefix is the same and the outcomes are opposite. For each outcome, the trac
 
 The request rules are only the first step. To see what the IAM policy decides for one user, open the user in **Access → Users** and use **Effective Access**. Pick an action, a bucket, a prefix or key, and optionally a client address, and the page shows whether the user is allowed, and which rule decided: one of the user's own rules, or a rule of a named group.
 
-The page calls the trace endpoint with a `user_id`. The proxy then traces the request as if that user signed it, so the request counts as signed. A `user_id` together with an `Authorization` header or a presigned query answers `400`, because the request would then have two signers. The answer gets an `iam` section, which the live authorization step and the trace compute with the same function:
+The page sends a request to the trace endpoint with a `user_id`. The proxy then traces the request as if that user signed it, so the request counts as signed. A `user_id` together with an `Authorization` header or a presigned query answers `400`, because the request would then have two signers. The answer gets an `iam` section, which the live authorization step and the trace compute with the same function:
 
 ```bash
 curl -b cookies -X POST https://s3.acme.example/_/api/admin/config/trace \

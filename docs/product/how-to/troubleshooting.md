@@ -247,7 +247,7 @@ The audit ring is in memory only. By design, it resets to empty on every restart
 
 For operational (non-audit) logs, such as the rate-limit, S3-error, and replication lines, use **Observability → System logs** for a live, filterable tail without SSH; see [View live logs](view-live-logs.md). For retention, ship the `DGP_LOG_FORMAT=json` stdout stream to your aggregator.
 
-Increase `DGP_AUDIT_RING_SIZE` (default 500) if you want a larger in-memory window for the admin UI view.
+Increase `DGP_AUDIT_RING_SIZE` (default 500, at most 100000) if you want a larger in-memory window for the admin UI view. The value is the size of each of the two rings, `record` and `traffic`.
 
 ## Delta compression not kicking in
 
