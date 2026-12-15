@@ -1239,6 +1239,10 @@ mod bucket_check_cost_tests {
     /// HeadBucket of its own.
     #[test]
     fn lists_check_buckets_through_the_cache() {
+        crate::source_scan::subject::require_defined(
+            "lists_check_buckets_through_the_cache",
+            &["ensure_bucket_on"],
+        );
         let text = std::fs::read_to_string("src/s3_adapter_s3s/list.rs").unwrap();
         let sites: Vec<usize> = crate::source_scan::prod_lines(&text)
             .into_iter()
@@ -1254,6 +1258,10 @@ mod bucket_check_cost_tests {
     /// (`ensure_bucket_on` in bucket.rs, defined in mod.rs).
     #[test]
     fn object_verbs_check_buckets_through_the_cache() {
+        crate::source_scan::subject::require_defined(
+            "object_verbs_check_buckets_through_the_cache",
+            &["ensure_bucket_on"],
+        );
         let mut live = Vec::new();
         for (file, text) in crate::source_scan::prod_sources("src/s3_adapter_s3s") {
             let mut current_fn = String::new();

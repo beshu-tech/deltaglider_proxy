@@ -143,6 +143,10 @@ storage:
 /// client) and HA went silently off with named backends.
 #[test]
 fn effective_backend_rule_has_one_home() {
+    crate::source_scan::subject::require_defined(
+        "effective_backend_rule_has_one_home",
+        &["effective_backend_for_bucket"],
+    );
     let patterns = [
         regex_lite::Regex::new(r"backends\[0\]\.name").unwrap(),
         regex_lite::Regex::new(r"default_backend\.clone\(\)\.(unwrap_or|or_else)").unwrap(),
@@ -180,6 +184,10 @@ fn effective_backend_rule_has_one_home() {
 /// about a backend by name, each the given number of times.
 #[test]
 fn bucket_encryption_rule_has_one_home() {
+    crate::source_scan::subject::require_defined(
+        "bucket_encryption_rule_has_one_home",
+        &["encryption_for_bucket"],
+    );
     let needle = concat!("backend_", "encryption_by_name(");
     let allowed: &[(&str, usize, &str)] = &[
         // The definition and the resolver.
@@ -320,6 +328,10 @@ fn a_duplicate_backend_name_is_refused() {
 /// (and the shorthand expansion): a bare push skips the default pin.
 #[test]
 fn named_backends_are_added_in_one_place() {
+    crate::source_scan::subject::require_defined(
+        "named_backends_are_added_in_one_place",
+        &["add_named_backend"],
+    );
     let needle = concat!(".backends", ".push(");
     let files = crate::source_scan::rust_files("src");
     let test_files = crate::source_scan::out_of_line_test_modules(&files);

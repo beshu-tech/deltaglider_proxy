@@ -92,6 +92,10 @@ fn the_replication_gate_guard_sees_an_import_and_an_alias() {
 /// lister that built a `KeyPage` by hand would copy them and fail.
 #[test]
 fn job_pages_are_made_by_the_one_from_impl() {
+    crate::source_scan::subject::require_defined(
+        "job_pages_are_made_by_the_one_from_impl",
+        &["KeyPage"],
+    );
     use crate::source_scan::{files, root};
     let mut bad = Vec::new();
     let mut scanned = 0;

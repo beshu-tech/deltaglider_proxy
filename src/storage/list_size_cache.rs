@@ -820,6 +820,10 @@ mod tests {
     /// literal builds them from a parsed `!!1` key.
     #[test]
     fn logical_facts_of_is_the_only_constructor_from_metadata() {
+        crate::source_scan::subject::require_defined(
+            "logical_facts_of_is_the_only_constructor_from_metadata",
+            &["LogicalFacts"],
+        );
         use crate::source_scan::{prod_sources, prod_text, read};
         let literal = |text: &str| {
             prod_text(text)

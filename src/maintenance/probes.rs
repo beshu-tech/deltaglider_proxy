@@ -262,6 +262,14 @@ mod tests {
     /// probes above each run a delete at level critical.
     #[test]
     fn the_boot_installs_the_probes_through_one_function() {
+        crate::source_scan::subject::require_defined(
+            "the_boot_installs_the_probes_through_one_function",
+            &[
+                "install",
+                "set_write_refusal_probe",
+                "set_disk_refusal_probe",
+            ],
+        );
         let main = crate::source_scan::read("src/main.rs");
         assert!(main.contains("maintenance::probes::install("));
         assert!(!main.contains("set_write_refusal_probe("));

@@ -716,6 +716,12 @@ mod tests {
     fn store_commits_record_the_counter_before_the_next_await() {
         let src = include_str!("store.rs");
         let production = &src[..src.find("#[cfg(test)]").unwrap()];
+        crate::source_scan::subject::require_text(
+            "store_commits_record_the_counter_before_the_next_await",
+            "src/deltaglider/engine/store.rs",
+            production,
+            COMMITS,
+        );
         let missing: Vec<String> = unrecorded_commits(production)
             .into_iter()
             .map(|i| {
@@ -754,6 +760,10 @@ mod tests {
     /// the other form, and the copy left both forms.
     #[test]
     fn priors_outside_the_engine_are_read_ahead_or_gated() {
+        crate::source_scan::subject::require_defined(
+            "priors_outside_the_engine_are_read_ahead_or_gated",
+            &["CounterPrior", "Present", "Absent"],
+        );
         // Each file builds the prior of a copy into a bucket that its
         // maintenance job holds behind the write gate.
         const GATED: &[&str] = &["src/maintenance/worker.rs", "src/maintenance/migrate.rs"];

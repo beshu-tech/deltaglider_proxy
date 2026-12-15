@@ -189,6 +189,20 @@ fn stored_bodies_are_never_heap_loaded() {
 /// its scope and what it sets; a new caller must be added here.
 #[test]
 fn every_door_that_reads_large_objects_sets_a_spool_scope() {
+    crate::source_scan::subject::require_defined(
+        "every_door_that_reads_large_objects_sets_a_spool_scope",
+        &[
+            "principal_spool_scope",
+            "as_principal",
+            "as_background",
+            "capture_context",
+            "retrieve",
+            "retrieve_stream",
+            "retrieve_stream_fresh",
+            "retrieve_stream_range",
+            "retrieve_range_fresh",
+        ],
+    );
     const DOORS: &[(&str, &str, &str)] = &[
         (
             "src/s3_adapter_s3s/object.rs",
@@ -281,6 +295,16 @@ fn every_door_that_reads_large_objects_sets_a_spool_scope() {
 /// (`retrieve_stream`, `retrieve_stream_range`, `open_object`).
 #[test]
 fn whole_object_reads_are_marked_small() {
+    crate::source_scan::subject::require_defined(
+        "whole_object_reads_are_marked_small",
+        &[
+            "retrieve",
+            "get_object",
+            "get_delta",
+            "get_reference",
+            "get_passthrough",
+        ],
+    );
     // Known unbounded sites, with the reason they stay: (file,
     // offending lines, why). A stale entry fails too.
     const PENDING: &[(&str, usize, &str)] = &[
@@ -512,6 +536,20 @@ fn unproven_engine_writes(fns: &[EngineFn]) -> Vec<String> {
 /// (`guards::auth::admitted_has_one_constructor`).
 #[test]
 fn every_engine_write_takes_an_admission() {
+    crate::source_scan::subject::require_defined(
+        "every_engine_write_takes_an_admission",
+        &[
+            "Admitted",
+            "store",
+            "store_conditional",
+            "lock_object_write",
+            "delete",
+            "delete_batch",
+            "delete_bucket",
+            "rewrite_object_if_unchanged",
+            "rewrite_reference_if_unchanged",
+        ],
+    );
     let mut fns = Vec::new();
     for (rel, text) in crate::source_scan::prod_sources("src/deltaglider/engine") {
         fns.extend(engine_fns(&rel, &text));

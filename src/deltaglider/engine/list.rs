@@ -636,6 +636,10 @@ mod inline_heads_guard {
 
     #[test]
     fn inline_heads_have_few_callers() {
+        crate::source_scan::subject::require_defined(
+            "inline_heads_have_few_callers",
+            &["finish_listed_page", "list_objects_for_client"],
+        );
         const ALLOWED: &[(&str, &str)] = &[
             (
                 "src/deltaglider/engine/list.rs",

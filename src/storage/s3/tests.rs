@@ -1836,6 +1836,10 @@ pub(crate) mod test_support {
     /// come from [`test_scope`].
     #[test]
     fn test_backends_take_a_unique_scope() {
+        crate::source_scan::subject::require_defined(
+            "test_backends_take_a_unique_scope",
+            &["test_scope"],
+        );
         for (file, text) in [
             ("tests.rs", include_str!("tests.rs")),
             ("heal.rs", include_str!("heal.rs")),

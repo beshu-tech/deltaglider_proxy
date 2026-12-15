@@ -1542,6 +1542,10 @@ mod readiness_tests {
 
     #[test]
     fn every_503_site_is_classified_and_every_global_one_has_a_readiness_row() {
+        crate::source_scan::subject::require_defined(
+            "every_503_site_is_classified_and_every_global_one_has_a_readiness_row",
+            &["readiness_verdict"],
+        );
         let sites = refusal_sites();
         assert!(sites.len() > 30, "the scan found the request path");
         let problems = refusal_problems(&sites);

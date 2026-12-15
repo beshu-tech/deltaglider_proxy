@@ -1771,6 +1771,10 @@ mod tests {
     /// `immediate_tx` (rusqlite's `Transaction` rolls back on drop by itself).
     #[test]
     fn hand_written_transactions_go_through_immediate_tx() {
+        crate::source_scan::subject::require_defined(
+            "hand_written_transactions_go_through_immediate_tx",
+            &["immediate_tx"],
+        );
         use crate::source_scan::{prod_sources, prod_text};
         let hits: Vec<String> = prod_sources("src")
             .into_iter()

@@ -371,6 +371,10 @@ mod tests {
     /// and in the `Denied | Gates` arm, after the identity binding.
     #[test]
     fn the_authorization_verdict_is_answered_after_the_identity_is_verified() {
+        crate::source_scan::subject::require_defined(
+            "the_authorization_verdict_is_answered_after_the_identity_is_verified",
+            &["hook_verdict"],
+        );
         let body = crate::source_scan::prod_fn_text("src/api/s3s_hooks.rs", "check");
         let call = body
             .find("hook_verdict(")

@@ -186,6 +186,9 @@ pub(crate) struct PatField {
 
 #[derive(Default)]
 pub(crate) struct Facts {
+    /// Parsed from the real `src/` (not a guard fixture): a name that a guard
+    /// looks up in it must exist (see `subject`).
+    real: bool,
     pub calls: Vec<Call>,
     pub fields: Vec<Field>,
     pub cmps: Vec<Cmp>,
@@ -203,6 +206,14 @@ pub(crate) struct Facts {
 impl Facts {
     /// Every call whose method name, or last path segment, is `name`.
     pub(crate) fn calls_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Call> {
+        if self.real {
+            // The test thread is named after the guard that asks.
+            let guard = std::thread::current()
+                .name()
+                .unwrap_or("a guard")
+                .to_string();
+            super::subject::require_defined(&guard, &[name]);
+        }
         self.calls.iter().filter(move |c| {
             if c.method {
                 c.name == name
@@ -323,7 +334,10 @@ pub(crate) fn src() -> &'static [Source] {
             .into_iter()
             .map(|f| {
                 let text = std::fs::read_to_string(&f).unwrap();
-                parse_as(&super::rel(&f), &text, tests.contains(&f))
+                let mut source = parse_as(&super::rel(&f), &text, tests.contains(&f));
+                source.prod.real = true;
+                source.test.real = true;
+                source
             })
             .collect()
     })

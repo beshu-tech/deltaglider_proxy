@@ -786,6 +786,15 @@ fn engine_error_maps_to_s3s_code() {
 /// (`checksum::ingest_checked`, shared with them).
 #[test]
 fn every_client_body_passes_the_checksum_check() {
+    crate::source_scan::subject::require_defined(
+        "every_client_body_passes_the_checksum_check",
+        &[
+            "ingest_client_body",
+            "ingest_part_body",
+            "decode_aws_chunked",
+            "ingest_checked",
+        ],
+    );
     use crate::source_scan::{files, prod_lines, read, rel};
     let test_files = crate::source_scan::out_of_line_test_modules(&files("src", "rs"));
     let mut offenders = Vec::new();
@@ -839,6 +848,20 @@ fn every_client_body_passes_the_checksum_check() {
 /// take no lock of their own.
 #[test]
 fn client_writes_take_the_object_lock_after_the_body() {
+    crate::source_scan::subject::require_defined(
+        "client_writes_take_the_object_lock_after_the_body",
+        &[
+            "put_object",
+            "ingest_client_body",
+            "copy_through_store",
+            "read_copy_source",
+            "handle_form_post_upload",
+            "ingest_form_file",
+            "store_client_write",
+            "lock_and_check",
+            "lock_object_write",
+        ],
+    );
     for (file, func, ingest) in [
         (
             "src/s3_adapter_s3s/object.rs",

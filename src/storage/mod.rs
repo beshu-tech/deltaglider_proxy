@@ -172,6 +172,10 @@ mod tests {
     /// records progress, and nothing checks that it does.
     #[test]
     fn only_migrate_defers_fsync() {
+        crate::source_scan::subject::require_defined(
+            "only_migrate_defers_fsync",
+            &["with_deferred_fsync"],
+        );
         use crate::source_scan::{prod_sources, prod_text};
         let needle = ["with_deferred_", "fsync("].concat();
         let mut users: Vec<String> = prod_sources("src")

@@ -55,6 +55,19 @@ fn custom_deserializers_carry_their_own_schema() {
 /// authority are the functions named here; a new one fails this test.
 #[test]
 fn a_new_bootstrap_hash_needs_a_bootstrap_authority() {
+    crate::source_scan::subject::require_defined(
+        "a_new_bootstrap_hash_needs_a_bootstrap_authority",
+        &[
+            "install_bootstrap_hash",
+            "change_password",
+            "apply_secrets",
+            "roll_back",
+            "prove_current_password",
+            "of_request",
+            "import_backup",
+            "BootstrapAuthority",
+        ],
+    );
     const PW: &str = "src/api/admin/config/password.rs";
     const BK: &str = "src/api/admin/backup.rs";
     // (what the line calls, [(file, function)])
@@ -107,6 +120,19 @@ fn a_new_bootstrap_hash_needs_a_bootstrap_authority() {
 /// functions hand admin text to it. No admin file expands text itself.
 #[test]
 fn admin_text_meets_env_references_only_through_the_judge() {
+    crate::source_scan::subject::require_defined(
+        "admin_text_meets_env_references_only_through_the_judge",
+        &[
+            "admit_document",
+            "parse_and_validate_yaml",
+            "hydrate_restore_doc",
+            "admit_section_body",
+            "section_write",
+            "expand_env_vars",
+            "expand_env_with",
+            "expand_env_doc_with",
+        ],
+    );
     const DOC: &str = "src/api/admin/config/document_level.rs";
     const SEC: &str = "src/api/admin/config/section_level.rs";
     const BK: &str = "src/api/admin/backup.rs";
@@ -163,6 +189,16 @@ fn admin_text_meets_env_references_only_through_the_judge() {
 /// transition gate and the config-write pipeline.
 #[test]
 fn the_frozen_set_is_made_at_load_and_judged_by_every_writer() {
+    crate::source_scan::subject::require_defined(
+        "the_frozen_set_is_made_at_load_and_judged_by_every_writer",
+        &[
+            "Frozen",
+            "record",
+            "frozen_check",
+            "MaskedView",
+            "build_over_masked_frozen",
+        ],
+    );
     let mut makers = Vec::new();
     for (rel, text) in crate::source_scan::prod_sources("src") {
         let prod = crate::source_scan::prod_text(&text);
@@ -207,21 +243,22 @@ fn the_frozen_set_is_made_at_load_and_judged_by_every_writer() {
     }
 }
 
-/// The authority cannot be forged: its field and its constructors are
-/// private to `password.rs`, and the password check runs inside it.
+/// The authority cannot be forged. The field is private to `password.rs`
+/// (`BootstrapAuthority(())`) and so is `from_session_method`, so the compiler
+/// refuses a construction anywhere else. What the compiler cannot see is a
+/// new PUBLIC constructor in the module itself, and the password check that
+/// the proof stands for.
 #[test]
 fn the_bootstrap_authority_is_made_only_in_its_own_module() {
-    for (rel, text) in crate::source_scan::prod_sources("src") {
-        if rel == "src/api/admin/config/password.rs" {
-            continue;
-        }
-        let prod = crate::source_scan::prod_text(&text);
-        assert!(
-            !prod.contains("BootstrapAuthority(") && !prod.contains("from_session_method"),
-            "{rel} makes a BootstrapAuthority"
-        );
-    }
+    crate::source_scan::subject::require_defined(
+        "the_bootstrap_authority_is_made_only_in_its_own_module",
+        &["BootstrapAuthority", "prove_current_password"],
+    );
     let own = crate::source_scan::prod_text(include_str!("../api/admin/config/password.rs"));
+    assert!(
+        own.contains("pub(crate) struct BootstrapAuthority(());"),
+        "the authority must keep its private field"
+    );
     assert!(
         !own.contains("pub(crate) fn from_") && !own.contains("pub fn from_"),
         "a public constructor of BootstrapAuthority"

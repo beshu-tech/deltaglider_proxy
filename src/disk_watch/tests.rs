@@ -718,6 +718,10 @@ fn the_reference_page_lists_every_disk_gauge() {
 /// `/_/ready` does not read the disk level: a full disk still serves reads.
 #[test]
 fn readiness_does_not_read_the_disk_level() {
+    crate::source_scan::subject::require_defined(
+        "readiness_does_not_read_the_disk_level",
+        &["disk_watch"],
+    );
     let status = crate::source_scan::read("src/api/handlers/status.rs");
     let ready = status
         .split("#[cfg(test)]")
@@ -1512,6 +1516,10 @@ fn a_timed_out_role_keeps_its_verdict_in_the_monitor() {
 /// The timeout is a setting, and the source says what the comment says.
 #[test]
 fn the_monitor_uses_the_timed_probe() {
+    crate::source_scan::subject::require_defined(
+        "the_monitor_uses_the_timed_probe",
+        &["spawn_disk_monitor", "TimedProbe"],
+    );
     let startup = crate::source_scan::read("src/startup.rs");
     let spawn = startup
         .split("pub async fn spawn_disk_monitor")

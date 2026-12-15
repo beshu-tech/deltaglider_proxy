@@ -505,6 +505,10 @@ fn test_ci_requires_minio_wherever_it_starts_it() {
 /// the silent skip; only the two helpers may call `geteuid`.
 #[test]
 fn test_mode_bit_fault_tests_skip_through_root_skip() {
+    crate::source_scan::subject::require_defined(
+        "test_mode_bit_fault_tests_skip_through_root_skip",
+        &["root_skip"],
+    );
     let geteuid = ["get", "euid("].concat();
     let helpers = ["src/test_root.rs", "tests/common/server.rs"];
     let denies =
@@ -694,6 +698,10 @@ fn log_capture_goes_through_the_one_helper() {
 /// file work fails on a slow or loaded host, and passes a short wait.
 #[test]
 fn spool_budget_waits_are_proved_by_the_queue_not_a_deadline() {
+    crate::source_scan::subject::require_defined(
+        "spool_budget_waits_are_proved_by_the_queue_not_a_deadline",
+        &["without_waiting"],
+    );
     let mut offenders = Vec::new();
     for path in rust_files("src") {
         let rel = rel_path(&path);

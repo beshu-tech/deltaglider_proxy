@@ -279,6 +279,10 @@ fn spool_acquiring_functions() -> Vec<(String, String)> {
 /// `SpoolWriteAdmission`.)
 #[test]
 fn every_spool_acquisition_is_classified() {
+    crate::source_scan::subject::require_defined(
+        "every_spool_acquisition_is_classified",
+        &["admit_new_spool_write"],
+    );
     let found = spool_acquiring_functions();
     let mut problems = Vec::new();
     for (file, name) in &found {
@@ -332,6 +336,18 @@ fn every_spool_acquisition_is_classified() {
 /// ungated acquire (reads, small codec sources) takes none.
 #[test]
 fn the_gated_acquire_wrappers_take_the_admission() {
+    crate::source_scan::subject::require_defined(
+        "the_gated_acquire_wrappers_take_the_admission",
+        &[
+            "spool_acquire",
+            "spool_acquire_now",
+            "spool_acquire_beside",
+            "spool_acquire_beside_mib",
+            "spool_acquire_pair_beside",
+            "SpoolWriteAdmission",
+            "spool_acquire_ungated",
+        ],
+    );
     let file = "src/deltaglider/engine/resources.rs";
     for name in [
         "spool_acquire",
@@ -364,6 +380,10 @@ const READ_FILES: &[&str] = &["src/deltaglider/engine/retrieve.rs"];
 /// the router scope stay as the share needs them.
 #[test]
 fn spool_response_streams_are_made_in_one_charging_function() {
+    crate::source_scan::subject::require_defined(
+        "spool_response_streams_are_made_in_one_charging_function",
+        &["stream_spool", "charge_stream", "principal_spool_scope"],
+    );
     let text = crate::source_scan::read("src/deltaglider/engine/retrieve.rs");
     let code = &text[..text.find("#[cfg(test)]").unwrap_or(text.len())];
     assert_eq!(
@@ -391,6 +411,16 @@ fn spool_response_streams_are_made_in_one_charging_function() {
 /// `move_gates`; the kinds: `the_admin_entry_checks_name_the_kind_of_their_write`).
 #[test]
 fn every_storing_verb_asks_the_store_gate_and_no_delete_does() {
+    crate::source_scan::subject::require_defined(
+        "every_storing_verb_asks_the_store_gate_and_no_delete_does",
+        &[
+            "upload_part_copy",
+            "create_multipart_upload",
+            "upload_part",
+            "check_client_store_allowed",
+            "start_transfer_job",
+        ],
+    );
     // A verb that stores through the engine (PutObject, CopyObject, Complete,
     // form POST, a copy-job page) needs a Store permit there (`ObjectWriteGuard::gate`);
     // these verbs write relay files before any engine store.
@@ -603,6 +633,16 @@ async fn a_download_over_the_principal_share_is_refused_at_once_and_a_write_is_n
 /// guard methods of `locking::reference_writes`) also drops the kept file.
 #[test]
 fn every_reference_write_forgets_the_kept_file() {
+    crate::source_scan::subject::require_defined(
+        "every_reference_write_forgets_the_kept_file",
+        &[
+            "put_reference",
+            "put_reference_from_file",
+            "delete_reference",
+            "rewrite_reference_if",
+            "forget_reference_files",
+        ],
+    );
     const WRITES: &[&str] = &[
         "put_reference",
         "put_reference_from_file",

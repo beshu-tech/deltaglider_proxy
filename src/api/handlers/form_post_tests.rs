@@ -968,6 +968,10 @@ async fn the_form_length_is_judged_before_a_byte_is_read() {
 /// `max_object_size`, before it checked the signature.)
 #[test]
 fn request_bodies_are_never_collected_whole() {
+    crate::source_scan::subject::require_defined(
+        "request_bodies_are_never_collected_whole",
+        &["REWRITE_BODY_CAP"],
+    );
     let mut offenders = Vec::new();
     for (file, text) in crate::source_scan::prod_sources("src/api") {
         for (n, line) in crate::source_scan::prod_lines(&text) {
@@ -984,6 +988,7 @@ fn request_bodies_are_never_collected_whole() {
 /// file only through `ingest_form_file`.
 #[test]
 fn no_form_part_is_read_whole() {
+    crate::source_scan::subject::require_defined("no_form_part_is_read_whole", &["read_form_head"]);
     let text =
         crate::source_scan::prod_text(&crate::source_scan::read("src/api/handlers/form_post.rs"));
     for whole in [".bytes().await", ".text().await", "body::to_bytes("] {
@@ -1004,6 +1009,23 @@ fn no_form_part_is_read_whole() {
 /// gate), the quota on its permit, and only then ingests the file, once.
 #[test]
 fn the_file_is_ingested_only_after_the_signature_and_the_policy() {
+    crate::source_scan::subject::require_defined(
+        "the_file_is_ingested_only_after_the_signature_and_the_policy",
+        &[
+            "handle_form_post_upload",
+            "form_body_len",
+            "read_form_head",
+            "authenticate_form_post",
+            "check_client_store_allowed",
+            "check_verified_request",
+            "ensure_bucket_exists",
+            "reserve_bytes",
+            "ingest_form_file",
+            "check_file_len",
+            "ignore_trailing_fields",
+            "store_client_write",
+        ],
+    );
     let file = "src/api/handlers/form_post.rs";
     let body = crate::source_scan::prod_fn_text(file, "handle_form_post_upload");
     let at = |needle: &str| {

@@ -1308,6 +1308,10 @@ mod backend_tests {
     /// backend root (`new`) and `create_bucket` may call it.
     #[test]
     fn only_new_and_create_bucket_call_create_dir_all() {
+        crate::source_scan::subject::require_defined(
+            "only_new_and_create_bucket_call_create_dir_all",
+            &["ensure_dir"],
+        );
         let prod = [
             crate::source_scan::prod_text(include_str!("mod.rs")),
             crate::source_scan::prod_text(include_str!("write.rs")),

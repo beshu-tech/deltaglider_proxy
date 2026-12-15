@@ -2647,6 +2647,18 @@ mod tests {
     /// pod), and an exit in the re-probe would skip the drain.
     #[test]
     fn only_settle_coordination_exits_the_process_on_a_coordination_verdict() {
+        crate::source_scan::subject::require_defined(
+            "only_settle_coordination_exits_the_process_on_a_coordination_verdict",
+            &[
+                "settle_coordination",
+                "exit_with_boot_error",
+                "validate_coordination_once",
+                "build_coordination_lease",
+                "build_reference_lock",
+                "build_encryption_witness",
+                "init_config_sync",
+            ],
+        );
         let startup = include_str!("startup.rs");
         let from = startup
             .find("// ---- coordination boot (guarded) ----")

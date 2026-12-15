@@ -192,6 +192,10 @@ mod tests {
     /// does its own work under it.
     #[test]
     fn single_flights_use_the_shared_primitive() {
+        crate::source_scan::subject::require_defined(
+            "single_flights_use_the_shared_primitive",
+            &["SingleFlight"],
+        );
         const ONCE_CELL_ALLOWED: &[&str] = &["src/single_flight.rs", "src/lifecycle/worker.rs"];
         const MUTEX_MAP_ALLOWED: &[&str] = &["src/deltaglider/engine/locking.rs"];
         let mut offenders = Vec::new();

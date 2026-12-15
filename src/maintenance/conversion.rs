@@ -938,6 +938,10 @@ mod tests {
     /// scanned the whole bucket: the order of the checks in `start_at_boot`.
     #[test]
     fn the_boot_opens_a_window_only_after_the_record_and_a_whole_scan() {
+        crate::source_scan::subject::require_defined(
+            "the_boot_opens_a_window_only_after_the_record_and_a_whole_scan",
+            &["open_window", "encrypts_recorded", "ScanScope", "Whole"],
+        );
         let text = include_str!("conversion.rs");
         let body = &text[text.find("pub async fn start_at_boot(").unwrap()..];
         let body = &body[..body.find("\n/// One re-encrypt job to queue").unwrap()];

@@ -2751,6 +2751,15 @@ mod tests {
     /// `probes::backend_store_refusal`.
     #[test]
     fn only_the_job_steps_that_store_bytes_ask_the_disk() {
+        crate::source_scan::subject::require_defined(
+            "only_the_job_steps_that_store_bytes_ask_the_disk",
+            &[
+                "refused",
+                "backend_store_refusal",
+                "transient_key",
+                "WRITES_BYTES",
+            ],
+        );
         const { assert!(<Reencrypt<'static> as ObjectVisitor>::WRITES_BYTES) };
         const { assert!(!<super::super::backfill::Backfill<'static> as ObjectVisitor>::WRITES_BYTES) };
         let worker =
@@ -2778,6 +2787,10 @@ mod tests {
     /// use, so a refused object would be failed instead of deferred.
     #[test]
     fn nothing_but_the_spool_reads_the_disk_level_alone() {
+        crate::source_scan::subject::require_defined(
+            "nothing_but_the_spool_reads_the_disk_level_alone",
+            &["write_refusal", "refusal", "gate"],
+        );
         for file in crate::source_scan::rust_files("src") {
             let rel = crate::source_scan::rel(&file);
             if rel == "src/disk_watch.rs"

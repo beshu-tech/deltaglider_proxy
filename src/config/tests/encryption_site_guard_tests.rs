@@ -9,6 +9,16 @@
 /// here until the visitor covers it.
 #[test]
 fn every_encryption_site_goes_through_the_visitor() {
+    crate::source_scan::subject::require_defined(
+        "every_encryption_site_goes_through_the_visitor",
+        &[
+            "NamedBackendConfig",
+            "BucketPolicyConfig",
+            "CreateBucketOnBackendRequest",
+            "harvest",
+            "hydrate",
+        ],
+    );
     use crate::source_scan::prod_lines;
     // (file, enclosing type, field): the backend entry and the bucket policy.
     let known: &[(&str, &str, &str)] = &[
@@ -98,6 +108,10 @@ fn every_encryption_site_goes_through_the_visitor() {
 /// preserve step keeps its hex-validity filter, which resolves nothing).
 #[test]
 fn key_ids_have_one_resolver() {
+    crate::source_scan::subject::require_defined(
+        "key_ids_have_one_resolver",
+        &["fingerprint_label"],
+    );
     use crate::source_scan::{prod_lines, rel, rust_files};
     let allowed: &[(&str, &str, usize)] = &[
         ("src/config/keys.rs", "fingerprint_label(", 1),

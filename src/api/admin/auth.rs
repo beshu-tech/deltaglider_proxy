@@ -85,7 +85,13 @@ where
 
 /// Constant-time secret check + `enabled` gate for IAM index users.
 /// Shared by `login-as`, `browser-session-connect`, and `POST /api/iam/identity`.
-pub(crate) fn iam_user_secret_valid(user: &IamUser, secret_access_key: &str) -> bool {
+/// It takes the caller's rate-limit guard as proof: a secret check with no
+/// lockout does not compile.
+pub(crate) fn iam_user_secret_valid(
+    _guard: &crate::rate_limiter::RateLimitGuard<'_>,
+    user: &IamUser,
+    secret_access_key: &str,
+) -> bool {
     if !user.enabled {
         return false;
     }
@@ -903,7 +909,7 @@ pub async fn resolve_iam_identity(
         return Err(StatusCode::FORBIDDEN.into());
     };
 
-    if !iam_user_secret_valid(&user, &body.secret_access_key) {
+    if !iam_user_secret_valid(&guard, &user, &body.secret_access_key) {
         guard.record_failure();
         return Err(StatusCode::FORBIDDEN.into());
     }
@@ -1072,7 +1078,7 @@ pub async fn login_as(
         }
     };
 
-    if !iam_user_secret_valid(user, &body.secret_access_key) {
+    if !iam_user_secret_valid(&guard, user, &body.secret_access_key) {
         guard.record_failure();
         tracing::warn!(
             "Failed login-as attempt from {} (secret mismatch or disabled '{}')",
@@ -1181,7 +1187,7 @@ pub async fn browser_session_connect(
         return Err(StatusCode::FORBIDDEN.into());
     };
 
-    if !iam_user_secret_valid(user, secret_access_key) {
+    if !iam_user_secret_valid(&guard, user, secret_access_key) {
         guard.record_failure();
         tracing::warn!(
             "Failed browser-session-connect from {} (secret mismatch or disabled '{}')",

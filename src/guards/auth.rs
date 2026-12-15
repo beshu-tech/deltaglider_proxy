@@ -426,12 +426,22 @@ fn the_proven_secret_guard_needs_the_checks_in_the_same_fn() {
 }
 
 /// E10/F8: an HTTP handler that checks a secret (`bcrypt::verify`,
-/// `iam_user_secret_valid`, `probe_key`) enters a `RateLimitGuard`
-/// BEFORE the check, in the same fn. A new password oracle without a
-/// lockout fails here. The check fns themselves are not handlers.
+/// `probe_key`) enters a `RateLimitGuard` BEFORE the check, in the same fn.
+/// A new password oracle without a lockout fails here. The check fns
+/// themselves are not handlers. `iam_user_secret_valid` is no longer in this
+/// list: it takes `&RateLimitGuard`, so the compiler refuses a call without one.
 #[test]
 fn every_secret_check_in_a_handler_enters_a_rate_limit_guard_first() {
-    let checks = ["bcrypt::verify(", "iam_user_secret_valid(", "probe_key("];
+    crate::source_scan::subject::require_defined(
+        "every_secret_check_in_a_handler_enters_a_rate_limit_guard_first",
+        &[
+            "iam_user_secret_valid",
+            "probe_key",
+            "RateLimitGuard",
+            "enter",
+        ],
+    );
+    let checks = ["bcrypt::verify(", "probe_key("];
     let mut sites = 0;
     for (file, text) in crate::source_scan::prod_sources("src/api") {
         let prod = crate::source_scan::prod_text(&text);
@@ -451,7 +461,7 @@ fn every_secret_check_in_a_handler_enters_a_rate_limit_guard_first() {
             }
         }
     }
-    assert!(sites >= 6, "the scan found the secret checks ({sites})");
+    assert!(sites >= 3, "the scan found the secret checks ({sites})");
 }
 
 /// E10/F35: `triggered_by` is a display label (a user name, an OIDC name
@@ -459,6 +469,10 @@ fn every_secret_check_in_a_handler_enters_a_rate_limit_guard_first() {
 /// they compare the stored principal (`maintenance::principal::may_cancel`).
 #[test]
 fn no_handler_authorises_by_a_display_name() {
+    crate::source_scan::subject::require_defined(
+        "no_handler_authorises_by_a_display_name",
+        &["triggered_by"],
+    );
     let mut offenders = Vec::new();
     for (file, text) in crate::source_scan::prod_sources("src/api") {
         let prod = crate::source_scan::prod_text(&text);
@@ -906,6 +920,10 @@ fn production_text(rel: &str) -> String {
 /// write cannot slip in through the lenient rule.
 #[test]
 fn client_entry_points_use_the_client_write_gate() {
+    crate::source_scan::subject::require_defined(
+        "client_entry_points_use_the_client_write_gate",
+        &["WriteOrigin", "Job", "Client"],
+    );
     for rel in CLIENT_WRITE_FILES {
         let text = production_text(rel);
         assert!(

@@ -463,6 +463,14 @@ mod tests {
     /// anywhere in `src/` fails here.
     #[test]
     fn only_install_bootstrap_hash_writes_the_live_hash() {
+        crate::source_scan::subject::require_defined(
+            "only_install_bootstrap_hash_writes_the_live_hash",
+            &[
+                "ensure_bootstrap_password_hash",
+                "install_bootstrap_hash",
+                "revoke_bootstrap_except",
+            ],
+        );
         const BOOT: [(&str, &str); 2] = [
             ("src/config/mod.rs", "ensure_bootstrap_password_hash"),
             ("src/main.rs", "main"),

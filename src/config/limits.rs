@@ -1993,6 +1993,14 @@ mod tests {
     /// `derive_limits`.
     #[test]
     fn the_spool_budget_has_one_rule() {
+        crate::source_scan::subject::require_defined(
+            "the_spool_budget_has_one_rule",
+            &[
+                "derive_limits",
+                "default_per_upload",
+                "default_total_multipart",
+            ],
+        );
         let spool = include_str!("../deltaglider/spool.rs");
         let code = &spool[..spool.find("#[cfg(test)]").unwrap()];
         assert!(

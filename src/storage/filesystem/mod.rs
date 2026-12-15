@@ -2796,6 +2796,10 @@ mod reserved_name_tests {
     /// a wrapper forward it: every backend that wraps or routes does it here.
     #[test]
     fn wrappers_forward_the_new_key_refusal() {
+        crate::source_scan::subject::require_defined(
+            "wrappers_forward_the_new_key_refusal",
+            &["new_key_refusal"],
+        );
         for (name, src) in [
             ("routing", include_str!("../routing.rs")),
             ("encrypting", include_str!("../encrypting/mod.rs")),

@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 /// The `syn` view of the sources (`src/source_scan/ast.rs`).
 pub(crate) mod ast;
 
+/// The check that a guard's subject still exists (`src/source_scan/subject.rs`).
+pub(crate) mod subject;
+
 /// The crate root (`CARGO_MANIFEST_DIR`).
 pub(crate) fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))

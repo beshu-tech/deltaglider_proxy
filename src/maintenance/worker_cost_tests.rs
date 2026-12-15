@@ -432,6 +432,10 @@ async fn a_rewrite_without_a_counter_sends_no_delete() {
 /// already knows.
 #[test]
 fn maintenance_jobs_reuse_their_reads() {
+    crate::source_scan::subject::require_defined(
+        "maintenance_jobs_reuse_their_reads",
+        &["copy_object_with_retries", "copy_object_from"],
+    );
     let mut sites = Vec::new();
     for (file, text) in crate::source_scan::prod_sources("src/maintenance") {
         // `#[path]` test modules (this file) are not prod code.

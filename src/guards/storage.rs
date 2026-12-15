@@ -596,6 +596,10 @@ fn file_bodies_go_through_the_multipart_switch() {
 /// without them is listed in `EXEMPT` with its reason.
 #[test]
 fn size_dependent_requests_carry_their_own_timeouts() {
+    crate::source_scan::subject::require_defined(
+        "size_dependent_requests_carry_their_own_timeouts",
+        &["upload_config", "part_config", "complete_config"],
+    );
     const OPS: [&str; 5] = [
         "put_object",
         "upload_part",

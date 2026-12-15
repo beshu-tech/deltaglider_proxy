@@ -581,6 +581,10 @@ mod tests {
     /// `read_dir` in these functions brings the O(directory) memory back.
     #[test]
     fn listing_code_never_collects_a_read_dir() {
+        crate::source_scan::subject::require_defined(
+            "listing_code_never_collects_a_read_dir",
+            &["read_chunk", "SortedDir", "bulk_walk_recursive"],
+        );
         let scan_src = include_str!("scan.rs");
         let read_chunk = body_of(scan_src, "read_chunk", "");
         assert!(read_chunk.contains("Smallest::new"), "{read_chunk}");

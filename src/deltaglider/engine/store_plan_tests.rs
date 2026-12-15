@@ -517,6 +517,10 @@ fn no_delta_hint_is_true_in_any_case_only() {
 /// `FileMetadata::set_user_metadata`, which drops the store hints.
 #[test]
 fn store_pipeline_sets_user_metadata_through_the_hint_filter() {
+    crate::source_scan::subject::require_defined(
+        "store_pipeline_sets_user_metadata_through_the_hint_filter",
+        &["set_user_metadata", "user_metadata"],
+    );
     let src = include_str!("store.rs");
     let production = src.split("#[cfg(test)]").next().unwrap();
     assert!(

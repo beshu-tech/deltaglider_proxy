@@ -948,6 +948,10 @@ storage:
     /// would not see the variable.
     #[test]
     fn override_code_reads_the_environment_only_through_the_lookup() {
+        crate::source_scan::subject::require_defined(
+            "override_code_reads_the_environment_only_through_the_lookup",
+            &["apply_env_overrides_with", "apply_backend_encryption_env"],
+        );
         let src = include_str!("mod.rs");
         for (start, close) in [
             ("pub(crate) fn apply_env_overrides_with(", "\n    }\n"),

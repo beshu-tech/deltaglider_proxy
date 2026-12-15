@@ -1022,6 +1022,10 @@ mod one_retry_layer_tests {
     /// request.
     #[test]
     fn s3_backend_retries_only_the_unidentified_400() {
+        crate::source_scan::subject::require_defined(
+            "s3_backend_retries_only_the_unidentified_400",
+            &["is_unidentified_400"],
+        );
         let mut offenders = Vec::new();
         for (rel, text) in crate::source_scan::prod_sources("src/storage/s3") {
             if rel.ends_with("/body.rs") || rel.ends_with("/tests.rs") {

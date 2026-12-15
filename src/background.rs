@@ -461,6 +461,10 @@ mod supervisor_tests {
     /// `tokio::spawn` there dies for good on its first panic.
     #[test]
     fn the_binary_spawns_background_loops_supervised() {
+        crate::source_scan::subject::require_defined(
+            "the_binary_spawns_background_loops_supervised",
+            &["spawn_supervised"],
+        );
         // (file, the line after the spawn, why it may stay bare)
         const EXEMPT: &[(&str, &str, &str)] = &[
             (

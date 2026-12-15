@@ -31,6 +31,10 @@ fn globset_is_named_only_by_the_selector_and_admission() {
 /// one, `.dg` in another).
 #[test]
 fn one_definition_of_a_user_object() {
+    crate::source_scan::subject::require_defined(
+        "one_definition_of_a_user_object",
+        &["is_user_object_key"],
+    );
     let mut defs = Vec::new();
     for (rel, text) in crate::source_scan::prod_sources("src") {
         let prod = crate::source_scan::prod_text(&text);

@@ -468,6 +468,10 @@ mod tests {
     /// comes from `body_span` (Content-Range first) or from a HEAD.
     #[test]
     fn a_missing_content_length_is_never_read_as_zero() {
+        crate::source_scan::subject::require_defined(
+            "a_missing_content_length_is_never_read_as_zero",
+            &["body_span"],
+        );
         let mut sites = Vec::new();
         for entry in std::fs::read_dir("src/storage/s3").unwrap() {
             let path = entry.unwrap().path();

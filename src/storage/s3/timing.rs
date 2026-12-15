@@ -931,6 +931,10 @@ mod tests {
     /// health probe client) keeps the timer.
     #[test]
     fn every_s3_client_is_built_by_the_request_timer() {
+        crate::source_scan::subject::require_defined(
+            "every_s3_client_is_built_by_the_request_timer",
+            &["RequestTimer"],
+        );
         let needles = ["Client::from_conf(", "s3::Client::new("];
         let mut offenders = Vec::new();
         for (file, text) in crate::source_scan::prod_sources("src") {

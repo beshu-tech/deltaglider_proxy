@@ -603,6 +603,10 @@ async fn encrypted_filesystem_reads_in_one_open() {
 /// (CopyObject reads its source in `copy.rs`; the copy plan moves it.)
 #[test]
 fn the_get_verb_opens_the_object_with_its_metadata() {
+    crate::source_scan::subject::require_defined(
+        "the_get_verb_opens_the_object_with_its_metadata",
+        &["retrieve_stream"],
+    );
     let text = std::fs::read_to_string("src/s3_adapter_s3s/object.rs").unwrap();
     let sites: Vec<usize> = crate::source_scan::prod_lines(&text)
         .into_iter()

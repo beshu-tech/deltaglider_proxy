@@ -1490,6 +1490,10 @@ mod tests {
     /// matcher on text that a request carries.
     #[test]
     fn the_compiled_evaluator_never_calls_the_recursive_matcher() {
+        crate::source_scan::subject::require_defined(
+            "the_compiled_evaluator_never_calls_the_recursive_matcher",
+            &["wildcard_match"],
+        );
         let source = include_str!("compiled.rs");
         let production: String = source
             .split("#[cfg(test)]")

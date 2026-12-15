@@ -11,6 +11,16 @@
 /// it (a coordination probe, a backend write) turns this red.
 #[test]
 fn the_environment_is_claimed_before_the_first_worker_spawns() {
+    crate::source_scan::subject::require_defined(
+        "the_environment_is_claimed_before_the_first_worker_spawns",
+        &[
+            "async_main",
+            "claim_environment",
+            "claim_shared",
+            "bind_listener",
+            "init_tls",
+        ],
+    );
     let main = include_str!("../main.rs");
     let body = &main[main.find("async fn async_main").expect("async_main")..];
     let body = &body[..body.find("\nfn ").unwrap_or(body.len())];
@@ -101,6 +111,10 @@ fn the_runtime_never_waits_for_blocking_tasks_without_a_bound() {
 /// who is stale; `.dg-tmp.` is made by one function (`internal_temp_in`).
 #[test]
 fn the_boot_sweeps_stale_temp_files_in_the_background() {
+    crate::source_scan::subject::require_defined(
+        "the_boot_sweeps_stale_temp_files_in_the_background",
+        &["spawn_stale_temp_sweeps", "sweep_stale_temp_files"],
+    );
     let main = include_str!("../main.rs");
     let startup = include_str!("../startup.rs");
     assert!(

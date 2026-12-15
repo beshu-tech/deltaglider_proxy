@@ -1220,9 +1220,23 @@ mod transition_order_tests {
     /// `TransitionReport::discovery`.
     #[test]
     fn the_transition_runs_no_oidc_discovery() {
+        crate::source_scan::subject::require_defined(
+            "the_transition_runs_no_oidc_discovery",
+            &[
+                "spawn_discovery",
+                "discover_providers",
+                "rebuild_external_auth",
+                "publish_provider_set",
+            ],
+        );
         let src = include_str!("transition.rs");
         let prod = src.split("#[cfg(test)]").next().unwrap();
-        for call in ["discover_all", "rebuild_external_auth(", ".run().await"] {
+        for call in [
+            "spawn_discovery(",
+            "discover_providers(",
+            "rebuild_external_auth(",
+            ".run().await",
+        ] {
             assert!(!prod.contains(call), "transition.rs calls {call}");
         }
         assert!(prod.contains("publish_provider_set("));
@@ -1232,6 +1246,15 @@ mod transition_order_tests {
     /// reconcile committed, nothing returns `Err`.
     #[test]
     fn commit_iam_fails_only_before_its_first_write() {
+        crate::source_scan::subject::require_defined(
+            "commit_iam_fails_only_before_its_first_write",
+            &[
+                "commit_iam",
+                "config_lockout_refusal",
+                "reconcile_declarative_iam",
+                "rebuild_iam_index_declarative",
+            ],
+        );
         let body = fn_body(concat!("async fn ", "commit_iam("));
         let lockout = body
             .find("config_lockout_refusal(")

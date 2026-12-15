@@ -2485,6 +2485,10 @@ mod tests {
         /// lets copies into a held bucket.
         #[test]
         fn the_admin_entry_checks_name_the_kind_of_their_write() {
+            crate::source_scan::subject::require_defined(
+                "the_admin_entry_checks_name_the_kind_of_their_write",
+                &["copy_gates", "admit_admin"],
+            );
             let flat = |f: &str| -> String {
                 crate::source_scan::prod_fn_text("src/api/admin/objects.rs", f)
                     .split_whitespace()

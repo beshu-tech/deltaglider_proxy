@@ -2477,6 +2477,10 @@ mod delegated_cost_tests {
     /// the first page again.
     #[test]
     fn every_token_loop_stops_without_a_token() {
+        crate::source_scan::subject::require_defined(
+            "every_token_loop_stops_without_a_token",
+            &["truncated_without_token"],
+        );
         for (file, text) in crate::source_scan::prod_sources("src/storage/s3") {
             let lines: Vec<(usize, &str)> = crate::source_scan::prod_lines(&text);
             for (i, (n, line)) in lines.iter().enumerate() {

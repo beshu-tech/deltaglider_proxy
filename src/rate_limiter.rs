@@ -1691,6 +1691,10 @@ mod tests {
     /// `security::peer_bucket`, and nothing masks an IPv6 address on its own.
     #[test]
     fn every_per_peer_count_uses_the_one_bucket_rule() {
+        crate::source_scan::subject::require_defined(
+            "every_per_peer_count_uses_the_one_bucket_rule",
+            &["peer_bucket"],
+        );
         for (name, text) in [
             ("serve.rs", include_str!("serve.rs")),
             ("rate_limiter.rs", include_str!("rate_limiter.rs")),

@@ -14,6 +14,17 @@
 /// with key text in the URL must be added here.
 #[test]
 fn every_s3_text_input_is_length_checked() {
+    crate::source_scan::subject::require_defined(
+        "every_s3_text_input_is_length_checked",
+        &[
+            "read_form_head",
+            "check_key",
+            "input_limits_middleware",
+            "check_request",
+            "check_target",
+            "admission_middleware",
+        ],
+    );
     for (file, function, call) in [
         (
             "src/api/handlers/form_post.rs",
@@ -268,6 +279,10 @@ fn the_audit_guard_sees_a_far_binding_and_an_inline_map() {
 /// is an error, never a default client.
 #[test]
 fn outbound_http_clients_come_from_the_one_guarded_builder() {
+    crate::source_scan::subject::require_defined(
+        "outbound_http_clients_come_from_the_one_guarded_builder",
+        &["guarded_reqwest_builder"],
+    );
     // Clients that no operator-supplied URL reaches, with the reason.
     const UNGUARDED: [(&str, &str); 1] = [(
         "src/cli/config.rs",
