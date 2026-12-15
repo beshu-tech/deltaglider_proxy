@@ -17,7 +17,7 @@ use crate::iam::{Group, IamIndex, IamState, IamUser};
 use crate::rate_limiter;
 use crate::session::{AuthMethod, S3SessionCredentials, SessionKind, SessionStore};
 
-use super::{audit_log, AdminError, AdminState};
+use super::{audit_log_traffic, AdminError, AdminState};
 
 /// Marker type inserted by [`require_admin_gui_session`] into request extensions.
 /// Handlers that must never run under a browser-lift session take
@@ -417,11 +417,17 @@ pub(super) fn mint_session(
 ) -> String {
     drop_prior_session(state, headers);
     let (action, user, target) = login_audit_fields(&auth_method, user_name);
+    // Open access has no identity: any client can mint this session at will.
+    let class = if matches!(auth_method, AuthMethod::OpenLift) {
+        crate::audit::AuditClass::Traffic
+    } else {
+        crate::audit::AuditClass::Record
+    };
     let token =
         state
             .sessions
             .create_session(request_client_ip(headers, connect_info), auth_method, kind);
-    audit_log(action, &user, &target, headers);
+    crate::audit::audit_log_class(class, action, &user, &target, headers, "", "");
     token
 }
 
@@ -651,7 +657,7 @@ pub async fn login(
     if !valid {
         guard.record_failure();
         tracing::warn!("Failed login attempt from {}", guard.ip());
-        audit_log("login_failed", "", "bootstrap", &req_headers);
+        audit_log_traffic("login_failed", "bootstrap", &req_headers);
         return (
             StatusCode::UNAUTHORIZED,
             HeaderMap::new(),
@@ -1044,7 +1050,7 @@ pub async fn login_as(
                 "Failed login-as attempt from {} (unknown access key, {label})",
                 guard.ip()
             );
-            audit_log("login_failed", "", &label, &req_headers);
+            audit_log_traffic("login_failed", &label, &req_headers);
             return Err(StatusCode::FORBIDDEN.into());
         }
     };
@@ -1056,7 +1062,7 @@ pub async fn login_as(
             guard.ip(),
             body.access_key_id
         );
-        audit_log("login_failed", "", &body.access_key_id, &req_headers);
+        audit_log_traffic("login_failed", &body.access_key_id, &req_headers);
         return Err(StatusCode::FORBIDDEN.into());
     }
 
@@ -1138,9 +1144,8 @@ pub async fn browser_session_connect(
     // IAM multi-user only: legacy/bootstrap use the password connect path; open mode is separate.
     let IamState::Iam(index) = iam_view else {
         guard.record_failure();
-        audit_log(
+        audit_log_traffic(
             "browser_session_connect_denied",
-            "",
             "non_iam_mode",
             &req_headers,
         );
@@ -1154,7 +1159,7 @@ pub async fn browser_session_connect(
             "Failed browser-session-connect from {} (unknown access key, {label})",
             guard.ip()
         );
-        audit_log("login_failed", "", &label, &req_headers);
+        audit_log_traffic("login_failed", &label, &req_headers);
         return Err(StatusCode::FORBIDDEN.into());
     };
 
@@ -1165,7 +1170,7 @@ pub async fn browser_session_connect(
             guard.ip(),
             access_key_id
         );
-        audit_log("login_failed", "", access_key_id, &req_headers);
+        audit_log_traffic("login_failed", access_key_id, &req_headers);
         return Err(StatusCode::FORBIDDEN.into());
     }
 
@@ -1242,12 +1247,7 @@ pub async fn open_browser_connect(
     let iam_state = state.iam_state.load();
     if !matches!(&**iam_state, IamState::Disabled) {
         guard.record_failure();
-        audit_log(
-            "open_browser_connect_denied",
-            "",
-            "auth_required",
-            &req_headers,
-        );
+        audit_log_traffic("open_browser_connect_denied", "auth_required", &req_headers);
         return Err(StatusCode::FORBIDDEN.into());
     }
 

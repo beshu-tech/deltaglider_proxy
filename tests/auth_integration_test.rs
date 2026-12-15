@@ -4003,6 +4003,50 @@ async fn failed_logins_never_store_an_unknown_access_key_verbatim() {
     );
 }
 
+/// A failed login has no verified identity, so it is traffic: a flood of them
+/// fills the traffic ring and leaves every admin record in the other ring.
+#[tokio::test]
+async fn failed_admin_logins_never_push_out_a_record() {
+    let server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .env("DGP_AUDIT_RING_SIZE", "4")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    for name in ["rec-a", "rec-b"] {
+        create_user(&admin, &server, name, vec![]).await;
+    }
+    let http = reqwest::Client::new();
+    for i in 0..6 {
+        let r = http
+            .post(format!("{endpoint}/_/api/admin/login-as"))
+            .json(&json!({ "access_key_id": format!("AKNOSUCH{i}"), "secret_access_key": "x", "endpoint": "" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN, "attempt {i}");
+    }
+    let body: serde_json::Value = admin
+        .get(format!("{endpoint}/_/api/admin/audit?limit=100"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let entries = body["entries"].as_array().expect("entries");
+    let of = |class: &str, action: &str| {
+        entries
+            .iter()
+            .filter(|e| e["class"] == class && e["action"] == action)
+            .count()
+    };
+    assert_eq!(of("record", "create_user"), 2, "{body}");
+    assert_eq!(of("record", "login_failed"), 0, "{body}");
+    assert_eq!(of("traffic", "login_failed"), 4, "{body}");
+}
+
 /// X-Forwarded-Host / X-Forwarded-Proto count only on a connection from a
 /// `DGP_TRUSTED_PROXY_CIDRS` peer. Before, `DGP_TRUST_PROXY_HEADERS=true`
 /// alone made any client's headers count: a forged host passed the CSRF

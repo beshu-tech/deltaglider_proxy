@@ -371,6 +371,20 @@ pub(crate) fn audit_log(
     crate::audit::audit_log(action, admin_user, target, headers, "", "");
 }
 
+/// [`audit_log`] for an event with no verified identity (a failed login): any
+/// client can cause it, so it is traffic and never evicts a record.
+pub(crate) fn audit_log_traffic(action: &str, target: &str, headers: &axum::http::HeaderMap) {
+    crate::audit::audit_log_class(
+        crate::audit::AuditClass::Traffic,
+        action,
+        "",
+        target,
+        headers,
+        "",
+        "",
+    );
+}
+
 /// Audit target for an IAM row: `name (id N)`, or `id N` when the name is
 /// unknown. A bare id says nothing once the row is deleted.
 pub(crate) fn named_target(name: Option<&str>, id: i64) -> String {
