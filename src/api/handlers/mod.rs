@@ -16,8 +16,7 @@
 //!   per-object event-outbox enqueue), called from both
 //!   `s3_adapter_s3s` and `form_post`.
 //! - `status` — `/_/health` and `/_/stats` legacy endpoints.
-//! - `ensure_bucket_exists`, `audit_log_s3` —
-//!   small free helpers reused by the surviving handlers.
+//! - `ensure_bucket_exists` — a small free helper reused by the surviving handlers.
 //!
 //! Pre-consolidation, this module also hosted ~3500 LOC of axum-based
 //! S3 handlers (object, bucket, multipart). Those moved into the
@@ -33,19 +32,7 @@ use crate::deltaglider::DynEngine;
 use crate::metrics::Metrics;
 use crate::multipart::MultipartStore;
 use arc_swap::ArcSwap;
-use axum::http::HeaderMap;
 use std::sync::Arc;
-
-/// S3 audit log helper — delegates to the shared audit module.
-pub(crate) fn audit_log_s3(
-    action: &str,
-    user: &str,
-    headers: &HeaderMap,
-    bucket: &str,
-    path: &str,
-) {
-    crate::audit::audit_log(action, user, "", headers, bucket, path);
-}
 
 pub use status::{
     get_stats, head_root, health_check, readiness_check, HealthResponse, ReadinessResponse,

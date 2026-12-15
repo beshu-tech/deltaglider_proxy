@@ -569,7 +569,8 @@ pub(super) fn check_copy_source_access_s3s(
     }
     // An admission rule refuses the source whoever reads it (open access too).
     if let Some(refusal) = refusal {
-        crate::audit::audit_log(
+        crate::audit::audit_log_class(
+            crate::audit::AuditClass::of_principal(auth_user),
             "access_denied",
             auth_user.map_or("anonymous", |u| u.name.as_str()),
             "CopySourceRead",
@@ -586,7 +587,8 @@ pub(super) fn check_copy_source_access_s3s(
     if user.can_with_context(S3Action::Read, source_bucket, source_key, &context) {
         return Ok(());
     }
-    crate::audit::audit_log(
+    crate::audit::audit_log_class(
+        crate::audit::AuditClass::of_principal(Some(user)),
         "access_denied",
         &user.name,
         "CopySourceRead",

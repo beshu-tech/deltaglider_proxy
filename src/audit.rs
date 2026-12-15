@@ -238,13 +238,15 @@ pub enum AuditClass {
     Traffic,
 }
 
-/// The class `audit_log` gives an event that names no class: an event of the
-/// anonymous principal is traffic, every other event is a record.
-fn class_of(user: &str) -> AuditClass {
-    if user == crate::iam::ANONYMOUS_USER_NAME || user == "anonymous" {
-        AuditClass::Traffic
-    } else {
-        AuditClass::Record
+impl AuditClass {
+    /// The class of an event of `principal`: a record for a verified identity,
+    /// traffic for none or the synthetic anonymous principal. Decided by what
+    /// the principal IS, never by its name.
+    pub fn of_principal(principal: Option<&crate::iam::AuthenticatedUser>) -> Self {
+        match principal {
+            Some(u) if !u.is_anonymous() => AuditClass::Record,
+            _ => AuditClass::Traffic,
+        }
     }
 }
 
@@ -275,14 +277,21 @@ impl Rings {
 
     /// The newest `limit` entries of both rings, newest first. Clones `Arc`s
     /// only, at most `limit` from each ring.
-    fn newest(&self, limit: usize) -> Vec<Arc<AuditEntry>> {
+    fn newest_per_ring(&self, limit: usize) -> (Vec<Arc<AuditEntry>>, Vec<Arc<AuditEntry>>) {
         let take = |r: &VecDeque<Arc<AuditEntry>>| r.iter().rev().take(limit).cloned().collect();
-        merge_newest(take(&self.records), take(&self.traffic), limit)
+        (take(&self.records), take(&self.traffic))
+    }
+
+    /// Both rings merged, newest first (the merge runs here, for tests).
+    #[cfg(test)]
+    fn newest(&self, limit: usize) -> Vec<Arc<AuditEntry>> {
+        let (a, b) = self.newest_per_ring(limit);
+        merge_newest(a, b, limit)
     }
 }
 
 /// Merge two newest-first lists into one newest-first list of at most
-/// `limit` entries: by timestamp, then by push order.
+/// `limit` entries: by timestamp, then by push order. Takes no lock.
 fn merge_newest(
     a: Vec<Arc<AuditEntry>>,
     b: Vec<Arc<AuditEntry>>,
@@ -315,10 +324,11 @@ fn push_ring(entry: AuditEntry) {
 }
 
 /// The most recent `limit` audit entries of both rings, newest first. The lock
-/// covers only the `Arc` clones; the entries are copied after it is released.
+/// covers only the `Arc` clones; the sort and the entry copies run after it.
 pub fn recent_audit(limit: usize) -> Vec<AuditEntry> {
-    let snapshot = ring().lock().newest(limit);
-    snapshot.iter().map(|e| (**e).clone()).collect()
+    let (records, traffic) = ring().lock().newest_per_ring(limit);
+    let merged = merge_newest(records, traffic, limit);
+    merged.iter().map(|e| (**e).clone()).collect()
 }
 
 /// A log filter spec with the audit trail pinned at INFO. `audit_log`
@@ -353,7 +363,8 @@ pub fn with_pinned_directives(spec: &str) -> String {
     )
 }
 
-/// Emit a structured audit log line for any mutation operation.
+/// Emit a structured audit log line for any mutation operation. The entry is
+/// a record; use [`audit_log_class`] for an event with no verified identity.
 ///
 /// Format: `AUDIT | action=X | user=X | target=X | ip=X | ua=X | bucket=X | path=X`
 ///
@@ -373,7 +384,15 @@ pub fn audit_log(
     bucket: &str,
     path: &str,
 ) {
-    audit_log_class(class_of(user), action, user, target, headers, bucket, path);
+    audit_log_class(
+        AuditClass::Record,
+        action,
+        user,
+        target,
+        headers,
+        bucket,
+        path,
+    );
 }
 
 /// [`audit_log`] with an explicit [`AuditClass`].
@@ -661,12 +680,31 @@ mod ring_tests {
         assert!(rings.newest(0).is_empty());
     }
 
+    fn user(name: &str, access_key_id: &str) -> crate::iam::AuthenticatedUser {
+        crate::iam::AuthenticatedUser::new(name, access_key_id, vec![])
+    }
+
     #[test]
-    fn an_anonymous_user_is_traffic_and_any_other_is_a_record() {
-        assert_eq!(class_of("$anonymous"), AuditClass::Traffic);
-        assert_eq!(class_of("anonymous"), AuditClass::Traffic);
-        assert_eq!(class_of("ci-uploader"), AuditClass::Record);
-        assert_eq!(class_of("admin"), AuditClass::Record);
+    fn the_class_comes_from_the_principal_not_from_its_name() {
+        assert_eq!(AuditClass::of_principal(None), AuditClass::Traffic);
+        let anon = user(crate::iam::ANONYMOUS_USER_NAME, "");
+        assert_eq!(AuditClass::of_principal(Some(&anon)), AuditClass::Traffic);
+        // A signed user NAMED `anonymous` is a real identity: its entries are records.
+        let named = user("anonymous", "AKREAL");
+        assert_eq!(AuditClass::of_principal(Some(&named)), AuditClass::Record);
+        let other = user("ci-uploader", "AKCI");
+        assert_eq!(AuditClass::of_principal(Some(&other)), AuditClass::Record);
+    }
+
+    #[test]
+    fn audit_log_makes_a_record_whatever_the_user_name() {
+        let h = HeaderMap::new();
+        audit_log("access_denied", "anonymous", "t", &h, "b-named-anon", "");
+        let e = recent_audit(ring_limit())
+            .into_iter()
+            .find(|e| e.bucket == "b-named-anon")
+            .expect("in the ring");
+        assert_eq!(e.class, AuditClass::Record);
     }
 
     #[test]

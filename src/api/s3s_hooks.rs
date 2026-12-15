@@ -194,7 +194,8 @@ impl S3Access for VerifiedIdentityS3sAccess {
                 if let Some(denied) = denied {
                     // Audit-log every IAM denial with the resolved (action,
                     // bucket, key) the check evaluated.
-                    crate::audit::audit_log(
+                    crate::audit::audit_log_class(
+                        crate::audit::AuditClass::of_principal(resolved.as_deref()),
                         "access_denied",
                         &denied.user,
                         &format!("{:?}", denied.action),
@@ -345,6 +346,19 @@ mod tests {
                 "`{bad}` before hook_verdict in check: a refusal there skips the identity binding"
             );
         }
+        // `?` refuses too. Allowed: the grant XML size check, which reads only
+        // the operation and Content-Length, never the identity.
+        let allowed = ["check_grant_xml_body_size(", ")?;"];
+        let at = before_call
+            .find(allowed[0])
+            .expect("the allowed size check");
+        let end = at + before_call[at..].find(allowed[1]).unwrap() + allowed[1].len();
+        let rest = format!("{}{}", &before_call[..at], &before_call[end..]);
+        assert!(
+            !rest.contains('?'),
+            "`?` before hook_verdict in check (other than the identity-free size check): \
+             a refusal there skips the identity binding"
+        );
         let before_arm = &body[..arm];
         assert_eq!(
             before_arm.matches("denied").count(),

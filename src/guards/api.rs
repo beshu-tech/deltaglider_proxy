@@ -410,3 +410,58 @@ fn the_census_has_one_totals_walk_and_one_quota_rule() {
         .count();
     assert_eq!(n, 1, "the scan job runs the totals walk once");
 }
+
+/// The audit class comes from what the caller KNOWS about the request, never
+/// from a user name: an IAM user can be named `anonymous`, and `audit.rs`
+/// would then put that user's records in the ring that anyone can flood.
+#[test]
+fn the_audit_class_is_never_decided_by_a_user_name() {
+    let text = crate::source_scan::prod_text(&crate::source_scan::read("src/audit.rs"));
+    // The one allowed name test swaps the `admin` placeholder for the session actor.
+    let text = text.replace("user == \"admin\"", "");
+    for bad in [
+        "ANONYMOUS_USER_NAME",
+        "\"anonymous\"",
+        "\"$anonymous\"",
+        "user ==",
+        "user.eq",
+        ".name ==",
+    ] {
+        assert!(
+            !text.contains(bad),
+            "src/audit.rs compares a user name (`{bad}`): the caller sets the class"
+        );
+    }
+}
+
+/// `AuditClass::Traffic` is named only where the request has no verified
+/// identity. A new file that names it must be added here, after a review.
+#[test]
+fn audit_traffic_is_named_only_at_the_listed_files() {
+    const LISTED: [&str; 5] = [
+        "src/audit.rs",
+        "src/api/auth.rs",
+        "src/api/admin/mod.rs",
+        "src/api/admin/auth.rs",
+        "src/api/handlers/form_post.rs",
+    ];
+    let naming: Vec<String> = crate::source_scan::prod_sources("src")
+        .into_iter()
+        .filter(|(_, text)| {
+            text.lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .any(|l| l.contains("AuditClass::Traffic"))
+        })
+        .map(|(rel, _)| rel)
+        .collect();
+    let unlisted: Vec<_> = naming
+        .iter()
+        .filter(|f| !LISTED.contains(&f.as_str()))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "unlisted files name Traffic: {unlisted:?}"
+    );
+    // Floor: the scan found the listed files (it cannot pass blind).
+    assert_eq!(naming.len(), LISTED.len(), "found {naming:?}");
+}
