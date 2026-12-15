@@ -692,16 +692,54 @@ async fn witness_publish_async(
     Err(CliError::Rejected(format!("{status}: {error}")))
 }
 
-/// `admission trace --method M --path P [--authenticated] [--query Q] [--server URL]`
+/// `admission trace --method M --path P [--query Q] [--header NAME:VALUE]...
+/// [--source-ip IP] [--user-id ID] [--form-key KEY] [--server URL]`
 ///
-/// Dry-run a synthetic request through the server's admission chain via
-/// `POST /_/api/admin/config/trace`. Emits the decision as JSON on stdout
+/// Follow a synthetic request through the server's live path via
+/// `POST /_/api/admin/config/trace`. Emits the trace as JSON on stdout
 /// so it composes with `jq` in shell pipelines.
 pub struct TraceArgs {
     pub method: String,
     pub path: String,
-    pub authenticated: bool,
     pub query: Option<String>,
+    /// `NAME:VALUE` request headers; an `authorization` one makes it signed.
+    pub headers: Vec<String>,
+    pub source_ip: Option<std::net::IpAddr>,
+    pub user_id: Option<i64>,
+    pub form_key: Option<String>,
+}
+
+/// Pure: the request body of a trace.
+fn trace_body(args: &TraceArgs) -> Result<serde_json::Value, CliError> {
+    let mut headers = serde_json::Map::new();
+    for header in &args.headers {
+        let (name, value) = header.split_once(':').ok_or_else(|| {
+            CliError::Rejected(format!("--header {header:?}: write it as NAME:VALUE"))
+        })?;
+        headers.insert(
+            name.trim().to_ascii_lowercase(),
+            serde_json::Value::String(value.trim().to_string()),
+        );
+    }
+    let mut body = serde_json::json!({
+        "method": args.method,
+        "path": args.path,
+        "headers": headers,
+    });
+    let fields = body.as_object_mut().expect("just constructed as an object");
+    if let Some(q) = &args.query {
+        fields.insert("query".into(), q.clone().into());
+    }
+    if let Some(ip) = args.source_ip {
+        fields.insert("source_ip".into(), ip.to_string().into());
+    }
+    if let Some(id) = args.user_id {
+        fields.insert("user_id".into(), id.into());
+    }
+    if let Some(key) = &args.form_key {
+        fields.insert("form_key".into(), key.clone().into());
+    }
+    Ok(body)
 }
 
 pub fn admission_trace(args: TraceArgs, opts: AdminClientOpts) -> i32 {
@@ -727,16 +765,7 @@ async fn admission_trace_async(args: TraceArgs, opts: AdminClientOpts) -> Result
         "{}/_/api/admin/config/trace",
         opts.server.trim_end_matches('/')
     );
-    let mut body = serde_json::json!({
-        "method": args.method,
-        "path": args.path,
-        "authenticated": args.authenticated,
-    });
-    if let Some(q) = args.query {
-        body.as_object_mut()
-            .expect("just constructed as an object")
-            .insert("query".to_string(), serde_json::Value::String(q));
-    }
+    let body = trace_body(&args)?;
 
     let resp = client
         .post(&url)
@@ -763,6 +792,35 @@ async fn admission_trace_async(args: TraceArgs, opts: AdminClientOpts) -> Result
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trace_body_sends_headers_address_user_and_form_key() {
+        let args = super::TraceArgs {
+            method: "POST".into(),
+            path: "/b".into(),
+            query: None,
+            headers: vec!["Content-Type: multipart/form-data; boundary=x".into()],
+            source_ip: Some("203.0.113.5".parse().unwrap()),
+            user_id: Some(7),
+            form_key: Some("a.txt".into()),
+        };
+        assert_eq!(
+            super::trace_body(&args).unwrap(),
+            serde_json::json!({
+                "method": "POST",
+                "path": "/b",
+                "headers": { "content-type": "multipart/form-data; boundary=x" },
+                "source_ip": "203.0.113.5",
+                "user_id": 7,
+                "form_key": "a.txt",
+            })
+        );
+        let bad = super::TraceArgs {
+            headers: vec!["no-colon".into()],
+            ..args
+        };
+        assert!(super::trace_body(&bad).is_err());
+    }
+
     #[test]
     fn admin_error_text_prefers_the_message() {
         use serde_json::json;

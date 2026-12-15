@@ -189,10 +189,10 @@ enum WitnessCommand {
 
 #[derive(Subcommand, Debug)]
 enum AdmissionCommand {
-    /// Dry-run a synthetic request through the admission chain.
+    /// Follow a synthetic request through the live S3 path.
     ///
-    /// Emits the admission decision as JSON on stdout. Requires the admin
-    /// bootstrap password in `DGP_BOOTSTRAP_PASSWORD`.
+    /// Emits the trace (admission decision, IAM decision, outcome) as JSON on
+    /// stdout. Requires the admin bootstrap password in `DGP_BOOTSTRAP_PASSWORD`.
     Trace {
         /// HTTP method (GET, HEAD, PUT, POST, DELETE, …).
         #[arg(long, value_name = "METHOD")]
@@ -200,12 +200,21 @@ enum AdmissionCommand {
         /// Request path, e.g. `/my-bucket/releases/v1.zip`.
         #[arg(long, value_name = "PATH")]
         path: String,
-        /// Treat the synthetic request as SigV4-signed.
-        #[arg(long)]
-        authenticated: bool,
         /// Optional query string (e.g. `prefix=releases/`).
         #[arg(long, value_name = "QUERY")]
         query: Option<String>,
+        /// A request header, `NAME:VALUE`; repeat it. An `Authorization` header signs the request.
+        #[arg(long = "header", value_name = "NAME:VALUE")]
+        headers: Vec<String>,
+        /// The client address. Defaults to this client's address as the server sees it.
+        #[arg(long, value_name = "IP")]
+        source_ip: Option<std::net::IpAddr>,
+        /// Trace the request as signed by this IAM user id.
+        #[arg(long, value_name = "ID")]
+        user_id: Option<i64>,
+        /// The `key` field of a browser form upload.
+        #[arg(long, value_name = "KEY")]
+        form_key: Option<String>,
         /// Server URL. Defaults to http://127.0.0.1:9000.
         #[arg(long, value_name = "URL")]
         server: Option<String>,
@@ -276,8 +285,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 AdmissionCommand::Trace {
                     method,
                     path,
-                    authenticated,
                     query,
+                    headers,
+                    source_ip,
+                    user_id,
+                    form_key,
                     server,
                     timeout,
                 } => {
@@ -292,8 +304,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         TraceArgs {
                             method: method.clone(),
                             path: path.clone(),
-                            authenticated: *authenticated,
                             query: query.clone(),
+                            headers: headers.clone(),
+                            source_ip: *source_ip,
+                            user_id: *user_id,
+                            form_key: form_key.clone(),
                         },
                         opts,
                     )
