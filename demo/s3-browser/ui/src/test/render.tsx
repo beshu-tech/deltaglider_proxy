@@ -1,7 +1,7 @@
 // Shared render helpers for component tests.
 import type { ReactElement, ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ConfigProvider, type ThemeConfig } from 'antd';
+import { ConfigProvider, type ConfigProviderProps, type ThemeConfig } from 'antd';
 import { render, renderHook, type RenderOptions } from '@testing-library/react';
 
 /** A QueryClient that never retries and never caches between tests. */
@@ -27,13 +27,16 @@ export function testQueryClient(): QueryClient {
 export const ASYNC_WAIT_MS = 5000;
 
 /** AntD theme without motion: jsdom never ends an animation. */
-export const NO_MOTION: ThemeConfig = { token: { motion: false } };
+const NO_MOTION: ThemeConfig = { token: { motion: false } };
+
+/** AntD settings of every test tree: no motion, and no Wave (it starts a React root that cleanup() cannot reach). */
+export const TEST_ANTD: ConfigProviderProps = { theme: NO_MOTION, wave: { disabled: true } };
 
 function wrapperFor(client: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={client}>
-        <ConfigProvider theme={NO_MOTION}>{children}</ConfigProvider>
+        <ConfigProvider {...TEST_ANTD}>{children}</ConfigProvider>
       </QueryClientProvider>
     );
   };
