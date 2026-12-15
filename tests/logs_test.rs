@@ -103,3 +103,88 @@ async fn logs_filters_narrow_server_side() {
         errors.entries.iter().map(|e| &e.level).collect::<Vec<_>>()
     );
 }
+
+#[tokio::test]
+async fn an_invalid_query_value_answers_400_on_the_logs_and_audit_routes() {
+    let server = TestServer::builder().bucket("logs-400").build().await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    for path in [
+        "logs?level=warning",
+        "logs?limit=many",
+        "logs/stream?level=warning",
+        "logs/stream?after=-1",
+        "audit?limit=many",
+    ] {
+        let resp = admin
+            .get(format!("{endpoint}/_/api/admin/{path}"))
+            .send()
+            .await
+            .expect("request");
+        assert_eq!(resp.status(), 400, "{path} must answer 400");
+        let body: serde_json::Value = resp.json().await.expect("json error body");
+        assert!(body["message"].is_string(), "{path}: {body}");
+    }
+    // A valid level (any case) is still accepted.
+    let ok = admin
+        .get(format!("{endpoint}/_/api/admin/logs?level=WARN"))
+        .send()
+        .await
+        .expect("request");
+    assert!(ok.status().is_success());
+}
+
+#[tokio::test]
+async fn the_backlog_carries_seq_truncated_and_last_seq() {
+    let server = TestServer::builder().bucket("logs-seq").build().await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    let url = format!("{endpoint}/_/api/admin/logs?limit=1");
+    let body: serde_json::Value = admin.get(&url).send().await.unwrap().json().await.unwrap();
+    let entries = body["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 1);
+    let seq = entries[0]["seq"].as_u64().expect("an entry has a seq");
+    assert_eq!(body["last_seq"].as_u64(), Some(seq), "{body}");
+    assert_eq!(
+        body["truncated"], true,
+        "startup logs exceed limit=1: {body}"
+    );
+}
+
+#[tokio::test]
+async fn the_stream_continues_after_the_last_seq_of_a_backlog() {
+    let server = TestServer::builder().bucket("logs-stream").build().await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    let body: serde_json::Value = admin
+        .get(format!("{endpoint}/_/api/admin/logs?limit=1"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let last = body["last_seq"].as_u64().unwrap();
+    assert!(last >= 2, "startup logs exist: {body}");
+    // The client holds everything up to `last - 1`: the first frame is `last`, no gap.
+    let mut resp = admin
+        .get(format!(
+            "{endpoint}/_/api/admin/logs/stream?after={}",
+            last - 1
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success());
+    let chunk = tokio::time::timeout(std::time::Duration::from_secs(10), resp.chunk())
+        .await
+        .expect("a frame within 10 s")
+        .unwrap()
+        .expect("a frame");
+    let text = String::from_utf8_lossy(&chunk);
+    assert!(
+        text.contains("event: log") && !text.contains("event: gap"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("\"seq\":{last},")), "{text}");
+}

@@ -16,23 +16,26 @@ use crate::api::admin::extract::AdminQuery;
 use axum::{http::StatusCode, response::IntoResponse, Json};
 use serde::Deserialize;
 
-/// Ceiling on `?limit` — keeps one burst request from serialising
-/// the whole ring into a single response. The ring itself is
-/// bounded upstream (`DGP_AUDIT_RING_SIZE`, default 500), so this
-/// is really a defensive max rather than a new knob.
-const MAX_LIMIT: usize = 500;
 const DEFAULT_LIMIT: usize = 100;
+
+/// The `limit` of an answer: `requested` (default 100) kept within 1 and the
+/// ring size, so a ring above 500 (`DGP_AUDIT_RING_SIZE`) is reachable.
+fn effective_limit(requested: Option<usize>, ring_size: usize) -> usize {
+    requested
+        .unwrap_or(DEFAULT_LIMIT)
+        .clamp(1, ring_size.max(1))
+}
 
 #[derive(Deserialize)]
 pub struct AuditQuery {
     /// How many of the most-recent entries to return. Clamped to
-    /// `[1, MAX_LIMIT]`. Defaults to 100 when absent.
+    /// `[1, ring size]`. Defaults to 100 when absent.
     limit: Option<usize>,
 }
 
 /// GET /_/api/admin/audit — recent audit entries, newest first.
 pub async fn get_audit(AdminQuery(q): AdminQuery<AuditQuery>) -> impl IntoResponse {
-    let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let limit = effective_limit(q.limit, crate::audit::ring_limit());
     let entries = crate::audit::recent_audit(limit);
     (
         StatusCode::OK,
@@ -114,5 +117,19 @@ pub async fn publish_encryption_witness(
                 "the coordination bucket did not answer; the server log has the details",
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::effective_limit;
+
+    #[test]
+    fn the_limit_follows_the_ring_size() {
+        assert_eq!(effective_limit(Some(2000), 5000), 2000);
+        assert_eq!(effective_limit(Some(9000), 5000), 5000);
+        assert_eq!(effective_limit(None, 5000), 100);
+        assert_eq!(effective_limit(None, 50), 50);
+        assert_eq!(effective_limit(Some(0), 500), 1);
     }
 }

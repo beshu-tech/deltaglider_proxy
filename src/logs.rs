@@ -22,7 +22,7 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::VecDeque;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::broadcast;
 use tracing::field::{Field, Visit};
 use tracing::{Level, Subscriber};
@@ -31,6 +31,8 @@ use tracing_subscriber::layer::{Context, Layer};
 /// One captured log event.
 #[derive(Debug, Clone, Serialize)]
 pub struct LogEntry {
+    /// Position in the capture order: 1, 2, 3, ... per process, no repeat.
+    pub seq: u64,
     /// ISO-8601 UTC.
     pub ts: DateTime<Utc>,
     /// "ERROR" | "WARN" | "INFO" | "DEBUG" | "TRACE".
@@ -51,42 +53,70 @@ fn ring_capacity() -> usize {
     crate::config::tuning::current().log_ring_size
 }
 
-static LOG_RING: OnceLock<Mutex<VecDeque<LogEntry>>> = OnceLock::new();
-static LOG_TX: OnceLock<broadcast::Sender<LogEntry>> = OnceLock::new();
-
-fn ring() -> &'static Mutex<VecDeque<LogEntry>> {
-    LOG_RING.get_or_init(|| Mutex::new(VecDeque::with_capacity(ring_capacity())))
+/// The ring and the next sequence number, behind one lock so the order of
+/// `seq`, of the ring and of the broadcast is the same.
+struct Ring {
+    entries: VecDeque<Arc<LogEntry>>,
+    next_seq: u64,
 }
 
-/// The process-global log broadcast sender (lazy). Capacity is small — a slow
-/// SSE consumer that lags simply drops the oldest unread frames (correct for a
-/// live tail: you want recent events, not a guaranteed-complete replay).
-pub fn log_broadcast() -> broadcast::Sender<LogEntry> {
+static LOG_RING: OnceLock<Mutex<Ring>> = OnceLock::new();
+static LOG_TX: OnceLock<broadcast::Sender<Arc<LogEntry>>> = OnceLock::new();
+
+fn ring() -> &'static Mutex<Ring> {
+    LOG_RING.get_or_init(|| {
+        Mutex::new(Ring {
+            entries: VecDeque::new(),
+            next_seq: 1,
+        })
+    })
+}
+
+/// The process-global log broadcast sender (lazy). Capacity is small: a slow
+/// SSE consumer that lags gets the missed lines back from the ring by `seq`
+/// ([`replay_plan`]).
+pub fn log_broadcast() -> broadcast::Sender<Arc<LogEntry>> {
     LOG_TX
         .get_or_init(|| broadcast::channel(DEFAULT_BROADCAST_CAP).0)
         .clone()
 }
 
-fn push_ring(entry: LogEntry) {
+/// Give `entry` its `seq`, push it onto the ring and send it to `tx`, all
+/// under the ring lock.
+fn push_ring(mut entry: LogEntry, tx: &broadcast::Sender<Arc<LogEntry>>) {
     let cap = ring_capacity();
     let mut guard = ring().lock();
-    while guard.len() >= cap {
-        guard.pop_front();
+    entry.seq = guard.next_seq;
+    guard.next_seq += 1;
+    let entry = Arc::new(entry);
+    while guard.entries.len() >= cap {
+        guard.entries.pop_front();
     }
-    guard.push_back(entry);
+    guard.entries.push_back(entry.clone());
+    // Err only means "no subscribers" — fine for a best-effort tail.
+    let _ = tx.send(entry);
 }
 
-/// Snapshot the most recent `limit` entries, newest first.
-pub fn recent_logs(limit: usize) -> Vec<LogEntry> {
+/// The ring at one moment, oldest first, and the newest `seq` in it (0 when
+/// empty).
+pub struct RingSnapshot {
+    pub entries: Vec<Arc<LogEntry>>,
+    pub last_seq: u64,
+}
+
+/// Copy the `Arc`s of the ring under the lock; the caller filters outside it.
+pub fn ring_snapshot() -> RingSnapshot {
     let guard = ring().lock();
-    let take = limit.min(guard.len());
-    guard.iter().rev().take(take).cloned().collect()
+    RingSnapshot {
+        entries: guard.entries.iter().cloned().collect(),
+        last_seq: guard.entries.back().map_or(0, |e| e.seq),
+    }
 }
 
 /// A `tracing` Layer that captures events (at/above its floor) into the ring +
 /// broadcast. Add it to the subscriber registry in `init_tracing`.
 pub struct LogCaptureLayer {
-    tx: broadcast::Sender<LogEntry>,
+    tx: broadcast::Sender<Arc<LogEntry>>,
     /// A floor of its own (tests); `None`: `DGP_LOG_RING_LEVEL` of the
     /// installed tuning, read per event because the layer is built before the
     /// config is loaded.
@@ -105,6 +135,24 @@ impl LogCaptureLayer {
 impl Default for LogCaptureLayer {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// `text` cut to the audit field limit (`audit::cap_field`), with the number
+/// of bytes left out. An INFO+ event can carry request text of any size
+/// (`form-POST DENY | reason=invalid_bucket_name | bucket=<URL segment>`).
+fn cap_text(text: String) -> String {
+    let (kept, cut) = crate::audit::cap_field(&text);
+    if cut == 0 {
+        return text;
+    }
+    format!("{kept}...(+{cut} bytes)")
+}
+
+fn cap_value(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(s) => serde_json::Value::String(cap_text(s)),
+        other => other,
     }
 }
 
@@ -168,15 +216,18 @@ impl<S: Subscriber> Layer<S> for LogCaptureLayer {
         let mut visitor = FieldVisitor::default();
         event.record(&mut visitor);
         let entry = LogEntry {
+            seq: 0,
             ts: Utc::now(),
             level: meta.level().to_string(),
             target: meta.target().to_string(),
-            message: visitor.message,
-            fields: visitor.fields,
+            message: cap_text(visitor.message),
+            fields: visitor
+                .fields
+                .into_iter()
+                .map(|(k, v)| (k, cap_value(v)))
+                .collect(),
         };
-        push_ring(entry.clone());
-        // Err only means "no subscribers" — fine for a best-effort tail.
-        let _ = self.tx.send(entry);
+        push_ring(entry, &self.tx);
     }
 }
 
@@ -226,14 +277,77 @@ pub fn log_matches(entry: &LogEntry, query: &LogQuery) -> bool {
     true
 }
 
-/// Filter a backlog snapshot, capped at `limit`.
-pub fn filter_logs(entries: &[LogEntry], query: &LogQuery, limit: usize) -> Vec<LogEntry> {
-    entries
+/// The answer of a backlog request.
+#[derive(Debug)]
+pub struct Backlog {
+    /// Matching entries, newest first, at most `limit`.
+    pub entries: Vec<Arc<LogEntry>>,
+    /// More entries matched than `limit` let through.
+    pub truncated: bool,
+}
+
+/// Filter the WHOLE ring snapshot (oldest first) and keep the newest `limit`
+/// matches. The scan runs from the newest entry and stops at match `limit + 1`.
+pub fn backlog(ring: &[Arc<LogEntry>], query: &LogQuery, limit: usize) -> Backlog {
+    let mut entries: Vec<Arc<LogEntry>> = ring
         .iter()
+        .rev()
         .filter(|e| log_matches(e, query))
-        .take(limit)
+        .take(limit.saturating_add(1))
         .cloned()
-        .collect()
+        .collect();
+    let truncated = entries.len() > limit;
+    entries.truncate(limit);
+    Backlog { entries, truncated }
+}
+
+/// A run of lines that the ring dropped before a stream could send them.
+/// `seq` counts every captured line, filtered or not, so the number of lost
+/// lines that pass the filters cannot be known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Gap {
+    pub from_seq: u64,
+    pub to_seq: u64,
+}
+
+/// What a stream sends after a lag, or at start when the client names the
+/// last `seq` it has.
+#[derive(Debug)]
+pub struct Replay {
+    /// Entries with `seq > after` that pass the filters, oldest first.
+    pub entries: Vec<Arc<LogEntry>>,
+    /// Set when the ring evicted part of `after+1 ..` before it was read.
+    pub gap: Option<Gap>,
+    /// The newest `seq` the stream has now dealt with.
+    pub last_seq: u64,
+}
+
+/// Plan the replay of the lines after `after` from a ring snapshot (oldest
+/// first). An `after` newer than the ring (the process restarted since the
+/// client read it) reads as 0: the whole ring is new to it.
+pub fn replay_plan(ring: &[Arc<LogEntry>], after: u64, query: &LogQuery) -> Replay {
+    let Some(newest) = ring.last().map(|e| e.seq) else {
+        return Replay {
+            entries: Vec::new(),
+            gap: None,
+            last_seq: after,
+        };
+    };
+    let after = if after > newest { 0 } else { after };
+    let oldest = ring[0].seq;
+    let gap = (oldest > after + 1).then_some(Gap {
+        from_seq: after + 1,
+        to_seq: oldest - 1,
+    });
+    Replay {
+        entries: ring
+            .iter()
+            .filter(|e| e.seq > after && log_matches(e, query))
+            .cloned()
+            .collect(),
+        gap,
+        last_seq: newest,
+    }
 }
 
 /// Parse a level string ("INFO"/"info"/…) — used by both the query parser and
@@ -255,6 +369,7 @@ mod tests {
 
     fn entry(level: &str, target: &str, message: &str) -> LogEntry {
         LogEntry {
+            seq: 0,
             ts: Utc::now(),
             level: level.into(),
             target: target.into(),
@@ -325,32 +440,163 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn filter_respects_limit_and_order() {
-        let entries: Vec<LogEntry> = (0..5)
-            .map(|i| entry("INFO", "t", &format!("m{i}")))
-            .collect();
-        let got = filter_logs(&entries, &LogQuery::default(), 3);
-        assert_eq!(got.len(), 3);
-        assert_eq!(got[0].message, "m0");
+    /// `n` entries with seq `first ..= first + n - 1`; the message is the seq.
+    fn ring_of(first: u64, n: u64) -> Vec<Arc<LogEntry>> {
+        (first..first + n)
+            .map(|seq| {
+                let mut e = entry("INFO", "t", &format!("m{seq}"));
+                e.seq = seq;
+                Arc::new(e)
+            })
+            .collect()
+    }
+
+    fn seqs(entries: &[Arc<LogEntry>]) -> Vec<u64> {
+        entries.iter().map(|e| e.seq).collect()
     }
 
     #[test]
-    fn ring_push_and_recent_bounded() {
-        // Note: shares the process-global ring; assert relative behaviour only.
-        for i in 0..3 {
-            push_ring(entry("INFO", "ring-test", &format!("r{i}")));
+    fn backlog_is_newest_first_and_says_when_the_limit_cut_it() {
+        let ring = ring_of(1, 5);
+        let cut = backlog(&ring, &LogQuery::default(), 3);
+        assert_eq!(seqs(&cut.entries), [5, 4, 3]);
+        assert!(cut.truncated, "5 matches, limit 3");
+        let whole = backlog(&ring, &LogQuery::default(), 5);
+        assert_eq!(whole.entries.len(), 5);
+        assert!(!whole.truncated, "5 matches fit limit 5");
+    }
+
+    /// L1: the old backlog filtered only the newest 2,000 entries, so a match
+    /// older than that never showed.
+    #[test]
+    fn backlog_filters_the_whole_ring_not_a_newest_window() {
+        let mut ring = ring_of(1, 5000);
+        // Only the 3 OLDEST lines are WARN.
+        for e in ring.iter_mut().take(3) {
+            let mut w = (**e).clone();
+            w.level = "WARN".into();
+            *e = Arc::new(w);
         }
-        let recent = recent_logs(100);
-        assert!(recent.iter().any(|e| e.message == "r2"));
-        // newest-first
-        let positions: Vec<_> = recent
+        let q = LogQuery {
+            level: Some(Level::WARN),
+            ..Default::default()
+        };
+        let got = backlog(&ring, &q, 200);
+        assert_eq!(seqs(&got.entries), [3, 2, 1]);
+        assert!(!got.truncated);
+    }
+
+    /// A line the ring evicted between two reads: the plan names the range.
+    #[test]
+    fn replay_reports_a_gap_only_when_the_ring_evicted_it() {
+        let q = LogQuery::default();
+        // The ring still holds 11..=20; the stream saw up to 15: no loss.
+        let kept = replay_plan(&ring_of(11, 10), 15, &q);
+        assert_eq!(seqs(&kept.entries), [16, 17, 18, 19, 20]);
+        assert_eq!(kept.gap, None);
+        assert_eq!(kept.last_seq, 20);
+        // Saw up to 4: lines 5..=10 are gone.
+        let lost = replay_plan(&ring_of(11, 10), 4, &q);
+        assert_eq!(
+            lost.gap,
+            Some(Gap {
+                from_seq: 5,
+                to_seq: 10
+            })
+        );
+        assert_eq!(lost.entries.len(), 10);
+        // Saw up to 10: the ring starts right after it, nothing lost.
+        assert_eq!(replay_plan(&ring_of(11, 10), 10, &q).gap, None);
+    }
+
+    /// L2: a lag over lines that the filters drop is no loss and no count.
+    #[test]
+    fn replay_applies_the_filters_to_the_replayed_lines() {
+        let mut ring = ring_of(1, 10);
+        for (i, e) in ring.iter_mut().enumerate() {
+            let mut w = (**e).clone();
+            w.target = if i % 2 == 0 { "keep" } else { "drop" }.into();
+            *e = Arc::new(w);
+        }
+        let q = LogQuery {
+            target: Some("keep".into()),
+            ..Default::default()
+        };
+        let got = replay_plan(&ring, 4, &q);
+        assert_eq!(seqs(&got.entries), [5, 7, 9]);
+        assert_eq!(got.gap, None);
+        assert_eq!(got.last_seq, 10, "dropped lines still count as dealt with");
+    }
+
+    #[test]
+    fn replay_handles_an_empty_ring_and_a_client_from_before_a_restart() {
+        let q = LogQuery::default();
+        let empty = replay_plan(&[], 7, &q);
+        assert!(empty.entries.is_empty() && empty.gap.is_none());
+        assert_eq!(empty.last_seq, 7);
+        // The client holds seq 900; this process has only 1..=3.
+        let fresh = replay_plan(&ring_of(1, 3), 900, &q);
+        assert_eq!(seqs(&fresh.entries), [1, 2, 3]);
+        assert_eq!(fresh.gap, None);
+    }
+
+    /// Handover: a backlog that ends at `last_seq` and a replay after it
+    /// cover every line once.
+    #[test]
+    fn backlog_then_replay_leaves_no_gap_and_no_duplicate() {
+        let ring = ring_of(1, 10);
+        let q = LogQuery::default();
+        let last_seq = ring.last().unwrap().seq;
+        let first = backlog(&ring[..], &q, 100);
+        // Lines 11..=13 arrive after the snapshot.
+        let mut later = ring.clone();
+        later.extend(ring_of(11, 3));
+        let next = replay_plan(&later, last_seq, &q);
+        let mut all = seqs(&first.entries);
+        all.reverse();
+        all.extend(seqs(&next.entries));
+        assert_eq!(all, (1..=13).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn ring_gives_each_entry_the_next_seq_and_the_broadcast_matches() {
+        let (tx, mut rx) = broadcast::channel(16);
+        push_ring(entry("INFO", "seq-test", "a"), &tx);
+        push_ring(entry("INFO", "seq-test", "b"), &tx);
+        let (a, b) = (rx.try_recv().unwrap(), rx.try_recv().unwrap());
+        assert_eq!(b.seq, a.seq + 1);
+        let snap = ring_snapshot();
+        let mine: Vec<_> = snap
+            .entries
             .iter()
-            .enumerate()
-            .filter(|(_, e)| e.target == "ring-test")
-            .map(|(i, _)| i)
+            .filter(|e| e.target == "seq-test")
             .collect();
-        assert!(!positions.is_empty());
+        assert!(mine.iter().any(|e| e.seq == a.seq));
+        assert!(mine.iter().any(|e| e.seq == b.seq));
+        assert!(snap.last_seq >= b.seq);
+    }
+
+    /// L6: one huge field cannot grow an entry past the audit field limit.
+    #[test]
+    fn capture_caps_message_and_string_fields() {
+        use tracing_subscriber::prelude::*;
+        let (tx, mut rx) = broadcast::channel(16);
+        let layer = LogCaptureLayer {
+            tx,
+            min_level: Some(Level::INFO),
+        };
+        let subscriber = tracing_subscriber::registry().with(layer);
+        let long = "b".repeat(1 << 20);
+        {
+            let _guard = crate::test_log_capture::install(subscriber);
+            tracing::warn!(target: "logs_cap_test", bucket = long.as_str(), "deny {long}");
+        }
+        let e = rx.try_recv().expect("captured");
+        let max = crate::audit::AUDIT_FIELD_MAX_BYTES + 40;
+        assert!(e.message.len() < max, "message {}", e.message.len());
+        assert!(e.message.ends_with("bytes)"));
+        let bucket = e.fields["bucket"].as_str().unwrap();
+        assert!(bucket.len() < max, "field {}", bucket.len());
     }
 
     #[test]
@@ -365,8 +611,9 @@ mod tests {
         use tracing_subscriber::prelude::*;
         // A layer with an INFO floor, scoped to this thread's subscriber so we
         // don't fight the global one.
+        let (tx, mut rx) = broadcast::channel(16);
         let layer = LogCaptureLayer {
-            tx: broadcast::channel(16).0,
+            tx,
             min_level: Some(Level::INFO),
         };
         let subscriber = tracing_subscriber::registry().with(layer);
@@ -376,10 +623,12 @@ mod tests {
             tracing::debug!(target: "logs_layer_test", "dropped-debug");
             tracing::info!(target: "logs_layer_test", bucket_key = "1.2.3.4", "kept-info");
         }
-        let mine: Vec<_> = recent_logs(500)
-            .into_iter()
-            .filter(|e| e.target == target_marker)
-            .collect();
+        let mut mine = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            if e.target == target_marker {
+                mine.push(e);
+            }
+        }
         assert!(
             mine.iter().any(|e| e.message == "kept-info"
                 && e.fields.get("bucket_key") == Some(&serde_json::json!("1.2.3.4"))),

@@ -98,19 +98,25 @@ fn audit_user(user: &str, actor: Option<String>) -> String {
 /// and the whole text went to the log line and into the audit ring.
 pub const AUDIT_FIELD_MAX_BYTES: usize = 2048;
 
+/// The part of `s` within [`AUDIT_FIELD_MAX_BYTES`] (cut on a character
+/// boundary) and the number of bytes left out. The one cut rule of the audit
+/// ring and the log ring.
+pub fn cap_field(s: &str) -> (&str, usize) {
+    if s.len() <= AUDIT_FIELD_MAX_BYTES {
+        return (s, 0);
+    }
+    let mut end = AUDIT_FIELD_MAX_BYTES;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&s[..end], s.len() - end)
+}
+
 /// Sanitize a value for structured audit log output.
 /// Prevents newline injection and pipe-delimiter confusion, and cuts a value
 /// over [`AUDIT_FIELD_MAX_BYTES`] (with the number of bytes left out).
 pub fn sanitize(s: &str) -> String {
-    let (kept, cut) = if s.len() > AUDIT_FIELD_MAX_BYTES {
-        let mut end = AUDIT_FIELD_MAX_BYTES;
-        while !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        (&s[..end], s.len() - end)
-    } else {
-        (s, 0)
-    };
+    let (kept, cut) = cap_field(s);
     let mut out = kept
         .replace('\n', "\\n")
         .replace('\r', "\\r")
@@ -209,6 +215,9 @@ pub struct AuditEntry {
     pub ua: String,
     pub bucket: String,
     pub path: String,
+    /// Further sanitised fields of an event (`matched_block`, `method`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub extra: std::collections::BTreeMap<String, String>,
 }
 
 /// Global audit ring. Bounded VecDeque under a parking_lot Mutex —
@@ -303,22 +312,62 @@ pub fn audit_log(
     path: &str,
 ) {
     let (ip, ua) = extract_client_info(headers);
-    let s_action = sanitize(action);
-    let s_user = sanitize(&audit_user(user, REQUEST_ACTOR.try_with(Clone::clone).ok()));
-    let s_target = sanitize(target);
-    let s_ip = sanitize(&ip);
-    let s_ua = sanitize(&ua);
-    let s_bucket = sanitize(bucket);
-    let s_path = sanitize(path);
+    audit_event(&AuditEvent {
+        action,
+        user,
+        target,
+        ip: &ip,
+        ua: &ua,
+        bucket,
+        path,
+        extra: &[],
+    });
+}
+
+/// One audit event for [`audit_event`]; the caller already knows `ip` and `ua`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct AuditEvent<'a> {
+    pub action: &'a str,
+    pub user: &'a str,
+    pub target: &'a str,
+    pub ip: &'a str,
+    pub ua: &'a str,
+    pub bucket: &'a str,
+    pub path: &'a str,
+    /// More `(name, value)` fields, such as `matched_block` or `method`.
+    pub extra: &'a [(&'a str, &'a str)],
+}
+
+/// Sanitise `ev`, log it as an `AUDIT |` line and push it onto the audit
+/// ring. [`audit_log`] calls it; so does any caller that has no `HeaderMap`
+/// or that records more fields.
+pub fn audit_event(ev: &AuditEvent<'_>) {
+    let s_action = sanitize(ev.action);
+    let s_user = sanitize(&audit_user(
+        ev.user,
+        REQUEST_ACTOR.try_with(Clone::clone).ok(),
+    ));
+    let s_target = sanitize(ev.target);
+    let s_ip = sanitize(ev.ip);
+    let s_ua = sanitize(ev.ua);
+    let s_bucket = sanitize(ev.bucket);
+    let s_path = sanitize(ev.path);
+    let extra: std::collections::BTreeMap<String, String> = ev
+        .extra
+        .iter()
+        .map(|(k, v)| (sanitize(k), sanitize(v)))
+        .collect();
+    let extra_text: String = extra.iter().map(|(k, v)| format!(" | {k}={v}")).collect();
     tracing::info!(
-        "AUDIT | action={} | user={} | target={} | ip={} | ua={} | bucket={} | path={}",
+        "AUDIT | action={} | user={} | target={} | ip={} | ua={} | bucket={} | path={}{}",
         &s_action,
         &s_user,
         &s_target,
         &s_ip,
         &s_ua,
         &s_bucket,
-        &s_path
+        &s_path,
+        &extra_text
     );
     push_ring(AuditEntry {
         timestamp: Utc::now(),
@@ -329,7 +378,14 @@ pub fn audit_log(
         ua: s_ua,
         bucket: s_bucket,
         path: s_path,
+        extra,
     });
+}
+
+/// The most entries the audit ring holds (`DGP_AUDIT_RING_SIZE`): the ceiling
+/// of `GET /audit?limit`.
+pub fn ring_limit() -> usize {
+    ring_capacity()
 }
 
 #[cfg(test)]
@@ -411,5 +467,34 @@ mod request_peer_tests {
         assert_eq!(ip, "203.0.113.7");
         // Outside a request scope nothing is known.
         assert_eq!(extract_client_info(&headers).0, "unknown");
+    }
+}
+
+#[cfg(test)]
+mod audit_event_tests {
+    use super::*;
+
+    #[test]
+    fn audit_event_sanitises_and_pushes_extra_fields_to_the_ring() {
+        audit_event(&AuditEvent {
+            action: "public_read",
+            user: "$anonymous",
+            target: "t\nx",
+            ip: "198.51.100.9",
+            ua: "ua|1",
+            bucket: "b-event-test",
+            path: "",
+            extra: &[("matched_block", "blk|1"), ("method", "GET")],
+        });
+        let e = recent_audit(ring_capacity())
+            .into_iter()
+            .find(|e| e.bucket == "b-event-test")
+            .expect("in the ring");
+        assert_eq!(e.target, "t\\nx");
+        assert_eq!(e.ua, "ua\\|1");
+        assert_eq!(e.extra["matched_block"], "blk\\|1");
+        assert_eq!(e.extra["method"], "GET");
+        let json = serde_json::to_value(&e).unwrap();
+        assert_eq!(json["extra"]["method"], "GET");
     }
 }
