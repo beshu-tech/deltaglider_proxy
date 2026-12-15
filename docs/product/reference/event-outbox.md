@@ -100,7 +100,7 @@ The `event` object has exactly these fields:
 - `bucket` and `key` name the object that the event is about.
 - `source` names what made the event, for example `s3_api` for a client request.
 - `occurred_at` is the time of the event, in Unix seconds.
-- `payload` holds the facts of the kind, for example the size, the storage type and the ETag of an upload.
+- `payload` holds the facts of the kind, for example the size, the storage type and the ETag of an upload. The event of a copy or a lifecycle transition is about the object at the destination, and its payload does not name the source object. A destination selects events by `bucket` and `key` only, so a receiver never learns the name of an object outside its selection. The proxy removes every payload field whose name starts with `source_` or `destination_`. The outbox API and the Event log page show these fields to an administrator.
 
 The body does not hold the delivery state of the event (its status, its attempts, its claim or its last error). The delivery state describes every destination of the event, so the proxy never sends it to a receiver. The outbox API and the Event log page show the delivery state.
 

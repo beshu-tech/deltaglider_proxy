@@ -81,7 +81,17 @@ pub struct WebhookEvent<'a> {
     pub key: &'a str,
     pub source: &'a str,
     pub occurred_at: i64,
-    pub payload: &'a Value,
+    pub payload: Value,
+}
+
+/// The payload that a receiver gets. A copy or transition row also names its
+/// other object; a destination selects by `bucket` and `key` only, so no body names it.
+fn receiver_payload(stored: &Value) -> Value {
+    let mut payload = stored.clone();
+    if let Some(fields) = payload.as_object_mut() {
+        fields.retain(|name, _| !name.starts_with("source_") && !name.starts_with("destination_"));
+    }
+    payload
 }
 
 impl<'a> EventWebhookPayload<'a> {
@@ -95,7 +105,7 @@ impl<'a> EventWebhookPayload<'a> {
                 key: &event.key,
                 source: &event.source,
                 occurred_at: event.occurred_at,
-                payload: &event.payload,
+                payload: receiver_payload(&event.payload),
             },
         }
     }
@@ -2283,6 +2293,73 @@ mod tests {
         assert_eq!(row.status, STATUS_FAILED);
         assert_eq!(row.next_attempt_at, None);
         assert_eq!(row.last_error.as_deref(), Some("boom"));
+    }
+
+    #[tokio::test]
+    async fn no_webhook_body_names_the_other_object_of_a_copy() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+        let app = Router::new().route(
+            "/hook",
+            post(move |Json(body): Json<Value>| {
+                let tx = tx.clone();
+                async move {
+                    tx.send(body).unwrap();
+                    StatusCode::NO_CONTENT
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let db = Arc::new(Mutex::new(JobsDb::in_memory("test-pass").unwrap()));
+        let kinds = [
+            EventKind::ObjectCopied,
+            EventKind::ReplicationObjectCopied,
+            EventKind::LifecycleTransitioned,
+        ];
+        for kind in kinds {
+            db.lock()
+                .await
+                .event_outbox_insert(&NewEvent::new(
+                    kind,
+                    "downloads",
+                    "app.zip",
+                    EventSource::Replication,
+                    100,
+                    json!({
+                        "rule_name": "mirror",
+                        "source_bucket": "private-bucket",
+                        "source_key": "private/app.zip",
+                        "source_storage_type": "delta",
+                        "destination_bucket": "downloads",
+                        "destination_key": "app.zip",
+                        "content_length": 7,
+                    }),
+                ))
+                .unwrap();
+        }
+        let mut config = cfg();
+        config.destinations = hooks(&[&url]);
+        dispatch_once(
+            &db,
+            &HttpWebhookDeliveryClient::for_tests(),
+            &config,
+            "test-worker",
+            200,
+        )
+        .await;
+        for _ in kinds {
+            let body = timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                body["event"]["payload"],
+                json!({"rule_name": "mirror", "content_length": 7}),
+                "{body}"
+            );
+        }
+        server.abort();
     }
 
     #[tokio::test]
