@@ -243,6 +243,12 @@
   font-size: 14px;
   font-weight: 700;
 }
+.kit-banner--urgent {
+  background: color-mix(in srgb, var(--kit-destructive) 14%, var(--kit-surface));
+}
+.kit-banner--urgent > .kit-icon {
+  color: var(--kit-destructive);
+}
 .kit-banner__text {
   min-width: 0;
 }

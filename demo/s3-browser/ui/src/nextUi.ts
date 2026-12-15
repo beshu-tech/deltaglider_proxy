@@ -72,6 +72,7 @@ const LIST_PATHS = {
   delivery: 'integrations/event-delivery',
   jobs: 'jobs',
   dashboard: 'dashboard',
+  system: 'system',
 } as const;
 /** The item pages and their list page. */
 const ITEM_LISTS = { backend: 'backends', bucket: 'buckets', user: 'users', group: 'groups' } as const;

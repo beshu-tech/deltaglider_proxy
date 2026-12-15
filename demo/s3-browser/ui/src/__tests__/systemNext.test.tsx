@@ -1,0 +1,152 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { RouterProvider } from 'react-aria-components';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { ToastProvider } from '../kit/Toast';
+import GatedSettingsScreen from '../screens/GatedSettingsScreen';
+import { AdminBanners } from '../next/AdminBanners';
+import { SystemView } from '../next/SystemPage';
+import { json, mockFetch } from '../test/fetchMock';
+import { renderWithQuery } from '../test/render';
+
+const SECTION = '/_/api/admin/config/section/advanced';
+let http: ReturnType<typeof mockFetch>;
+
+const versioned = (body: unknown, etag = '"v1"') => () => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', etag } });
+const limit = (bytes: number, source: string) => ({ bytes, source, detail: source === 'auto' ? 'auto: half of the spool budget' : 'set by DGP_MAX_OBJECT_SIZE' });
+const config = (over: Record<string, unknown> = {}) =>
+  json({
+    iam_mode: 'gui',
+    env_overrides: [],
+    max_object_size: 5 * 1024 ** 3,
+    request_timeout_secs: 300,
+    max_concurrent_requests: 1024,
+    max_multipart_uploads: 1000,
+    config_sync_bucket: null,
+    limits: { max_object_size: limit(5 * 1024 ** 3, 'auto'), spool_dir: '/var/spool/dgp', free_bytes: 20 * 1024 ** 3, warnings: ['The spool shares a disk with the data'] },
+    ...over,
+  });
+
+beforeEach(() => {
+  http = mockFetch();
+  http.on('GET', SECTION, versioned({ listen_addr: '0.0.0.0:9000', log_level: 'deltaglider_proxy=debug,tower_http=debug' }));
+  http.on('GET', '/_/api/admin/config', config());
+  http.on('GET', '/_/api/admin/storage/status', json({ state: 'healthy', largest_file: 5 * 1024 ** 3 }));
+  http.on('GET', '/_/api/admin/encryption-witness', json(null));
+  http.on('POST', `${SECTION}/validate`, json({ ok: true, warnings: [], requires_restart: false }));
+  http.on('PUT', SECTION, json({ ok: true, warnings: [], requires_restart: false }));
+});
+
+const view = () =>
+  renderWithQuery(
+    <RouterProvider navigate={vi.fn()}>
+      <ToastProvider>
+        <SystemView onSessionExpired={vi.fn()} />
+      </ToastProvider>
+    </RouterProvider>,
+  );
+
+test('the page names every group of the classic System page', async () => {
+  view();
+  expect(await screen.findByRole('heading', { level: 1, name: 'System' })).toBeInTheDocument();
+  for (const title of ['Storage', 'Space Limits', 'Listener and TLS', 'Caches and Threads', 'Request Limits', 'Logging', 'Config Database Sync', 'Configuration as YAML', 'Backup']) {
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+  }
+  // A single instance has no witness: its group is absent.
+  expect(screen.queryByRole('heading', { name: 'Encryption Witness' })).toBeNull();
+});
+
+test('Space Limits show each value with its source, the spool directory and the warnings (#196)', async () => {
+  view();
+  expect(await screen.findByText('/var/spool/dgp')).toBeInTheDocument();
+  expect(screen.getByText('The spool shares a disk with the data')).toBeInTheDocument();
+  expect(screen.getAllByText(/^Automatic/).length).toBeGreaterThan(0);
+});
+
+test('Largest File: empty means Automatic, one field; the dry run runs first and the apply sends null with If-Match', async () => {
+  http.on('GET', SECTION, versioned({ max_object_size: 2 * 1024 ** 3 }));
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Change Largest File…' }));
+  const dialog = await screen.findByRole('dialog', { name: /Largest File/ });
+  const field = within(dialog).getByRole('textbox');
+  expect(field).toHaveValue('2');
+  expect(within(dialog).getAllByRole('textbox')).toHaveLength(1);
+  await user.clear(field);
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  expect(http.callsTo('POST', `${SECTION}/validate`)[0].body).toEqual({ max_object_size: null });
+  expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
+  const verb = (await within(dialog).findAllByRole('button')).find((b) => /Automatic|Save|Apply/.test(b.textContent ?? ''));
+  expect(verb).toBeDefined();
+  await user.click(verb as HTMLElement);
+  await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
+  expect(http.callsTo('PUT', SECTION)[0].body).toEqual({ max_object_size: null });
+  expect(http.callsTo('PUT', SECTION)[0].headers['if-match']).toBe('"v1"');
+});
+
+test('saving the limit reads the Storage status again at once, not at the next poll (#204 item 2)', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Change Largest File…' }));
+  const dialog = await screen.findByRole('dialog', { name: /Largest File/ });
+  await user.type(within(dialog).getByRole('textbox'), '3');
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  const before = http.callsTo('GET', '/_/api/admin/storage/status').length;
+  const verb = (await within(dialog).findAllByRole('button')).find((b) => /Save|Apply|Set/.test(b.textContent ?? ''));
+  await user.click(verb as HTMLElement);
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/storage/status').length).toBeGreaterThan(before));
+});
+
+test('a variable that sets the largest file turns its change action off and names the variable', async () => {
+  http.on('GET', '/_/api/admin/config', config({ env_overrides: [{ yaml_path: 'advanced.max_object_size', env: 'DGP_MAX_OBJECT_SIZE', secret: false, value: '1073741824' }] }));
+  view();
+  const action = await screen.findByRole('button', { name: 'Change Largest File…' });
+  expect(action).toBeDisabled();
+  expect(action).toHaveAccessibleDescription(/DGP_MAX_OBJECT_SIZE/);
+});
+
+test('TLS: one path without the other keeps Continue off and says why after the field is touched', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Change TLS…' }));
+  const dialog = await screen.findByRole('dialog', { name: /TLS/ });
+  await user.click(within(dialog).getByRole('checkbox'));
+  const [cert] = within(dialog).getAllByRole('textbox');
+  await user.type(cert, '/etc/c.pem');
+  await user.tab();
+  expect(await within(dialog).findByText(/Set both paths/)).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeDisabled();
+});
+
+test('Import Full IAM is off while the YAML owns IAM, with the reason', async () => {
+  http.on('GET', '/_/api/admin/config', config({ iam_mode: 'declarative' }));
+  view();
+  const action = await screen.findByRole('button', { name: 'Import Full IAM…' });
+  await waitFor(() => expect(action).toBeDisabled());
+  expect(action).toHaveAccessibleDescription(/declarative/i);
+});
+
+test('the paused disk is an alert with a link that says where it goes; the filling disk is a status', async () => {
+  http.on('GET', '/_/api/admin/storage/status', json({ state: 'backend_paused', largest_file: 1, disk: { path: '/d', free_bytes: 0, total_bytes: 1 }, measured_secs_ago: 1 }));
+  renderWithQuery(<AdminBanners onSystem={false} onSessionExpired={vi.fn()} />);
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Uploads are paused: the disk is full.');
+  expect(within(alert).getByRole('link')).toHaveTextContent('Open Storage on the System page');
+});
+
+test('a read-only config file shows a banner with its path', async () => {
+  http.on('GET', '/_/api/admin/config', config({ config_file_writable: false, config_file_path: '/etc/dgp.yaml' }));
+  renderWithQuery(<AdminBanners onSystem={false} onSessionExpired={vi.fn()} />);
+  expect(await screen.findByText(/The config file \/etc\/dgp\.yaml is read-only/)).toBeInTheDocument();
+});
+
+test('a session that is not an admin sees no System page and sends no admin request', async () => {
+  http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: { name: 'dana', access_key_id: 'AKDANA', is_admin: false, permissions: [] } }));
+  http.on('GET', '/_/api/admin/session', json({ valid: true, admin_gui: false }));
+  renderWithQuery(
+    <GatedSettingsScreen route={{ page: 'system' }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
+  );
+  expect(await screen.findByText('Access Denied')).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'System' })).toBeNull();
+  expect(http.calls.filter((c) => c.path.startsWith('/_/api/admin/') && c.path !== '/_/api/admin/session')).toEqual([]);
+});

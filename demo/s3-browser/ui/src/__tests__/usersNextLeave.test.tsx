@@ -24,6 +24,7 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/users', json([CI, DANA]));
   http.on('GET', '/_/api/admin/groups', json([]));
   http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [] }));
+  http.on('GET', '/_/api/admin/storage/status', json({ state: 'healthy', largest_file: 1000 }));
   http.on('GET', '/_/api/admin/policies', json([]));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
 });

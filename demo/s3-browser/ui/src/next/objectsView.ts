@@ -161,19 +161,21 @@ export interface ObjectsBanner {
   text: string;
   /** Where its button goes. */
   action?: 'backends' | 'storage';
+  /** Work is stopped: the banner is an alert, not a status. */
+  urgent: boolean;
 }
 
 /** The one banner: backend down, uploads paused, writes wait for a job, disk filling up, a bulk job. Pure. */
 export function objectsBanner(s: BannerInputs): ObjectsBanner | null {
-  const storage = s.storage && { kind: 'storage' as const, text: s.storage.text.replace(/\.$/, ''), action: 'storage' as const };
+  const storage = s.storage && { kind: 'storage' as const, text: s.storage.text.replace(/\.$/, ''), action: 'storage' as const, urgent: s.storage.paused };
   if (s.backendDown) {
     const what = s.backendDown.status === 'unreachable' ? 'cannot be reached' : 'refuses the proxy’s credentials';
-    return { kind: 'backend-down', text: `The backend of this bucket, “${s.backendDown.backend}”, ${what}`, action: 'backends' };
+    return { kind: 'backend-down', text: `The backend of this bucket, “${s.backendDown.backend}”, ${what}`, action: 'backends', urgent: true };
   }
   if (storage && s.storage?.paused) return storage;
-  if (s.writesBlocked) return { kind: 'writes-blocked', text: 'Uploads and deletes in this bucket wait until its job ends' };
+  if (s.writesBlocked) return { kind: 'writes-blocked', text: 'Uploads and deletes in this bucket wait until its job ends', urgent: false };
   if (storage) return storage;
-  if (s.runningJobs > 0) return { kind: 'bulk-job', text: 'A bulk job is changing this bucket' };
+  if (s.runningJobs > 0) return { kind: 'bulk-job', text: 'A bulk job is changing this bucket', urgent: false };
   return null;
 }
 

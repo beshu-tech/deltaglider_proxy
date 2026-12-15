@@ -27,6 +27,8 @@ import { JobsList } from './JobsPage';
 import { SessionsList } from './SessionsPage';
 import { BucketDetail, BucketsList } from './BucketsPage';
 import { CredentialsView } from './CredentialsPage';
+import { SystemView } from './SystemPage';
+import { AdminBanners } from './AdminBanners';
 import { ExternalAuthView } from './ExternalAuthPage';
 import { AdmissionView } from './AdmissionPage';
 import { LifecycleView, ReplicationView } from './RulesPage';
@@ -136,6 +138,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
             end={<MenuButton label="Main Menu" icon="menu" sections={mainMenu} />}
           />
         )}
+        {!board && <AdminBanners onSystem={route.page === 'system'} onSessionExpired={onSessionExpired} />}
         <div className="next-body">
           {!narrow && !board && <div className="next-side">{sidebar}</div>}
           {narrow && !board && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}
@@ -174,6 +177,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
               {route.page === 'delivery' && <DeliveryView onSessionExpired={onSessionExpired} />}
               {route.page === 'trace' && <TraceView onSessionExpired={onSessionExpired} />}
               {route.page === 'logs' && <LogsView onSessionExpired={onSessionExpired} />}
+              {route.page === 'system' && <SystemView onSessionExpired={onSessionExpired} />}
               {route.page === 'jobs' && <JobsList search={search} navigate={navigate} onSessionExpired={onSessionExpired} />}
               {board && <DashboardView version={version} onSessionExpired={onSessionExpired} />}
             </div>

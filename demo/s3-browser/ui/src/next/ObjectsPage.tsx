@@ -9,7 +9,7 @@ import type { BrowserRow, SortColumn } from '../browserNav';
 import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState';
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { rememberInterface } from '../nextUi';
-import { classicPage, SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
+import { SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
 import { getCredentials } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
@@ -32,7 +32,7 @@ import { objectRowKey, splitRowKeys, type RowKey } from '../rowKey';
 import { Dialog } from '../kit/Dialog';
 import { Drawer } from '../kit/Drawer';
 import { focusOpener, isTextEntry, returnFocus, useFocusKeeper } from '../kit/focus';
-import { Icon, LeaveMark } from '../kit/Icon';
+import { Icon } from '../kit/Icon';
 import { MenuButton } from '../kit/Menu';
 import { PathBar } from '../kit/PathBar';
 import { ActionBar, Banner, TopBar, ViewSwitcher, type SwitcherView } from '../kit/Shell';
@@ -72,7 +72,7 @@ declare module 'react-aria-components' {
   }
 }
 
-const storageSettings = classicPage('system');
+const STORAGE_SETTINGS = settingsHref({ page: 'system' });
 const BACKENDS = settingsHref({ page: 'backends' });
 
 export interface ObjectsPageProps {
@@ -807,14 +807,12 @@ export default function ObjectsPage({
         )}
         {banner && (
           <Banner
+            urgent={banner.urgent}
             action={
               banner.action === 'backends' ? (
                 <Link className="kit-btn kit-btn--flat" href={BACKENDS}>Open Backends</Link>
               ) : banner.action === 'storage' ? (
-                <Link className="kit-btn kit-btn--flat" href={storageSettings.href}>
-                  Open Storage Settings
-                  <LeaveMark note={storageSettings.leaves} />
-                </Link>
+                <Link className="kit-btn kit-btn--flat" href={STORAGE_SETTINGS}>Open Storage Settings</Link>
               ) : undefined
             }
           >

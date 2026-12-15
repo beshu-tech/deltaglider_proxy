@@ -13,6 +13,8 @@ beforeEach(() => {
   http.on('GET', '/_/api/admin/session', json({ valid: true, admin_gui: false }));
   http.on('GET', '/_/api/admin/backends', json({ backends: [], default_backend: null }));
   http.on('GET', '/_/api/admin/buckets', json({ buckets: [] }));
+  http.on('GET', '/_/api/admin/storage/status', json({ state: 'healthy', largest_file: 1000 }));
+  http.on('GET', '/_/api/admin/config', json({ iam_mode: 'gui', env_overrides: [] }));
 });
 afterEach(() => vi.unstubAllGlobals());
 

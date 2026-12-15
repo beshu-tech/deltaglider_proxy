@@ -41,10 +41,10 @@ export function ViewSwitcher({ views, current, placement = 'top' }: { views: Swi
   );
 }
 
-/** A strip at the top of the view for a state that lasts (not for events). */
-export function Banner({ children, action }: { children: ReactNode; action?: ReactNode }) {
+/** A strip at the top of the view for a state that lasts (not for events). An urgent one (work is stopped) is an alert in red. */
+export function Banner({ children, action, urgent = false }: { children: ReactNode; action?: ReactNode; urgent?: boolean }) {
   return (
-    <div className="kit-banner" role="status">
+    <div className={urgent ? 'kit-banner kit-banner--urgent' : 'kit-banner'} role={urgent ? 'alert' : 'status'}>
       <Icon name="warning" />
       <span className="kit-banner__text">{children}</span>
       {action}
