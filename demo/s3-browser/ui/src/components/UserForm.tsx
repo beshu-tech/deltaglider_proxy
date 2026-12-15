@@ -1,7 +1,7 @@
 import { useState, useId } from 'react';
 import { Input, Switch, Button, Space, Divider, Typography } from 'antd';
 import { ThunderboltOutlined, CheckCircleFilled, MinusCircleFilled, CrownFilled } from '@ant-design/icons';
-import type { IamUser, IamPermission, CreateUserRequest, UpdateUserRequest } from '../adminApi';
+import { isStaleVersion, type IamUser, type IamPermission, type CreateUserRequest, type UpdateUserRequest } from '../adminApi';
 import { useCreateUser, useUpdateUser, useDeleteUser } from '../queries/users';
 import { useCannedPolicies } from '../queries/cannedPolicies';
 import { useGroups } from '../queries/groups';
@@ -9,6 +9,7 @@ import { setCredentials, getCredentials } from '../s3client';
 import { useCardStyles, SPACE } from './shared-styles';
 import { useFieldValidation } from '../validation';
 import { plainError, type PlainError } from '../plainError';
+import StaleRowAlert from './StaleRowAlert';
 import PlainErrorAlert from './PlainErrorAlert';
 import FormField from './FormField';
 import MaskedSecretInput from './MaskedSecretInput';
@@ -58,9 +59,11 @@ interface UserFormProps {
    * bootstrap key, which the server keeps as the user `legacy-admin`.
    */
   firstUser?: { bootstrapAccessKey?: string };
+  /** Mounts the form again with the stored user (after a refused stale save). */
+  onReload?: () => void;
 }
 
-export default function UserForm({ user, readOnly = false, onSaved, onDeleted, onCancel, onCreated, onSavingChange, onNavigateToGroup, firstUser }: UserFormProps) {
+export default function UserForm({ user, readOnly = false, onSaved, onDeleted, onCancel, onCreated, onSavingChange, onNavigateToGroup, firstUser, onReload }: UserFormProps) {
   const uid = useId();
   const isEdit = user !== null;
   const { inputRadius } = useCardStyles();
@@ -72,6 +75,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
   const [name, setName] = useState(() => user?.name ?? '');
   const [accessKeyId, setAccessKeyId] = useState(() => user?.access_key_id ?? '');
   const [secretKey, setSecretKey] = useState('');
+  const [stale, setStale] = useState(false);
   // The version the fields came from: a list refetch must not move it under the edit.
   const [version, setVersion] = useState(() => user?.version ?? null);
   const [enabled, setEnabled] = useState(() => user?.enabled ?? true);
@@ -174,7 +178,8 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
       // The server's name rule (400 "user name …") belongs on the field.
       const detail = e instanceof ApiError && e.status === 400 ? e.detail ?? '' : '';
       const fieldError = serverNameErrorText('user', detail);
-      if (fieldError) setServerNameError(fieldError);
+      if (isStaleVersion(e)) setStale(true);
+      else if (fieldError) setServerNameError(fieldError);
       else setError(plainError(e, isEdit ? 'The proxy could not save the user.' : 'The proxy could not create the user.'));
     } finally {
       setSaving(false);
@@ -188,7 +193,8 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
       await deleteUserMutation.mutateAsync({ id: user.id, version });
       onDeleted?.();
     } catch (e) {
-      setError(plainError(e, 'The proxy could not delete the user.'));
+      if (isStaleVersion(e)) setStale(true);
+      else setError(plainError(e, 'The proxy could not delete the user.'));
     } finally {
       setDeleting(false);
     }
@@ -278,6 +284,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
         />
       )}
 
+      {stale && <StaleRowAlert what="user" onReload={onReload} />}
       {error && <PlainErrorAlert error={error} style={{ marginBottom: SPACE.md }} />}
 
       <FormField

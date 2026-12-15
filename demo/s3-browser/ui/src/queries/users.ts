@@ -13,7 +13,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   getUsers,
   createUser,
-  updateUser,
   deleteUser,
   cloneUser,
   type IamUser,
@@ -22,6 +21,7 @@ import {
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
+import { saveUser } from './rowWrites';
 
 export function useUsers(opts?: { enabled?: boolean }) {
   return useQuery({
@@ -71,9 +71,10 @@ interface UpdateUserVars {
 }
 
 export function useUpdateUser() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateUsers();
   return useMutation<IamUser, Error, UpdateUserVars>({
-    mutationFn: ({ row, patch }) => updateUser(row, patch),
+    mutationFn: ({ row, patch }) => saveUser(qc, row, patch),
     // Also after a refusal: a stale row must be read again.
     onSettled: invalidate,
     ...SECRET_RESULT,

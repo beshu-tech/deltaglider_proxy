@@ -86,14 +86,20 @@ test('a save sends the version the form was opened with, also after the list was
   await client.invalidateQueries();
   const save = screen.getByRole('button', { name: 'Save user' });
   await user.click(save);
-  expect((await screen.findAllByText(/user changed after you loaded it/i)).length).toBeGreaterThan(0);
+  const reload = await screen.findByRole('button', { name: 'Load current values' });
   const versions = () => http.callsTo('PUT', '/_/api/admin/users/1').map((c) => c.headers['if-match']);
   expect(versions()).toEqual(['"v1"']);
 
+  // The way on: the form starts again from the stored row.
+  await user.click(reload);
+  await waitFor(() => expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue('dana'));
+  expect(screen.queryByRole('button', { name: 'Load current values' })).toBeNull();
   reply = () => json({ ...DANA, name: 'dana2', version: 'v3' });
-  await user.click(save);
-  await waitFor(() => expect(versions()).toHaveLength(2));
-  await user.type(name, '3');
-  await user.click(save);
-  await waitFor(() => expect(versions()).toEqual(['"v1"', '"v1"', '"v3"']));
+  const saveAgain = () => user.click(screen.getByRole('button', { name: 'Save user' }));
+  await user.type(screen.getByRole('textbox', { name: /^Name/ }), '2');
+  await saveAgain();
+  await waitFor(() => expect(versions()).toEqual(['"v1"', '"v2"']));
+  await user.type(screen.getByRole('textbox', { name: /^Name/ }), '3');
+  await saveAgain();
+  await waitFor(() => expect(versions()).toEqual(['"v1"', '"v2"', '"v3"']));
 });

@@ -71,3 +71,46 @@ test('a save that did not touch the members sends no member field', async () => 
     expect(body).not.toHaveProperty(field);
   }
 });
+
+/** A server that holds the group and its version. */
+function storedGroup() {
+  let stored = { ...GROUP, version: 'v1' };
+  http.on('GET', '/_/api/admin/groups', () => json([stored]));
+  http.on('PUT', '/_/api/admin/groups/7', (req) => () => {
+    if (req.headers['if-match'] !== `"${stored.version}"`) return json({ error: 'stale_version', message: 'the group changed' }, 409);
+    const b = req.body as { description?: string; add_member_ids?: number[]; remove_member_ids?: number[] };
+    const members = new Set([...stored.member_ids, ...(b.add_member_ids ?? [])]);
+    (b.remove_member_ids ?? []).forEach((id) => members.delete(id));
+    stored = { ...stored, description: b.description ?? stored.description, member_ids: [...members], version: `v${Number(stored.version.slice(1)) + 1}` };
+    return json(stored);
+  });
+  return { set: (patch: Partial<typeof stored>) => (stored = { ...stored, ...patch }), get: () => stored };
+}
+
+test('a member added in one save can be removed in the next one', async () => {
+  const server = storedGroup();
+  const user = userEvent.setup();
+  renderWithQuery(<GroupsPanel initialGroupId={7} />);
+  await screen.findByTestId('group-name');
+  await user.click(screen.getByRole('checkbox', { name: 'bob' }));
+  await user.click(screen.getByTestId('group-save'));
+  await waitFor(() => expect(server.get().member_ids).toEqual([1, 2]));
+  await user.click(screen.getByRole('checkbox', { name: 'bob' }));
+  await user.click(screen.getByTestId('group-save'));
+  await waitFor(() => expect(server.get().member_ids).toEqual([1]));
+  expect(http.callsTo('PUT', '/_/api/admin/groups/7')[1].body).toMatchObject({ remove_member_ids: [2] });
+});
+
+test('a stale save is refused, and "Load current values" starts the form again from the stored group', async () => {
+  const server = storedGroup();
+  const user = userEvent.setup();
+  renderWithQuery(<GroupsPanel initialGroupId={7} />);
+  await user.type(await screen.findByPlaceholderText('e.g. Development team access'), 'mine');
+  server.set({ description: 'theirs', version: 'v5' });
+  await user.click(screen.getByTestId('group-save'));
+  await user.click(await screen.findByRole('button', { name: 'Load current values' }));
+  await waitFor(() => expect(screen.getByPlaceholderText('e.g. Development team access')).toHaveValue('theirs'));
+  await user.type(screen.getByPlaceholderText('e.g. Development team access'), '!');
+  await user.click(screen.getByTestId('group-save'));
+  await waitFor(() => expect(server.get().description).toBe('theirs!'));
+});

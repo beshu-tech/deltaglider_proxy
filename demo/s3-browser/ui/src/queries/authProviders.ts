@@ -12,12 +12,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getAuthProviders,
   createAuthProvider,
-  updateAuthProvider,
   deleteAuthProvider,
   type AuthProvider,
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
+import { saveAuthProvider } from './rowWrites';
 
 export function useAuthProviders() {
   return useQuery({
@@ -46,13 +46,14 @@ export function useCreateAuthProvider() {
 interface UpdateAuthProviderVars {
   /** The row as the form read it. */
   row: RowRef;
-  patch: Parameters<typeof updateAuthProvider>[1];
+  patch: Parameters<typeof saveAuthProvider>[2];
 }
 
 export function useUpdateAuthProvider() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateAuthProviders();
   return useMutation<AuthProvider, Error, UpdateAuthProviderVars>({
-    mutationFn: ({ row, patch }) => updateAuthProvider(row, patch),
+    mutationFn: ({ row, patch }) => saveAuthProvider(qc, row, patch),
     // Also after a refusal: a stale row must be read again.
     onSettled: invalidate,
   });

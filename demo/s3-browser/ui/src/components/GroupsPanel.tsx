@@ -1,11 +1,14 @@
 import { useState, useEffect, useMemo, useCallback, useId } from 'react';
 import { Button, Typography, Alert, Input, Divider, Checkbox, message } from 'antd';
 import { TeamOutlined, CopyOutlined } from '@ant-design/icons';
-import { memberDelta, type IamGroup, type IamUser } from '../adminApi';
+import { isStaleVersion, memberDelta, type IamGroup, type IamUser } from '../adminApi';
 import { useIamMode } from '../queries/config';
 import { useGroups, useCreateGroup, useUpdateGroup, useDeleteGroup, useCloneGroup, useAddGroupMember } from '../queries/groups';
 import { useUsers } from '../queries/users';
 import { useCardStyles } from './shared-styles';
+import { useFormReload } from '../hooks/useFormReload';
+import { qk } from '../queries/keys';
+import StaleRowAlert from './StaleRowAlert';
 import FormField from './FormField';
 import { EmptyState } from './StatePlaceholders';
 import TruncatedName from './TruncatedName';
@@ -102,6 +105,7 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
 
   // Mutations used directly by the panel (the form gets its own). Each
   // invalidates qk.groups.list() (+ users) so the list refreshes automatically.
+  const form = useFormReload(qk.groups.list());
   const cloneMutation = useCloneGroup();
 
   const selectedGroup = groups.find(g => g.id === selectedId) ?? null;
@@ -194,7 +198,8 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
     />
   ) : selectedGroup ? (
     <GroupForm
-      key={selectedGroup.id}
+      key={`${selectedGroup.id}:${form.round}`}
+      onReload={() => void form.reload()}
       group={selectedGroup}
       users={users}
       readOnly={readOnly}
@@ -290,9 +295,11 @@ interface GroupFormProps {
   onDeleted?: () => void;
   onCancel?: () => void;
   onSavingChange?: (saving: boolean) => void;
+  /** Mounts the form again with the stored group (after a refused stale save). */
+  onReload?: () => void;
 }
 
-function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCancel, onSavingChange }: GroupFormProps) {
+function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCancel, onSavingChange, onReload }: GroupFormProps) {
   const uid = useId();
   const isEdit = group !== null;
   const { inputRadius } = useCardStyles();
@@ -316,11 +323,12 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
     // its Add button emits).
     group ? permissionsToRows(group.permissions) : [{ _uiId: freshPermissionRowId(), effect: 'Allow', actions: [], resources: [] }],
   );
+  const [stale, setStale] = useState(false);
   // The version the fields came from: a list refetch must not move it under the edit.
   const [version, setVersion] = useState(() => group?.version ?? null);
   // The members as the form read them: a save sends the change against this
   // set, never the whole list (see memberDelta).
-  const [startMemberIds] = useState<number[]>(() => group?.member_ids ?? []);
+  const [startMemberIds, setStartMemberIds] = useState<number[]>(() => group?.member_ids ?? []);
   const [memberIds, setMemberIds] = useState<Set<number>>(() => new Set(startMemberIds));
   const [saving, setSavingState] = useState(false);
   const [deleting, setDeletingState] = useState(false);
@@ -371,6 +379,8 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
           },
         });
         setVersion(saved.version);
+        // The next save sends its member change against what this one stored.
+        setStartMemberIds([...memberIds]);
         markClean();
       } else {
         const created = await createGroupMutation.mutateAsync({
@@ -400,7 +410,8 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
       // The server's name rule (400 "group name …") belongs on the field.
       const detail = e instanceof ApiError && e.status === 400 ? e.detail ?? '' : '';
       const fieldError = serverNameErrorText('group', detail);
-      if (fieldError) setServerNameError(fieldError);
+      if (isStaleVersion(e)) setStale(true);
+      else if (fieldError) setServerNameError(fieldError);
       else setError(plainError(e, 'The proxy could not save the group.').text);
     } finally {
       setSaving(false);
@@ -414,7 +425,8 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
       await deleteGroupMutation.mutateAsync({ id: group.id, version });
       onDeleted?.();
     } catch (e) {
-      setError(plainError(e, 'The proxy could not delete the group.').text);
+      if (isStaleVersion(e)) setStale(true);
+      else setError(plainError(e, 'The proxy could not delete the group.').text);
     } finally {
       setDeleting(false);
     }
@@ -438,6 +450,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
         {isEdit ? `${readOnly ? 'View' : 'Edit'}: ${group?.name}` : 'New group'}
       </Title>
 
+      {stale && <StaleRowAlert what="group" onReload={onReload} />}
       {error && <Alert type="error" title={error} showIcon closable={{ onClose: () => setError('') }} style={{ marginBottom: 16 }} />}
 
       <FormField label="Name" helpText={readOnly ? undefined : IAM_NAME_HELP} error={nameError} style={{ marginBottom: 24 }}>

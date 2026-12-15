@@ -181,6 +181,31 @@ test('the description sends the version from when the user began to type, and a 
   await waitFor(() => expect(field).toHaveValue('Theirs'));
 });
 
+test('a description typed while the last one is saved goes with the version of that save', async () => {
+  const user = userEvent.setup();
+  let stored = { ...ENG };
+  const held: (() => void)[] = [];
+  http.on('GET', '/_/api/admin/groups', () => json([stored, OPS]));
+  http.on('PUT', '/_/api/admin/groups/1', (req) => async () => {
+    await new Promise<void>((go) => held.push(go));
+    if (req.headers['if-match'] !== `"${stored.version}"`) return STALE();
+    stored = { ...stored, ...(req.body as object), version: `g${Number(stored.version.slice(1)) + 1}` };
+    return json(stored);
+  });
+  screenOf(detail());
+  const field = await screen.findByRole('textbox', { name: 'Description' });
+  await user.type(field, ' A{Enter}');
+  await waitFor(() => expect(held).toHaveLength(1));
+  await user.type(field, 'B');
+  held[0]();
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/groups').length).toBeGreaterThan(1));
+  await user.type(field, '{Enter}');
+  await waitFor(() => expect(held).toHaveLength(2));
+  held[1]();
+  await waitFor(() => expect(stored.version).toBe('g3'));
+  expect(versions()).toEqual(['"g1"', '"g2"']);
+});
+
 test('a member removed at once, with Undo that adds it back; Add Members adds several in one request', async () => {
   const user = userEvent.setup();
   http.on('PUT', '/_/api/admin/groups/1', json(ENG));
@@ -214,10 +239,12 @@ test('Rename moves the page to the new name; Delete Group goes back to the list,
   await user.click(rename);
   await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups/builders?ui=next', { replace: true }));
   expect(puts()).toEqual([{ name: 'builders' }]);
+  expect(versions()).toEqual(['"g1"']);
 
   await user.click(screen.getByRole('button', { name: 'Delete Group…' }));
   await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete Group' }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups?ui=next', { replace: true }));
+  expect(http.callsTo('DELETE', '/_/api/admin/groups/1')[0].headers['if-match']).toBe('"g1"');
 });
 
 test('a group the server does not know is a page, not a crash', async () => {

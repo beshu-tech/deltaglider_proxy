@@ -11,8 +11,6 @@ import {
   testAuthProvider,
   isStaleVersion,
   unchecked,
-  updateAuthProvider,
-  updateMappingRule,
   type AuthProvider,
   type MappingRule,
 } from '../adminApi';
@@ -22,6 +20,7 @@ import { oauthCallbackUrl } from '../oauthCallback';
 import { useAuthProviders } from '../queries/authProviders';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useExternalIdentities } from '../queries/externalIdentities';
+import { saveAuthProvider, saveMappingRule } from '../queries/rowWrites';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { useGroupMappingRules } from '../queries/mappingRules';
@@ -136,8 +135,9 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     try {
       return await write;
     } catch (e) {
-      if (isStaleVersion(e)) void refetch();
-      throw e;
+      if (!isStaleVersion(e)) throw e;
+      void refetch();
+      throw new Error('Another admin changed this after you opened the dialog, so nothing was saved. Close the dialog and open it again to see the current values', { cause: e });
     }
   };
 
@@ -152,7 +152,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     void page
       .run(
         async () => {
-          await updateAuthProvider(unchecked(p.id), { enabled: true });
+          await saveAuthProvider(qc, unchecked(p.id), { enabled: true });
           await refetch();
         },
         { failText: 'The proxy did not enable the provider', retry: () => enable(p) },
@@ -164,7 +164,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     if (!ask) return null;
     try {
       if (ask.kind === 'deleteRule') await deleteMappingRule(ask.r);
-      else if (ask.kind === 'disable') await updateAuthProvider(unchecked(ask.p.id), { enabled: false });
+      else if (ask.kind === 'disable') await saveAuthProvider(qc, unchecked(ask.p.id), { enabled: false });
       else await deleteAuthProvider(ask.p);
       setAsk(null);
       toast({ title: ask.kind === 'deleteRule' ? 'Rule deleted' : ask.kind === 'disable' ? `Sign-in with ${providerLabel(ask.p)} disabled` : `Provider ${providerLabel(ask.p)} deleted` });
@@ -322,7 +322,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           onSessionExpired={onSessionExpired}
           save={async (form) => {
             const held = providerEdit.held;
-            if (held) await orRefetch(updateAuthProvider(held, updateProviderPatch(form, held)));
+            if (held) await orRefetch(saveAuthProvider(qc, held, updateProviderPatch(form, held)));
             else await createAuthProvider(createProviderRequest(form));
             setProviderEdit(null);
             toast({ title: held ? `Provider ${form.name.trim()} saved` : `Provider ${form.name.trim()} added` });
@@ -339,7 +339,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           onSessionExpired={onSessionExpired}
           save={async (form) => {
             const held = ruleEdit.held;
-            if (held) await orRefetch(updateMappingRule(held, ruleRequest(form)));
+            if (held) await orRefetch(saveMappingRule(qc, held, ruleRequest(form)));
             else await createMappingRule(ruleRequest(form));
             setRuleEdit(null);
             toast({ title: held ? 'Rule saved' : 'Rule added' });

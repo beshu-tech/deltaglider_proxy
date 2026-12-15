@@ -19,6 +19,8 @@ import { EmptyState, ErrorState, LoadingState } from './StatePlaceholders';
 import { v, useFieldValidation } from '../validation';
 import { plainError } from '../plainError';
 import SectionHeader from './SectionHeader';
+import { useFormReload } from '../hooks/useFormReload';
+import StaleRowAlert from './StaleRowAlert';
 import FormField from './FormField';
 import IamSourceBanner from './IamSourceBanner';
 import MappingRuleRow from './MappingRuleRow';
@@ -98,6 +100,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
   // on top (keyed by stable rule id — never array index).
   const mergedRules = [...rules, ...draftRules].map(r => (pendingRules[r.id] ? { ...r, ...pendingRules[r.id] } : r));
 
+  const providerForm = useFormReload(qk.authProviders.list());
   const createRuleMutation = useCreateMappingRule();
   const updateRuleMutation = useUpdateMappingRule();
   const deleteRuleMutation = useDeleteMappingRule();
@@ -344,7 +347,8 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
             />
           ) : selectedProvider ? (
             <ProviderForm
-              key={selectedProvider.id}
+              key={`${selectedProvider.id}:${providerForm.round}`}
+              onReload={() => void providerForm.reload()}
               provider={selectedProvider}
               callbackUrl={callbackUrl}
               readOnly={readOnly}
@@ -539,6 +543,8 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
 // initializers below. No imperative `selectProvider()` setFormX() mirror.
 
 interface ProviderFormProps {
+  /** Mounts the form again with the stored provider (after a refused stale save). */
+  onReload?: () => void;
   provider: AuthProvider | null; // null = create mode
   callbackUrl: string;
   /** Declarative IAM: disable inputs, hide Save/Delete. Test connection and
@@ -558,7 +564,7 @@ interface ProviderFormProps {
   ) => void;
 }
 
-function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDeleted, onCancel, onTest }: ProviderFormProps) {
+function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDeleted, onCancel, onTest, onReload }: ProviderFormProps) {
   const colors = useColors();
   const { cardStyle } = useCardStyles();
   const fid = useId();
@@ -568,6 +574,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
   const updateMutation = useUpdateAuthProvider();
   const deleteMutation = useDeleteAuthProvider();
 
+  const [stale, setStale] = useState(false);
   // The version the fields came from: a list refetch must not move it under the edit.
   const [version, setVersion] = useState(() => provider?.version ?? null);
   const [formName, setFormName] = useState(() => provider?.name ?? '');
@@ -654,7 +661,8 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       markClean();
       onSaved();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 422 && e.detail) setSaveRefusal(e.detail);
+      if (isStaleVersion(e)) setStale(true);
+      else if (e instanceof ApiError && e.status === 422 && e.detail) setSaveRefusal(e.detail);
       else message.error(plainError(e, 'The proxy could not save the provider.').text);
     } finally {
       setSaving(false);
@@ -676,7 +684,8 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       message.success('Provider deleted');
       onDeleted?.();
     } catch (e) {
-      message.error(plainError(e, 'The proxy could not delete the provider.').text);
+      if (isStaleVersion(e)) setStale(true);
+      else message.error(plainError(e, 'The proxy could not delete the provider.').text);
     }
   };
 
@@ -774,6 +783,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
         />
       </FormField>
 
+      {stale && <StaleRowAlert what="provider" onReload={onReload} />}
       {saveRefusal && (
         <Alert
           type="error"

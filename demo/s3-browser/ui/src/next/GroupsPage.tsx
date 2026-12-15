@@ -1,7 +1,7 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { createGroup, deleteGroup, getGroups, updateGroup, ConfigConflictError, type IamGroup, type IamPermission } from '../adminApi';
+import { createGroup, deleteGroup, getGroups, ConfigConflictError, type IamGroup, type IamPermission } from '../adminApi';
 import { isStaleVersion, unchecked, type RowRef } from '../adminApi';
 import { BREAKPOINT } from '../components/shared-styles';
 import { isSessionExpired } from '../errorHandling';
@@ -10,6 +10,7 @@ import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
+import { saveGroup } from '../queries/rowWrites';
 import { useUsers } from '../queries/users';
 import { useIsNarrow } from '../useIsNarrow';
 import { relativeTime } from '../utils';
@@ -273,11 +274,13 @@ function DescriptionRow({ stored, setting, isDisabled, onStart }: { stored: stri
   );
 }
 
+const REOPEN = 'The group changed after you opened this dialog, so nothing was saved. Close the dialog and open it again to see the current values';
+
 // The rule as it was when its dialog opened (null: a new rule).
 type RuleEdit = { held: IamPermission | null } | null;
 
 /** The rules of a group as a list write, with the version of the group. */
-function rulesTarget(groupId: number): ListTarget<IamPermission[]> {
+function rulesTarget(qc: QueryClient, groupId: number): ListTarget<IamPermission[]> {
   return {
     load: async () => {
       const g = (await getGroups()).find((x) => x.id === groupId);
@@ -286,7 +289,7 @@ function rulesTarget(groupId: number): ListTarget<IamPermission[]> {
     },
     put: async (perms, version) => {
       try {
-        await updateGroup({ id: groupId, version }, { permissions: perms });
+        await saveGroup(qc, { id: groupId, version }, { permissions: perms });
       } catch (e) {
         throw isStaleVersion(e) ? new ConfigConflictError('The group changed', null) : e;
       }
@@ -321,7 +324,10 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
     async (text) => {
       if (!group) return null;
       try {
-        await updateGroup(described.current ?? group, { description: text });
+        const from = described.current ?? group;
+        const saved = await saveGroup(qc, from, { description: text });
+        // Typing that began during this save goes on from its result.
+        if (described.current?.version === from.version) described.current = saved;
       } finally {
         await qc.invalidateQueries({ queryKey: qk.groups.list() });
       }
@@ -352,7 +358,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const others = nonMembersOf(group, userList);
   const subject = `Members of ${group.name}`;
   const done = () => refetchIam(qc);
-  const target = rulesTarget(group.id);
+  const target = rulesTarget(qc, group.id);
   const seen = { value: group.permissions, version: group.version };
   const conflictText = `This change is not saved: the permission rules of ${group.name} changed in another tab or by another admin`;
 
@@ -389,7 +395,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
     const show = () => setHidden((s) => new Set([...s].filter((id) => id !== userId)));
     const ok = await page.run(
       async () => {
-        await updateGroup(unchecked(group.id), { remove_member_ids: [userId] });
+        await saveGroup(qc, unchecked(group.id), { remove_member_ids: [userId] });
         await refetchIam(qc);
       },
       { failText: 'The proxy did not remove the member', retry: () => void removeMember(userId, userName) },
@@ -401,7 +407,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   // From the dialog (a refusal stays in it) and from an Undo (a refusal is a toast with Retry).
   const addMembers = async (ids: number[], inDialog: boolean) => {
     const write = async () => {
-      await updateGroup(unchecked(group.id), { add_member_ids: ids });
+      await saveGroup(qc, unchecked(group.id), { add_member_ids: ids });
       await refetchIam(qc);
     };
     if (inDialog) await write();
@@ -416,7 +422,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const removeAdded = (ids: number[]) =>
     page.run(
       async () => {
-        await updateGroup(unchecked(group.id), { remove_member_ids: ids });
+        await saveGroup(qc, unchecked(group.id), { remove_member_ids: ids });
         await refetchIam(qc);
       },
       { failText: 'The proxy did not remove the members', retry: () => void removeAdded(ids) },
@@ -522,10 +528,11 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
           onSessionExpired={onSessionExpired}
           rename={async (next) => {
             try {
-              await updateGroup(renaming, { name: next });
+              await saveGroup(qc, renaming, { name: next });
             } catch (e) {
-              if (isStaleVersion(e)) void refetchIam(qc);
-              throw e;
+              if (!isStaleVersion(e)) throw e;
+              void refetchIam(qc);
+              throw new Error(REOPEN, { cause: e });
             }
             await refetchIam(qc);
             setRenaming(null);

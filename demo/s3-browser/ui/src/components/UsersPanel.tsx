@@ -11,6 +11,7 @@ import { qk } from '../queries/keys';
 import { userPermissionSummary, filterItems } from '../masterDetailFilter';
 import MasterDetailPanel from './MasterDetailPanel';
 import UserForm from './UserForm';
+import { useFormReload } from '../hooks/useFormReload';
 import CredentialsModal from './CredentialsModal';
 import IamSourceBanner from './IamSourceBanner';
 import { EmptyState } from './StatePlaceholders';
@@ -93,6 +94,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
     setCreating(false);
   }, [urlUserId]);
 
+  const form = useFormReload(qk.users.list());
   const cloneMutation = useCloneUser();
 
   const selectedUser = users.find(u => u.id === selectedId) ?? null;
@@ -196,7 +198,8 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
         />
       ) : selectedUser ? (
         <UserForm
-          key={selectedUser.id}
+          key={`${selectedUser.id}:${form.round}`}
+          onReload={() => void form.reload()}
           user={selectedUser}
           readOnly={readOnly}
           onSaved={handleSaved}

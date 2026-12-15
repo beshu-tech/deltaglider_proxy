@@ -12,11 +12,10 @@
  * Only hooks that a panel actually consumes are exported — knip blocks dead
  * exports.
  */
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getGroups,
   createGroup,
-  updateGroup,
   type UpdateGroupRequest,
   deleteGroup,
   cloneGroup,
@@ -26,6 +25,7 @@ import {
 import type { RowRef } from '../adminApi';
 import type { IamPermission } from '../adminApi';
 import { qk } from './keys';
+import { saveGroup } from './rowWrites';
 import { useInvalidateIamLists } from './users';
 
 export function useGroups(opts?: { enabled?: boolean }) {
@@ -57,9 +57,10 @@ interface UpdateGroupVars {
 }
 
 export function useUpdateGroup() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateIamLists();
   return useMutation<IamGroup, Error, UpdateGroupVars>({
-    mutationFn: ({ row, patch }) => updateGroup(row, patch),
+    mutationFn: ({ row, patch }) => saveGroup(qc, row, patch),
     // Also after a refusal: a stale row must be read again.
     onSettled: invalidate,
   });

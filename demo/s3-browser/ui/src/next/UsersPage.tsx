@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
-import { addGroupMember, getUsers, setUsersEnabled, updateGroup, updateUser, type IamGroup, type IamPermission, type IamUser } from '../adminApi';
+import { addGroupMember, getUsers, setUsersEnabled, type IamGroup, type IamPermission, type IamUser } from '../adminApi';
 import { isStaleVersion, unchecked } from '../adminApi';
 import { BREAKPOINT } from '../components/shared-styles';
 import { generateSecret } from '../credentialGeneration';
@@ -13,6 +13,7 @@ import { useCannedPolicies } from '../queries/cannedPolicies';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
+import { saveGroup, saveUser } from '../queries/rowWrites';
 import { useCreateUser, useDeleteUser, useInvalidateIamLists, useUsers } from '../queries/users';
 import { getCredentials, setCredentials } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
@@ -138,6 +139,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const deleteUser = useDeleteUser();
   const invalidate = useInvalidateIamLists();
   const phone = useIsNarrow(BREAKPOINT.phone);
+  const qc = useQueryClient();
   const [deleting, setDeleting] = useState<IamUser | null>(null);
   // A created user's row takes focus once it is in the table (the New User button stays the fallback).
   const [focusUser, setFocusUser] = useState<string | null>(null);
@@ -167,7 +169,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 
   const setEnabled = async (u: IamUser, enabled: boolean) => {
     try {
-      await updateUser(unchecked(u.id), { enabled });
+      await saveUser(qc, unchecked(u.id), { enabled });
       invalidate();
       toast({ title: `User ${u.name} ${enabled ? 'enabled' : 'disabled'}` });
     } catch (e) {
@@ -431,6 +433,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   const users = useUsers();
   const groups = useGroups();
   const invalidate = useInvalidateIamLists();
+  const qc = useQueryClient();
   const failedText = failedTextOf(onSessionExpired);
   const failed = useFailed(onSessionExpired);
   const [adding, setAdding] = useState(false);
@@ -455,7 +458,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   const addAll = async (g: IamGroup): Promise<string | null> => {
     const plan = bulkGroupPlan(chosen, g);
     try {
-      await updateGroup(unchecked(g.id), { add_member_ids: chosen.map((u) => u.id) });
+      await saveGroup(qc, unchecked(g.id), { add_member_ids: chosen.map((u) => u.id) });
       invalidate();
       setAdding(false);
       onSelectedChange(new Set());
@@ -520,7 +523,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     page,
     async (on) => {
       if (!found) return null;
-      await updateUser(unchecked(found.id), { enabled: on });
+      await saveUser(qc, unchecked(found.id), { enabled: on });
       await refresh();
     },
     'The proxy did not change the user',
@@ -547,7 +550,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   // `row` is the user whose rules `perms` was made from.
   const saveRules = async (perms: IamPermission[], row: IamUser = user) => {
     try {
-      await updateUser(row, { permissions: perms });
+      await saveUser(qc, row, { permissions: perms });
     } catch (e) {
       if (isStaleVersion(e)) void refresh();
       throw e;
@@ -612,7 +615,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         return next;
       });
     try {
-      await updateGroup(unchecked(g.id), { remove_member_ids: [user.id] });
+      await saveGroup(qc, unchecked(g.id), { remove_member_ids: [user.id] });
       await Promise.all([refresh(), qc.invalidateQueries({ queryKey: qk.groups.list() })]);
       show();
       toast({ title: `${user.name} removed from ${g.name}`, action: { label: 'Undo', undo: true, onAction: () => void addToGroup(g) } });
@@ -624,7 +627,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
 
   const rotate = async (): Promise<string | null> => {
     try {
-      const rotated = await updateUser(user, { secret_access_key: generateSecret() });
+      const rotated = await saveUser(qc, user, { secret_access_key: generateSecret() });
       // The key this browser signs with: sign with the new secret (as the classic form does).
       if (rotated.secret_access_key && getCredentials().accessKeyId === user.access_key_id) setCredentials(rotated.access_key_id, rotated.secret_access_key);
       await refresh();

@@ -12,12 +12,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getMappingRules,
   createMappingRule,
-  updateMappingRule,
   deleteMappingRule,
   type MappingRule,
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
+import { saveMappingRule } from './rowWrites';
 
 export function useGroupMappingRules() {
   return useQuery({
@@ -46,13 +46,14 @@ export function useCreateMappingRule() {
 interface UpdateMappingRuleVars {
   /** The row as the form read it. */
   row: RowRef;
-  patch: Parameters<typeof updateMappingRule>[1];
+  patch: Parameters<typeof saveMappingRule>[2];
 }
 
 export function useUpdateMappingRule() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateMappingRules();
   return useMutation<MappingRule, Error, UpdateMappingRuleVars>({
-    mutationFn: ({ row, patch }) => updateMappingRule(row, patch),
+    mutationFn: ({ row, patch }) => saveMappingRule(qc, row, patch),
     // Also after a refusal: a stale row must be read again.
     onSettled: invalidate,
   });

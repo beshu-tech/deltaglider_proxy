@@ -201,3 +201,31 @@ test('Sync Groups reports the counts', async () => {
   await user.click(await screen.findByRole('button', { name: 'Sync Groups' }));
   expect(await screen.findByText('Groups synced: 2 users updated, 3 memberships changed')).toBeInTheDocument();
 });
+
+test('a provider and a rule: Save and Delete send the version of the row, and a stale one says how to go on', async () => {
+  const STALE = json({ error: 'stale_version', message: 'changed' }, 409);
+  for (const path of [`${API}/providers/1`, `${API}/mappings/7`]) for (const method of ['PUT', 'DELETE']) http.on(method, path, STALE);
+  http.on('GET', `${API}/providers`, json([{ ...GOOGLE, version: 'p1' }, OKTA]));
+  http.on('GET', `${API}/mappings`, json([{ ...RULE, version: 'r1' }]));
+  const user = userEvent.setup();
+  view();
+  const rows = [
+    { row: 'Google', noun: 'Provider', save: 'Save', path: `${API}/providers/1`, version: '"p1"' },
+    { row: 'Email pattern *@co.com', noun: 'Rule', save: 'Save Rule', path: `${API}/mappings/7`, version: '"r1"' },
+  ];
+  for (const { row, noun, save, path, version } of rows) {
+    await user.click(within(await menu(row)).getByRole('menuitem', { name: `Edit ${noun}…` }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: save }));
+    expect(await within(dialog).findByText(/Close the dialog and open it again/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(within(await menu(row)).getByRole('menuitem', { name: `Delete ${noun}…` }));
+    const ask = await screen.findByRole('alertdialog');
+    await user.click(within(ask).getByRole('button', { name: `Delete ${noun}` }));
+    await waitFor(() => expect(http.callsTo('DELETE', path)).toHaveLength(1));
+    await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    for (const method of ['PUT', 'DELETE']) expect(http.callsTo(method, path).map((c) => c.headers['if-match'])).toEqual([version]);
+  }
+});

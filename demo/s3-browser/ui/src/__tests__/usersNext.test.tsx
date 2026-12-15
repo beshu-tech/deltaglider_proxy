@@ -463,3 +463,47 @@ test('a user the server does not know: the not-found state is the page h1', asyn
   screenOf(<UserDetail name="gone" navigate={navigate} onSessionExpired={vi.fn()} />);
   expect(await screen.findByRole('heading', { level: 1, name: 'No User Named “gone”' })).toBeInTheDocument();
 });
+
+const ifMatch = (method: string) => http.callsTo(method, '/_/api/admin/users/3').map((c) => c.headers['if-match']);
+
+test('rules: a save, a removal and its Undo each send the version of the rules they were made from', async () => {
+  const user = userEvent.setup();
+  let stored = { ...CI, permissions: [RULE_A, RULE_B], version: 'u1' };
+  http.on('GET', '/_/api/admin/users', () => json([stored, DANA]));
+  http.on('PUT', '/_/api/admin/users/3', (req) => () => {
+    stored = { ...stored, ...(req.body as object), version: `u${Number(stored.version.slice(1)) + 1}` };
+    return json(stored);
+  });
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: /downloads/ }));
+  let dialog = await screen.findByRole('dialog', { name: 'Edit Permission Rule' });
+  await user.click(within(dialog).getByRole('checkbox', { name: /^Read/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await user.click(await screen.findByRole('button', { name: /downloads/ }));
+  dialog = await screen.findByRole('dialog', { name: 'Edit Permission Rule' });
+  await user.click(within(dialog).getByRole('button', { name: 'Remove Rule' }));
+  await user.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText('Permission rule restored')).toBeInTheDocument();
+  expect(ifMatch('PUT')).toEqual(['"u1"', '"u2"', '"u3"']);
+});
+
+test('Rotate Secret Key and Delete User send the version of the page; the new secret stays out of the list cache', async () => {
+  const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/users', json([{ ...CI, version: 'u1' }, DANA]));
+  http.on('PUT', '/_/api/admin/users/3', json({ ...CI, version: 'u2', secret_access_key: 'fresh-secret' }));
+  http.on('DELETE', '/_/api/admin/users/3', () => new Response(null, { status: 204 }));
+  const { client } = screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Delete User…' }));
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete User' }));
+  await waitFor(() => expect(ifMatch('DELETE')).toEqual(['"u1"']));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  await user.click(await screen.findByRole('button', { name: 'Rotate Secret Key…' }));
+  const cached = vi.spyOn(client, 'setQueryData');
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Rotate Secret Key' }));
+  await screen.findByRole('dialog', { name: 'Secret Key Rotated' });
+  expect(ifMatch('PUT')).toEqual(['"u1"']);
+  const kept = JSON.stringify(cached.mock.results.map((r) => r.value));
+  expect(kept).toContain('"u2"');
+  expect(kept).not.toContain('fresh-secret');
+});
