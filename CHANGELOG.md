@@ -302,8 +302,7 @@ Each item names the replacement. The sections below have the details.
 - **System Logs draws only the lines near the screen.** The new page put up to 2,000 lines in the page at once. The browser now skips the lines far from the screen; find in page and the open line of a row still work.
 - **A toast no longer covers the bottom bar of the new interface on a phone.** At 390 px the toast hid the view switcher and the action bar of a selection. It now rises above the bar that shows, also when the bar appears while the toast is up.
 - **Sign Out no longer leaves the first user's data in the page cache.** The config, users, jobs and logs that one admin read stayed in memory when the next user signed in without a reload. A sign-out, an expired session and a change from one identity to another now empty the whole query cache, and a sign-out also forgets the last bucket. A guard lists every module-level cache and `let` of the interface.
-A rule of Replication or Lifecycle has a URL (`?rule=<name>`) that opens its editor, or says that no such rule exists. The old Jobs link `?job=replication:<rule>` (and lifecycle) opens that rule.
-Test only: a Firefox Playwright project runs `e2e/cross-browser.spec.ts` (Ctrl+K palette, case-only rename, folder pick) when Firefox is installed.
+- **A rule of Replication or Lifecycle has a URL.** `?rule=<name>` opens its editor, or says that no such rule exists. The old Jobs link `?job=replication:<rule>` (and lifecycle) opens that rule.
 
 ## v2.3.3 — 2026-11-30
 
