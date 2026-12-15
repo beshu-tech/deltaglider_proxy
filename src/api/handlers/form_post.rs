@@ -43,7 +43,7 @@
 //! (`validate_form_post_policy`) and are the real bound on a leaked signature.
 
 use super::object_helpers::{check_client_store_allowed, store_client_write, ClientWrite};
-use super::{audit_log_s3, ensure_bucket_exists, AppState};
+use super::{ensure_bucket_exists, AppState};
 use crate::api::errors::S3Error;
 use crate::deltaglider::ingest::{Destination, IngestError, IngestPlan, IngestedBody, Sha256Need};
 use crate::deltaglider::spool::HeldSpool;
@@ -290,7 +290,7 @@ fn check_file_len(
 /// declares none gets `411 MissingContentLength`; one longer than the
 /// largest object plus [`FORM_OVERHEAD`] gets `400 EntityTooLarge`. Both
 /// before a byte of it is read.
-fn form_body_len(headers: &HeaderMap, limit: u64) -> Result<u64, S3Error> {
+pub(crate) fn form_body_len(headers: &HeaderMap, limit: u64) -> Result<u64, S3Error> {
     let len = crate::api::body_ingest::declared_len(headers, None)
         .map_err(|_| S3Error::MissingContentLength)?;
     if len > limit.saturating_add(FORM_OVERHEAD) {
@@ -300,6 +300,17 @@ fn form_body_len(headers: &HeaderMap, limit: u64) -> Result<u64, S3Error> {
         });
     }
     Ok(len)
+}
+
+/// Pure: the multipart boundary of a form. A form with no `Content-Type`, or
+/// one with no boundary, is refused before any field is read.
+pub(crate) fn form_boundary(headers: &HeaderMap) -> Result<String, S3Error> {
+    let content_type = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| S3Error::InvalidRequest("Missing Content-Type header".into()))?;
+    multer::parse_boundary(content_type)
+        .map_err(|e| S3Error::InvalidRequest(format!("Invalid multipart boundary: {}", e)))
 }
 
 /// Pure: is this part the file? S3 names it `file`; a browser marks a
@@ -955,6 +966,23 @@ async fn ingest_form_file(
     .await
 }
 
+/// A refusal of a form and the stage it came from.
+struct FormAuthError {
+    error: S3Error,
+    /// The name of the user whose signature verified before the refusal;
+    /// `None` when the signature did not verify (or nothing is signed).
+    verified_user: Option<String>,
+}
+
+impl From<S3Error> for FormAuthError {
+    fn from(error: S3Error) -> Self {
+        Self {
+            error,
+            verified_user: None,
+        }
+    }
+}
+
 /// Everything about a form that is checked before its file is read: the
 /// signature, the credential scope, the policy (expiration, conditions,
 /// field coverage, the form of `content-length-range`) and IAM on the
@@ -966,7 +994,7 @@ fn authenticate_form_post(
     bucket: &str,
     parsed: &FormHead,
     client_ip: Option<std::net::IpAddr>,
-) -> Result<FormAuth, S3Error> {
+) -> Result<FormAuth, FormAuthError> {
     let open = FormAuth {
         user: None,
         length_range: None,
@@ -982,7 +1010,8 @@ fn authenticate_form_post(
     if coordination.credential_view(&snapshot).is_err() {
         return Err(S3Error::ServiceUnavailable(
             "The credential store is not ready yet; retry later.".into(),
-        ));
+        )
+        .into());
     }
 
     ensure_supported_form_fields(&parsed.fields_ci)?;
@@ -1005,7 +1034,8 @@ fn authenticate_form_post(
     if !algorithm.eq_ignore_ascii_case("AWS4-HMAC-SHA256") {
         return Err(S3Error::InvalidArgument(
             "Only x-amz-algorithm=AWS4-HMAC-SHA256 is supported for POST form uploads".into(),
-        ));
+        )
+        .into());
     }
 
     let (access_key, scope_date, scope_region) = parse_policy_scope(&credential)?;
@@ -1014,7 +1044,7 @@ fn authenticate_form_post(
             "form-POST DENY | reason=scope_date_mismatch | bucket={bucket} key={} amz_date={amz_date} scope_date={scope_date}",
             parsed.resolved_key
         );
-        return Err(S3Error::AccessDenied);
+        return Err(S3Error::AccessDenied.into());
     }
 
     // An unknown or disabled key id signs against a secret nobody has, so it
@@ -1055,7 +1085,7 @@ fn authenticate_form_post(
             parsed.resolved_key,
             signature.len()
         );
-        return Err(S3Error::SignatureDoesNotMatch);
+        return Err(S3Error::SignatureDoesNotMatch.into());
     }
     let signing_key = derive_v4_signing_key(&secret_access_key, scope_date, scope_region);
     let computed_signature = hex::encode(hmac_sha256(&signing_key, policy_b64.as_bytes()));
@@ -1075,17 +1105,26 @@ fn authenticate_form_post(
             crate::security::str_prefix(&computed_signature, 8),
             crate::security::str_prefix(&signature, 8)
         );
-        return Err(S3Error::SignatureDoesNotMatch);
+        return Err(S3Error::SignatureDoesNotMatch.into());
     }
     // No principal: the signature used the unmatchable secret and cannot
     // have matched; refuse the same way if it somehow did.
     let auth_user = auth_user.ok_or(S3Error::SignatureDoesNotMatch)?;
+    // From here the signature is verified: a refusal is a record of this user.
+    let verified = |error: S3Error| FormAuthError {
+        error,
+        verified_user: Some(auth_user.name.clone()),
+    };
 
     let policy_bytes = base64::engine::general_purpose::STANDARD
         .decode(policy_b64.as_bytes())
-        .map_err(|_| S3Error::InvalidArgument("Policy field is not valid base64".into()))?;
+        .map_err(|_| {
+            verified(S3Error::InvalidArgument(
+                "Policy field is not valid base64".into(),
+            ))
+        })?;
     let policy_json: serde_json::Value = serde_json::from_slice(&policy_bytes)
-        .map_err(|_| S3Error::InvalidArgument("Policy JSON is malformed".into()))?;
+        .map_err(|_| verified(S3Error::InvalidArgument("Policy JSON is malformed".into())))?;
     let resolved_ct = parsed
         .content_type
         .as_deref()
@@ -1096,7 +1135,8 @@ fn authenticate_form_post(
         bucket,
         &parsed.key_field,
         resolved_ct,
-    )?;
+    )
+    .map_err(verified)?;
 
     if !form_write_allowed(&auth_user, bucket, &parsed.resolved_key, client_ip) {
         tracing::warn!(
@@ -1104,7 +1144,7 @@ fn authenticate_form_post(
             parsed.resolved_key,
             auth_user.access_key_id
         );
-        return Err(S3Error::AccessDenied);
+        return Err(verified(S3Error::AccessDenied));
     }
     Ok(FormAuth {
         user: Some(auth_user),
@@ -1161,12 +1201,7 @@ where
     let engine = state.engine.load_full();
     let limit = engine.max_object_size();
     let form_len = form_body_len(headers, limit)?;
-    let content_type_header = headers
-        .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| S3Error::InvalidRequest("Missing Content-Type header".into()))?;
-    let boundary = multer::parse_boundary(content_type_header)
-        .map_err(|e| S3Error::InvalidRequest(format!("Invalid multipart boundary: {}", e)))?;
+    let boundary = form_boundary(headers)?;
     let constraints = multer::Constraints::new()
         .size_limit(multer::SizeLimit::new().whole_stream(limit.saturating_add(FORM_OVERHEAD)));
     // The fields before the file, their names and part headers are read
@@ -1187,19 +1222,22 @@ where
             Ok(auth) => auth,
             Err(e) => {
                 // Mirror the IAM middleware's PUT-denial audit so operators can see
-                // form-POST 403s in the admin audit ring (not just stdout warns) —
-                // the surface that produced the original hard-to-diagnose prod 403.
-                // No verified identity: any anonymous client can cause this entry.
+                // form-POST 403s in the admin audit ring (not just stdout warns).
+                // Only a refusal after the signature verified is a record.
+                let (class, user) = match e.verified_user.as_deref() {
+                    Some(name) => (crate::audit::AuditClass::Record, name),
+                    None => (crate::audit::AuditClass::Traffic, "$form_post"),
+                };
                 crate::audit::audit_log_class(
-                    crate::audit::AuditClass::Traffic,
+                    class,
                     "s3_post_denied",
-                    "$form_post",
+                    user,
                     "",
                     headers,
                     bucket,
                     &head.resolved_key,
                 );
-                return Err(e);
+                return Err(e.error);
             }
         };
     // The signature of the form is verified: a later refusal reads the rest
@@ -1221,15 +1259,11 @@ where
         })
     {
         // A signed form is a record; an unsigned one (open access) is traffic.
-        let class = if auth.user.is_some() {
-            crate::audit::AuditClass::Record
-        } else {
-            crate::audit::AuditClass::Traffic
-        };
+        let class = crate::audit::AuditClass::of_principal(auth.user.as_deref());
         crate::audit::audit_log_class(
             class,
             "s3_post_denied",
-            "$form_post",
+            auth.user.as_ref().map_or("$form_post", |u| u.name.as_str()),
             "",
             headers,
             bucket,
@@ -1300,7 +1334,15 @@ where
         .as_ref()
         .map(|u| u.name.as_str())
         .unwrap_or("anonymous");
-    audit_log_s3("s3_post", user_name, headers, bucket, &head.resolved_key);
+    crate::audit::audit_log_class(
+        crate::audit::AuditClass::of_principal(auth.user.as_deref()),
+        "s3_post",
+        user_name,
+        "",
+        headers,
+        bucket,
+        &head.resolved_key,
+    );
     let mut response = (
         StatusCode::NO_CONTENT,
         [("ETag", result.metadata.etag())],

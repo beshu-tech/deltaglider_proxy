@@ -555,6 +555,57 @@ async fn a_form_shows_the_iam_verdict_only_after_its_signature_verifies() {
     assert!(rig.stored("f/x.jpg").await.is_none());
 }
 
+/// A form refused after its signature verified is a record of that user; an
+/// unverified one is traffic that names no user.
+#[tokio::test]
+async fn a_form_denial_is_a_record_only_once_the_signature_verified() {
+    use crate::audit::{recent_audit, ring_limit, AuditClass};
+    use crate::iam::{IamIndex, IamUser, Permission};
+    let rig = Rig::new().await;
+    let reader = IamUser {
+        id: 1,
+        name: "form-reader".into(),
+        access_key_id: AK.into(),
+        secret_access_key: SK.into(),
+        enabled: true,
+        created_at: String::new(),
+        permissions: vec![Permission {
+            id: 1,
+            effect: "Allow".into(),
+            actions: vec!["read".into()],
+            resources: vec!["bkt/*".into()],
+            conditions: None,
+        }],
+        group_ids: vec![],
+        auth_source: "local".into(),
+        iam_policies: vec![],
+    };
+    rig.iam
+        .store(Arc::new(IamState::Iam(IamIndex::from_users(vec![reader]))));
+    let data = body(KIB);
+    let signed = Form::valid("audit-class/verified.jpg", data.clone(), &[]);
+    rig.post_form(&signed).await.unwrap_err();
+    let forged = Form::signed(
+        "audit-class/forged.jpg",
+        data,
+        &[],
+        "WRONG",
+        "2099-01-01T00:00:00Z",
+    );
+    rig.post_form(&forged).await.unwrap_err();
+    let find = |key: &str| {
+        recent_audit(ring_limit())
+            .into_iter()
+            .find(|e| e.action == "s3_post_denied" && e.path == key)
+            .unwrap_or_else(|| panic!("no entry for {key}"))
+    };
+    let verified = find("audit-class/verified.jpg");
+    assert_eq!(verified.class, AuditClass::Record, "{verified:?}");
+    assert_eq!(verified.user, "form-reader");
+    let unverified = find("audit-class/forged.jpg");
+    assert_eq!(unverified.class, AuditClass::Traffic, "{unverified:?}");
+}
+
 /// Every refusal during or after the file: the right code, nothing
 /// stored, every budget whole again.
 #[tokio::test]
