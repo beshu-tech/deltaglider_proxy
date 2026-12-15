@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { runJobAction } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
-import { cancelConfirmText, jobStatusLabel } from '../jobsView';
+import { jobStatusLabel } from '../jobsView';
 import { bucketWritesBlocked } from '../maintenanceStatus';
 import { qk } from '../queries/keys';
 import { useBucketMaintenance } from '../queries/maintenance';
@@ -11,8 +11,11 @@ import { Dialog } from '../kit/Dialog';
 import { StatusText } from '../kit/Status';
 import { jobProgressText, jobStateText, jobTitle, jobWritesText, lastJobNote, lastJobTone, staleJobText } from './bucketJobsView';
 import { failureText } from './errorText';
+import { stopAsk, stopVerb } from './jobRunsView';
 import type { useBucketJob } from './useBucketJob';
 import { fieldSentence } from './usersView';
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString();
 
 /** The job group of the bucket page: progress and Stop of the active job, else how the last one ended. */
 export function BucketJobGroup({ name, active, last, stale = false, onSessionExpired }: {
@@ -40,6 +43,7 @@ export function BucketJobGroup({ name, active, last, stale = false, onSessionExp
     );
   }
   const migrate = active.kind === 'migrate';
+  const ask = stopAsk(active, { notBefore: active.not_before ?? null, nowMs: Date.now(), time: clock });
   const stop = async (): Promise<string | null> => {
     try {
       await runJobAction(active.id, 'cancel');
@@ -65,14 +69,14 @@ export function BucketJobGroup({ name, active, last, stale = false, onSessionExp
       </BoxedGroup>
       <Dialog
         isOpen={stopping}
-        title={migrate ? `Stop the Migration of ${name}?` : `Stop the Job on ${name}?`}
-        actionLabel={migrate ? 'Stop Migration' : 'Stop Job'}
+        title={ask.title}
+        actionLabel={stopVerb(active)}
         busyLabel="Stopping…"
         destructive
         onCancel={() => setStopping(false)}
         onAction={stop}
       >
-        <p>{cancelConfirmText(active).content.replace(/\.$/, '')}</p>
+        <p>{ask.text}</p>
       </Dialog>
     </>
   );

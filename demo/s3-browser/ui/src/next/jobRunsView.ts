@@ -3,7 +3,7 @@
 import type { RunEntry, RunFilters } from '../adminApi';
 import { isActiveJobStatus, kindLabel, parseJobId, phaseWord, scopeText } from '../jobsView';
 import { NO_VALUE } from '../kit/logic';
-import { isRuleRun, runFiltersFromQuery, runFiltersToQuery, runName, runOriginLabel, runSubject, runTitle, RUN_KIND_OPTIONS } from '../runsView';
+import { isRuleRun, runFiltersFromQuery, runFiltersToQuery, runOriginLabel, runSubject, runTitle, RUN_KIND_OPTIONS } from '../runsView';
 import { formatBytes, formatDuration, relativeTime } from '../utils';
 import { stopText } from './rulesView';
 
@@ -260,12 +260,15 @@ function pageStop(kind: string): string {
   return '';
 }
 
+/** What Stop asks about: a run of the Jobs page, or the job row of a bucket (a one-off: no `job_id`). */
+export type StopSubject = Pick<RunEntry, 'kind' | 'status' | 'phase' | 'scope' | 'detail' | 'progress' | 'name'> & { job_id?: string };
+
 /**
  * The confirmation of Stop: what the proxy does and what stays, from the server's facts per kind and state
  * (jobRunsView.test.ts FACTS). `notBefore`: a queued job's start time (unix seconds); null = read, none; undefined = not known.
  */
-export function stopAsk(run: RunEntry, opts: { notBefore?: number | null; nowMs: number; time: (ms: number) => string }): { title: string; text: string } {
-  const name = runName(run);
+export function stopAsk(run: StopSubject, opts: { notBefore?: number | null; nowMs: number; time: (ms: number) => string }): { title: string; text: string } {
+  const name = isRuleRun(run) ? (parseJobId(run.job_id ?? '')?.key ?? run.name) : run.scope.bucket;
   if (isRuleRun(run)) return { title: `Stop the Run of ${name}?`, text: stopText(run.kind as 'replication' | 'lifecycle') };
   const lines: string[] = [];
   if (run.kind === 'migrate') {
