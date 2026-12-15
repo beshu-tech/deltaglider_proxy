@@ -3,8 +3,8 @@
  * mode). Nightly; it skips itself without QA_REGRESSION=1.
  *
  * Open access passes a request before any allow-without-authentication rule makes it the anonymous user: real
- * requests the anonymous user may not run pass, and the page must say so, not "Refused". It still checks a signature
- * (the secret must be the access key), and an allow rule still filters a listing.
+ * requests the anonymous user may not run pass, and the page shows the server's outcome (reaches the operation, or
+ * cannot verify a signature), never a refusal. An allow rule still filters a listing.
  */
 import { test, expect, request, type Page } from './fixtures';
 import { S3Client, CreateBucketCommand, GetObjectCommand } from '@aws-sdk/client-s3';
@@ -106,10 +106,11 @@ test('under open access the tester agrees with real requests', async ({ page }) 
   await signIn(page);
   const cases: Array<{ name: string; real: () => Promise<number>; status: number; q: { method: string; key: string; sender: string }; has: string[]; hasNot: string[] }> = [
     // The anonymous user may not write; open access never makes one.
-    { name: 'an unsigned write an allow rule matches', real: () => unsigned('PUT', `/${BUCKET}/open/w.txt`, 'w'), status: 200, q: { method: 'PUT', key: 'open/w.txt', sender: 'Without a signature' }, has: ['qa-open-anon', 'Goes on', 'Open access is on', 'No signature check'], hasNot: ['Refused', 'Admitted as the anonymous user'] },
-    { name: 'an unsigned write no rule matches', real: () => unsigned('PUT', `/${BUCKET}/other/w.txt`, 'w'), status: 200, q: { method: 'PUT', key: 'other/w.txt', sender: 'Without a signature' }, has: ['No signature check'], hasNot: ['Refused'] },
-    { name: 'a signed read with the test pair', real: () => signedGet('shared/c.txt'), status: 200, q: { method: 'GET', key: 'shared/c.txt', sender: 'With a signature (no user chosen)' }, has: ['Signature: test pair only'], hasNot: ['Refused', 'runs as the anonymous user', 'checks no signature'] },
-    { name: 'a signed read with a secret that is not the access key', real: () => signedGet('shared/c.txt', 'qa-open-other-secret'), status: 403, q: { method: 'GET', key: 'shared/c.txt', sender: 'With a signature (no user chosen)' }, has: ['Signature: test pair only', 'SignatureDoesNotMatch'], hasNot: ['checks no signature'] },
+    { name: 'an unsigned write an allow rule matches', real: () => unsigned('PUT', `/${BUCKET}/open/w.txt`, 'w'), status: 200, q: { method: 'PUT', key: 'open/w.txt', sender: 'Without a signature' }, has: ['qa-open-anon', 'Reaches the operation', 'PutObject'], hasNot: ['Answers 4'] },
+    { name: 'an unsigned write no rule matches', real: () => unsigned('PUT', `/${BUCKET}/other/w.txt`, 'w'), status: 200, q: { method: 'PUT', key: 'other/w.txt', sender: 'Without a signature' }, has: ['Reaches the operation'], hasNot: ['Answers 4'] },
+    // Under open access s3s checks a signature (key = secret): the trace cannot, and says so with no status.
+    { name: 'a signed read with the test pair', real: () => signedGet('shared/c.txt'), status: 200, q: { method: 'GET', key: 'shared/c.txt', sender: 'With a signature (no user chosen)' }, has: ['The test cannot verify a signature'], hasNot: ['Answers 4', 'Reaches the operation'] },
+    { name: 'a signed read with a secret that is not the access key', real: () => signedGet('shared/c.txt', 'qa-open-other-secret'), status: 403, q: { method: 'GET', key: 'shared/c.txt', sender: 'With a signature (no user chosen)' }, has: ['The test cannot verify a signature'], hasNot: ['Answers 2', 'Reaches the operation'] },
   ];
   for (const c of cases) {
     expect(await c.real(), `${c.name}: real status`).toBe(c.status);

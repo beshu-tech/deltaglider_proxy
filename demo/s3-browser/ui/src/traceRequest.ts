@@ -5,7 +5,8 @@
  * src/__tests__/traceRequest.test.ts). The wire contract is
  * load-bearing: `query` / `source_ip` are only emitted when non-empty
  * after trimming, matching what `POST /_/api/admin/config/trace`
- * expects. Keep this byte-identical to the prior inline builder.
+ * expects. A signed request goes as an `Authorization` header: the
+ * server derives "signed" from it, as the live path does.
  */
 
 export interface TraceRequestInput {
@@ -13,25 +14,28 @@ export interface TraceRequestInput {
   path: string;
   query: string;
   sourceIp: string;
-  authenticated: boolean;
+  signed: boolean;
 }
 
 export interface TraceRequestBody {
   method: string;
   path: string;
-  authenticated: boolean;
   query?: string;
   source_ip?: string;
+  headers?: Record<string, string>;
 }
+
+/** A SigV4 Authorization header with no real signature: the server reads it as signed. */
+const SIGNED_HEADER = 'AWS4-HMAC-SHA256 Credential=TRACE/20260101/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=0';
 
 export function buildTraceBody(input: TraceRequestInput): TraceRequestBody {
   const body: TraceRequestBody = {
     method: input.method,
     path: input.path,
-    authenticated: input.authenticated,
   };
   if (input.query.trim()) body.query = input.query.trim();
   if (input.sourceIp.trim()) body.source_ip = input.sourceIp.trim();
+  if (input.signed) body.headers = { authorization: SIGNED_HEADER };
   return body;
 }
 
@@ -41,14 +45,10 @@ export type AnonymousGrant =
   | { action: 'list'; bucket: string; prefix: string }
   | { action: 'public-prefixes'; bucket: string };
 
-/**
- * One sentence on what an `allow-anonymous` decision lets the anonymous
- * caller do. `null` grant = the request is a write (never granted), so it
- * goes on without credentials and authorization refuses it.
- */
+/** One sentence on what an `allow-anonymous` decision lets the anonymous caller do. `null` grant: it grants nothing for this request. */
 export function describeAnonymousGrant(grant: AnonymousGrant | null | undefined): string {
   if (!grant) {
-    return 'The rule grants nothing to an anonymous caller for this request. Only reads (GET, HEAD, list) are granted, so this request continues without credentials and is refused with 403 AccessDenied.';
+    return 'The rule grants nothing to an anonymous caller for this request.';
   }
   switch (grant.action) {
     case 'read':

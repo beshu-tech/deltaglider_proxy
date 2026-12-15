@@ -15,8 +15,6 @@ import { failureText } from './errorText';
 import { leafCaption } from './settingsNav';
 import {
   answerWords,
-  copiedAnswer,
-  iamApplies,
   EMPTY_FORM,
   ipHint,
   NOT_CHECKED,
@@ -59,7 +57,7 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
   };
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
-    for (const f of ['bucket', 'key', 'query', 'ip'] as const) touch(f);
+    for (const f of ['bucket', 'key', 'ip', 'formKey'] as const) touch(f);
     if (!body) return;
     const mine = ++seq.current;
     setBusy(true);
@@ -76,15 +74,15 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
   };
   const copy = async () => {
     if (!answer) return;
-    await writeClipboard(JSON.stringify(copiedAnswer(answer.data, answer.query), null, 2));
-    toast({ title: 'Answer copied as JSON: the request, the rule names and the decisions' });
+    await writeClipboard(JSON.stringify(answer.data, null, 2));
+    toast({ title: 'Answer copied as JSON' });
   };
 
-  const requestError = shown('bucket', errors.bucket) ?? shown('key', errors.key) ?? shown('query', errors.query);
+  const requestError = shown('bucket', errors.bucket) ?? shown('key', errors.key) ?? shown('formKey', errors.formKey);
   const ipError = shown('ip', errors.ip);
   const senders = senderOptions(mode ?? undefined, users.data ?? []);
-  const words = answer ? answerWords(answer.data, mode, answer.query) : null;
-  const iamRules = answer && iamApplies(answer.data, answer.query) ? answer.data.iam : undefined;
+  const words = answer ? answerWords(answer.data) : null;
+  const iamRules = answer?.data.iam;
 
   return (
     <>
@@ -105,10 +103,13 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
           <EntryRow label="Bucket" mono value={form.bucket} onChange={(bucket) => set({ bucket }, 'bucket')} onBlur={() => touch('bucket')} isInvalid={Boolean(shown('bucket', errors.bucket))} describedBy="trace-request-note" placeholder="Empty: the service root" />
           <EntryRow label="Key" mono value={form.key} onChange={(key) => set({ key }, 'key')} onBlur={() => touch('key')} isInvalid={Boolean(shown('key', errors.key))} describedBy="trace-request-note" placeholder="Empty: a request on the bucket, such as a listing" />
           <EntryRow label="Query String" mono value={form.query} onChange={(query) => set({ query }, 'query')} onBlur={() => touch('query')} isInvalid={Boolean(shown('query', errors.query))} describedBy="trace-request-note" placeholder="Optional, for example prefix=logs/" />
+          {form.method === 'POST' && (
+            <EntryRow label="Form Key" mono value={form.formKey} onChange={(formKey) => set({ formKey }, 'formKey')} onBlur={() => touch('formKey')} isInvalid={Boolean(shown('formKey', errors.formKey))} describedBy="trace-request-note" placeholder="Optional: the key field of a browser form upload" />
+          )}
         </BoxedGroup>
-        <BoxedGroup level={2} title="Sender" captionId="trace-sender-note" caption={ipError ? <StatusText tone="bad">{ipError}</StatusText> : ipHint(form.sender)}>
+        <BoxedGroup level={2} title="Sender" captionId="trace-sender-note" caption={ipError ? <StatusText tone="bad">{ipError}</StatusText> : ipHint()}>
           <SelectRow title="Sent as" value={form.sender} onChange={(sender) => set({ sender })} options={senders} />
-          <EntryRow label="Client IP Address" mono value={form.ip} onChange={(ip) => set({ ip }, 'ip')} onBlur={() => touch('ip')} isInvalid={Boolean(ipError)} describedBy="trace-sender-note" placeholder={form.sender.startsWith('user:') ? 'Empty: your own address' : 'Empty: no address'} />
+          <EntryRow label="Client IP Address" mono value={form.ip} onChange={(ip) => set({ ip }, 'ip')} onBlur={() => touch('ip')} isInvalid={Boolean(ipError)} describedBy="trace-sender-note" placeholder="Empty: your own address" />
         </BoxedGroup>
         <div className="next-test-line">
           <Button variant="suggested" type="submit" isPending={busy} isDisabled={!body}>
@@ -127,7 +128,8 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
         {answer && words && (
           <BoxedGroup level={2} title="Answer" caption={`For ${resolvedLine(answer.data, answer.query)}. The proxy answered with the rules it runs now`}>
             <PropertyRow label={words.rules.label} below={words.rules.text} value={<StatusText tone={words.rules.tone}>{words.rules.title}</StatusText>} />
-            {words.next && <PropertyRow label={words.next.label} below={words.next.text} value={<StatusText tone={words.next.tone}>{words.next.title}</StatusText>} />}
+            <PropertyRow label={words.outcome.label} below={words.outcome.text} value={<StatusText tone={words.outcome.tone}>{words.outcome.title}</StatusText>} />
+            {words.iam && <PropertyRow label={words.iam.label} below={words.iam.text} value={<StatusText tone={words.iam.tone}>{words.iam.title}</StatusText>} />}
             {iamRules?.rules.map((r, i) => <PropertyRow key={i} label={ruleSourceText(r.source)} below={ruleSentence(iamRules.user, r)} />)}
             {words.notes.map((n) => (
               <PropertyRow key={n.label} label={n.label} below={n.text} />

@@ -44,6 +44,7 @@ import PlainErrorAlert from './PlainErrorAlert';
 import { useFieldValidation, v } from '../validation';
 import { useCopyToClipboard } from '../useCopyToClipboard';
 import { buildTraceBody, describeAnonymousGrant, type AnonymousGrant } from '../traceRequest';
+import { outcomeLine, type TraceOutcome } from '../next/traceView';
 import { useColors } from '../ThemeContext';
 import { useCardStyles, contentColumn, CONTENT_FORM } from './shared-styles';
 import { METHODS } from '../schemas/admissionSchema';
@@ -60,6 +61,7 @@ interface TraceResolved {
   key: string | null;
   list_prefix: string | null;
   authenticated: boolean;
+  source_ip?: string | null;
 }
 
 interface TraceDecision {
@@ -75,6 +77,8 @@ interface TraceResponse {
   admission: TraceDecision;
   /** What an allow-anonymous decision grants; `null` otherwise and for writes. */
   anonymous_grant?: AnonymousGrant | null;
+  /** Where the live path stops; `status: null` = the trace cannot know. */
+  outcome: TraceOutcome;
 }
 
 interface Props {
@@ -89,7 +93,7 @@ export default function TracePanel({ onSessionExpired }: Props) {
   const [path, setPath] = useState('/');
   const [query, setQuery] = useState('');
   const [sourceIp, setSourceIp] = useState('');
-  const [authenticated, setAuthenticated] = useState(false);
+  const [signed, setSigned] = useState(false);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<TraceResponse | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -113,7 +117,7 @@ export default function TracePanel({ onSessionExpired }: Props) {
     setRunning(true);
     setError(null);
     setResult(null);
-    const body = buildTraceBody({ method, path, query, sourceIp, authenticated });
+    const body = buildTraceBody({ method, path, query, sourceIp, signed });
     try {
       setResult(await traceAdmission<TraceResponse>(body));
     } catch (e) {
@@ -185,28 +189,28 @@ export default function TracePanel({ onSessionExpired }: Props) {
 
           <FormField
             label="Source IP"
-            helpText="Leave empty to test without a source IP. Rules that need a source IP will not match."
+            helpText="Leave empty to use your own address, as the proxy sees it."
             examples={['203.0.113.5', '198.51.100.42', '2001:db8::1']}
             onExampleClick={(x) => setSourceIp(String(x))}
             error={ipField.error}
           >
             <Input
               {...ipField.inputProps}
-              placeholder="No source IP"
+              placeholder="Your own address"
               style={{ ...inputRadius, fontFamily: 'var(--font-mono)', fontSize: 13 }}
             />
           </FormField>
 
           <FormField
-            label="Authenticated"
-            helpText="Whether the sample request is signed with credentials."
+            label="Signed"
+            helpText="Whether the sample request carries an Authorization header. The test cannot verify a signature."
             controlId="trace-authenticated"
           >
             <Space>
-              <Switch id="trace-authenticated" checked={authenticated} onChange={setAuthenticated} />
+              <Switch id="trace-authenticated" checked={signed} onChange={setSigned} />
               <Text type="secondary" style={{ fontSize: 12 }}>
-                {authenticated
-                  ? 'Signed (authenticated user).'
+                {signed
+                  ? 'With an Authorization header.'
                   : 'Anonymous (no credentials).'}
               </Text>
             </Space>
@@ -241,9 +245,10 @@ export default function TracePanel({ onSessionExpired }: Props) {
               )
             }
             title="Decision"
-            description="How the request rules decided your request."
+            description="How the request rules decided your request, and where the request stops."
           />
           <DecisionSummary result={result} />
+          <OutcomeLine outcome={result.outcome} />
           {result.admission.decision === 'allow-anonymous' && (
             <div style={{ marginTop: 16, borderTop: `1px solid ${colors.BORDER}`, paddingTop: 16 }}>
               <Text style={subHeaderStyle(colors.TEXT_SECONDARY)}>Anonymous access</Text>
@@ -367,7 +372,7 @@ function DecisionSummary({ result }: { result: TraceResponse }) {
         </>
       ) : (
         <Text type="secondary" style={{ fontSize: 13 }}>
-          No rule matched, so the request continues to authentication.
+          No rule matched.
         </Text>
       )}
       {admission.decision === 'reject' && admission.message && (
@@ -383,6 +388,18 @@ function DecisionSummary({ result }: { result: TraceResponse }) {
           Body: {admission.message}
         </div>
       )}
+    </div>
+  );
+}
+
+function OutcomeLine({ outcome }: { outcome: TraceOutcome }) {
+  const line = outcomeLine(outcome);
+  return (
+    <div style={{ marginTop: 16 }}>
+      <Text style={{ fontWeight: 600 }}>{line.title}</Text>
+      <Paragraph type="secondary" style={{ fontSize: 13, marginBottom: 0 }}>
+        {line.text}
+      </Paragraph>
     </div>
   );
 }
@@ -403,7 +420,7 @@ function ReasonPath({ result }: { result: TraceResponse }) {
   // Line 1: the request, echoed back.
   const authLabel = resolved.authenticated ? 'authenticated' : 'anonymous';
   lines.push(
-    `${resolved.method} ${pathOf(resolved)} from ${resolved.authenticated ? '(signed request)' : 'anonymous'}`
+    `${resolved.method} ${pathOf(resolved)} from ${resolved.source_ip ?? 'no address'}, ${resolved.authenticated ? 'signed' : 'not signed'}`
   );
   // Line 2: which block (if any) matched.
   if (admission.matched) {
@@ -411,20 +428,8 @@ function ReasonPath({ result }: { result: TraceResponse }) {
   } else {
     lines.push(`  → request rules: no rule matched`);
   }
-  // Line 3: terminal action.
-  const actionLine =
-    admission.decision === 'allow-anonymous'
-      ? result.anonymous_grant
-        ? 'action: allow-anonymous (skips SigV4 check)'
-        : 'action: allow-anonymous (write: no grant, 403 AccessDenied)'
-      : admission.decision === 'deny'
-        ? 'action: deny (403 Forbidden, S3-style)'
-        : admission.decision === 'reject'
-          ? `action: reject ${admission.status ?? ''} ${admission.message ?? ''}`.trim()
-          : admission.decision === 'continue'
-            ? 'action: continue (fall through to next layer — SigV4 auth)'
-            : `action: ${admission.decision}`;
-  lines.push(`  → ${actionLine}`);
+  // Line 3: the decision, as the server names it.
+  lines.push(`  → decision: ${admission.decision}${admission.status ? ` ${admission.status}` : ''}${admission.message ? ` ${admission.message}` : ''}`);
 
   return (
     <pre
@@ -444,10 +449,8 @@ function ReasonPath({ result }: { result: TraceResponse }) {
       {lines.join('\n')}
       {'\n'}
       <span style={{ color: colors.TEXT_MUTED, fontStyle: 'italic' }}>
-        {/* footer — short hint for `continue` */}
-        {admission.decision === 'continue'
-          ? `\n(auth=${authLabel}) The request goes on to the signature and permission checks. Whether it is allowed depends on the permissions of the caller.`
-          : ''}
+        {/* the outcome section above names where the request stops */}
+        {`\n(auth=${authLabel}) See the outcome above for where the request stops.`}
       </span>
     </pre>
   );
@@ -468,6 +471,7 @@ function ResolvedRequest({ resolved }: { resolved: TraceResolved }) {
     ['key', resolved.key],
     ['list_prefix', resolved.list_prefix],
     ['authenticated', String(resolved.authenticated)],
+    ['source_ip', resolved.source_ip ?? null],
   ];
   return (
     <div

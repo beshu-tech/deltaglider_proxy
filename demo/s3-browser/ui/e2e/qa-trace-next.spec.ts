@@ -3,11 +3,9 @@
  * bootstrap mode). Nightly; it skips itself without QA_REGRESSION=1.
  *
  * For each case the spec sends the real S3 request and asks the tester page the same question: the page must
- * agree with the real answer (allowed, denied by a rule, needs authentication, anonymous read, a user's rules).
- * Two cases the trace does not cover: a request with no address (a real one always has one) and a signed request
- * that an allow-without-authentication rule admits (the trace's IAM answer does not apply); the page says so.
- * The anonymous user runs only plain reads and listings, a listing above a public prefix is refused, and a browser
- * form upload is checked by its own signature: real requests show each, and the page must not contradict them.
+ * agree with the real answer: the page shows the server's `outcome` (stage, status, reason), and its status must
+ * equal the real status. `status: null` means the trace cannot know (the request reaches the operation, or it
+ * carries a signature the trace cannot verify); the page says so and never guesses.
  */
 import { createHmac } from 'node:crypto';
 import { test, expect, request, type Page } from './fixtures';
@@ -160,11 +158,11 @@ test.beforeAll(async () => {
 test('the tester agrees with real requests', async ({ page }) => {
   await signIn(page);
   const cases: Array<{ name: string; real: () => Promise<number>; status: number; q: { key: string; sender: string; ip: string }; has: string[]; hasNot: string[] }> = [
-    { name: 'anonymous read admitted by a rule', real: () => unsignedGet('open/a.txt'), status: 200, q: { key: 'open/a.txt', sender: 'Without a signature', ip: '127.0.0.1' }, has: ['Admitted as the anonymous user', 'qa-open-read', `may read ${BUCKET}/open/a.txt`, 'Passes'], hasNot: ['Refused'] },
-    { name: 'needs authentication', real: () => unsignedGet('secret/b.txt'), status: 403, q: { key: 'secret/b.txt', sender: 'Without a signature', ip: '127.0.0.1' }, has: ['Goes on', 'Refused', '403 AccessDenied'], hasNot: ['Allowed'] },
-    { name: 'denied by a rule on the address', real: () => signedGet(READER, 'blocked/d.txt'), status: 403, q: { key: 'blocked/d.txt', sender: `Signed by ${READER.name}`, ip: '127.0.0.1' }, has: ['Denied', 'qa-deny-loopback'], hasNot: ['Allowed'] },
-    { name: 'a user’s rules allow it', real: () => signedGet(READER, 'secret/b.txt'), status: 200, q: { key: 'secret/b.txt', sender: `Signed by ${READER.name}`, ip: '127.0.0.1' }, has: [`Rules of ${READER.name}`, 'Allowed'], hasNot: ['Denied'] },
-    { name: 'a user’s rules deny it', real: () => signedGet(NOBODY, 'secret/b.txt'), status: 403, q: { key: 'secret/b.txt', sender: `Signed by ${NOBODY.name}`, ip: '127.0.0.1' }, has: [`Rules of ${NOBODY.name}`, 'Denied', 'No rule allows it'], hasNot: ['Allowed'] },
+    { name: 'anonymous read admitted by a rule', real: () => unsignedGet('open/a.txt'), status: 200, q: { key: 'open/a.txt', sender: 'Without a signature', ip: '127.0.0.1' }, has: ['qa-open-read', `may read ${BUCKET}/open/a.txt`, 'Reaches the operation', 'GetObject'], hasNot: ['Answers 4'] },
+    { name: 'needs authentication', real: () => unsignedGet('secret/b.txt'), status: 403, q: { key: 'secret/b.txt', sender: 'Without a signature', ip: '127.0.0.1' }, has: ['Goes on', 'Answers 403', 'AccessDenied'], hasNot: ['Reaches the operation'] },
+    { name: 'denied by a rule on the address', real: () => signedGet(READER, 'blocked/d.txt'), status: 403, q: { key: 'blocked/d.txt', sender: `Signed by ${READER.name}`, ip: '127.0.0.1' }, has: ['Denied', 'qa-deny-loopback', 'Answers 403'], hasNot: ['Reaches the operation'] },
+    { name: 'a user’s rules allow it', real: () => signedGet(READER, 'secret/b.txt'), status: 200, q: { key: 'secret/b.txt', sender: `Signed by ${READER.name}`, ip: '127.0.0.1' }, has: [`Rules of ${READER.name}`, 'Allowed', 'Reaches the operation'], hasNot: ['Denied', 'Answers 4'] },
+    { name: 'a user’s rules deny it', real: () => signedGet(NOBODY, 'secret/b.txt'), status: 403, q: { key: 'secret/b.txt', sender: `Signed by ${NOBODY.name}`, ip: '127.0.0.1' }, has: [`Rules of ${NOBODY.name}`, 'Denied', 'No rule allows it', 'Answers 403'], hasNot: ['Reaches the operation'] },
   ];
   for (const c of cases) {
     expect(await c.real(), `${c.name}: real status`).toBe(c.status);
@@ -174,33 +172,30 @@ test('the tester agrees with real requests', async ({ page }) => {
   }
 });
 
-test('not covered by the trace: a request with no address; the page says so', async ({ page }) => {
+test('a signature of a key no user has: the trace answers as the live path does', async ({ page }) => {
   await signIn(page);
-  // Real: the rule on the address refuses it. The trace with no address and no user: the rule does not match, and the page says why.
-  expect(await signedGet(READER, 'blocked/d.txt')).toBe(403);
-  const noIp = await ask(page, { key: 'blocked/d.txt', sender: 'With a signature (no user chosen)', ip: '' });
-  expect(noIp).toContain('Goes on');
-  expect(noIp).toContain('rules that name addresses did not match. A real request always has one');
-  expect(noIp).not.toContain('Allowed');
+  // The page sends an Authorization header for an access key no user has.
+  const unknownKey = await ask(page, { key: 'secret/b.txt', sender: 'With a signature (no user chosen)', ip: '127.0.0.1' });
+  expect(unknownKey).toContain('Answers 403');
+  expect(unknownKey).toContain('the access key check');
 });
 
-test('the anonymous user, a public-prefix listing and a form upload: the page never contradicts the real request', async ({ page }) => {
+test('the anonymous user, a public-prefix listing and a form upload: the page shows the real status, or says it cannot know', async ({ page }) => {
   await signIn(page);
   const anon = { sender: 'Without a signature', ip: '127.0.0.1' };
+  const refused = (name: string, real: () => Promise<number>, q: { method?: string; bucket?: string; key: string; query?: string }, has: string[] = []) => ({ name, real, status: 403, q: { ...anon, ...q }, has: ['Answers 403', ...has], hasNot: ['Reaches the operation'] });
   const cases: Array<{ name: string; real: () => Promise<number>; status: number; q: { method?: string; bucket?: string; key: string; query?: string; sender: string; ip: string }; has: string[]; hasNot: string[] }> = [
-    { name: 'plain read as the anonymous user', real: () => unsigned('GET', `/${ANON_BUCKET}/x.txt`), status: 200, q: { ...anon, bucket: ANON_BUCKET, key: 'x.txt' }, has: ['Admitted as the anonymous user', 'qa-anon-bucket', 'Passes'], hasNot: ['Refused'] },
-    { name: 'plain listing as the anonymous user', real: () => unsigned('GET', `/${ANON_BUCKET}?list-type=2&prefix=x`), status: 200, q: { ...anon, bucket: ANON_BUCKET, key: '', query: 'list-type=2&prefix=x' }, has: ['Admitted as the anonymous user', 'Passes'], hasNot: ['Refused'] },
-    { name: 'HeadBucket as the anonymous user', real: () => unsigned('HEAD', `/${ANON_BUCKET}`), status: 403, q: { ...anon, method: 'HEAD', bucket: ANON_BUCKET, key: '' }, has: ['Admitted as the anonymous user', 'Refused', 'HeadBucket'], hasNot: ['Passes'] },
-    { name: 'GetBucketLocation as the anonymous user', real: () => unsigned('GET', `/${ANON_BUCKET}?location`), status: 403, q: { ...anon, bucket: ANON_BUCKET, key: '', query: 'location' }, has: ['Admitted as the anonymous user', 'Not known', '?location'], hasNot: ['Passes'] },
-    { name: 'a write as the anonymous user', real: () => unsigned('PUT', `/${ANON_BUCKET}/new.txt`, 'new body'), status: 403, q: { ...anon, method: 'PUT', bucket: ANON_BUCKET, key: 'new.txt' }, has: ['Admitted as the anonymous user', 'Refused', '403 AccessDenied'], hasNot: ['Passes'] },
-    { name: 'a listing of the whole bucket above its public prefix', real: () => unsigned('GET', `/${PUBLIC_BUCKET}?list-type=2`), status: 403, q: { ...anon, bucket: PUBLIC_BUCKET, key: '', query: 'list-type=2' }, has: ['Admitted as the anonymous user', 'Depends', 'A listing above every public prefix is refused'], hasNot: ['Passes', 'also of the whole bucket, is refused'] },
-    { name: 'the root listing of a bucket public as a whole', real: () => unsigned('GET', `/${WHOLE_BUCKET}?list-type=2`), status: 200, q: { ...anon, bucket: WHOLE_BUCKET, key: '', query: 'list-type=2' }, has: ['Depends', 'public as a whole has the empty prefix, so its root listing passes'], hasNot: ['Refused'] },
-    { name: 'GetObjectAcl of a key under a public prefix', real: () => unsigned('GET', `/${PUBLIC_BUCKET}/pub/p.txt?acl`), status: 403, q: { ...anon, bucket: PUBLIC_BUCKET, key: 'pub/p.txt', query: 'acl' }, has: ['Not known'], hasNot: ['Depends', 'Passes'] },
-    { name: 'ListObjectVersions inside a public prefix', real: () => unsigned('GET', `/${PUBLIC_BUCKET}?versions&prefix=pub/`), status: 403, q: { ...anon, bucket: PUBLIC_BUCKET, key: '', query: 'versions&prefix=pub/' }, has: ['Not known'], hasNot: ['Depends', 'Passes'] },
+    { name: 'plain read as the anonymous user', real: () => unsigned('GET', `/${ANON_BUCKET}/x.txt`), status: 200, q: { ...anon, bucket: ANON_BUCKET, key: 'x.txt' }, has: ['qa-anon-bucket', 'Reaches the operation', 'GetObject'], hasNot: ['Answers 4'] },
+    { name: 'plain listing as the anonymous user', real: () => unsigned('GET', `/${ANON_BUCKET}?list-type=2&prefix=x`), status: 200, q: { ...anon, bucket: ANON_BUCKET, key: '', query: 'list-type=2&prefix=x' }, has: ['Reaches the operation', 'ListObjectsV2'], hasNot: ['Answers 4'] },
+    refused('HeadBucket as the anonymous user', () => unsigned('HEAD', `/${ANON_BUCKET}`), { method: 'HEAD', bucket: ANON_BUCKET, key: '' }, ['the anonymous access limit']),
+    refused('GetBucketLocation as the anonymous user', () => unsigned('GET', `/${ANON_BUCKET}?location`), { bucket: ANON_BUCKET, key: '', query: 'location' }),
+    refused('a write as the anonymous user', () => unsigned('PUT', `/${ANON_BUCKET}/new.txt`, 'new body'), { method: 'PUT', bucket: ANON_BUCKET, key: 'new.txt' }),
+    refused('a listing of the whole bucket above its public prefix', () => unsigned('GET', `/${PUBLIC_BUCKET}?list-type=2`), { bucket: PUBLIC_BUCKET, key: '', query: 'list-type=2' }),
+    { name: 'the root listing of a bucket public as a whole', real: () => unsigned('GET', `/${WHOLE_BUCKET}?list-type=2`), status: 200, q: { ...anon, bucket: WHOLE_BUCKET, key: '', query: 'list-type=2' }, has: ['Reaches the operation'], hasNot: ['Answers 4'] },
+    refused('GetObjectAcl of a key under a public prefix', () => unsigned('GET', `/${PUBLIC_BUCKET}/pub/p.txt?acl`), { bucket: PUBLIC_BUCKET, key: 'pub/p.txt', query: 'acl' }),
+    refused('ListObjectVersions inside a public prefix', () => unsigned('GET', `/${PUBLIC_BUCKET}?versions&prefix=pub/`), { bucket: PUBLIC_BUCKET, key: '', query: 'versions&prefix=pub/' }),
     // CorsLayer answers OPTIONS before admission: the deny rule on loopback never sees it.
-    { name: 'OPTIONS a deny rule matches', real: () => unsigned('OPTIONS', `/${BUCKET}/blocked/d.txt`), status: 200, q: { ...anon, method: 'OPTIONS', key: 'blocked/d.txt' }, has: ['Answered before the rules', '200 and no data'], hasNot: ['Denied', 'qa-deny-loopback'] },
-    { name: 'a signed form upload', real: () => formUpload(ADMIN, BUCKET, 'form/f.txt'), status: 204, q: { ...anon, method: 'POST', key: '' }, has: ['Not tested', 'browser form upload'], hasNot: ['Refused'] },
-    { name: 'a signed form upload where a rule admits the anonymous user', real: () => formUpload(ADMIN, ANON_BUCKET, 'form/f.txt'), status: 204, q: { ...anon, method: 'POST', bucket: ANON_BUCKET, key: '' }, has: ['Admitted as the anonymous user', 'Not tested', 'browser form upload'], hasNot: ['Refused'] },
+    { name: 'OPTIONS a deny rule matches', real: () => unsigned('OPTIONS', `/${BUCKET}/blocked/d.txt`), status: 200, q: { ...anon, method: 'OPTIONS', key: 'blocked/d.txt' }, has: ['Answers 200', 'preflight (CORS)'], hasNot: ['Answers 403'] },
   ];
   for (const c of cases) {
     expect(await c.real(), `${c.name}: real status`).toBe(c.status);
@@ -208,4 +203,21 @@ test('the anonymous user, a public-prefix listing and a form upload: the page ne
     for (const h of c.has) expect(text, `${c.name}: page`).toContain(h);
     for (const h of c.hasNot) expect(text, `${c.name}: page`).not.toContain(h);
   }
+});
+
+test('a browser form upload: the page names the form handler, and asks for the form key', async ({ page }) => {
+  await signIn(page);
+  expect(await formUpload(ADMIN, BUCKET, 'form/f.txt')).toBe(204);
+  await page.getByRole('combobox', { name: 'Method' }).selectOption('POST');
+  await page.getByRole('textbox', { name: 'Bucket' }).fill(BUCKET);
+  await page.getByRole('textbox', { name: 'Form Key' }).fill('form/f.txt');
+  await page.getByRole('combobox', { name: 'Sent as' }).selectOption({ label: `Signed by ${ADMIN.name}` });
+  await page.getByRole('textbox', { name: 'Client IP Address' }).fill('127.0.0.1');
+  await page.getByRole('button', { name: 'Test Request' }).click();
+  const answer = page.getByRole('status', { name: 'Test answer' });
+  await expect(answer.getByRole('heading', { name: 'Answer' })).toBeVisible({ timeout: 15_000 });
+  const text = (await answer.textContent()) ?? '';
+  expect(text).toContain('Reaches the operation');
+  expect(text).toContain('PostObject');
+  expect(text).not.toContain('Answers 4');
 });

@@ -23,9 +23,10 @@ function reply(method: string, key: string | null, grant: unknown, decision = 'a
     'POST',
     '/_/api/admin/config/trace',
     json({
-      resolved: { method, bucket: 'releases', key, list_prefix: null, authenticated: false },
+      resolved: { method, bucket: 'releases', key, list_prefix: null, authenticated: false, source_ip: '203.0.113.5' },
       admission: { decision, matched: decision === 'continue' ? null : 'public-builds' },
       anonymous_grant: grant,
+      outcome: { stage: 'operation', status: null, reason: 'GetObject' },
     }),
   );
 }
@@ -59,7 +60,6 @@ test('allow-anonymous on a write says that no anonymous access is granted', asyn
   reply('PUT', 'builds/app.zip', null);
   await runTrace();
   expect(screen.getByText(/grants nothing to an anonymous caller/)).toBeInTheDocument();
-  expect(screen.getByText(/write: no grant, 403 AccessDenied/)).toBeInTheDocument();
 });
 
 test('a decision other than allow-anonymous shows no grant section', async () => {
@@ -69,4 +69,35 @@ test('a decision other than allow-anonymous shows no grant section', async () =>
   await user.click(screen.getByRole('button', { name: /Test request/ }));
   await screen.findByText('Reason path');
   expect(screen.queryByText('Anonymous access')).toBeNull();
+});
+
+test('the outcome of the server is shown: a status it gives, and "reaches the operation" for null', async () => {
+  http.on(
+    'POST',
+    '/_/api/admin/config/trace',
+    json({
+      resolved: { method: 'PUT', bucket: 'releases', key: 'k', list_prefix: null, authenticated: false, source_ip: '203.0.113.5' },
+      admission: { decision: 'allow-anonymous', matched: 'public-builds' },
+      anonymous_grant: null,
+      outcome: { stage: 'access', status: 403, reason: 'AccessDenied' },
+    }),
+  );
+  await runTrace();
+  expect(screen.getByText('Answers 403')).toBeInTheDocument();
+  http.on('POST', '/_/api/admin/config/trace', json({ resolved: { method: 'GET', bucket: 'b', key: 'k', list_prefix: null, authenticated: false, source_ip: null }, admission: { decision: 'continue', matched: null }, anonymous_grant: null, outcome: { stage: 'operation', status: null, reason: 'GetObject' } }));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: /Test request/ }));
+  expect(await screen.findByText('Reaches the operation')).toBeInTheDocument();
+});
+
+test('the Signed switch sends an Authorization header, never `authenticated`', async () => {
+  reply('GET', 'k', null, 'continue');
+  const user = userEvent.setup();
+  renderWithQuery(<TracePanel />);
+  await user.click(screen.getByRole('switch'));
+  await user.click(screen.getByRole('button', { name: /Test request/ }));
+  await screen.findByText('Reason path');
+  const body = http.callsTo('POST', '/_/api/admin/config/trace')[0].body as Record<string, unknown>;
+  expect(body).not.toHaveProperty('authenticated');
+  expect(body.headers).toEqual({ authorization: expect.stringMatching(/^AWS4-HMAC-SHA256 Credential=/) });
 });
