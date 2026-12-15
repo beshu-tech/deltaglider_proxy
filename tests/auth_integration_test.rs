@@ -4047,6 +4047,80 @@ async fn failed_admin_logins_never_push_out_a_record() {
     assert_eq!(of("traffic", "login_failed"), 4, "{body}");
 }
 
+/// One DeleteObjects request of a low-privilege user can name 1000 denied
+/// keys. Each denial is traffic with the user's name, so it never pushes an
+/// admin record out of its ring.
+#[tokio::test]
+async fn denied_delete_objects_keys_are_traffic_with_the_users_name() {
+    let server = TestServer::builder()
+        .auth("testkey", "testsecret")
+        .env("DGP_AUDIT_RING_SIZE", "4")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let admin = admin_http_client(&endpoint).await;
+    let bucket = server.bucket().to_string();
+    for name in ["rec-a", "rec-b"] {
+        create_user(&admin, &server, name, vec![]).await;
+    }
+    let deleter = create_user(
+        &admin,
+        &server,
+        "scoped-deleter",
+        vec![json!({
+            "effect": "Allow",
+            "actions": ["delete"],
+            "resources": [format!("{bucket}/mine/*")]
+        })],
+    )
+    .await;
+    let s3 = server
+        .s3_client_with_creds(&deleter.access_key_id, &deleter.secret_access_key)
+        .await;
+    let mut delete = aws_sdk_s3::types::Delete::builder();
+    for i in 0..8 {
+        delete = delete.objects(
+            aws_sdk_s3::types::ObjectIdentifier::builder()
+                .key(format!("theirs/{i}.txt"))
+                .build()
+                .unwrap(),
+        );
+    }
+    let out = s3
+        .delete_objects()
+        .bucket(&bucket)
+        .delete(delete.build().unwrap())
+        .send()
+        .await
+        .expect("a prefix-scoped delete user may call DeleteObjects");
+    assert_eq!(out.errors().len(), 8, "{:?}", out.errors());
+    let body: serde_json::Value = admin
+        .get(format!("{endpoint}/_/api/admin/audit?limit=100"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let entries = body["entries"].as_array().expect("entries");
+    let of = |class: &str, action: &str| {
+        entries
+            .iter()
+            .filter(|e| e["class"] == class && e["action"] == action)
+            .count()
+    };
+    assert_eq!(of("record", "access_denied"), 0, "{body}");
+    assert_eq!(of("traffic", "access_denied"), 4, "{body}");
+    assert_eq!(of("record", "create_user"), 3, "{body}");
+    assert!(
+        entries
+            .iter()
+            .filter(|e| e["action"] == "access_denied")
+            .all(|e| e["user"] == "scoped-deleter"),
+        "{body}"
+    );
+}
+
 /// X-Forwarded-Host / X-Forwarded-Proto count only on a connection from a
 /// `DGP_TRUSTED_PROXY_CIDRS` peer. Before, `DGP_TRUST_PROXY_HEADERS=true`
 /// alone made any client's headers count: a forged host passed the CSRF
