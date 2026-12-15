@@ -28,7 +28,7 @@ curl -b cookies "https://s3.acme.example/_/api/admin/logs?level=warn&limit=50"
 curl -b cookies -N "https://s3.acme.example/_/api/admin/logs/stream?level=warn&after=4182"
 ```
 
-Here `4182` stands for the `last_seq` of the first answer. The backlog also answers `truncated: true` when more lines matched than `limit`, so you know that older matches exist. If your client reads too slowly, or reconnects after a pause, the proxy makes up the lines that you missed from the ring. When the ring already dropped some of them, the stream sends one `gap` event first. Its data is `{"from_seq": 4183, "to_seq": 4200}`, the range of line numbers that are lost. Because `seq` counts every line, the range can include lines that your filters would have hidden. A request with a `level` that is not `error`, `warn`, `info`, `debug` or `trace` answers `400`.
+Here `4182` stands for the `last_seq` of the first answer. The backlog also answers `boot_id`, the id of the proxy process, and the stream sends the event `hello` with `{"boot_id": "…", "last_seq": 4182}` first on every connection. The `seq` numbers start again at 1 when the proxy restarts. If `boot_id` is not the one that you saw before, drop the lines that you hold, and read a new backlog. The backlog also answers `truncated: true` when more lines matched than `limit`, so you know that older matches exist. If your client reads too slowly, or reconnects after a pause, the proxy makes up the lines that you missed from the ring. A replay sends at most the newest 2000 lines that pass your filters. When older lines are not sent, because the ring already dropped them or because of this bound, the stream sends one `gap` event first. Its data is `{"from_seq": 4183, "to_seq": 4200}`, the range of line numbers that were not sent. Because `seq` counts every line, the range can include lines that your filters would have hidden. A request with a `level` that is not `error`, `warn`, `info`, `debug` or `trace` answers `400`.
 
 The proxy cuts the message and every text field of a log entry at 2,048 bytes, and a cut value ends with `...(+N bytes)`, where N is the number of bytes left out. The stream no longer sends a `lagged` event. A script that waited for it must now wait for `gap`.
 
@@ -105,7 +105,7 @@ The viewer reads a bounded in-memory ring on each instance, and the ring is empt
 
 ## Related
 
-- [Trace and audit requests](trace-requests.md): the audit ring (security events) and the request tracer.
+- [Trace and audit requests](trace-requests.md): the two audit rings (`record` and `traffic`) and the request tracer.
 - [Configuration reference](../reference/configuration.md#structured-logs-and-the-in-gui-log-ring): the logging environment variables.
 - [Admin API reference](../reference/admin-api.md): `GET /_/api/admin/logs` and `/_/api/admin/logs/stream`.
 - [Two ways to configure DeltaGlider](../explanation/two-ways-to-configure.md): how the admin UI and the YAML file relate.
