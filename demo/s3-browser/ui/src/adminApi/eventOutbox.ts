@@ -74,7 +74,7 @@ export function deliveryStateOf(
 /** Tag label + colour per delivery state, shared by the delivery panels. */
 export const DELIVERY_STATE: Record<DeliveryState, { label: string; color: string }> = {
   disabled: { label: 'Disabled', color: 'default' },
-  'no-endpoint': { label: 'Enabled (no endpoint)', color: 'orange' },
+  'no-endpoint': { label: 'Enabled (no destination on)', color: 'orange' },
   active: { label: 'Active', color: 'green' },
   failing: { label: 'Failing', color: 'red' },
 };
@@ -112,6 +112,15 @@ export async function requeueEventOutboxMany(ids: number[]): Promise<EventOutbox
     method: 'POST',
     body: { ids },
     context: 'Event outbox bulk requeue',
+  });
+}
+
+/** Posts one test event to a SAVED destination, also while it or delivery is off. */
+export async function testEventDestination(destination: string): Promise<{ ok: boolean; error?: string }> {
+  return adminJson('/api/admin/event-delivery/test', {
+    method: 'POST',
+    body: { destination },
+    context: 'Event delivery test',
   });
 }
 

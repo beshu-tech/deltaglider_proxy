@@ -250,7 +250,7 @@ pub(crate) const SQL_CLAIM_STALE: &str = "SELECT id, occurred_at FROM event_outb
 /// `delivered_at` (`SQL_MARK_DELIVERED`), so the count prune orders by it
 /// alone, and the partial indexes (named with `INDEXED BY`: without table
 /// statistics SQLite prefers `idx_event_outbox_status_due` and sorts) `idx_event_outbox_delivered` and
-/// `idx_event_outbox_failed` serve all three without a sort.
+/// `idx_event_outbox_failed_at` serve all three without a sort.
 pub(crate) const SQL_PRUNE_DELIVERED_BEFORE: &str = "DELETE FROM event_outbox
       WHERE id IN (
             SELECT id FROM event_outbox INDEXED BY idx_event_outbox_delivered
@@ -272,9 +272,9 @@ pub(crate) const SQL_PRUNE_DELIVERED_OVER_COUNT: &str = "DELETE FROM event_outbo
       )";
 pub(crate) const SQL_PRUNE_FAILED_BEFORE: &str = "DELETE FROM event_outbox
       WHERE id IN (
-            SELECT id FROM event_outbox INDEXED BY idx_event_outbox_failed
-             WHERE status = 'failed' AND occurred_at < ?1 AND id <= ?2
-             ORDER BY occurred_at ASC, id ASC
+            SELECT id FROM event_outbox INDEXED BY idx_event_outbox_failed_at
+             WHERE status = 'failed' AND failed_at < ?1 AND id <= ?2
+             ORDER BY failed_at ASC, id ASC
              LIMIT ?3
       )";
 
@@ -328,8 +328,40 @@ const SQL_MARK_FAILED: &str = "UPDATE event_outbox
         next_attempt_at = ?,
         claimed_by = NULL,
         claimed_at = NULL,
-        last_error = ?
+        last_error = ?,
+        failed_at = ?
   WHERE id = ?";
+
+/// An operator's requeue: the row starts again with a full set of attempts.
+/// `next_attempt_at` marks it as asked for ([`SQL_PRUNE_BELOW_FLOOR`] keeps it).
+const SQL_REQUEUE_FAILED: &str = "UPDATE event_outbox
+    SET status = 'pending',
+        attempts = 0,
+        next_attempt_at = ?,
+        claimed_by = NULL,
+        claimed_at = NULL,
+        delivered_at = NULL,
+        failed_at = NULL,
+        last_error = NULL
+  WHERE id = ?
+    AND status = 'failed'";
+
+/// Only rows that no one waits for: a tried row (`attempts > 0`) and a
+/// requeued one (`next_attempt_at` set) wait for delivery to come back.
+const SQL_PRUNE_BELOW_FLOOR: &str = "DELETE FROM event_outbox
+  WHERE id IN (
+        SELECT id FROM event_outbox
+         WHERE id <= ?
+           AND (status = 'delivered'
+                OR (status = 'pending' AND attempts = 0 AND next_attempt_at IS NULL))
+         ORDER BY id ASC
+         LIMIT ?
+  )";
+
+/// When a row became dead: `now` without a retry time, else not yet.
+fn failed_at(next_attempt_at: Option<i64>, now: i64) -> Option<i64> {
+    next_attempt_at.is_none().then_some(now)
+}
 
 /// A failed row with a retry time waits as `pending`; without one it is dead.
 fn failed_status(next_attempt_at: Option<i64>) -> &'static str {
@@ -728,10 +760,17 @@ impl JobsDb {
         id: i64,
         error: &str,
         next_attempt_at: Option<i64>,
+        now: i64,
     ) -> Result<bool, ConfigDbError> {
         let updated = self.conn.execute(
             SQL_MARK_FAILED,
-            params![failed_status(next_attempt_at), next_attempt_at, error, id],
+            params![
+                failed_status(next_attempt_at),
+                next_attempt_at,
+                error,
+                failed_at(next_attempt_at, now),
+                id
+            ],
         )?;
         Ok(updated > 0)
     }
@@ -776,6 +815,7 @@ impl JobsDb {
                             failed_status(*next_attempt_at),
                             next_attempt_at,
                             error,
+                            failed_at(*next_attempt_at, now),
                             id
                         ])?;
                     }
@@ -787,18 +827,7 @@ impl JobsDb {
     }
 
     pub fn event_outbox_requeue_failed(&self, id: i64, now: i64) -> Result<bool, ConfigDbError> {
-        let updated = self.conn.execute(
-            "UPDATE event_outbox
-                SET status = 'pending',
-                    next_attempt_at = ?,
-                    claimed_by = NULL,
-                    claimed_at = NULL,
-                    delivered_at = NULL,
-                    last_error = NULL
-              WHERE id = ?
-                AND status = 'failed'",
-            params![now, id],
-        )?;
+        let updated = self.conn.execute(SQL_REQUEUE_FAILED, params![now, id])?;
         Ok(updated > 0)
     }
 
@@ -810,17 +839,7 @@ impl JobsDb {
         let tx = self.conn.unchecked_transaction()?;
         let mut updated = 0;
         {
-            let mut stmt = tx.prepare(
-                "UPDATE event_outbox
-                    SET status = 'pending',
-                        next_attempt_at = ?,
-                        claimed_by = NULL,
-                        claimed_at = NULL,
-                        delivered_at = NULL,
-                        last_error = NULL
-                  WHERE id = ?
-                    AND status = 'failed'",
-            )?;
+            let mut stmt = tx.prepare(SQL_REQUEUE_FAILED)?;
             for id in ids {
                 updated += stmt.execute(params![now, id])?;
             }
@@ -872,7 +891,7 @@ impl JobsDb {
         Ok(deleted)
     }
 
-    /// Age out terminal `failed` rows older than `before` (occurred_at), bounded
+    /// Age out terminal `failed` rows that died before `before` (failed_at), bounded
     /// by `limit`. Failed rows (retries exhausted) are otherwise never pruned —
     /// a dead webhook/Slack target would grow the DB unbounded.
     ///
@@ -951,21 +970,9 @@ impl JobsDb {
         if limit == 0 || min_keep_id <= 0 || min_keep_id == i64::MAX {
             return Ok(0);
         }
-        // Never delete a row that delivery already tried (attempts > 0): it
-        // is a pending retry or a failure an operator may requeue after
-        // turning delivery back on.
-        let deleted = self.conn.execute(
-            "DELETE FROM event_outbox
-              WHERE id IN (
-                    SELECT id FROM event_outbox
-                     WHERE id <= ?
-                       AND (status = 'delivered'
-                            OR (status = 'pending' AND attempts = 0))
-                     ORDER BY id ASC
-                     LIMIT ?
-              )",
-            params![min_keep_id, limit as i64],
-        )?;
+        let deleted = self
+            .conn
+            .execute(SQL_PRUNE_BELOW_FLOOR, params![min_keep_id, limit as i64])?;
         crate::config_db::reclaim_free_pages(&self.conn);
         Ok(deleted)
     }
@@ -1660,7 +1667,7 @@ mod tests {
         let db = JobsDb::in_memory("test-pass").unwrap();
         let due = db.event_outbox_insert(&event_at(10, "due")).unwrap();
         let future = db.event_outbox_insert(&event_at(11, "future")).unwrap();
-        db.event_outbox_mark_failed(future, "try later", Some(500))
+        db.event_outbox_mark_failed(future, "try later", Some(500), 10)
             .unwrap();
 
         let claimed = db.event_outbox_claim_due("worker-a", 100, 30, 10).unwrap();
@@ -1708,7 +1715,8 @@ mod tests {
         let first = db.event_outbox_insert(&event_at(10, "a")).unwrap();
         let second = db.event_outbox_insert(&event_at(30, "b")).unwrap();
         let third = db.event_outbox_insert(&event_at(20, "c")).unwrap();
-        db.event_outbox_mark_failed(second, "dead", None).unwrap();
+        db.event_outbox_mark_failed(second, "dead", None, 10)
+            .unwrap();
 
         let page = db
             .event_outbox_list(EventOutboxListQuery {
@@ -1749,7 +1757,8 @@ mod tests {
         db.event_outbox_mark_delivered(old, 100).unwrap();
         db.event_outbox_mark_delivered(mid, 200).unwrap();
         db.event_outbox_mark_delivered(new, 300).unwrap();
-        db.event_outbox_mark_failed(failed, "dead", None).unwrap();
+        db.event_outbox_mark_failed(failed, "dead", None, 10)
+            .unwrap();
 
         let deleted = db
             .event_outbox_prune_delivered_over_count(2, 100, i64::MAX)
@@ -1765,25 +1774,70 @@ mod tests {
     }
 
     #[test]
-    fn requeue_failed_preserves_attempt_count_and_clears_failure_state() {
+    fn requeue_failed_starts_the_attempts_again_and_clears_failure_state() {
         let db = JobsDb::in_memory("test-pass").unwrap();
         let id = db.event_outbox_insert(&event_at(10, "dead")).unwrap();
 
         let claimed = db.event_outbox_claim_due("worker-a", 100, 30, 10).unwrap();
         assert_eq!(claimed[0].attempts, 1);
-        db.event_outbox_mark_failed(id, "webhook exhausted", None)
+        db.event_outbox_mark_failed(id, "webhook exhausted", None, 10)
             .unwrap();
 
         assert!(db.event_outbox_requeue_failed(id, 200).unwrap());
 
         let row = db.event_outbox_load(id).unwrap().unwrap();
         assert_eq!(row.status, STATUS_PENDING);
-        assert_eq!(row.attempts, 1);
+        assert_eq!(row.attempts, 0);
         assert_eq!(row.next_attempt_at, Some(200));
         assert_eq!(row.claimed_by, None);
         assert_eq!(row.claimed_at, None);
         assert_eq!(row.delivered_at, None);
         assert_eq!(row.last_error, None);
+    }
+
+    /// #221: a failed row ages from its last failure, not from the write:
+    /// an old event that fails again after a requeue stays its full time.
+    #[test]
+    fn a_failed_row_ages_from_the_moment_it_failed() {
+        let db = JobsDb::in_memory("test-pass").unwrap();
+        let id = db.event_outbox_insert(&event_at(10, "old")).unwrap();
+        let prune = |before| {
+            db.event_outbox_prune_failed_before(before, 100, i64::MAX)
+                .unwrap()
+        };
+        db.event_outbox_mark_failed(id, "dead", None, 1_000)
+            .unwrap();
+        assert!(db.event_outbox_requeue_failed(id, 5_000).unwrap());
+        db.event_outbox_mark_failed(id, "dead", None, 5_010)
+            .unwrap();
+        assert_eq!(prune(5_010), 0, "it failed at 5010");
+        assert_eq!(prune(5_011), 1);
+
+        // The batch settle stamps it too.
+        let id = db.event_outbox_insert(&event_at(10, "batch")).unwrap();
+        let dead = Settlement::Failed {
+            id,
+            error: "dead".into(),
+            next_attempt_at: None,
+        };
+        db.event_outbox_settle_batch(&[], &[dead], 7_000).unwrap();
+        assert_eq!(prune(7_000), 0);
+        assert_eq!(prune(7_001), 1);
+    }
+
+    /// A requeued row has 0 attempts like a row no one tried, but an operator
+    /// waits for it: it stays while delivery is off.
+    #[test]
+    fn prune_below_floor_keeps_a_requeued_row() {
+        let db = JobsDb::in_memory("test-pass").unwrap();
+        let one = db.event_outbox_insert(&event_at(10, "one")).unwrap();
+        let many = db.event_outbox_insert(&event_at(10, "many")).unwrap();
+        for id in [one, many] {
+            db.event_outbox_mark_failed(id, "dead", None, 20).unwrap();
+        }
+        assert!(db.event_outbox_requeue_failed(one, 30).unwrap());
+        assert_eq!(db.event_outbox_requeue_failed_many(&[many], 30).unwrap(), 1);
+        assert_eq!(db.event_outbox_prune_below_floor(many, 100).unwrap(), 0);
     }
 
     #[test]
@@ -1793,7 +1847,8 @@ mod tests {
         let pending = db.event_outbox_insert(&event_at(20, "pending")).unwrap();
         let delivered = db.event_outbox_insert(&event_at(30, "delivered")).unwrap();
 
-        db.event_outbox_mark_failed(failed, "dead", None).unwrap();
+        db.event_outbox_mark_failed(failed, "dead", None, 10)
+            .unwrap();
         db.event_outbox_mark_delivered(delivered, 150).unwrap();
 
         let updated = db
@@ -1819,7 +1874,7 @@ mod tests {
         let at = db.event_outbox_insert(&event_at(10, "at")).unwrap();
         let above = db.event_outbox_insert(&event_at(10, "above")).unwrap();
         for id in [below, at, above] {
-            db.event_outbox_mark_failed(id, "dead", None).unwrap();
+            db.event_outbox_mark_failed(id, "dead", None, 10).unwrap();
         }
         // Floor = `at`: rows with id <= at are prunable; `above` is protected
         // (a listener like replication may still consume it).
@@ -1942,7 +1997,7 @@ mod tests {
         let below = db.event_outbox_insert(&event_at(10, "below")).unwrap();
         let above = db.event_outbox_insert(&event_at(10, "above")).unwrap();
         for id in [below, above] {
-            db.event_outbox_mark_failed(id, "dead", None).unwrap();
+            db.event_outbox_mark_failed(id, "dead", None, 10).unwrap();
         }
         // Cursor between the two rows, last bumped ages ago (stalled consumer).
         db.listener_cursor_advance("replication", below, 100)
@@ -2032,7 +2087,7 @@ mod tests {
         let fresh = db.event_outbox_insert(&event_at(20, "fresh")).unwrap();
         let claimed = db.event_outbox_claim_due("c", 100, 60, 1).unwrap();
         assert_eq!(claimed[0].id, tried);
-        db.event_outbox_mark_failed(tried, "endpoint down", Some(200))
+        db.event_outbox_mark_failed(tried, "endpoint down", Some(200), 10)
             .unwrap();
         assert_eq!(db.event_outbox_prune_below_floor(fresh, 100).unwrap(), 1);
         assert!(db.event_outbox_load(tried).unwrap().is_some());

@@ -933,7 +933,7 @@ fn default_lifecycle_batch_size() -> u32 {
 #[serde(deny_unknown_fields)]
 pub struct EventDeliveryConfig {
     /// Master switch. Delivery is inactive unless this is true AND at least one
-    /// destination is set.
+    /// destination is on.
     #[serde(default)]
     pub enabled: bool,
 
@@ -1009,6 +1009,14 @@ pub struct EventDestination {
     #[serde(rename = "type")]
     pub kind: DestinationType,
 
+    /// `false` turns this destination off: no event goes to it, and none is
+    /// kept for it. A test event still goes to it. Default `true`.
+    #[serde(
+        default = "crate::types::default_true",
+        skip_serializing_if = "is_true"
+    )]
+    pub enabled: bool,
+
     /// The receiver URL: a webhook endpoint, or a Slack Incoming Webhook URL.
     /// A SECRET of every type (masked on export): a path, query or userinfo
     /// can hold a token.
@@ -1078,6 +1086,26 @@ fn url_label(d: &EventDestination) -> String {
     format!("event_delivery.destinations[{}].url", d.name)
 }
 
+/// Pure: what to do about the refused URL `u` of `who` ("destination 'x'").
+/// One text for the URL that a change adds and for the setting it turns off.
+pub(crate) fn refused_url_advice(who: &str, u: &str) -> String {
+    use crate::security::{validate_outbound_url, UrlKind};
+    if u == crate::config::REDACTED_SENTINEL {
+        "The field holds the export mask, not a URL: enter the real URL".to_string()
+    } else if validate_outbound_url(u, UrlKind::BackendDev).is_err() {
+        format!("No setting allows this URL: change or remove {who}")
+    } else {
+        format!(
+            "This URL works only with event_delivery.allow_local on: change or remove \
+             {who}, or have that setting on"
+        )
+    }
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
 fn non_blank(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
@@ -1088,6 +1116,7 @@ impl EventDestination {
         Self {
             name: name.to_string(),
             kind,
+            enabled: true,
             url: None,
             headers: BTreeMap::new(),
             channel: None,
@@ -1179,14 +1208,18 @@ impl EventDestination {
 
 impl EventDeliveryConfig {
     pub fn is_active(&self) -> bool {
-        self.enabled && self.destinations.iter().any(|d| d.target().is_ok())
+        self.enabled && self.enabled_destinations().any(|d| d.target().is_ok())
     }
 
-    /// `true` when a Slack destination is configured: posts then go one at a
+    /// The destinations that get events.
+    pub fn enabled_destinations(&self) -> impl Iterator<Item = &EventDestination> {
+        self.destinations.iter().filter(|d| d.enabled)
+    }
+
+    /// `true` when a Slack destination is on: posts then go one at a
     /// time (Slack rate limits, message order).
     pub fn has_slack_destination(&self) -> bool {
-        self.destinations
-            .iter()
+        self.enabled_destinations()
             .any(|d| d.kind == DestinationType::Slack)
     }
 
@@ -1285,13 +1318,16 @@ impl EventDeliveryConfig {
             .collect()
     }
 
-    /// The refused URLs of `refused_urls` as `(yaml path, reason)`.
+    /// The refused URLs of `refused_urls` as `(yaml path, reason and advice)`.
     /// The dispatcher refuses them at delivery time; an apply that adds one is
     /// refused (see `apply_config_transition`).
     pub fn refused_webhook_urls(&self) -> Vec<(String, String)> {
         self.refused_urls()
             .into_iter()
-            .map(|(d, _, e)| (url_label(d), e))
+            .map(|(d, u, e)| {
+                let advice = refused_url_advice(&format!("destination '{}'", d.name), u);
+                (url_label(d), format!("{e}. {advice}"))
+            })
             .collect()
     }
 
@@ -1308,17 +1344,11 @@ impl EventDeliveryConfig {
             .into_iter()
             .filter(|(d, u, _)| !before.contains(&(d.name.as_str(), *u)))
             .map(|(d, u, e)| {
-                let label = url_label(d);
-                if u == crate::config::REDACTED_SENTINEL {
-                    // An export's mask, not a URL: `allow_local` is no help.
-                    format!("{label} holds the export mask, not a URL: enter the real URL")
-                } else {
-                    format!(
-                        "{label} is refused by the outbound-URL policy: {e}. Set \
-                         event_delivery.allow_local: true for a receiver on http:// or a \
-                         private address (cloud-metadata addresses are never allowed)"
-                    )
-                }
+                format!(
+                    "{} is refused by the outbound-URL policy: {e}. {}",
+                    url_label(d),
+                    refused_url_advice(&format!("destination '{}'", d.name), u)
+                )
             })
             .collect()
     }
@@ -2530,6 +2560,12 @@ pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
                 .to_string(),
         );
     }
+    if cfg.enabled && !cfg.destinations.is_empty() && cfg.enabled_destinations().next().is_none() {
+        warnings.push(
+            "event_delivery.enabled=true but every destination is off; no event is sent or kept"
+                .to_string(),
+        );
+    }
     // An apply that changes the destinations refuses these; a boot only warns.
     warnings.extend(cfg.destination_errors());
 
@@ -2538,8 +2574,7 @@ pub fn validate_event_delivery(cfg: &EventDeliveryConfig) -> Vec<String> {
     // version accepted it) is only warned about, so the proxy still boots.
     for (label, e) in cfg.refused_webhook_urls() {
         warnings.push(format!(
-            "{label} will be refused when events are delivered: {e}. \
-             Set event_delivery.allow_local: true for a receiver on http:// or a private address"
+            "{label} will be refused when events are delivered: {e}"
         ));
     }
 
@@ -2670,17 +2705,48 @@ mod tests {
             .newly_refused_webhook_urls(&local(false))
             .is_empty());
         // Turning allow_local off makes it newly refused.
-        assert_eq!(
-            local(false).newly_refused_webhook_urls(&local(true)).len(),
-            1
-        );
+        let off = local(false).newly_refused_webhook_urls(&local(true));
+        assert_eq!(off.len(), 1);
+        // #221: refusal and warning name the destination, and never say to set what was just turned off.
+        for text in [&off[0], &local(false).refused_webhook_urls()[0].1] {
+            assert!(
+                text.contains("change or remove destination 'hook', or have that setting on"),
+                "{text}"
+            );
+            assert!(!text.contains("Set event_delivery"), "{text}");
+        }
         // Metadata is refused even with allow_local.
         let imds = EventDeliveryConfig {
             destinations: vec![webhook("imds", "http://169.254.169.254/x")],
             allow_local: true,
             ..Default::default()
         };
-        assert_eq!(imds.newly_refused_webhook_urls(&empty).len(), 1);
+        let refused = imds.newly_refused_webhook_urls(&empty);
+        assert_eq!(refused.len(), 1);
+        assert!(refused[0].contains("No setting allows"), "{refused:?}");
+    }
+
+    #[test]
+    fn a_destination_is_on_unless_the_file_says_off() {
+        let parse = |yaml: &str| serde_yaml::from_str::<EventDestination>(yaml).unwrap();
+        let on = parse("{name: a, type: webhook, url: 'https://h.example/x'}");
+        assert!(on.enabled);
+        assert!(!serde_yaml::to_string(&on).unwrap().contains("enabled"));
+        let off = parse("{name: a, type: webhook, url: 'https://h.example/x', enabled: false}");
+        assert_eq!(parse(&serde_yaml::to_string(&off).unwrap()), off);
+
+        let cfg = |list: Vec<EventDestination>| EventDeliveryConfig {
+            enabled: true,
+            destinations: list,
+            ..Default::default()
+        };
+        assert!(cfg(vec![off.clone(), on]).is_active());
+        assert!(!cfg(vec![off.clone()]).is_active());
+        let w = validate_event_delivery(&cfg(vec![off]));
+        assert!(
+            w.iter().any(|m| m.contains("every destination is off")),
+            "{w:?}"
+        );
     }
 
     /// Validation must agree with the delivery-time URL policy: an http:// or

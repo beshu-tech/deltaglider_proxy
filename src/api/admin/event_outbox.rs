@@ -168,6 +168,7 @@ pub async fn list(
 pub async fn requeue_one(
     Path(id): Path<i64>,
     State(state): State<Arc<AdminState>>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<RequeueEventOutboxResponse>, AdminError> {
     let db = state
         .jobs_db
@@ -176,8 +177,6 @@ pub async fn requeue_one(
         .lock()
         .await;
 
-    // Preserve `attempts` as delivery history. Requeue only moves a dead row
-    // back to pending and makes it immediately claimable by the dispatcher.
     let requeued = db.event_outbox_requeue_failed(id, current_unix_seconds())?;
 
     if !requeued {
@@ -186,11 +185,13 @@ pub async fn requeue_one(
         ));
     }
 
+    audit_requeue(1, &headers);
     Ok(Json(RequeueEventOutboxResponse { requeued: 1 }))
 }
 
 pub async fn requeue_many(
     State(state): State<Arc<AdminState>>,
+    headers: axum::http::HeaderMap,
     AdminJson(req): AdminJson<RequeueEventOutboxRequest>,
 ) -> Result<Json<RequeueEventOutboxResponse>, AdminError> {
     if req.ids.is_empty() {
@@ -211,7 +212,52 @@ pub async fn requeue_many(
 
     let requeued = db.event_outbox_requeue_failed_many(&req.ids, current_unix_seconds())?;
 
+    if requeued > 0 {
+        audit_requeue(requeued, &headers);
+    }
     Ok(Json(RequeueEventOutboxResponse { requeued }))
+}
+
+fn audit_requeue(events: usize, headers: &axum::http::HeaderMap) {
+    let target = format!("{events} event(s)");
+    crate::audit::audit_log("event_outbox_requeue", "admin", &target, headers, "", "");
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryTestRequest {
+    /// The name of a saved destination.
+    pub destination: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DeliveryTestResponse {
+    /// The receiver took the test event.
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// POST /_/api/admin/event-delivery/test — post one test event to a SAVED
+/// destination, also while it or delivery is off. It takes a name and no
+/// address, so a stored secret goes only to the receiver it was saved for.
+/// `200` with `ok: false` when the receiver did not take it.
+pub async fn delivery_test(
+    State(state): State<Arc<AdminState>>,
+    headers: axum::http::HeaderMap,
+    AdminJson(req): AdminJson<DeliveryTestRequest>,
+) -> Result<Json<DeliveryTestResponse>, AdminError> {
+    let config = { state.config.read().await.event_delivery.clone() };
+    let client = crate::event_delivery::HttpWebhookDeliveryClient::default();
+    let result = crate::event_delivery::send_test(&client, &config, &req.destination)
+        .await
+        .ok_or_else(|| AdminError::not_found("no saved event destination has this name"))?;
+    let name = &req.destination;
+    crate::audit::audit_log("event_delivery_test", "admin", name, &headers, "", "");
+    Ok(Json(DeliveryTestResponse {
+        ok: result.is_ok(),
+        error: result.err(),
+    }))
 }
 
 /// POST /_/api/admin/event-outbox/purge-failed — drop terminal failed rows the

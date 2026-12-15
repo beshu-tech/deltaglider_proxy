@@ -353,6 +353,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               inline={inline}
               inputRadius={inputRadius}
               isNarrow={isNarrow}
+              saved={!isDirty}
             />
           )}
         />

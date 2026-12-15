@@ -209,7 +209,7 @@ pub fn delivery_targets(
     }
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    for d in &config.destinations {
+    for d in config.enabled_destinations() {
         if !d.wants_kind(&event.kind) {
             continue;
         }
@@ -299,9 +299,9 @@ impl HttpWebhookDeliveryClient {
         }
         validate_outbound_url(endpoint, config.webhook_url_kind()).map_err(|e| {
             permanent(format!(
-                "{what} rejected: {}. Set event_delivery.allow_local: true to allow \
-                 http:// and private addresses",
-                e.reason_without_host()
+                "{what} rejected: {}. {}",
+                e.reason_without_host(),
+                crate::config_sections::refused_url_advice("the destination", endpoint)
             ))
         })
     }
@@ -415,7 +415,7 @@ fn record_outcome(error: Option<&str>, at: i64) {
 #[serde(rename_all = "kebab-case")]
 pub enum DeliveryState {
     Disabled,
-    /// Enabled, but no webhook URL or bot token: nothing is sent.
+    /// Enabled, but no destination is on with a receiver: nothing is sent.
     NoEndpoint,
     Active,
     /// Active, but the newest delivery failed.
@@ -438,6 +438,55 @@ pub fn delivery_state(config: &EventDeliveryConfig, last: Option<&LastOutcome>) 
 /// The one shape every delivery error takes before it is persisted.
 pub(crate) fn persistable_error(error: &str) -> String {
     truncate_error(&redact_urls_in_text(error))
+}
+
+/// The `event.kind` of a test event. A kind of its own, so a receiver that
+/// acts on object events never acts on a test.
+pub const TEST_EVENT_KIND: &str = "DeliveryTest";
+
+/// Pure: the event of a test delivery to `destination`. It names no object.
+/// Its id is negative (no outbox row) and new per test: receivers drop a repeated id.
+fn test_event(destination: &str, now_ms: i64) -> EventOutboxRecord {
+    let now = now_ms / 1000;
+    EventOutboxRecord {
+        id: -now_ms,
+        kind: TEST_EVENT_KIND.to_string(),
+        bucket: String::new(),
+        key: String::new(),
+        source: "admin_api".to_string(),
+        occurred_at: now,
+        payload: serde_json::json!({ "test": true, "destination": destination }),
+        status: STATUS_PENDING.to_string(),
+        attempts: 0,
+        next_attempt_at: None,
+        claimed_by: None,
+        claimed_at: None,
+        delivered_at: None,
+        last_error: None,
+        created_at: now,
+    }
+}
+
+/// Post one test event to the saved destination `name`, also while it or
+/// delivery is off. `None`: no such destination. Nothing is stored: no outbox
+/// row, no endpoint state, no "last outcome". The error is safe to show.
+pub async fn send_test(
+    client: &(impl EventDeliveryClient + ?Sized),
+    config: &EventDeliveryConfig,
+    name: &str,
+) -> Option<Result<(), String>> {
+    let destination = config.destinations.iter().find(|d| d.name == name)?;
+    let result = match DeliveryTarget::new(destination) {
+        Ok(target) => {
+            let event = test_event(name, chrono::Utc::now().timestamp_millis());
+            client.deliver_target(config, &event, &target).await
+        }
+        Err(e) => Err(e),
+    };
+    Some(result.map_err(|e| {
+        let e = persistable_error(&e);
+        e.strip_prefix(PERMANENT).map_or(e.clone(), str::to_string)
+    }))
 }
 
 impl EventDeliveryClient for HttpWebhookDeliveryClient {
@@ -2124,9 +2173,10 @@ mod tests {
     fn allow_local_opens_private_webhooks_but_never_metadata() {
         let client = HttpWebhookDeliveryClient::default();
         let mut c = cfg();
-        assert!(client
+        let refused = client
             .check_ssrf(&c, "http://127.0.0.1:5056/hook", "webhook endpoint")
-            .is_err());
+            .unwrap_err();
+        assert!(refused.contains("only with event_delivery.allow_local on"));
         c.allow_local = true;
         client
             .check_ssrf(&c, "http://127.0.0.1:5056/hook", "webhook endpoint")
@@ -2134,9 +2184,13 @@ mod tests {
         client
             .check_ssrf(&c, "http://10.0.0.5/hook", "webhook endpoint")
             .expect("allow_local opens private space");
-        assert!(client
+        let metadata = client
             .check_ssrf(&c, "http://169.254.169.254/latest", "webhook endpoint")
-            .is_err());
+            .unwrap_err();
+        assert!(
+            metadata.contains("No setting allows this URL"),
+            "{metadata}"
+        );
     }
 
     /// An SSRF refusal cannot succeed on a retry: the row fails at once
@@ -2316,6 +2370,35 @@ mod tests {
         assert_eq!(row.attempts, 1);
 
         server.abort();
+    }
+
+    /// #221: a destination that is off gets nothing, hides no other one with
+    /// the same receiver, and counts for nothing in the posting mode.
+    #[test]
+    fn a_destination_that_is_off_gets_no_event() {
+        let mut config = cfg();
+        let off = EventDestination {
+            enabled: false,
+            ..hook("off", "https://h.example/x")
+        };
+        let chat = EventDestination {
+            enabled: false,
+            ..slack_url("chat", "https://hooks.slack.com/x")
+        };
+        config.destinations = vec![off, chat, hook("on", "https://h.example/x")];
+        let targets = delivery_targets(&config, &test_event("on", 1)).unwrap();
+        let names: Vec<_> = targets.iter().map(|t| &t.destination.name).collect();
+        assert_eq!(names, ["on"]);
+        assert_eq!(delivery_concurrency(&config), DELIVERY_CONCURRENCY);
+        config.destinations.pop();
+        assert_eq!(delivery_state(&config, None), DeliveryState::NoEndpoint);
+    }
+
+    #[test]
+    fn a_slack_test_message_names_no_object() {
+        let message = crate::slack_format::slack_message(&test_event("chat", 1)).to_string();
+        assert!(message.contains("Test message"), "{message}");
+        assert!(!message.contains("Object event"), "{message}");
     }
 
     #[tokio::test]

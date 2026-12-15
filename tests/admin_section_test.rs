@@ -1521,6 +1521,144 @@ async fn stale_section_put_gets_409_with_the_current_version() {
     assert_eq!(resp.status(), StatusCode::CONFLICT);
 }
 
+/// #221: the `advanced` section is shared by unrelated editors. A delivery
+/// save passes over another admin's log level change, its answer does not hide
+/// that change from a sibling editor, and a concurrent delivery change still
+/// gets the 409.
+#[tokio::test]
+async fn an_advanced_put_conflicts_only_on_the_fields_it_sends() {
+    let server = TestServer::builder()
+        .auth("ETAG2", "ETAGSECRET2")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let url = format!("{}/_/api/admin/config/section/advanced", server.endpoint());
+    let put = |if_match: Option<String>, body: serde_json::Value| {
+        let mut req = admin.put(&url).json(&body);
+        if let Some(tag) = if_match {
+            req = req.header("if-match", tag);
+        }
+        async move {
+            let resp = req.send().await.unwrap();
+            let tag = resp.headers()["etag"].to_str().unwrap().to_string();
+            (resp.status(), tag)
+        }
+    };
+    let loaded = admin.get(&url).send().await.unwrap().headers()["etag"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let (status, _) = put(None, json!({ "max_delta_ratio": 0.42 })).await;
+    assert_eq!(status, StatusCode::OK, "another admin");
+
+    let delivery = |tick: &str| json!({ "event_delivery": { "tick_interval": tick } });
+    let (status, saved) = put(Some(loaded.clone()), delivery("20s")).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = put(Some(saved.clone()), json!({ "max_delta_ratio": 0.33 })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "this tab never saw 0.42");
+    let (status, _) = put(Some(loaded), delivery("30s")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "the delivery settings moved");
+    let (status, _) = put(Some(saved), delivery("30s")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let now: serde_json::Value = admin.get(&url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(now["max_delta_ratio"], 0.42, "{now}");
+    assert_eq!(now["event_delivery"]["tick_interval"], "30s", "{now}");
+}
+
+/// #221: the test route posts to a saved destination that is off, while
+/// delivery is off, with its stored secrets; it writes no event.
+#[tokio::test]
+async fn a_delivery_test_reaches_a_saved_destination_that_is_off() {
+    use axum::{extract::Request, http::StatusCode as Code, routing::post, Router};
+    let server = TestServer::builder()
+        .auth("DTEST", "DTESTSECRET")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Router::new()
+        .route(
+            "/hook",
+            post(move |req: Request| {
+                let tx = tx.clone();
+                async move {
+                    let token = req.headers()["x-token"].to_str().unwrap().to_string();
+                    let body = axum::body::to_bytes(req.into_body(), 65_536).await.unwrap();
+                    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    tx.send((token, body)).unwrap();
+                    Code::NO_CONTENT
+                }
+            }),
+        )
+        .route("/down", post(|| async { Code::BAD_GATEWAY }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let resp = admin
+        .put(format!(
+            "{}/_/api/admin/config/section/advanced",
+            server.endpoint()
+        ))
+        .json(
+            &json!({ "event_delivery": { "allow_local": true, "destinations": [
+            { "name": "ops", "type": "webhook", "enabled": false,
+              "url": format!("{base}/hook"), "headers": { "x-token": "s3cret" } },
+            { "name": "down", "type": "webhook", "url": format!("{base}/down") },
+        ] } }),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let test = |body: serde_json::Value| {
+        let req = admin
+            .post(format!(
+                "{}/_/api/admin/event-delivery/test",
+                server.endpoint()
+            ))
+            .json(&body);
+        async move {
+            let resp = req.send().await.unwrap();
+            let status = resp.status();
+            (status, resp.json::<serde_json::Value>().await.unwrap())
+        }
+    };
+    let (status, body) = test(json!({ "destination": "ops" })).await;
+    assert_eq!((status, &body), (StatusCode::OK, &json!({ "ok": true })));
+    let (token, event) = rx.recv().await.unwrap();
+    assert_eq!(token, "s3cret");
+    assert_eq!(event["schema"], "deltaglider.event.v2");
+    assert_eq!(event["event"]["kind"], "DeliveryTest");
+    assert_eq!(event["event"]["bucket"], "");
+
+    let (status, body) = test(json!({ "destination": "down" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], false);
+    let error = body["error"].as_str().unwrap();
+    assert!(error.contains("502"), "{body}");
+    assert!(!error.contains("127.0.0.1"), "a URL is a secret: {body}");
+
+    let (status, _) = test(json!({ "destination": "nobody" })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The route takes no address: a caller cannot send a secret elsewhere.
+    let (status, _) = test(json!({ "destination": "ops", "url": format!("{base}/hook") })).await;
+    assert!(status.is_client_error(), "{status}");
+
+    let outbox: serde_json::Value = admin
+        .get(format!("{}/_/api/admin/event-outbox", server.endpoint()))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(outbox["total"], 0, "{outbox}");
+    assert!(outbox["last_delivery_error"].is_null(), "{outbox}");
+}
+
 /// Lead review of #4: the config version survives a restart (it is keyed
 /// with a key derived from the config DB key, not a per-process one), so a
 /// tab left open across a restart gets no false conflict.

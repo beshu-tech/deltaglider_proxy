@@ -152,6 +152,13 @@ test('an upload reaches the receiver with its header; with delivery off nothing 
   await expect(page.getByText(HOOK, { exact: true })).toBeVisible();
   await expect(page.locator('main')).not.toContainText(TOKEN);
 
+  // A test event goes out while delivery is off, with the stored header.
+  await page.getByRole('button', { name: `${HOOK} Menu` }).click();
+  await page.getByRole('menuitem', { name: 'Send Test Event' }).click();
+  await expect(page.getByText(`${HOOK} took the test event`)).toBeVisible({ timeout: 15_000 });
+  const probe = received.find((r) => r.body.event?.kind === 'DeliveryTest');
+  expect(probe?.auth).toBe(TOKEN);
+
   await setDelivery(page, true);
   await put('a.txt');
   await expect.poll(() => keysAt('/ok'), { timeout: 30_000 }).toContain('a.txt');

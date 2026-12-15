@@ -78,13 +78,20 @@ export function hasTarget(d: Destination): boolean {
   return (u && !c && !t) || (!u && c && t);
 }
 
-export const isActive = (s: Pick<DeliverySettings, 'enabled' | 'destinations'>) => s.enabled && s.destinations.some(hasTarget);
+export const isOn = (d: Destination) => d.enabled !== false;
+/** A destination that gets events: on, with a receiver. */
+export const isLive = (d: Destination) => isOn(d) && hasTarget(d);
+
+export const isActive = (s: Pick<DeliverySettings, 'enabled' | 'destinations'>) => s.enabled && s.destinations.some(isLive);
 
 /** The subtitle of Send Events: what the dispatcher does now (config_sections.rs is_active). */
 export function sendSubtitle(s: Pick<DeliverySettings, 'enabled' | 'destinations'>): string {
-  const live = s.destinations.some(hasTarget);
+  const live = s.destinations.some(isLive);
+  const allOff = !live && s.destinations.some(hasTarget);
+  if (s.enabled && allOff) return 'No destination with a receiver is on, so no event is sent';
   if (s.enabled) return live ? 'Events go to the destinations that select them' : 'No destination has a receiver, so no event is sent';
   if (live) return 'No event is sent';
+  if (allOff) return 'No destination with a receiver is on: turn one on first';
   return s.destinations.length > 0 ? 'No destination has a receiver: give one a URL or a Slack connection first' : 'Add a destination first';
 }
 
@@ -92,9 +99,9 @@ export function sendSubtitle(s: Pick<DeliverySettings, 'enabled' | 'destinations
 export const DESTINATIONS_CAPTION =
   'A webhook gets a POST of the deltaglider.event.v2 JSON of each event; Slack gets a message. An event counts as delivered when every destination that selects it took it: a webhook or a Slack Incoming Webhook answered with a 2xx status, and a Slack bot token post got "ok": true. A redirect counts as a failure. A failed post gets another try later, until Attempts are used up. An error that no retry can fix, such as a URL that the address rule refuses or an invalid header, fails the event at once. A name that resolves to a refused address fails when the post connects, and gets its other tries. A crash can post an event twice, so receivers should ignore a repeated event id. Requests carry no signature: to let a receiver check them, add a header such as Authorization';
 
-/** The Attempts caption (event_delivery.rs prune_outbox: the failed prune counts from occurred_at, above no listener cursor, in prune_batch rounds). */
+/** The Attempts caption (event_delivery.rs prune_outbox: the failed prune counts from failed_at, above no listener cursor, in prune_batch rounds). */
 export const ATTEMPTS_CAPTION =
-  'Tries before an event fails. While delivery is on, a failed event leaves the Event Log 24h after the write that made it, or after Keep Delivered Events For when that is longer. It stays while Prune Batch is 0, and while event-driven replication did not read it yet. Requeue in the Event Log gives it one more try';
+  'Tries before an event fails. While delivery is on, a failed event leaves the Event Log 24h after it failed, or after Keep Delivered Events For when that is longer. It stays while Prune Batch is 0, and while event-driven replication did not read it yet. Requeue in the Event Log gives it all its attempts again';
 
 const ENV_REF = /^\$\{env:([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$/;
 /** The variable name of a `${env:NAME}` value, or null. The GET does not mask such a value (config/mod.rs redact). */
@@ -173,6 +180,8 @@ export interface HeaderForm {
 
 export interface DestinationForm {
   name: string;
+  /** The dialog keeps it; the destination menu changes it. */
+  enabled: boolean;
   type: 'webhook' | 'slack';
   /** Empty while `urlStored` keeps the stored one. */
   url: string;
@@ -206,6 +215,7 @@ export function destinationFormOf(d: Destination | null, taken: readonly string[
   const sel = d?.select ?? {};
   return {
     name,
+    enabled: d === null || isOn(d),
     type: slack ? 'slack' : 'webhook',
     url: !slack && !stored(d?.url) ? (d?.url ?? '') : '',
     urlStored: !slack && stored(d?.url),
@@ -234,6 +244,7 @@ const lines = (text: string) => text.split('\n').map((l) => l.trim()).filter((l)
 /** The destination the form saves. A stored secret that the form leaves empty goes back as the mask, so the server keeps it. */
 export function destinationOf(f: DestinationForm): Destination {
   const out: Destination = { name: f.name.trim(), type: f.type };
+  if (!f.enabled) out.enabled = false;
   const opt = (v: string) => v.trim() || undefined;
   if (f.type === 'webhook') {
     out.url = keeps(f.urlStored, f.url) ? SECRET_MASK : f.url.trim();
@@ -417,7 +428,7 @@ const listNames = (ds: readonly Destination[]) => ds.map((d) => d.name).join(', 
 
 /** Turning delivery on sends the events that wait and every new event. */
 export function onEffect(ctx: DeliveryContext): Effect {
-  const live = ctx.settings.destinations.filter(hasTarget);
+  const live = ctx.settings.destinations.filter(isLive);
   const waiting = ctx.pending === null ? 'the events that wait in the event log, and ' : ctx.pending === 0 ? '' : `the ${n(ctx.pending)} ${ctx.pending === 1 ? 'event' : 'events'} that wait in the event log, and `;
   return {
     lines: [`Delivery sends ${waiting}each new event to the destinations that select it: ${listNames(live)}`, PAYLOAD],
@@ -466,7 +477,7 @@ export function destinationEffect(held: Destination | null, next: Destination, c
   const out: string[] = [];
   let warn = false;
   const others = ctx.settings.destinations.filter((d) => d.name !== (held?.name ?? next.name));
-  const twin = receiverKey(next) && others.find((d) => receiverKey(d) === receiverKey(next));
+  const twin = receiverKey(next) && others.find((d) => isOn(d) && receiverKey(d) === receiverKey(next));
   if (held === null) {
     out.push(`Events that wait in the event log now and new events of ${kindsText(next.events).toLowerCase()} for ${objectsText(next.select).toLowerCase()} go to ${receiverText(next)}`, PAYLOAD);
     warn = true;
@@ -490,22 +501,39 @@ export function destinationEffect(held: Destination | null, next: Destination, c
     }
   }
   if (twin) out.push(`${twin.name} posts to the same receiver: an event that both select is posted once`);
+  if (out.length > 0 && !isOn(next)) out.push('This destination is off, so nothing is sent to it until it is on');
   if (out.length > 0 && !ctx.settings.enabled) out.push(OFF);
   return { lines: out, warn, destructive: false };
 }
 
-/** The effect of deleting `held`: its waiting events are not sent to it; the last one stops delivery. */
-export function deleteEffect(held: Destination, ctx: DeliveryContext): Effect {
-  const rest = ctx.settings.destinations.filter((d) => d.name !== held.name);
-  const out = [
-    `No event goes to ${held.name} after this. Events that wait for it now are not sent to it`,
-    rest.some(hasTarget) ? 'An event that no other destination selects counts as delivered at its next try' : '',
-  ].filter(Boolean);
-  if (ctx.settings.enabled && !rest.some(hasTarget)) {
-    out.push('It is the last destination, so delivery stops');
+/** `held` gets no event any more: its waiting events are not sent to it; the last one stops delivery. */
+function goneEffect(held: Destination, ctx: DeliveryContext, first: string): Effect {
+  const others = ctx.settings.destinations.some((d) => d.name !== held.name && isLive(d));
+  const out = [first, ...(others ? ['An event that no other destination selects counts as delivered at its next try'] : [])];
+  if (ctx.settings.enabled && !others && isLive(held)) {
+    out.push('It is the last destination that is on, so delivery stops');
     return { lines: [...out, ...offLines(ctx).slice(1)], warn: true, destructive: true };
   }
   return { lines: out, warn: true, destructive: true };
+}
+
+export function deleteEffect(held: Destination, ctx: DeliveryContext): Effect {
+  return goneEffect(held, ctx, `No event goes to ${held.name} after this. Events that wait for it now are not sent to it`);
+}
+
+/** The effect of turning `held` on or off. */
+export function toggleEffect(held: Destination, on: boolean, ctx: DeliveryContext): Effect {
+  if (!on) {
+    return goneEffect(held, ctx, `No event goes to ${held.name} while it is off, and none is kept for it. Events that wait for it now are not sent to it`);
+  }
+  const lines = [`Events that wait in the event log now and new events of ${kindsText(held.events).toLowerCase()} for ${objectsText(held.select).toLowerCase()} go to ${receiverText(held)}`, PAYLOAD];
+  return { lines: ctx.settings.enabled ? lines : [...lines, OFF], warn: true, destructive: false };
+}
+
+/** The list with `held` on or off; null when it changed or is gone. */
+export function withToggled(cur: readonly Destination[], held: Destination, on: boolean): Destination[] | null {
+  const { enabled: _, ...rest } = held;
+  return withDestination(cur, held, on ? rest : { ...rest, enabled: false });
 }
 
 // ── Tuning ───────────────────────────────────────────────────────

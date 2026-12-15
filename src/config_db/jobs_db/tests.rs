@@ -711,3 +711,57 @@ fn a_new_jobs_db_is_born_adopted() {
         .unwrap();
     assert_eq!(adopted, 1);
 }
+
+/// A file from before `event_outbox.failed_at` gets the column and the new
+/// index; a row that is dead at that moment keeps its full time.
+#[test]
+fn an_older_outbox_gets_the_failed_at_column() {
+    let n = node();
+    {
+        let db = JobsDb::open_or_create(&n.jobs_path, KEY).unwrap();
+        db.conn
+            .execute_batch(
+                "DROP INDEX idx_event_outbox_failed_at;
+                 ALTER TABLE event_outbox DROP COLUMN failed_at;
+                 CREATE INDEX idx_event_outbox_failed
+                     ON event_outbox (occurred_at, id) WHERE status = 'failed';
+                 INSERT INTO event_outbox
+                     (kind, bucket, object_key, source, occurred_at, payload_json, status)
+                 VALUES ('ObjectCreated', 'b', 'k', 's3_api', 10, '{}', 'failed');",
+            )
+            .unwrap();
+    }
+    let db = JobsDb::open_or_create(&n.jobs_path, KEY).unwrap();
+    let now = crate::event_outbox::current_unix_seconds();
+    let prune = |before| {
+        db.event_outbox_prune_failed_before(before, 10, i64::MAX)
+            .unwrap()
+    };
+    assert_eq!(prune(now - 3_600), 0);
+    assert_eq!(prune(now + 3_600), 1);
+    let old: i64 = db
+        .conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'idx_event_outbox_failed'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(old, 0);
+
+    // An older binary ran on the file again: its dead row has no failed_at.
+    db.conn
+        .execute_batch(
+            "INSERT INTO event_outbox
+                 (kind, bucket, object_key, source, occurred_at, payload_json, status)
+             VALUES ('ObjectCreated', 'b', 'k2', 's3_api', 10, '{}', 'failed');",
+        )
+        .unwrap();
+    drop(db);
+    let db = JobsDb::open_or_create(&n.jobs_path, KEY).unwrap();
+    assert_eq!(
+        db.event_outbox_prune_failed_before(now + 3_600, 10, i64::MAX)
+            .unwrap(),
+        1
+    );
+}

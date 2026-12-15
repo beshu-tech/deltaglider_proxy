@@ -11,6 +11,8 @@ import {
   destinationOf,
   effectiveTick,
   hasTarget,
+  toggleEffect,
+  withToggled,
   isActive,
   keptSecrets,
   ATTEMPTS_CAPTION,
@@ -55,14 +57,14 @@ const FACTS = {
   noSignature: 'event_delivery.rs:534-571: a webhook request carries the JSON body, user-agent and the static headers; it has no signature',
   payload: 'event_delivery.rs:64-102, 540-546; api/handlers/object_helpers.rs:357-375: the body is {schema: deltaglider.event.v2, event} with id, kind, bucket, key, source, occurred_at and payload only (no delivery state: no attempts, claim or last error); for an upload the payload has the size, storage type and ETag; a delete has no size or ETag; no user name and no client address',
   off: 'event_delivery.rs:666-674, 705-743; event_outbox.rs:939-970, 1470-1484: while delivery is off a check deletes the events that were never tried (and delivered ones) up to the floor: with replication off, up to a replication cursor active in the last hour, else everything; with it on, up to its active cursor, nothing without one; tried events stay. A new write appends its event only while a reader exists: delivery active, a replication rule on, or a cursor active in the last hour',
-  failedStay: 'event_delivery.rs:719-743: the inactive prune never deletes a failed or retrying event; event_delivery.rs:62, 913-946: while delivery is on, failed events age out max(delivered_retention, 24h) after occurred_at (event_outbox.rs:273-276), never above the active listener cursor, and not at all when prune_batch is 0',
-  noTest: 'api/admin/mod.rs and demo.rs:316-329: the admin API has no test-delivery route; the event-outbox routes are list, requeue and purge-failed',
-  requeue: 'event_outbox.rs:789-829: a requeue sets a failed event pending, due now; it keeps its attempts, so one more failure fails it again; it posts the stored event (same id) to the destinations that did not take it',
+  failedStay: 'event_delivery.rs:719-743: the inactive prune never deletes a failed or retrying event; event_delivery.rs:62, 913-946: while delivery is on, failed events age out max(delivered_retention, 24h) after failed_at (event_outbox.rs SQL_PRUNE_FAILED_BEFORE), never above the active listener cursor, and not at all when prune_batch is 0',
+  test: 'api/admin/event_outbox.rs delivery_test; event_delivery.rs send_test: POST event-delivery/test posts one DeliveryTest event to a saved destination, also while it or delivery is off, and writes no event row',
+  requeue: 'event_outbox.rs SQL_REQUEUE_FAILED: a requeue sets a failed event pending, due now, with attempts 0, so it gets every attempt again; it posts the stored event (same id) to the destinations that did not take it',
   perNode: 'config_db/jobs_db.rs (deltaglider_jobs.db, never synced) holds the event log; api/admin/config/write.rs applies the YAML of this instance only; each instance appends and sends the events of the writes it served',
   tick: 'event_delivery.rs:1181-1187: the dispatcher checks every tick_interval (default 10s, at least 1s)',
   timeout: 'event_delivery.rs:450-457: each request has request_timeout (default 5s, at least 500ms)',
-  targetRule: 'config_sections.rs:1105-1138, 1176-1179: a webhook needs a url; a Slack destination needs a url or a channel with a bot token, and no headers; delivery is active when on with one valid destination',
-  ifMatch: 'api/admin/config/section_level.rs:198-201; api/admin/config/write.rs:412-419: a section GET sends its version (of the whole section, config_sections.rs:1606) as ETag; a PUT with If-Match on an older version is refused (409)',
+  targetRule: 'config_sections.rs:1105-1138, 1176-1179: a webhook needs a url; a Slack destination needs a url or a channel with a bot token, and no headers; delivery is active when on with one valid destination that is not enabled: false',
+  ifMatch: 'api/admin/config/version.rs: the ETag of the advanced section holds one hash per field, and a PUT with If-Match is refused (409) only when a field that it sends changed, here event_delivery',
   prune: 'event_delivery.rs:907, 946-951, 967-984: a check runs at most 50 rounds of prune_batch rows per prune; prune_batch 0 runs none',
   envRef: 'config/mod.rs:2745-2756: GET masks the secrets of a destination, but not a ${env:NAME} reference; the file keeps every value as written (config/mod.rs:2645)',
   lastError: 'event_delivery.rs persistable_error: an error names the destination type and name, every URL in it becomes <url>, at most 1000 bytes',
@@ -75,8 +77,7 @@ const UNSTATED: Partial<Record<Fact, string>> = {
   queueLoss: 'the page makes no claim on crash loss (the Event Log page shows what was written)',
   order: 'the page makes no claim on order',
   tls: 'no TLS setting exists, so the page shows none',
-  noTest: 'the page has no Test Delivery action (a cut; reported as a server gap)',
-  requeue: 'Requeue lives on the Event Log page, which states it',
+  test: 'Send Test Event shows the answer of the proxy, not a text of this file',
   lastError: 'the page shows the server text as it came, cut to 300 characters',
   perNode: 'stated in the page caption (checked in the page test)',
   ifMatch: 'checked by the list-edit tests below and the write path, not a text',
@@ -269,7 +270,7 @@ describe('deliveryView: what a change does (server facts in each row)', () => {
     [['delivered', 'byName'], 'a delete says its waiting events are not sent to it', () => deleteEffect(hook(), ctx({}, { destinations: [hook(), slackBot()] })), true, true,
       [/No event goes to ci-hook after this. Events that wait for it now are not sent to it/, /no other destination selects counts as delivered/], [/delivery stops/]],
     [['off', 'append'], 'deleting the last destination stops delivery and says what is lost', () => deleteEffect(hook(), ctx()), true, true,
-      [/It is the last destination, so delivery stops/, /never tried are deleted from the next check on \(one every 10s\)/, /retrying event gets its next try/], [/counts as delivered/]],
+      [/It is the last destination that is on, so delivery stops/, /never tried are deleted from the next check on \(one every 10s\)/, /retrying event gets its next try/], [/counts as delivered/]],
     [['off', 'append', 'failedStay', 'tick'], 'off with replication off deletes never-tried events at the next check', () => offEffect(ctx()), true, true,
       [/No event is sent while delivery is off/, /never tried are deleted from the next check on \(one every 10s\)/, /Events of new writes are not kept, except for an hour after event-driven replication last read the event log/, /a failed event stays in the Event Log while delivery is off/], [/events of new writes are not kept\. /]],
     [['off', 'append', 'failedStay'], 'off with a replication rule on deletes after replication reads them', () => offEffect(ctx({ replication: { enabled: true, ruleOn: true } })), true, true,
@@ -419,9 +420,33 @@ describe('deliveryView: review fixes', () => {
   });
 
   test('the captions of Attempts and of the list say when a failed event leaves and which errors are retried', () => {
-    holds('failedStay', 'permanent');
-    expect(ATTEMPTS_CAPTION).toBe('Tries before an event fails. While delivery is on, a failed event leaves the Event Log 24h after the write that made it, or after Keep Delivered Events For when that is longer. It stays while Prune Batch is 0, and while event-driven replication did not read it yet. Requeue in the Event Log gives it one more try');
+    holds('failedStay', 'permanent', 'requeue');
+    expect(ATTEMPTS_CAPTION).toBe('Tries before an event fails. While delivery is on, a failed event leaves the Event Log 24h after it failed, or after Keep Delivered Events For when that is longer. It stays while Prune Batch is 0, and while event-driven replication did not read it yet. Requeue in the Event Log gives it all its attempts again');
     expect(DESTINATIONS_CAPTION).toMatch(/An error that no retry can fix, such as a URL that the address rule refuses or an invalid header, fails the event at once\. A name that resolves to a refused address fails when the post connects, and gets its other tries/);
+  });
+});
+
+describe('deliveryView: a destination that is off', () => {
+  const off = hook({ enabled: false });
+  test('it does not make delivery active, and the subtitle says so', () => {
+    holds('targetRule');
+    expect(isActive({ enabled: true, destinations: [off] })).toBe(false);
+    expect(sendSubtitle({ enabled: true, destinations: [off] })).toBe('No destination with a receiver is on, so no event is sent');
+    expect(sendSubtitle({ enabled: false, destinations: [off] })).toBe('No destination with a receiver is on: turn one on first');
+  });
+  test('turning off the last one stops delivery; another one that is off does not count', () => {
+    const last = toggleEffect(hook(), false, ctx({}, { destinations: [hook(), slackBot({ enabled: false })] }));
+    expect(last.lines.join('. ')).toMatch(/last destination that is on, so delivery stops/);
+    const more = toggleEffect(hook(), false, ctx({}, { destinations: [hook(), slackBot()] }));
+    expect(more.lines.join('. ')).not.toMatch(/delivery stops/);
+    expect(more.lines.join('. ')).toMatch(/counts as delivered at its next try/);
+  });
+  test('the form keeps it off, and the toggle writes only false', () => {
+    expect(destinationOf(destinationFormOf(off)).enabled).toBe(false);
+    expect(destinationOf(destinationFormOf(hook()))).not.toHaveProperty('enabled');
+    expect(withToggled([off], off, true)![0]).not.toHaveProperty('enabled');
+    expect(withToggled([hook()], hook(), false)![0].enabled).toBe(false);
+    expect(withToggled([], off, true)).toBeNull();
   });
 });
 

@@ -364,11 +364,36 @@ impl JobsDb {
             tx.pragma_update(None, "user_version", JOBS_SCHEMA_VERSION)?;
             tx.commit()?;
         }
+        add_outbox_failed_at(conn)?;
         conn.execute_batch(SCHEMA_JOBS_ONLY)?;
         conn.execute_batch(crate::census::CENSUS_SCHEMA)?;
         conn.execute_batch(crate::census::SNAPSHOT_SCHEMA)?;
         Ok(())
     }
+}
+
+/// Add `event_outbox.failed_at` (when a row became dead) to a file without
+/// it, outside the schema version. Rows that are dead now count from now.
+fn add_outbox_failed_at(conn: &Connection) -> Result<(), ConfigDbError> {
+    let has: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('event_outbox') WHERE name = 'failed_at')",
+        [],
+        |r| r.get(0),
+    )?;
+    let tx = conn.unchecked_transaction()?;
+    if !has {
+        tx.execute_batch(
+            "ALTER TABLE event_outbox ADD COLUMN failed_at INTEGER;
+             DROP INDEX IF EXISTS idx_event_outbox_failed;",
+        )?;
+    }
+    // At every open: an older binary on this file leaves the column NULL, and no prune sees NULL.
+    tx.execute_batch(
+        "UPDATE event_outbox SET failed_at = CAST(strftime('%s', 'now') AS INTEGER)
+          WHERE status = 'failed' AND failed_at IS NULL;",
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// Pure: the boot error when no config DB key opens the jobs DB at `path`
@@ -411,8 +436,8 @@ CREATE INDEX IF NOT EXISTS idx_job_runs_request
 -- index order instead of sorting the backlog.
 CREATE INDEX IF NOT EXISTS idx_event_outbox_delivered
     ON event_outbox (delivered_at, id) WHERE status = 'delivered';
-CREATE INDEX IF NOT EXISTS idx_event_outbox_failed
-    ON event_outbox (occurred_at, id) WHERE status = 'failed';
+CREATE INDEX IF NOT EXISTS idx_event_outbox_failed_at
+    ON event_outbox (failed_at, id) WHERE status = 'failed';
 -- Facts about the storage that the proxy keeps outside it (`node_facts.rs`).
 CREATE TABLE IF NOT EXISTS encrypts_record (
     identity TEXT PRIMARY KEY,

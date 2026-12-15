@@ -41,6 +41,8 @@ interface ObjectSelectorWire {
 export interface EventDestinationWire {
   name: string;
   type: DestinationType;
+  /** Absent: on. */
+  enabled?: boolean;
   url?: string;
   headers?: Record<string, string>;
   channel?: string;
@@ -88,6 +90,8 @@ export interface DestinationRow {
   /** The name as loaded ('' for a new row): the server keeps secrets by name. */
   origName: string;
   type: DestinationType;
+  /** Off: no event goes to it, and none is kept for it. */
+  enabled: boolean;
   url: string;
   /** The URL as loaded ('' for a new row): a masked header goes only to it. */
   origUrl: string;
@@ -153,6 +157,7 @@ function destinationFromWire(d: EventDestinationWire, nextId: IdGen): Destinatio
     name: d.name,
     origName: d.name,
     type: d.type === 'slack' ? 'slack' : 'webhook',
+    enabled: d.enabled !== false,
     url: d.url ?? '',
     origUrl: d.url ?? '',
     urlMasked: isMasked(d.url),
@@ -207,6 +212,7 @@ export function newDestination(nextId: IdGen, type: DestinationType, taken: stri
     name,
     origName: '',
     type,
+    enabled: true,
     url: '',
     origUrl: '',
     urlMasked: false,
@@ -315,6 +321,7 @@ function destinationErrors(d: DestinationRow, allowLocal: boolean, names: string
 
 function destinationToWire(d: DestinationRow): EventDestinationWire {
   const out: EventDestinationWire = { name: d.name.trim(), type: d.type };
+  if (!d.enabled) out.enabled = false;
   const opt = (v: string) => v.trim() || undefined;
   if (d.type === 'webhook') {
     out.url = d.urlMasked ? REDACTED_SENTINEL : d.url.trim();

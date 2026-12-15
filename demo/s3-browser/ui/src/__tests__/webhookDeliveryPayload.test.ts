@@ -184,3 +184,9 @@ test('tuning fields keep their validation', () => {
   });
   expect(res.errors).toEqual(['tick_interval "soon" is not a duration like 30s, 5m, or 24h.', 'batch_size must be an integer ≥ 1.']);
 });
+
+test('enabled round-trips: absent is on, and only false is written', () => {
+  expect(sent({ destinations: [HOOK] })[0]).not.toHaveProperty('enabled');
+  expect(sent({ destinations: [{ ...HOOK, enabled: true }] })[0]).not.toHaveProperty('enabled');
+  expect(sent({ destinations: [{ ...HOOK, enabled: false }] })[0].enabled).toBe(false);
+});

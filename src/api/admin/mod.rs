@@ -81,9 +81,10 @@ pub use delta_efficiency::{
     classify_deltaspace, get_delta_efficiency, verify_delta_efficiency, Efficiency,
 };
 pub use event_outbox::{
-    list as event_outbox_list, purge_failed as event_outbox_purge_failed,
-    requeue_many as event_outbox_requeue_many, requeue_one as event_outbox_requeue_one,
-    EventOutboxQuery, EventOutboxResponse, RequeueEventOutboxRequest, RequeueEventOutboxResponse,
+    delivery_test as event_delivery_test, list as event_outbox_list,
+    purge_failed as event_outbox_purge_failed, requeue_many as event_outbox_requeue_many,
+    requeue_one as event_outbox_requeue_one, EventOutboxQuery, EventOutboxResponse,
+    RequeueEventOutboxRequest, RequeueEventOutboxResponse,
 };
 pub use groups::{
     add_group_member, clone_group, create_group, delete_group, list_groups, remove_group_member,

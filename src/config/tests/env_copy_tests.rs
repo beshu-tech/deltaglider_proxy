@@ -183,7 +183,7 @@ const COPY_SITES: &[(&str, &str, usize, &str)] = &[
     (
         "src/api/admin/event_outbox.rs",
         "event_delivery.clone()",
-        1,
+        2,
         "read only",
     ),
     (

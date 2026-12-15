@@ -326,6 +326,11 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             "/_/api/admin/event-outbox/purge-failed",
             post(admin::event_outbox_purge_failed),
         )
+        // One test event to a saved destination. Audited.
+        .route(
+            "/_/api/admin/event-delivery/test",
+            post(admin::event_delivery_test),
+        )
         // Jobs: ONE read+action surface over replication rules, lifecycle
         // rules, and maintenance one-offs (reencrypt / migrate). Session-
         // gated, not IAM-gated — admins manage background work the same

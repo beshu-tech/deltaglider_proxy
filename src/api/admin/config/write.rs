@@ -110,6 +110,13 @@ impl Surface<'_> {
             _ => None,
         }
     }
+
+    fn body(&self) -> Option<&serde_json::Value> {
+        match self {
+            Surface::Section { body, .. } => Some(body),
+            _ => None,
+        }
+    }
 }
 
 /// One config write.
@@ -431,13 +438,14 @@ async fn apply_locked(
     refs.extend(cfg.env_refs.clone());
     let section = write.surface.section();
     let current = super::version::config_version(cfg, section);
+    let touched = super::version::touched(section, write.surface.body());
     // An internal write carries the headers of a request to another
     // endpoint: its `If-Match` names no config version.
     let internal = matches!(write.surface, Surface::Internal { .. });
     if !internal
         && write
             .headers
-            .is_some_and(|h| super::version::if_match_conflicts(h, &current))
+            .is_some_and(|h| super::version::if_match_conflicts(h, &current, &touched))
     {
         return Outcome::Conflict { current };
     }
@@ -495,7 +503,8 @@ async fn apply_locked(
     refs.extend(cfg.env_refs.clone());
     discoveries.extend(report.discovery);
     warnings.transition = report.warnings;
-    let version = super::version::config_version(cfg, section);
+    let now = super::version::config_version(cfg, section);
+    let version = super::version::version_after(write.headers, &current, &now, &touched);
     Outcome::Applied {
         warnings,
         // The transition computes the same list from the same two configs.

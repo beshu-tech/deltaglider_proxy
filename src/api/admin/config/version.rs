@@ -9,6 +9,11 @@
 //! browser tab cannot overwrite an edit it never saw. A write without
 //! `If-Match` is not checked (scripts, the CLI).
 //!
+//! The version of the `advanced` section holds one hash per field, because
+//! unrelated editors share that section: a PUT conflicts only when a field
+//! that its patch names changed ([`Touched`]). The other sections have one
+//! hash, because their fields depend on each other.
+//!
 //! The version is content-derived, so every mutation path (GUI, GitOps
 //! apply, a background migrate flip, a restore) changes it without any
 //! bookkeeping. The bootstrap password hash is left out: no config editor
@@ -26,6 +31,7 @@ use sha2::Sha256;
 use super::SectionName;
 use crate::config::Config;
 use crate::config_sections::SectionedConfig;
+use std::collections::BTreeMap;
 
 /// The key the version hash is keyed with: derived from the config DB key
 /// at startup ([`install_version_key`]), so it is the same on every boot of
@@ -79,31 +85,125 @@ pub(super) fn config_version(cfg: &Config, section: Option<SectionName>) -> Stri
         Some(SectionName::Advanced) => serde_json::to_value(&sectioned.advanced),
     }
     .unwrap_or_default();
-    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(version_key())
-        .expect("HMAC takes a key of any size");
-    mac.update(section.map_or("document", SectionName::as_str).as_bytes());
-    mac.update(&serde_json::to_vec(&value).unwrap_or_default());
-    hex::encode(&mac.finalize().into_bytes()[..16])
+    let hash = |domain: &str, value: &serde_json::Value| {
+        let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(version_key())
+            .expect("HMAC takes a key of any size");
+        mac.update(domain.as_bytes());
+        mac.update(&serde_json::to_vec(value).unwrap_or_default());
+        hex::encode(&mac.finalize().into_bytes()[..16])
+    };
+    match (section, value.as_object()) {
+        (Some(SectionName::Advanced), Some(fields)) => join_fields(
+            &fields
+                .iter()
+                .map(|(k, v)| (k.clone(), hash(&format!("advanced.{k}="), v)))
+                .collect(),
+        ),
+        _ => hash(section.map_or("document", SectionName::as_str), &value),
+    }
+}
+
+/// The start of a version with one hash per field.
+const FIELDS_PREFIX: &str = "fields";
+
+/// `fields.<name>=<hash>.<name>=<hash>`; a field at its default is absent.
+fn join_fields(fields: &BTreeMap<String, String>) -> String {
+    fields.iter().fold(FIELDS_PREFIX.to_string(), |s, (k, h)| {
+        format!("{s}.{k}={h}")
+    })
+}
+
+/// The inverse of [`join_fields`]; `None` for any other version.
+fn split_fields(version: &str) -> Option<BTreeMap<String, String>> {
+    let mut parts = version.split('.');
+    if parts.next() != Some(FIELDS_PREFIX) {
+        return None;
+    }
+    parts
+        .map(|p| p.split_once('=').map(|(k, h)| (k.into(), h.into())))
+        .collect()
+}
+
+/// The top-level fields a section patch names; `None`: judge the whole version.
+pub(super) type Touched = Option<Vec<String>>;
+
+/// Pure: the fields that a PUT of `body` to `section` touches.
+pub(super) fn touched(section: Option<SectionName>, body: Option<&serde_json::Value>) -> Touched {
+    match (section, body.and_then(|b| b.as_object())) {
+        (Some(SectionName::Advanced), Some(patch)) => Some(patch.keys().cloned().collect()),
+        _ => None,
+    }
+}
+
+/// Pure: is `sent` still good for a write of `touched` on `current`?
+fn version_holds(sent: &str, current: &str, touched: &Touched) -> bool {
+    if sent == current {
+        return true;
+    }
+    match (touched, split_fields(sent), split_fields(current)) {
+        (Some(names), Some(s), Some(c)) => names.iter().all(|n| s.get(n) == c.get(n)),
+        _ => false,
+    }
+}
+
+/// Pure: the version an accepted write answers: `now` for the fields it wrote,
+/// the client's own `If-Match` for the others. So the client never takes over
+/// a change of another admin that it did not see.
+pub(super) fn version_after(
+    headers: Option<&HeaderMap>,
+    before: &str,
+    now: &str,
+    touched: &Touched,
+) -> String {
+    let seen = headers
+        .and_then(sent_tags)
+        .and_then(|tags| tags.into_iter().find(|t| version_holds(t, before, touched)));
+    match (
+        touched,
+        seen.as_deref().and_then(split_fields),
+        split_fields(now),
+    ) {
+        (Some(names), Some(mut seen), Some(now)) => {
+            for n in names {
+                match now.get(n) {
+                    Some(h) => seen.insert(n.clone(), h.clone()),
+                    None => seen.remove(n),
+                };
+            }
+            join_fields(&seen)
+        }
+        _ => now.to_string(),
+    }
 }
 
 /// `ETag` header value for a version (a strong, quoted entity tag).
 pub(super) fn etag(version: &str) -> HeaderValue {
-    HeaderValue::from_str(&format!("\"{version}\"")).expect("hex is a valid header value")
+    HeaderValue::from_str(&format!("\"{version}\"")).expect("a version is a valid header value")
 }
 
-/// Pure: does the request's `If-Match` name a version other than
-/// `current`? No header, or `*`, never conflicts. A list matches when any
-/// entry matches; a weak `W/` prefix is ignored.
-pub(super) fn if_match_conflicts(headers: &HeaderMap, current: &str) -> bool {
-    let Some(raw) = headers
+/// The entity tags of `If-Match`, with no quotes and no weak `W/` prefix.
+fn sent_tags(headers: &HeaderMap) -> Option<Vec<String>> {
+    let raw = headers
         .get(axum::http::header::IF_MATCH)
-        .and_then(|v| v.to_str().ok())
-    else {
-        return false;
+        .and_then(|v| v.to_str().ok())?;
+    let bare = |tag: &str| {
+        tag.trim()
+            .trim_start_matches("W/")
+            .trim_matches('"')
+            .to_string()
     };
-    !raw.split(',')
-        .map(str::trim)
-        .any(|tag| tag == "*" || tag.trim_start_matches("W/").trim_matches('"') == current)
+    Some(raw.split(',').map(bare).collect())
+}
+
+/// Pure: does the request's `If-Match` name a version that no longer holds
+/// for a write of `touched`? No header, or `*`, never conflicts. A list
+/// matches when any entry matches.
+pub(super) fn if_match_conflicts(headers: &HeaderMap, current: &str, touched: &Touched) -> bool {
+    sent_tags(headers).is_some_and(|tags| {
+        !tags
+            .iter()
+            .any(|tag| tag == "*" || version_holds(tag, current, touched))
+    })
 }
 
 /// The 409 for a stale write: says what happened and carries the current
@@ -151,12 +251,16 @@ mod tests {
 
     #[test]
     fn if_match_truth_table() {
-        assert!(!if_match_conflicts(&headers(None), "v1"));
-        assert!(!if_match_conflicts(&headers(Some("*")), "v1"));
-        assert!(!if_match_conflicts(&headers(Some("\"v1\"")), "v1"));
-        assert!(!if_match_conflicts(&headers(Some("W/\"v1\"")), "v1"));
-        assert!(!if_match_conflicts(&headers(Some("\"v0\", \"v1\"")), "v1"));
-        assert!(if_match_conflicts(&headers(Some("\"v0\"")), "v1"));
+        assert!(!if_match_conflicts(&headers(None), "v1", &None));
+        assert!(!if_match_conflicts(&headers(Some("*")), "v1", &None));
+        assert!(!if_match_conflicts(&headers(Some("\"v1\"")), "v1", &None));
+        assert!(!if_match_conflicts(&headers(Some("W/\"v1\"")), "v1", &None));
+        assert!(!if_match_conflicts(
+            &headers(Some("\"v0\", \"v1\"")),
+            "v1",
+            &None
+        ));
+        assert!(if_match_conflicts(&headers(Some("\"v0\"")), "v1", &None));
     }
 
     #[test]
@@ -196,5 +300,68 @@ mod tests {
             config_version(&a, Some(SectionName::Advanced)),
             config_version(&b, Some(SectionName::Advanced))
         );
+    }
+
+    /// #221: a log level change must not refuse a delivery save, and a
+    /// concurrent change of the same field still must.
+    #[test]
+    fn an_advanced_write_conflicts_only_on_the_fields_it_names() {
+        let version = |c: &Config| config_version(c, Some(SectionName::Advanced));
+        let fields = |names: &[&str]| Some(names.iter().map(|n| n.to_string()).collect());
+        let seen = Config::default();
+        let mut now = seen.clone();
+        now.cache_size_mb += 1; // another admin
+        let sent = headers(Some(&format!("\"{}\"", version(&seen))));
+        let conflicts = |touched| if_match_conflicts(&sent, &version(&now), &touched);
+        assert!(!conflicts(fields(&["event_delivery"])));
+        assert!(conflicts(fields(&["cache_size_mb"])));
+        assert!(conflicts(fields(&["event_delivery", "cache_size_mb"])));
+        assert!(
+            conflicts(None),
+            "a write that names no field judges them all"
+        );
+
+        // The answer moves only the written field: the client did not see the
+        // other change, so its next write of that field still conflicts.
+        let mut after = now.clone();
+        after.event_delivery.enabled = true;
+        let answer = version_after(
+            Some(&sent),
+            &version(&now),
+            &version(&after),
+            &fields(&["event_delivery"]),
+        );
+        let next = headers(Some(&format!("\"{answer}\"")));
+        let current = version(&after);
+        assert!(!if_match_conflicts(
+            &next,
+            &current,
+            &fields(&["event_delivery"])
+        ));
+        assert!(if_match_conflicts(
+            &next,
+            &current,
+            &fields(&["cache_size_mb"])
+        ));
+        // Without an If-Match the answer is the whole current version.
+        assert_eq!(
+            version_after(None, &version(&now), &current, &fields(&["event_delivery"])),
+            current
+        );
+    }
+
+    #[test]
+    fn only_an_advanced_object_patch_names_fields() {
+        let patch = serde_json::json!({ "event_delivery": {}, "log_level": null });
+        assert_eq!(
+            touched(Some(SectionName::Advanced), Some(&patch)),
+            Some(vec!["event_delivery".to_string(), "log_level".to_string()])
+        );
+        assert_eq!(touched(Some(SectionName::Storage), Some(&patch)), None);
+        assert_eq!(
+            touched(Some(SectionName::Advanced), Some(&serde_json::json!([]))),
+            None
+        );
+        assert_eq!(touched(None, None), None);
     }
 }

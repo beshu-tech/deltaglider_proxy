@@ -26,9 +26,11 @@ The proxy gives the space of deleted outbox rows back to the disk after each cle
 - Failed attempts use exponential backoff. After `max_attempts`, the row becomes permanently `failed` until an operator requeues it.
 - A permanent error does not retry. When every failed target of a row failed because of the configuration (the outbound-URL policy refuses the URL, the URL or a header is invalid, or no destination is configured), the row becomes `failed` after its first attempt, because a retry would fail the same way. The error text of such a row starts with `[permanent]`.
 - Webhook URLs must use `https://` and must not point at a private, loopback or cloud-metadata address. Set `allow_local: true` to allow `http://` and private or loopback addresses, for example for a receiver on the same host or network. Cloud-metadata, container-credential and link-local addresses are refused even then. A config apply that adds a URL that the policy refuses is itself refused, with an error that names the field, such as `event_delivery.destinations[audit].url`, and the reason. The error does not show the URL, because a URL can hold a token. A refused URL that the config already held before the apply (an older version accepted it) only produces a warning, so the proxy still starts.
-- Requeue does not create a new event. It changes only `failed` rows back to `pending`, clears claim/error fields, preserves `attempts` as delivery history, and makes the row due immediately.
+- Requeue does not create a new event. It changes only `failed` rows back to `pending`, clears claim/error fields, sets `attempts` back to 0, and makes the row due immediately. So the row gets `max_attempts` tries again. The attempts of each destination stay in `event_deliveries`.
 - A dispatcher can reclaim a stale `in_progress` claim, so a crashed dispatcher does not block rows forever.
-- The dispatcher prunes delivered rows after `delivered_retention` and caps them at `delivered_max_rows`. Retention pruning does not delete pending, in-progress, and failed rows, because they still need operator or dispatcher action.
+- The dispatcher prunes delivered rows after `delivered_retention` and caps them at `delivered_max_rows`. Retention pruning does not delete pending and in-progress rows. The dispatcher deletes a failed row 24 hours after the row failed, or after `delivered_retention` when that is longer. The age of the event itself does not matter, so an old event that fails again after a requeue stays for the full time. Failed rows are deleted only while delivery is on, and only after event-driven replication has read them.
+- A destination with `enabled: false` gets no event. The proxy does not keep events for it: an event that only this destination selects counts as delivered, and a retry or a requeue of such an event also ends as delivered without a post. When every destination is off, delivery is inactive, and the rules above for delivery that is off apply.
+- The delivery settings and the outbox belong to one proxy instance. Each instance sends the events of the writes that it served, with the `event_delivery` settings of its own configuration file. The config sync does not copy these settings, so give every instance the same settings.
 - Default healthy-state DB bound is: all non-delivered rows plus at most 10,000 delivered rows. If delivery is broken, pending/failed rows can exceed that until delivery is fixed, rows are requeued, or the DB is cleared.
 
 ## YAML grammar
@@ -63,6 +65,12 @@ advanced:
 ```
 
 The default is inert: `enabled: false`. The proxy treats `enabled: true` without a destination as inactive, and it shows a config warning. The [configuration reference](configuration.md#event-delivery) lists every field of a destination. A destination never gets an event for a folder marker or for a file that the proxy keeps for itself (`reference.bin`, `*.delta`, and every file below `.dg/` or `.deltaglider/`).
+
+## Test event
+
+`POST /_/api/admin/event-delivery/test` sends one test event to one saved destination, and the answer says whether the receiver accepted it. The request names the destination and cannot contain a URL, so a stored token only goes to the receiver that it was saved for. The test also works while the destination or the delivery is off, so you can check a receiver before real events go to it. The test ignores the `events` and `select` filters of the destination. It writes nothing to the outbox, and it does not change the delivery state.
+
+A webhook gets the normal envelope with an event of the kind `DeliveryTest`. The `id` is a negative number that is different for each test, so a receiver that ignores repeated ids still takes every test. The `bucket` and the `key` are empty, and `payload` is `{"test": true, "destination": "<name>"}`. No object event has this kind, so a receiver that selects events by `kind` ignores the test. A Slack destination gets a short test message.
 
 ## Webhook payload
 

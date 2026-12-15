@@ -5,8 +5,11 @@
  * gets and the objects it gets (the shared selector with the server preview).
  * Edits the row of the panel's `useSectionEditor` value through `update`.
  */
-import { Button, Checkbox, Input, Radio, Space, Typography } from 'antd';
+import { useState } from 'react';
+import { Button, Checkbox, Input, message, Radio, Space, Switch, Typography } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
+import { testEventDestination } from '../adminApi';
+import { plainError } from '../plainError';
 import { useColors } from '../ThemeContext';
 import FormField from './FormField';
 import RowListEditor from './RowListEditor';
@@ -32,10 +35,25 @@ interface Props {
   inline: FieldValidation;
   inputRadius: React.CSSProperties;
   isNarrow: boolean;
+  /** The form equals the saved settings: a test posts with the saved ones. */
+  saved: boolean;
 }
 
-export default function EventDestinationCard({ row, update, remove, nextId, inline, inputRadius, isNarrow }: Props) {
+export default function EventDestinationCard({ row, update, remove, nextId, inline, inputRadius, isNarrow, saved }: Props) {
   const colors = useColors();
+  const [testing, setTesting] = useState(false);
+  const sendTest = async () => {
+    setTesting(true);
+    try {
+      const answer = await testEventDestination(row.name);
+      if (answer.ok) message.success(`${row.name} took the test event`);
+      else message.error(`${row.name} did not take the test event: ${answer.error ?? 'no reason given'}`, 10);
+    } catch (e) {
+      message.error(plainError(e, 'The proxy could not send the test event. Try again.').text);
+    } finally {
+      setTesting(false);
+    }
+  };
   const yamlBase = `advanced.event_delivery.destinations[${row.name.trim() || '?'}]`;
   // A stored URL is the sentinel: the field shows it empty and the server checks it.
   const url = inline.text(`url:${row.id}`, row.urlMasked ? '' : row.url, (next) => update({ url: next, urlMasked: false }), row.urlMasked ? () => null : v.url());
@@ -76,7 +94,23 @@ export default function EventDestinationCard({ row, update, remove, nextId, inli
             <Radio.Button value="slack" style={{ fontSize: 13 }}>Slack</Radio.Button>
           </Radio.Group>
         </FormField>
-        <Button icon={<DeleteOutlined />} onClick={remove} title="Remove destination" aria-label="Remove destination" style={{ marginLeft: 'auto' }} />
+        <FormField
+          label="Enabled"
+          yamlPath={`${yamlBase}.enabled`}
+          helpText="Off: no event goes to this destination, and none is kept for it. A test event still goes to it."
+        >
+          <Switch aria-label="Destination enabled" checked={row.enabled} onChange={(enabled) => update({ enabled })} />
+        </FormField>
+        <Button
+          onClick={() => void sendTest()}
+          loading={testing}
+          disabled={!saved}
+          title={saved ? 'Posts one test event with the saved settings' : 'Apply your edits first: the test uses the saved settings'}
+          style={{ marginLeft: 'auto' }}
+        >
+          Send test event
+        </Button>
+        <Button icon={<DeleteOutlined />} onClick={remove} title="Remove destination" aria-label="Remove destination" />
       </div>
 
       {row.type === 'webhook' ? (

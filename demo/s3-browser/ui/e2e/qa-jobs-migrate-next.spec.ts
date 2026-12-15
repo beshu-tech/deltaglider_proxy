@@ -189,9 +189,9 @@ test('Stop Migration before the switch-over: the bucket stays, bytes intact', as
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const bucket = `qa-ms-${RUN}`;
-  // Enough objects that the copy lasts a few seconds.
+  // Enough objects that the copy lasts a few seconds; 16 folders, because the uploads of one folder wait for each other.
   const objects: Record<string, Buffer> = {};
-  for (let i = 0; i < 2000; i++) objects[`obj-${String(i).padStart(5, '0')}.bin`] = Buffer.alloc(32 * 1024, `${i}:`);
+  for (let i = 0; i < 2000; i++) objects[`d${i % 16}/obj-${String(i).padStart(5, '0')}.bin`] = Buffer.alloc(32 * 1024, `${i}:`);
   await put(bucket, objects);
   const expected = Object.fromEntries(Object.entries(objects).map(([k, v]) => [k, sha(v)]));
 

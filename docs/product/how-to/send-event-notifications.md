@@ -135,6 +135,20 @@ Keep the bot token out of the file with a `${env:NAME}` reference. Apply the fil
 
 ## 4. Test a delivery
 
+First, send a test event to the destination that you saved. The test works while **Enable delivery** is off, and also while the destination itself is off, so you can check the receiver before real events go to it:
+
+1. On **Integrations → Event delivery**, click **Send test event** in the card of the destination. The button uses the saved settings, so apply your edits first.
+2. The page shows whether the receiver accepted the event, or the error. Check your receiver logs or the Slack channel. A webhook gets an event of the kind `DeliveryTest` that names no object ([test event](../reference/event-outbox.md#test-event)).
+
+The admin API does the same:
+
+```bash
+curl -b cookies -X POST https://s3.acme.example/_/api/admin/event-delivery/test \
+  -H 'Content-Type: application/json' -d '{"destination": "events"}'
+```
+
+Then check a real event from end to end:
+
 1. Apply the config, then upload something:
 
    ```bash
@@ -147,6 +161,10 @@ Keep the bot token out of the file with a `${env:NAME}` reference. Apply the fil
    ```bash
    curl -b cookies "https://s3.acme.example/_/api/admin/event-outbox?limit=10"
    ```
+
+To stop the events to one receiver, turn off **Enabled** in the card of the destination (`enabled: false` in YAML). The other destinations continue. The proxy does not keep events for a destination that is off, so the destination never gets the events of that time.
+
+When you run several proxy instances, each instance uses the `event_delivery` settings of its own configuration file and sends the events of the writes that it served. Give every instance the same settings, and test each instance.
 
 ## 5. Retries and requeue
 
@@ -162,7 +180,7 @@ curl -b cookies -X POST https://s3.acme.example/_/api/admin/event-outbox/requeue
 
 A row whose error cannot go away on a retry fails at once, after one attempt: for example, when the outbound-URL policy refuses the URL, or when a header value is invalid. Its error text starts with `[permanent]`. The Event delivery page shows the delivery state **Failing**, with the last error, when the newest delivery attempt failed.
 
-Requeue does not create a new event. It changes `failed` back to `pending`, keeps the attempt history, and makes the row due immediately.
+Requeue does not create a new event. It changes `failed` back to `pending`, makes the row due immediately, and gives the row a full set of `max_attempts` tries again.
 
 The admin UI does the same on the Event log page:
 
@@ -176,7 +194,7 @@ Slack's Web API returns HTTP 200 even on failure. The dispatcher therefore check
 
 ## 6. Monitor the event log
 
-The outbox list response carries per-status counts (`pending`, `in_progress`, `delivered`, `failed`). A growing `pending` count means that the dispatcher cannot keep up or that the endpoint is down. A non-zero `failed` count means that rows wait for your action. Watch the counts on the Event log page, poll the endpoint above from your monitoring, and see the [metrics reference](../reference/metrics.md) for the Prometheus side. The proxy prunes delivered rows automatically, but not pending and failed rows.
+The outbox list response carries per-status counts (`pending`, `in_progress`, `delivered`, `failed`). A growing `pending` count means that the dispatcher cannot keep up or that the endpoint is down. A non-zero `failed` count means that rows wait for your action. Watch the counts on the Event log page, poll the endpoint above from your monitoring, and see the [metrics reference](../reference/metrics.md) for the Prometheus side. The proxy prunes delivered rows automatically. It deletes a failed row 24 hours after the row failed, so requeue a failed row before that. It never prunes pending rows while delivery is on.
 
 ## Verify
 

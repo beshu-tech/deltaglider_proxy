@@ -73,6 +73,13 @@ fn escape(s: &str) -> String {
 /// - `text` is the screen-reader / notification fallback.
 /// - `blocks` is the rich Block Kit rendering (header + section + context).
 pub fn slack_message(event: &EventOutboxRecord) -> Value {
+    if event.kind == crate::event_delivery::TEST_EVENT_KIND {
+        let text = "🧪 Test message from DeltaGlider Proxy. No object changed.";
+        return json!({
+            "text": text,
+            "blocks": [{ "type": "section", "text": { "type": "mrkdwn", "text": text } }]
+        });
+    }
     let (emoji, title) = kind_presentation(&event.kind);
     let bucket = escape(&event.bucket);
     let key = escape(&event.key);

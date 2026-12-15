@@ -93,7 +93,7 @@ export const lastPage = (total: number) => Math.max(1, Math.ceil(total / EVENT_P
 
 const DELIVERY: Record<DeliveryState, { text: string; tone: StatusTone }> = {
   disabled: { text: 'Delivery is off', tone: 'neutral' },
-  'no-endpoint': { text: 'Delivery is on, with no endpoint', tone: 'warn' },
+  'no-endpoint': { text: 'Delivery is on, with no destination on', tone: 'warn' },
   active: { text: 'Delivery is on', tone: 'ok' },
   failing: { text: 'Delivery is failing', tone: 'bad' },
 };

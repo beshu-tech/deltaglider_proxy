@@ -99,6 +99,9 @@ Each item names the replacement. The sections below have the details.
 
 - A webhook destination skips folder markers and the proxy's own files; the delivery endpoint id is a hash of the destination name, so a row that waits for a retry at the upgrade can post once more.
 - A config with Slack and webhook destinations posts one row at a time; two destinations with one receiver get one post.
+- A requeue of a failed event kept its used attempts → it sets `attempts` to 0, so the event gets all of `max_attempts` again. Both requeue requests write the audit action `event_outbox_requeue`.
+- Failed events aged out by the time of the write that made them → by the time at which they failed.
+- The `ETag` of `GET /_/api/admin/config/section/advanced` was one hash → one hash for each field. Send it back unchanged in `If-Match`; a script that compares it with the hash of the whole section must change.
 - A lifecycle rule acts on a client object named `.deltaglider` at the bucket root; the filter preview counts folder markers as `internal`.
 - A form `POST` checks a maintenance job and the backend health before the `replication_target_only` marker and the disk, so some refusals change status code.
 - A bulk copy or move into (or a move out of) a bucket with a closed backend gets `503` with `reason: "backend-unavailable"` before it starts.
@@ -258,6 +261,8 @@ Each item names the replacement. The sections below have the details.
 
 ### Added
 
+- **Send a test event to a destination.** `POST /_/api/admin/event-delivery/test` with `{"destination": "<name>"}` posts one event of the kind `DeliveryTest` to a saved destination and answers whether the receiver took it. It also works while the destination or event delivery is off, and it writes nothing to the event log. Both interfaces have a button for it.
+- **Turn one destination off.** An entry of `advanced.event_delivery.destinations` takes `enabled: false`. The proxy then sends no event to it and keeps none for it, and its settings and secrets stay. An older release refuses a config file that holds this field.
 - **Pause and kill a rule on every instance.** With a coordination bucket, a pause, a resume and a kill of a replication or lifecycle rule now reach the instance that runs it, within about 10 seconds. The job row lists the runs of the other instances in `peer_runs`. Before, a pause stopped the rule only on the instance that got the request.
 - **Page through the runs of a rule.** `GET /_/api/admin/jobs/:id/runs` takes `before` and answers `next_before`, and `GET /_/api/admin/jobs/<rule>%23<run>` answers one run.
 - **Search Bucket… in the new file browser (`?ui=next`).** The folder menu and Go To… open a search of every key under the current folder, subfolders included, whose name holds a text (case ignored). The scan starts on Enter, shows how many keys it scanned and how many matched, and can be stopped and continued. The view is in the URL, so a reload shows the same search again without starting the scan. The new request `GET /_/api/admin/objects/search` scans a bounded part of the bucket per request and returns a sealed cursor for the rest; it shows exactly the keys that an S3 `LIST` by the same user shows. See [Admin API](docs/product/reference/admin-api.md#object-operations-browse-panel).
@@ -266,6 +271,9 @@ Each item names the replacement. The sections below have the details.
 
 ### Fixed
 
+- **A requeued event gets all its attempts.** A requeue kept the used attempts, so one more failure failed the event again. The automatic cleanup could also delete a failed event within seconds of its last attempt, when the write that made it was older than 24 hours. The age now counts from the failure.
+- **Two admins who edit different advanced settings no longer block each other.** A change of the cache settings made the open event delivery page answer `409`. A section update of `advanced` now conflicts only when a field that it sends changed.
+- **The refusal of a private or `http://` event receiver names the destination and the right remedy.** When the change itself turned `allow_local` off, the message told the admin to turn it on.
 - **A renamed rule keeps its pause.** A rename dropped the pause and the run history, so a paused rule that deletes objects ran again. A rename without other edits now keeps both.
 - **An edited rule no longer runs to its end with the old settings.** A run compares its rule with the live configuration and stops when the rule was changed or switched off.
 - **A validate shows the lockout refusal of the apply.** A dry run of a change that takes S3 from a credential to none answered `200`, and only the apply refused it. Both now answer `422`.

@@ -81,3 +81,19 @@ test('a Slack destination with a bot token is sent with the saved destination, i
     { name: 'ops', type: 'slack', channel: '#ops', bot_token: 'xoxb-1', events: ['ObjectDeleted'] },
   ]);
 });
+
+test('a destination turned off is saved as off; the test button waits for the save and sends the name', async () => {
+  const user = userEvent.setup();
+  http.on('POST', `${SECTION}/validate`, json({ ok: true, diff: {} }));
+  http.on('POST', '/_/api/admin/event-delivery/test', json({ ok: true }));
+  renderWithQuery(<WebhookDeliveryPanel />);
+  const card = await screen.findByRole('region', { name: 'Destination audit' });
+  await user.click(within(card).getByRole('button', { name: /Send test event/ }));
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/event-delivery/test')[0].body).toEqual({ destination: 'audit' }));
+  await user.click(within(card).getByRole('switch', { name: 'Destination enabled' }));
+  expect(within(card).getByRole('button', { name: /Send test event/ })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: /Review & apply/ }));
+  await waitFor(() => expect(http.callsTo('POST', `${SECTION}/validate`)).toHaveLength(1));
+  const sent = http.callsTo('POST', `${SECTION}/validate`)[0].body as { event_delivery: { destinations: unknown[] } };
+  expect(sent.event_delivery.destinations[0]).toMatchObject({ name: 'audit', enabled: false });
+});

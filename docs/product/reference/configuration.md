@@ -1013,6 +1013,7 @@ Each entry of `destinations` is one receiver:
 |-----|-------|
 | `name` | A unique name of 1 to 64 characters from `A-Z a-z 0-9 _ . -`. The proxy uses the name to identify the destination in the delivery log, so a rename makes the destination a new receiver. |
 | `type` | `webhook` sends the raw `{schema, event}` JSON envelope. `slack` sends a Slack message (Block Kit with a text fallback). |
+| `enabled` | `false` turns the destination off (default `true`). The proxy sends no event to it and keeps no event for it, but a [test event](event-outbox.md#test-event) still goes to it. |
 | `url` | The receiver URL. A `webhook` destination needs it. A `slack` destination uses it for an Incoming Webhook URL. The export masks the URL of every destination, because its path, its query or its user part can hold a credential. |
 | `headers` | Request headers for a `webhook` destination. The export masks every value. A `slack` destination refuses headers. |
 | `channel` / `bot_token` | A `slack` destination without a `url` posts with the Slack Web API (`chat.postMessage`) to this channel (`C0123` or `#name`). The token needs the `chat:write` and `chat:write.public` scopes, and the export masks it. |
@@ -1046,7 +1047,9 @@ does not get it again. See [Event log](event-outbox.md) for payload and
 diagnostics details.
 
 You can edit all of these settings in the admin GUI at **Integrations →
-Event delivery**.
+Event delivery**. Like the rest of the configuration file, these settings
+belong to one proxy instance. When you run several instances, give each of
+them the same `event_delivery` settings.
 
 ## Encryption at rest
 

@@ -2324,9 +2324,15 @@ async fn event_outbox_list_filters_requeue_and_purge() {
         assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}: {v}");
     }
 
-    // Requeue one: it becomes claimable and fails again (attempts grow).
+    // Requeue one: it becomes claimable and fails again. The row's attempts start
+    // again at 0; the count of each endpoint grows, which shows the retry.
     let id = row["id"].as_i64().unwrap();
     let attempts = row["attempts"].as_i64().unwrap();
+    let posts = |r: &Value| -> i64 {
+        let list = r["deliveries"].as_array().unwrap();
+        list.iter().map(|d| d["attempts"].as_i64().unwrap()).sum()
+    };
+    let posts_before = posts(row);
     let (code, v) = json_of(
         admin
             .post(format!("{ep}/_/api/admin/event-outbox/{id}/requeue"))
@@ -2347,7 +2353,8 @@ async fn event_outbox_list_filters_requeue_and_purge() {
             .find(|r| r["id"] == id)
             .unwrap()
             .clone();
-        if r["status"] == "failed" && r["attempts"].as_i64().unwrap() > attempts {
+        if r["status"] == "failed" && posts(&r) > posts_before {
+            assert_eq!(r["attempts"], attempts, "a full set of attempts again: {r}");
             break;
         }
         assert!(

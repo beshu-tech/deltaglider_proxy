@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ConfigConflictError, deliveryStateOf, getSectionVersioned, type StorageSectionBody } from '../adminApi';
+import { ConfigConflictError, deliveryStateOf, getSectionVersioned, testEventDestination, type StorageSectionBody } from '../adminApi';
 import { applySection } from '../applySection';
 import type { EventDeliveryWire } from '../components/webhookDeliveryPayload';
 import { ApiError, isSessionExpired } from '../errorHandling';
@@ -20,16 +20,20 @@ import {
   deleteEffect,
   destinationLines,
   hasTarget,
+  isLive,
+  isOn,
   offEffect,
   onEffect,
   sendSubtitle,
   settingsOf,
   shortError,
+  toggleEffect,
   tuningPatch,
   tuningSummary,
   whyNotApplied,
   withDestination,
   withoutDestination,
+  withToggled,
   type DeliveryContext,
   type DeliverySettings,
   type Destination,
@@ -53,11 +57,9 @@ const ADVANCED_KEY = [...qk.config(), 'section', 'advanced'] as const;
 const STORAGE_KEY = [...qk.config(), 'section', 'storage'] as const;
 const PATH = 'integrations/event-delivery';
 
-const CHANGED = 'The advanced settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved. Look again, then retry';
+const CHANGED = 'The delivery settings changed in another tab, by another admin or by an earlier save of yours, so nothing was saved. Look again, then retry';
 const TUNING_CHANGED =
-  'The advanced settings changed after you opened Delivery Tuning: in another tab, by another admin or by an earlier save of yours. Nothing was saved. Cancel, open Delivery Tuning again, then retry';
-// The server refusal advises a YAML field; the page says it in its own words.
-const LOCAL_REFUSED = 'A destination still posts to http:// or a local address. Change or remove it, then turn this off';
+  'The delivery settings changed after you opened Delivery Tuning: in another tab, by another admin or by an earlier save of yours. Nothing was saved. Cancel, open Delivery Tuning again, then retry';
 const LOST = 'The proxy did not answer, so the change may have been saved. Look at the settings, then retry if needed';
 
 /** No answer came: a network failure or a gateway error. The write may have been stored. */
@@ -118,13 +120,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
   const localSetting = useInstantSetting(
     settings.allowLocal,
     page,
-    async (value: boolean) => {
-      const answer = await applyPart({ allow_local: value }, shownVersion()).catch((e: unknown) => {
-        if (!value && e instanceof ApiError && (e.status === 400 || e.status === 422)) throw new Error(LOCAL_REFUSED);
-        throw e;
-      });
-      return !value && answer && answer.ok === false ? { ...answer, error: LOCAL_REFUSED } : answer;
-    },
+    (value: boolean) => applyPart({ allow_local: value }, shownVersion()),
     'The proxy did not change the address rule',
   );
   // A switch write has no dialog to hold the page: the list and the tuning wait for it, or their save would meet its 409.
@@ -182,7 +178,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
     }
   };
 
-  const live = destinations.some(hasTarget);
+  const live = destinations.some(isLive);
   const needLocal = outbox.data?.needs_allow_local ?? [];
   const localSubtitle = !localSetting.value
     ? 'Only https:// URLs on public addresses'
@@ -211,6 +207,24 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
       effect: deleteEffect(d, ctx),
       work: () => attempt(() => saveList((cur) => withoutDestination(cur, d), `Destination ${d.name} deleted`, () => whyNotApplied(destinations, d, d)), 'The proxy did not delete the destination'),
     });
+  const askToggle = (d: Destination) => {
+    const on = !isOn(d);
+    setAsk({
+      title: `Turn ${d.name} ${on ? 'On' : 'Off'}?`,
+      verb: on ? 'Turn On' : 'Turn Off',
+      busy: on ? 'Turning on…' : 'Turning off…',
+      effect: toggleEffect(d, on, ctx),
+      work: () => attempt(() => saveList((cur) => withToggled(cur, d, on), `Destination ${d.name} is ${on ? 'on' : 'off'}`, () => whyNotApplied(destinations, d, d)), `The proxy did not turn the destination ${on ? 'on' : 'off'}`),
+    });
+  };
+  const sendTest = async (d: Destination) => {
+    const failed = await attempt(async () => {
+      const answer = await testEventDestination(d.name);
+      if (!answer.ok) throw new Error(`${d.name} did not take the test event: ${shortError(answer.error ?? 'no reason given')}`);
+      toast({ title: `${d.name} took the test event` });
+    }, 'The proxy did not send the test event');
+    if (failed) toast({ title: failed });
+  };
   const confirm = async (): Promise<string | null> => {
     if (!ask) return null;
     const err = await ask.work();
@@ -275,6 +289,7 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
             below={
               <span className="next-lines">
                 {destinationLines(d).map((l) => <span key={l}>{l}</span>)}
+                {!isOn(d) && <StatusText tone="neutral">Off: no event goes to it, and none is kept for it</StatusText>}
                 {!hasTarget(d) && <StatusText tone="warn">No receiver: nothing is sent to it</StatusText>}
               </span>
             }
@@ -284,6 +299,10 @@ export function DeliveryView({ onSessionExpired }: { onSessionExpired: () => voi
                 icon="more"
                 sections={[
                   [{ id: 'edit', label: 'Edit Destination…', isDisabled: switching, onAction: () => setEdit({ held: d }) }],
+                  [
+                    { id: 'test', label: 'Send Test Event', onAction: () => void sendTest(d) },
+                    { id: 'toggle', label: isOn(d) ? 'Turn Off…' : 'Turn On…', isDisabled: switching, onAction: () => askToggle(d) },
+                  ],
                   [{ id: 'delete', label: 'Delete Destination…', isDisabled: switching, onAction: () => askDelete(d) }],
                 ]}
               />
