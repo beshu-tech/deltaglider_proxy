@@ -3378,14 +3378,7 @@ mod request_count_tests {
         fake.requests().iter().filter(|r| pred(r)).count()
     }
 
-    /// A listing of `bucket`, not one of the listing-facts housekeeping
-    /// (`.dg/facts/`: a lookup for a copy, the cleanup a delete queues),
-    /// which runs in the background on its own schedule.
-    fn is_list(r: &str, bucket: &str) -> bool {
-        r.starts_with(&format!("GET /{bucket}"))
-            && r.contains("list-type=2")
-            && !r.contains("prefix=.dg%2Ffacts%2F")
-    }
+    use crate::storage::fake_s3::is_user_list as is_list;
 
     fn rows(db: &JobsDb, side: &str) -> Vec<String> {
         let mut stmt = db
@@ -3731,7 +3724,11 @@ mod request_count_tests {
             .await
             .unwrap();
         assert!(
-            !fake.requests().iter().any(|r| r.contains("list-type=2")),
+            !fake
+                .requests()
+                .iter()
+                .any(|r| r.contains("list-type=2")
+                    && !crate::storage::fake_s3::is_facts_upkeep_list(r)),
             "a re-check lists nothing: {:?}",
             fake.requests()
         );

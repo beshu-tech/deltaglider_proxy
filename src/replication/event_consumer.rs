@@ -3096,38 +3096,31 @@ storage:
         }
     }
 
-    /// A listing of `bucket`, not one of the listing-facts housekeeping
-    /// (`.dg/facts/`: a lookup for a copy, the cleanup a delete queues),
-    /// which runs in the background on its own schedule.
-    fn is_list(r: &str, bucket: &str) -> bool {
-        r.starts_with(&format!("GET /{bucket}"))
-            && r.contains("list-type=2")
-            && !r.contains("prefix=.dg%2Ffacts%2F")
-    }
+    use crate::storage::fake_s3::is_user_list as is_list;
 
     /// Drain while every `op` request to `dst` stalls; true when the gate
-    /// counted an in-flight write of `dst` during the stall.
+    /// counted an in-flight write of `dst` at the moment a request was held.
+    /// The held request is the event (no deadline): the count of a write
+    /// starts before its request is sent, so it shows then. A drain that ends
+    /// without a held request counted nothing.
     async fn counted_while_stalled(f: &mut Fixture, ops: &[&str]) -> bool {
         for op in ops {
             f.fake.stall(op, "dst/");
         }
         let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
         let fake = f.fake.clone();
-        let watch = async {
-            let seen = crate::test_wait::within(|| {
-                gate.inflight_writes("dst") > 0
-                    && fake
-                        .requests()
-                        .iter()
-                        .any(|r| ops.iter().any(|op| r.starts_with(&format!("{op} /dst/"))))
-            })
-            .await;
-            fake.release_stalls();
-            seen
+        let mut drain = std::pin::pin!(f.drain_gated(None, &gate));
+        let counted = tokio::select! {
+            () = &mut drain => false,
+            () = fake.until_stalled(ops, "dst/") => {
+                let counted = gate.inflight_writes("dst") > 0;
+                fake.release_stalls();
+                drain.await;
+                counted
+            }
         };
-        let ((), seen) = tokio::join!(f.drain_gated(None, &gate), watch);
         assert_eq!(gate.inflight_writes("dst"), 0, "the count is released");
-        seen
+        counted
     }
 
     /// F9: an event-driven copy into the destination is an in-flight write,

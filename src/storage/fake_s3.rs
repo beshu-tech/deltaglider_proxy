@@ -186,6 +186,34 @@ impl FakeS3 {
         self.rendezvous.lock().iter().any(|r| r.op == op && r.met)
     }
 
+    /// Wait until a request of one of `ops` whose path contains
+    /// `path_contains` is held by a stall rule. The arrival is the event: the
+    /// wait has no deadline, so a slow host cannot end it early. A test that
+    /// may never see the request races this against the end of its work.
+    pub(crate) async fn until_stalled(&self, ops: &[&str], path_contains: &str) {
+        loop {
+            // Armed before the check: an arrival in between wakes this wait.
+            let arrived = self.stalls_changed.notified();
+            let held = !self
+                .stalls_released
+                .load(std::sync::atomic::Ordering::SeqCst)
+                && {
+                    let rules = self.stalls.lock();
+                    self.live.lock().iter().any(|(op, path)| {
+                        ops.contains(&op.as_str())
+                            && path.contains(path_contains)
+                            && rules
+                                .iter()
+                                .any(|(o, p)| o == op && path.contains(p.as_str()))
+                    })
+                };
+            if held {
+                return;
+            }
+            arrived.await;
+        }
+    }
+
     /// Let the stalled requests go, and stall no more.
     pub(crate) fn release_stalls(&self) {
         self.stalls_released
@@ -332,6 +360,7 @@ impl FakeS3 {
         }
         self.live.lock().push((op.to_string(), path.to_string()));
         self.rendezvous_changed.notify_waiters();
+        self.stalls_changed.notify_waiters();
         self.meet(op).await;
         let stalled = self
             .stalls
@@ -722,6 +751,20 @@ fn list_uploads(f: &FakeS3, bucket: &str, query: &HashMap<String, String>) -> St
          </ListMultipartUploadsResult>",
         xml_escape(prefix)
     )
+}
+
+/// A LIST request that is background upkeep of the listing facts (prefix
+/// below `.dg/`): it runs on its own schedule, so a test that counts or
+/// forbids LISTs leaves it out.
+pub(crate) fn is_facts_upkeep_list(request: &str) -> bool {
+    request.contains("list-type=2") && list_prefix(request).starts_with(".dg/")
+}
+
+/// A LIST request of the user objects of `bucket`.
+pub(crate) fn is_user_list(request: &str, bucket: &str) -> bool {
+    request.starts_with(&format!("GET /{bucket}"))
+        && request.contains("list-type=2")
+        && !is_facts_upkeep_list(request)
 }
 
 /// The `prefix` query parameter of a LIST request (`""` when absent).

@@ -1937,19 +1937,18 @@ mod request_count_tests {
             RunConcurrency::default(),
             Some(gate.clone()),
         );
-        let watch = async {
-            let seen = crate::test_wait::within(|| {
-                gate.inflight_writes("dst") > 0
-                    && fake
-                        .requests()
-                        .iter()
-                        .any(|r| r.starts_with(&format!("{op} /dst/")))
-            })
-            .await;
-            fake.release_stalls();
-            seen
+        let mut run = std::pin::pin!(run);
+        let ops = [op];
+        // The held request is the event (no deadline); its count started
+        // before it was sent. A run that ends with none counted nothing.
+        let (seen, run) = tokio::select! {
+            run = &mut run => (false, run),
+            () = fake.until_stalled(&ops, "dst/") => {
+                let counted = gate.inflight_writes("dst") > 0;
+                fake.release_stalls();
+                (counted, run.await)
+            }
         };
-        let (run, seen) = tokio::join!(run, watch);
         assert_eq!(gate.inflight_writes("dst"), 0, "the count is released");
         (seen, run.unwrap().1)
     }
@@ -2305,14 +2304,7 @@ mod request_count_tests {
         fake.requests().iter().filter(|r| pred(r)).count()
     }
 
-    /// A listing of `bucket`, not one of the listing-facts housekeeping
-    /// (`.dg/facts/`: a lookup for a copy, the cleanup a delete queues),
-    /// which runs in the background on its own schedule.
-    fn is_list(r: &str, bucket: &str) -> bool {
-        r.starts_with(&format!("GET /{bucket}"))
-            && r.contains("list-type=2")
-            && !r.contains("prefix=.dg%2Ffacts%2F")
-    }
+    use crate::storage::fake_s3::is_user_list as is_list;
 
     /// Jobs finding 6: the delete pass HEADed the source once per key and
     /// deleted each key alone, each delete listing the destination folder
