@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: "Bump kind: patch | minor | major | explicit X.Y.Z"
+        description: "Bump kind: patch | minor | major | explicit X.Y.Z | release candidate X.Y.Z-rc.N"
         required: true
         default: "patch"
         type: string
@@ -58,8 +58,8 @@ jobs:
           # Tight allow-list: matches the same regex the script uses,
           # but we re-validate at the workflow boundary so a bad value
           # doesn't reach a shell at all.
-          if [[ ! "$BUMP" =~ ^(patch|minor|major|[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::bump must be 'patch', 'minor', 'major', or a semver string like '1.2.3' (got: $BUMP)"
+          if [[ ! "$BUMP" =~ ^(patch|minor|major|[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$ ]]; then
+            echo "::error::bump must be 'patch', 'minor', 'major', or a semver string like '1.2.3' or '1.2.3-rc.1' (got: $BUMP)"
             exit 1
           fi
           echo "bump=$BUMP" >> "$GITHUB_OUTPUT"
@@ -77,7 +77,7 @@ jobs:
           OUT="$(scripts/release-prep.sh '${{ steps.input.outputs.bump }}')"
           # The script's last line is `NEW_VERSION=X.Y.Z` — extract it.
           NEW_VERSION="$(echo "$OUT" | tail -1 | sed -E 's/^NEW_VERSION=//')"
-          if [[ ! "$NEW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ ! "$NEW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
             echo "::error::release-prep didn't emit a parseable NEW_VERSION (got: $NEW_VERSION)"
             exit 1
           fi
@@ -133,7 +133,7 @@ jobs:
             title: "chore(release): v\($ver)",
             head: "release/v\($ver)",
             base: "main",
-            body: ("Automated release preparation.\n\n## What this PR does\n\n- Bumps `Cargo.toml` and `Cargo.lock` to **v" + $ver + "**\n- Renames `## Unreleased` in `CHANGELOG.md` to `## v" + $ver + " — " + $date + "`\n- Inserts a fresh empty `## Unreleased` block above it\n\n## Reviewer checklist\n\n- [ ] CHANGELOG section under `## v" + $ver + "` reads correctly (edit on this branch if needed)\n- [ ] Version bump matches semver intent (patch / minor / major)\n- [ ] CI is green on this PR\n\n## What happens on merge\n\n`tag-on-merge.yml` reads the version from the PR title, tags the merge commit `v" + $ver + "`, and pushes it. That fires `release.yml` (CI gate → 4-target builds → multi-arch Docker → GitHub Release with SBOM and attestation).")
+            body: (if ($ver | test("-rc\\.")) then ("Automated release candidate preparation.\n\n## What this PR does\n\n- Bumps `Cargo.toml` and `Cargo.lock` to **v" + $ver + "** and nothing else: no CHANGELOG roll, no Helm or operator pin change\n\n## Reviewer checklist\n\n- [ ] CI is green on this PR\n\n## What happens on merge\n\n`tag-on-merge.yml` tags the merge commit `v" + $ver + "`. That fires `release.yml`, which publishes the image `" + $ver + "` only (never `latest`) and a GitHub prerelease. Soak it on staging before the final tag (docs/dev/releasing.md).") else ("Automated release preparation.\n\n## What this PR does\n\n- Bumps `Cargo.toml` and `Cargo.lock` to **v" + $ver + "**\n- Renames `## Unreleased` in `CHANGELOG.md` to `## v" + $ver + " — " + $date + "`\n- Inserts a fresh empty `## Unreleased` block above it\n\n## Reviewer checklist\n\n- [ ] CHANGELOG section under `## v" + $ver + "` reads correctly (edit on this branch if needed)\n- [ ] Version bump matches semver intent (patch / minor / major)\n- [ ] CI is green on this PR\n\n## What happens on merge\n\n`tag-on-merge.yml` reads the version from the PR title, tags the merge commit `v" + $ver + "`, and pushes it. That fires `release.yml` (CI gate → 4-target builds → multi-arch Docker → GitHub Release with SBOM and attestation).") end)
           }')
           PR_URL=$(curl -fsSL -X POST \
             -H "Authorization: Bearer $GH_TOKEN" \

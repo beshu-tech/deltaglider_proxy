@@ -45,16 +45,24 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
-          # Title shape: `chore(release): vX.Y.Z`
+          # Title shape: `chore(release): vX.Y.Z` or `chore(release): vX.Y.Z-rc.N`
           # The version portion must be a strict semver to defend
           # against a typo'd title silently producing a malformed tag.
-          if [[ ! "$PR_TITLE" =~ ^chore\(release\):\ v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::PR title '$PR_TITLE' does not match 'chore(release): vX.Y.Z' — refusing to tag"
+          if [[ ! "$PR_TITLE" =~ ^chore\(release\):\ v([0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$ ]]; then
+            echo "::error::PR title '$PR_TITLE' does not match 'chore(release): vX.Y.Z[-rc.N]' — refusing to tag"
             exit 1
           fi
           VERSION="${BASH_REMATCH[1]}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Tagging as v$VERSION"
+
+      # The PR may have merged with a red or missing CI run (a merge is not
+      # blocked by a check that was never required). No tag without one green run.
+      - name: Require a green CI run on the PR head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: scripts/require-green-ci.sh "$HEAD_SHA" 0
 
       - name: Cross-check Cargo.toml matches PR title
         env:

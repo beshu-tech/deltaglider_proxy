@@ -7,6 +7,7 @@
 #   scripts/release-prep.sh minor
 #   scripts/release-prep.sh major
 #   scripts/release-prep.sh 1.2.3        # explicit
+#   scripts/release-prep.sh 1.3.0-rc.1   # release candidate: Cargo.toml + Cargo.lock only
 #
 # Outputs (to stdout, last line only):
 #   NEW_VERSION=X.Y.Z
@@ -20,6 +21,11 @@
 #   - CHANGELOG.md: `## Unreleased` block renamed to
 #                   `## vX.Y.Z — YYYY-MM-DD` and a fresh `## Unreleased`
 #                   inserted above it.
+#
+# A release candidate (X.Y.Z-rc.N) changes only Cargo.toml and Cargo.lock: no
+# CHANGELOG roll, no operator, Helm or docs pin (they keep the last final
+# version). The final X.Y.Z that follows an rc stamps all of them.
+# From an rc, patch/minor/major are refused: name the next version.
 #
 # Pre-conditions enforced:
 #   - Working tree must be clean (no uncommitted changes).
@@ -47,8 +53,8 @@ err() { echo "error: $*" >&2; exit 1; }
 BUMP="$1"
 
 # Reject anything that's not a strict bump-keyword or a clean semver.
-if [[ ! "$BUMP" =~ ^(patch|minor|major|[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-    err "bump must be 'patch', 'minor', 'major', or a semver string like '1.2.3' (got: $BUMP)"
+if [[ ! "$BUMP" =~ ^(patch|minor|major|[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$ ]]; then
+    err "bump must be 'patch', 'minor', 'major', or a semver string like '1.2.3' or '1.2.3-rc.1' (got: $BUMP)"
 fi
 
 # ── Pre-flight: clean tree ──────────────────────────────────────────
@@ -58,11 +64,14 @@ fi
 
 # ── Read current version ────────────────────────────────────────────
 CURRENT_VERSION="$(grep -E '^version = ' "$CARGO_TOML" | head -1 | sed -E 's/^version = "([^"]+)".*/\1/')"
-if [[ ! "$CURRENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ ! "$CURRENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
     err "Cargo.toml has unparseable version '$CURRENT_VERSION'"
 fi
+if [[ "$CURRENT_VERSION" == *-rc.* && "$BUMP" =~ ^(patch|minor|major)$ ]]; then
+    err "Cargo.toml is a release candidate ($CURRENT_VERSION): name the next version (X.Y.Z or X.Y.Z-rc.N), not '$BUMP'"
+fi
 
-IFS='.' read -r MAJ MIN PATCH <<< "$CURRENT_VERSION"
+IFS='.' read -r MAJ MIN PATCH <<< "${CURRENT_VERSION%%-*}"
 
 # ── Compute new version ─────────────────────────────────────────────
 case "$BUMP" in
@@ -74,12 +83,14 @@ esac
 
 # Strict greater-than check to prevent accidental backwards bumps.
 # `sort -V` puts versions in ascending order; the smaller of the two
-# must be the current one.
+# must be the current one. An rc sorts below its final: 1.3.0-rc.2 -> 1.3.0.0.2,
+# 1.3.0 -> 1.3.0.1.0 (sort -V alone would put the rc above the final).
+order_key() { if [[ "$1" == *-rc.* ]]; then echo "${1%%-rc.*}.0.${1##*-rc.}"; else echo "$1.1.0"; fi; }
 if [ "$NEW_VERSION" = "$CURRENT_VERSION" ]; then
     err "new version $NEW_VERSION equals current $CURRENT_VERSION"
 fi
-SORTED="$(printf '%s\n%s\n' "$CURRENT_VERSION" "$NEW_VERSION" | sort -V | head -1)"
-if [ "$SORTED" != "$CURRENT_VERSION" ]; then
+SORTED="$(printf '%s\n%s\n' "$(order_key "$CURRENT_VERSION")" "$(order_key "$NEW_VERSION")" | sort -V | head -1)"
+if [ "$SORTED" != "$(order_key "$CURRENT_VERSION")" ]; then
     err "new version $NEW_VERSION is not greater than current $CURRENT_VERSION"
 fi
 
@@ -130,6 +141,13 @@ LOCK_VERSION="$(awk '
 ' "$CARGO_LOCK")"
 if [ "$LOCK_VERSION" != "$NEW_VERSION" ]; then
     err "Cargo.lock didn't pick up new version (got: $LOCK_VERSION, expected: $NEW_VERSION)"
+fi
+
+# A release candidate stops here: the CHANGELOG and the deployment pins wait for the final.
+if [[ "$NEW_VERSION" == *-rc.* ]]; then
+    echo "release candidate: Cargo.toml and Cargo.lock only" >&2
+    echo "NEW_VERSION=$NEW_VERSION"
+    exit 0
 fi
 
 # ── Stamp CHANGELOG.md ──────────────────────────────────────────────

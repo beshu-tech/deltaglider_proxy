@@ -4,7 +4,7 @@
 # runs it: a known-bad input must exit non-zero (and name the cause), a
 # known-good input must exit zero.
 #
-# Guards under test: check-integration-tests-in-ci.sh, check-workflows.sh,
+# Guards under test: require-green-ci.sh (stub curl), check-integration-tests-in-ci.sh, check-workflows.sh,
 # check-no-committed-secrets.sh, check-e2e-specs-run.sh; change-scope.sh (a table of
 # sample diffs).
 #
@@ -261,6 +261,80 @@ d="$(e2e_repo e2e-multiline-ok s/m.spec.ts "test.skip(
   'x',
 );")"
 expect pass "e2e specs: split skip call on a variable a script sets" "$d" check-e2e-specs-run.sh
+
+# ── require-green-ci.sh: a stub `curl` serves the two API answers ───────
+# The stub prints $STUB_RUNS for the runs list and $STUB_JOBS for the jobs list.
+green_case() {
+  local want="$1" name="$2" runs="$3" jobs="$4" needle="${5:-}" out rc=0 bin="$T/stub-bin"
+  n=$((n + 1))
+  mkdir -p "$bin"
+  printf '#!/usr/bin/env bash\nfor a; do last="$a"; done\ncase "$last" in\n  *workflows/ci.yml/runs*) printf "%%s" "$STUB_RUNS" ;;\n  *actions/runs/6/jobs*) printf "%%s" "$STUB_JOBS_OLD" ;;\n  *actions/runs/*/jobs*) printf "%%s" "$STUB_JOBS" ;;\n  *) exit 22 ;;\nesac\n' > "$bin/curl"
+  chmod +x "$bin/curl"
+  out="$(PATH="$bin:$PATH" STUB_RUNS="$runs" STUB_JOBS="$jobs" STUB_JOBS_OLD="${jobs_old:-$jobs}" GH_TOKEN=x GITHUB_REPOSITORY=o/r \
+    "$GUARDS/require-green-ci.sh" "$SHA" 0 2>&1)" || rc=$?
+  if [[ "$want" == pass ]]; then
+    if ((rc != 0)); then echo "FAIL green-ci $name: expected pass, exit $rc: $out" >&2; fail=1; else echo "ok   green-ci: $name"; fi
+  elif ((rc == 0)); then
+    echo "FAIL green-ci $name: accepted a known-bad input: $out" >&2; fail=1
+  elif [[ -n "$needle" && "$out" != *"$needle"* ]]; then
+    echo "FAIL green-ci $name: failed but not for the right reason (want '$needle'): $out" >&2; fail=1
+  else
+    echo "ok   green-ci: $name"
+  fi
+}
+if [[ -x "$GUARDS/require-green-ci.sh" ]] && command -v jq >/dev/null; then
+  run_ok='{"workflow_runs":[{"id":7,"status":"completed","conclusion":"success","created_at":"2026-01-01T00:00:00Z","html_url":"https://x/7"}]}'
+  jobs_ok='{"jobs":[{"name":"Lint","conclusion":"success"},{"name":"Integration Tests (1)","conclusion":"success"}]}'
+  green_case pass "a successful run, no skipped job" "$run_ok" "$jobs_ok"
+  green_case fail "a skipped job" "$run_ok" '{"jobs":[{"name":"Lint","conclusion":"skipped"}]}' "skipped a job"
+  green_case fail "an integration job that did not succeed" "$run_ok" '{"jobs":[{"name":"Integration Tests (1)","conclusion":"cancelled"}]}' "skipped a job"
+  two_runs='{"workflow_runs":[{"id":6,"status":"completed","conclusion":"success","created_at":"2026-01-01T00:00:00Z","html_url":"https://x/6"},{"id":7,"status":"completed","conclusion":"success","created_at":"2026-01-02T00:00:00Z","html_url":"https://x/7"}]}'
+  jobs_skipped='{"jobs":[{"name":"Lint","conclusion":"skipped"}]}'
+  jobs_old="$jobs_ok" green_case pass "the newest run skipped a job, an older one did not" "$two_runs" "$jobs_skipped"
+  jobs_old="$jobs_skipped" green_case fail "every successful run skipped a job" "$two_runs" "$jobs_skipped" "every successful CI run skipped"
+  green_case fail "no run at all" '{"workflow_runs":[]}' "$jobs_ok" "no successful CI run"
+  green_case fail "only a failed run" '{"workflow_runs":[{"id":7,"status":"completed","conclusion":"failure","created_at":"2026-01-01T00:00:00Z","html_url":"https://x/7"}]}' "$jobs_ok" "1 failed"
+  green_case fail "a run still active" '{"workflow_runs":[{"id":7,"status":"in_progress","conclusion":null,"created_at":"2026-01-01T00:00:00Z","html_url":"https://x/7"}]}' "$jobs_ok" "no successful CI run"
+fi
+
+# ── release-prep.sh: release candidate versions (a tiny crate, no operator) ──
+prep_repo() { # name, Cargo.toml version
+  local d="$T/$1"
+  mkdir -p "$d/scripts" "$d/src"
+  cp "$GUARDS/release-prep.sh" "$d/scripts/"
+  printf '[package]\nname = "deltaglider_proxy"\nversion = "%s"\nedition = "2021"\n' "$2" > "$d/Cargo.toml"
+  : > "$d/src/lib.rs"
+  printf '# Changelog\n\n## Unreleased\n\n### Fixed — x\n' > "$d/CHANGELOG.md"
+  (cd "$d" && cargo generate-lockfile --offline >/dev/null 2>&1 || cargo generate-lockfile >/dev/null 2>&1)
+  git -C "$d" init -q && git -C "$d" config user.email t@example.invalid && git -C "$d" config user.name t
+  git -C "$d" add -A -f && git -C "$d" commit -q -m base
+  echo "$d"
+}
+prep_case() { # pass|fail, name, from-version, arg, needle (output must contain it)
+  local want="$1" name="$2" from="$3" arg="$4" needle="${5:-}" d out rc=0
+  n=$((n + 1))
+  d="$(prep_repo "prep-$n" "$from")"
+  out="$(cd "$d" && ./scripts/release-prep.sh "$arg" 2>&1)" || rc=$?
+  if [[ "$want" == pass ]] && ((rc == 0)) && [[ "$out" == *"$needle"* ]]; then echo "ok   release-prep: $name"
+  elif [[ "$want" == fail ]] && ((rc != 0)) && [[ "$out" == *"$needle"* ]]; then echo "ok   release-prep: $name"
+  else echo "FAIL release-prep $name: want $want '$needle', exit $rc: $out" >&2; fail=1; fi
+  if [[ "$want" == pass && "$arg" == *-rc.* ]] && ! git -C "$d" diff --name-only | sort | tr '\n' ' ' | grep -qx 'Cargo.lock Cargo.toml '; then
+    echo "FAIL release-prep $name: a release candidate changed more than Cargo.toml and Cargo.lock: $(git -C "$d" diff --name-only | tr '\n' ' ')" >&2; fail=1
+  fi
+}
+if [[ -x "$GUARDS/release-prep.sh" ]] && command -v cargo >/dev/null; then
+  prep_case pass "final to a release candidate" 1.2.3 1.3.0-rc.1 "NEW_VERSION=1.3.0-rc.1"
+  prep_case pass "next release candidate" 1.3.0-rc.1 1.3.0-rc.2 "NEW_VERSION=1.3.0-rc.2"
+  prep_case fail "same release candidate" 1.3.0-rc.1 1.3.0-rc.1 "equals current"
+  prep_case fail "an older release candidate" 1.3.0-rc.2 1.3.0-rc.1 "is not greater"
+  prep_case fail "a release candidate of an older version" 1.3.0 1.2.9-rc.1 "is not greater"
+  prep_case fail "a release candidate after its final" 1.3.0 1.3.0-rc.2 "is not greater"
+  prep_case fail "patch from a release candidate" 1.3.0-rc.1 patch "release candidate"
+  prep_case fail "a bad suffix" 1.2.3 1.3.0-beta.1 "bump must be"
+  # The final of an rc passes the order check (it stops later, with no operator in the fixture).
+  n=$((n + 1)); d="$(prep_repo prep-final 1.3.0-rc.2)"; out="$(cd "$d" && ./scripts/release-prep.sh 1.3.0 2>&1)" || true
+  if [[ "$out" == *"not greater"* ]]; then echo "FAIL release-prep: the final of a release candidate is refused: $out" >&2; fail=1; else echo "ok   release-prep: the final of a release candidate"; fi
+fi
 
 # ── change-scope.sh: sample diffs and the scope CI gives them ────────────
 scope_case() {

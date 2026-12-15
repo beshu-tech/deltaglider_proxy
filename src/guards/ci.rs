@@ -23,6 +23,23 @@ fn deployment_pins_follow_the_proxy_version() {
     };
     let proxy = field(&crate::source_scan::read("Cargo.toml"), "version = ");
     let crd = crate::source_scan::read("operator/src/crd.rs");
+    // A release candidate moves no default: the operator, the chart and the docs keep the
+    // last final version (release-prep.sh stamps them at the final), and never name an rc.
+    if proxy.contains("-rc.") {
+        let chart = crate::source_scan::read("charts/deltaglider-proxy/Chart.yaml");
+        let deploy = crate::source_scan::read("operator/deploy/operator.yaml");
+        for (name, text) in [
+            ("operator/src/crd.rs", &crd),
+            ("Chart.yaml", &chart),
+            ("operator.yaml", &deploy),
+        ] {
+            assert!(
+                !text.contains("-rc."),
+                "{name} names a release candidate: a candidate moves no default"
+            );
+        }
+        return;
+    }
     assert!(
         crd.contains(&format!("beshultd/deltaglider_proxy:{proxy}\"")),
         "operator DEFAULT_IMAGE is not the proxy version {proxy}"
@@ -194,5 +211,115 @@ fn every_lib_test_that_reads_ui_or_docs_runs_in_the_ui_scope() {
         missing.is_empty(),
         "add these modules to scripts/ui-scope-rust-tests.txt:\n{}",
         missing.join("\n")
+    );
+}
+
+fn workflow(path: &str) -> serde_yaml::Value {
+    serde_yaml::from_str(&crate::source_scan::read(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// The steps of job `job` of a workflow, as `(name, step)`.
+fn steps_of<'a>(doc: &'a serde_yaml::Value, job: &str) -> Vec<(String, &'a serde_yaml::Value)> {
+    let steps = doc["jobs"][job]["steps"]
+        .as_sequence()
+        .unwrap_or_else(|| panic!("no job {job} with steps: a rename defeated the guard"));
+    steps
+        .iter()
+        .map(|s| (s["name"].as_str().unwrap_or("").to_string(), s))
+        .collect()
+}
+
+/// A release candidate (`vX.Y.Z-rc.N`) publishes an image with its own tag only, never
+/// `X.Y`, `X` or `latest`, and a GitHub prerelease (issue #195 P4).
+#[test]
+fn release_candidates_never_take_a_final_tag() {
+    let doc = workflow(".github/workflows/release.yml");
+    let steps = steps_of(&doc, "docker-merge");
+    let (_, meta) = steps
+        .iter()
+        .find(|(n, _)| n == "Docker metadata (tags)")
+        .expect("docker-merge has the `Docker metadata (tags)` step");
+    let flavor = meta["with"]["flavor"].as_str().unwrap_or("");
+    assert!(
+        flavor.contains("latest=false"),
+        "the metadata action adds `latest` on its own unless flavor says latest=false"
+    );
+    let tags = meta["with"]["tags"].as_str().expect("tags");
+    let mut seen = 0;
+    for line in tags.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line == "type=semver,pattern={{version}}" {
+            seen += 1;
+            continue;
+        }
+        assert!(
+            line.contains("enable=${{ !contains(github.ref_name, '-') }}"),
+            "the Docker tag `{line}` is not off for a release candidate"
+        );
+    }
+    assert_eq!(
+        seen, 1,
+        "the full-version tag is the one that a release candidate keeps"
+    );
+    let release = steps_of(&doc, "release");
+    let publish = release
+        .iter()
+        .find(|(n, _)| n == "Create GitHub Release")
+        .expect("release has the `Create GitHub Release` step");
+    let flag = publish.1["with"]["prerelease"].as_str().unwrap_or("");
+    assert!(
+        flag.contains("contains(github.ref_name, '-rc.')"),
+        "the GitHub Release of an rc is not a prerelease"
+    );
+    let sync = release
+        .iter()
+        .find(|(n, _)| n == "Sync DockerHub repository description")
+        .expect("release has the Docker Hub description step");
+    let cond = sync.1["if"].as_str().unwrap_or("");
+    assert!(
+        cond.contains("!contains(github.ref_name, '-')"),
+        "a release candidate syncs the Docker Hub page"
+    );
+    let validate = steps_of(&doc, "validate");
+    let (_, check) = validate
+        .iter()
+        .find(|(n, _)| n == "Check that the tag matches Cargo.toml")
+        .expect("validate has the tag check");
+    crate::source_scan::subject::require_text(
+        "release_candidates_never_take_a_final_tag",
+        "release.yml validate",
+        check["run"].as_str().unwrap_or(""),
+        &["(-rc\\.[0-9]+)?$"],
+    );
+}
+
+/// No release tag without a green CI run: the tag-on-merge job asks for one on the PR head
+/// BEFORE it pushes the tag, and the release asks again on the tagged commit.
+#[test]
+fn a_release_tag_needs_a_green_ci_run() {
+    let doc = workflow(".github/workflows/tag-on-merge.yml");
+    let steps = steps_of(&doc, "tag");
+    let pos = |needle: &str| {
+        steps
+            .iter()
+            .position(|(_, s)| s["run"].as_str().is_some_and(|r| r.contains(needle)))
+            .unwrap_or_else(|| panic!("tag-on-merge.yml has no step that runs `{needle}`"))
+    };
+    assert!(
+        pos("scripts/require-green-ci.sh") < pos("git push origin"),
+        "tag-on-merge.yml must check CI before it pushes the tag"
+    );
+    let release = workflow(".github/workflows/release.yml");
+    let verify = steps_of(&release, "verify-ci");
+    assert!(
+        verify.iter().any(|(_, s)| s["run"]
+            .as_str()
+            .is_some_and(|r| r.contains("scripts/require-green-ci.sh"))),
+        "release.yml verify-ci must run scripts/require-green-ci.sh"
+    );
+    crate::source_scan::subject::require_text(
+        "a_release_tag_needs_a_green_ci_run",
+        "scripts/require-green-ci.sh",
+        &crate::source_scan::read("scripts/require-green-ci.sh"),
+        &["conclusion == \"success\"", "skipped"],
     );
 }

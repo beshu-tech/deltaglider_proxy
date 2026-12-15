@@ -58,100 +58,16 @@ jobs:
           echo "Tagged commit: $tagged_sha"
           echo "tagged_sha=$tagged_sha" >> "$GITHUB_OUTPUT"
 
+      # One script for this gate and for tag-on-merge.yml (scripts/require-green-ci.sh).
       - name: Wait for existing CI on tagged commit
         id: wait
         env:
           GH_TOKEN: ${{ github.token }}
           TAGGED_SHA: ${{ steps.resolve.outputs.tagged_sha }}
-        run: |
-          set -euo pipefail
+        # A green CI run on main takes 7-10 min (last 30 runs, 2026-10). 45 min
+        # leaves room for a queued run; it is not the CI timeout budget.
+        run: scripts/require-green-ci.sh "$TAGGED_SHA" 2700
 
-          url="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${TAGGED_SHA}&per_page=20"
-          # A green CI run on main takes 7-10 min (last 30 runs, 2026-10). 45 min
-          # leaves room for a queued run; it is not the CI timeout budget.
-          deadline=$((SECONDS + 2700))
-
-          while true; do
-            runs_json="$(curl -fsSL \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "$url")"
-
-            success_url="$(jq -r '
-              .workflow_runs
-              | map(select(.status == "completed" and .conclusion == "success"))
-              | sort_by(.created_at)
-              | last
-              | .html_url // empty
-            ' <<< "$runs_json")"
-
-            if [ -n "$success_url" ]; then
-              # A `[skip-integration]` commit concludes success with the
-              # integration matrix skipped, and a pull request run skips the
-              # jobs outside its change scope. Neither proves a release.
-              run_id="$(jq -r '
-                .workflow_runs
-                | map(select(.status == "completed" and .conclusion == "success"))
-                | sort_by(.created_at) | last | .id' <<< "$runs_json")"
-              skipped="$(curl -fsSL \
-                -H "Authorization: Bearer ${GH_TOKEN}" \
-                -H "Accept: application/vnd.github+json" \
-                -H "X-GitHub-Api-Version: 2022-11-28" \
-                "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
-                | jq '[.jobs[] | select(.conclusion == "skipped" or ((.name | startswith("Integration Tests")) and .conclusion != "success"))] | length')"
-              if [ "$skipped" -gt 0 ]; then
-                echo "::error::CI run ${success_url} skipped a job (\`[skip-integration]\` or a change scope?) — refusing to release"
-                exit 1
-              fi
-              echo "CI already passed for ${TAGGED_SHA}: ${success_url}"
-              echo "ci_run_url=${success_url}" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-
-            active_count="$(jq '[.workflow_runs[] | select(.status != "completed")] | length' <<< "$runs_json")"
-            failed_count="$(jq '[.workflow_runs[] | select(.status == "completed" and (.conclusion | IN("failure", "cancelled", "timed_out", "action_required")))] | length' <<< "$runs_json")"
-            total_count="$(jq '.workflow_runs | length' <<< "$runs_json")"
-
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::timed out waiting for CI to pass on ${TAGGED_SHA}"
-              echo "::error::found ${total_count} CI run(s), ${active_count} active, ${failed_count} failed/cancelled/timed out, 0 successful"
-              exit 1
-            fi
-
-            if [ "$active_count" -eq 0 ] && [ "$failed_count" -gt 0 ]; then
-              echo "::error::CI has no successful run for ${TAGGED_SHA}; latest matching runs are failed/cancelled/timed out"
-              jq -r '.workflow_runs[] | "- \(.status) / \(.conclusion // "n/a"): \(.html_url)"' <<< "$runs_json"
-              exit 1
-            fi
-
-            if [ "$total_count" -eq 0 ]; then
-              echo "No CI run for ${TAGGED_SHA} yet; waiting..."
-            else
-              echo "Waiting for CI on ${TAGGED_SHA}: ${active_count} active, ${failed_count} failed/cancelled/timed out, 0 successful"
-            fi
-            sleep 30
-          done
-
-      # The merge gate does not run RustSec or cargo-deny (the nightly does),
-      # so a release refuses a known advisory here. The same three commands
-      # as test-all-nightly.yml's supply-chain job, in the same builder image.
-      - name: Supply chain (cargo audit + cargo deny)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
-          BUILDER: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
-        run: |
-          set -euo pipefail
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          docker run --rm -v "$PWD:/w" -w /w "$BUILDER" bash -euo pipefail -c '
-            git config --global --add safe.directory /w
-            cargo audit
-            cargo deny check
-            cargo deny --manifest-path operator/Cargo.toml check advisories
-          '
-
-  # ── Job 2: Validate ─────────────────────────────────────────────────
   validate:
     name: Validate Release
     needs: verify-ci
@@ -189,9 +105,9 @@ jobs:
           TAG_VERSION="${GITHUB_REF_NAME#v}"
           echo "Tag version: $TAG_VERSION"
 
-          # Validate semver format
-          if ! echo "$TAG_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then
-            echo "::error::Tag $GITHUB_REF_NAME is not valid semver"
+          # A final tag is vX.Y.Z; a release candidate is vX.Y.Z-rc.N. No other suffix.
+          if ! echo "$TAG_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'; then
+            echo "::error::Tag $GITHUB_REF_NAME is not vX.Y.Z or vX.Y.Z-rc.N"
             exit 1
           fi
 
@@ -537,11 +453,15 @@ jobs:
         uses: docker/metadata-action@902fa8ec7d6ecbf8d84d538b9b233a880e428804 # v5.7.0
         with:
           images: ${{ env.DOCKERHUB_REPO }}
+          # A release candidate (a tag with `-rc.N`) gets its own tag only:
+          # never X.Y, X or latest.
+          flavor: |
+            latest=false
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=semver,pattern={{major}},enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       # Defense-in-depth: verify we have EXACTLY the digests we expect
       # before composing the manifest. The docker-build matrix produces
@@ -663,6 +583,8 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
         with:
+          # A release candidate is a GitHub prerelease: never the latest release.
+          prerelease: ${{ contains(github.ref_name, '-rc.') }}
           body_path: release-notes.md
           generate_release_notes: true
           fail_on_unmatched_files: true
@@ -687,6 +609,8 @@ jobs:
         # `continue-on-error: true` because a description sync failure
         # must not fail the release — the artifacts are already
         # published at this point.
+        # A release candidate leaves the Docker Hub page as the final release set it.
+        if: ${{ !contains(github.ref_name, '-') }}
         continue-on-error: true
         timeout-minutes: 5
         # The job runs in a container, where a step's default shell is `sh`:

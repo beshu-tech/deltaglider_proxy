@@ -34,6 +34,59 @@ operator's job is "click Run, review the PR, merge."
 └──────────────────────────┘
 ```
 
+## Release candidate and soak
+
+Cut a release candidate (rc) before each minor or major release, and before any
+patch that changes storage, locking, encryption or the request path. A patch for
+a documentation or UI defect can skip it.
+
+1. Run **Prepare Release** with `bump` set to `X.Y.Z-rc.1` (for example
+   `2.4.0-rc.1`). The script changes only `Cargo.toml` and `Cargo.lock`. It does
+   not roll the CHANGELOG, and it does not move the operator, the Helm chart or
+   the docs that name an image version. Those defaults keep the last final version.
+2. Merge the PR. `tag-on-merge.yml` tags `vX.Y.Z-rc.1`, and `release.yml` runs.
+3. For a tag with `-rc.N`, `release.yml` does the following:
+   - It pushes the Docker image tag `X.Y.Z-rc.N` only. It never pushes `X.Y`, `X`
+     or `latest`.
+   - It marks the GitHub Release as a prerelease, with the Unreleased CHANGELOG
+     entries as the body.
+   - It does not touch the Docker Hub description.
+4. Soak the image on staging, as described below.
+5. If the soak finds a defect, fix it on `main` and run **Prepare Release** with
+   `X.Y.Z-rc.2`. The soak starts again.
+6. When a candidate passes, run **Prepare Release** with the explicit final version
+   `X.Y.Z`. This stamps the CHANGELOG and every pin, as for any release.
+
+`patch`, `minor` and `major` are refused while `Cargo.toml` holds a candidate:
+name the next version.
+
+### Soak checklist
+
+A candidate stays on staging for at least 24 hours. During that time:
+
+- Run the staging proxy on the candidate image with a copy of the production
+  configuration. Keep the storage state of staging, so that an old object, an
+  old multipart upload and an old config database are read by the new binary.
+- Run `scripts/test-prod-config.sh` with the candidate's release binary against
+  the production state.
+- Read the `/_/metrics` gauges after 24 hours. The spool use, the memory budget
+  and the disk gauges must return to their idle values. The request error
+  counters (`deltaglider_http_requests_total` with status 5xx) must stay flat.
+- Run `scripts/perf-compare.sh` (see [performance-checks.md](performance-checks.md)) on a quiet host (`uptime`) with the previous final tag as
+  the A side. A slowdown above the spread of the run needs an explanation in the
+  release PR.
+- Read the logs of staging for warnings that the previous release did not print.
+
+The final tag is allowed only when every item has a written result in the release PR.
+
+## The CI gate of the release PR
+
+`tag-on-merge.yml` refuses to tag when the head commit of the release PR has no
+successful `ci.yml` run, or when the only successful runs skipped a job. It uses
+`scripts/require-green-ci.sh`, the same script that the `verify-ci` job of
+`release.yml` runs for the tagged commit. A refusal leaves no tag. Fix the cause
+on `main`, then tag by hand as described under "Manual fallback".
+
 ## Prerequisites
 
 - Push access to `main` branch (only required to merge the prepare-release PR).
@@ -80,6 +133,8 @@ Standard merge into `main`. `tag-on-merge.yml` picks it up:
 - Cross-checks against `Cargo.toml` (refuses if they disagree — defends
   against a hand-edited PR that drifted).
 - Tags the merge commit with `vX.Y.Z`.
+- Refuses unless the PR head has a green `ci.yml` run (see "The CI gate of the
+  release PR").
 - Pushes the tag.
 
 ### 4. `release.yml` runs
@@ -95,7 +150,8 @@ that class before the tag.
 
 When done:
 - GitHub Release exists with binaries + checksums + SBOM.
-- DockerHub has `:X.Y.Z`, `:X.Y`, `:X`, `:latest`.
+- DockerHub has `:X.Y.Z`, `:X.Y`, `:X`, `:latest` (a release candidate has only
+  `:X.Y.Z-rc.N`).
 - DockerHub repo description matches `DOCKERHUB.md` in the tagged commit.
 - Build provenance attestation published.
 
@@ -156,7 +212,7 @@ You do NOT need to do any of this manually:
 | Binary compilation (4 targets) | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — Linux x86/ARM, macOS Intel/ARM |
 | Binary stripping | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — `strip` on each binary |
 | Docker multi-arch build + push | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — native `amd64`/`arm64` builds plus manifest merge |
-| Docker tags (semver cascade) | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — `X.Y.Z`, `X.Y`, `X`, `latest` |
+| Docker tags (semver cascade) | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — `X.Y.Z`, `X.Y`, `X`, `latest`; for `-rc.N` only `X.Y.Z-rc.N` |
 | SHA256 checksums | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — `sha256sum` on all archives |
 | SBOM generation | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — `cargo sbom` (SPDX JSON) |
 | Build provenance attestation | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — GitHub attestation action |
