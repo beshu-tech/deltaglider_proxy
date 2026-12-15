@@ -8,10 +8,19 @@ export type AuditColumn = 'time' | 'action' | 'user';
 const DEFAULT_SORT: TableSort<AuditColumn> = { column: 'time', order: 'descend' };
 const COLUMNS: readonly AuditColumn[] = ['time', 'action', 'user'];
 
-/** The list state in a query string: the filter (`?q=`) and the sort (`?sort=action-asc`). */
-export function parseAuditQuery(search: string): { q: string; sort: TableSort<AuditColumn> } {
+/** Which class of entry to show: `record` (admin and job actions), `traffic` (anonymous S3 traffic) or both. */
+export type AuditKind = 'all' | 'record' | 'traffic';
+export const AUDIT_KINDS: Array<{ value: AuditKind; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'record', label: 'Records' },
+  { value: 'traffic', label: 'Traffic' },
+];
+
+/** The list state in a query string: the filter (`?q=`), the class (`?class=record`) and the sort (`?sort=action-asc`). */
+export function parseAuditQuery(search: string): { q: string; sort: TableSort<AuditColumn>; kind: AuditKind } {
   const p = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-  return { q: p.get('q') ?? '', sort: listSort(p.get('sort'), COLUMNS, DEFAULT_SORT) };
+  const kind = AUDIT_KINDS.find((k) => k.value === p.get('class'))?.value ?? 'all';
+  return { q: p.get('q') ?? '', sort: listSort(p.get('sort'), COLUMNS, DEFAULT_SORT), kind };
 }
 
 /** The `?sort=` value, or '' for the default (newest first). */
@@ -23,8 +32,8 @@ const time = (e: AuditEntry) => Date.parse(e.timestamp) || 0;
 export const auditExtra = (e: AuditEntry): string[] => Object.entries(e.extra ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`);
 
 /** The rows to show: filtered on every field an operator pastes (action, user, address, bucket, target, path, further fields), then sorted. */
-export function visibleAudit(entries: AuditEntry[], q: string, sort: TableSort<AuditColumn>): AuditEntry[] {
-  const shown = filterItems(entries, q.trim(), (e) => [e.action, e.user, e.ip, e.bucket, e.target, e.path, ...auditExtra(e)]);
+export function visibleAudit(entries: AuditEntry[], q: string, sort: TableSort<AuditColumn>, kind: AuditKind): AuditEntry[] {
+  const shown = filterItems(kind === 'all' ? entries : entries.filter((e) => e.class === kind), q.trim(), (e) => [e.action, e.user, e.ip, e.bucket, e.target, e.path, ...auditExtra(e)]);
   const byTime = (a: AuditEntry, b: AuditEntry) => time(a) - time(b);
   const cmp =
     sort.column === 'action'

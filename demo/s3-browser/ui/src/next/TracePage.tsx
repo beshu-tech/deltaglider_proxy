@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { traceAdmission, whoami } from '../adminApi';
+import { ApiError } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { WHOAMI_KEY } from '../queries/config';
 import { useUsers } from '../queries/users';
@@ -78,7 +79,9 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
     toast({ title: 'Answer copied as JSON' });
   };
 
-  const requestError = shown('bucket', errors.bucket) ?? shown('key', errors.key) ?? shown('formKey', errors.formKey);
+  // The server judges the form key (a `${filename}` token); its 400 text, which names `form_key`, stays at the field.
+  const formKeyRefusal = error instanceof ApiError && error.status === 400 && Boolean(body?.form_key) && Boolean(error.detail?.startsWith('form_key')) ? fieldSentence(failureText(error, 'The proxy refused the form key')) : null;
+  const requestError = shown('bucket', errors.bucket) ?? shown('key', errors.key) ?? shown('formKey', errors.formKey) ?? formKeyRefusal;
   const ipError = shown('ip', errors.ip);
   const senders = senderOptions(mode ?? undefined, users.data ?? []);
   const words = answer ? answerWords(answer.data) : null;
@@ -104,7 +107,7 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
           <EntryRow label="Key" mono value={form.key} onChange={(key) => set({ key }, 'key')} onBlur={() => touch('key')} isInvalid={Boolean(shown('key', errors.key))} describedBy="trace-request-note" placeholder="Empty: a request on the bucket, such as a listing" />
           <EntryRow label="Query String" mono value={form.query} onChange={(query) => set({ query }, 'query')} onBlur={() => touch('query')} isInvalid={Boolean(shown('query', errors.query))} describedBy="trace-request-note" placeholder="Optional, for example prefix=logs/" />
           {form.method === 'POST' && (
-            <EntryRow label="Form Key" mono value={form.formKey} onChange={(formKey) => set({ formKey }, 'formKey')} onBlur={() => touch('formKey')} isInvalid={Boolean(shown('formKey', errors.formKey))} describedBy="trace-request-note" placeholder="Optional: the key field of a browser form upload" />
+            <EntryRow label="Form Key" mono value={form.formKey} onChange={(formKey) => set({ formKey }, 'formKey')} onBlur={() => touch('formKey')} isInvalid={Boolean(shown('formKey', errors.formKey) ?? formKeyRefusal)} describedBy="trace-request-note" placeholder="Optional: the key field of a browser form upload" />
           )}
         </BoxedGroup>
         <BoxedGroup level={2} title="Sender" captionId="trace-sender-note" caption={ipError ? <StatusText tone="bad">{ipError}</StatusText> : ipHint()}>
@@ -120,7 +123,7 @@ export function TraceView({ onSessionExpired }: { onSessionExpired: () => void }
         </div>
       </form>
       <div className="next-stack" role="status" aria-label="Test answer">
-        {error != null && (
+        {error != null && !formKeyRefusal && (
           <BoxedGroup level={2} title="No Answer">
             <EmptyRow>{fieldSentence(failureText(error, 'The proxy did not test the request'))}</EmptyRow>
           </BoxedGroup>

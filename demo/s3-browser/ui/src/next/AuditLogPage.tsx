@@ -6,7 +6,7 @@ import { withParams } from '../nextUi';
 import { useAuditLog } from '../queries/audit';
 import { useIsNarrow } from '../useIsNarrow';
 import { relativeTime } from '../utils';
-import { BoxedGroup, SwitchRow } from '../kit/BoxedList';
+import { BoxedGroup, SelectRow, SwitchRow } from '../kit/BoxedList';
 import { Button } from '../kit/Button';
 import { DataTable, type Column } from '../kit/DataTable';
 import { NO_VALUE } from '../kit/logic';
@@ -14,7 +14,7 @@ import { LoadingState, Placeholder } from '../kit/StatePage';
 import { StatusText } from '../kit/Status';
 import { FilterField, ListHead, LoadFailed } from './ListParts';
 import { settingsHref } from './settingsNav';
-import { auditExtra, auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit, type AuditColumn } from './auditView';
+import { AUDIT_KINDS, auditExtra, auditSortValue, auditWhat, auditWhatTitle, isRefusal, parseAuditQuery, visibleAudit, type AuditColumn, type AuditKind } from './auditView';
 
 interface PageProps {
   search: string;
@@ -32,16 +32,18 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
   const audit = useAuditLog(auto ? POLL_MS : false);
   useSessionExpiredOn(audit.error, onSessionExpired);
   const phone = useIsNarrow(BREAKPOINT.phone);
-  const { q, sort } = parseAuditQuery(search);
+  const { q, sort, kind } = parseAuditQuery(search);
   const all = useMemo(() => audit.data?.entries ?? [], [audit.data]);
-  const rows = useMemo(() => visibleAudit(all, q, sort), [all, q, sort]);
+  const rows = useMemo(() => visibleAudit(all, q, sort, kind), [all, q, sort, kind]);
   // Two entries can match in every field: the place in the ring tells them apart.
   const keys = useMemo(() => new WeakMap(all.map((e, i) => [e, String(i)])), [all]);
   // Relative times follow the last load, not a ticking clock.
   const now = audit.dataUpdatedAt || Date.now();
 
-  const setQuery = (next: { q?: string; sort?: typeof sort }) =>
-    navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: auditSortValue(next.sort ?? sort) || null }), { replace: true });
+  const setQuery = (next: { q?: string; sort?: typeof sort; kind?: AuditKind }) => {
+    const k = next.kind ?? kind;
+    navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: auditSortValue(next.sort ?? sort) || null, class: k === 'all' ? null : k }), { replace: true });
+  };
 
   const action = (e: AuditEntry) => (isRefusal(e.action) ? <StatusText tone="bad">{e.action}</StatusText> : e.action || NO_VALUE);
   const when = (e: AuditEntry) => (
@@ -106,7 +108,7 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
       <>
         <FilterField label="Filter entries" value={q} onChange={(v) => setQuery({ q: v })} />
         {rows.length === 0 ? (
-          <Placeholder icon="search" title="No Entries Match" description={`No action, user, address, bucket, path or detail contains “${q}”`} action={<Button onPress={() => setQuery({ q: '' })}>Clear Filter</Button>} />
+          <Placeholder icon="search" title="No Entries Match" description={q ? `No action, user, address, bucket, path or detail contains “${q}”` : `No entry is of the class ${kind}`} action={<Button onPress={() => setQuery({ q: '', kind: 'all' })}>Clear Filter</Button>} />
         ) : (
           <>
             <DataTable label="Audit entries" columns={columns} rows={rows} rowKey={(e) => keys.get(e) ?? e.timestamp} sort={sort} onSort={(next) => setQuery({ sort: next as typeof sort })} />
@@ -123,6 +125,7 @@ export function AuditLogList({ search, navigate, onSessionExpired }: PageProps) 
       <ListHead title="Audit Log" path="diagnostics/audit" refreshing={audit.isFetching && !audit.isLoading && !auto} onRefresh={() => void audit.refetch()} />
       <div className="next-stack">
         <BoxedGroup caption="The most recent entries, kept in memory: a restart clears them. The proxy log keeps the long-term record">
+          <SelectRow title="Class" subtitle="Records: actions of admins and jobs. Traffic: anonymous S3 requests and failed sign-ins" value={kind} onChange={(v) => setQuery({ kind: v })} options={AUDIT_KINDS} />
           <SwitchRow title="Refresh Automatically" subtitle="Every 3 seconds, while this tab is in view" isSelected={auto} onChange={setAuto} />
         </BoxedGroup>
         {content}

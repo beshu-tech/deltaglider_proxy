@@ -100,18 +100,28 @@ async function signIn(page: Page) {
   await expect(page.getByRole('heading', { level: 1, name: 'Request Rule Tester' })).toBeVisible({ timeout: 30_000 });
 }
 
-/** Asks the tester page; returns the answer region's text. */
-async function ask(page: Page, q: { key: string; sender: string; ip: string; method?: string; bucket?: string; query?: string }): Promise<string> {
+/** The `outcome` of the server's trace answer; `status: null` means the trace cannot know the real status. */
+interface Outcome { stage: string; status: number | null; reason: string }
+
+/** Asks the tester page; returns the answer region's text and the server's `outcome` for it. */
+async function ask(page: Page, q: { key: string; sender: string; ip: string; method?: string; bucket?: string; query?: string }): Promise<{ text: string; outcome: Outcome }> {
   await page.getByRole('combobox', { name: 'Method' }).selectOption(q.method ?? 'GET');
   await page.getByRole('textbox', { name: 'Bucket' }).fill(q.bucket ?? BUCKET);
   await page.getByRole('textbox', { name: 'Key' }).fill(q.key);
   await page.getByRole('textbox', { name: 'Query String' }).fill(q.query ?? '');
   await page.getByRole('combobox', { name: 'Sent as' }).selectOption({ label: q.sender });
   await page.getByRole('textbox', { name: 'Client IP Address' }).fill(q.ip);
+  const traced = page.waitForResponse((r) => r.url().includes('/api/admin/config/trace') && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Test Request' }).click();
+  const outcome = ((await (await traced).json()) as { outcome: Outcome }).outcome;
   const answer = page.getByRole('status', { name: 'Test answer' });
   await expect(answer.getByRole('heading', { name: 'Answer' })).toBeVisible({ timeout: 15_000 });
-  return (await answer.textContent()) ?? '';
+  return { text: (await answer.textContent()) ?? '', outcome };
+}
+
+/** The trace never contradicts the real request: a status it names is the real one; `null` is "cannot know". */
+function expectAgrees(name: string, real: number, outcome: Outcome) {
+  expect(outcome.status === null || outcome.status === real, `${name}: trace status ${outcome.status} against the real ${real}`).toBe(true);
 }
 
 test.beforeAll(async () => {
@@ -165,8 +175,10 @@ test('the tester agrees with real requests', async ({ page }) => {
     { name: 'a user’s rules deny it', real: () => signedGet(NOBODY, 'secret/b.txt'), status: 403, q: { key: 'secret/b.txt', sender: `Signed by ${NOBODY.name}`, ip: '127.0.0.1' }, has: [`Rules of ${NOBODY.name}`, 'Denied', 'No rule allows it', 'Answers 403'], hasNot: ['Reaches the operation'] },
   ];
   for (const c of cases) {
-    expect(await c.real(), `${c.name}: real status`).toBe(c.status);
-    const text = await ask(page, c.q);
+    const real = await c.real();
+    expect(real, `${c.name}: real status`).toBe(c.status);
+    const { text, outcome } = await ask(page, c.q);
+    expectAgrees(c.name, real, outcome);
     for (const h of c.has) expect(text, `${c.name}: page`).toContain(h);
     for (const h of c.hasNot) expect(text, `${c.name}: page`).not.toContain(h);
   }
@@ -175,9 +187,13 @@ test('the tester agrees with real requests', async ({ page }) => {
 test('a signature of a key no user has: the trace answers as the live path does', async ({ page }) => {
   await signIn(page);
   // The page sends an Authorization header for an access key no user has.
-  const unknownKey = await ask(page, { key: 'secret/b.txt', sender: 'With a signature (no user chosen)', ip: '127.0.0.1' });
-  expect(unknownKey).toContain('Answers 403');
-  expect(unknownKey).toContain('the access key check');
+  const real = await signedGet({ key: 'AKQAUNKNOWN0000000', secret: 'qa-unknown-secret-0123456789' }, 'secret/b.txt');
+  expect(real).toBe(403);
+  const { text, outcome } = await ask(page, { key: 'secret/b.txt', sender: 'With a signature (no user chosen)', ip: '127.0.0.1' });
+  expect(outcome.status, 'the trace names the status here').toBe(403);
+  expectAgrees('unknown access key', real, outcome);
+  expect(text).toContain('Answers 403');
+  expect(text).toContain('the access key check');
 });
 
 test('the anonymous user, a public-prefix listing and a form upload: the page shows the real status, or says it cannot know', async ({ page }) => {
@@ -198,8 +214,10 @@ test('the anonymous user, a public-prefix listing and a form upload: the page sh
     { name: 'OPTIONS a deny rule matches', real: () => unsigned('OPTIONS', `/${BUCKET}/blocked/d.txt`), status: 200, q: { ...anon, method: 'OPTIONS', key: 'blocked/d.txt' }, has: ['Answers 200', 'preflight (CORS)'], hasNot: ['Answers 403'] },
   ];
   for (const c of cases) {
-    expect(await c.real(), `${c.name}: real status`).toBe(c.status);
-    const text = await ask(page, c.q);
+    const real = await c.real();
+    expect(real, `${c.name}: real status`).toBe(c.status);
+    const { text, outcome } = await ask(page, c.q);
+    expectAgrees(c.name, real, outcome);
     for (const h of c.has) expect(text, `${c.name}: page`).toContain(h);
     for (const h of c.hasNot) expect(text, `${c.name}: page`).not.toContain(h);
   }

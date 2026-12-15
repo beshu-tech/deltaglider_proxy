@@ -61,18 +61,28 @@ async function signIn(page: Page) {
   await expect(page.getByRole('heading', { level: 1, name: 'Request Rule Tester' })).toBeVisible({ timeout: 30_000 });
 }
 
-/** Asks the tester page; returns the answer region's text. */
-async function ask(page: Page, q: { method: string; key: string; sender: string; query?: string }): Promise<string> {
+/** The `outcome` of the server's trace answer; `status: null` means the trace cannot know the real status. */
+interface Outcome { stage: string; status: number | null; reason: string }
+
+/** Asks the tester page; returns the answer region's text and the server's `outcome` for it. */
+async function ask(page: Page, q: { method: string; key: string; sender: string; query?: string }): Promise<{ text: string; outcome: Outcome }> {
   await page.getByRole('combobox', { name: 'Method' }).selectOption(q.method);
   await page.getByRole('textbox', { name: 'Bucket' }).fill(BUCKET);
   await page.getByRole('textbox', { name: 'Key' }).fill(q.key);
   await page.getByRole('textbox', { name: 'Query String' }).fill(q.query ?? '');
   await page.getByRole('combobox', { name: 'Sent as' }).selectOption({ label: q.sender });
   await page.getByRole('textbox', { name: 'Client IP Address' }).fill('127.0.0.1');
+  const traced = page.waitForResponse((r) => r.url().includes('/api/admin/config/trace') && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Test Request' }).click();
+  const outcome = ((await (await traced).json()) as { outcome: Outcome }).outcome;
   const answer = page.getByRole('status', { name: 'Test answer' });
   await expect(answer.getByRole('heading', { name: 'Answer' })).toBeVisible({ timeout: 15_000 });
-  return (await answer.textContent()) ?? '';
+  return { text: (await answer.textContent()) ?? '', outcome };
+}
+
+/** The trace never contradicts the real request: a status it names is the real one; `null` is "cannot know". */
+function expectAgrees(name: string, real: number, outcome: Outcome) {
+  expect(outcome.status === null || outcome.status === real, `${name}: trace status ${outcome.status} against the real ${real}`).toBe(true);
 }
 
 test.beforeAll(async () => {
@@ -113,8 +123,12 @@ test('under open access the tester agrees with real requests', async ({ page }) 
     { name: 'a signed read with a secret that is not the access key', real: () => signedGet('shared/c.txt', 'qa-open-other-secret'), status: 403, q: { method: 'GET', key: 'shared/c.txt', sender: 'With a signature (no user chosen)' }, has: ['The test cannot verify a signature'], hasNot: ['Answers 2', 'Reaches the operation'] },
   ];
   for (const c of cases) {
-    expect(await c.real(), `${c.name}: real status`).toBe(c.status);
-    const text = await ask(page, c.q);
+    const real = await c.real();
+    expect(real, `${c.name}: real status`).toBe(c.status);
+    const { text, outcome } = await ask(page, c.q);
+    expectAgrees(c.name, real, outcome);
+    // Under open access the trace never names a status: the page says "cannot know" instead of a refusal.
+    expect(outcome.status, `${c.name}: trace status`).toBeNull();
     for (const h of c.has) expect(text, `${c.name}: page`).toContain(h);
     for (const h of c.hasNot) expect(text, `${c.name}: page`).not.toContain(h);
   }
@@ -127,7 +141,8 @@ test('under open access an allow rule still filters a listing', async ({ page })
   expect(real.status).toBe(200);
   expect(real.body).toContain('<Key>open/a.txt</Key>');
   expect(real.body).not.toContain('shared/c.txt');
-  const text = await ask(page, { method: 'GET', key: '', sender: 'Without a signature', query: 'list-type=2' });
+  const { text, outcome } = await ask(page, { method: 'GET', key: '', sender: 'Without a signature', query: 'list-type=2' });
+  expectAgrees('listing', real.status, outcome);
   expect(text).toContain('qa-open-anon');
   expect(text).toContain('shows only the keys that an allow-without-authentication rule admits');
 });

@@ -99,7 +99,7 @@ test('a search with no match says so', async () => {
   expect(await screen.findByText('No log line matches "zzzz-nomatch"')).toBeInTheDocument();
 });
 
-test('the stream starts after the last_seq of the backlog; a gap names the lost lines; a line the backlog holds is not shown twice', async () => {
+test('the stream starts after the last_seq of the backlog; a gap names the lines not sent; a line the backlog holds is not shown twice', async () => {
   http.on('GET', LOGS, json({ entries: [{ ...line('a'), seq: 40 }], limit: 2000, truncated: false, last_seq: 40 }));
   const user = userEvent.setup();
   renderWithQuery(<LogsPanel />);
@@ -108,5 +108,5 @@ test('the stream starts after the last_seq of the backlog; a gap names the lost 
   await waitFor(() => expect(tail.push).not.toBeNull());
   expect(tail.after).toBe(40);
   act(() => tail.gap!({ from_seq: 41, to_seq: 45 }));
-  expect(screen.getByText(/Lines seq 41–45 were lost/)).toBeInTheDocument();
+  expect(screen.getByText(/Lines seq 41–45 were not sent/)).toBeInTheDocument();
 });

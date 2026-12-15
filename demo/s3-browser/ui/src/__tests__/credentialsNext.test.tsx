@@ -252,3 +252,20 @@ test('an apply that the server refuses after a passed dry run (the no-authentica
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(/leaves the proxy without authentication/);
   expect(screen.queryByText('Auto-detect on')).toBeNull();
 });
+
+test('a dry run that the server refuses with 422 (the no-authentication rule) shows the reason, keeps focus in the dialog and leaves Continue usable', async () => {
+  http.on('GET', SECTION, versioned({ authentication: 'none' }));
+  const reason = "Failed to apply section 'access' (no state changed): this change leaves the proxy without authentication: no IAM user remains. Create an IAM user or set a bootstrap pair first";
+  http.on('POST', `${SECTION}/validate`, json({ ok: false, error: reason, warnings: [] }, 422));
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Change Authentication Mode…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('radio', { name: /^Auto-detect/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(/leaves the proxy without authentication: no IAM user remains/);
+  expect(within(dialog).queryByRole('button', { name: 'Use Auto-Detect' })).toBeNull();
+  expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeEnabled();
+  expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  expect(http.callsTo('PUT', SECTION)).toHaveLength(0);
+});

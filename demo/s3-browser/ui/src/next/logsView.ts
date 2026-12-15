@@ -23,7 +23,8 @@ interface Gap {
  * The lines on the page, newest first and unique by `seq` (the proxy's own order). `dropped`: older lines this page
  * let go to stay at MAX_LINES; `truncated`: the proxy holds older lines that match and are not here; `gaps`: ranges of
  * `seq` the proxy lost before the stream sent them; `unsent`: lines the proxy could not send; `top`: the newest `seq`
- * this page knows.
+ * this page knows; `bootId`: the proxy process that wrote them (`seq` restarts with a new process); `restarted`: the
+ * proxy restarted while this page was open, and the lines of the old process are gone.
  */
 export interface TailState {
   lines: LogEntry[];
@@ -33,9 +34,11 @@ export interface TailState {
   gaps: Gap[];
   unsent: number;
   top: number;
+  bootId: string | null;
+  restarted: boolean;
 }
 
-export const EMPTY_TAIL: TailState = { lines: [], loaded: false, dropped: 0, truncated: false, gaps: [], unsent: 0, top: 0 };
+export const EMPTY_TAIL: TailState = { lines: [], loaded: false, dropped: 0, truncated: false, gaps: [], unsent: 0, top: 0, bootId: null, restarted: false };
 
 /** The lines to show, newest first. Pure. */
 export function shownLines(s: TailState): LogEntry[] {
@@ -51,10 +54,26 @@ function merged(have: LogEntry[], arrived: LogEntry[]): { lines: LogEntry[]; cut
   return lines.length > MAX_LINES ? { lines: lines.slice(0, MAX_LINES), cut: lines.length - MAX_LINES } : { lines, cut: 0 };
 }
 
-/** The backlog answer (newest first): its lines join the page, a line seen twice stays once. `lastSeq`: the ring's newest `seq`. Pure. */
-export function withBacklog(s: TailState, entries: LogEntry[], truncated: boolean, lastSeq: number): TailState {
-  const m = merged(s.lines, entries);
-  return { ...s, lines: m.lines, loaded: true, dropped: s.dropped + m.cut, truncated, top: Math.max(s.top, lastSeq) };
+/** A new process: the old lines and counts go (`seq` restarts), and the page says so. */
+function restartedTail(s: TailState, bootId: string): TailState {
+  return { ...EMPTY_TAIL, loaded: s.loaded, bootId, restarted: true };
+}
+
+/** Whether `bootId` is another process than the one that wrote the lines on the page. */
+function isNewBoot(s: TailState, bootId: string): boolean {
+  return s.bootId !== null && s.bootId !== bootId;
+}
+
+/** The backlog answer (newest first): its lines join the page, a line seen twice stays once. `lastSeq`: the ring's newest `seq`. A new `bootId` drops the old lines first. Pure. */
+export function withBacklog(s: TailState, entries: LogEntry[], truncated: boolean, lastSeq: number, bootId: string): TailState {
+  const base = isNewBoot(s, bootId) ? restartedTail(s, bootId) : s;
+  const m = merged(base.lines, entries);
+  return { ...base, lines: m.lines, loaded: true, dropped: base.dropped + m.cut, truncated, top: Math.max(base.top, lastSeq), bootId };
+}
+
+/** The `hello` of a stream: a new `bootId` drops the old lines; the same one changes nothing. Pure. */
+export function withHello(s: TailState, bootId: string): TailState {
+  return isNewBoot(s, bootId) ? restartedTail(s, bootId) : s.bootId === null ? { ...s, bootId } : s;
 }
 
 /** Lines of the live stream; any line the page holds is ignored. Pure. */
@@ -69,7 +88,7 @@ export function withLine(s: TailState, e: LogEntry): TailState {
   return withLines(s, [e]);
 }
 
-/** A `gap` event: lines from `from_seq` to `to_seq` are gone. Lines up to `top` the page already read are no loss. Pure. */
+/** A `gap` event: lines from `from_seq` to `to_seq` were not sent. Lines up to `top` the page already read are no loss. Pure. */
 export function withGap(s: TailState, gap: { from_seq: number; to_seq: number }): TailState {
   const from = Math.max(gap.from_seq, s.top + 1);
   if (from > gap.to_seq) return s;
@@ -89,7 +108,8 @@ export function countText(s: TailState): string[] {
   if (s.dropped > 0) {
     out.push(`${s.dropped} older ${s.dropped === 1 ? 'line' : 'lines'} left this page: it keeps the newest ${MAX_LINES}, and a refresh loads the newest ${MAX_LINES} lines that match`);
   }
-  for (const g of s.gaps) out.push(`Lines seq ${g.from}–${g.to} were lost: they left the proxy’s memory before the live stream sent them`);
+  if (s.restarted) out.push('The proxy restarted: the lines from before the restart are not on this page, and the numbers start again');
+  for (const g of s.gaps) out.push(`Lines seq ${g.from}–${g.to} were not sent: they left the proxy’s memory first, or fell beyond the ${MAX_LINES} lines that one catch-up sends`);
   if (s.unsent > 0) out.push(`The proxy could not send ${s.unsent} ${s.unsent === 1 ? 'line' : 'lines'} of the live stream`);
   return out;
 }

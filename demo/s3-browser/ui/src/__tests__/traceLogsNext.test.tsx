@@ -144,6 +144,25 @@ describe('Request Rule Tester', () => {
     expect(http.callsTo('POST', '/_/api/admin/config/trace')[0].body).toEqual({ method: 'POST', path: '/releases', form_key: 'up/k.txt', headers: { 'content-type': expect.stringMatching(/^multipart\/form-data/) } });
   });
 
+  test('a Form Key with the server-refused ${filename} token shows the server text at the field, not under No Answer', async () => {
+    http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: null }));
+    const text = 'form_key contains ${filename}: give the final object key, with the file name filled in';
+    http.on('POST', '/_/api/admin/config/trace', json({ error: text }, 400));
+    const user = userEvent.setup();
+    screenOf(<TraceView onSessionExpired={vi.fn()} />);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Method' }), 'POST');
+    await user.type(screen.getByRole('textbox', { name: 'Bucket' }), 'releases');
+    await user.click(screen.getByRole('textbox', { name: 'Form Key' }));
+    await user.paste('up/${filename}');
+    await user.click(screen.getByRole('button', { name: 'Test Request' }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Form Key' })).toBeInvalid();
+    expect(screen.queryByRole('heading', { name: 'No Answer' })).toBeNull();
+    expect(http.callsTo('POST', '/_/api/admin/config/trace')[0].body).toMatchObject({ form_key: 'up/${filename}' });
+    await user.type(screen.getByRole('textbox', { name: 'Form Key' }), 'x');
+    expect(screen.queryByText(text)).toBeNull();
+  });
+
   test('a refused test says why; a bad address keeps the button off', async () => {
     http.on('GET', '/_/api/whoami', json({ mode: 'bootstrap', user: null }));
     http.on('POST', '/_/api/admin/config/trace', json({ error: 'the IAM database is not confirmed yet' }, 503));
@@ -208,7 +227,7 @@ describe('System Logs', () => {
   let streamSeq = 1000;
   const entry = (message: string, fields: Record<string, unknown> = {}, seq = ++streamSeq) => ({ seq, ts: '2026-12-14T10:00:00.000001Z', level: 'WARN', target: 'deltaglider_proxy::api::auth', message, fields });
   // A backlog, newest first: the first message has the highest seq.
-  const backlog = (...messages: string[]) => ({ entries: messages.map((m, i) => entry(m, {}, 100 - i)), limit: 2000, truncated: false, last_seq: 100 });
+  const backlog = (...messages: string[]) => ({ entries: messages.map((m, i) => entry(m, {}, 100 - i)), limit: 2000, truncated: false, last_seq: 100, boot_id: 'boot-a' });
   const setHidden = (h: boolean) =>
     act(() => {
       hidden = h;
@@ -243,7 +262,7 @@ describe('System Logs', () => {
     expect(await screen.findByText(/The proxy holds older lines that match/)).toBeInTheDocument();
   });
 
-  test('Follow: the backlog loads first, the stream starts after its last_seq; lines go on top; a gap says which lines were lost; a hidden tab closes it; return opens one again; unmount closes it', async () => {
+  test('Follow: the backlog loads first, the stream starts after its last_seq; lines go on top; a gap says which lines were not sent; a hidden tab closes it; return opens one again; unmount closes it', async () => {
     http.on('GET', '/_/api/admin/logs', json(backlog('from backlog')));
     const user = userEvent.setup();
     const view = screenOf(<LogsView onSessionExpired={vi.fn()} />);
@@ -257,7 +276,7 @@ describe('System Logs', () => {
     act(() => live()[0].emit('log', entry('from stream', {}, 101)));
     await waitFor(() => expect(messages()[0]).toBe('from stream'));
     act(() => live()[0].emit('gap', { from_seq: 102, to_seq: 110 }));
-    expect(await screen.findByText(/Lines seq 102–110 were lost/)).toBeInTheDocument();
+    expect(await screen.findByText(/Lines seq 102–110 were not sent/)).toBeInTheDocument();
     expect(screen.queryByText(/skipped up to/)).toBeNull();
     await setHidden(true);
     expect(live()).toHaveLength(0);
@@ -266,6 +285,28 @@ describe('System Logs', () => {
     expect(FakeEventSource.all).toHaveLength(2);
     view.unmount();
     expect(live()).toHaveLength(0);
+  });
+
+  test('a hello of another process drops the old lines and the old after, says the proxy restarted, and starts a new stream from the new backlog', async () => {
+    let calls = 0;
+    // The proxy restarted: its new ring holds seq 1..3, lower than the 100 the page knows.
+    http.on('GET', '/_/api/admin/logs', () => json(++calls <= 2 ? backlog('old 100') : { entries: [entry('new 3', {}, 3), entry('new 2', {}, 2)], limit: 2000, truncated: false, last_seq: 3, boot_id: 'boot-b' }));
+    const user = userEvent.setup();
+    screenOf(<LogsView onSessionExpired={vi.fn()} />);
+    await screen.findAllByText('old 100');
+    await openFollow(user);
+    expect(live()[0].url).toContain('after=100');
+    act(() => live()[0].emit('hello', { boot_id: 'boot-a', last_seq: 100 }));
+    expect(screen.queryByText(/The proxy restarted/)).toBeNull();
+    act(() => live()[0].emit('hello', { boot_id: 'boot-b', last_seq: 3 }));
+    expect(await screen.findByText(/The proxy restarted/)).toBeInTheDocument();
+    await waitFor(() => expect(messages()).toEqual(['new 3', 'new 2']));
+    await waitFor(() => expect(live()).toHaveLength(1));
+    expect(live()[0].url).toContain('after=3');
+    expect(live()[0].url).not.toContain('after=100');
+    act(() => live()[0].open());
+    act(() => live()[0].emit('log', entry('new 4', {}, 4)));
+    await waitFor(() => expect(messages()).toEqual(['new 4', 'new 3', 'new 2']));
   });
 
   test('a stream the proxy closes turns Follow off and says why; a broken one says the browser connects again', async () => {
@@ -341,7 +382,7 @@ describe('System Logs', () => {
     act(() => live()[0].emit('log', entry('L', {}, 101)));
     await user.click(screen.getByRole('button', { name: /Refresh/ }));
     await waitFor(() => expect(calls).toBe(3));
-    await act(async () => land(json({ entries: [entry('L', {}, 101), entry('K', {}, 100)], limit: 2000, truncated: false, last_seq: 101 })));
+    await act(async () => land(json({ entries: [entry('L', {}, 101), entry('K', {}, 100)], limit: 2000, truncated: false, last_seq: 101, boot_id: 'boot-a' })));
     act(() => {
       for (const f of frames.splice(0)) f(0);
     });

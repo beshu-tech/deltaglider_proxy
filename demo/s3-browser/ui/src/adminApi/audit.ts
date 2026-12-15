@@ -10,6 +10,8 @@ import { adminJson } from './core';
  */
 export interface AuditEntry {
   timestamp: string; // ISO-8601 UTC
+  /** `record`: an action of an admin or a job; `traffic`: anonymous S3 traffic (each class has its own ring). */
+  class: 'record' | 'traffic';
   action: string;
   user: string;
   target: string;
@@ -27,8 +29,8 @@ interface AuditResponse {
 }
 
 /**
- * Fetch the most-recent `limit` audit entries (newest first). The
- * server caps `limit` at the ring size (`DGP_AUDIT_RING_SIZE`, default 500).
+ * Fetch the most-recent `limit` audit entries (newest first). The server
+ * caps `limit` at twice the ring size (`DGP_AUDIT_RING_SIZE`, one ring per class).
  */
 export async function fetchAudit(limit = 100): Promise<AuditResponse> {
   return adminJson(`/api/admin/audit?limit=${encodeURIComponent(limit)}`, {

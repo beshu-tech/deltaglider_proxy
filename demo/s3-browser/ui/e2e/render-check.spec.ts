@@ -2019,7 +2019,7 @@ test.describe('Credentials and External Authentication', () => {
         await page.setViewportSize({ width, height: 800 });
         const tag = `${theme}-${width}`;
 
-        // 1. Credentials & Mode, then each dialog; the auth mode change to its review step (nothing is applied).
+        // 1. Credentials & Mode, then each dialog; the bootstrap pair review step and the refused auth mode change (nothing is applied).
         await signIn(page, CREDS);
         await expect(page.getByRole('heading', { level: 1, name: 'Credentials & Mode' })).toBeVisible({ timeout: 30_000 });
         await expect(page.getByText('Open access', { exact: true })).toBeVisible();
@@ -2037,14 +2037,28 @@ test.describe('Credentials and External Authentication', () => {
           await page.keyboard.press('Escape');
           await expect(page.getByRole('dialog')).toHaveCount(0);
         }
+        // The bootstrap pair to its review step (nothing is applied): a change that no lockout rule refuses.
+        await page.getByRole('button', { name: 'Set Credentials…' }).click();
+        const pair = page.getByRole('dialog', { name: 'Set Bootstrap Credentials' });
+        await pair.getByRole('textbox', { name: 'Access Key ID' }).fill('RENDERCHECKKEY');
+        await pair.getByRole('textbox', { name: 'Secret Access Key' }).fill('render-check-secret-0123456789');
+        await pair.getByRole('button', { name: 'Continue' }).click();
+        await expect(pair.getByRole('button', { name: 'Save Credentials' })).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `bootstrap-review-${tag}`);
+        await page.keyboard.press('Escape');
+        await expect(pair.getByRole('button', { name: 'Continue' })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        // Open access with no IAM user: auto-detect would leave the proxy without authentication, so the server refuses it.
         await page.getByRole('button', { name: 'Change Authentication Mode…' }).click();
         const auth = page.getByRole('dialog', { name: 'Change Authentication Mode' });
         await auth.getByText('Auto-detect', { exact: true }).click();
         await auth.getByRole('button', { name: 'Continue' }).click();
-        await expect(auth.getByRole('button', { name: 'Use Auto-Detect' })).toBeVisible({ timeout: 30_000 });
-        await check(page, testInfo, `auth-mode-review-${tag}`);
-        await page.keyboard.press('Escape');
-        await expect(auth.getByRole('button', { name: 'Continue' })).toBeVisible();
+        await expect(auth.getByRole('alert')).toContainText('leaves the proxy without authentication', { timeout: 30_000 });
+        await expect(auth.getByRole('button', { name: 'Use Auto-Detect' })).toHaveCount(0);
+        await expect(auth.getByRole('button', { name: 'Continue' })).toBeEnabled();
+        expect(await auth.evaluate((d) => d.contains(document.activeElement)), `${tag}: focus stays in the refusal dialog`).toBe(true);
+        await check(page, testInfo, `auth-mode-refused-${tag}`);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog')).toHaveCount(0);
 

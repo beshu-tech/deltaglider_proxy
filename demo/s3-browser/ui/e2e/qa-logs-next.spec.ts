@@ -27,7 +27,9 @@ test('Follow starts the stream after the backlog: a new line shows once, with no
   const list = page.getByRole('list', { name: 'Log lines' });
   await expect(list).toBeVisible();
   const streamUrl = page.waitForRequest((r) => r.url().includes('/logs/stream'));
-  await page.getByRole('switch', { name: /^Follow/ }).check({ force: true });
+  // A user presses the row (its label); the input inside is hidden.
+  await page.getByText('Follow', { exact: true }).click();
+  await expect(page.getByRole('switch', { name: /^Follow/ })).toBeChecked();
   expect(new URL((await streamUrl).url()).searchParams.get('after')).toMatch(/^\d+$/);
   // A refused sign-in writes an audit line at INFO.
   const ctx = await request.newContext({ baseURL: BASE, extraHTTPHeaders: { Origin: BASE } });
@@ -37,7 +39,8 @@ test('Follow starts the stream after the backlog: a new line shows once, with no
   const lines = list.getByRole('listitem').filter({ hasText: 'login_failed' });
   await expect(lines.first()).toBeVisible({ timeout: 15_000 });
   await expect(lines).toHaveCount(1);
-  await expect(page.getByText(/were lost/)).toHaveCount(0);
+  await expect(page.getByText(/were not sent/)).toHaveCount(0);
+  await expect(page.getByText(/The proxy restarted/)).toHaveCount(0);
 });
 
 test('a level that is no level name answers 400, not every level', async ({ page }) => {
@@ -46,7 +49,8 @@ test('a level that is no level name answers 400, not every level', async ({ page
   expect(res.status()).toBe(400);
   const ok = await page.request.get('/_/api/admin/logs?level=warn&limit=5');
   expect(ok.status()).toBe(200);
-  const body = (await ok.json()) as { entries: unknown[]; truncated: boolean; last_seq: number };
+  const body = (await ok.json()) as { entries: unknown[]; truncated: boolean; last_seq: number; boot_id: string };
+  expect(body.boot_id).toMatch(/^[0-9a-f-]{36}$/);
   expect(typeof body.truncated).toBe('boolean');
   expect(body.last_seq).toBeGreaterThan(0);
 });

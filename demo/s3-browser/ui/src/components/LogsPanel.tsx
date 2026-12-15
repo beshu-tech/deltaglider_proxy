@@ -154,7 +154,7 @@ export default function LogsPanel({ onSessionExpired }: Props) {
           return { base, lines: lines.length > RING_CAP ? lines.slice(0, RING_CAP) : lines };
         });
       },
-      onGap: (gap) => setStreamError(`Lines seq ${gap.from_seq}–${gap.to_seq} were lost: they left the proxy’s memory before the live stream sent them`),
+      onGap: (gap) => setStreamError(`Lines seq ${gap.from_seq}–${gap.to_seq} were not sent: they left the proxy’s memory first, or fell beyond the replay limit`),
       onError: () => setStreamError('The live log stream stopped. The proxy reconnects…'),
     });
     return () => {

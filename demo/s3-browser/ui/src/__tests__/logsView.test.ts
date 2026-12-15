@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { LogEntry } from '../adminApi';
-import { countText, EMPTY_TAIL, emptyText, fieldText, levelTone, LOGS_CAPTION, MAX_LINES, moduleOf, shownLines, streamText, withBacklog, withGap, withLine, withLines, withUnsent } from '../next/logsView';
+import { countText, EMPTY_TAIL, emptyText, fieldText, levelTone, LOGS_CAPTION, MAX_LINES, moduleOf, shownLines, streamText, withBacklog, withGap, withLine, withHello, withLines, withUnsent } from '../next/logsView';
 
 /** The server facts every text of System Logs comes from (checked in the source, file:line). */
 const FACTS = {
@@ -13,7 +13,8 @@ const FACTS = {
   qCase: 'logs.rs:212-224: the search is a case-insensitive substring of the message and the fields as JSON',
   seqHandover: 'api/admin/logs.rs:62-89, 118-133: every line has a `seq`; the stream with `after=<last_seq>` sends each later line once (a replay from the ring after a lag or a reconnect)',
   truncated: 'api/admin/logs.rs:62-79: the backlog filters the whole ring and answers `truncated` when more lines matched than `limit`',
-  gap: 'api/admin/logs.rs:95-100: a `gap` event {from_seq, to_seq} comes only when the ring evicted lines the stream could not send',
+  gap: 'api/admin/logs.rs:103-108: a `gap` event {from_seq, to_seq} names lines not sent: the ring evicted them, or they fell beyond the replay bound (logs::REPLAY_MAX)',
+  bootId: 'api/admin/logs.rs:143-148 + logs.rs boot_id: the backlog and the first stream event (`hello`) carry the process id; `seq` restarts at 1 in a new process',
   sessionEnd: 'api/admin/logs.rs:103: the stream ends when the admin session lapses; a new connection is refused',
   globalLevel: 'config/tuning.rs:594-595: the ring sees only what the global log level lets through; DGP_LOG_RING_LEVEL can narrow it, never widen it',
   errorEvent: 'api/admin/logs.rs:81-83: a line that cannot be serialised comes as an `error` event; the stream goes on',
@@ -26,10 +27,11 @@ const uses = (...f: Fact[]) => {
   return f.join(', ');
 };
 
+const BOOT = 'boot-a';
 const line = (n: number, over: Partial<LogEntry> = {}): LogEntry => ({ seq: n, ts: `2026-12-14T10:00:${String(n % 60).padStart(2, '0')}.${n}Z`, level: 'INFO', target: 'deltaglider_proxy::api', message: `line ${n}`, fields: {}, ...over });
 // Newest first, as the proxy answers.
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => line(to - 1 - i));
-const loaded = (entries: LogEntry[], truncated = false) => withBacklog(EMPTY_TAIL, entries, truncated, entries[0]?.seq ?? 0);
+const loaded = (entries: LogEntry[], truncated = false) => withBacklog(EMPTY_TAIL, entries, truncated, entries[0]?.seq ?? 0, BOOT);
 
 describe('the tail model: ordered and deduplicated by seq, bounded, no silent drop', () => {
   test(`[${uses('backlogLimit')}] stream lines sit on top of the backlog, newest first`, () => {
@@ -41,7 +43,7 @@ describe('the tail model: ordered and deduplicated by seq, bounded, no silent dr
 
   test(`[${uses('seqHandover')}] a stream that starts after the backlog's last_seq and a backlog that overlaps it show no line twice`, () => {
     let s = withLines(EMPTY_TAIL, [line(5), line(6)]);
-    s = withBacklog(s, range(0, 6), false, 5);
+    s = withBacklog(s, range(0, 6), false, 5, BOOT);
     expect(shownLines(s).map((e) => e.seq)).toEqual([6, 5, 4, 3, 2, 1, 0]);
     // The browser reconnects and the proxy replays from the same `after`.
     s = withLines(s, [line(5), line(6), line(7)]);
@@ -59,7 +61,7 @@ describe('the tail model: ordered and deduplicated by seq, bounded, no silent dr
   });
 
   test('a refresh keeps the lines the page holds and adds the new ones', () => {
-    const s = withBacklog(loaded(range(0, 3)), range(2, 5), false, 4);
+    const s = withBacklog(loaded(range(0, 3)), range(2, 5), false, 4, BOOT);
     expect(shownLines(s).map((e) => e.seq)).toEqual([4, 3, 2, 1, 0]);
   });
 
@@ -80,12 +82,43 @@ describe('the tail model: ordered and deduplicated by seq, bounded, no silent dr
 
   test(`[${uses('gap')}] a gap event names the lost seq range; a range the page already read is no loss`, () => {
     let s = withGap(loaded([line(4)]), { from_seq: 5, to_seq: 10 });
-    expect(countText(s).join('\n')).toContain('Lines seq 5–10 were lost');
+    expect(countText(s).join('\n')).toContain('Lines seq 5–10 were not sent');
     expect(s.gaps).toEqual([{ from: 5, to: 10 }]);
     // Lines up to 10 are now accounted for: a replay after a reconnect names 3–12, only 11–12 are new.
     s = withGap(s, { from_seq: 3, to_seq: 12 });
     expect(s.gaps).toEqual([{ from: 5, to: 10 }, { from: 11, to: 12 }]);
     expect(withGap(s, { from_seq: 1, to_seq: 12 })).toBe(s);
+  });
+
+  test(`[${uses('gap')}] the gap text says the lines were not sent, and that the replay bound is a cause`, () => {
+    const text = countText(withGap(loaded([line(4)]), { from_seq: 5, to_seq: 10 })).join('\n');
+    expect(text).toContain(`fell beyond the ${MAX_LINES} lines that one catch-up sends`);
+    expect(text).not.toContain('were lost');
+  });
+
+  test(`[${uses('bootId')}] a backlog of another process drops the old lines, and the page says the proxy restarted`, () => {
+    let s = withGap(loaded(range(40, 50)), { from_seq: 51, to_seq: 55 });
+    expect(s.restarted).toBe(false);
+    // The new process starts at seq 1: line 3 of the new process is not line 3 of the old one.
+    s = withBacklog(s, [line(3, { message: 'new 3' }), line(2, { message: 'new 2' })], false, 3, 'boot-b');
+    expect(shownLines(s).map((e) => e.message)).toEqual(['new 3', 'new 2']);
+    expect(s.gaps).toEqual([]);
+    expect(s.top).toBe(3);
+    expect(countText(s).filter((t) => t.startsWith('The proxy restarted'))).toHaveLength(1);
+    // Inside the new process the usual dedupe by seq holds and the note stays.
+    s = withLines(s, [line(3, { message: 'dupe' }), line(4)]);
+    expect(shownLines(s).map((e) => e.seq)).toEqual([4, 3, 2]);
+    expect(s.restarted).toBe(true);
+  });
+
+  test(`[${uses('bootId')}] a hello of the same process changes nothing; one of another process drops the lines`, () => {
+    const s = loaded(range(0, 3));
+    expect(withHello(s, BOOT)).toBe(s);
+    const r = withHello(s, 'boot-b');
+    expect(shownLines(r)).toEqual([]);
+    expect(r.restarted).toBe(true);
+    expect(r.bootId).toBe('boot-b');
+    expect(countText(loaded(range(0, 3))).join('\n')).not.toContain('restarted');
   });
 
   test(`[${uses('errorEvent')}] a line the proxy could not send is counted, not lost silently`, () => {

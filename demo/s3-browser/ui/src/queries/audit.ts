@@ -6,8 +6,8 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchAudit } from '../adminApi';
 import { qk } from './keys';
 
-/** The server cuts this to the ring size, so the panel reads all of the ring. */
-const AUDIT_LIMIT = 100_000;
+/** Twice the ring ceiling (100000 each, tuning.rs): the server cuts it to both rings, so the panel reads all of them. */
+const AUDIT_LIMIT = 200_000;
 
 export function useAuditLog(refetchInterval: number | false) {
   return useQuery({

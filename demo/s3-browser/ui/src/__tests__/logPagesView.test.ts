@@ -70,7 +70,7 @@ describe('Sessions', () => {
   });
 });
 
-const entry = (timestamp: string, over: Partial<AuditEntry> = {}): AuditEntry => ({ timestamp, action: 'login', user: 'admin', target: '', ip: '10.0.0.1', ua: '', bucket: '', path: '', ...over });
+const entry = (timestamp: string, over: Partial<AuditEntry> = {}): AuditEntry => ({ timestamp, class: 'record', action: 'login', user: 'admin', target: '', ip: '10.0.0.1', ua: '', bucket: '', path: '', ...over });
 
 describe('Audit log', () => {
   const entries = [
@@ -80,13 +80,23 @@ describe('Audit log', () => {
   ];
 
   test('newest first by default; by action or user, then newest; the filter reads every field an operator pastes', () => {
-    expect(parseAuditQuery('').sort).toEqual({ column: 'time', order: 'descend' });
-    expect(visibleAudit(entries, '', parseAuditQuery('').sort).map((e) => e.user)).toEqual(['mallory', 'ci', 'root']);
+    expect(parseAuditQuery('').sort, 'all').toEqual({ column: 'time', order: 'descend' });
+    expect(visibleAudit(entries, '', parseAuditQuery('').sort, 'all').map((e) => e.user)).toEqual(['mallory', 'ci', 'root']);
     const byAction = parseAuditQuery('?sort=action-asc').sort;
     expect(auditSortValue(byAction)).toBe('action-asc');
-    expect(visibleAudit(entries, '', byAction).map((e) => e.action)).toEqual(['delete_user', 'login_failed', 'put_object_denied']);
-    expect(visibleAudit(entries, '203.0.113', byAction).map((e) => e.user)).toEqual(['mallory']);
-    expect(visibleAudit(entries, 'a.zip', byAction).map((e) => e.user)).toEqual(['ci']);
+    expect(visibleAudit(entries, '', byAction, 'all').map((e) => e.action)).toEqual(['delete_user', 'login_failed', 'put_object_denied']);
+    expect(visibleAudit(entries, '203.0.113', byAction, 'all').map((e) => e.user)).toEqual(['mallory']);
+    expect(visibleAudit(entries, 'a.zip', byAction, 'all').map((e) => e.user)).toEqual(['ci']);
+  });
+
+  test('the class filter: All by default, Records or Traffic from ?class=; an unknown value reads as All', () => {
+    const mixed = [...entries, entry('2026-12-14T14:00:00Z', { action: 'public_read', user: 'anonymous', class: 'traffic' })];
+    const sort = parseAuditQuery('').sort;
+    expect(parseAuditQuery('').kind).toBe('all');
+    expect(parseAuditQuery('?class=bogus').kind).toBe('all');
+    expect(visibleAudit(mixed, '', sort, parseAuditQuery('?class=traffic').kind).map((e) => e.action)).toEqual(['public_read']);
+    expect(visibleAudit(mixed, '', sort, parseAuditQuery('?class=record').kind)).toHaveLength(3);
+    expect(visibleAudit(mixed, '', sort, 'all')).toHaveLength(4);
   });
 
   test('refusals stand out; the What cell is the path, else the target', () => {
@@ -100,7 +110,7 @@ describe('Audit log', () => {
     expect(auditExtra(e)).toEqual(['matched_block=pub-rule', 'method=GET']);
     expect(auditExtra(entries[0])).toEqual([]);
     expect(auditWhatTitle(e)).toBe('b · matched_block=pub-rule · method=GET');
-    expect(visibleAudit([...entries, e], 'pub-rule', parseAuditQuery('').sort)).toEqual([e]);
+    expect(visibleAudit([...entries, e], 'pub-rule', parseAuditQuery('').sort, 'all')).toEqual([e]);
   });
 });
 

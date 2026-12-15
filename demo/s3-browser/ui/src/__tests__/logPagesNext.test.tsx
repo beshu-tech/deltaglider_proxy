@@ -100,7 +100,7 @@ describe('Sessions', () => {
 
 describe('Audit log', () => {
   const page = (search = '') => <AuditLogList search={search} navigate={navigate} onSessionExpired={vi.fn()} />;
-  const entry = (timestamp: string, action: string, user: string, path = '') => ({ timestamp, action, user, target: '', ip: '10.0.0.1', ua: '', bucket: '', path });
+  const entry = (timestamp: string, action: string, user: string, path = '', cls: 'record' | 'traffic' = 'record') => ({ timestamp, class: cls, action, user, target: '', ip: '10.0.0.1', ua: '', bucket: '', path });
 
   test('newest first; a refusal stands out; the URL filter applies; Refresh Automatically polls', async () => {
     http.on('GET', '/_/api/admin/audit', json({ limit: 500, entries: [entry('2026-12-14T10:00:00Z', 'delete_user', 'root'), entry('2026-12-14T11:00:00Z', 'login_failed', 'mallory')] }));
@@ -117,6 +117,17 @@ describe('Audit log', () => {
     expect(auto).not.toBeChecked();
     await user.click(auto);
     expect(auto).toBeChecked();
+  });
+
+  test('the class filter shows records or traffic from the URL; the request asks for both rings', async () => {
+    http.on('GET', '/_/api/admin/audit', json({ limit: 1000, entries: [entry('2026-12-14T10:00:00Z', 'delete_user', 'root'), entry('2026-12-14T11:00:00Z', 'login_failed', 'anonymous', '', 'traffic')] }));
+    screenOf(page('?class=traffic'));
+    const table = await screen.findByRole('table', { name: 'Audit entries' });
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    expect(table).toHaveTextContent('login_failed');
+    expect(table).not.toHaveTextContent('delete_user');
+    expect(screen.getByText('1 of 2 entries')).toBeInTheDocument();
+    expect(http.callsTo('GET', '/_/api/admin/audit')[0].path).toContain('limit=200000');
   });
 
   test('no entries; no match offers Clear Filter', async () => {

@@ -21,9 +21,17 @@ export interface LogsResponse {
   truncated: boolean;
   /** The newest `seq` of the ring: pass it as `after` to the stream. */
   last_seq: number;
+  /** The proxy process: `seq` restarts at 1 when it changes. */
+  boot_id: string;
 }
 
-/** The lines `from_seq ..= to_seq` left the proxy's ring before the stream could send them. */
+/** The first event of a stream: which process answers and its newest `seq`. */
+interface LogHello {
+  boot_id: string;
+  last_seq: number;
+}
+
+/** The lines `from_seq ..= to_seq` were not sent: the ring evicted them, or they fell beyond the replay bound. */
 export interface LogGap {
   from_seq: number;
   to_seq: number;
@@ -31,6 +39,7 @@ export interface LogGap {
 
 export interface LogStreamHandlers {
   onEntry: (entry: LogEntry) => void;
+  onHello?: (hello: LogHello) => void;
   onGap?: (gap: LogGap) => void;
   /** `closed`: the browser gave up (the server answered with an error status). */
   onError?: (closed: boolean) => void;
@@ -61,7 +70,7 @@ export async function fetchLogs(filters: LogFilters = {}, limit = 200): Promise<
 
 /**
  * Live tail via SSE. `after` is the `last_seq` of the backlog: the stream then
- * sends every later line once, and a `gap` event names lines the ring evicted.
+ * sends every later line once, and a `hello` event names the process, and a `gap` event names lines not sent.
  * Returns an unsubscribe function that closes the stream. Uses the native
  * EventSource (no dep); cookies ride along because it's same-origin.
  */
@@ -75,6 +84,13 @@ export function streamLogs(filters: LogFilters, after: number | undefined, h: Lo
       h.onEntry(JSON.parse((ev as MessageEvent).data) as LogEntry);
     } catch {
       h.onUnsent?.('malformed frame');
+    }
+  });
+  es.addEventListener('hello', (ev) => {
+    try {
+      h.onHello?.(JSON.parse((ev as MessageEvent).data) as LogHello);
+    } catch {
+      // No hello, no restart check: the lines still arrive.
     }
   });
   es.addEventListener('gap', (ev) => {
