@@ -68,6 +68,97 @@ pub fn anonymous_grant(decision: &Decision, req: &RequestInfo<'_>) -> Option<Ano
     })
 }
 
+/// THE `$anonymous` principal of a request that an `allow-anonymous` block
+/// admitted: the public prefixes of `bucket` in `snapshot`, plus `grant`.
+/// The SigV4 middleware and the admin trace both build it here.
+pub fn anonymous_principal(
+    snapshot: &crate::bucket_policy::PublicPrefixSnapshot,
+    bucket: &str,
+    grant: Option<&AnonymousGrant>,
+) -> crate::iam::AuthenticatedUser {
+    build_anonymous_user(
+        bucket,
+        snapshot.public_prefixes_for_bucket(bucket),
+        grant.and_then(AnonymousGrant::permission),
+    )
+}
+
+/// Build an anonymous `AuthenticatedUser` with read+list permissions scoped
+/// to the given public prefixes, plus `grant` (an admission block's
+/// read-class grant). Used for unauthenticated public access.
+pub(crate) fn build_anonymous_user(
+    bucket: &str,
+    public_prefixes: &[String],
+    grant: Option<Permission>,
+) -> crate::iam::AuthenticatedUser {
+    let mut permissions = Vec::new();
+
+    for prefix in public_prefixes {
+        // Read permission: scoped to bucket/prefix*
+        let read_perm = Permission {
+            id: 0,
+            effect: "Allow".into(),
+            actions: vec!["read".into()],
+            resources: vec![format!("{}/{}*", bucket, prefix)],
+            conditions: None,
+        };
+        permissions.push(read_perm);
+
+        // List permission — three shapes:
+        //
+        // 1. `public_prefixes: [""]` (entire bucket public, `public: true`
+        //    shorthand). The middleware doesn't set an `s3:prefix`
+        //    context key when the LIST request omits a prefix, so a
+        //    StringLike condition evaluates as "key missing" and denies.
+        //    We emit an unconditional list Allow in that case —
+        //    everything in the bucket is public by definition.
+        //
+        // 2. `public_prefixes: ["x/"]` (slash-terminated, the canonical
+        //    form). Emit `StringLike: { s3:prefix: ["x", "x/*"] }` so
+        //    both `aws s3 ls s3://b/x` (no slash) and `aws s3 ls
+        //    s3://b/x/` work. False-parent strings like `x-other` are
+        //    denied because StringLike is anchored glob matching.
+        //
+        // 3. `public_prefixes: ["x"]` (non-slash-terminated, loose form).
+        //    Preserve the old single-pattern behaviour — the operator
+        //    explicitly asked for a loose prefix and splitting would
+        //    change semantics.
+        let list_perm = if prefix.is_empty() {
+            Permission {
+                id: 0,
+                effect: "Allow".into(),
+                actions: vec!["list".into()],
+                resources: vec![format!("{}/*", bucket)],
+                conditions: None,
+            }
+        } else {
+            let s3_prefix_patterns: Vec<String> = if prefix.ends_with('/') {
+                let bare = prefix.trim_end_matches('/').to_string();
+                vec![bare, format!("{prefix}*")]
+            } else {
+                vec![format!("{prefix}*")]
+            };
+            Permission {
+                id: 0,
+                effect: "Allow".into(),
+                actions: vec!["list".into()],
+                resources: vec![format!("{}/*", bucket)],
+                conditions: Some(serde_json::json!({
+                    "StringLike": { "s3:prefix": s3_prefix_patterns }
+                })),
+            }
+        };
+        permissions.push(list_perm);
+    }
+    permissions.extend(grant);
+
+    crate::iam::AuthenticatedUser::new(
+        crate::iam::types::ANONYMOUS_USER_NAME,
+        String::new(),
+        permissions,
+    )
+}
+
 impl AnonymousGrant {
     /// The permission that allows exactly this request (`None` for
     /// `PublicPrefixes`: those permissions come from the bucket policy).
@@ -200,7 +291,7 @@ mod tests {
         }
         .permission()
         .unwrap();
-        let anon = crate::api::auth::build_anonymous_user("releases", &[], Some(wide));
+        let anon = build_anonymous_user("releases", &[], Some(wide));
         assert!(anon.can(crate::iam::S3Action::Read, "releases", "abc.zip"));
         // Other characters are literal in a pattern: the grant stays.
         assert!(anonymous_grant(&allow(), &req("GET", Some("a[1]+b.zip"), None)).is_some());

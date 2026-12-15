@@ -51,7 +51,7 @@ pub mod resource;
 pub mod spec;
 
 pub use evaluator::{evaluate, RequestInfo};
-pub use grant::{anonymous_grant, AnonymousGrant};
+pub use grant::{anonymous_grant, anonymous_principal, AnonymousGrant};
 pub use middleware::{admission_middleware, AdmissionAllowAnonymous};
 pub use resource::{BucketRules, Effect, PrefixVerdict, Refusal, ResourceRules};
 pub use spec::{AdmissionBlockSpec, AdmissionSpec, MatchSpec};

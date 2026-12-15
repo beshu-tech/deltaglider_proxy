@@ -689,6 +689,11 @@ const NO_ADMISSION_CHECK: &[(&str, &str, &str)] = &[
         "may_attempt_batch_delete",
         "a bucket-level gate; DeleteObjects asks `admission_refusal` for each key",
     ),
+    (
+        "src/api/handlers/form_post.rs",
+        "form_write_allowed",
+        "a pure IAM predicate of the form key; its callers are in ASKED_BY_CALLER or ask `refusal`",
+    ),
 ];
 
 /// Functions that take the admission answer from their caller: every
@@ -706,9 +711,19 @@ const ASKED_BY_CALLER: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The IAM checks of [`unasked_functions`]: [`IAM_CHECKS`] and the form
+/// write check (`form_post::form_write_allowed`), which the trace also asks.
+const RESOURCE_CHECKS: [&str; 5] = [
+    IAM_CHECKS[0],
+    IAM_CHECKS[1],
+    IAM_CHECKS[2],
+    IAM_CHECKS[3],
+    "form_write_allowed",
+];
+
 /// The functions of `src` that call an IAM check and no admission check.
 fn unasked_functions(src: &crate::source_scan::ast::Source) -> Vec<String> {
-    let callers: std::collections::BTreeSet<usize> = IAM_CHECKS
+    let callers: std::collections::BTreeSet<usize> = RESOURCE_CHECKS
         .iter()
         .flat_map(|name| src.prod.calls_named(name).map(|c| c.func))
         .collect();
@@ -1011,7 +1026,7 @@ const OTHER_DECISION_CALLERS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/api/handlers/form_post.rs",
-        "authenticate_form_post",
+        "form_write_allowed",
         "the key of a form POST is in the body; the request line names only the bucket",
     ),
     (

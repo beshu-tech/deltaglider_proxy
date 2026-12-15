@@ -73,24 +73,16 @@ pub async fn admission_middleware(mut request: Request<Body>, next: Next) -> Res
     };
 
     let owned = extract_request_info(&request);
-    let decision = super::evaluator::evaluate(&chain, &owned.as_ref());
-    let grant = super::anonymous_grant(&decision, &owned.as_ref());
-    // Resources the request touches beyond its request line (a copy source,
-    // each key of a batch delete, every listed key) are checked against the
-    // same chain by the points that authorize them.
-    let resource_rules = super::ResourceRules::new(
-        chain.clone(),
-        &owned.method,
-        owned.source_ip,
-        owned.authenticated,
-    );
+    let Admission {
+        decision,
+        grant,
+        rules: resource_rules,
+    } = admit(&chain, &owned);
 
     match decision {
         Decision::AllowAnonymous { matched } => {
             if let Some(rules) = resource_rules {
-                request
-                    .extensions_mut()
-                    .insert(rules.admitted_anonymously_by(&matched));
+                request.extensions_mut().insert(rules);
             }
             request.extensions_mut().insert(AdmissionAllowAnonymous {
                 bucket: owned.bucket.clone(),
@@ -142,7 +134,7 @@ pub async fn admission_middleware(mut request: Request<Body>, next: Next) -> Res
             status,
             message,
         } => {
-            let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            let code = reject_status(status);
             tracing::warn!(
                 target: "deltaglider_proxy::admission",
                 block = %matched,
@@ -183,26 +175,72 @@ pub async fn admission_middleware(mut request: Request<Body>, next: Next) -> Res
 /// `DGP_TRUSTED_PROXY_CIDRS`. Admission's policy on missing IP is
 /// documented on [`RequestInfo::source_ip`]: fail-closed.
 fn extract_request_info(request: &Request<Body>) -> OwnedRequestInfo {
-    let query_string = request.uri().query().unwrap_or("");
-    let authenticated =
-        request.headers().contains_key("authorization") || has_presigned_query_params(query_string);
-
-    // Behind a listed proxy the client is the XFF hop the proxy saw (S13).
-    // Without a CIDR list the first XFF element is client-written, so a
-    // forged header would escape a `source_ip` deny: use the peer then.
+    // Behind a listed proxy the client is the XFF hop the proxy saw (S13);
+    // without a CIDR list the XFF is client-written, so the peer is used.
     let peer_ip = request
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|ci| ci.0.ip());
     let source_ip = crate::rate_limiter::extract_client_ip_with_peer(request.headers(), peer_ip);
-
-    OwnedRequestInfo::from_raw(
-        request.method().as_str(),
-        request.uri().path(),
-        query_string,
-        authenticated,
+    request_info(
+        request.method(),
+        request.uri(),
+        request.headers(),
         source_ip,
     )
+}
+
+/// Pure: the status of a `reject` block's answer.
+pub(crate) fn reject_status(status: u16) -> StatusCode {
+    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// Pure: what admission reads of a request whose client address is `source_ip`.
+pub(crate) fn request_info(
+    method: &axum::http::Method,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+    source_ip: Option<std::net::IpAddr>,
+) -> OwnedRequestInfo {
+    let query_string = uri.query().unwrap_or("");
+    OwnedRequestInfo::from_raw(
+        method.as_str(),
+        uri.path(),
+        query_string,
+        carries_credentials(headers, query_string),
+        source_ip,
+    )
+}
+
+/// The admission verdict of one request.
+pub(crate) struct Admission {
+    pub(crate) decision: Decision,
+    /// What an `allow-anonymous` decision grants (`anonymous_grant`).
+    pub(crate) grant: Option<super::AnonymousGrant>,
+    /// The rules of the resources beyond the request line (copy source, batch
+    /// delete keys, listed keys); for an anonymous request, of its block.
+    pub(crate) rules: Option<super::ResourceRules>,
+}
+
+/// Pure: THE admission verdict; the middleware and the admin trace call it.
+pub(crate) fn admit(chain: &std::sync::Arc<AdmissionChain>, owned: &OwnedRequestInfo) -> Admission {
+    let decision = super::evaluator::evaluate(chain, &owned.as_ref());
+    let grant = super::anonymous_grant(&decision, &owned.as_ref());
+    let rules = super::ResourceRules::new(
+        chain.clone(),
+        &owned.method,
+        owned.source_ip,
+        owned.authenticated,
+    )
+    .map(|rules| match &decision {
+        Decision::AllowAnonymous { matched } => rules.admitted_anonymously_by(matched),
+        _ => rules,
+    });
+    Admission {
+        decision,
+        grant,
+        rules,
+    }
 }
 
 /// Owned version of `RequestInfo` that carries its own strings so the
@@ -291,6 +329,12 @@ impl OwnedRequestInfo {
 }
 
 use crate::api::request_target::RequestTarget;
+
+/// Pure: whether admission sees the request as signed: an `Authorization`
+/// header or a presigned query. Not verified: admission runs before SigV4.
+pub(crate) fn carries_credentials(headers: &axum::http::HeaderMap, query: &str) -> bool {
+    headers.contains_key("authorization") || has_presigned_query_params(query)
+}
 
 /// Whether s3s treats the query as SigV4-presigned
 /// (`RequestTarget::is_presigned_v4`: `X-Amz-Signature`, name decoded,

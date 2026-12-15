@@ -18,7 +18,7 @@ pub mod s3_router;
 pub mod s3s_hooks;
 
 #[cfg(test)]
-mod s3s_contract_tests;
+pub(crate) mod s3s_contract_tests;
 #[cfg(test)]
 mod write_admission_tests;
 

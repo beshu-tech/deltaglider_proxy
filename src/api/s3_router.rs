@@ -396,6 +396,44 @@ pub struct RouterDeps<'a> {
     pub shared_config: &'a crate::config::SharedConfig,
 }
 
+/// A request shape the router answers before s3s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Interception {
+    /// A browser form upload into this bucket: the form handler serves it.
+    FormUpload(String),
+    /// Any other `multipart/form-data` POST: 400 InvalidRequest.
+    MultipartRefused,
+    /// `HEAD /`: the connection probe, 200.
+    HeadProbe,
+}
+
+/// Pure: the interception of a request, in the router's layer order.
+pub(crate) fn interception(
+    method: &axum::http::Method,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+) -> Option<Interception> {
+    use crate::api::handlers::form_post::{form_post_bucket, is_multipart_post};
+    if let Some(bucket) = form_post_bucket(method, uri, headers) {
+        return Some(Interception::FormUpload(bucket));
+    }
+    if is_multipart_post(method, headers) {
+        return Some(Interception::MultipartRefused);
+    }
+    // Wider than the SigV4 probe pass (`is_head_probe`): an empty path is the root too.
+    let root = uri.path() == "/" || uri.path().is_empty();
+    (method == axum::http::Method::HEAD && root).then_some(Interception::HeadProbe)
+}
+
+/// The answer to a multipart POST that is no browser form upload.
+pub(crate) fn multipart_refusal() -> crate::api::S3Error {
+    crate::api::S3Error::InvalidRequest(
+        "A multipart/form-data POST is served only as a browser form upload: \
+         POST /<bucket> with no query string and no Authorization header"
+            .into(),
+    )
+}
+
 /// [`build_s3_router`] with the `S3` impl and the s3s access hook given
 /// (the contract test records through them).
 pub fn build_s3_router_with<S, A>(deps: RouterDeps<'_>, s3: S, access: A) -> Router
@@ -532,28 +570,19 @@ where
         request: axum::http::Request<axum::body::Body>,
         next: axum::middleware::Next,
     ) -> axum::response::Response {
-        use crate::api::handlers::form_post::{
-            form_post_bucket, handle_form_post_upload, is_multipart_post,
-        };
+        use crate::api::handlers::form_post::handle_form_post_upload;
         use axum::response::IntoResponse;
 
         // THE form-POST predicate, shared with the SigV4 deferral: `POST
         // /<bucket>`, multipart/form-data, no query, no Authorization,
         // bucket decoded as s3s and admission decode it. Every other POST
         // (`?delete`, CreateMultipartUpload, `//bucket`) goes to s3s.
-        let Some(bucket) = form_post_bucket(request.method(), request.uri(), request.headers())
-        else {
+        let bucket = match interception(request.method(), request.uri(), request.headers()) {
+            Some(Interception::FormUpload(bucket)) => bucket,
             // Any other multipart/form-data POST would reach s3s, which
             // buffers its file in memory before it refuses it.
-            if is_multipart_post(request.method(), request.headers()) {
-                return crate::api::S3Error::InvalidRequest(
-                    "A multipart/form-data POST is served only as a browser form upload: \
-                     POST /<bucket> with no query string and no Authorization header"
-                        .into(),
-                )
-                .into_response();
-            }
-            return next.run(request).await;
+            Some(Interception::MultipartRefused) => return multipart_refusal().into_response(),
+            Some(Interception::HeadProbe) | None => return next.run(request).await,
         };
 
         // Pull iam_state from extensions (inserted as a layer below).
@@ -668,8 +697,9 @@ where
         request: axum::http::Request<axum::body::Body>,
         next: axum::middleware::Next,
     ) -> axum::response::Response {
-        let is_root = request.uri().path() == "/" || request.uri().path().is_empty();
-        if request.method() == axum::http::Method::HEAD && is_root {
+        if interception(request.method(), request.uri(), request.headers())
+            == Some(Interception::HeadProbe)
+        {
             return head_root().await;
         }
         next.run(request).await

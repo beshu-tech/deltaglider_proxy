@@ -76,6 +76,46 @@ pub(crate) fn anonymous_may_run(op: &str) -> bool {
     ANONYMOUS_OPS.contains(&op)
 }
 
+/// The access hook's answer, after the body-size check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HookVerdict {
+    /// The key id has no principal: SignatureDoesNotMatch.
+    Unresolved,
+    /// `$anonymous` asked for an operation it may not run: AccessDenied.
+    AnonymousOperation,
+    /// s3s verified another identity than the one resolved: SignatureDoesNotMatch.
+    Mismatch,
+    /// The recorded IAM verdict refuses: AccessDenied.
+    Denied,
+    /// The post-verification gates decide.
+    Gates,
+}
+
+/// Pure: THE order of the access hook. The IAM verdict is answered only
+/// after the identity is bound to the key s3s verified.
+pub(crate) fn hook_verdict(
+    op: &str,
+    unresolved: bool,
+    resolved: Option<&crate::iam::AuthenticatedUser>,
+    verified: Option<&str>,
+    denied: bool,
+) -> HookVerdict {
+    if unresolved {
+        return HookVerdict::Unresolved;
+    }
+    if resolved.is_some_and(|u| u.is_anonymous()) && !anonymous_may_run(op) {
+        return HookVerdict::AnonymousOperation;
+    }
+    if !crate::api::auth::resolved_identity_is_verified(resolved, verified) {
+        return HookVerdict::Mismatch;
+    }
+    if denied {
+        HookVerdict::Denied
+    } else {
+        HookVerdict::Gates
+    }
+}
+
 /// s3s access hook: refuses a request unless s3s verified the identity the
 /// SigV4 middleware resolved, then answers the authorization verdict that
 /// the IAM middleware recorded, then runs the post-verification gates.
@@ -99,80 +139,87 @@ impl S3Access for VerifiedIdentityS3sAccess {
         )?;
         let verified = cx.credentials().map(|c| c.access_key.clone());
         let resolved = crate::iam::request_principal(cx.extensions_mut()).cloned();
-        // No principal for the key id: s3s could verify only another identity.
-        if cx
+        let unresolved = cx
             .extensions_mut()
             .get::<crate::api::auth::UnresolvedCredential>()
-            .is_some()
-        {
-            return Err(s3s::s3_error!(SignatureDoesNotMatch));
-        }
-        if resolved.as_deref().is_some_and(|u| u.is_anonymous())
-            && !anonymous_may_run(cx.s3_op().name())
-        {
-            tracing::warn!(
-                "SECURITY | event=anonymous_operation_refused | op={}",
-                cx.s3_op().name()
-            );
-            return Err(s3s::s3_error!(AccessDenied));
-        }
-        if crate::api::auth::resolved_identity_is_verified(resolved.as_deref(), verified.as_deref())
-        {
-            // Only a real verified credential counts as an auth success
-            // for the brute-force limiter; anonymous/open requests don't.
-            if verified.is_some() {
-                if let Some(outcome) = cx.extensions_mut().get::<crate::api::auth::AuthOutcome>() {
-                    outcome.mark_verified();
-                    if resolved.as_deref().is_some_and(|u| !u.is_anonymous()) {
-                        outcome.mark_identified();
+            .is_some();
+        let denied = cx
+            .extensions_mut()
+            .get::<crate::iam::middleware::AuthzDenied>()
+            .cloned();
+        let verdict = hook_verdict(
+            cx.s3_op().name(),
+            unresolved,
+            resolved.as_deref(),
+            verified.as_deref(),
+            denied.is_some(),
+        );
+        match verdict {
+            // No principal for the key id: s3s could verify only another identity.
+            HookVerdict::Unresolved => Err(s3s::s3_error!(SignatureDoesNotMatch)),
+            HookVerdict::AnonymousOperation => {
+                tracing::warn!(
+                    "SECURITY | event=anonymous_operation_refused | op={}",
+                    cx.s3_op().name()
+                );
+                Err(s3s::s3_error!(AccessDenied))
+            }
+            HookVerdict::Mismatch => {
+                // s3s verified another identity than the one we resolved.
+                tracing::warn!(
+                    "SECURITY | event=identity_mismatch | resolved={} | verified={}",
+                    resolved
+                        .as_ref()
+                        .map(|u| u.access_key_id.as_str())
+                        .unwrap_or(""),
+                    verified.as_deref().unwrap_or("<none>")
+                );
+                Err(s3s::s3_error!(SignatureDoesNotMatch))
+            }
+            HookVerdict::Denied | HookVerdict::Gates => {
+                // Only a real verified credential counts as an auth success
+                // for the brute-force limiter; anonymous/open requests don't.
+                if verified.is_some() {
+                    if let Some(outcome) =
+                        cx.extensions_mut().get::<crate::api::auth::AuthOutcome>()
+                    {
+                        outcome.mark_verified();
+                        if resolved.as_deref().is_some_and(|u| !u.is_anonymous()) {
+                            outcome.mark_identified();
+                        }
                     }
                 }
+                // The IAM verdict is shown only now: the signature is verified
+                // (or the request needs none: anonymous, open access).
+                if let Some(denied) = denied {
+                    // Audit-log every IAM denial with the resolved (action,
+                    // bucket, key) the check evaluated.
+                    crate::audit::audit_log(
+                        "access_denied",
+                        &denied.user,
+                        &format!("{:?}", denied.action),
+                        cx.headers(),
+                        &denied.bucket,
+                        &denied.key,
+                    );
+                    return Err(s3s::s3_error!(AccessDenied));
+                }
+                // The maintenance + backend-health gates run HERE, after s3s
+                // verified the signature: their 503 names a busy bucket or a
+                // backend's state, which a forged signature must not learn.
+                let (method, path) = (cx.method().clone(), cx.uri().path().to_owned());
+                let query = cx.uri().query().map(str::to_owned);
+                // Through the one error bridge, like the form-POST path: the
+                // client gets the gate's own message, and the response layer
+                // adds the 503's `Retry-After`.
+                crate::maintenance::gate::check_verified_request_q(
+                    cx.extensions_mut(),
+                    &method,
+                    &path,
+                    query.as_deref(),
+                )
+                .map_err(s3s::S3Error::from)
             }
-            // The IAM verdict is shown only now: the signature is verified
-            // (or the request needs none: anonymous, open access).
-            if let Some(denied) = cx
-                .extensions_mut()
-                .get::<crate::iam::middleware::AuthzDenied>()
-                .cloned()
-            {
-                // Audit-log every IAM denial with the resolved (action,
-                // bucket, key) the check evaluated.
-                crate::audit::audit_log(
-                    "access_denied",
-                    &denied.user,
-                    &format!("{:?}", denied.action),
-                    cx.headers(),
-                    &denied.bucket,
-                    &denied.key,
-                );
-                return Err(s3s::s3_error!(AccessDenied));
-            }
-            // The maintenance + backend-health gates run HERE, after s3s
-            // verified the signature: their 503 names a busy bucket or a
-            // backend's state, which a forged signature must not learn.
-            let (method, path) = (cx.method().clone(), cx.uri().path().to_owned());
-            let query = cx.uri().query().map(str::to_owned);
-            // Through the one error bridge, like the form-POST path: the
-            // client gets the gate's own message, and the response layer
-            // adds the 503's `Retry-After`.
-            crate::maintenance::gate::check_verified_request_q(
-                cx.extensions_mut(),
-                &method,
-                &path,
-                query.as_deref(),
-            )
-            .map_err(s3s::S3Error::from)
-        } else {
-            // s3s verified another identity than the one we resolved.
-            tracing::warn!(
-                "SECURITY | event=identity_mismatch | resolved={} | verified={}",
-                resolved
-                    .as_ref()
-                    .map(|u| u.access_key_id.as_str())
-                    .unwrap_or(""),
-                verified.as_deref().unwrap_or("<none>")
-            );
-            Err(s3s::s3_error!(SignatureDoesNotMatch))
         }
     }
 }
@@ -291,11 +338,56 @@ mod tests {
             .find("resolved_identity_is_verified(resolved")
             .expect("the identity check");
         let verdict = text
-            .find("AuthzDenied>()")
-            .expect("the recorded verdict is read");
+            .find("HookVerdict::Denied\n")
+            .expect("the recorded verdict is answered");
         assert!(
             verified < verdict,
             "the verdict is answered before the identity check"
+        );
+    }
+
+    /// The identity binding wins over the recorded verdict, and the
+    /// anonymous operation check wins over both.
+    #[test]
+    fn hook_verdict_truth_table() {
+        let alice = crate::iam::AuthenticatedUser::new("alice", "AKALICE".to_string(), vec![]);
+        let anon = crate::iam::AuthenticatedUser::new(
+            crate::iam::types::ANONYMOUS_USER_NAME,
+            String::new(),
+            vec![],
+        );
+        let v = hook_verdict;
+        assert_eq!(
+            v("GetObject", true, Some(&alice), Some("AKALICE"), true),
+            HookVerdict::Unresolved
+        );
+        assert_eq!(
+            v("HeadBucket", false, Some(&anon), None, true),
+            HookVerdict::AnonymousOperation
+        );
+        assert_eq!(
+            v("GetObject", false, Some(&anon), None, true),
+            HookVerdict::Denied
+        );
+        assert_eq!(
+            v("GetObject", false, Some(&alice), Some("AKBOB"), true),
+            HookVerdict::Mismatch
+        );
+        assert_eq!(
+            v("GetObject", false, Some(&alice), None, true),
+            HookVerdict::Mismatch
+        );
+        assert_eq!(
+            v("GetObject", false, Some(&alice), Some("AKALICE"), true),
+            HookVerdict::Denied
+        );
+        assert_eq!(
+            v("GetObject", false, Some(&alice), Some("AKALICE"), false),
+            HookVerdict::Gates
+        );
+        assert_eq!(
+            v("PutObject", false, None, Some("AKX"), false),
+            HookVerdict::Gates
         );
     }
 

@@ -17,7 +17,7 @@
 
 use super::request_target::RequestTarget;
 use super::S3Error;
-use crate::iam::{AuthenticatedUser, IamState, Permission, SharedIamState};
+use crate::iam::{AuthenticatedUser, IamState, SharedIamState};
 use crate::metrics::Metrics;
 use crate::rate_limiter::{self, RateLimiter};
 use axum::body::Body;
@@ -109,8 +109,17 @@ enum AuthGateDecision<'a> {
 /// that no sync confirmed: `503`, retryable. The body is neutral; the
 /// override that ends the state is in the log and the documentation.
 pub(crate) fn iam_unconfirmed_response() -> axum::response::Response {
+    iam_unconfirmed().into_response()
+}
+
+/// The refusal behind [`iam_unconfirmed_response`].
+pub(crate) fn iam_unconfirmed() -> S3Error {
     S3Error::ServiceUnavailable("The credential store is not ready yet; retry later.".into())
-        .into_response()
+}
+
+/// The refusal of every request while no config DB key opens the config DB.
+pub(crate) fn config_db_locked() -> S3Error {
+    crate::api::S3Error::ServiceUnavailable(CONFIG_DB_LOCKED_MESSAGE.into())
 }
 
 /// Fold the config-DB lock flag + [`IamState`] into a single exhaustive auth
@@ -124,6 +133,140 @@ fn classify_auth_gate(locked: bool, iam_state: &IamState) -> AuthGateDecision<'_
         IamState::Disabled => AuthGateDecision::Open,
         IamState::Legacy(auth) => AuthGateDecision::Bootstrap(auth),
         IamState::Iam(index) => AuthGateDecision::Iam(index),
+    }
+}
+
+/// Where the SigV4 middleware sends a request, in its order. Pure: the
+/// middleware and the admin trace both ask it.
+pub(crate) enum AuthRoute<'a> {
+    /// SigV2 credentials: 400, in every mode.
+    Sigv2Refused,
+    /// No config DB key opens the config DB: 503.
+    Locked,
+    /// Open access: passes ([`open_access_refusal`] first).
+    Open,
+    /// CORS preflight: passes with no principal.
+    Preflight,
+    /// The `HEAD /` connection probe: passes with no principal.
+    Probe,
+    /// Admission admitted it anonymously: the `$anonymous` principal.
+    Anonymous,
+    /// A browser form upload: the form handler checks its signature.
+    FormPost,
+    /// Everything else needs a SigV4 credential of this store.
+    Credential(SignerStore<'a>),
+}
+
+/// The credential store of an authenticated mode.
+#[derive(Clone, Copy)]
+pub(crate) enum SignerStore<'a> {
+    Bootstrap(&'a crate::iam::AuthConfig),
+    Iam(&'a crate::iam::IamIndex),
+}
+
+/// Pure: the credential store of `iam_state`; `None` in open access. The
+/// caller checks the IAM gate (`credential_view`) before it reads a user.
+pub(crate) fn signer_store(iam_state: &IamState) -> Option<SignerStore<'_>> {
+    match classify_auth_gate(false, iam_state) {
+        AuthGateDecision::Bootstrap(auth) => Some(SignerStore::Bootstrap(auth)),
+        AuthGateDecision::Iam(index) => Some(SignerStore::Iam(index)),
+        AuthGateDecision::Locked | AuthGateDecision::Open => None,
+    }
+}
+
+/// Pure: the route of a request. `anonymous_admitted`: admission planted the
+/// allow-anonymous marker and the public-prefix snapshot is there.
+pub(crate) fn auth_route<'a>(
+    method: &axum::http::Method,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+    locked: bool,
+    iam_state: &'a IamState,
+    anonymous_admitted: bool,
+) -> AuthRoute<'a> {
+    if carries_sigv2_credentials(headers, uri.query().unwrap_or("")) {
+        return AuthRoute::Sigv2Refused;
+    }
+    if matches!(
+        classify_auth_gate(locked, iam_state),
+        AuthGateDecision::Locked
+    ) {
+        return AuthRoute::Locked;
+    }
+    let Some(store) = signer_store(iam_state) else {
+        return AuthRoute::Open;
+    };
+    if method == axum::http::Method::OPTIONS {
+        AuthRoute::Preflight
+    } else if is_head_probe(method, uri.path()) {
+        AuthRoute::Probe
+    } else if anonymous_admitted {
+        AuthRoute::Anonymous
+    } else if crate::api::handlers::form_post::form_post_bucket(method, uri, headers).is_some() {
+        AuthRoute::FormPost
+    } else {
+        AuthRoute::Credential(store)
+    }
+}
+
+/// Pure: the `HEAD /` connection probe (Cyberduck and others); real S3 answers 200.
+pub(crate) fn is_head_probe(method: &axum::http::Method, path: &str) -> bool {
+    method == axum::http::Method::HEAD && path == "/"
+}
+
+/// The refusal of SigV2 credentials.
+pub(crate) fn sigv2_refusal() -> S3Error {
+    S3Error::InvalidArgument(
+        "AWS Signature Version 2 is not supported; sign requests with AWS Signature Version 4"
+            .into(),
+    )
+}
+
+/// Pure: the one check of open access: the 7-day cap on a presigned query,
+/// the same in every mode (the docs promise it).
+pub(crate) fn open_access_refusal(uri: &axum::http::Uri) -> Option<S3Error> {
+    if !has_presigned_query_params(uri.query()?) {
+        return None;
+    }
+    let target = RequestTarget::from_uri(uri).ok()?;
+    let expires = target.query_value("X-Amz-Expires").unwrap_or_default();
+    parse_presigned_expires(expires)
+        .err()
+        .map(S3Error::InvalidArgument)
+}
+
+/// Pure: the principal of an access key id in `store`, or the audit label
+/// of why it has none (`invalid_access_key`, `user_disabled`).
+pub(crate) fn resolve_signer(
+    store: SignerStore<'_>,
+    access_key: &str,
+) -> Result<Arc<AuthenticatedUser>, &'static str> {
+    match store {
+        SignerStore::Bootstrap(auth) => {
+            // Constant-time compare via fixed-length hashes: no length or
+            // prefix oracle on the bootstrap key.
+            if crate::security::secret_eq(access_key.as_bytes(), auth.access_key_id.as_bytes()) {
+                Ok(AuthenticatedUser::bootstrap_shared(&auth.access_key_id))
+            } else {
+                debug!("SigV4: access key mismatch (legacy mode)");
+                Err("invalid_access_key")
+            }
+        }
+        SignerStore::Iam(index) => match index.resolve(access_key) {
+            crate::iam::PrincipalLookup::Unknown => {
+                debug!(
+                    "SigV4: {}",
+                    crate::security::unknown_access_key_label(access_key)
+                );
+                Err("invalid_access_key")
+            }
+            crate::iam::PrincipalLookup::Disabled(user) => {
+                debug!("SigV4: user '{}' is disabled", user.name);
+                Err("user_disabled")
+            }
+            // The index's shared principal: an `Arc` clone, no copy.
+            crate::iam::PrincipalLookup::Enabled(principal) => Ok(principal.clone()),
+        },
     }
 }
 
@@ -495,82 +638,6 @@ impl SignedPayloadHash {
     }
 }
 
-/// Build an anonymous `AuthenticatedUser` with read+list permissions scoped
-/// to the given public prefixes, plus `grant` (an admission block's
-/// read-class grant). Used for unauthenticated public access.
-pub(crate) fn build_anonymous_user(
-    bucket: &str,
-    public_prefixes: &[String],
-    grant: Option<Permission>,
-) -> AuthenticatedUser {
-    let mut permissions = Vec::new();
-
-    for prefix in public_prefixes {
-        // Read permission: scoped to bucket/prefix*
-        let read_perm = Permission {
-            id: 0,
-            effect: "Allow".into(),
-            actions: vec!["read".into()],
-            resources: vec![format!("{}/{}*", bucket, prefix)],
-            conditions: None,
-        };
-        permissions.push(read_perm);
-
-        // List permission — three shapes:
-        //
-        // 1. `public_prefixes: [""]` (entire bucket public, `public: true`
-        //    shorthand). The middleware doesn't set an `s3:prefix`
-        //    context key when the LIST request omits a prefix, so a
-        //    StringLike condition evaluates as "key missing" and denies.
-        //    We emit an unconditional list Allow in that case —
-        //    everything in the bucket is public by definition.
-        //
-        // 2. `public_prefixes: ["x/"]` (slash-terminated, the canonical
-        //    form). Emit `StringLike: { s3:prefix: ["x", "x/*"] }` so
-        //    both `aws s3 ls s3://b/x` (no slash) and `aws s3 ls
-        //    s3://b/x/` work. False-parent strings like `x-other` are
-        //    denied because StringLike is anchored glob matching.
-        //
-        // 3. `public_prefixes: ["x"]` (non-slash-terminated, loose form).
-        //    Preserve the old single-pattern behaviour — the operator
-        //    explicitly asked for a loose prefix and splitting would
-        //    change semantics.
-        let list_perm = if prefix.is_empty() {
-            Permission {
-                id: 0,
-                effect: "Allow".into(),
-                actions: vec!["list".into()],
-                resources: vec![format!("{}/*", bucket)],
-                conditions: None,
-            }
-        } else {
-            let s3_prefix_patterns: Vec<String> = if prefix.ends_with('/') {
-                let bare = prefix.trim_end_matches('/').to_string();
-                vec![bare, format!("{prefix}*")]
-            } else {
-                vec![format!("{prefix}*")]
-            };
-            Permission {
-                id: 0,
-                effect: "Allow".into(),
-                actions: vec!["list".into()],
-                resources: vec![format!("{}/*", bucket)],
-                conditions: Some(serde_json::json!({
-                    "StringLike": { "s3:prefix": s3_prefix_patterns }
-                })),
-            }
-        };
-        permissions.push(list_perm);
-    }
-    permissions.extend(grant);
-
-    AuthenticatedUser::new(
-        crate::iam::types::ANONYMOUS_USER_NAME,
-        String::new(),
-        permissions,
-    )
-}
-
 /// Request-extension marker: the access key id of this request has no
 /// principal (unknown or disabled). s3s fails its signature against a secret
 /// nobody has; the access hook refuses the request even if s3s verified it
@@ -591,30 +658,41 @@ pub struct PresignedRequest;
 /// PAYLOAD HASH (`SignedPayloadHash` for the H1 body-integrity check). The
 /// canonical-request material (scope, signed-headers, date, canonical query)
 /// is gone — s3s reconstructs and verifies the signature itself.
-struct SigV4Params {
-    access_key: String,
+pub(crate) struct SigV4Params {
+    pub(crate) access_key: String,
     signature: String,
     payload_hash: String,
 }
 
 impl SigV4Params {
+    /// The SigV4 parameters of a request: the presigned query, else the
+    /// `Authorization` header. The error carries its audit label.
+    pub(crate) fn of_request(
+        uri: &axum::http::Uri,
+        headers: &axum::http::HeaderMap,
+    ) -> Result<Self, (S3Error, &'static str)> {
+        if has_presigned_query_params(uri.query().unwrap_or("")) {
+            Self::from_query(uri, headers).map_err(|e| (e, "invalid_presigned"))
+        } else {
+            Self::from_headers(headers).map_err(|e| (e, "missing_header"))
+        }
+    }
+
     /// Extract SigV4 parameters from the Authorization header path.
-    #[allow(clippy::result_large_err)]
-    fn from_headers(request: &Request<Body>) -> Result<Self, Response> {
-        let auth_header = match request.headers().get("authorization") {
+    fn from_headers(headers: &axum::http::HeaderMap) -> Result<Self, S3Error> {
+        let auth_header = match headers.get("authorization") {
             Some(v) => match v.to_str() {
                 Ok(s) => s.to_string(),
                 Err(_) => {
                     warn!("SigV4: invalid Authorization header encoding");
                     return Err(S3Error::InvalidArgument(
                         "Invalid Authorization header encoding".to_string(),
-                    )
-                    .into_response());
+                    ));
                 }
             },
             None => {
                 debug!("SigV4: no Authorization header, rejecting");
-                return Err(S3Error::AccessDenied.into_response());
+                return Err(S3Error::AccessDenied);
             }
         };
 
@@ -624,15 +702,13 @@ impl SigV4Params {
                 warn!("SigV4: failed to parse Authorization header");
                 return Err(S3Error::InvalidArgument(
                     "Invalid Authorization header format".to_string(),
-                )
-                .into_response());
+                ));
             }
         };
 
-        refuse_unsigned_amz_headers(&parsed.signed_headers, request)?;
+        refuse_unsigned_amz_headers(&parsed.signed_headers, headers)?;
 
-        let payload_hash = request
-            .headers()
+        let payload_hash = headers
             .get("x-amz-content-sha256")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("UNSIGNED-PAYLOAD")
@@ -646,11 +722,9 @@ impl SigV4Params {
     }
 
     /// Extract SigV4 parameters from presigned URL query params.
-    #[allow(clippy::result_large_err)]
-    fn from_query(request: &Request<Body>) -> Result<Self, Response> {
-        let target = RequestTarget::from_uri(request.uri()).map_err(|_| {
-            S3Error::InvalidArgument("Invalid URI encoding".to_string()).into_response()
-        })?;
+    fn from_query(uri: &axum::http::Uri, headers: &axum::http::HeaderMap) -> Result<Self, S3Error> {
+        let target = RequestTarget::from_uri(uri)
+            .map_err(|_| S3Error::InvalidArgument("Invalid URI encoding".to_string()))?;
         let param = |name: &str| target.query_value(name).unwrap_or_default().to_string();
 
         let credential = param("X-Amz-Credential");
@@ -658,11 +732,11 @@ impl SigV4Params {
         let amz_date = param("X-Amz-Date");
         let expires = param("X-Amz-Expires");
 
-        refuse_unsigned_amz_headers(&param("X-Amz-SignedHeaders"), request)?;
+        refuse_unsigned_amz_headers(&param("X-Amz-SignedHeaders"), headers)?;
 
         if credential.is_empty() || signature.is_empty() {
             debug!("SigV4 presigned: missing credential or signature");
-            return Err(S3Error::AccessDenied.into_response());
+            return Err(S3Error::AccessDenied);
         }
 
         // Parse credential: AKID/date/region/service/aws4_request
@@ -670,7 +744,7 @@ impl SigV4Params {
             Some(pair) => pair,
             None => {
                 warn!("SigV4 presigned: invalid credential format");
-                return Err(S3Error::AccessDenied.into_response());
+                return Err(S3Error::AccessDenied);
             }
         };
 
@@ -681,22 +755,21 @@ impl SigV4Params {
                 "SigV4 presigned: malformed credential scope: {}",
                 credential_scope
             );
-            return Err(
-                S3Error::InvalidArgument("Invalid credential scope format".into()).into_response(),
-            );
+            return Err(S3Error::InvalidArgument(
+                "Invalid credential scope format".into(),
+            ));
         }
 
         // Check expiration — hard-fail on parse errors and out-of-range values.
         let expires_secs = parse_presigned_expires(&expires).map_err(|e| {
             warn!("SigV4 presigned: refused X-Amz-Expires {:?}: {e}", expires);
-            S3Error::InvalidArgument(e).into_response()
+            S3Error::InvalidArgument(e)
         })?;
 
         let request_time = chrono::NaiveDateTime::parse_from_str(&amz_date, "%Y%m%dT%H%M%SZ")
             .map_err(|_| {
                 warn!("SigV4 presigned: unparseable X-Amz-Date: {:?}", amz_date);
                 S3Error::InvalidArgument(format!("Invalid X-Amz-Date: {}", amz_date))
-                    .into_response()
             })?;
 
         let request_utc = request_time.and_utc();
@@ -710,18 +783,18 @@ impl SigV4Params {
                 "SigV4 presigned: X-Amz-Date {} is too far in the future (limit: {} seconds ahead)",
                 amz_date, MAX_PRESIGNED_EXPIRY
             );
-            return Err(S3Error::RequestTimeTooSkewed.into_response());
+            return Err(S3Error::RequestTimeTooSkewed);
         }
 
         // In range by the checks above; `checked_` so no date near chrono's
         // limits can panic here.
         let Some(expiry) = request_utc.checked_add_signed(chrono::Duration::seconds(expires_secs))
         else {
-            return Err(S3Error::AccessDenied.into_response());
+            return Err(S3Error::AccessDenied);
         };
         if now > expiry {
             debug!("SigV4 presigned: URL expired (expired at {})", expiry);
-            return Err(S3Error::AccessDenied.into_response());
+            return Err(S3Error::AccessDenied);
         }
 
         Ok(SigV4Params {
@@ -741,13 +814,11 @@ pub(crate) const UNSIGNED_AMZ_EXEMPT: [&str; 1] = ["x-amz-cf-id"];
 /// (`X-Amz-SignedHeaders`, or `SignedHeaders=` of the `Authorization`
 /// header) does not name: 403 AccessDenied, as AWS does. THE rule of
 /// presigned and header auth; it does not depend on which key signed.
-#[allow(clippy::result_large_err)]
 fn refuse_unsigned_amz_headers(
     signed_headers: &str,
-    request: &Request<Body>,
-) -> Result<(), Response> {
-    let unsigned =
-        unsigned_amz_headers(signed_headers, request.headers().keys().map(|k| k.as_str()));
+    headers: &axum::http::HeaderMap,
+) -> Result<(), S3Error> {
+    let unsigned = unsigned_amz_headers(signed_headers, headers.keys().map(|k| k.as_str()));
     if unsigned.is_empty() {
         return Ok(());
     }
@@ -755,8 +826,7 @@ fn refuse_unsigned_amz_headers(
     Err(S3Error::AccessDeniedReason(format!(
         "There were headers present in the request which were not signed: {}",
         unsigned.join(", ")
-    ))
-    .into_response())
+    )))
 }
 
 /// The `x-amz-*` headers of a request that its signed-header list does not
@@ -842,12 +912,7 @@ pub(crate) fn has_presigned_query_params(query: &str) -> bool {
 /// before s3s, `(access key, signature)`.
 #[doc(hidden)]
 pub fn fuzz_sigv4_identity(request: &Request<Body>) -> Option<(String, String)> {
-    let params = if has_presigned_query_params(request.uri().query().unwrap_or("")) {
-        SigV4Params::from_query(request)
-    } else {
-        SigV4Params::from_headers(request)
-    }
-    .ok()?;
+    let params = SigV4Params::of_request(request.uri(), request.headers()).ok()?;
     Some((params.access_key, params.signature))
 }
 
@@ -878,19 +943,64 @@ pub async fn sigv4_auth_middleware(
         |w| w.0,
     );
 
-    // SigV2 is not supported, in any auth mode and on any path.
-    if carries_sigv2_credentials(request.headers(), request.uri().query().unwrap_or("")) {
-        warn!("SigV2 credentials refused: only AWS Signature Version 4 is supported");
-        if let Some(m) = &metrics {
-            m.auth_failures_total
-                .with_label_values(&["sigv2_unsupported"])
-                .inc();
+    // Fold the config-DB lock flag + IamState into ONE exhaustive auth
+    // decision. The lock is a first-class route (not a pre-match `if`), so a
+    // router-layer reorder can never silently un-lock the server. The
+    // `ConfigDbMismatchGuard` marker is injected by `build_s3_router` when no
+    // config DB key decrypts the config DB. A missing IAM extension (a
+    // router built without it) fails closed: deny all.
+    let config_db_key_mismatch = request
+        .extensions()
+        .get::<crate::api::ConfigDbMismatchGuard>()
+        .is_some();
+    let deny_all = IamState::deny_all();
+    let iam_state = iam_snapshot.as_deref().unwrap_or(&deny_all);
+    let anonymous_admitted = request
+        .extensions()
+        .get::<crate::admission::AdmissionAllowAnonymous>()
+        .is_some()
+        && request
+            .extensions()
+            .get::<crate::bucket_policy::SharedPublicPrefixSnapshot>()
+            .is_some();
+    let route = auth_route(
+        request.method(),
+        request.uri(),
+        request.headers(),
+        config_db_key_mismatch,
+        iam_state,
+        anonymous_admitted,
+    );
+    match route {
+        // SigV2 is not supported, in any auth mode and on any path.
+        AuthRoute::Sigv2Refused => {
+            warn!("SigV2 credentials refused: only AWS Signature Version 4 is supported");
+            if let Some(m) = &metrics {
+                m.auth_failures_total
+                    .with_label_values(&["sigv2_unsupported"])
+                    .inc();
+            }
+            return Err(sigv2_refusal().into_response());
         }
-        return Err(S3Error::InvalidArgument(
-            "AWS Signature Version 2 is not supported; sign requests with AWS Signature Version 4"
-                .into(),
-        )
-        .into_response());
+        // Clear 503 with a recovery hint, NOT a misleading 500: the proxy
+        // must not serve data without working authentication.
+        AuthRoute::Locked => {
+            return Err(config_db_locked().into_response());
+        }
+        // Open access (no auth configured): pass through.
+        AuthRoute::Open => {
+            if let Some(refusal) = open_access_refusal(request.uri()) {
+                return Err(refusal.into_response());
+            }
+            return Ok(next.run(request).await);
+        }
+        // CORS preflight: browsers send OPTIONS without credentials.
+        AuthRoute::Preflight => return Ok(next.run(request).await),
+        AuthRoute::Probe => {
+            debug!("SigV4: allowing unauthenticated HEAD / (connection probe)");
+            return Ok(next.run(request).await);
+        }
+        AuthRoute::Anonymous | AuthRoute::FormPost | AuthRoute::Credential(_) => {}
     }
 
     // Extract client IP for rate limiting/session security.
@@ -1003,54 +1113,12 @@ pub async fn sigv4_auth_middleware(
         }
     };
 
-    // Fold the config-DB lock flag + IamState into ONE exhaustive auth
-    // decision. The lock is a first-class match arm (not a pre-match `if`),
-    // so a router-layer reorder can never silently un-lock the server. The
-    // `ConfigDbMismatchGuard` marker is injected by `build_s3_router` when no
-    // config DB key decrypts the config DB. A missing IAM extension (a
-    // router built without it) fails closed: deny all.
-    let config_db_key_mismatch = request
-        .extensions()
-        .get::<crate::api::ConfigDbMismatchGuard>()
-        .is_some();
-    let deny_all = IamState::deny_all();
-    let iam_state = iam_snapshot.as_deref().unwrap_or(&deny_all);
-
     // The coordination status of the process. A router built without it
     // fails CLOSED for IAM users (`credential_view_or_closed`).
     let coordination = request
         .extensions()
         .get::<crate::coordination::CoordinationStatus>()
         .cloned();
-
-    let auth_config = match classify_auth_gate(config_db_key_mismatch, iam_state) {
-        AuthGateDecision::Locked => {
-            // Clear 503 with a recovery hint — NOT a misleading 500.
-            // The proxy must not serve data without working authentication.
-            return Err(
-                crate::api::S3Error::ServiceUnavailable(CONFIG_DB_LOCKED_MESSAGE.into())
-                    .into_response(),
-            );
-        }
-        // Open access (no auth configured / no IAM extension): pass through.
-        AuthGateDecision::Open => {
-            // No credentials to check, but the 7-day cap on a presigned
-            // query is the same in every mode (the docs promise it).
-            if let Some(query) = request.uri().query() {
-                if has_presigned_query_params(query) {
-                    if let Ok(target) = RequestTarget::from_uri(request.uri()) {
-                        let expires = target.query_value("X-Amz-Expires").unwrap_or_default();
-                        if let Err(e) = parse_presigned_expires(expires) {
-                            return Err(S3Error::InvalidArgument(e).into_response());
-                        }
-                    }
-                }
-            }
-            return Ok(next.run(request).await);
-        }
-        // Auth required — fall through to signature verification below.
-        decision => decision,
-    };
 
     // Log every incoming request before auth check for debugging
     debug!(
@@ -1059,18 +1127,6 @@ pub async fn sigv4_auth_middleware(
         crate::security::redact_uri_for_log(&request.uri().to_string()),
         request.headers().contains_key("authorization")
     );
-
-    // Let CORS preflight requests through — browsers send OPTIONS without credentials
-    if request.method() == axum::http::Method::OPTIONS {
-        return Ok(next.run(request).await);
-    }
-
-    // Let HEAD / through unauthenticated — S3 clients (Cyberduck, etc.) use this as
-    // a connection probe before sending real requests. Real S3 returns 200 for HEAD /.
-    if request.method() == axum::http::Method::HEAD && request.uri().path() == "/" {
-        debug!("SigV4: allowing unauthenticated HEAD / (connection probe)");
-        return Ok(next.run(request).await);
-    }
 
     // NOTE: Status endpoints (health, stats, metrics) live under /_/ and are served
     // by the admin router, NOT the S3 router. Do NOT bypass auth for bare /health,
@@ -1084,67 +1140,64 @@ pub async fn sigv4_auth_middleware(
     // scoped `$anonymous` user here and skip signature verification.
     // Public-prefix matching logic lives in `crate::admission`; this
     // middleware is now responsible only for materialising the principal.
-    if let Some(admit) = request
-        .extensions()
-        .get::<crate::admission::AdmissionAllowAnonymous>()
-        .cloned()
-    {
-        let snapshot = request
+    if let (AuthRoute::Anonymous, Some(admit), Some(snapshot)) = (
+        &route,
+        request
+            .extensions()
+            .get::<crate::admission::AdmissionAllowAnonymous>()
+            .cloned(),
+        request
             .extensions()
             .get::<crate::bucket_policy::SharedPublicPrefixSnapshot>()
-            .map(|s| s.load_full());
-        if let Some(snapshot) = snapshot {
-            let public_prefixes = snapshot.public_prefixes_for_bucket(&admit.bucket);
-            // An operator block grants exactly this read-class request.
-            let grant = admit.grant.as_ref().and_then(|g| g.permission());
-            let anon_user = build_anonymous_user(&admit.bucket, public_prefixes, grant);
+            .map(|s| s.load_full()),
+    ) {
+        let anon_user =
+            crate::admission::anonymous_principal(&snapshot, &admit.bucket, admit.grant.as_ref());
 
-            info!(
-                "AUDIT | action=public_read | user=$anonymous | bucket={} | matched_block={} | ip={} | method={}",
-                admit.bucket,
-                admit.matched_block,
-                audit_ip,
-                request.method()
-            );
+        info!(
+            "AUDIT | action=public_read | user=$anonymous | bucket={} | matched_block={} | ip={} | method={}",
+            admit.bucket,
+            admit.matched_block,
+            audit_ip,
+            request.method()
+        );
 
-            crate::iam::insert_request_principal(request.extensions_mut(), Arc::new(anon_user));
-            return Ok(next.run(request).await);
-        }
+        crate::iam::insert_request_principal(request.extensions_mut(), Arc::new(anon_user));
+        return Ok(next.run(request).await);
     }
     // The lockouts apply AFTER the anonymous branch: a public read needs
     // no credential. They are per (client IP, access key): another key's
     // failures at the same address (every client behind a reverse proxy
     // has the proxy's address) never refuse a key.
-    let query_string = request.uri().query().unwrap_or("");
     // A browser form POST carries its signature in the policy fields; the
     // form handler checks it. One predicate decides both this deferral and
     // the router's interception (`form_post_bucket`). Its failures count
     // under one key per address (`FORM_POST_KEY`).
-    if crate::api::handlers::form_post::form_post_bucket(
-        request.method(),
-        request.uri(),
-        request.headers(),
-    )
-    .is_some()
-    {
-        // The form handler checks the signature: it answers the lockout
-        // only for a form whose signature fails (`LockedOut`).
-        if let Some(left) = lockout_left(crate::rate_limiter::FORM_POST_KEY) {
-            request.extensions_mut().insert(LockedOut(left));
+    let store = match route {
+        AuthRoute::Credential(store) => store,
+        AuthRoute::FormPost => {
+            // The form handler checks the signature: it answers the lockout
+            // only for a form whose signature fails (`LockedOut`).
+            if let Some(left) = lockout_left(crate::rate_limiter::FORM_POST_KEY) {
+                request.extensions_mut().insert(LockedOut(left));
+            }
+            debug!("SigV4: deferring POST form policy auth to object handler");
+            return Ok(next.run(request).await);
         }
-        debug!("SigV4: deferring POST form policy auth to object handler");
-        return Ok(next.run(request).await);
-    }
-    let is_presigned = has_presigned_query_params(query_string);
-    let params = if is_presigned {
-        SigV4Params::from_query(&request).inspect_err(|_| {
-            log_auth_failure("invalid_presigned");
-        })?
-    } else {
-        SigV4Params::from_headers(&request).inspect_err(|_| {
-            log_auth_failure("missing_header");
-        })?
+        // Answered above; dead by construction, and it fails safe.
+        AuthRoute::Sigv2Refused
+        | AuthRoute::Locked
+        | AuthRoute::Open
+        | AuthRoute::Preflight
+        | AuthRoute::Probe
+        | AuthRoute::Anonymous => return Err(S3Error::AccessDenied.into_response()),
     };
+    let params = SigV4Params::of_request(request.uri(), request.headers()).map_err(
+        |(refusal, reason)| {
+            log_auth_failure(reason);
+            refusal.into_response()
+        },
+    )?;
     // The lockout depends on the key id as SENT, before any lookup: it is
     // the same for a key id that exists and one that does not.
     let locked_for = lockout_left(&params.access_key);
@@ -1153,11 +1206,6 @@ pub async fn sigv4_auth_middleware(
     // secret; the answer never tells which key ids exist.
     let mut unresolved: Option<&'static str> = None;
 
-    // Look up the user's secret key and build the authenticated identity.
-    // `auth_config` is already narrowed to Bootstrap | Iam by the gate match
-    // above (Locked/Open returned early). The Locked/Open arm here is dead by
-    // construction; it fails SAFE (deny) rather than panicking on `unreachable!()`.
-    //
     // NOTE: this resolves IDENTITY only. The SIGNATURE is verified downstream by
     // s3s (`DeltaGliderS3sAuth`, startup.rs) — the sole signature authority. s3s
     // rejects a forged/absent-secret signature before any handler runs (proven:
@@ -1166,61 +1214,20 @@ pub async fn sigv4_auth_middleware(
     // that the authz middleware and handlers consume. s3s parses the request on
     // its own, so the s3s access hook (`resolved_identity_is_verified`) refuses
     // the request unless s3s verified the SAME access key resolved here.
-    let authenticated_user = match auth_config {
-        AuthGateDecision::Locked | AuthGateDecision::Open => {
-            return Err(S3Error::AccessDenied.into_response());
-        }
-        AuthGateDecision::Bootstrap(auth) => {
-            // Constant-time compare via fixed-length hashes. ct_eq
-            // requires equal-length inputs; hashing first lets us
-            // feed two `[u8; 32]` arrays into ct_eq regardless of
-            // the AKID strings' lengths, so we don't leak length /
-            // existence via timing. The IAM map path is inherently
-            // leaky on existence (DashMap shards), but the bootstrap
-            // path is hot enough to be a measurable oracle without
-            // this guard.
-            let matches = crate::security::secret_eq(
-                params.access_key.as_bytes(),
-                auth.access_key_id.as_bytes(),
-            );
-            if matches {
-                // Legacy user gets full access via wildcard permissions
-                Some(AuthenticatedUser::bootstrap_shared(&auth.access_key_id))
-            } else {
-                debug!("SigV4: access key mismatch (legacy mode)");
-                unresolved = Some("invalid_access_key");
-                None
-            }
-        }
-        AuthGateDecision::Iam(index) => {
-            // The users of the IAM database are judged only once the
-            // database is confirmed (or the operator accepted the local
-            // copy): `CoordinationStatus::credential_view`.
-            if crate::coordination::status::credential_view_or_closed(
-                coordination.as_ref(),
-                iam_state,
-            )
+    // The users of the IAM database are judged only once the database is
+    // confirmed (or the operator accepted the local copy):
+    // `CoordinationStatus::credential_view`.
+    if matches!(store, SignerStore::Iam(_))
+        && crate::coordination::status::credential_view_or_closed(coordination.as_ref(), iam_state)
             .is_err()
-            {
-                return Err(iam_unconfirmed_response());
-            }
-            match index.resolve(&params.access_key) {
-                crate::iam::PrincipalLookup::Unknown => {
-                    debug!(
-                        "SigV4: {}",
-                        crate::security::unknown_access_key_label(&params.access_key)
-                    );
-                    unresolved = Some("invalid_access_key");
-                    None
-                }
-                crate::iam::PrincipalLookup::Disabled(user) => {
-                    debug!("SigV4: user '{}' is disabled", user.name);
-                    unresolved = Some("user_disabled");
-                    None
-                }
-                // The index's shared principal: an `Arc` clone, no copy.
-                crate::iam::PrincipalLookup::Enabled(principal) => Some(principal.clone()),
-            }
+    {
+        return Err(iam_unconfirmed_response());
+    }
+    let authenticated_user = match resolve_signer(store, &params.access_key) {
+        Ok(principal) => Some(principal),
+        Err(reason) => {
+            unresolved = Some(reason);
+            None
         }
     };
     if unresolved.is_some() {
@@ -1543,7 +1550,7 @@ mod tests {
             );
             let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
             assert!(
-                SigV4Params::from_query(&request).is_err(),
+                SigV4Params::from_query(request.uri(), request.headers()).is_err(),
                 "X-Amz-Expires={expires} accepted"
             );
         }
@@ -1552,7 +1559,7 @@ mod tests {
              &X-Amz-Date={date}&X-Amz-Expires=1&X-Amz-Signature=ab"
         );
         let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
-        assert!(SigV4Params::from_query(&request).is_ok());
+        assert!(SigV4Params::from_query(request.uri(), request.headers()).is_ok());
     }
 
     /// The expiry rule is one pure function: required, numeric, 1..=604800.
@@ -1637,7 +1644,7 @@ mod tests {
     #[test]
     fn resolved_identity_must_match_verified_key() {
         let alice = AuthenticatedUser::bootstrap("AKALICE");
-        let anon = build_anonymous_user("b", &["pub/".to_string()], None);
+        let anon = crate::admission::grant::build_anonymous_user("b", &["pub/".to_string()], None);
 
         // Nothing resolved: nothing granted, allow.
         assert!(resolved_identity_is_verified(None, None));
@@ -1917,7 +1924,11 @@ mod tests {
 
     fn allow_anon_list(public_prefix: &str, requested_prefix: &str) -> bool {
         use iam_rs::Context;
-        let user = build_anonymous_user("beshu", &[public_prefix.to_string()], None);
+        let user = crate::admission::grant::build_anonymous_user(
+            "beshu",
+            &[public_prefix.to_string()],
+            None,
+        );
         let ctx = Context::new().with_string("s3:prefix", requested_prefix);
         crate::iam::permissions::evaluate_iam(
             user.iam_policies(),
@@ -1934,7 +1945,11 @@ mod tests {
     /// configs this must still allow LIST.
     fn allow_anon_list_no_prefix(public_prefix: &str) -> bool {
         use iam_rs::Context;
-        let user = build_anonymous_user("beshu", &[public_prefix.to_string()], None);
+        let user = crate::admission::grant::build_anonymous_user(
+            "beshu",
+            &[public_prefix.to_string()],
+            None,
+        );
         let ctx = Context::new(); // no s3:prefix
         crate::iam::permissions::evaluate_iam(
             user.iam_policies(),

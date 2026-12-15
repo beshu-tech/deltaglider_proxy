@@ -40,9 +40,9 @@ const PUBLIC_BUCKET: &str = "pub-bucket";
 const PUBLIC_PREFIX: &str = "open/";
 
 #[derive(Clone, Copy, Debug)]
-struct User {
-    ak: &'static str,
-    sk: &'static str,
+pub(crate) struct User {
+    pub(crate) ak: &'static str,
+    pub(crate) sk: &'static str,
 }
 
 const ALICE: User = User {
@@ -102,7 +102,7 @@ impl S3Path {
 /// Recorded at the s3s access hook: s3s's parse, and our parse of the same
 /// request (the URI and headers the middleware saw).
 #[derive(Debug, Clone)]
-struct Seen {
+pub(crate) struct Seen {
     op: String,
     /// `api::s3_op::s3_op` of the same request: the operation we predict.
     predicted_op: crate::api::s3_op::S3Op,
@@ -110,7 +110,7 @@ struct Seen {
     s3s_identity: Option<String>,
     /// `Some(access key)`, `Some("$anonymous")`, or `None` (no principal).
     our_identity: Option<String>,
-    hook_admitted: bool,
+    pub(crate) hook_admitted: bool,
     authz_action: S3Action,
     authz_bucket: String,
     authz_key: String,
@@ -136,7 +136,7 @@ struct PutSeen {
 
 /// Per-request slot, carried as a request extension to the hook.
 #[derive(Clone, Default)]
-struct Slot(Arc<Mutex<Option<Seen>>>);
+pub(crate) struct Slot(pub(crate) Arc<Mutex<Option<Seen>>>);
 
 struct RecordingAccess;
 
@@ -338,11 +338,44 @@ async fn harness_full(
             ..Default::default()
         },
     );
+    let (prod, data) =
+        production_router(iam.clone(), &config, &[], coordination, max_attempts).await;
+
+    let mut builder = S3ServiceBuilder::new(NopS3);
+    builder.set_auth(DeltaGliderS3sAuth {
+        iam_state: iam,
+        coordination: hook,
+    });
+    builder.set_access(RecordingAccess);
+    builder.set_config(crate::api::s3s_hooks::s3s_config(
+        crate::config::RuntimeTuning::default().clock_skew_secs,
+    ));
+    let service =
+        axum::error_handling::HandleError::new(builder.build(), |e: s3s::HttpError| async move {
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:?}"))
+        });
+    let bare = Router::new().fallback_service(service);
+    Harness {
+        prod,
+        bare,
+        _data: data,
+    }
+}
+
+/// The production S3 router over the recording hook and a no-op `S3`, with
+/// these users, bucket policies and admission blocks.
+pub(crate) async fn production_router(
+    iam: crate::iam::SharedIamState,
+    config: &crate::config::Config,
+    blocks: &[crate::admission::AdmissionBlockSpec],
+    coordination: crate::coordination::CoordinationStatus,
+    max_attempts: u32,
+) -> (Router, tempfile::TempDir) {
     let snapshot: crate::bucket_policy::SharedPublicPrefixSnapshot =
         Arc::new(arc_swap::ArcSwap::from_pointee(
             crate::bucket_policy::PublicPrefixSnapshot::from_config(&config.buckets),
         ));
-    let chain = crate::admission::build_shared_chain_from_parts(&config.buckets, &[]);
+    let chain = crate::admission::build_shared_chain_from_parts(&config.buckets, blocks);
 
     let data = tempfile::tempdir().unwrap();
     let backend: Box<crate::storage::DynStorageBackend<'static>> = DynStorageBackend::new_box(
@@ -351,7 +384,7 @@ async fn harness_full(
             .unwrap(),
     );
     let engine =
-        crate::deltaglider::DeltaGliderEngine::new_with_backend(Arc::new(backend), &config, None);
+        crate::deltaglider::DeltaGliderEngine::new_with_backend(Arc::new(backend), config, None);
     let metrics = Arc::new(crate::metrics::Metrics::new());
     let state = Arc::new(crate::api::handlers::AppState {
         engine: arc_swap::ArcSwap::from_pointee(engine),
@@ -387,7 +420,7 @@ async fn harness_full(
             metrics: &metrics,
             rate_limiter: &rate_limiter,
             replay_cache: &replay_cache,
-            config: &config,
+            config,
             public_prefix_snapshot: &snapshot,
             admission_chain: &chain,
             shared_config: &shared_config,
@@ -395,32 +428,13 @@ async fn harness_full(
         NopS3,
         RecordingAccess,
     );
-
-    let mut builder = S3ServiceBuilder::new(NopS3);
-    builder.set_auth(DeltaGliderS3sAuth {
-        iam_state: iam,
-        coordination: hook,
-    });
-    builder.set_access(RecordingAccess);
-    builder.set_config(crate::api::s3s_hooks::s3s_config(
-        crate::config::RuntimeTuning::default().clock_skew_secs,
-    ));
-    let service =
-        axum::error_handling::HandleError::new(builder.build(), |e: s3s::HttpError| async move {
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:?}"))
-        });
-    let bare = Router::new().fallback_service(service);
-    Harness {
-        prod,
-        bare,
-        _data: data,
-    }
+    (prod, data)
 }
 
 // ── request construction ────────────────────────────────────────────────
 
 #[derive(Clone, Debug)]
-enum Auth {
+pub(crate) enum Auth {
     None,
     /// SigV4 `Authorization` header, with this body hash (signed as given).
     V4Header(User, &'static str),
@@ -446,16 +460,17 @@ enum Auth {
     V2PresignedAndV4Header(User, User),
 }
 
-const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+pub(crate) const EMPTY_SHA256: &str =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 #[derive(Clone, Debug)]
-struct RawRequest {
-    method: Method,
+pub(crate) struct RawRequest {
+    pub(crate) method: Method,
     /// Raw path and query, as sent on the wire.
-    path_and_query: String,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
-    auth: Auth,
+    pub(crate) path_and_query: String,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) body: Vec<u8>,
+    pub(crate) auth: Auth,
 }
 
 fn full_url(pq: &str) -> String {
@@ -576,7 +591,7 @@ fn append_query(pq: &str, params: &[(String, String)]) -> String {
 
 /// Build the wire request. `None` when the raw target is not a valid URI
 /// (hyper would refuse it before any layer runs).
-fn build(req: &RawRequest) -> Option<Request<Body>> {
+pub(crate) fn build(req: &RawRequest) -> Option<Request<Body>> {
     let mut headers = req.headers.clone();
     headers.push(("host".into(), HOST.into()));
     // A streaming payload needs its framing headers, or s3s refuses it

@@ -1098,12 +1098,7 @@ fn authenticate_form_post(
         resolved_ct,
     )?;
 
-    // Build a policy context with aws:SourceIp so IP/condition-scoped Deny rules
-    // on the target prefix fire for browser uploads too — the context-free can()
-    // silently ignored them (a SigV4 PUT through the middleware would honor them).
-    let mut context = iam_rs::Context::new();
-    crate::iam::permissions::insert_source_ip(&mut context, client_ip);
-    if !auth_user.can_with_context(S3Action::Write, bucket, &parsed.resolved_key, &context) {
+    if !form_write_allowed(&auth_user, bucket, &parsed.resolved_key, client_ip) {
         tracing::warn!(
             "form-POST DENY | reason=iam_no_write | bucket={bucket} key={} user={}",
             parsed.resolved_key,
@@ -1115,6 +1110,20 @@ fn authenticate_form_post(
         user: Some(auth_user),
         length_range,
     })
+}
+
+/// Pure: whether `user` may write `key` by a form upload from `client_ip`.
+/// The context carries aws:SourceIp, so IP-scoped Deny rules fire for browser
+/// uploads as they do for a SigV4 PUT.
+pub(crate) fn form_write_allowed(
+    user: &AuthenticatedUser,
+    bucket: &str,
+    key: &str,
+    client_ip: Option<std::net::IpAddr>,
+) -> bool {
+    let mut context = iam_rs::Context::new();
+    crate::iam::permissions::insert_source_ip(&mut context, client_ip);
+    user.can_with_context(S3Action::Write, bucket, key, &context)
 }
 
 /// Run the full presigned-form-POST pipeline over the streamed form

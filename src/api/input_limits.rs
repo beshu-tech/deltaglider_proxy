@@ -79,9 +79,21 @@ pub fn check_headers(headers: &axum::http::HeaderMap) -> Result<(), S3Error> {
     Ok(())
 }
 
+/// Pure: the input limits of a request, in the middleware's order. A target
+/// that does not decode is left to the layers below, which refuse it.
+pub fn check_request(
+    headers: &axum::http::HeaderMap,
+    uri: &axum::http::Uri,
+) -> Result<(), S3Error> {
+    check_headers(headers)?;
+    if let Ok(target) = RequestTarget::from_uri(uri) {
+        check_target(&target)?;
+    }
+    Ok(())
+}
+
 /// Axum middleware: refuse a second Authorization header, or an over-long key
 /// or query text, before admission, authentication and authorization see it.
-/// A target that does not decode is left to the layers below, which refuse it.
 // `Err` is the early-response short-circuit axum middleware idiom.
 #[allow(clippy::result_large_err)]
 pub async fn input_limits_middleware(
@@ -89,10 +101,7 @@ pub async fn input_limits_middleware(
     next: axum::middleware::Next,
 ) -> Result<axum::response::Response, axum::response::Response> {
     use axum::response::IntoResponse;
-    check_headers(request.headers()).map_err(IntoResponse::into_response)?;
-    if let Ok(target) = RequestTarget::from_uri(request.uri()) {
-        check_target(&target).map_err(IntoResponse::into_response)?;
-    }
+    check_request(request.headers(), request.uri()).map_err(IntoResponse::into_response)?;
     Ok(next.run(request).await)
 }
 

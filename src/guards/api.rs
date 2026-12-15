@@ -23,8 +23,9 @@ fn every_s3_text_input_is_length_checked() {
         (
             "src/api/input_limits.rs",
             "input_limits_middleware",
-            "check_target(",
+            "check_request(",
         ),
+        ("src/api/input_limits.rs", "check_request", "check_target("),
     ] {
         let body = crate::source_scan::prod_fn_text(file, function);
         assert!(body.contains(call), "{file}::{function} must call {call}");
