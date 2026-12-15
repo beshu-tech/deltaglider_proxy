@@ -1511,7 +1511,11 @@
   .kit-menu__item,
   .kit-palette__item,
   .kit-palette__field,
-  .kit-sort {
+  .kit-sort,
+  .kit-tree__row,
+  .kit-switcher__link,
+  .kit-select,
+  .kit-checkbox {
     min-height: 44px;
   }
   .kit-path__link {

@@ -921,7 +921,7 @@ async function smallTouchTargets(page: Page): Promise<string[]> {
         const hit = document.elementFromPoint(x, y);
         return !hit || !target.contains(hit);
       });
-      if (miss.length > 0) out.push(`${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)}" ${Math.round(r.width)}×${Math.round(r.height)}`);
+      if (miss.length > 0) out.push(`${el.tagName.toLowerCase()}.${String(target.className).trim().split(/\s+/)[0]} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)}" ${Math.round(r.width)}×${Math.round(r.height)}`);
     }
     return out;
   });
@@ -967,6 +967,37 @@ test('Objects screen: with a touch screen every control has a 44 px target', asy
   await (await chooser).setFiles({ name: 'touch-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('t') });
   await expect(page.getByRole('button', { name: 'Remove touch-upload.txt' })).toBeVisible({ timeout: 30_000 });
   expect.soft(await smallTouchTargets(page), 'upload list').toEqual([]);
+  await ctx.close();
+});
+
+// The tablet width shows the sidebar tree and the header links: they are touch targets too.
+const TABLET_PAGES = [
+  `/_/browse/${BUCKET}/?ui=next`,
+  '/_/admin/storage/backends?ui=next',
+  '/_/admin/access/users?ui=next',
+  '/_/admin/access/groups?ui=next',
+  '/_/admin/access/sessions?ui=next',
+  '/_/admin/diagnostics/audit?ui=next',
+  '/_/admin/jobs?ui=next',
+  '/_/admin/diagnostics/logs?ui=next',
+  '/_/admin/storage/replication?ui=next',
+  '/_/admin/storage/lifecycle?ui=next',
+  '/_/admin/access/credentials?ui=next',
+  '/_/admin/access/admission?ui=next',
+  '/_/admin/integrations/event-delivery?ui=next',
+  '/_/admin/dashboard?ui=next',
+];
+test('1024 px with a touch screen: the sidebar, the header and every control have a 44 px target', async ({ browser, baseURL }) => {
+  const ctx = await browser.newContext({ baseURL, viewport: { width: 1024, height: 800 }, hasTouch: true });
+  const page = await ctx.newPage();
+  expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+  await signIn(page, TABLET_PAGES[1]);
+  for (const url of TABLET_PAGES) {
+    await page.goto(url);
+    await expect(page.getByRole('main')).toBeVisible({ timeout: 30_000 });
+    await page.waitForLoadState('networkidle');
+    expect.soft(await smallTouchTargets(page), url).toEqual([]);
+  }
   await ctx.close();
 });
 

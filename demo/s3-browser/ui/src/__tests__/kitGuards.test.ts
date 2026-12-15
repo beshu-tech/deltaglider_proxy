@@ -82,3 +82,72 @@ test('no kit rule opens inside another rule (an insert in the middle of a rule b
   expect(nestedRules('@media (pointer: coarse) { .a { color: red; } }')).toEqual([]);
   for (const [rel, css] of SHEETS) expect(nestedRules(css), rel).toEqual([]);
 });
+
+/** A rule that sets a height under 44 px, with the reason it needs no coarse-pointer override. */
+const SMALL_HEIGHT_EXEMPT: Record<string, string> = {
+  '.kit-sr-only': 'visually hidden',
+  '.kit-icon': 'a glyph inside a control',
+  '.kit-btn--pill': 'also a .kit-btn: the .kit-btn coarse rule applies',
+  '.kit-checkbox__box': 'the box inside .kit-checkbox, which is the 44 px target',
+  '.kit-checkbox__box .kit-icon': 'a glyph inside the box',
+  '.kit-menu__sep': 'a rule line, not a control',
+  '.kit-palette__input': 'fills .kit-palette__field, which is the 44 px target on touch',
+  '.kit-spinner__ring': 'an animation, not a control',
+  '.kit-switch': 'the track inside a .kit-row, which is 44 px',
+  '.kit-switch__knob': 'the knob inside the track',
+  '.kit-radio__dot': 'the dot inside its row',
+  '.kit-meter__bar': 'a gauge, not a control',
+  '.kit-chart__key::before': 'a legend swatch',
+};
+
+/** The style rules of a sheet: selector, body and the at-rule heads around them. */
+export function styleRules(css: string): { selector: string; body: string; at: string[] }[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const stack: { head: string; start: number }[] = [];
+  const rules: { selector: string; body: string; at: string[] }[] = [];
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '{') {
+      stack.push({ head: text.slice(from, i).split(';').pop()!.trim(), start: i + 1 });
+      from = i + 1;
+    } else if (text[i] === '}') {
+      const top = stack.pop()!;
+      const body = text.slice(top.start, i);
+      if (!top.head.startsWith('@') && !body.includes('{')) rules.push({ selector: top.head.replace(/\s+/g, ' '), body, at: stack.map((s) => s.head) });
+      from = i + 1;
+    }
+  }
+  return rules;
+}
+
+/** The rules of `css` that set a height under 44 px and have no coarse-pointer rule for the same selector. */
+export function smallTargets(css: string, exempt: Record<string, string>): string[] {
+  const rules = styleRules(css);
+  const px = (body: string, prop: string) => [...body.matchAll(new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*(\\d+)px`, 'g'))].map((m) => Number(m[1]));
+  const coarse = (selector: string) =>
+    rules.some((r) => r.at.some((a) => /pointer:\s*coarse/.test(a)) && r.selector.split(',').some((s) => s.trim() === selector) && px(r.body, 'min-height').some((n) => n >= 44));
+  const off: string[] = [];
+  for (const r of rules) {
+    if (r.at.length > 0) continue;
+    for (const selector of r.selector.split(',').map((s) => s.trim())) {
+      if (exempt[selector] !== undefined) continue;
+      const small = [...px(r.body, 'min-height'), ...px(r.body, 'height')].some((n) => n < 44);
+      if (small && !coarse(selector)) off.push(selector);
+    }
+  }
+  return off;
+}
+
+test('a kit rule with a height under 44 px has a coarse-pointer rule or an exemption with a reason', () => {
+  expect(smallTargets('.a { min-height: 32px; }', {})).toEqual(['.a']);
+  expect(smallTargets('.a { min-height: 32px; } @media (pointer: coarse) { .a, .b { min-height: 44px; } }', {})).toEqual([]);
+  expect(smallTargets('.a { height: 8px; }', { '.a': 'a bar' })).toEqual([]);
+  // A coarse rule that stays under 44 px is no fix.
+  expect(smallTargets('.a { min-height: 32px; } @media (pointer: coarse) { .a { min-height: 40px; } }', {})).toEqual(['.a']);
+  const [, css] = SHEETS[0];
+  expect(smallTargets(css, SMALL_HEIGHT_EXEMPT)).toEqual([]);
+  for (const [selector, reason] of Object.entries(SMALL_HEIGHT_EXEMPT)) {
+    expect(reason, selector).not.toBe('');
+    expect(styleRules(css).some((r) => r.selector.split(',').some((s) => s.trim() === selector)), `${selector} is no longer in kit.css: drop the exemption`).toBe(true);
+  }
+});
