@@ -149,3 +149,23 @@ export function bucketMismatch(
     null
   );
 }
+
+/** The verdict of the witness in words: its tag and what it means for writes. */
+export const WITNESS_TEXT: Record<WitnessState, { tag: string; body: string }> = {
+  agree: {
+    tag: 'Agree',
+    body: 'This instance encrypts new writes in the same way as the setting that the cluster published.',
+  },
+  mismatch: {
+    tag: 'Mismatch',
+    body: 'This instance encrypts some storages differently from the setting that the cluster published. It refuses writes to those storages until the two agree. Reads keep working.',
+  },
+  unknown: {
+    tag: 'Unknown',
+    body: 'The sync bucket did not answer, so this instance cannot compare its setting with the cluster. When the last good comparison is older than two polls, this instance refuses writes to the buckets that the witness covers.',
+  },
+  unavailable: {
+    tag: 'Unavailable',
+    body: 'This instance cannot reach the witness at all. It refuses writes to the buckets that the witness covers. Reads keep working.',
+  },
+};

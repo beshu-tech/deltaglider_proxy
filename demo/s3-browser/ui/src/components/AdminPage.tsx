@@ -32,6 +32,7 @@ import { AdminRouteContent, type AdminRouteContext } from './admin/adminRoutes';
 import { AdminGateScreen } from './admin/AdminGateScreen';
 import { useAdminGate } from './admin/useAdminGate';
 import RestoreBackupModal from './admin/RestoreBackupModal';
+import { DECLARATIVE_IMPORT_BLOCKED } from '../iamImportSummary';
 
 /**
  * Resolve an incoming `subPath` to a canonical leaf of the 7-group IA.
@@ -57,9 +58,6 @@ interface AdminPageProps {
   /** Running proxy version from whoami (App owns identity). */
   proxyVersion?: string;
 }
-
-const DECLARATIVE_IMPORT_BLOCKED =
-  'IAM is declarative (access.iam_mode: declarative): the YAML config owns users and groups. Edit the YAML config and apply it instead.';
 
 export default function AdminPage({ onBack, onSessionExpired, subPath, search, accountMenu, canAdmin = false, onShowShortcuts, proxyVersion }: AdminPageProps) {
   const colors = useColors();

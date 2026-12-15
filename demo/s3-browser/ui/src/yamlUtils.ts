@@ -27,3 +27,15 @@ export function isRedactedEmptyAccessYaml(apiBody: string): boolean {
   if (rest === '{}' || /^\{\s*\}$/.test(rest)) return true;
   return false;
 }
+
+/** The comment block above an empty access section, so an empty text is not read as a lost one. */
+export const ACCESS_EMPTY_YAML_EXPLAINER = `# -----------------------------------------------------------------------------
+# Why this block looks empty (expected)
+# -----------------------------------------------------------------------------
+# • Proxy access_key_id / secret_access_key are redacted in every admin API YAML response.
+# • GUI IAM mode: users, groups, OAuth providers, and mapping rules live in the encrypted
+#   config database only — they are never embedded in section or settings YAML exports.
+# • Need IAM in a file? System → System → Download backup (portable bundle).
+# -----------------------------------------------------------------------------
+
+`;

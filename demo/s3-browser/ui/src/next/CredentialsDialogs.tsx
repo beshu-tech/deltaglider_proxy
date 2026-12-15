@@ -1,7 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { changeAdminPassword, ConfigConflictError, getSectionVersioned, validateSection, whoami, type IamMode, type SectionApplyResponse } from '../adminApi';
-import { applySection } from '../applySection';
+import { useEffect, useId, useState } from 'react';
+import { changeAdminPassword, whoami, type IamMode } from '../adminApi';
 import { isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, EntryRow, RadioRows } from '../kit/BoxedList';
@@ -27,108 +25,9 @@ import {
 } from './credentialsView';
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
-import { answerNotes, type WriteAnswer } from './settingWrite';
+import { SectionChangeDialog } from './SectionChangeDialog';
+import type { WriteAnswer } from './settingWrite';
 import { fieldSentence } from './usersView';
-
-const CONFLICT = 'The access settings changed in another tab or by another admin. Nothing is applied. Press Continue to check the change against the new version';
-
-interface Staged {
-  plan: SectionApplyResponse;
-  version: string | null;
-  patch: Record<string, unknown>;
-}
-
-/**
- * One access-section change in two steps: the form, then the server's dry
- * run with the exact effect and the verb. The write sends the version that
- * the dry run read (If-Match), so a change made elsewhere in between is refused.
- */
-function AccessChangeDialog({ title, verb, destructive, patch, effect, onClose, onDone, onSessionExpired, children }: {
-  title: string;
-  verb: string;
-  /** Red, and Enter does not run it. */
-  destructive?: boolean;
-  /** Null: nothing to send yet (the form is not valid, or nothing changes). */
-  patch: Record<string, unknown> | null;
-  effect: string;
-  onClose: () => void;
-  onDone: (answer: WriteAnswer) => void;
-  onSessionExpired: () => void;
-  children: ReactNode;
-}) {
-  const qc = useQueryClient();
-  const effectId = useId();
-  const [staged, setStaged] = useState<Staged | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const fail = (e: unknown, fallback: string) => {
-    if (isSessionExpired(e)) onSessionExpired();
-    else if (e instanceof ConfigConflictError) {
-      setStaged(null);
-      setError(CONFLICT);
-    } else setError(fieldSentence(failureText(e, fallback)));
-  };
-  const check = async () => {
-    if (!patch || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const { version } = await getSectionVersioned('access');
-      const plan = await validateSection('access', patch);
-      if (plan.ok) setStaged({ plan, version, patch });
-      else setError(fieldSentence(failureText(plan.error ?? '', 'The proxy refused the change')));
-    } catch (e) {
-      fail(e, 'The proxy did not check the change');
-    } finally {
-      setBusy(false);
-    }
-  };
-  const apply = async () => {
-    if (!staged || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await applySection(qc, 'access', staged.patch, staged.version);
-      if (!res.ok) setError(fieldSentence(failureText(res.error ?? '', 'The proxy refused the change')));
-      else {
-        onDone(res);
-        return;
-      }
-    } catch (e) {
-      fail(e, 'The proxy did not apply the change');
-    }
-    setBusy(false);
-  };
-  const back = () => {
-    setStaged(null);
-    setError(null);
-  };
-  return (
-    <ActionDialog
-      title={title}
-      onEscape={staged && !busy ? back : onClose}
-      describedBy={staged ? effectId : undefined}
-      cancel={staged ? { label: 'Back', onPress: back } : { label: 'Cancel', onPress: onClose }}
-      action={
-        staged
-          ? { label: verb, onPress: () => void apply(), isDisabled: false, isPending: busy, variant: destructive ? 'destructive' : 'suggested' }
-          : { label: 'Continue', onPress: () => void check(), isDisabled: patch === null, isPending: busy }
-      }
-    >
-      {staged ? (
-        <>
-          <Callout id={effectId}>{effect}</Callout>
-          {answerNotes(staged.plan).map((n) => (
-            <p key={n} className="next-dialog-note">{n}</p>
-          ))}
-        </>
-      ) : (
-        children
-      )}
-      <DialogStatus busy={busy} busyText={staged ? 'Applying the change…' : 'Checking the change…'} error={error} />
-    </ActionDialog>
-  );
-}
 
 /** Whether this session is the admin password or a user; null until the answer (or on a failure). Not cached. */
 function useSignedInAs(): SignedInAs {
@@ -158,7 +57,8 @@ export function IamModeDialog({ facts, onClose, onDone, onSessionExpired }: {
   const me = useSignedInAs();
   const declarative = mode === 'declarative';
   return (
-    <AccessChangeDialog
+    <SectionChangeDialog
+      section="access"
       title="Change IAM Mode"
       verb={declarative ? 'Switch to Declarative' : 'Switch to GUI-Managed'}
       destructive={declarative}
@@ -172,7 +72,7 @@ export function IamModeDialog({ facts, onClose, onDone, onSessionExpired }: {
         <RadioRows label="IAM Mode" value={mode} onChange={setMode} options={iamModeOptions(facts.declaresIam, facts.iamMode)} autoFocus />
         <p className="kit-group__caption">Where users, groups, providers and mapping rules are managed</p>
       </section>
-    </AccessChangeDialog>
+    </SectionChangeDialog>
   );
 }
 
@@ -187,7 +87,8 @@ export function AuthModeDialog({ current, s3, onClose, onDone, onSessionExpired 
   const [mode, setMode] = useState<AuthMode>(current);
   const open = mode === 'none';
   return (
-    <AccessChangeDialog
+    <SectionChangeDialog
+      section="access"
       title="Change Authentication Mode"
       verb={open ? 'Turn On Open Access' : 'Use Auto-Detect'}
       destructive={open}
@@ -201,7 +102,7 @@ export function AuthModeDialog({ current, s3, onClose, onDone, onSessionExpired 
         <RadioRows label="Authentication Mode" value={mode} onChange={setMode} options={AUTH_MODE_OPTIONS} autoFocus />
         <p className="kit-group__caption">Whether S3 clients must sign their requests</p>
       </section>
-    </AccessChangeDialog>
+    </SectionChangeDialog>
   );
 }
 
@@ -225,7 +126,8 @@ export function BootstrapCredentialsDialog({ s3, onClose, onDone, onSessionExpir
   const shownError = shown('accessKeyId', errors.accessKeyId) ?? shown('secret', errors.secret);
   const sameKey = running !== null && form.accessKeyId.trim() === running;
   return (
-    <AccessChangeDialog
+    <SectionChangeDialog
+      section="access"
       title={running ? 'Change Bootstrap Credentials' : 'Set Bootstrap Credentials'}
       verb="Save Credentials"
       destructive={running !== null}
@@ -252,7 +154,7 @@ export function BootstrapCredentialsDialog({ s3, onClose, onDone, onSessionExpir
           isInvalid={Boolean(shown('secret', errors.secret))}
         />
       </BoxedGroup>
-    </AccessChangeDialog>
+    </SectionChangeDialog>
   );
 }
 

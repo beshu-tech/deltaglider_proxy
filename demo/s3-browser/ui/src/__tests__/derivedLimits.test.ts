@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { derivedLimitRows } from '../derivedLimits';
+import { derivedLimitRows, limitSourceWords } from '../derivedLimits';
 
 const GIB = 1024 ** 3;
 
@@ -11,6 +11,7 @@ describe('derivedLimitRows', () => {
       total_multipart: { bytes: 15 * GIB, source: 'auto', detail: 'auto: half of the spool budget' },
       max_object_size: { bytes: 512 * 1024 * 1024, source: 'explicit', detail: 'set by max_object_size' },
       delta_ceiling: { bytes: 10 * GIB, source: 'auto', detail: 'the spool budget divided by 3' },
+      delta_ceiling_multipart: { bytes: 7 * GIB, source: 'auto', detail: 'the spool budget divided by 4' },
       reference_cache: { bytes: 8 * GIB, source: 'auto', detail: 'reference cache 8 GiB (auto: 16 references)' },
     });
     expect(rows.map((r) => r.id)).toEqual([
@@ -19,6 +20,7 @@ describe('derivedLimitRows', () => {
       'total_multipart',
       'max_object_size',
       'delta_ceiling',
+      'delta_ceiling_multipart',
       'reference_cache',
     ]);
     const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
@@ -36,5 +38,14 @@ describe('derivedLimitRows', () => {
       reference_cache: { bytes: 0, source: 'env', detail: 'reference cache off' },
     });
     expect(rows.map((r) => `${r.id}=${r.value}`)).toEqual(['max_object_size=1.0 GiB', 'reference_cache=off']);
+  });
+
+  it('says who decided each value, with the variable that a source names', () => {
+    expect(limitSourceWords('auto')).toBe('Automatic');
+    expect(limitSourceWords('explicit')).toBe('Set in the configuration');
+    expect(limitSourceWords('env', 'DGP_MAX_OBJECT_SIZE')).toBe('Set by DGP_MAX_OBJECT_SIZE');
+    expect(limitSourceWords('invalid-auto', 'DGP_SPOOL_MAX_BYTES')).toBe('Automatic: DGP_SPOOL_MAX_BYTES is not valid');
+    const rows = derivedLimitRows({ max_object_size: { bytes: GIB, source: 'env', detail: 'x' } });
+    expect(rows[0].source).toBe('env');
   });
 });

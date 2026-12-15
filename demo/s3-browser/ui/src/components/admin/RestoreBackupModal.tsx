@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, Modal, Radio, Space, Typography } from 'antd';
 import type { ImportBackupMode, ImportIamMode } from '../../adminApi';
 import { useIamMode } from '../../queries/config';
+import { RESTORE_IAM_MODES, RESTORE_MODES } from './backupRestore';
 
 const { Text } = Typography;
 
@@ -11,48 +12,6 @@ interface Props {
   onCancel: () => void;
   onRestore: (file: File, mode: ImportBackupMode, iam: ImportIamMode) => void;
 }
-
-/** Every restore mode, in the order shown; `iam` marks modes that write IAM. */
-const MODES: { mode: ImportBackupMode; label: string; help: string; iam: boolean }[] = [
-  {
-    mode: 'preserve-bootstrap',
-    label: 'Everything except the admin password',
-    help: "Config, backends, bucket policies, users, groups, OIDC providers and secrets. Keeps this instance's admin password.",
-    iam: true,
-  },
-  {
-    mode: 'config-only',
-    label: 'Config only',
-    help: 'Config, backends and bucket policies. Users, groups, OIDC providers and the admin password stay as they are.',
-    iam: false,
-  },
-  {
-    mode: 'iam-only',
-    label: 'Users and groups only',
-    help: 'Users, groups and OIDC providers. Storage settings stay as they are.',
-    iam: true,
-  },
-  {
-    mode: 'full',
-    label: 'Everything, including the admin password',
-    help: "Everything in the backup. This instance takes the backup's admin password, unless DGP_BOOTSTRAP_PASSWORD_HASH sets it or this session did not sign in with the bootstrap password.",
-    iam: true,
-  },
-];
-
-/** How an IAM-writing restore treats the users and groups that exist now. */
-const IAM_MODES: { iam: ImportIamMode; label: string; help: string }[] = [
-  {
-    iam: 'replace',
-    label: 'Replace (point in time)',
-    help: 'After the restore, users, groups and OIDC providers are exactly those in the backup. Entries that the backup does not hold are deleted, and entries that it holds are overwritten.',
-  },
-  {
-    iam: 'merge',
-    label: 'Merge (keep existing)',
-    help: 'Entries that the backup does not hold are kept. Entries that exist now are not overwritten; only missing ones are added.',
-  },
-];
 
 /**
  * Restore-mode chooser for a Full Backup zip: one list of choices, each with
@@ -67,7 +26,7 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
   // route a 401 to sign-in.
   const { iamMode, readOnly: iamWritesOff, loadError: iamLoadError } = useIamMode();
   const iamDeclarative = iamMode === 'declarative';
-  const modes = MODES.filter((m) => !m.iam || !iamWritesOff);
+  const modes = RESTORE_MODES.filter((m) => !m.iam || !iamWritesOff);
   // The pick belongs to one file: a newly chosen zip (or a pick that is no
   // longer offered) starts again from the first, safest option.
   const [pick, setPick] = useState<{ file: File | null; mode: ImportBackupMode } | null>(null);
@@ -75,7 +34,7 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
     pick && pick.file === file && modes.some((m) => m.mode === pick.mode) ? pick.mode : modes[0].mode;
   const [iamPick, setIamPick] = useState<{ file: File | null; iam: ImportIamMode } | null>(null);
   const iam: ImportIamMode = iamPick && iamPick.file === file ? iamPick.iam : 'replace';
-  const writesIam = MODES.find((m) => m.mode === mode)?.iam ?? false;
+  const writesIam = RESTORE_MODES.find((m) => m.mode === mode)?.iam ?? false;
 
   return (
     <Modal
@@ -141,7 +100,7 @@ export default function RestoreBackupModal({ file, onCancel, onRestore }: Props)
               aria-label="Users, groups and OIDC providers that exist now"
             >
               <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-                {IAM_MODES.map((m) => (
+                {RESTORE_IAM_MODES.map((m) => (
                   <Radio key={m.iam} value={m.iam}>
                     <Text strong>{m.label}</Text>
                     <br />

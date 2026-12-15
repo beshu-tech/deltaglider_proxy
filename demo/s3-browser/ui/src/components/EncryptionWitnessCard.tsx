@@ -24,6 +24,7 @@ import {
   isPlaintext,
   publishPlan,
   storageLabel,
+  WITNESS_TEXT,
   type WitnessConfig,
   type WitnessMismatch,
   type WitnessState,
@@ -42,27 +43,11 @@ const { Text } = Typography;
 /** The id of the card: the bucket card's warning links here. */
 export const WITNESS_CARD_ID = 'encryption-witness';
 
-const STATE_TEXT: Record<WitnessState, { tag: string; tone: 'success' | 'warning' | 'error' | 'default'; body: string }> = {
-  agree: {
-    tag: 'Agree',
-    tone: 'success',
-    body: 'This instance encrypts new writes in the same way as the setting that the cluster published.',
-  },
-  mismatch: {
-    tag: 'Mismatch',
-    tone: 'warning',
-    body: 'This instance encrypts some storages differently from the setting that the cluster published. It refuses writes to those storages until the two agree. Reads keep working.',
-  },
-  unknown: {
-    tag: 'Unknown',
-    tone: 'warning',
-    body: 'The sync bucket did not answer, so this instance cannot compare its setting with the cluster. When the last good comparison is older than two polls, this instance refuses writes to the buckets that the witness covers.',
-  },
-  unavailable: {
-    tag: 'Unavailable',
-    tone: 'error',
-    body: 'This instance cannot reach the witness at all. It refuses writes to the buckets that the witness covers. Reads keep working.',
-  },
+const STATE_TONE: Record<WitnessState, 'success' | 'warning' | 'error' | 'default'> = {
+  agree: 'success',
+  mismatch: 'warning',
+  unknown: 'warning',
+  unavailable: 'error',
 };
 
 export default function EncryptionWitnessCard() {
@@ -117,7 +102,7 @@ export default function EncryptionWitnessCard() {
   };
 
   const status = witness.data;
-  const text = status ? STATE_TEXT[status.status] : null;
+  const text = status ? { ...WITNESS_TEXT[status.status], tone: STATE_TONE[status.status] } : null;
   const mismatches = status?.mismatches ?? [];
 
   return (

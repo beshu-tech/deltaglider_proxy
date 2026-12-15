@@ -44,6 +44,7 @@ import {
 import { useColors } from '../ThemeContext';
 import { useCopyToClipboard } from '../useCopyToClipboard';
 import { plainError, type PlainError } from '../plainError';
+import { iamChangeCount } from '../iamImportSummary';
 import PlainErrorAlert from './PlainErrorAlert';
 
 const { Text, Paragraph } = Typography;
@@ -54,22 +55,6 @@ interface Props {
   onClose: () => void;
   /** Called after a successful apply — parent should refresh IAM views. */
   onApplied?: () => void;
-}
-
-/** Total mutating changes across all categories (mapping rules excluded — they're a replace). */
-function totalChanges(s: IamImportSummary): number {
-  return (
-    s.users_created +
-    s.users_updated +
-    s.users_deleted +
-    s.groups_created +
-    s.groups_updated +
-    s.groups_deleted +
-    s.providers_created +
-    s.providers_updated +
-    s.providers_deleted +
-    s.external_identities_applied
-  );
 }
 
 function SummaryTags({ s }: { s: IamImportSummary }) {
@@ -293,7 +278,7 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
               title={
                 preview.no_changes
                   ? 'No changes — the YAML matches the live IAM state'
-                  : `Dry run: ${totalChanges(preview)} change${totalChanges(preview) === 1 ? '' : 's'} to apply`
+                  : `Dry run: ${iamChangeCount(preview)} change${iamChangeCount(preview) === 1 ? '' : 's'} to apply`
               }
               description={preview.no_changes ? undefined : <SummaryTags s={preview} />}
             />

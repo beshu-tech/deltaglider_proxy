@@ -11,41 +11,11 @@ import {
   importBackup,
   ImportBackupError,
   type ImportBackupMode,
-  type ImportBackupResult,
   type ImportIamMode,
 } from '../adminApi';
 import { isZipFile } from '../components/admin/backupFile';
+import { restoreSummaryLines } from '../components/admin/backupRestore';
 import { normalizeUiError } from '../errorHandling';
-
-/**
- * Pure: the paragraphs of the "Backup restored" dialog. Users that the
- * restore renamed (their name was taken), policy rules it kept
- * contained (a condition the proxy cannot evaluate) and a kept bootstrap
- * password are named, because the operator must check them.
- */
-export function restoreSummaryLines(result: ImportBackupResult): string[] {
-  const ext = result.external_identities_created ?? 0;
-  const lines = [
-    `${result.users_created} users, ${result.groups_created} groups and ${ext} OIDC identities imported (${result.users_skipped} skipped); ${result.users_deleted ?? 0} users and ${result.groups_deleted ?? 0} groups that the backup does not hold were deleted.`,
-  ];
-  const renamed = result.users_renamed ?? [];
-  if (renamed.length > 0) {
-    lines.push(
-      `${renamed.length} user${renamed.length === 1 ? ' was' : 's were'} imported under a new name, because another user already had the name: ${renamed.join(', ')}.`,
-    );
-  }
-  const contained = result.contained_rules ?? [];
-  if (contained.length > 0) {
-    lines.push(
-      `${contained.length} policy rule${contained.length === 1 ? ' has' : 's have'} a condition that the proxy cannot evaluate. The rule is kept, but an Allow grants nothing and a Deny applies without its condition: ${contained.join('; ')}.`,
-    );
-  }
-  if (result.bootstrap_password) {
-    lines.push(result.bootstrap_password);
-  }
-  lines.push('The page reloads to show the restored state.');
-  return lines;
-}
 
 export function useBackupImportExport() {
   const [restoreFile, setRestoreFile] = useState<File | null>(null);

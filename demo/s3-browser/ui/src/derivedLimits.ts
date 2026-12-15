@@ -20,6 +20,7 @@ export interface DerivedLimits {
   max_object_size: LimitValue;
   delta_ceiling?: LimitValue;
   delta_ceiling_encrypted?: LimitValue;
+  delta_ceiling_multipart?: LimitValue;
   reference_cache?: LimitValue;
   warnings?: string[];
 }
@@ -31,6 +32,8 @@ export interface DerivedLimitRow {
   value: string;
   /** Where the value comes from and how it was found. */
   help: string;
+  /** `auto`, `explicit`, `env` or `invalid-auto`, as the server sent it. */
+  source: string;
   /** The variable that sets the value; none for a value that is only derived. */
   envVar?: string;
 }
@@ -49,7 +52,8 @@ const ROWS: RowSpec[] = [
   { id: 'total_multipart', label: 'All open multipart uploads', envVar: 'DGP_MAX_TOTAL_MULTIPART_BYTES', zero: 'none admitted' },
   { id: 'max_object_size', label: 'Largest object', envVar: 'DGP_MAX_OBJECT_SIZE' },
   { id: 'delta_ceiling', label: 'Delta ceiling' },
-  { id: 'delta_ceiling_encrypted', label: 'Delta ceiling (encrypted bucket, multipart upload)' },
+  { id: 'delta_ceiling_encrypted', label: 'Delta ceiling (encrypted bucket)' },
+  { id: 'delta_ceiling_multipart', label: 'Delta ceiling (multipart upload)' },
   { id: 'reference_cache', label: 'Reference cache', envVar: 'DGP_REFERENCE_CACHE_MAX_BYTES', zero: 'off' },
 ];
 
@@ -62,6 +66,22 @@ export function derivedLimitRows(limits: DerivedLimits): DerivedLimitRow[] {
     const value = limit.bytes === 0 && spec.zero ? spec.zero : formatBytes(limit.bytes);
     // The detail of an auto value already says "auto".
     const help = limit.source === 'auto' ? limit.detail : `${limit.source}: ${limit.detail}`;
-    return [{ id: spec.id, label: spec.label, value, help, envVar: spec.envVar }];
+    return [{ id: spec.id, label: spec.label, value, help, source: limit.source, envVar: spec.envVar }];
   });
+}
+
+/** The source of a limit in words: who decided the value. */
+export function limitSourceWords(source: string, envVar?: string): string {
+  switch (source) {
+    case 'auto':
+      return 'Automatic';
+    case 'explicit':
+      return 'Set in the configuration';
+    case 'env':
+      return envVar ? `Set by ${envVar}` : 'Set by an environment variable';
+    case 'invalid-auto':
+      return envVar ? `Automatic: ${envVar} is not valid` : 'Automatic: the variable is not valid';
+    default:
+      return source;
+  }
 }

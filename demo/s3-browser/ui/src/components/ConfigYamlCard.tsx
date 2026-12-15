@@ -5,15 +5,9 @@ import type { SectionName } from '../adminApi';
 import SectionHeader from './SectionHeader';
 import { SectionYamlModal } from './CopySectionYamlButton';
 import { SPACE, useCardStyles } from './shared-styles';
+import { YAML_SECTIONS } from '../configSections';
 
 const { Text } = Typography;
-
-const SECTIONS: Array<{ value: SectionName; label: string }> = [
-  { value: 'admission', label: 'Admission' },
-  { value: 'access', label: 'Access' },
-  { value: 'storage', label: 'Storage' },
-  { value: 'advanced', label: 'Advanced' },
-];
 
 export interface ConfigYamlActions {
   onExportSettingsYaml: () => void;
@@ -59,7 +53,7 @@ export default function ConfigYamlCard({
               size="middle"
               value={section}
               onChange={setSection}
-              options={SECTIONS}
+              options={YAML_SECTIONS}
               style={{ width: 140 }}
             />
             <Button icon={<CopyOutlined />} onClick={() => setSectionOpen(true)}>

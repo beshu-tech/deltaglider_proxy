@@ -13,7 +13,7 @@ import {
   validateConfigYaml,
   validateSection,
 } from '../adminApi';
-import { restoreSummaryLines } from '../hooks/useBackupImportExport';
+import { restoreSummaryLines } from '../components/admin/backupRestore';
 import { json, mockFetch } from '../test/fetchMock';
 
 let http: ReturnType<typeof mockFetch>;

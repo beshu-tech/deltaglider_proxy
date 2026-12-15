@@ -16,20 +16,9 @@ import type { SectionName } from '../adminApi';
 import { getSectionYaml } from '../adminApi';
 import { useColors } from '../ThemeContext';
 import { useCopyToClipboard } from '../useCopyToClipboard';
-import { isRedactedEmptyAccessYaml } from '../yamlUtils';
+import { ACCESS_EMPTY_YAML_EXPLAINER, isRedactedEmptyAccessYaml } from '../yamlUtils';
 import { plainError, type PlainError } from '../plainError';
 import PlainErrorAlert from './PlainErrorAlert';
-
-const ACCESS_EMPTY_YAML_EXPLAINER = `# -----------------------------------------------------------------------------
-# Why this block looks empty (expected)
-# -----------------------------------------------------------------------------
-# • Proxy access_key_id / secret_access_key are redacted in every admin API YAML response.
-# • GUI IAM mode: users, groups, OAuth providers, and mapping rules live in the encrypted
-#   config database only — they are never embedded in section or settings YAML exports.
-# • Need IAM in a file? System → System → Download backup (portable bundle).
-# -----------------------------------------------------------------------------
-
-`;
 
 interface SectionYamlModalProps {
   section?: SectionName;
