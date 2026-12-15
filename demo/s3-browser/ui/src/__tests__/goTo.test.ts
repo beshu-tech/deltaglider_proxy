@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { goToCount, goToItems, goToSections, parsePathQuery, pathFolders, pathItem, searchItem, type GoToSources } from '../next/goTo';
 import { isGoToKey } from '../next/shortcuts';
-import { CLASSIC_NOTE } from '../next/settingsNav';
 
 const objectsHref = (bucket: string, prefix: string) => `/_/browse/${bucket}/${prefix}?ui=next`;
 const src = (over: Partial<GoToSources> = {}): GoToSources => ({
@@ -24,7 +23,7 @@ describe('Go To items', () => {
     expect(items.find((i) => i.id === 'settings:access/admission')?.leaves).toBeUndefined();
     expect(items.find((i) => i.id === 'settings:storage/replication')?.leaves).toBeUndefined();
     expect(items.find((i) => i.id === 'settings:system')?.leaves).toBeUndefined();
-    expect(items.find((i) => i.id === 'settings:diagnostics/delta-efficiency')?.leaves).toBe(CLASSIC_NOTE);
+    expect(items.find((i) => i.id === 'settings:diagnostics/delta-efficiency')?.leaves).toBeUndefined();
     expect(items.find((i) => i.id === 'settings:jobs')?.leaves).toBeUndefined();
     const dashboard = items.find((i) => i.id === 'settings:dashboard');
     expect(dashboard).toMatchObject({ href: '/_/admin/dashboard?ui=next', detail: 'Observability' });

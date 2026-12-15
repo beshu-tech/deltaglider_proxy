@@ -201,10 +201,10 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
             label="Status"
             value={<StatusText tone={storage.tone}>{storage.title}</StatusText>}
             below={
-              <>
-                {storage.lines.map((l) => <span key={l} className="next-line">{l}</span>)}
-                {storage.hint && <span className="next-line">{storage.hint}</span>}
-              </>
+              <span className="next-lines">
+                {storage.lines.map((l) => <span key={l}>{l}</span>)}
+                {storage.hint && <span className="next-quiet">{storage.hint}</span>}
+              </span>
             }
           />
         ) : (
@@ -278,11 +278,11 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
                 key={`${m.backend}/${m.bucket}`}
                 label={storageLabel(m)}
                 below={
-                  <>
-                    <span className="next-line">{`On backend ${m.backend}`}</span>
-                    <span className="next-line">{`This instance: ${describeIntent(m.local)}`}</span>
-                    <span className="next-line">{`Published: ${describeIntent(m.published)}${m.set_by ? ` (set by ${m.set_by})` : ''}`}</span>
-                  </>
+                  <span className="next-lines">
+                    <span>{`On backend ${m.backend}`}</span>
+                    <span>{`This instance: ${describeIntent(m.local)}`}</span>
+                    <span>{`Published: ${describeIntent(m.published)}${m.set_by ? ` (set by ${m.set_by})` : ''}`}</span>
+                  </span>
                 }
                 action={<WitnessPublish onPress={() => askPublish([m])} label={`Publish This Instance's Setting for ${storageLabel(m)} on ${m.backend}`} pending={publish.isPending} />}
               />

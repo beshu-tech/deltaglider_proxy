@@ -35,7 +35,7 @@ describe('nextUi', () => {
     expect(settingsRoute('storage/lifecycle')).toEqual({ page: 'lifecycle' });
     expect(settingsRoute('jobs')).toEqual({ page: 'jobs' });
     expect(settingsRoute('system')).toEqual({ page: 'system' });
-    expect(settingsRoute('diagnostics/delta-efficiency')).toBeNull();
+    expect(settingsRoute('diagnostics/delta-efficiency')).toEqual({ page: 'compression' });
     expect(settingsLeaf({ page: 'user', name: 'dana' })).toBe('access/users');
     expect(settingsItemName({ page: 'user', name: 'dana' })).toBe('dana');
     expect(settingsItemName({ page: 'users' })).toBeNull();

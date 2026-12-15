@@ -36,6 +36,7 @@ import { useCopyToClipboard } from '../useCopyToClipboard';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { useDeltaEfficiency, useTriggerDeltaEfficiencyScan, type ScanProgress } from '../queries/deltaEfficiency';
 import { tint } from '../themeVars';
+import { efficiencyHeadline, efficiencyLabel, formatDeltaToReference, regressionsOf, summarizeEfficiency, VERDICT_ORDER } from '../deltaEfficiencyView';
 
 /**
  * Per-row verification state, keyed by prefix. Stored at the
@@ -51,16 +52,6 @@ const { Text, Paragraph } = Typography;
 
 interface Props {
   onSessionExpired?: () => void;
-}
-
-function efficiencyLabel(e: DeltaEfficiency): string {
-  switch (e) {
-    case 'excellent': return 'Excellent';
-    case 'good': return 'Good';
-    case 'fair': return 'Fair';
-    case 'poor': return 'Poor';
-    case 'no_reference': return 'No reference';
-  }
 }
 
 export default function DeltaEfficiencyPanel({ onSessionExpired }: Props) {
@@ -122,25 +113,7 @@ export default function DeltaEfficiencyPanel({ onSessionExpired }: Props) {
     }
   };
 
-  // Summary counts, derived once per response change.
-  const summary = useMemo(() => {
-    if (!response) return null;
-    const counts: Record<DeltaEfficiency, number> = {
-      excellent: 0,
-      good: 0,
-      fair: 0,
-      poor: 0,
-      no_reference: 0,
-    };
-    let totalWasted = 0;
-    for (const r of response.reports) {
-      counts[r.efficiency] += 1;
-      if (r.efficiency === 'poor' || r.efficiency === 'no_reference') {
-        totalWasted += r.total_delta_bytes;
-      }
-    }
-    return { counts, totalWasted };
-  }, [response]);
+  const summary = useMemo(() => (response ? summarizeEfficiency(response.reports) : null), [response]);
 
   return (
     <div style={contentColumn(CONTENT_WIDE)}>
@@ -244,7 +217,7 @@ export default function DeltaEfficiencyPanel({ onSessionExpired }: Props) {
             <EfficiencyDashboard
               response={response}
               counts={summary.counts}
-              totalRecoverableBytes={summary.totalWasted}
+              totalRecoverableBytes={summary.recoverableBytes}
             />
           )}
         </>
@@ -308,11 +281,7 @@ function EfficiencyDashboard({
   const actionable = counts.poor + counts.no_reference;
 
   const visibleReports = regressionsOnly
-    ? response.reports.filter((r) =>
-        r.efficiency === 'poor' ||
-        r.efficiency === 'no_reference' ||
-        r.efficiency === 'fair',
-      )
+    ? regressionsOf(response.reports)
     : response.reports;
 
   const runVerify = useCallback(
@@ -449,13 +418,7 @@ function HeroHeadline({
   minDeltas: number;
 }) {
   const colors = useColors();
-  const allHealthy = actionable === 0;
-  const headlineText = allHealthy
-    ? 'Every folder compresses well.'
-    : `${actionable} of ${totalReported.toLocaleString()} ${noun(totalReported, 'folder')} ${actionable === 1 ? 'needs' : 'need'} a new reference`;
-  const subText = allHealthy
-    ? `Scanned ${totalReported.toLocaleString()} ${noun(totalReported, 'folder')} with ${minDeltas} or more deltas. None compresses poorly.`
-    : `≈ ${formatBytes(totalRecoverableBytes)} stored as bad-reference deltas. Re-upload the listed folders to recover them.`;
+  const { healthy: allHealthy, text: headlineText, sub: subText } = efficiencyHeadline({ actionable, reported: totalReported, recoverableBytes: totalRecoverableBytes, minDeltas });
 
   return (
     <div
@@ -497,14 +460,6 @@ function HeroHeadline({
 }
 
 /* ── Band 2: DistributionStackBar ───────────────────────────────── */
-
-const VERDICT_ORDER: DeltaEfficiency[] = [
-  'no_reference',
-  'poor',
-  'fair',
-  'good',
-  'excellent',
-];
 
 function DistributionStackBar({
   counts,
@@ -1243,27 +1198,6 @@ function AxisLine({
       )}
     </>
   );
-}
-
-/**
- * Format `delta / reference` ratio as a percentage. Used in the
- * RatioAxis hover and the verified-savings tooltip.
- *
- *   0.003 →  "0.3%"
- *   0.34  →  "34%"
- *   0.997 →  "100%"
- *   1.34  →  "134%"
- *   60.0  →  "6,000%"
- *
- * Decimal precision shrinks as the magnitude grows (one decimal under
- * 10%, none beyond) so the eye doesn't have to parse useless digits
- * on extreme values. Stays in % throughout — operators asked for
- * consistent units rather than switching to × notation at the cliff.
- */
-function formatDeltaToReference(ratio: number): string {
-  const pct = ratio * 100;
-  if (pct < 10) return `${pct.toFixed(1)}%`;
-  return `${Math.round(pct).toLocaleString()}%`;
 }
 
 function ratioBarColor(
