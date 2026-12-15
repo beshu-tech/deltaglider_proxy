@@ -304,11 +304,14 @@ const isActive = (row: RuleContext['row']) => row !== null && (row.status === 'r
 /** The rule does something else; a new name or interval alone does not stop a run (jobs/live_rules.rs). */
 const changed = (held: object, next: object) => canon({ ...held, name: '', interval: '' }) !== canon({ ...next, name: '', interval: '' });
 
+/** The proxy keeps the rows of a rule that only got a new name: its name, interval and enabled flag are not part of what the rule is (jobs/live_rules.rs). */
+const sameRule = (held: object, next: object) => canon({ ...held, name: '', interval: '', enabled: true }) === canon({ ...next, name: '', interval: '', enabled: true });
+
 /** Why a rename is refused now; null: allowed. Server: config_apply.rs reconcile_job_rules, removed_rule_runs. */
 export function renameBlock(held: Named | null, next: Named, row: RuleContext['row']): string | null {
   if (!held || held.name === next.name.trim() || !row) return null;
   if (isActive(row)) return 'Stop the run first: the proxy refuses a rename while the rule runs';
-  if (row.paused && changed(held, next)) return 'Save the new name alone, then the other changes: a rename together with another change drops the pause';
+  if (row.paused && !sameRule(held, next)) return 'Save the new name alone, then the other changes: a rename together with another change drops the pause';
   return null;
 }
 
@@ -323,14 +326,14 @@ function dueIn(ctx: RuleContext, check: string): string {
 function replicationWhen(held: ReplicationRuleConfig | null, next: ReplicationRuleConfig, ctx: RuleContext): string {
   if (!ctx.on) return 'Replication is off, so the rule does not run until you turn it on';
   if (!next.enabled) return 'The rule is off, so it runs only when you press Run Once';
-  const fresh = held === null || (held.name !== next.name && changed(held, next));
+  const fresh = held === null || (held.name !== next.name && !sameRule(held, next));
   return fresh ? `It runs at the next check, within ${ctx.tick}` : `Saving does not start a run: ${dueIn(ctx, ctx.tick)}`;
 }
 
 /** A bucket and prefix as one value; the separator cannot be in a bucket name. */
 const spot = (s: { bucket: string; prefix: string }) => JSON.stringify([s.bucket, s.prefix]);
 const renameLine = (held: Named, next: Named) =>
-  changed(held, next)
+  !sameRule(held, next)
     ? `A new name together with another change makes it a new rule for the proxy: the run history of ${held.name} is removed`
     : 'The rule keeps its pause, its next run and its run history under the new name';
 const STOPS_RUN = 'The run in progress stops at its next check, and the next run uses the changed rule';
@@ -367,7 +370,7 @@ export function replicationEffect(held: ReplicationRuleConfig | null, next: Repl
 /** When the saved lifecycle rule first acts. Server: lifecycle/mod.rs:24-31, config_apply.rs:92-107, scheduler.rs:20-26. */
 function lifecycleWhen(held: LifecycleRuleConfig | null, next: LifecycleRuleConfig, ctx: RuleContext): string {
   if (!ctx.on) return 'Lifecycle is off, so no rule runs until you turn it on';
-  const fresh = held === null || (held.name !== next.name && changed(held, next)) || ctx.row === null || ctx.row.next_due_at == null;
+  const fresh = held === null || (held.name !== next.name && !sameRule(held, next)) || ctx.row === null || ctx.row.next_due_at == null;
   if (fresh) return `Its first run is about ${ctx.tick} after you save it, so you can preview it before`;
   if (changed(held, next) && isActive(ctx.row)) return STOPS_RUN;
   return `The change applies from the next run: ${dueIn(ctx, '30 seconds')}`;

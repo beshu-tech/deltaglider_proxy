@@ -1,23 +1,24 @@
 import { describe, expect, test } from 'vitest';
 import type { LogEntry } from '../adminApi';
+import { citeProblems, fact } from '../test/serverFacts';
 import { countText, EMPTY_TAIL, emptyText, fieldText, levelTone, LOGS_CAPTION, MAX_LINES, moduleOf, shownLines, streamText, withBacklog, withGap, withLine, withHello, withLines, withUnsent } from '../next/logsView';
 
-/** The server facts every text of System Logs comes from (checked in the source, file:line). */
+/** The server facts every text of System Logs comes from. Each one names the Rust code that holds it (file under src/ + token). */
 const FACTS = {
-  ringSize: 'logs.rs:48-52 + config/tuning.rs:592-593: the ring holds DGP_LOG_RING_SIZE lines, 2000 by default; logs.rs:70-77: the oldest goes first',
-  ringLevel: 'logs.rs:157-166 + config/tuning.rs:594-595: lines below DGP_LOG_RING_LEVEL (info by default) are not kept',
-  perInstance: 'logs.rs:18-19, 54-58: an in-memory static of this process; a restart clears it; no sync',
-  noRedaction: 'logs.rs:157-185: message and fields are kept as the event wrote them; no redaction step',
-  backlogLimit: 'api/admin/logs.rs:25, 50-59: the backlog answer is newest first, at most 2000 lines',
-  targetCase: 'logs.rs:207-211: the module filter is a case-sensitive substring of the target',
-  qCase: 'logs.rs:212-224: the search is a case-insensitive substring of the message and the fields as JSON',
-  seqHandover: 'api/admin/logs.rs:62-89, 118-133: every line has a `seq`; the stream with `after=<last_seq>` sends each later line once (a replay from the ring after a lag or a reconnect)',
-  truncated: 'api/admin/logs.rs:62-79: the backlog filters the whole ring and answers `truncated` when more lines matched than `limit`',
-  gap: 'api/admin/logs.rs:103-108: a `gap` event {from_seq, to_seq} names lines not sent: the ring evicted them, or they fell beyond the replay bound (logs::REPLAY_MAX)',
-  bootId: 'api/admin/logs.rs:143-148 + logs.rs boot_id: the backlog and the first stream event (`hello`) carry the process id; `seq` restarts at 1 in a new process',
-  sessionEnd: 'api/admin/logs.rs:103: the stream ends when the admin session lapses; a new connection is refused',
-  globalLevel: 'config/tuning.rs:594-595: the ring sees only what the global log level lets through; DGP_LOG_RING_LEVEL can narrow it, never widen it',
-  errorEvent: 'api/admin/logs.rs:81-83: a line that cannot be serialised comes as an `error` event; the stream goes on',
+  ringSize: fact('the ring holds DGP_LOG_RING_SIZE lines, 2000 by default; the oldest goes first', ['config/tuning.rs', 'num log_ring_size: usize = Num::new(2000)'], ['logs.rs', 'guard.entries.pop_front();']),
+  ringLevel: fact('lines below DGP_LOG_RING_LEVEL (info by default) are not kept', ['config/tuning.rs', 'env "DGP_LOG_RING_LEVEL", "Server", "info"'], ['logs.rs', 'if *meta.level() > floor {']),
+  perInstance: fact('an in-memory static of this process; a restart clears it; no sync', ['logs.rs', 'static LOG_RING: OnceLock<Mutex<Ring>>'], ['logs.rs', 'entries: VecDeque::new(),']),
+  noRedaction: fact('message and fields are kept as the event wrote them, no redaction step; a text over 2048 bytes is cut', ['logs.rs', 'message: cap_text(visitor.message),'], ['logs.rs', '.map(|(k, v)| (k, cap_value(v)))'], ['audit.rs', 'pub const AUDIT_FIELD_MAX_BYTES: usize = 2048;']),
+  backlogLimit: fact('the backlog answer is newest first, at most 2000 lines', ['api/admin/logs.rs', 'const MAX_LIMIT: usize = logs::REPLAY_MAX;'], ['logs.rs', 'pub const REPLAY_MAX: usize = 2000;'], ['logs.rs', 'pub fn backlog(ring: &[Arc<LogEntry>]']),
+  targetCase: fact('the module filter is a case-sensitive substring of the target', ['logs.rs', '!entry.target.contains(t.as_str())']),
+  qCase: fact('the search is a case-insensitive substring of the message and the fields as JSON', ['logs.rs', 'let needle = q.to_ascii_lowercase();'], ['logs.rs', 'contains_lowercase(&fields, &needle)']),
+  seqHandover: fact('every line has a `seq`; the stream with `after=<last_seq>` sends each later line once (a replay from the ring after a lag or a reconnect)', ['api/admin/logs.rs', 'if entry.seq <= st.last_seen {'], ['api/admin/logs.rs', 'state.last_seen = after;']),
+  truncated: fact('the backlog filters the whole ring and answers `truncated` when more lines matched than `limit`', ['logs.rs', 'let truncated = entries.len() > limit;'], ['logs.rs', '.take(limit.saturating_add(1))']),
+  gap: fact('a `gap` event {from_seq, to_seq} names lines not sent: the ring evicted them, or they fell beyond the replay bound (logs::REPLAY_MAX)', ['api/admin/logs.rs', '.event("gap")'], ['api/admin/logs.rs', 'logs::replay_plan(&snapshot.entries, after, &query, logs::REPLAY_MAX)']),
+  bootId: fact('the backlog and the first stream event (`hello`) carry the process id; `seq` restarts at 1 in a new process', ['api/admin/logs.rs', '"boot_id": logs::boot_id(),'], ['logs.rs', 'ID.get_or_init(|| uuid::Uuid::new_v4().to_string())'], ['logs.rs', 'next_seq: 1,']),
+  sessionEnd: fact('the stream ends when the admin session lapses (logout, revocation, expiry, a disabled or demoted principal); a new connection is refused', ['api/admin/logs.rs', 'end_when_admin_session_lapses(stream, session)'], ['api/admin/auth.rs', 'let stream = stream.take_until(async move {']),
+  globalLevel: fact('the ring sees only what the global log level lets through; DGP_LOG_RING_LEVEL can narrow it, never widen it', ['config/tuning.rs', 'The ring sees only events that the global log filter (log_level) lets through']),
+  errorEvent: fact('a line that cannot be serialised comes as an `error` event; the stream goes on', ['api/admin/logs.rs', '.data(format!("serialise log: {e}")),']),
 } as const;
 type Fact = keyof typeof FACTS;
 const UNSTATED: Partial<Record<Fact, string>> = { sessionEnd: 'streamText("stopped") states it; the hook test drives it' };
@@ -129,7 +130,7 @@ describe('the tail model: ordered and deduplicated by seq, bounded, no silent dr
 
 describe('texts', () => {
   test(`[${uses('ringSize', 'ringLevel', 'perInstance', 'noRedaction')}] the caption: this instance, memory, size, level, restart, no redaction`, () => {
-    for (const t of ['this instance only', 'the newest 2000 by default (DGP_LOG_RING_SIZE)', 'at info and above by default (DGP_LOG_RING_LEVEL)', 'A restart clears them', 'as the proxy wrote them', 'access key ids']) expect(LOGS_CAPTION).toContain(t);
+    for (const t of ['this instance only', 'the newest 2000 by default (DGP_LOG_RING_SIZE)', 'at info and above by default (DGP_LOG_RING_LEVEL)', 'A restart clears them', 'as the proxy wrote them', 'a text over 2048 bytes is cut', 'access key ids']) expect(LOGS_CAPTION).toContain(t);
   });
 
   test(`[${uses('truncated', 'globalLevel')}] the caption and the empty text name the search window and the global level`, () => {
@@ -161,4 +162,8 @@ describe('texts', () => {
 test('every server fact drives a text test, or says why no text states it', () => {
   const missing = (Object.keys(FACTS) as Fact[]).filter((f) => !used.has(f) && !UNSTATED[f]);
   expect(missing).toEqual([]);
+});
+
+test('every cite of a server fact names code that holds its token', () => {
+  expect(citeProblems(FACTS)).toEqual([]);
 });

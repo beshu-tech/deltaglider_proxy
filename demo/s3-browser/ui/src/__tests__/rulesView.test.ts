@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { LifecycleRuleConfig, ReplicationRuleConfig } from '../adminApi';
+import { citeProblems, fact } from '../test/serverFacts';
 import {
   carryUnknown,
   deleteRuleText,
@@ -59,33 +60,33 @@ const lc = (over: Partial<LifecycleRuleConfig> = {}): LifecycleRuleConfig => ({
 const ctx = (over: Partial<RuleContext> = {}): RuleContext => ({ on: true, tick: '30s', row: null, now: NOW, encrypts: () => null, ...over });
 const text = (lines: string[]) => lines.join('\n');
 
-/** The server facts every text of these pages comes from (checked in the source, file:line). Each test row names the facts it holds to. */
+/** The server facts every text of these pages comes from. Each one names the Rust code that holds it (file under src/ + token); each test row names the facts it holds to. */
 const FACTS = {
-  conflict: 'replication/planner.rs:259-325: newer-wins replaces a destination object when the source created_at is later (a tie keeps it); content-diff replaces when the bytes differ, also a newer one; skip-if-dest-exists never replaces',
-  mirror: 'replication/walk.rs:1335-1372: Delete on Destination removes each key in the rule scope and filters that the source does not hold, whoever wrote it',
-  emptyHold: 'replication/walk.rs:420-428, called at 1620 in the walk of every run (scheduled, Run Now, resumed): a pass that lists no source object deletes nothing; event deletes are not held',
-  events: 'replication/event_consumer.rs:1243-1252 (in rule scope), 239 (enabled rules only), 286-288 (replication on), 536-541 (paused rules skipped): a source delete through this proxy deletes the copy at the next check',
-  pauseEvents: 'replication/event_consumer.rs:529-541: a paused rule drops its events; replication/worker.rs:418-430, 664-669: a run after a pause stop goes on from its cursor, then the rule is due at once for a full pass',
-  resume: 'config_db/job_store/rules.rs:204-213: Resume of a paused rule makes it due now',
-  pause: 'jobs/control.rs:3-11, 28-46: a pause is a flag in the node-local jobs DB and stops a run at its next check; replication/worker.rs:455-465: not a Run Now that started while paused (the waiver ends once the run sees the rule unpaused, control.rs:169-171); `pause_waived` shows the waiver',
-  newRow: 'config_db/job_store/rules.rs:109-120, replication/scheduler.rs:80-90: a rule with no row is due at once; an edit keeps next_due',
-  rename: 'config_apply.rs reconcile_job_rules + jobs/live_rules.rs renames: a name that changes alone keeps the rows of the rule (pause, schedule, cursor, history); with another change the rule is new; removed_rule_runs: 409 while a run is active',
-  lcAge: 'lifecycle/planner.rs:352: age is created_at (when the proxy stored the object), else the modification time',
-  lcFirst: 'lifecycle/mod.rs:24-31, config_apply.rs:92-107: a lifecycle rule with no row is first due one tick after the apply',
-  lcRunNow: 'api/admin/lifecycle.rs:159-197: Run Now is refused with lifecycle off or the rule off; 246-258: paused, 409',
-  replRunNow: 'api/admin/replication.rs:53-66: Run Now is refused with replication off; it runs a rule that is off or paused once',
-  inFlight: 'jobs/control.rs verdict + jobs/live_rules.rs: a run whose rule changed (not its name or interval), went off or went away stops at its next check as deferred, with its cursor kept',
-  lcDelete: 'lifecycle/worker.rs:1883-1990: delete_batch at once; no delayed delete',
-  transition: 'lifecycle/worker.rs:1753-1896: the copy replaces the key unless it holds the same content; the original goes after the copy call succeeded, with no separate verify',
-  plaintext: 'transfer.rs:645-653 (engine.store): a copy into a bucket that does not encrypt is stored unencrypted',
-  stop: 'api/admin/jobs.rs:1074-1093, api/admin/lifecycle.rs:125-154: this instance only; replication/worker.rs:924-946 (settle_run: a killed run keeps its cursor), lifecycle/worker.rs:1118-1128 (a cancelled run drops it)',
-  deleteRule: 'api/admin/jobs.rs:1102-1260: Delete Rule is refused while a run or verify is live; history goes; no object changes',
-  noDryRun: 'api/admin/jobs.rs routes: replication has no preview of its deletes (filter_preview classifies globs only)',
-  lcPreview: 'lifecycle/worker.rs:952-966: preview counts are totals over the saved rule; the key list stops at response_cap',
-  defaults: 'config_sections.rs:1432-1444 (replication rule on, batch 100, 24h), 885-888 (lifecycle rule off)',
-  deferred: 'replication/worker.rs:924-946 (settle_run: the page limit), 1040 (a job or the health gate), worker/driver.rs:347-365, 510-527 (a full destination disk, or the encryption witness refused a write; transfer.rs:1168, 1214): the run ends deferred and keeps its cursor',
-  noIam: 'replication/worker.rs:773-795: a run copies through the engine as a job write, with no IAM user; replication_target_only is a bucket policy flag (bucket_policy.rs:90): no text claims a permission check',
-  pausedSkip: 'replication/worker.rs:924-946: Completed clears the cursor; killed, paused, deferred and fatal runs keep it, so the next run goes on from it',
+  conflict: fact('newer-wins replaces a destination object when the source created_at is later (a tie keeps it); content-diff replaces when the bytes differ, also a newer one; skip-if-dest-exists never replaces', ['replication/planner.rs', 'if src_meta.created_at > dest.created_at {'], ['replication/planner.rs', '(Some(dest), ConflictPolicy::ContentDiff) => {'], ['replication/planner.rs', '(Some(_), ConflictPolicy::SkipIfDestExists) => Decision::Skip {']),
+  mirror: fact('Delete on Destination removes each key in the rule scope and filters that the source does not hold, whoever wrote it; the rule\'s own source seen through the destination is never a candidate', ['replication/walk.rs', 'if !self.cfg.selector.selects_key(&abs_src) {'], ['replication/walk.rs', 'if self.is_source_object(&abs_dest) {']),
+  emptyHold: fact('a pass that lists no source object while the destination holds some deletes nothing, in the walk of every run (scheduled, Run Now, resumed); event deletes are not held', ['replication/walk.rs', 'pub fn deletes_held(src_entries: u64, dest_entries: u64) -> bool {'], ['replication/walk.rs', 'let held = deletes_held(self.stats.src_entries, self.stats.dest_entries);']),
+  events: fact('a source delete through this proxy deletes the copy at the next check: only for an enabled rule, with replication on, a key in the rule scope; a paused rule is skipped', ['replication/event_consumer.rs', 'KeyAction::Delete if w.rule.replicate_deletes && key_in_rule_scope(w.rule, w.key) => {'], ['replication/event_consumer.rs', '.filter(|rule| rule.enabled)'], ['replication/event_consumer.rs', 'if !replication.enabled {']),
+  pauseEvents: fact('a paused rule drops its events; a run after a pause stop goes on from its cursor, then the rule is due at once for a full pass', ['replication/event_consumer.rs', 'Ok(Some(st)) if st.paused => RuleGate::SkipPaused,'], ['replication/worker.rs', 'if was_resumed && after_pause_stop && decision.clear_cursor {']),
+  resume: fact('Resume of a paused rule makes it due now', ['config_db/job_store/rules.rs', 'next_due_at = CASE WHEN paused = 1 THEN MIN(next_due_at, ?1) ELSE next_due_at END,']),
+  pause: fact('a pause is a flag in the node-local jobs DB and stops a run at its next check; not a Run Now that started while paused (the waiver ends once a resume clears it)', ['jobs/control.rs', '} else if paused && !pause_waived {'], ['replication/worker.rs', 'if triggered_by == "run-now" && paused_at_start {'], ['config_db/job_store/rules.rs', '"UPDATE job_rules SET paused = ? WHERE kind = ? AND name = ?",']),
+  newRow: fact('a rule with no row is due at once; an edit keeps next_due', ['config_db/job_store/rules.rs', '"INSERT OR IGNORE INTO job_rules (kind, name, next_due_at) VALUES (?, ?, ?)",'], ['replication/scheduler.rs', 'Ok(Some(st)) if st.next_due_at > now => false,']),
+  rename: fact('a name that changes alone (the name, interval and enabled flag are not part of what a rule is) keeps the rows of the rule (pause, schedule, cursor, history); with another change the rule is new; 409 while a run is active', ['jobs/live_rules.rs', 'o.remove("name");'], ['jobs/live_rules.rs', 'o.remove("interval");'], ['config_apply.rs', 'let moves = before.renames(&live);'], ['config_apply.rs', 'if let Some(run) = db.jobs().rule_active_run(kind, name)? {']),
+  lcAge: fact('age is created_at (when the proxy stored the object), else the S3 last-modified time', ['lifecycle/planner.rs', 'if meta.created_at <= expire_before {'], ['storage/s3/metadata.rs', 'resolve_created_at(get_value(&[mk::CREATED_AT]), created_at_fallback)']),
+  lcFirst: fact('a lifecycle rule with no row is first due one tick after the apply', ['lifecycle/mod.rs', 'pub fn first_due_at(now: i64, tick_secs: i64) -> i64 {'], ['config_apply.rs', '.rule_ensure(RuleKind::Lifecycle, &rule.name, first_due)']),
+  lcRunNow: fact('Run Now is refused with lifecycle off or the rule off; paused, 409', ['api/admin/lifecycle.rs', 'fn run_now_refusal(global_enabled: bool, rule_enabled: bool, rule: &str)'], ['api/admin/lifecycle.rs', 'is paused — resume it first']),
+  replRunNow: fact('Run Now is refused with replication off; it runs a rule that is off or paused once', ['api/admin/replication.rs', 'if !repl.enabled {'], ['replication/worker.rs', 'if triggered_by == "run-now" && paused_at_start {']),
+  inFlight: fact('a run whose rule changed (not its name or interval), went off or went away stops at its next check as deferred, with its cursor kept', ['jobs/control.rs', '} else if rule_changed {'], ['replication/worker.rs', 'Some(Stop::RuleChanged) => ControlVerdict::Deferred,'], ['lifecycle/worker.rs', 'Stop::RuleChanged => out.status = RunStatus::Deferred.as_str().to_string(),']),
+  lcDelete: fact('delete_batch at once, each delete conditional on the object as listed; no delayed delete', ['lifecycle/worker.rs', 'PlannedLifecycleAction::Delete => Ok(Planned::Delete(PlannedDelete::of('], ['lifecycle/worker.rs', 'DeleteItem::only_if(']),
+  transition: fact('the copy replaces the key unless the destination already holds the same content; the original goes after the copy succeeded, only if it is unchanged, with no separate verify', ['lifecycle/worker.rs', 'if destination_holds_it(meta, &dest) {'], ['lifecycle/worker.rs', '.then(|| PlannedDelete::of(key, meta, "transition-source-delete", false)),']),
+  plaintext: fact('a copy into a bucket that does not encrypt is stored unencrypted: the copy re-stores plaintext bytes, and only an encrypting destination wrapper seals them', ['transfer.rs', 'crate::storage::encrypting::strip_encryption_markers(&mut user_metadata);'], ['transfer.rs', '.store_known_prior(']),
+  stop: fact('this instance only; a killed replication run keeps its cursor, a killed lifecycle run drops it', ['api/admin/jobs.rs', '(Some(_), None) => false,'], ['replication/worker.rs', '!i.killed && !i.stopped_paused && !i.stopped_deferred && !i.hit_fatal_error && !i.truncated;'], ['lifecycle/worker.rs', 'let _ = db.lock().await.jobs().rule_set_cursor(']),
+  deleteRule: fact('Delete Rule is refused while a run or verify is live; history goes; no object changes', ['api/admin/jobs.rs', 'has a run or verify in progress — stop it before deleting'], ['api/admin/jobs.rs', 'cfg.replication.rules.retain(|r| r.name != name);']),
+  noDryRun: fact('replication has no preview of its deletes (filter_preview classifies globs only)', ['api/admin/jobs.rs', '(S::Lifecycle, A::Preview) => Route::LifecyclePreview,']),
+  lcPreview: fact('preview counts are totals over the saved rule; the key list stops at response_cap', ['lifecycle/worker.rs', 'if self.out.candidates.len() < self.response_cap {']),
+  defaults: fact('a new replication rule is on, batch 100, 24h, newer-wins, no deletes; a new lifecycle rule is off', ['config_sections.rs', 'fn default_batch_size() -> u32 {\n    100'], ['config_sections.rs', 'fn default_reconcile_interval() -> String {\n    "24h".to_string()'], ['config_sections.rs', 'fn default_rule_enabled() -> bool {\n    true'], ['config_sections.rs', '#[default]\n    NewerWins,'], ['config_sections.rs', 'pub name: String,\n\n    #[serde(default)]\n    pub enabled: bool,']),
+  deferred: fact('a run ends deferred, cursor kept, when it hit the page limit, a maintenance job or the health gate stops it, a full destination disk refuses a copy, or the encryption witness refused a write', ['replication/worker.rs', '} else if i.truncated {'], ['replication/worker.rs', 'let gated = stop.is_none() && (self.maintenance_busy() || self.health_gated().await);'], ['replication/worker/driver.rs', 'let disk_full = refusal.is_disk();']),
+  noIam: fact('a run copies through the engine as a job write, with no IAM user; replication_target_only is a bucket policy flag: no text claims a permission check', ['replication/worker.rs', 'origin: crate::types::WriteOrigin::Job,'], ['bucket_policy.rs', 'pub replication_target_only: bool,']),
+  pausedSkip: fact('Completed clears the cursor; killed, paused, deferred, failed-fatal and page-limit runs keep it, so the next run goes on from it', ['replication/worker.rs', '!i.killed && !i.stopped_paused && !i.stopped_deferred && !i.hit_fatal_error && !i.truncated;']),
 } as const;
 type Fact = keyof typeof FACTS;
 /** Facts that no text states, with the reason. */
@@ -105,6 +106,7 @@ describe('rulesView: replication effects (server facts in each row)', () => {
     [uses('newRow'), 'a new destructive rule runs at the next tick', null, repl({ replicate_deletes: true }), ctx({ tick: '45s' }), true, ['It runs at the next check, within 45s'], []],
     [uses('newRow'), 'turning deletes on: saving starts no run, the next due time shows', repl(), repl({ replicate_deletes: true }), ctx({ row: { next_due_at: NOW / 1000 + 3600, status: 'completed' } }), true, ['Saving does not start a run: its next run is in about 60 min'], []],
     [uses('rename', 'newRow'), 'a rename alone keeps the rule, its history and its schedule', repl({ replicate_deletes: true }), repl({ name: 'r2', replicate_deletes: true }), ctx({ row: { next_due_at: NOW / 1000 + 3600, status: 'completed' } }), false, ['The rule keeps its pause, its next run and its run history', 'Saving does not start a run'], ['cannot be restored', 'is removed']],
+    [uses('rename'), 'a rename together with the on/off switch is still a rename for the proxy: the name, interval and enabled flag are not part of the rule', repl({ replicate_deletes: true }), repl({ name: 'r2', enabled: false, replicate_deletes: true }), ctx({ row: { next_due_at: NOW / 1000 + 3600, status: 'completed' } }), false, ['The rule keeps its pause, its next run and its run history'], ['is removed']],
     [uses('newRow'), 'batch size only: nothing to say', repl({ replicate_deletes: true }), repl({ batch_size: 50, replicate_deletes: true }), ctx(), false, [], []],
     [uses('conflict'), 'to content-diff: overwrite of newer objects', repl(), repl({ conflict: 'content-diff' }), ctx(), true, ['also when the destination object is newer'], []],
     [uses('conflict'), 'to skip-if-dest-exists: never replaces, no question', repl(), repl({ conflict: 'skip-if-dest-exists' }), ctx(), false, ['It never replaces'], []],
@@ -349,4 +351,8 @@ describe('rulesView: switching a kind on', () => {
 test('every server fact drives a text test, or says why no text states it', () => {
   const missing = (Object.keys(FACTS) as Fact[]).filter((f) => !used.has(f) && !UNSTATED[f]);
   expect(missing).toEqual([]);
+});
+
+test('every cite of a server fact names code that holds its token', () => {
+  expect(citeProblems(FACTS)).toEqual([]);
 });

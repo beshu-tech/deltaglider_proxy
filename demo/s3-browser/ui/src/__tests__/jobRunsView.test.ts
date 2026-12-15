@@ -26,32 +26,33 @@ import {
   stopVerb,
   waitText,
 } from '../next/jobRunsView';
+import { citeProblems, fact } from '../test/serverFacts';
 
-/** The server facts every text of the Jobs page comes from (checked in the source, file:line). Each test names the facts it holds to. */
+/** The server facts every text of the Jobs page comes from. Each one names the Rust code that holds it (file under src/ + token); each test names the facts it holds to. */
 const FACTS = {
-  cancelQueued: 'api/admin/maintenance.rs:718-764 + config_db/job_store/oneoffs.rs:810-839: a cancel of a queued one-off settles it `cancelled` at once (200 cancelled); a running one, or a queued migrate that ran, turns `cancelling` (200 cancelling); else 409',
-  repeatCancel: 'config_db/job_store/status.rs:136-137: Cancel moves only queued and running; a cancel of a `cancelling` job is a 409',
-  remove: 'api/admin/maintenance.rs:692-713 + oneoffs.rs:511: Remove deletes the row of an ended one-off and its failures; 409 while active, 404 unknown; it changes no object',
-  killRepl: 'api/admin/jobs.rs kill_run: Stop Run names the run id; 409 when that run does not run. replication/worker.rs settle_run: a killed run is `cancelled`, the cursor is kept',
-  killLc: 'api/admin/lifecycle.rs:130-154; lifecycle/worker.rs:337 (250 ms stop poll), 1101: a kill stops at the next object and drops the cursor',
-  deletePage: 'maintenance/delete.rs:46 (PAGE_KEYS 1000), 287: a delete job checks its stop between pages',
-  copyPage: 'maintenance/bulk_copy.rs:46 (500 per page), 171-190 sources_to_delete: a move deletes the sources of a page only when every copy of it landed',
-  phaseCheck: 'maintenance/paged.rs:22 CANCEL_CHECK_EVERY = 20: re-encrypt, backfill and migrate phases check the stop every 20 objects',
-  migrate: 'maintenance/migrate.rs:30-42, 586-609: pre-flip cancel deletes this job\'s copies and keeps the source; the flip is not undone; a cancel in cleanup (delete_source) stops deleting and settles `completed` with a note',
-  delayed: 'maintenance/delete.rs:18-24, 52; config_db/job_store/mod.rs:150-163: a delayed delete is queued with not_before (≤ 60 s); a cancel before then ends it before any key goes',
-  deleteCounts: 'maintenance/delete.rs:463-490, worker.rs:1615-1633: processed = deleted, skipped = kept because changed (with a failure entry), failed = failed',
-  copyCounts: 'maintenance/bulk_copy.rs:405-433: Copied/AlreadyMoved → processed; Exists → skipped; InPlace → in_place; Failed → failed; move deleted = sources deleted',
-  ruleStops: 'replication/worker.rs:909-945: a paused or deferred replication run keeps its cursor; lifecycle/worker.rs:1245-1300: a lifecycle run with retain-newest keeps none',
-  failedFilter: 'config_db/job_store/runs.rs runs_page: `failed` = status failed, or completed with failed > 0',
-  note: 'api/admin/jobs.rs:327-432 maintenance_job_view: last_error = the row note (an error, a deferral reason, a cleanup note)',
-  retention: 'oneoffs.rs:59 (90 days), worker.rs:272; rules.rs:97-104, 607-632 (≤1000 per rule, no-op runs > 30 days dropped); job_runs.rs:249-268 (runs of a deleted rule not listed)',
-  instance: 'jobs DB node-local (config_db/jobs_db.rs): the list and a cancel of a one-off are of this instance only',
-  replSkips: 'replication/planner.rs:28-43, 238-266 (dest same or newer, identical, skip-if-dest-exists, excluded, internal, folder marker); replication/worker/driver.rs:312-328, 683 (objects skipped after repeated failures): all count as skipped',
-  lcSkips: 'lifecycle/worker.rs:56-72 (not_due and excluded are parts of skipped), 987, 1789 (a move whose destination check failed keeps its source), 2007 (the source changed)',
-  origin: 'api/admin/job_runs.rs run_origin: `quota`, `boot` and `config` are runs that the proxy started, with no started_by; `api` and `file-browser` name the route of a delete, copy or move',
-  kinds: 'jobs/mod.rs:102-136 + job_runs.rs:156-164: verify and scan are one-off kinds the kind filter accepts',
-  removeRoute: 'api/admin/jobs.rs:134-136: `delete` on a rule id deletes the RULE; on `maintenance:<n>` it removes the job record',
-  failureRows: 'maintenance/delete.rs:479-490: only a delete job records its skipped (kept) objects as failures; replication, lifecycle, copy and backfill skips have no failure row',
+  cancelQueued: fact('a cancel of a queued one-off settles it `cancelled` at once (200 cancelled); a running one, or a queued migrate that ran, turns `cancelling` (200 cancelling); else 409', ['config_db/job_store/oneoffs.rs', 'return Ok(CancelOutcome::CancelledImmediately);'], ['config_db/job_store/oneoffs.rs', `let ran_migrate = "kind = 'migrate' AND started_at IS NOT NULL";`], ['config_db/job_store/status.rs', '(S::Running, E::Cancel) => Some(S::Cancelling),'], ['api/admin/maintenance.rs', 'CancelOutcome::NotActive => Err(AdminError::conflict(']),
+  repeatCancel: fact('Cancel moves only queued and running; a cancel of a `cancelling` job is a 409', ['config_db/job_store/status.rs', '(S::Queued, E::Cancel) => Some(S::Cancelled),'], ['api/admin/maintenance.rs', 'CancelOutcome::NotActive => Err(AdminError::conflict(']),
+  remove: fact('Remove deletes the row of an ended one-off and its failures; 409 while active, 404 unknown; it changes no object', ['config_db/job_store/oneoffs.rs', '"DELETE FROM job_runs WHERE id = ? AND {ONEOFF} AND status NOT IN {}",'], ['api/admin/maintenance.rs', '"the job is still active: cancel it first",'], ['api/admin/maintenance.rs', 'return Err(AdminError::not_found(format!("job {id} not found")));']),
+  killRepl: fact('Stop Run names the run id; 409 when that run does not run; a killed replication run is `cancelled` and its cursor is kept', ['api/admin/jobs.rs', 'is not running{on}'], ['replication/worker.rs', '!i.killed && !i.stopped_paused && !i.stopped_deferred && !i.hit_fatal_error && !i.truncated;'], ['replication/worker.rs', 'RunStatus::Cancelled\n    } else if i.stopped_paused {']),
+  killLc: fact('a lifecycle kill stops at the next object (250 ms stop poll) and drops the cursor', ['lifecycle/worker.rs', 'const STOP_POLL: std::time::Duration = std::time::Duration::from_millis(250);'], ['lifecycle/worker.rs', 'let _ = db.lock().await.jobs().rule_set_cursor(']),
+  deletePage: fact('a delete job checks its stop between pages of 1000 keys', ['maintenance/delete.rs', 'const PAGE_KEYS: usize = 1000;'], ['jobs/walk.rs', 'Some(c) => c.check().await,']),
+  copyPage: fact('a move works in pages of 500 and deletes the sources of a page only when every copy of it landed', ['maintenance/bulk_copy.rs', 'pub const PAGE_ITEMS: usize = 500;'], ['maintenance/bulk_copy.rs', 'pub(crate) fn sources_to_delete(outcomes: &[ItemOutcome]) -> Option<Vec<usize>> {'], ['maintenance/bulk_copy.rs', '.any(|o| matches!(o, ItemOutcome::Failed(_) | ItemOutcome::Held))']),
+  phaseCheck: fact('re-encrypt, backfill and migrate phases check the stop every 20 objects', ['maintenance/paged.rs', 'pub(crate) const CANCEL_CHECK_EVERY: usize = 20;'], ['maintenance/paged.rs', 'check_every: Some(CANCEL_CHECK_EVERY),']),
+  migrate: fact('pre-flip cancel deletes this job\'s copies and keeps the source; the flip is not undone; a cancel in cleanup (delete_source) stops deleting and settles `completed` with a note', ['maintenance/migrate.rs', 'let unwinds = unwind_allowed(&phase, routed);'], ['maintenance/migrate.rs', 'format!("source cleanup stopped by cancel{failures} — remaining source objects can be removed manually")'], ['maintenance/migrate.rs', 'Some((RunStatus::Completed, note))']),
+  delayed: fact('a delayed delete is queued with not_before (at most 60 s); a cancel before then ends it before any key goes', ['maintenance/delete.rs', 'pub const MAX_DELAY_SECS: u64 = 60;'], ['config_db/job_store/mod.rs', 'pub fn not_before(&self) -> Option<i64> {']),
+  deleteCounts: fact('processed = deleted, skipped = kept because changed (with a failure entry), failed = failed', ['maintenance/delete.rs', 'self.c.done += answer.deleted as i64;'], ['maintenance/delete.rs', 'self.c.skipped += answer.changed.len() as i64;'], ['maintenance/delete.rs', 'record_failure(self.db, self.job.id, key, CHANGED_ERROR).await?;']),
+  copyCounts: fact('Copied/AlreadyMoved → processed; Exists → skipped; InPlace → in_place; Failed → failed; move deleted = sources deleted', ['maintenance/bulk_copy.rs', 'ItemOutcome::Copied(_) => self.c.processed += 1,'], ['maintenance/bulk_copy.rs', 'ItemOutcome::InPlace => self.c.in_place += 1,'], ['maintenance/bulk_copy.rs', 'ItemOutcome::Exists => self.c.skipped += 1,']),
+  ruleStops: fact('a paused or deferred replication run keeps its cursor; a lifecycle run with retain-newest keeps none', ['replication/worker.rs', '!i.killed && !i.stopped_paused && !i.stopped_deferred && !i.hit_fatal_error && !i.truncated;'], ['lifecycle/worker.rs', 'async fn run_or_preview_retain_newest(']),
+  failedFilter: fact('`failed` = status failed, or completed with failed > 0', ['config_db/job_store/runs.rs', "(status = 'failed' OR (status = 'completed'"]),
+  note: fact('last_error = the row note (an error, a deferral reason, a cleanup note)', ['api/admin/jobs.rs', 'last_error: j.note.clone(),']),
+  retention: fact('one-offs are kept 90 days; a rule keeps at most 1000 runs, and runs that changed nothing go after 30 days; runs of a deleted rule are not listed', ['config_db/job_store/oneoffs.rs', 'pub const ONEOFF_RETENTION_SECS: i64 = 90 * 86_400;'], ['config_db/job_store/rules.rs', 'pub(crate) const RUN_NOOP_RETENTION_SECS: i64 = 30 * 86_400;'], ['config_db/job_store/rules.rs', 'pub(crate) const RUN_HISTORY_MAX_PER_RULE: i64 = 1_000;'], ['api/admin/job_runs.rs', 'let repl_rules = cfg.replication.rules.clone();']),
+  instance: fact('the jobs DB is node-local: the list and a cancel of a one-off are of this instance only', ['config_db/jobs_db.rs', 'super::config_db_path().with_file_name("deltaglider_jobs.db")']),
+  replSkips: fact('skipped counts every planner skip (destination same or newer, identical, skip-if-dest-exists, excluded, internal, folder marker) and the objects skipped after repeated failures', ['replication/planner.rs', 'pub enum SkipReason {'], ['replication/worker/driver.rs', 'self.poison_skipped += 1;'], ['replication/worker/driver.rs', 'totals.objects_skipped = stats.objects_skipped as i64 + poison_skipped;']),
+  lcSkips: fact('not_due and excluded are parts of skipped; a move whose destination check failed keeps its source, and a source that changed is kept', ['lifecycle/worker.rs', 'self.out.objects_not_due += 1;'], ['lifecycle/worker.rs', 'self.out.objects_excluded += 1;'], ['lifecycle/worker.rs', 'delete.dest_check = Some(DestCheck {']),
+  origin: fact('`quota`, `boot` and `config` are runs that the proxy started, with no started_by; `api` and `file-browser` name the route of a delete, copy or move', ['api/admin/job_runs.rs', 'super::bucket_scan::QUOTA_ORIGIN => ("quota", None),'], ['api/admin/job_runs.rs', 'crate::maintenance::conversion::BOOT_ORIGIN => ("boot", None),'], ['api/admin/job_runs.rs', 'crate::maintenance::conversion::CONFIG_ORIGIN => ("config", None),'], ['config_db/job_store/mod.rs', 'Self::FileBrowser => "file-browser",']),
+  kinds: fact('verify and scan are one-off kinds the kind filter accepts', ['jobs/mod.rs', 'Self::Verify,\n        Self::Scan,']),
+  removeRoute: fact('`delete` on a rule id deletes the RULE; on `maintenance:<n>` it removes the job record', ['api/admin/jobs.rs', '(S::Replication | S::Lifecycle, A::Delete) => Route::RuleDelete,'], ['api/admin/jobs.rs', '(S::Maintenance, A::Delete) => Route::OneoffDelete,']),
+  failureRows: fact('only a delete job records its skipped (kept) objects as failures; replication, lifecycle, copy and backfill skips have no failure row', ['maintenance/delete.rs', 'record_failure(self.db, self.job.id, key, CHANGED_ERROR).await?;'], ['maintenance/bulk_copy.rs', 'ItemOutcome::Exists => self.c.skipped += 1,']),
 } as const;
 
 const NOW = 1_700_000_000_000;
@@ -85,7 +86,7 @@ describe('status words (status.rs RunStatus)', () => {
     expect(runStatusWord(run({ status }))).toEqual({ text, tone });
   });
 
-  test(`a completed run with failed objects says so (${FACTS.failedFilter})`, () => {
+  test(`a completed run with failed objects says so (${FACTS.failedFilter.says})`, () => {
     expect(runStatusWord(run({ status: 'completed', progress: { processed: 9, bytes: 0, failed: 2, skipped: 0 } }))).toEqual({
       text: 'Completed, 2 failed',
       tone: 'warn',
@@ -98,12 +99,12 @@ describe('status words (status.rs RunStatus)', () => {
 });
 
 describe('counts use the words of the kind', () => {
-  test(`delete: skipped are the objects kept because they changed (${FACTS.deleteCounts})`, () => {
+  test(`delete: skipped are the objects kept because they changed (${FACTS.deleteCounts.says})`, () => {
     const t = runCountsText(run({ progress: { processed: 10, bytes: 0, failed: 1, skipped: 2 } }));
     expect(t).toBe('10 deleted, 2 kept because they changed after the request, 1 failed');
   });
 
-  test(`move: copied, deleted from the source, skipped, in place (${FACTS.copyCounts})`, () => {
+  test(`move: copied, deleted from the source, skipped, in place (${FACTS.copyCounts.says})`, () => {
     const t = runCountsText(
       run({ kind: 'move', progress: { processed: 5, deleted: 4, bytes: 0, failed: 1, skipped: 1 }, detail: { in_place: 3 } }),
     );
@@ -119,11 +120,11 @@ describe('counts use the words of the kind', () => {
     expect(t).toBe('3 acted on, 3 deleted, 7 not old enough yet, 2 kept out by a filter');
   });
 
-  test(`replication: skipped is not "in sync": some skipped objects are not on the destination (${FACTS.replSkips})`, () => {
+  test(`replication: skipped is not "in sync": some skipped objects are not on the destination (${FACTS.replSkips.says})`, () => {
     expect(runCountsText(run({ kind: 'replication', progress: { processed: 2, bytes: 0, failed: 0, skipped: 5 } }))).toBe('2 copied, 5 skipped');
   });
 
-  test(`lifecycle: skips that are neither not due nor excluded still show (${FACTS.lcSkips})`, () => {
+  test(`lifecycle: skips that are neither not due nor excluded still show (${FACTS.lcSkips.says})`, () => {
     const t = runCountsText(run({ kind: 'lifecycle', progress: { processed: 1, bytes: 0, failed: 0, skipped: 6, not_due: 2, excluded: 1 } }));
     expect(t).toBe('1 acted on, 2 not old enough yet, 1 kept out by a filter, 3 skipped for another reason');
     expect(runCountsText(run({ kind: 'lifecycle', progress: { processed: 0, bytes: 0, failed: 0, skipped: 4 } }))).toBe('4 skipped');
@@ -143,7 +144,7 @@ describe('progress and time', () => {
     expect(runTimeText(run({ status: 'running', started_at: NOW / 1000 - 90 }), NOW)).toMatch(/running for 1m$/);
   });
 
-  test(`a delayed delete says when it starts, only while that time is ahead (${FACTS.delayed})`, () => {
+  test(`a delayed delete says when it starts, only while that time is ahead (${FACTS.delayed.says})`, () => {
     expect(waitText(NOW / 1000 + 40, NOW, time)).toBe(`Does not start before ${time(NOW + 40_000)}`);
     expect(waitText(NOW / 1000 - 1, NOW, time)).toBeNull();
     expect(waitText(undefined, NOW, time)).toBeNull();
@@ -151,7 +152,7 @@ describe('progress and time', () => {
 });
 
 describe('who started a run', () => {
-  test(`a job the proxy queued names the proxy, not an admin (${FACTS.origin})`, () => {
+  test(`a job the proxy queued names the proxy, not an admin (${FACTS.origin.says})`, () => {
     expect(startedByText({ origin: 'quota' })).toBe('The proxy, for a quota check');
     expect(startedByText({ origin: 'boot' })).toBe('The proxy, at start-up');
     expect(startedByText({ origin: 'config' })).toBe('The proxy, after a configuration change');
@@ -161,13 +162,13 @@ describe('who started a run', () => {
     expect(startedByText({ origin: 'file-browser', started_by: 'dana' })).toBe('File browser · dana');
   });
 
-  test(`the kind filter offers every kind the list shows (${FACTS.kinds})`, () => {
+  test(`the kind filter offers every kind the list shows (${FACTS.kinds.says})`, () => {
     expect(kindChoices().map((c) => c.value)).toEqual(expect.arrayContaining(['verify', 'scan']));
   });
 });
 
 describe('notes', () => {
-  test(`the row note is an error only on a failed job (${FACTS.note})`, () => {
+  test(`the row note is an error only on a failed job (${FACTS.note.says})`, () => {
     expect(runNote(run({ status: 'failed', last_error: 'listing failed.' }))).toEqual({ text: 'Listing failed', tone: 'bad' });
     expect(runNote(run({ status: 'queued', last_error: 'a write bucket is under maintenance' }))).toEqual({
       text: 'Note from the proxy: A write bucket is under maintenance',
@@ -177,7 +178,7 @@ describe('notes', () => {
     expect(runNote(run())).toBeNull();
   });
 
-  test(`a paused or deferred rule run: only replication promises the next run goes on (${FACTS.ruleStops})`, () => {
+  test(`a paused or deferred rule run: only replication promises the next run goes on (${FACTS.ruleStops.says})`, () => {
     expect(stoppedRunNote({ kind: 'replication', status: 'paused' })).toBe('A pause stopped this run before its end. The next run continues from where this one stopped');
     expect(stoppedRunNote({ kind: 'lifecycle', status: 'deferred' })).not.toMatch(/continues/);
     expect(stoppedRunNote({ kind: 'lifecycle', status: 'completed' })).toBeNull();
@@ -195,7 +196,7 @@ describe('actions', () => {
     ['delete', 'cancelling', []],
     ['delete', 'completed', ['remove']],
     ['migrate', 'failed', ['remove']],
-  ] as const)(`%s %s → %j (${FACTS.remove})`, (kind, status, actions) => {
+  ] as const)(`%s %s → %j (${FACTS.remove.says})`, (kind, status, actions) => {
     expect(runActions({ kind, status })).toEqual(actions);
   });
 
@@ -209,7 +210,7 @@ describe('actions', () => {
 describe('Stop confirmation: true in every branch', () => {
   const ask = (r: RunEntry, notBefore?: number) => stopAsk(r, { notBefore, nowMs: NOW, time });
 
-  test(`a running delete stops after its page; what it deleted stays deleted (${FACTS.deletePage})`, () => {
+  test(`a running delete stops after its page; what it deleted stays deleted (${FACTS.deletePage.says})`, () => {
     const a = ask(run({ progress: { processed: 1200, bytes: 0, failed: 0, skipped: 0 } }));
     expect(a.title).toBe('Stop the Delete Job on releases?');
     expect(a.text).toBe(
@@ -217,7 +218,7 @@ describe('Stop confirmation: true in every branch', () => {
     );
   });
 
-  test(`a waiting delayed delete names its time and changes no further object (${FACTS.delayed}; ${FACTS.cancelQueued})`, () => {
+  test(`a waiting delayed delete names its time and changes no further object (${FACTS.delayed.says}; ${FACTS.cancelQueued.says})`, () => {
     const a = ask(run({ status: 'queued' }), NOW / 1000 + 30);
     expect(a.text).toBe(
       `The job waits: it does not start before ${time(NOW + 30_000)}. A stop that arrives while it waits ends it, and the job changes no further object. If the job starts first, it stops after its current page of up to 1,000 objects`,
@@ -228,19 +229,19 @@ describe('Stop confirmation: true in every branch', () => {
     expect(ask(run({ status: 'queued' })).text).toMatch(/^The job waits to start\. A stop/);
   });
 
-  test(`a move keeps the sources of a page with a failed copy (${FACTS.copyPage})`, () => {
+  test(`a move keeps the sources of a page with a failed copy (${FACTS.copyPage.says})`, () => {
     const a = ask(run({ kind: 'move', progress: { processed: 4, deleted: 4, bytes: 0, failed: 0, skipped: 0 } }));
     expect(a.text).toMatch(/A page with a failed copy keeps all its sources: those objects are in both places/);
     expect(a.text).toMatch(/As last read, it copied 4 objects to the destination and deleted 4 objects from the source$/);
   });
 
-  test(`re-encrypt and backfill stop at the next check (${FACTS.phaseCheck})`, () => {
+  test(`re-encrypt and backfill stop at the next check (${FACTS.phaseCheck.says})`, () => {
     expect(ask(run({ kind: 'reencrypt', detail: {} })).text).toBe(
       'The job stops at its next check. Objects it already processed stay as they are now, and the others stay as they were',
     );
   });
 
-  test(`migrate before the flip: the last read can be old, so the text is a condition (${FACTS.migrate})`, () => {
+  test(`migrate before the flip: the last read can be old, so the text is a condition (${FACTS.migrate.says})`, () => {
     const a = ask(run({ kind: 'migrate', phase: 'copy', scope: { bucket: 'releases', target: 'aws-dr' }, detail: { delete_source: true } }));
     expect(a.title).toBe('Stop the Migration of releases?');
     expect(a.text).toBe(
@@ -248,7 +249,7 @@ describe('Stop confirmation: true in every branch', () => {
     );
   });
 
-  test(`migrate after the flip: not undone; a stop in cleanup ends as completed (${FACTS.migrate})`, () => {
+  test(`migrate after the flip: not undone; a stop in cleanup ends as completed (${FACTS.migrate.says})`, () => {
     const withDelete = ask(run({ kind: 'migrate', phase: 'cleanup', scope: { bucket: 'releases', target: 'aws-dr' }, detail: { delete_source: true } }));
     expect(withDelete.text).toBe(
       'The switch-over to backend aws-dr is done or under way, and a stop does not undo it. A stop ends the deletion of the old copies. Those not yet deleted stay on the old backend, and the job ends as completed with a note',
@@ -257,7 +258,7 @@ describe('Stop confirmation: true in every branch', () => {
     expect(noDelete.text).toBe('The switch-over to backend aws-dr is done or under way, and a stop does not undo it');
   });
 
-  test(`a rule run uses the reviewed rule texts (${FACTS.killRepl}; ${FACTS.killLc})`, () => {
+  test(`a rule run uses the reviewed rule texts (${FACTS.killRepl.says}; ${FACTS.killLc.says})`, () => {
     const r = ask(run({ kind: 'replication', id: 'replication:nightly#4', job_id: 'replication:nightly', run_id: 4 }));
     expect(r.title).toBe('Stop the Run of nightly?');
     expect(r.text).toMatch(/the next run goes on from where it stopped$/);
@@ -265,7 +266,7 @@ describe('Stop confirmation: true in every branch', () => {
     expect(l.text).toMatch(/The run stops at the next object\. What it did stays, and the next run starts again from the first object/);
   });
 
-  test(`Remove changes no object (${FACTS.remove})`, () => {
+  test(`Remove changes no object (${FACTS.remove.says})`, () => {
     expect(removeAsk(run({ status: 'completed' }))).toEqual({
       title: 'Remove This Delete Job From the List?',
       text: 'The proxy deletes the record of this job and of its failures. It changes no object',
@@ -287,13 +288,13 @@ describe('records and links', () => {
     expect(oldRuleFilter('maintenance:7')).toBeNull();
   });
 
-  test(`Remove goes only to a one-off id: on a rule id the same verb deletes the rule (${FACTS.removeRoute})`, () => {
+  test(`Remove goes only to a one-off id: on a rule id the same verb deletes the rule (${FACTS.removeRoute.says})`, () => {
     expect(canRemove('maintenance:7')).toBe(true);
     expect(canRemove('replication:nightly')).toBe(false);
     expect(canRemove('lifecycle:logs')).toBe(false);
   });
 
-  test(`the Failures group shows only where the proxy records failure rows (${FACTS.failureRows})`, () => {
+  test(`the Failures group shows only where the proxy records failure rows (${FACTS.failureRows.says})`, () => {
     const p = (failed: number, skipped: number) => ({ processed: 0, bytes: 0, failed, skipped });
     expect(showsFailures({ kind: 'replication', progress: p(0, 4) })).toBe(false);
     expect(showsFailures({ kind: 'replication', progress: p(1, 0) })).toBe(true);
@@ -314,7 +315,7 @@ describe('records and links', () => {
     expect(bucketChoices(['a'], 'gone').map((c) => c.value)).toEqual(['all', 'a', 'gone']);
   });
 
-  test(`a delete job's failures also list kept objects (${FACTS.deleteCounts})`, () => {
+  test(`a delete job's failures also list kept objects (${FACTS.deleteCounts.says})`, () => {
     expect(failuresCaption({ kind: 'delete' })).toMatch(/kept because it changed/);
     expect(failuresCaption({ kind: 'copy' })).toBeUndefined();
     expect(failureObject({ bucket: 'releases', object_key: 'a.zip', dest_key: 'b/a.zip' })).toBe('releases/a.zip → b/a.zip');
@@ -322,7 +323,7 @@ describe('records and links', () => {
     expect(failureObject({ object_key: '' })).toBe('the whole job');
   });
 
-  test(`retention words come from the server constants (${FACTS.retention})`, () => {
+  test(`retention words come from the server constants (${FACTS.retention.says})`, () => {
     const rs = (file: string) => readFileSync(new URL(`../../../../../src/${file}`, import.meta.url), 'utf8');
     const days = (src: string, name: string) => Number(new RegExp(`${name}: i64 = (\\d+) \\* 86_400`).exec(src)?.[1]);
     const rules = rs('config_db/job_store/rules.rs');
@@ -334,4 +335,8 @@ describe('records and links', () => {
       `The proxy keeps an ended one-off job for ${oneOffDays} days. It keeps up to ${perRule.toLocaleString('en-US')} runs per rule, and a rule run that changed and failed nothing for ${noopDays} days. The runs of a deleted rule are not listed`,
     );
   });
+});
+
+test('every cite of a server fact names code that holds its token', () => {
+  expect(citeProblems(FACTS)).toEqual([]);
 });
