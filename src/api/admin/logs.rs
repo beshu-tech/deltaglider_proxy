@@ -136,6 +136,32 @@ impl StreamState {
             .extend(plan.entries.iter().map(|e| log_event(e)));
         self.last_seen = plan.last_seq;
     }
+
+    /// The next event to send; `None` ends the stream. `ring` reads the ring
+    /// after a lag.
+    async fn next_event(&mut self, ring: impl Fn() -> logs::RingSnapshot) -> Option<Event> {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            if let Some(event) = self.pending.pop_front() {
+                return Some(event);
+            }
+            match self.rx.recv().await {
+                Ok(entry) => {
+                    if entry.seq <= self.last_seen {
+                        continue; // already sent by a replay
+                    }
+                    self.last_seen = entry.seq;
+                    if logs::log_matches(&entry, &self.query) {
+                        self.pending.push_back(log_event(&entry));
+                    }
+                }
+                // A slow consumer fell behind: read what it missed from the ring.
+                Err(RecvError::Lagged(_)) => self.queue_replay(ring()).await,
+                // Sender gone (never, in practice — it's process-global). End.
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    }
 }
 
 /// The first event of every stream: which process answers and the newest `seq`
@@ -173,29 +199,62 @@ pub async fn get_logs_stream(
     }
 
     let stream = stream::unfold(state, |mut st| async move {
-        loop {
-            if let Some(event) = st.pending.pop_front() {
-                return Some((Ok(event), st));
-            }
-            match st.rx.recv().await {
-                Ok(entry) => {
-                    if entry.seq <= st.last_seen {
-                        continue; // already sent by a replay
-                    }
-                    st.last_seen = entry.seq;
-                    if logs::log_matches(&entry, &st.query) {
-                        st.pending.push_back(log_event(&entry));
-                    }
-                }
-                // A slow consumer fell behind: read what it missed from the ring.
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    st.queue_replay(logs::ring_snapshot()).await;
-                }
-                // Sender gone (never, in practice — it's process-global). End.
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
-            }
-        }
+        let event = st.next_event(logs::ring_snapshot).await?;
+        Some((Ok(event), st))
     });
 
     Ok(end_when_admin_session_lapses(stream, session).keep_alive(KeepAlive::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(seq: u64) -> Arc<LogEntry> {
+        Arc::new(LogEntry {
+            seq,
+            ts: chrono::Utc::now(),
+            level: "INFO".into(),
+            target: "t".into(),
+            message: format!("m{seq}"),
+            fields: Default::default(),
+        })
+    }
+
+    /// The event as it goes on the wire.
+    fn wire(event: &Event) -> String {
+        format!("{event:?}")
+    }
+
+    /// A consumer that fell behind the channel (2 places, 5 lines) reads the
+    /// missed lines from the ring; the ring lost line 1, so a gap comes first.
+    /// Lines 4 and 5 are in the channel too and go out once.
+    #[tokio::test]
+    async fn a_lagged_stream_replays_the_missed_lines_once() {
+        let (tx, rx) = tokio::sync::broadcast::channel(2);
+        let mut st = StreamState {
+            rx,
+            query: LogQuery::default(),
+            last_seen: 0,
+            pending: VecDeque::new(),
+        };
+        for seq in 1..=5 {
+            tx.send(entry(seq)).unwrap();
+        }
+        let ring = || logs::RingSnapshot {
+            entries: (2..=5).map(entry).collect(),
+            last_seq: 5,
+        };
+        let mut got = vec![wire(&st.next_event(ring).await.unwrap())];
+        tx.send(entry(6)).unwrap();
+        drop(tx); // a lost line then ends the stream, it does not hang the test
+        for _ in 0..5 {
+            got.push(wire(&st.next_event(ring).await.unwrap()));
+        }
+        assert!(st.next_event(ring).await.is_none(), "nothing is sent twice");
+        assert!(got[0].contains("gap"), "{got:?}");
+        for (event, seq) in got[1..].iter().zip(2..=6) {
+            assert!(event.contains(&format!("m{seq}")), "{seq}: {got:?}");
+        }
+    }
 }

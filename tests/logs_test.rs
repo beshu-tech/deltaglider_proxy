@@ -195,3 +195,48 @@ async fn the_stream_continues_after_the_last_seq_of_a_backlog() {
     assert!(!text.contains("event: gap"), "{text}");
     assert!(text.contains(&format!("\"seq\":{last},")), "{text}");
 }
+
+/// Read `resp` until `want` is in the text; `None` when the stream ends first.
+async fn read_until(resp: &mut reqwest::Response, want: &str) -> Option<String> {
+    let mut text = String::new();
+    while !text.contains(want) {
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(30), resp.chunk())
+            .await
+            .expect("a frame within 30 s");
+        match chunk {
+            Ok(Some(bytes)) => text.push_str(&String::from_utf8_lossy(&bytes)),
+            Ok(None) | Err(_) => return None,
+        }
+    }
+    Some(text)
+}
+
+/// A restart under an open stream: the stream ends, and the next one names
+/// another process (`boot_id`), so the client drops its old `seq`.
+#[tokio::test]
+async fn a_restart_under_an_open_stream_ends_it_and_changes_the_boot_id() {
+    let mut server = TestServer::builder().bucket("logs-restart").build().await;
+    let endpoint = server.endpoint();
+    let boot_id = |hello: &str| {
+        let (_, rest) = hello.split_once("\"boot_id\":\"").expect("a boot_id");
+        rest.split('"').next().unwrap().to_string()
+    };
+    let url = format!("{endpoint}/_/api/admin/logs/stream");
+    let admin = admin_http_client(&endpoint).await;
+    let mut open = admin.get(&url).send().await.unwrap();
+    let before = read_until(&mut open, "\n\n").await.expect("a hello");
+    assert!(before.starts_with("event: hello\n"), "{before}");
+
+    server.respawn_with_env(&[]).await;
+    assert_eq!(read_until(&mut open, "no such line").await, None);
+
+    let admin = admin_http_client(&endpoint).await;
+    let mut next = admin
+        .get(format!("{url}?after=1000000"))
+        .send()
+        .await
+        .unwrap();
+    let after = read_until(&mut next, "\n\n").await.expect("a hello");
+    assert!(after.starts_with("event: hello\n"), "{after}");
+    assert_ne!(boot_id(&before), boot_id(&after));
+}

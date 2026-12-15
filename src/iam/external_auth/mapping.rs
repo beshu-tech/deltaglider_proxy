@@ -46,8 +46,7 @@ pub fn rule_keys_on_email(rule: &GroupMappingRule) -> bool {
 /// (`claim_value` on a verified-claim field, etc.) are unaffected — their trust
 /// is independent of email verification. Login still succeeds as a bare
 /// authenticated identity with no email-derived groups; only the mapping is
-/// gated, not authentication. Pure so the truth table is unit-tested without
-/// an OIDC mock (the callback path has no integration-test IdP today).
+/// gated, not authentication. Pure, so a unit test covers the truth table.
 pub fn filter_rules_for_email_verification(
     rules: &[GroupMappingRule],
     identity: &ExternalIdentityInfo,

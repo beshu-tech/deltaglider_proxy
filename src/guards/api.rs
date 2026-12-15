@@ -414,7 +414,13 @@ fn the_census_has_one_totals_walk_and_one_quota_rule() {
 use crate::source_scan::ast::{self, Source};
 
 /// The helpers that write a traffic entry.
-const TRAFFIC_HELPERS: [&str; 3] = ["audit_traffic", "audit_traffic_event", "audit_log_traffic"];
+/// (`audit_log_bulk` writes one for a session that is not an admin's).
+const TRAFFIC_HELPERS: [&str; 4] = [
+    "audit_traffic",
+    "audit_traffic_event",
+    "audit_log_traffic",
+    "audit_log_bulk",
+];
 /// Every function that writes an audit entry; each one fixes the class.
 const AUDIT_WRITERS: [&str; 6] = [
     "audit_log",
@@ -443,28 +449,80 @@ fn traffic_uses(s: &Source) -> Vec<usize> {
 /// The S3 data plane: a request signed by anyone reaches it, so it never
 /// writes a record.
 fn is_s3_plane(rel: &str) -> bool {
-    rel.starts_with("src/s3_adapter_s3s/")
-        || rel.starts_with("src/admission/")
+    [
+        "src/s3_adapter_s3s/",
+        "src/admission/",
+        "src/storage/",
+        "src/deltaglider/",
+        "src/iam/middleware.rs",
+        "src/maintenance/gate.rs",
+        "src/bucket_policy.rs",
+    ]
+    .iter()
+    .any(|p| rel.starts_with(p))
         || (rel.starts_with("src/api/") && !rel.starts_with("src/api/admin/"))
 }
 
-/// Lines in `s` that write a record or name the audit class enum.
-fn record_writes(s: &Source) -> Vec<usize> {
-    s.prod
-        .paths
+/// `(line, fn)` in `s` of each use that writes a record, names the audit
+/// class enum or calls one of `wrappers`.
+fn record_writes(s: &Source, wrappers: &std::collections::BTreeSet<&str>) -> Vec<(usize, usize)> {
+    let paths = s.prod.paths.iter().filter(|p| {
+        let last = p.segs.last().map(String::as_str);
+        p.segs.iter().any(|x| x == "AuditClass")
+            || last == Some("Record")
+            || last.is_some_and(|l| {
+                AUDIT_WRITERS.contains(&l) && !["audit_traffic", "audit_traffic_event"].contains(&l)
+            })
+    });
+    let calls = s
+        .prod
+        .calls
         .iter()
-        .filter(|p| {
-            let last = p.segs.last().map(String::as_str);
-            p.segs.iter().any(|x| x == "AuditClass")
-                || last == Some("Record")
-                || last.is_some_and(|l| {
-                    AUDIT_WRITERS.contains(&l)
-                        && !["audit_traffic", "audit_traffic_event"].contains(&l)
-                })
-        })
-        .map(|p| p.line)
+        .filter(|c| wrappers.contains(call_name(c)));
+    paths
+        .map(|p| (p.line, p.func))
+        .chain(calls.map(|c| (c.line, c.func)))
         .collect()
 }
+
+/// Functions outside the plane, named `audit*`, that write a record
+/// themselves or through another one. `AUDIT_WRITERS` are found by name.
+fn record_wrappers(sources: &[Source]) -> std::collections::BTreeSet<&str> {
+    let mut found = std::collections::BTreeSet::new();
+    loop {
+        let before = found.len();
+        for s in sources.iter().filter(|s| !is_s3_plane(&s.rel)) {
+            let direct = s.prod.calls.iter().filter(|c| {
+                let name = call_name(c);
+                found.contains(name)
+                    || (AUDIT_WRITERS.contains(&name)
+                        && !["audit_traffic", "audit_traffic_event"].contains(&name))
+            });
+            let names: Vec<&str> = direct.map(|c| s.fn_name(c.func)).collect();
+            found.extend(
+                names
+                    .into_iter()
+                    .filter(|n| n.starts_with("audit") && !AUDIT_WRITERS.contains(n)),
+            );
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
+fn call_name(c: &ast::Call) -> &str {
+    match c.segs.last() {
+        Some(last) if !c.method => last,
+        _ => &c.name,
+    }
+}
+
+/// Records that the plane writes on purpose: `(file, fn, uses)`.
+/// The marker entry is about the bucket's state, not the request, and
+/// `IgnoredAudits` lets one through per bucket in 10 minutes.
+const PLANE_RECORDS: [(&str, &str, usize); 1] =
+    [("src/storage/encrypting/mod.rs", "marker_ignored", 1)];
 
 /// The S3 plane writes traffic only, through `audit::audit_traffic` and
 /// `audit_traffic_event`: a presigned form or URL is a bearer token and
@@ -480,20 +538,43 @@ fn the_s3_plane_never_writes_a_record() {
         "src/api/handlers/form_post.rs",
         "src/s3_adapter_s3s/object.rs",
         "src/s3_adapter_s3s/copy.rs",
+        "src/iam/middleware.rs",
+        "src/maintenance/gate.rs",
+        "src/bucket_policy.rs",
+        "src/storage/encrypting/mod.rs",
+        "src/deltaglider/engine/mod.rs",
     ] {
         assert!(
             planes.iter().any(|s| s.rel == must),
             "{must} is in the plane"
         );
     }
-    let bad: Vec<String> = planes
+    let wrappers = record_wrappers(ast::src());
+    // Floor: the scan finds the wrappers of the conversion job.
+    assert!(
+        wrappers.contains("audit_with") && wrappers.contains("audit"),
+        "{wrappers:?}"
+    );
+    let mut bad = Vec::new();
+    let mut listed = std::collections::BTreeMap::new();
+    for s in planes {
+        for (line, func) in record_writes(s, &wrappers) {
+            let name = s.fn_name(func);
+            if PLANE_RECORDS
+                .iter()
+                .any(|(f, n, _)| *f == s.rel && *n == name)
+            {
+                *listed.entry((s.rel.as_str(), name)).or_insert(0) += 1;
+            } else {
+                bad.push(format!("{}:{line} in {name}", s.rel));
+            }
+        }
+    }
+    let want: std::collections::BTreeMap<_, _> = PLANE_RECORDS
         .iter()
-        .flat_map(|s| {
-            record_writes(s)
-                .into_iter()
-                .map(|l| format!("{}:{l}", s.rel))
-        })
+        .map(|(f, n, c)| ((*f, *n), *c))
         .collect();
+    assert_eq!(listed, want, "the listed records of the plane changed");
     assert!(bad.is_empty(), "the S3 plane writes a record: {bad:?}");
 }
 
@@ -501,10 +582,11 @@ fn the_s3_plane_never_writes_a_record() {
 /// any file fails until this table changes, after a review of the class.
 #[test]
 fn traffic_is_written_only_at_the_listed_files() {
-    const LISTED: [(&str, usize); 10] = [
+    const LISTED: [(&str, usize); 11] = [
         ("src/api/admin/auth.rs", 9),
         ("src/api/admin/external_auth.rs", 2),
         ("src/api/admin/mod.rs", 2),
+        ("src/api/admin/objects.rs", 4),
         ("src/api/auth.rs", 3),
         ("src/api/handlers/form_post.rs", 3),
         ("src/api/s3s_hooks.rs", 1),
@@ -540,7 +622,19 @@ fn the_traffic_scan_sees_aliases_and_patterns() {
         "src/api/x.rs",
         "fn f() { crate::audit::audit_log(); let _ = AuditClass::Record; }",
     );
-    assert_eq!(record_writes(&plane).len(), 2);
+    assert_eq!(record_writes(&plane, &Default::default()).len(), 2);
+    // A record behind two wrappers is still a record.
+    let job = ast::parse(
+        "src/maintenance/x.rs",
+        "fn audit_a() { crate::audit::audit_log(); } fn audit_b() { audit_a(); }",
+    );
+    let sources = [job];
+    let wrappers = record_wrappers(&sources);
+    let via = ast::parse(
+        "src/storage/x.rs",
+        "fn f() { crate::maintenance::x::audit_b(); }",
+    );
+    assert_eq!(record_writes(&via, &wrappers).len(), 1);
 }
 
 /// Does `s` name an audit class or write an audit entry in production code?

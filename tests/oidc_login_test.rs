@@ -821,3 +821,67 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
         assert_eq!(v["error"], "own_identity", "{method}: {v}");
     }
 }
+
+/// A login that no mapping rule admits, end to end: no session, no user row,
+/// and the audit entry is traffic with the email of the IdP.
+#[tokio::test]
+async fn an_unmapped_login_is_refused_and_audited_as_traffic() {
+    let (issuer, ca_pem) = start_idp().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ca_path = dir.path().join("idp-ca.pem");
+    std::fs::write(&ca_path, &ca_pem).unwrap();
+    let server = TestServer::builder().build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let r = admin
+        .post(format!("{ep}/_/api/admin/ext-auth/providers"))
+        .json(&json!({
+            "name": "corp", "provider_type": "oidc", "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET, "issuer_url": issuer,
+            "scopes": "openid email profile",
+            "extra_config": { "allow_local": true, "ca_cert_path": ca_path.display().to_string() },
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let users = || async {
+        let r = admin.get(format!("{ep}/_/api/admin/users")).send().await;
+        r.unwrap().json::<Value>().await.unwrap()
+    };
+    let users_before = users().await;
+    let browser = reqwest::Client::builder()
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .add_root_certificate(reqwest::Certificate::from_pem(ca_pem.as_bytes()).unwrap())
+        .build()
+        .unwrap();
+    let (_, cookies, body) = oauth_login(&browser, &ep, &issuer).await;
+    assert!(body.contains("Access Denied"), "{body}");
+    assert!(
+        !cookies
+            .iter()
+            .any(|c| is_session_cookie(c) && !c.contains("session=;")),
+        "{cookies:?}"
+    );
+    assert_eq!(users().await, users_before, "no user row");
+
+    let audit: Value = admin
+        .get(format!("{ep}/_/api/admin/audit?limit=50"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let refused: Vec<&Value> = audit["entries"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{audit}"))
+        .iter()
+        .filter(|e| e["action"] == "external_login_refused")
+        .collect();
+    assert_eq!(refused.len(), 1, "{audit}");
+    assert_eq!(refused[0]["user"], "alice@acme.example");
+    assert_eq!(refused[0]["target"], "corp");
+    assert_eq!(refused[0]["class"], "traffic");
+}
