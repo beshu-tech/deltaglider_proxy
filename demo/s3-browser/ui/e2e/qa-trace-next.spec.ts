@@ -31,6 +31,9 @@ test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.use({ actionTimeout: 15_000 });
 
+// The admission section before this spec, put back after it.
+let savedAdmission: unknown = {};
+
 const client = (key: string, secret: string) => new S3Client({ endpoint: proxy.url, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: key, secretAccessKey: secret } });
 
 /** The HTTP status of a signed GET. */
@@ -138,6 +141,7 @@ test.beforeAll(async () => {
   await boot.send(new PutObjectCommand({ Bucket: WHOLE_BUCKET, Key: 'w.txt', Body: 'whole body' }));
   const admin = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
   expect((await admin.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
+  savedAdmission = await (await admin.get('/_/api/admin/config/section/admission')).json();
   const rules = await admin.put('/_/api/admin/config/section/admission', {
     data: {
       blocks: [
@@ -162,6 +166,46 @@ test.beforeAll(async () => {
   await admin.dispose();
   // The users sign once the IAM index is rebuilt.
   await expect.poll(() => signedGet(READER, 'secret/b.txt'), { timeout: 30_000 }).toBe(200);
+});
+
+// Puts back what the spec changed outside its own buckets, also after a failed test: the admission
+// rules, the public policy of its bucket and its three users. Every step runs; the failures are reported at the end.
+test.afterAll(async () => {
+  const failures: string[] = [];
+  const step = async (what: string, run: () => Promise<{ ok(): boolean; text(): Promise<string> }>) => {
+    try {
+      const res = await run();
+      if (!res.ok()) failures.push(`${what}: ${await res.text()}`);
+    } catch (e) {
+      failures.push(`${what}: ${(e as Error).message}`);
+    }
+  };
+  const admin = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
+  // Once a user exists the password no longer signs in: the admin user of the spec does.
+  const asUser = await admin.post('/_/api/admin/login-as', { data: { access_key_id: ADMIN.key, secret_access_key: ADMIN.secret } });
+  if (!asUser.ok()) await step('sign in with the password', () => admin.post('/_/api/admin/login', { data: { password: PASSWORD } }));
+  const blocks = (savedAdmission as { blocks?: unknown[] }).blocks ?? [];
+  await step('put back the admission rules', () => admin.put('/_/api/admin/config/section/admission', { data: { blocks } }));
+  await step('remove the public policy of the bucket', () => admin.put('/_/api/admin/config/section/storage', { data: { buckets: { [WHOLE_BUCKET]: null } } }));
+  const listed = await admin.get('/_/api/admin/users');
+  const users = listed.ok() ? ((await listed.json()) as Array<{ id: number; name: string }>) : [];
+  if (!listed.ok()) failures.push(`list the users: ${await listed.text()}`);
+  // The admin user goes last: the session of the spec is its own.
+  for (const who of [READER, NOBODY, ADMIN]) {
+    const user = users.find((u) => u.name === who.name);
+    if (user) await step(`delete user ${who.name}`, () => admin.delete(`/_/api/admin/users/${user.id}`));
+  }
+  // The state itself: with no user left the password signs in again, and the sections read as they did.
+  await step('sign in with the password again', () => admin.post('/_/api/admin/login', { data: { password: PASSWORD } }));
+  const names = [READER, NOBODY, ADMIN].map((u) => u.name);
+  const left = await admin.get('/_/api/admin/users');
+  if (left.ok() && ((await left.json()) as Array<{ name: string }>).some((u) => names.includes(u.name))) failures.push('a user of the spec is still there');
+  const admission = await admin.get('/_/api/admin/config/section/admission');
+  if (!admission.ok() || JSON.stringify(((await admission.json()) as { blocks?: unknown[] }).blocks ?? []) !== JSON.stringify(blocks)) failures.push('the admission rules are not the saved ones');
+  const storage = await admin.get('/_/api/admin/config/section/storage');
+  if (!storage.ok() || WHOLE_BUCKET in (((await storage.json()) as { buckets?: Record<string, unknown> }).buckets ?? {})) failures.push('the bucket policy is still there');
+  await admin.dispose();
+  expect(failures, 'the spec put back what it changed').toEqual([]);
 });
 
 test('the tester agrees with real requests', async ({ page }) => {

@@ -14,7 +14,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, type Page, proxy, lazy } from './fixtures';
+import { test, expect, request, type Page, proxy, lazy } from './fixtures';
 import { S3Client, CreateBucketCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
@@ -218,6 +218,18 @@ test('Stop Migration before the switch-over: the bucket stays, bytes intact', as
   expect(errors).toEqual([]);
 });
 
+// The backends before the test that turns encryption on for the source one, put back after it, also after a failed test.
+let savedBackends: Array<Record<string, unknown>> | undefined;
+test.afterAll(async () => {
+  if (!savedBackends) return;
+  const admin = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
+  expect((await admin.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
+  // Turning encryption off needs the confirmation of the downgrade.
+  const res = await admin.put('/_/api/admin/config/section/storage', { headers: { 'X-DGP-Confirm-Encryption-Downgrade': `backend:${SOURCE}` }, data: { backends: savedBackends } });
+  expect(res.ok(), await res.text()).toBe(true);
+  await admin.dispose();
+});
+
 test('A move to a plaintext backend: the acknowledgement, the confirmation header, plaintext copies', async ({ page }) => {
   expect(proxy.dataDir && proxy.targetDir, 'the proxy names the data dirs of the two backends').toBeTruthy();
   const errors: string[] = [];
@@ -231,6 +243,7 @@ test('A move to a plaintext backend: the acknowledgement, the confirmation heade
   const login = await page.request.post('/_/api/admin/login', { data: { password: PASSWORD }, headers: { Origin: proxy.url } });
   expect(login.ok()).toBe(true);
   const section = (await (await page.request.get('/_/api/admin/config/section/storage')).json()) as { backends: Array<Record<string, unknown>> };
+  savedBackends = section.backends;
   const backends = section.backends.map((b) => (b.name === SOURCE ? { ...b, encryption: { mode: 'aes256-gcm-proxy', key: randomBytes(32).toString('hex') } } : b));
   const enc = await page.request.put('/_/api/admin/config/section/storage', { headers: { Origin: proxy.url }, data: { backends } });
   expect(enc.ok(), await enc.text()).toBe(true);
