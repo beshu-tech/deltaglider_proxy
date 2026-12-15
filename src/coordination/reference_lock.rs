@@ -1023,9 +1023,10 @@ mod tests {
         let lock = S3ReferenceLock::new(client, "coord".into(), "node".into())
             .with_profile(Default::default())
             .with_tunables(120, 1);
-        // Short of the client's own 30 s deadline, so only the lock's ends it.
+        // Below every default deadline (10 s and more): only the 1 s limit of
+        // this lock ends it in time.
         let res = tokio::time::timeout(
-            Duration::from_secs(20),
+            Duration::from_secs(8),
             lock.try_acquire("k", "o", crate::event_outbox::current_unix_seconds()),
         )
         .await

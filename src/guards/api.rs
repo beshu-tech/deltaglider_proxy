@@ -457,6 +457,12 @@ fn is_s3_plane(rel: &str) -> bool {
         "src/iam/middleware.rs",
         "src/maintenance/gate.rs",
         "src/bucket_policy.rs",
+        "src/rate_limiter.rs",
+        "src/multipart.rs",
+        "src/transfer.rs",
+        "src/event_outbox.rs",
+        "src/coordination/atomicity.rs",
+        "src/coordination/health.rs",
     ]
     .iter()
     .any(|p| rel.starts_with(p))

@@ -526,8 +526,16 @@ mod tests {
              </AccessControlList></AccessControlPolicy>",
         );
         assert!(xml.len() as u64 <= GRANT_XML_MAX_BODY_SIZE);
-        let mut de = s3s::xml::Deserializer::new(xml.as_bytes());
-        let _: Result<s3s::dto::AccessControlPolicy, _> =
-            s3s::xml::Deserialize::deserialize(&mut de);
+        let (done, parsed) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut de = s3s::xml::Deserializer::new(xml.as_bytes());
+            let _: Result<s3s::dto::AccessControlPolicy, _> =
+                s3s::xml::Deserialize::deserialize(&mut de);
+            let _ = done.send(());
+        });
+        // 150 times the measured debug time: only a worse parser takes it.
+        parsed
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the parse of a capped tag takes minutes");
     }
 }

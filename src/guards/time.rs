@@ -5,7 +5,9 @@
 //! `elapsed() < 500 ms` fails on a slow host and proves nothing about the
 //! code. A test counts or orders events on a fake, runs on the paused tokio
 //! clock, or wraps the run in `tokio::time::timeout` with a generous limit.
-//! A lower bound (`elapsed() >= x`) cannot fail on a slow host and is fine.
+//! A lower bound (`elapsed() >= x`) cannot fail on a slow host and is fine, and
+//! so is a poll loop that gives up at a deadline. `tests/` is not scanned: there
+//! the proxy is a real process, and a bound tells an injected delay from none.
 
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
@@ -32,6 +34,8 @@ struct Frame {
 }
 
 struct Scan {
+    /// Functions of the file that return an elapsed duration.
+    timers: Vec<String>,
     /// Above 0 while inside test code.
     test_depth: usize,
     frames: Vec<Frame>,
@@ -114,6 +118,14 @@ impl Scan {
                 }
                 visit::visit_expr_method_call(self, m);
             }
+            fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+                if let Expr::Path(p) = &*c.func {
+                    let last = p.path.segments.last();
+                    self.found |=
+                        last.is_some_and(|s| self.scan.timers.iter().any(|t| s.ident == t));
+                }
+                visit::visit_expr_call(self, c);
+            }
             fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
                 if let Some(id) = p.path.get_ident() {
                     if self.scan.tainted_name(&id.to_string()) {
@@ -152,14 +164,15 @@ impl Scan {
         }
     }
 
-    fn enter(&mut self, name: String, attrs: &[Attribute]) -> bool {
+    fn enter(&mut self, sig: &syn::Signature, attrs: &[Attribute]) -> bool {
+        let name = sig.ident.to_string();
         let test = is_test_item(attrs);
         if test {
             self.test_depth += 1;
         }
         self.frames.push(Frame {
             name,
-            tainted: Vec::new(),
+            tainted: duration_params(sig),
             paused: is_paused_test(attrs),
             hits: Vec::new(),
         });
@@ -176,6 +189,48 @@ impl Scan {
                 .extend(f.hits.into_iter().map(|l| (l, f.name.clone())));
         }
     }
+}
+
+fn is_duration(t: &syn::Type) -> bool {
+    matches!(t, syn::Type::Path(p) if path_ends(&p.path, &["Duration"]))
+}
+
+/// The `Duration` parameters of a test helper: a caller passes a measured time.
+fn duration_params(sig: &syn::Signature) -> Vec<String> {
+    let mut names = Vec::new();
+    for arg in &sig.inputs {
+        if let syn::FnArg::Typed(t) = arg {
+            if is_duration(&t.ty) {
+                pat_names(&t.pat, &mut names);
+            }
+        }
+    }
+    names
+}
+
+/// The functions of `file` that return a `Duration` and measure time.
+fn timer_fns(file: &syn::File) -> Vec<String> {
+    struct Find(Vec<String>);
+    struct Measures(bool);
+    impl<'ast> Visit<'ast> for Measures {
+        fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+            self.0 |= ELAPSED_METHODS.iter().any(|n| m.method == n);
+            visit::visit_expr_method_call(self, m);
+        }
+    }
+    impl<'ast> Visit<'ast> for Find {
+        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+            let mut m = Measures(false);
+            m.visit_block(&f.block);
+            if m.0 && matches!(&f.sig.output, syn::ReturnType::Type(_, t) if is_duration(t)) {
+                self.0.push(f.sig.ident.to_string());
+            }
+            visit::visit_item_fn(self, f);
+        }
+    }
+    let mut f = Find(Vec::new());
+    f.visit_file(file);
+    f.0
 }
 
 fn calls_now(e: &Expr) -> bool {
@@ -210,13 +265,13 @@ impl<'ast> Visit<'ast> for Scan {
     }
 
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
-        let t = self.enter(f.sig.ident.to_string(), &f.attrs);
+        let t = self.enter(&f.sig, &f.attrs);
         visit::visit_item_fn(self, f);
         self.leave(t);
     }
 
     fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
-        let t = self.enter(f.sig.ident.to_string(), &f.attrs);
+        let t = self.enter(&f.sig, &f.attrs);
         visit::visit_impl_item_fn(self, f);
         self.leave(t);
     }
@@ -262,6 +317,7 @@ impl<'ast> Visit<'ast> for Scan {
 fn scan_text(rel: &str, text: &str, whole_file_is_test: bool) -> Vec<(usize, String)> {
     let file = syn::parse_file(text).unwrap_or_else(|e| panic!("{rel}: syn cannot parse: {e}"));
     let mut s = Scan {
+        timers: timer_fns(&file),
         test_depth: usize::from(whole_file_is_test),
         frames: Vec::new(),
         hits: Vec::new(),
@@ -309,6 +365,24 @@ fn no_test_asserts_an_upper_bound_on_elapsed_time() {
             "EXCEPTIONS names {f}::{n}, which has no hit: remove it"
         );
     }
+}
+
+#[test]
+fn the_time_guard_sees_a_helper_that_measures_and_one_that_judges() {
+    let n = |src: &str| scan_text("f.rs", src, true).len();
+    let helper = "async fn time_to(a: A) -> Duration { let s = Instant::now(); s.elapsed() }";
+    assert_eq!(
+        n(&format!(
+            "{helper} fn t() {{ assert!(time_to(a).await < Duration::from_secs(5)); }}"
+        )),
+        1,
+        "a helper returns the time"
+    );
+    assert_eq!(
+        n("fn assert_fast(took: Duration, why: &str) { assert!(took < LIMIT, \"{why}\"); }"),
+        1,
+        "a helper gets the time"
+    );
 }
 
 #[test]

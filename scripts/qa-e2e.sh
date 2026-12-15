@@ -73,7 +73,6 @@ run_spec() {
 }
 
 failed=()
-declare -A running=()
 # Wait for one running spec to end, print its output and record a failure.
 reap_one() {
   local pid spec
@@ -88,6 +87,8 @@ reap_one() {
     fi
   done
 }
+# Two specs at once need bash 4.3 (`declare -A`, `wait -n`); one at a time runs on the bash 3.2 of macOS.
+if [[ "$workers" -gt 1 ]]; then declare -A running=(); fi
 for spec in "${specs[@]}"; do
   echo "=== $spec ($(mode_for "$spec") proxy)"
   if [[ "$workers" -le 1 ]]; then
@@ -99,7 +100,9 @@ for spec in "${specs[@]}"; do
   ( run_spec "$spec" ) > "$OUT_DIR/$spec.out" 2>&1 &
   running[$!]="$spec"
 done
-while [[ ${#running[@]} -gt 0 ]]; do reap_one; done
+if [[ "$workers" -gt 1 ]]; then
+  while [[ ${#running[@]} -gt 0 ]]; do reap_one; done
+fi
 
 if [[ ${#failed[@]} -gt 0 ]]; then
   echo "QA e2e: ${#failed[@]} of ${#specs[@]} specs failed: ${failed[*]}" >&2

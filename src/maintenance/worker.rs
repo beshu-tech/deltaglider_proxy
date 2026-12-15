@@ -2550,11 +2550,12 @@ mod tests {
             .unwrap()
     }
 
-    /// Let the keeper's heartbeat run: `secs` of virtual time (tokio) and of
-    /// the job-plane clock, in steps of one heartbeat.
-    async fn pass(secs: u64) {
-        for _ in 0..secs {
-            crate::config_db::job_store::test_clock::advance(1);
+    /// Let the keeper's heartbeat run `beats` times (tokio's virtual time).
+    /// The job-plane clock moves 25 s per beat, so with a TTL of 60 s a real
+    /// stall of the host in seconds does not lapse a renewed lease.
+    async fn pass(beats: u64) {
+        for _ in 0..beats {
+            crate::config_db::job_store::test_clock::advance(25);
             tokio::time::advance(std::time::Duration::from_secs(1)).await;
             for _ in 0..20 {
                 tokio::task::yield_now().await;
@@ -2565,14 +2566,13 @@ mod tests {
     /// D11: one listing page (1000 objects of copy work) can take longer than
     /// the lease TTL. Without a keeper the lease lapses, the requeue scan
     /// hands the job back to the queue and the write gate opens mid-job. The
-    /// run's keeper renews on a timer for the whole job. Both clocks are
-    /// virtual: a 3.5 s page costs no time and no host speed decides.
+    /// run's keeper renews on a timer for the whole job.
     #[tokio::test(start_paused = true)]
     async fn lease_keeper_holds_the_lease_through_a_long_page() {
-        let ttl = 2;
-        // Control: without the keeper, a 3.5s "page" lapses a 2s lease.
+        let ttl = 60;
+        // Control: without the keeper, a 100 s "page" lapses a 60 s lease.
         let (db, _) = claimed_job(ttl);
-        crate::config_db::job_store::test_clock::advance(4);
+        crate::config_db::job_store::test_clock::advance(100);
         assert_eq!(
             db.lock().await.jobs().oneoff_requeue_abandoned().unwrap(),
             1
@@ -2597,8 +2597,8 @@ mod tests {
     /// lease lapse mid-job.
     #[tokio::test(start_paused = true)]
     async fn lease_keeper_survives_a_transient_db_error() {
-        // Renewals every second: a TTL of 4 s leaves room for the retry.
-        let ttl = 4;
+        // One missed renewal (25 s) leaves room for the retry.
+        let ttl = 60;
         let (db, id) = claimed_job(ttl);
         let run = oneoff_run(&db, id, "inst", ttl);
         let sql = |q: &'static str| {

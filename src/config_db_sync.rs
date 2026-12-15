@@ -2618,9 +2618,10 @@ mod tests {
             crate::iam::IamState::Disabled,
         ));
         let ext = Arc::new(ExternalAuthManager::new());
-        // The IdP never answers: a rebuild that waits for discovery never ends.
+        // Below the 10 s request timeout of the discovery, which would end a
+        // rebuild that waits for it.
         tokio::time::timeout(
-            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(8),
             reopen_and_rebuild_iam(
                 &config_db,
                 PASS,

@@ -274,6 +274,7 @@ Each item names the replacement. The sections below have the details.
 ### Fixed
 
 - **The rule editor tells the truth about a rename together with the on/off switch.** It said that the rule becomes a new one and loses its run history, and it refused the change for a paused rule. The proxy keeps the pause and the history, and the page now says so.
+- **The rule editor no longer promises a run of a paused rule.** It gave the time of the next run. The page now says that no scheduled run starts until you resume the rule.
 - **The Logs page says that a long text is cut.** A text over 2048 bytes is cut in the log ring. The page said that lines show as the proxy wrote them.
 - **A requeued event gets all its attempts.** A requeue kept the used attempts, so one more failure failed the event again. The automatic cleanup could also delete a failed event within seconds of its last attempt, when the write that made it was older than 24 hours. The age now counts from the failure.
 - **Two admins who edit different advanced settings no longer block each other.** A change of the cache settings made the open event delivery page answer `409`. A section update of `advanced` now conflicts only when a field that it sends changed.

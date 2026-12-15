@@ -315,7 +315,11 @@ export function renameBlock(held: Named | null, next: Named, row: RuleContext['r
   return null;
 }
 
+const PAUSED = 'the rule is paused, so no scheduled run starts until you resume it';
+
 function dueIn(ctx: RuleContext, check: string): string {
+  // Both schedulers skip a paused rule.
+  if (ctx.row?.paused) return PAUSED;
   const at = ctx.row?.next_due_at;
   if (at == null || at * 1000 <= ctx.now) return `it is due now, so it runs at the next check, within ${check}`;
   const mins = Math.max(1, Math.round((at * 1000 - ctx.now) / 60_000));
@@ -370,7 +374,7 @@ export function replicationEffect(held: ReplicationRuleConfig | null, next: Repl
 /** When the saved lifecycle rule first acts. Server: lifecycle/mod.rs:24-31, config_apply.rs:92-107, scheduler.rs:20-26. */
 function lifecycleWhen(held: LifecycleRuleConfig | null, next: LifecycleRuleConfig, ctx: RuleContext): string {
   if (!ctx.on) return 'Lifecycle is off, so no rule runs until you turn it on';
-  const fresh = held === null || (held.name !== next.name && !sameRule(held, next)) || ctx.row === null || ctx.row.next_due_at == null;
+  const fresh = held === null || (held.name !== next.name && !sameRule(held, next)) || ctx.row === null || (ctx.row.next_due_at == null && !ctx.row.paused);
   if (fresh) return `Its first run is about ${ctx.tick} after you save it, so you can preview it before`;
   if (changed(held, next) && isActive(ctx.row)) return STOPS_RUN;
   return `The change applies from the next run: ${dueIn(ctx, '30 seconds')}`;
@@ -407,7 +411,7 @@ export function switchOnEffect(kind: RuleKind, rules: readonly (ReplicationRuleC
       out.push(`${rr.name}: ${replicationDoes(rr).slice(1).join('. ')}. ${c.row ? dueIn(c, ctx.tick) : `it runs within ${ctx.tick}`}`);
     } else {
       const lr = r as LifecycleRuleConfig;
-      const fresh = c.row === null || c.row.next_due_at == null;
+      const fresh = c.row === null || (c.row.next_due_at == null && !c.row.paused);
       out.push(`${lr.name}: ${lifecycleDoes(lr)}. ${fresh ? `Its first run is about ${ctx.tick} after this` : dueIn(c, '30 seconds')}`);
     }
   }

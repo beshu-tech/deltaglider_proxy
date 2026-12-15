@@ -966,11 +966,12 @@ mod tests {
     }
 
     /// With the connection cap at 1, a second connection is served only once
-    /// the first one freed its slot: how long that takes. The 60 s bound is
-    /// for a slot that stays held (the idle limits under test are 1 to 4 s).
+    /// the first one freed its slot: how long that takes. The 20 s bound
+    /// is below DEFAULT_HEADER_READ_TIMEOUT (30 s), so a fallback to it fails
+    /// (the limits under test are 1 to 4 s).
     async fn time_until_slot_frees(addr: SocketAddr) -> Duration {
         let start = Instant::now();
-        tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 let served = tokio::task::spawn_blocking(move || {
                     let mut c = connect(addr);

@@ -2316,7 +2316,7 @@ mod tests {
 
         drop(first); // release budget
                      // Now it proceeds.
-        tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+        tokio::time::timeout(std::time::Duration::from_secs(30), waiter)
             .await
             .expect("waiter should finish once budget freed")
             .unwrap()
@@ -2383,7 +2383,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let pool = SpoolDir::new(tmp.path().to_path_buf(), 4 * 1024 * 1024).unwrap();
         let fut = pool.acquire_pair(64 * 1024 * 1024, 64 * 1024 * 1024);
-        let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(2), fut)
+        let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(30), fut)
             .await
             .expect("acquire_pair must not deadlock on a large object")
             .unwrap();
@@ -2400,7 +2400,7 @@ mod tests {
         for body_mib in [4u64, 8, 64] {
             let body = pool.acquire(body_mib * 1024 * 1024).await.unwrap();
             let fut = pool.acquire_pair_beside(Some(&body), 6 * 1024 * 1024, 6 * 1024 * 1024);
-            let res = tokio::time::timeout(std::time::Duration::from_secs(2), fut)
+            let res = tokio::time::timeout(std::time::Duration::from_secs(30), fut)
                 .await
                 .unwrap_or_else(|_| panic!("body {body_mib} MiB: pair waited on its own budget"));
             // A body that fills the budget gets no pair (storage-6, below).
@@ -2489,7 +2489,7 @@ mod tests {
             "dropping one of the pair must NOT release the shared budget"
         );
         drop(b); // now the shared permit drops → budget freed
-        tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+        tokio::time::timeout(std::time::Duration::from_secs(30), waiter)
             .await
             .expect("waiter proceeds once the whole pair drops")
             .unwrap()
@@ -2543,7 +2543,7 @@ mod review3_tests {
                 "released budget went to the waiter"
             );
         }
-        tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+        tokio::time::timeout(std::time::Duration::from_secs(30), waiter)
             .await
             .expect("the waiter completes once 6 MiB are released")
             .unwrap()

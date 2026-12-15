@@ -723,8 +723,9 @@ mod tests {
             buckets: Vec::new(),
             probe_bucket: "b".into(),
         };
+        // Below PROBE_TIMEOUT (15 s): a probe that ignores its budget fails.
         let v = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(12),
             establish_backend_verdict_within(
                 "fake",
                 &group,

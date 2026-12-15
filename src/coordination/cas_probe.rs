@@ -1832,8 +1832,9 @@ mod stale_probe_tests {
         let (endpoint, fake) = crate::storage::fake_s3::start().await;
         // The upload listing is the sweep's alone (the probe's own cleanup lists versions).
         fake.stall("LIST_UPLOADS", "");
+        // Below PROBE_TIMEOUT (15 s): a probe that ignores its budget fails.
         let verdict = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(12),
             crate::coordination::capability::establish_backend_verdict_within(
                 "n",
                 &group(endpoint),

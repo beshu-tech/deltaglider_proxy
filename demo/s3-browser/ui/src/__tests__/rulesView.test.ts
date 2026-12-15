@@ -169,6 +169,21 @@ describe('rulesView: a rename', () => {
   });
 });
 
+describe('rulesView: a paused rule', () => {
+  const ctx = { on: true, row: { status: 'completed', paused: true, next_due_at: 1 }, tick: '30s', now: NOW, encrypts: () => false } as unknown as RuleContext;
+  const PAUSED = /the rule is paused, so no scheduled run starts until you resume it/;
+  test('no text promises a scheduled run', () => {
+    const renamed = replicationEffect(repl({ enabled: false }), repl({ name: 'r2' }), ctx).lines;
+    expect(renamed[renamed.length - 1]).toMatch(PAUSED);
+    const never = { ...ctx, row: { ...ctx.row, next_due_at: null } } as RuleContext;
+    for (const c of [ctx, never]) {
+      const lines = [...lifecycleEffect(lc({ enabled: false }), lc({ name: 'l2', enabled: true }), c).lines, ...switchOnEffect('lifecycle', [lc({ enabled: true })], new Map([[lc().name, c.row]]), c)];
+      expect(lines.filter((l) => PAUSED.test(l))).toHaveLength(2);
+      expect(lines.join()).not.toMatch(/first run is about|due now|next run is in/);
+    }
+  });
+});
+
 describe('rulesView: forms', () => {
   test(`[${uses('defaults')}] a new replication rule has the server defaults`, () => {
     const r = replicationRuleOf({ ...replicationFormOf(null, [{ name: 'rule-1' }]), srcBucket: 'a', dstBucket: 'b' });
