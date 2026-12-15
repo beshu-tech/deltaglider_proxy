@@ -42,8 +42,6 @@
 use crate::iam::listing::ProofResume;
 use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
-use hmac::{Hmac, Mac};
-use sha2::Sha256;
 
 /// Marks a sealed token, with or without a proof. A `dg1.` token carries a
 /// visible key in clear.
@@ -60,8 +58,8 @@ pub(super) struct SealedCursor {
     pub proof: Option<ProofResume>,
 }
 
-/// The HKDF `info` label of the token key.
-const KEY_LABEL: &[u8] = b"dgp-list-token-v1";
+/// The label of the token key; also the start of the associated data.
+const KEY_LABEL: &[u8] = crate::config_db::key::Subkey::ListToken.label();
 
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
@@ -72,25 +70,9 @@ pub(super) type TokenKey = [u8; 32];
 /// The keys tokens open with; the first one seals.
 static TOKEN_KEYS: std::sync::OnceLock<Vec<TokenKey>> = std::sync::OnceLock::new();
 
-/// Pure: HKDF-SHA256 (RFC 5869) with 32 bytes of output. An empty `salt` is
-/// a string of zeros, as the RFC says.
-fn hkdf_sha256_32(salt: &[u8], ikm: &[u8], info: &[u8]) -> [u8; 32] {
-    let zeros = [0u8; 32];
-    let salt = if salt.is_empty() { &zeros[..] } else { salt };
-    let mut extract = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(salt)
-        .expect("HMAC takes a key of any size");
-    extract.update(ikm);
-    let prk = extract.finalize().into_bytes();
-    let mut expand = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&prk)
-        .expect("HMAC takes a key of any size");
-    expand.update(info);
-    expand.update(&[1]);
-    expand.finalize().into_bytes().into()
-}
-
 /// Pure: the token key for a config DB key. Never the DB key itself.
 pub(super) fn derive_list_token_key(db_key: &str) -> TokenKey {
-    hkdf_sha256_32(&[], db_key.as_bytes(), KEY_LABEL)
+    crate::config_db::key::derive_subkey(db_key, crate::config_db::key::Subkey::ListToken)
 }
 
 /// Pure: the token keys for the config DB keys; the first one seals. A
@@ -427,14 +409,13 @@ mod tests {
         delimiter: Some("/"),
     };
 
-    /// RFC 5869, test case 3 (empty salt, empty info): the first 32 bytes
-    /// of the OKM.
+    /// The move of the HKDF to `config_db::key` changed no byte: the vector is
+    /// the output of the code before the move (RFC 5869, empty salt).
     #[test]
-    fn hkdf_matches_the_rfc_vector() {
-        let okm = hkdf_sha256_32(&[], &[0x0b; 22], &[]);
+    fn list_token_key_unchanged_by_the_move() {
         assert_eq!(
-            hex::encode(okm),
-            "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d"
+            hex::encode(derive_list_token_key(&"k".repeat(64))),
+            "409e7f93ac119d9456c381b6f0d34598e143d49355603cb331e5e5f8ba15f3e3"
         );
     }
 

@@ -140,6 +140,57 @@ impl ConfigDbKeys {
     }
 }
 
+/// The label of the config-version MAC (`api/admin/config/version.rs`). It is
+/// the one DB-key derivation that is an HMAC, not an HKDF.
+pub const VERSION_KEY_LABEL: &[u8] = b"deltaglider config version key v1";
+
+/// The purposes that a subkey of the config DB key serves. Each has its own
+/// label, so one DB key never gives one key for two purposes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subkey {
+    /// The AES key of the sealed list tokens.
+    ListToken,
+    /// The MAC key of the encryption witness manifest.
+    WitnessMac,
+}
+
+impl Subkey {
+    /// Every subkey, for the guard on the labels.
+    pub const ALL: [Subkey; 2] = [Subkey::ListToken, Subkey::WitnessMac];
+
+    /// The HKDF `info` label.
+    pub const fn label(self) -> &'static [u8] {
+        match self {
+            Subkey::ListToken => b"dgp-list-token-v1",
+            Subkey::WitnessMac => b"dgp-witness-mac-v1",
+        }
+    }
+}
+
+/// Pure: HKDF-SHA256 (RFC 5869) with 32 bytes of output. An empty `salt` is
+/// a string of zeros, as the RFC says.
+fn hkdf_sha256_32(salt: &[u8], ikm: &[u8], info: &[u8]) -> [u8; 32] {
+    use hmac::{Hmac, KeyInit, Mac};
+    use sha2::Sha256;
+    let zeros = [0u8; 32];
+    let salt = if salt.is_empty() { &zeros[..] } else { salt };
+    let mut extract =
+        <Hmac<Sha256> as KeyInit>::new_from_slice(salt).expect("HMAC takes a key of any size");
+    extract.update(ikm);
+    let prk = extract.finalize().into_bytes();
+    let mut expand =
+        <Hmac<Sha256> as KeyInit>::new_from_slice(&prk).expect("HMAC takes a key of any size");
+    expand.update(info);
+    expand.update(&[1]);
+    expand.finalize().into_bytes().into()
+}
+
+/// Pure: THE derivation of a subkey from a config DB key. Never the DB key
+/// itself (guard `db_key_is_derived_only_by_derive_subkey`).
+pub fn derive_subkey(db_key: &str, purpose: Subkey) -> [u8; 32] {
+    hkdf_sha256_32(&[], db_key.as_bytes(), purpose.label())
+}
+
 /// `<db>.key` next to the DB file.
 pub fn key_file_path(db_path: &Path) -> PathBuf {
     let mut name = db_path
@@ -331,6 +382,30 @@ fn generate_key_file(path: &Path) -> Result<DbSecret, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RFC 5869, test case 3 (empty salt, empty info): the first 32 bytes
+    /// of the OKM.
+    #[test]
+    fn hkdf_matches_the_rfc_vector() {
+        let okm = hkdf_sha256_32(&[], &[0x0b; 22], &[]);
+        assert_eq!(
+            hex::encode(okm),
+            "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d"
+        );
+    }
+
+    #[test]
+    fn each_subkey_differs_from_the_others_and_from_the_db_key() {
+        let k = "k".repeat(64);
+        let a = derive_subkey(&k, Subkey::ListToken);
+        let b = derive_subkey(&k, Subkey::WitnessMac);
+        assert_ne!(a, b);
+        assert_ne!(&a[..], &k.as_bytes()[..32]);
+        assert_eq!(
+            hex::encode(b),
+            "02b8ad653071cc90737764d54a790d0172def8d2a5dda37fa28797c29c757913"
+        );
+    }
 
     fn no_env(_: &str) -> Option<String> {
         None

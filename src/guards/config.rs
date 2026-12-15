@@ -764,3 +764,53 @@ fn removed_config_shapes_do_not_exist() {
         bad.join("\n")
     );
 }
+
+/// S1: two purposes never share a label, so one DB key never gives one key
+/// for two purposes.
+#[test]
+fn db_key_subkeys_have_distinct_labels() {
+    use crate::config_db::key::{Subkey, VERSION_KEY_LABEL};
+    let mut labels: Vec<&[u8]> = Subkey::ALL.iter().map(|s| s.label()).collect();
+    labels.push(VERSION_KEY_LABEL);
+    for (i, a) in labels.iter().enumerate() {
+        assert!(!a.is_empty());
+        for b in &labels[i + 1..] {
+            assert_ne!(a, b, "two DB-key purposes share a label");
+        }
+    }
+    // The enum lists every variant: a new one must join `ALL`.
+    let text = std::fs::read_to_string(root().join("src/config_db/key.rs")).unwrap();
+    let body = text
+        .split("pub enum Subkey {")
+        .nth(1)
+        .and_then(|t| t.split('}').next())
+        .unwrap();
+    let variants = body
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//") && l.trim().ends_with(','))
+        .count();
+    assert_eq!(
+        variants,
+        Subkey::ALL.len(),
+        "`Subkey::ALL` misses a variant"
+    );
+}
+
+/// S1: THE derivation of a key from the config DB key is
+/// `config_db::key::derive_subkey`; the version MAC is the one other user.
+#[test]
+fn db_key_is_derived_only_by_derive_subkey() {
+    let mut offenders = Vec::new();
+    for (rel, text) in crate::source_scan::prod_sources("src") {
+        let prod = crate::source_scan::prod_text(&text);
+        let in_key = rel.ends_with("config_db/key.rs");
+        let in_version = rel.ends_with("api/admin/config/version.rs");
+        if !in_key && prod.contains("hkdf_sha256_32(") {
+            offenders.push(format!("{rel}: its own HKDF of a DB key"));
+        }
+        if !in_key && !in_version && prod.contains("new_from_slice(db_key") {
+            offenders.push(format!("{rel}: an HMAC keyed with the DB key"));
+        }
+    }
+    assert!(offenders.is_empty(), "{offenders:?}");
+}

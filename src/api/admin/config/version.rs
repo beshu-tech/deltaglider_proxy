@@ -46,7 +46,7 @@ static VERSION_KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
 fn derive_version_key(db_key: &str) -> [u8; 32] {
     let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(db_key.as_bytes())
         .expect("HMAC takes a key of any size");
-    mac.update(b"deltaglider config version key v1");
+    mac.update(crate::config_db::key::VERSION_KEY_LABEL);
     mac.finalize().into_bytes().into()
 }
 
