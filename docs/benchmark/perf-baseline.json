@@ -1,0 +1,18 @@
+{
+  "params": {
+    "objects": 100,
+    "size_kib": 64,
+    "parts": 3,
+    "part_mib": 8,
+    "delta_mib": 8,
+    "delta_variants": 8,
+    "rounds": 3
+  },
+  "deterministic": {
+    "http_requests": 789.0,
+    "delta_bytes_saved": 225897717.0,
+    "stored_bytes": 120918795,
+    "stored_ratio_percent": 37.59
+  },
+  "note": "The gate compares only these deterministic values. Timing is never stored: each run compares A and B in matched rounds."
+}

@@ -433,6 +433,130 @@ jobs:
           cache-from: type=gha,scope=nightly-image
           cache-to: type=gha,mode=max,scope=nightly-image
 
+  # ── Mutation testing of the diff (issue #195 P2): `cargo mutants` on the lines
+  #    that changed since the last green nightly (at most 3 days back; else the
+  #    last 24 hours), with the lib tests of each changed module. A missed
+  #    mutant is a report in the job summary and the artifact, never a red
+  #    nightly; a broken run (unmutated tests fail, the tool cannot run) is red.
+  #    Two shards split the files; each stops starting new files after 90 min. ──
+  mutants-changed:
+    name: Mutation testing, changed code (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["0/2", "1/2"]
+    container:
+      image: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
+      options: --ulimit nofile=1048576:1048576
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Pick the base commit
+        id: base
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          day_ago="$(git rev-list -1 --before='24 hours ago' HEAD || true)"
+          three_days_ago="$(git rev-list -1 --before='72 hours ago' HEAD || true)"
+          green="$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/test-all-nightly.yml/runs?branch=main&status=success&per_page=1" \
+            | jq -r '.workflow_runs[0].head_sha // empty' || true)"
+          base="$day_ago"
+          # The last green nightly, when it is in this history and not older than 3 days.
+          if [ -n "$green" ] && git merge-base --is-ancestor "$green" HEAD 2>/dev/null \
+             && { [ -z "$three_days_ago" ] || git merge-base --is-ancestor "$three_days_ago" "$green"; }; then
+            base="$green"
+          fi
+          [ -n "$base" ] || base="$(git rev-list --max-parents=0 HEAD | tail -1)"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "Mutation base: $base"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+          cache-bin: "false"
+      - name: Build demo UI (rust-embed)
+        run: cd demo/s3-browser/ui && npm ci && npm run build
+      - name: Install cargo-mutants
+        run: cargo install --locked --version 27.1.0 cargo-mutants
+      - name: cargo mutants on the changed lines
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          SHARD: ${{ matrix.shard }}
+        run: scripts/ci-memwatch.sh scripts/mutants-changed.sh --base "$BASE" --shard "$SHARD" --budget 5400 --out mutants-report
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: mutants-report-${{ strategy.job-index }}
+          path: mutants-report
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # ── Release-build performance (issue #195 P3): the last release (A) and this
+  #    commit (B), one proxy each, interleaved rounds on the SAME runner
+  #    (scripts/perf-compare.sh). Wall-clock only warns (job summary,
+  #    `::warning::`, results.json artifact). The job fails on a broken run and
+  #    on a change of the deterministic values (request count, stored bytes)
+  #    against docs/benchmark/perf-baseline.json. ──
+  perf-compare:
+    name: Performance, last release vs this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release
+          save-if: false
+          cache-bin: "false"
+      - name: Build demo UI (rust-embed)
+        run: cd demo/s3-browser/ui && npm ci && npm run build
+      - name: cargo build --release
+        run: scripts/ci-memwatch.sh cargo build --locked --release --bin deltaglider_proxy
+      - name: Find the last release
+        id: last
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # /releases/latest skips prereleases: a release candidate is never A.
+          tag="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/latest" | jq -r .tag_name)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::no final release found (got '$tag')"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Compare A (last release) and B (this commit)
+        run: |
+          # The workload is the one that docs/benchmark/perf-baseline.json records.
+          scripts/perf-compare.sh --a "${{ steps.last.outputs.tag }}" \
+            --b "$GITHUB_WORKSPACE/target/release/deltaglider_proxy" \
+            --rounds 3 --objects 100 --delta-mib 8 --delta-variants 8 \
+            --check --summary "$GITHUB_STEP_SUMMARY" --out perf-out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: perf-compare
+          path: |
+            perf-out/results.json
+            perf-out/proxy-*.log
+          if-no-files-found: ignore
+          retention-days: 1
+
   # ── Failure visibility: one open `nightly-failure` issue while the nightly
   #    is red (a comment per further red run, never a second issue), closed
   #    by the next green run. Runs on main only; a cancelled run changes
@@ -440,7 +564,7 @@ jobs:
   report:
     name: Report nightly status
     if: ${{ always() && github.ref == 'refs/heads/main' }}
-    needs: [test-all-default-features, coverage, tokio-unstable, supply-chain, check-platforms, qa-e2e, e2e-full-matrix, list-load, fuzz, image-and-chart]
+    needs: [test-all-default-features, coverage, tokio-unstable, supply-chain, check-platforms, qa-e2e, e2e-full-matrix, list-load, fuzz, image-and-chart, mutants-changed, perf-compare]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
