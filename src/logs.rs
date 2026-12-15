@@ -47,6 +47,9 @@ pub struct LogEntry {
 
 const DEFAULT_BROADCAST_CAP: usize = 256;
 
+/// The most lines one replay sends, and the most a backlog returns.
+pub const REPLAY_MAX: usize = 2000;
+
 /// The ring capacity (`DGP_LOG_RING_SIZE`, default 2000; a `0` reads as the
 /// default).
 fn ring_capacity() -> usize {
@@ -104,7 +107,8 @@ pub struct RingSnapshot {
     pub last_seq: u64,
 }
 
-/// Copy the `Arc`s of the ring under the lock; the caller filters outside it.
+/// Clone the `Arc`s of the ring under the lock (a pointer copy per entry, no
+/// entry is copied or serialized); the caller filters after the lock is gone.
 pub fn ring_snapshot() -> RingSnapshot {
     let guard = ring().lock();
     RingSnapshot {
@@ -263,15 +267,12 @@ pub fn log_matches(entry: &LogEntry, query: &LogQuery) -> bool {
     if let Some(q) = &query.q {
         if !q.is_empty() {
             let needle = q.to_ascii_lowercase();
-            let hay = format!(
-                "{} {}",
-                entry.message,
-                serde_json::Value::Object(entry.fields.clone())
-            )
-            .to_ascii_lowercase();
-            if !hay.contains(&needle) {
-                return false;
+            // The message first: the fields are serialized only when it misses.
+            if entry.message.to_ascii_lowercase().contains(&needle) {
+                return true;
             }
+            let fields = serde_json::to_string(&entry.fields).unwrap_or_default();
+            return fields.to_ascii_lowercase().contains(&needle);
         }
     }
     true
@@ -301,8 +302,8 @@ pub fn backlog(ring: &[Arc<LogEntry>], query: &LogQuery, limit: usize) -> Backlo
     Backlog { entries, truncated }
 }
 
-/// A run of lines that the ring dropped before a stream could send them.
-/// `seq` counts every captured line, filtered or not, so the number of lost
+/// A run of lines that a stream does not send: the ring evicted them, or the
+/// replay bound left them out. `seq` counts every captured line, filtered or not, so the number of lost
 /// lines that pass the filters cannot be known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Gap {
@@ -314,40 +315,62 @@ pub struct Gap {
 /// last `seq` it has.
 #[derive(Debug)]
 pub struct Replay {
-    /// Entries with `seq > after` that pass the filters, oldest first.
+    /// The newest entries with `seq > after` that pass the filters, oldest
+    /// first, at most the `max` of the plan.
     pub entries: Vec<Arc<LogEntry>>,
-    /// Set when the ring evicted part of `after+1 ..` before it was read.
+    /// Set when part of `after+1 ..` is not sent: the ring evicted it, or the
+    /// `max` bound left it out.
     pub gap: Option<Gap>,
     /// The newest `seq` the stream has now dealt with.
     pub last_seq: u64,
 }
 
 /// Plan the replay of the lines after `after` from a ring snapshot (oldest
-/// first). An `after` newer than the ring (the process restarted since the
-/// client read it) reads as 0: the whole ring is new to it.
-pub fn replay_plan(ring: &[Arc<LogEntry>], after: u64, query: &LogQuery) -> Replay {
-    let Some(newest) = ring.last().map(|e| e.seq) else {
-        return Replay {
-            entries: Vec::new(),
-            gap: None,
-            last_seq: after,
-        };
-    };
+/// first): the newest `max` matching lines. An `after` newer than the ring
+/// (the process restarted since the client read it, or the ring is empty)
+/// reads as 0. `gap` names the `seq` range that the replay does not send,
+/// because the ring evicted it or because of the `max` bound.
+pub fn replay_plan(ring: &[Arc<LogEntry>], after: u64, query: &LogQuery, max: usize) -> Replay {
+    let newest = ring.last().map_or(0, |e| e.seq);
     let after = if after > newest { 0 } else { after };
-    let oldest = ring[0].seq;
-    let gap = (oldest > after + 1).then_some(Gap {
-        from_seq: after + 1,
-        to_seq: oldest - 1,
-    });
+    let max = max.max(1);
+    let mut picked: Vec<Arc<LogEntry>> = Vec::new();
+    let mut bounded = false;
+    for e in ring.iter().rev().take_while(|e| e.seq > after) {
+        if !log_matches(e, query) {
+            continue;
+        }
+        if picked.len() == max {
+            bounded = true;
+            break;
+        }
+        picked.push(e.clone());
+    }
+    picked.reverse();
+    let gap = match (bounded, picked.first(), ring.first()) {
+        (true, Some(first), _) => Some(Gap {
+            from_seq: after + 1,
+            to_seq: first.seq - 1,
+        }),
+        (false, _, Some(oldest)) if oldest.seq > after + 1 => Some(Gap {
+            from_seq: after + 1,
+            to_seq: oldest.seq - 1,
+        }),
+        _ => None,
+    };
     Replay {
-        entries: ring
-            .iter()
-            .filter(|e| e.seq > after && log_matches(e, query))
-            .cloned()
-            .collect(),
+        entries: picked,
         gap,
         last_seq: newest,
     }
+}
+
+/// The id of this process, random at start. `seq` restarts at 1 with the
+/// process, so a client that holds `seq` values must drop them when this id
+/// changes.
+pub fn boot_id() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| uuid::Uuid::new_v4().to_string())
 }
 
 /// Parse a level string ("INFO"/"info"/…) — used by both the query parser and
@@ -491,12 +514,12 @@ mod tests {
     fn replay_reports_a_gap_only_when_the_ring_evicted_it() {
         let q = LogQuery::default();
         // The ring still holds 11..=20; the stream saw up to 15: no loss.
-        let kept = replay_plan(&ring_of(11, 10), 15, &q);
+        let kept = replay_plan(&ring_of(11, 10), 15, &q, REPLAY_MAX);
         assert_eq!(seqs(&kept.entries), [16, 17, 18, 19, 20]);
         assert_eq!(kept.gap, None);
         assert_eq!(kept.last_seq, 20);
         // Saw up to 4: lines 5..=10 are gone.
-        let lost = replay_plan(&ring_of(11, 10), 4, &q);
+        let lost = replay_plan(&ring_of(11, 10), 4, &q, REPLAY_MAX);
         assert_eq!(
             lost.gap,
             Some(Gap {
@@ -506,7 +529,7 @@ mod tests {
         );
         assert_eq!(lost.entries.len(), 10);
         // Saw up to 10: the ring starts right after it, nothing lost.
-        assert_eq!(replay_plan(&ring_of(11, 10), 10, &q).gap, None);
+        assert_eq!(replay_plan(&ring_of(11, 10), 10, &q, REPLAY_MAX).gap, None);
     }
 
     /// L2: a lag over lines that the filters drop is no loss and no count.
@@ -522,7 +545,7 @@ mod tests {
             target: Some("keep".into()),
             ..Default::default()
         };
-        let got = replay_plan(&ring, 4, &q);
+        let got = replay_plan(&ring, 4, &q, REPLAY_MAX);
         assert_eq!(seqs(&got.entries), [5, 7, 9]);
         assert_eq!(got.gap, None);
         assert_eq!(got.last_seq, 10, "dropped lines still count as dealt with");
@@ -531,13 +554,74 @@ mod tests {
     #[test]
     fn replay_handles_an_empty_ring_and_a_client_from_before_a_restart() {
         let q = LogQuery::default();
-        let empty = replay_plan(&[], 7, &q);
+        let empty = replay_plan(&[], 7, &q, REPLAY_MAX);
         assert!(empty.entries.is_empty() && empty.gap.is_none());
-        assert_eq!(empty.last_seq, 7);
+        assert_eq!(empty.last_seq, 0, "a stale `after` reads as 0");
         // The client holds seq 900; this process has only 1..=3.
-        let fresh = replay_plan(&ring_of(1, 3), 900, &q);
+        let fresh = replay_plan(&ring_of(1, 3), 900, &q, REPLAY_MAX);
         assert_eq!(seqs(&fresh.entries), [1, 2, 3]);
         assert_eq!(fresh.gap, None);
+    }
+
+    /// A stream that dealt with an empty ring from `after=7` must send line 1.
+    #[test]
+    fn an_empty_ring_with_a_stale_after_does_not_drop_the_next_line() {
+        let empty = replay_plan(&[], 7, &LogQuery::default(), REPLAY_MAX);
+        let next_seq = 1;
+        assert!(
+            next_seq > empty.last_seq,
+            "seq 1 passes `entry.seq <= last_seen`"
+        );
+    }
+
+    #[test]
+    fn a_replay_sends_the_newest_max_lines_and_one_gap_for_the_rest() {
+        let got = replay_plan(&ring_of(1, 50), 0, &LogQuery::default(), 10);
+        assert_eq!(seqs(&got.entries), (41..=50).collect::<Vec<_>>());
+        assert_eq!(
+            got.gap,
+            Some(Gap {
+                from_seq: 1,
+                to_seq: 40
+            })
+        );
+        assert_eq!(got.last_seq, 50);
+        // The ring evicted 1..=10 AND the bound drops 11..=40: still one gap.
+        let evicted = replay_plan(&ring_of(11, 40), 0, &LogQuery::default(), 10);
+        assert_eq!(
+            evicted.gap,
+            Some(Gap {
+                from_seq: 1,
+                to_seq: 40
+            })
+        );
+    }
+
+    #[test]
+    fn the_bound_counts_matching_lines_only() {
+        let mut ring = ring_of(1, 20);
+        for e in ring.iter_mut() {
+            let mut w = (**e).clone();
+            w.target = if e.seq % 2 == 0 { "keep" } else { "drop" }.into();
+            *e = Arc::new(w);
+        }
+        let q = LogQuery {
+            target: Some("keep".into()),
+            ..Default::default()
+        };
+        let got = replay_plan(&ring, 0, &q, 5);
+        assert_eq!(seqs(&got.entries), [12, 14, 16, 18, 20]);
+        assert_eq!(
+            got.gap,
+            Some(Gap {
+                from_seq: 1,
+                to_seq: 11
+            })
+        );
+        // Ten matches fit a bound of ten: no gap.
+        let fit = replay_plan(&ring, 0, &q, 10);
+        assert_eq!(fit.entries.len(), 10);
+        assert_eq!(fit.gap, None);
     }
 
     /// Handover: a backlog that ends at `last_seq` and a replay after it
@@ -551,7 +635,7 @@ mod tests {
         // Lines 11..=13 arrive after the snapshot.
         let mut later = ring.clone();
         later.extend(ring_of(11, 3));
-        let next = replay_plan(&later, last_seq, &q);
+        let next = replay_plan(&later, last_seq, &q, REPLAY_MAX);
         let mut all = seqs(&first.entries);
         all.reverse();
         all.extend(seqs(&next.entries));
@@ -597,6 +681,12 @@ mod tests {
         assert!(e.message.ends_with("bytes)"));
         let bucket = e.fields["bucket"].as_str().unwrap();
         assert!(bucket.len() < max, "field {}", bucket.len());
+    }
+
+    #[test]
+    fn the_boot_id_is_one_uuid_per_process() {
+        assert_eq!(boot_id(), boot_id());
+        assert!(uuid::Uuid::parse_str(boot_id()).is_ok());
     }
 
     #[test]

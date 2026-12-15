@@ -25,7 +25,7 @@ use super::auth::{end_when_admin_session_lapses, AdminSessionCheck};
 use super::AdminError;
 use crate::logs::{self, LogEntry, LogQuery};
 
-const MAX_LIMIT: usize = 2000;
+const MAX_LIMIT: usize = logs::REPLAY_MAX;
 const DEFAULT_LIMIT: usize = 200;
 
 #[derive(Deserialize, Default)]
@@ -63,14 +63,23 @@ impl LogsQueryParams {
 /// GET /_/api/admin/logs — recent log entries (newest first), server-side
 /// filtered over the whole ring. `truncated`: more entries matched than
 /// `limit`. `last_seq`: the newest `seq` of the ring; pass it as `after` to
-/// `/logs/stream` to continue without a gap or a duplicate.
+/// `/logs/stream` to continue without a gap or a duplicate. `boot_id`: the id
+/// of this process; `seq` restarts at 1 when it changes.
 pub async fn get_logs(
     AdminQuery(params): AdminQuery<LogsQueryParams>,
 ) -> Result<impl IntoResponse, AdminError> {
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let query = params.to_log_query()?;
-    let snapshot = logs::ring_snapshot();
-    let found = logs::backlog(&snapshot.entries, &query, limit);
+    // A `q` filter can serialize every entry: keep that off the async threads.
+    let (found, last_seq) = tokio::task::spawn_blocking(move || {
+        let snapshot = logs::ring_snapshot();
+        (
+            logs::backlog(&snapshot.entries, &query, limit),
+            snapshot.last_seq,
+        )
+    })
+    .await
+    .map_err(|e| AdminError::internal(format!("log filter task: {e}")))?;
     let entries: Vec<&LogEntry> = found.entries.iter().map(|e| e.as_ref()).collect();
     Ok((
         StatusCode::OK,
@@ -78,7 +87,8 @@ pub async fn get_logs(
             "entries": entries,
             "limit": limit,
             "truncated": found.truncated,
-            "last_seq": snapshot.last_seq,
+            "last_seq": last_seq,
+            "boot_id": logs::boot_id(),
         })),
     ))
 }
@@ -92,8 +102,8 @@ fn log_event(entry: &LogEntry) -> Event {
     }
 }
 
-/// The `gap` event: the lines of `from_seq ..= to_seq` left the ring before
-/// the stream could send them.
+/// The `gap` event: the lines of `from_seq ..= to_seq` were not sent, because
+/// the ring evicted them or because of the replay bound.
 fn gap_event(gap: logs::Gap) -> Event {
     Event::default()
         .event("gap")
@@ -110,8 +120,15 @@ struct StreamState {
 }
 
 impl StreamState {
-    fn queue_replay(&mut self, snapshot_entries: &[Arc<LogEntry>]) {
-        let plan = logs::replay_plan(snapshot_entries, self.last_seen, &self.query);
+    /// Queue the replay of the lines after `last_seen` from `snapshot`. The
+    /// plan runs on a blocking thread: a `q` filter serializes entries.
+    async fn queue_replay(&mut self, snapshot: logs::RingSnapshot) {
+        let (after, query) = (self.last_seen, self.query.clone());
+        let plan = tokio::task::spawn_blocking(move || {
+            logs::replay_plan(&snapshot.entries, after, &query, logs::REPLAY_MAX)
+        })
+        .await;
+        let Ok(plan) = plan else { return };
         if let Some(gap) = plan.gap {
             self.pending.push_back(gap_event(gap));
         }
@@ -121,10 +138,20 @@ impl StreamState {
     }
 }
 
+/// The first event of every stream: which process answers and the newest `seq`
+/// it holds.
+fn hello_event(last_seq: u64) -> Event {
+    Event::default()
+        .event("hello")
+        .json_data(serde_json::json!({"boot_id": logs::boot_id(), "last_seq": last_seq}))
+        .unwrap_or_else(|_| Event::default().event("hello"))
+}
+
 /// GET /_/api/admin/logs/stream — SSE live tail (filtered). With `after=<seq>`
 /// it first sends the lines newer than `seq` from the ring. A lag is made up
-/// from the ring the same way; a `gap` event names the `seq` range that the
-/// ring evicted. Ends when the session stops being an admin session.
+/// from the ring the same way. A replay sends at most the newest
+/// `logs::REPLAY_MAX` matching lines; a `gap` event names the `seq` range that
+/// is not sent (evicted by the ring, or left out by this bound). Ends when the session stops being an admin session.
 pub async fn get_logs_stream(
     Extension(session): Extension<AdminSessionCheck>,
     AdminQuery(params): AdminQuery<LogsQueryParams>,
@@ -138,11 +165,11 @@ pub async fn get_logs_stream(
         rx,
         query,
         last_seen: snapshot.last_seq,
-        pending: VecDeque::new(),
+        pending: VecDeque::from([hello_event(snapshot.last_seq)]),
     };
     if let Some(after) = params.after {
         state.last_seen = after;
-        state.queue_replay(&snapshot.entries);
+        state.queue_replay(snapshot).await;
     }
 
     let stream = stream::unfold(state, |mut st| async move {
@@ -162,8 +189,7 @@ pub async fn get_logs_stream(
                 }
                 // A slow consumer fell behind: read what it missed from the ring.
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    let snapshot = logs::ring_snapshot();
-                    st.queue_replay(&snapshot.entries);
+                    st.queue_replay(logs::ring_snapshot()).await;
                 }
                 // Sender gone (never, in practice — it's process-global). End.
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,

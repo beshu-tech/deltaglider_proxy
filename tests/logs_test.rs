@@ -176,15 +176,22 @@ async fn the_stream_continues_after_the_last_seq_of_a_backlog() {
         .await
         .unwrap();
     assert!(resp.status().is_success());
-    let chunk = tokio::time::timeout(std::time::Duration::from_secs(10), resp.chunk())
-        .await
-        .expect("a frame within 10 s")
-        .unwrap()
-        .expect("a frame");
-    let text = String::from_utf8_lossy(&chunk);
+    let mut text = String::new();
+    while !text.contains("event: log") {
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(10), resp.chunk())
+            .await
+            .expect("a frame within 10 s")
+            .unwrap()
+            .expect("a frame");
+        text.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    // The first event names the process and its newest seq.
+    assert!(text.starts_with("event: hello\n"), "{text}");
+    let boot_id = body["boot_id"].as_str().expect("the backlog has a boot_id");
     assert!(
-        text.contains("event: log") && !text.contains("event: gap"),
+        text.contains(&format!("\"boot_id\":\"{boot_id}\"")) && text.contains("\"last_seq\":"),
         "{text}"
     );
+    assert!(!text.contains("event: gap"), "{text}");
     assert!(text.contains(&format!("\"seq\":{last},")), "{text}");
 }
