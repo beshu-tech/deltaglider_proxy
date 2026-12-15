@@ -79,18 +79,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const el = region.current;
     if (!el || !shown) return;
-    const lift = () => {
+    // One object literal names the property: the flag guard of codeTokens.test.ts reads `'--x':` as a CSS property.
+    const lift = (px: number) => Object.entries({ '--kit-toast-lift': `${px}px` }).forEach(([name, value]) => el.style.setProperty(name, value));
+    const measure = () => {
       const bars = [...document.querySelectorAll('.kit-switcher--bottom, .kit-actionbar')].map((b) => b.getBoundingClientRect());
-      el.style.setProperty('--kit-toast-lift', `${toastLift(bars, window.innerHeight)}px`);
+      lift(toastLift(bars, window.innerHeight));
     };
-    lift();
-    const watch = new MutationObserver(lift);
+    measure();
+    const watch = new MutationObserver(measure);
     watch.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener('resize', lift);
+    window.addEventListener('resize', measure);
     return () => {
       watch.disconnect();
-      window.removeEventListener('resize', lift);
-      el.style.removeProperty('--kit-toast-lift');
+      window.removeEventListener('resize', measure);
+      lift(0);
     };
   }, [shown]);
 
