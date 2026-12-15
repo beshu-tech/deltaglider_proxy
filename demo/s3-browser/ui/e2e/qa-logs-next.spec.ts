@@ -5,10 +5,9 @@
  * Follow loads the backlog, then opens the stream after its `last_seq`: a line the proxy writes later shows once, and
  * the page names no lost line. A level that is no level name answers 400.
  */
-import { test, expect, request, type Page } from './fixtures';
+import { test, expect, request, type Page, proxy } from './fixtures';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const LOGS = '/_/admin/diagnostics/logs?ui=next';
 
 test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
@@ -32,7 +31,7 @@ test('Follow starts the stream after the backlog: a new line shows once, with no
   await expect(page.getByRole('switch', { name: /^Follow/ })).toBeChecked();
   expect(new URL((await streamUrl).url()).searchParams.get('after')).toMatch(/^\d+$/);
   // A refused sign-in writes an audit line at INFO.
-  const ctx = await request.newContext({ baseURL: BASE, extraHTTPHeaders: { Origin: BASE } });
+  const ctx = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
   const bad = await ctx.post('/_/api/admin/login', { data: { password: 'not-the-password' } });
   expect(bad.ok()).toBe(false);
   await ctx.dispose();

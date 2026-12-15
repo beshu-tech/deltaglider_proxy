@@ -9,11 +9,10 @@
  */
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { test, expect, type Locator, type Page } from './fixtures';
+import { test, expect, type Locator, type Page, proxy, lazy } from './fixtures';
 import { S3Client, CreateBucketCommand, DeleteBucketCommand, DeleteObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const SUFFIX = Date.now().toString(36);
@@ -26,7 +25,7 @@ test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.use({ actionTimeout: 15_000 });
 
-const s3 = new S3Client({ endpoint: BASE, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY } });
+const s3 = lazy(() => new S3Client({ endpoint: proxy.url, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY } }));
 const put = (key: string) => s3.send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: `${key}\n` }));
 
 interface Received { path: string; auth: string | undefined; body: { schema?: string; event?: { kind?: string; bucket?: string; key?: string } } }

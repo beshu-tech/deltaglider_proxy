@@ -1,7 +1,7 @@
 /**
  * QA jobs pass, Re-Encrypt Bucket on the new interface (?ui=next), against a
  * real proxy (scripts/qa-e2e.sh, qa-jobs mode: `local-disk` stores its data in
- * QA_DATA_DIR). Nightly; it skips itself without QA_REGRESSION=1.
+ * `proxy.dataDir`). Nightly; it skips itself without QA_REGRESSION=1.
  *
  * A bucket with its own key gets a new key (the old one stays as a legacy
  * key), then Re-Encrypt Bucket from the bucket page sends the classic request.
@@ -10,14 +10,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, type Page } from './fixtures';
+import { test, expect, type Page, proxy, lazy } from './fixtures';
 import { S3Client, CreateBucketCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
-const DATA_DIR = process.env.QA_DATA_DIR ?? '';
 const BACKEND = 'local-disk';
 const BUCKET = `qa-re-${Date.now().toString(36)}`;
 /** A marker that a plaintext body shows and a ciphertext body hides. */
@@ -29,14 +27,14 @@ test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.use({ actionTimeout: 15_000 });
 
-const s3 = new S3Client({
-  endpoint: BASE,
+const s3 = lazy(() => new S3Client({
+  endpoint: proxy.url,
   region: 'us-east-1',
   forcePathStyle: true,
   credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY },
-});
+}));
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
-const atRest = (key: string) => readFileSync(join(DATA_DIR, BUCKET, 'deltaspaces', key));
+const atRest = (key: string) => readFileSync(join(proxy.dataDir, BUCKET, 'deltaspaces', key));
 
 async function readAll(): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
@@ -46,7 +44,7 @@ async function readAll(): Promise<Record<string, string>> {
 
 async function setKey(page: Page, keyId: string) {
   const res = await page.request.put('/_/api/admin/config/section/storage', {
-    headers: { Origin: BASE },
+    headers: { Origin: proxy.url },
     data: { buckets: { [BUCKET]: { backend: BACKEND, encryption: { mode: 'aes256-gcm-proxy', key: randomBytes(32).toString('hex'), key_id: keyId } } } },
   });
   expect(res.ok(), await res.text()).toBe(true);
@@ -65,7 +63,7 @@ async function reencryptJobs(page: Page): Promise<Array<{ status: string; progre
 /** The classic Clear Legacy Key request: the block's legacy fields nulled, with the key-removal confirmation. */
 async function removeLegacyKey(page: Page, legacyId: string) {
   const res = await page.request.put('/_/api/admin/config/section/storage', {
-    headers: { Origin: BASE, 'X-DGP-Confirm-Key-Removal': legacyId },
+    headers: { Origin: proxy.url, 'X-DGP-Confirm-Key-Removal': legacyId },
     data: { buckets: { [BUCKET]: { backend: BACKEND, encryption: { legacy_key: null, legacy_key_id: null } } } },
   });
   expect(res.ok(), await res.text()).toBe(true);
@@ -74,10 +72,10 @@ async function removeLegacyKey(page: Page, legacyId: string) {
 const activeJob = async (page: Page) => ((await (await page.request.get(`/_/api/admin/jobs/bucket/${BUCKET}`)).json()) as { active: unknown }).active;
 
 test('Re-Encrypt Bucket: the classic request; every object reads back and stays ciphertext', async ({ page }) => {
-  expect(DATA_DIR, 'QA_DATA_DIR names the data dir of local-disk').not.toBe('');
+  expect(proxy.dataDir, 'the proxy names the data dir of local-disk').not.toBe('');
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const login = await page.request.post('/_/api/admin/login', { data: { password: PASSWORD }, headers: { Origin: BASE } });
+  const login = await page.request.post('/_/api/admin/login', { data: { password: PASSWORD }, headers: { Origin: proxy.url } });
   expect(login.ok(), await login.text()).toBe(true);
 
   // An empty bucket gets its key first: no conversion job; then the objects, then a new key.

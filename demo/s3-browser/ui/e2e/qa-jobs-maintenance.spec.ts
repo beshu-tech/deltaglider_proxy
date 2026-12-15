@@ -23,18 +23,15 @@
  * plus the same bootstrap SigV4 pair and admin password `testpass`.
  * QA_MIGRATE_TARGET names the target backend (default `qa-target`).
  *
- *   QA_REGRESSION=1 QA_ACCESS_KEY=... QA_SECRET_KEY=... \
- *   PLAYWRIGHT_BASE_URL=http://127.0.0.1:18600 \
- *   npx playwright test e2e/qa-jobs-maintenance.spec.ts
+ *   QA_SPECS=qa-jobs-maintenance scripts/qa-e2e.sh   (starts that proxy: mode qa-jobs)
  *
  * Run order: scripts/qa-e2e.sh gives each spec its own proxy, so the job
  * this spec starts never shows up in another spec's Jobs list.
  */
-import { test, expect, type Locator, type Page } from './fixtures';
+import { test, expect, type Locator, type Page, proxy } from './fixtures';
 import { S3Client, CreateBucketCommand, PutObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const TARGET = process.env.QA_MIGRATE_TARGET ?? 'qa-target';
@@ -50,7 +47,7 @@ test.use({ actionTimeout: 15_000 });
 
 function s3(): S3Client {
   return new S3Client({
-    endpoint: BASE,
+    endpoint: proxy.url,
     region: 'us-east-1',
     forcePathStyle: true,
     credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY },

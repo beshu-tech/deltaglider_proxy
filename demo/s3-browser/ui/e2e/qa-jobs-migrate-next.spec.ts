@@ -14,29 +14,26 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, type Page } from './fixtures';
+import { test, expect, type Page, proxy, lazy } from './fixtures';
 import { S3Client, CreateBucketCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const SOURCE = 'local-disk';
 const TARGET = process.env.QA_MIGRATE_TARGET ?? 'qa-target';
 const RUN = Date.now().toString(36);
-const DATA_DIR = process.env.QA_DATA_DIR ?? '';
-const TARGET_DIR = process.env.QA_TARGET_DIR ?? '';
 
 test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
 test.use({ actionTimeout: 15_000 });
 
-const s3 = new S3Client({
-  endpoint: BASE,
+const s3 = lazy(() => new S3Client({
+  endpoint: proxy.url,
   region: 'us-east-1',
   forcePathStyle: true,
   credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY },
-});
+}));
 
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 
@@ -102,7 +99,7 @@ async function migrateJobs(page: Page, bucket: string): Promise<JobLite[]> {
 
 /** Every file of `bucket` in the data dir of the target backend (none when the dir is absent). */
 function targetFiles(bucket: string): string[] {
-  const dir = join(TARGET_DIR, bucket);
+  const dir = join(proxy.targetDir, bucket);
   if (!existsSync(dir)) return [];
   return (readdirSync(dir, { recursive: true, withFileTypes: true }) as Dirent[]).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
 }
@@ -114,7 +111,7 @@ async function backendOf(page: Page, bucket: string): Promise<string | null | un
 
 async function openBucket(page: Page, bucket: string) {
   // The session cookie lands in the page's context.
-  const login = await page.request.post('/_/api/admin/login', { data: { password: PASSWORD }, headers: { Origin: BASE } });
+  const login = await page.request.post('/_/api/admin/login', { data: { password: PASSWORD }, headers: { Origin: proxy.url } });
   expect(login.ok(), await login.text()).toBe(true);
   await page.goto(`/_/admin/storage/buckets/${bucket}?ui=next`);
   await expect(page.getByRole('heading', { level: 1, name: bucket })).toBeVisible({ timeout: 30_000 });
@@ -222,7 +219,7 @@ test('Stop Migration before the switch-over: the bucket stays, bytes intact', as
 });
 
 test('A move to a plaintext backend: the acknowledgement, the confirmation header, plaintext copies', async ({ page }) => {
-  expect(DATA_DIR && TARGET_DIR, 'QA_DATA_DIR and QA_TARGET_DIR name the data dirs of the two backends').toBeTruthy();
+  expect(proxy.dataDir && proxy.targetDir, 'the proxy names the data dirs of the two backends').toBeTruthy();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const bucket = `qa-md-${RUN}`;
@@ -231,18 +228,18 @@ test('A move to a plaintext backend: the acknowledgement, the confirmation heade
   for (let i = 0; i < 10; i++) objects[`photo-${i}.jpg`] = Buffer.from(`${marker} ${i} `.repeat(200));
 
   // The source backend encrypts every bucket that inherits from it.
-  const login = await page.request.post('/_/api/admin/login', { data: { password: PASSWORD }, headers: { Origin: BASE } });
+  const login = await page.request.post('/_/api/admin/login', { data: { password: PASSWORD }, headers: { Origin: proxy.url } });
   expect(login.ok()).toBe(true);
   const section = (await (await page.request.get('/_/api/admin/config/section/storage')).json()) as { backends: Array<Record<string, unknown>> };
   const backends = section.backends.map((b) => (b.name === SOURCE ? { ...b, encryption: { mode: 'aes256-gcm-proxy', key: randomBytes(32).toString('hex') } } : b));
-  const enc = await page.request.put('/_/api/admin/config/section/storage', { headers: { Origin: BASE }, data: { backends } });
+  const enc = await page.request.put('/_/api/admin/config/section/storage', { headers: { Origin: proxy.url }, data: { backends } });
   expect(enc.ok(), await enc.text()).toBe(true);
   await put(bucket, objects);
-  for (const key of Object.keys(objects)) expect(readFileSync(join(DATA_DIR, bucket, 'deltaspaces', key)).includes(marker), `${key} is ciphertext on ${SOURCE}`).toBe(false);
+  for (const key of Object.keys(objects)) expect(readFileSync(join(proxy.dataDir, bucket, 'deltaspaces', key)).includes(marker), `${key} is ciphertext on ${SOURCE}`).toBe(false);
   const expected = Object.fromEntries(Object.entries(objects).map(([k, v]) => [k, sha(v)]));
 
   // The server requires the confirmation: without the header, nothing starts.
-  const bare = await page.request.post('/_/api/admin/jobs', { headers: { Origin: BASE }, data: { kind: 'migrate', params: { bucket, target_backend: TARGET, delete_source: false, target: 'empty' } } });
+  const bare = await page.request.post('/_/api/admin/jobs', { headers: { Origin: proxy.url }, data: { kind: 'migrate', params: { bucket, target_backend: TARGET, delete_source: false, target: 'empty' } } });
   expect(bare.status(), await bare.text()).toBe(400);
   expect(await migrateJobs(page, bucket)).toEqual([]);
 
@@ -256,6 +253,6 @@ test('A move to a plaintext backend: the acknowledgement, the confirmation heade
   await expect.poll(async () => (await migrateJobs(page, bucket))[0]?.status, { timeout: 90_000, intervals: [500] }).toBe('completed');
   expect(await backendOf(page, bucket)).toBe(TARGET);
   expect(await snapshot(bucket)).toEqual(expected);
-  for (const key of Object.keys(objects)) expect(readFileSync(join(TARGET_DIR, bucket, 'deltaspaces', key)).includes(marker), `${key} is plaintext on ${TARGET}`).toBe(true);
+  for (const key of Object.keys(objects)) expect(readFileSync(join(proxy.targetDir, bucket, 'deltaspaces', key)).includes(marker), `${key} is plaintext on ${TARGET}`).toBe(true);
   expect(errors).toEqual([]);
 });

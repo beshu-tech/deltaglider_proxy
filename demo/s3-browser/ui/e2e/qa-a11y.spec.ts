@@ -20,11 +20,10 @@
  * the proxy). Without QA_REGRESSION=1 the spec skips itself.
  */
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, type Page } from './fixtures';
+import { test, expect, type Page, proxy } from './fixtures';
 import { S3Client, CreateBucketCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = process.env.QA_PASSWORD ?? 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const BUCKET = `qa-a11y-${Date.now().toString(36)}`;
@@ -134,7 +133,7 @@ async function settle(page: Page) {
 
 test.beforeAll(async () => {
   const s3 = new S3Client({
-    endpoint: BASE,
+    endpoint: proxy.url,
     region: 'us-east-1',
     forcePathStyle: true,
     credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY },

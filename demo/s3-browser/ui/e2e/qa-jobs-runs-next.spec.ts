@@ -7,11 +7,10 @@
  * object shows that object and its error in the job's failures. A delayed delete that waits is
  * stopped from the Jobs page by the admin who started it, and its objects stay after its time.
  */
-import { test, expect, type Page } from './fixtures';
+import { test, expect, type Page, proxy, lazy } from './fixtures';
 import { S3Client, CreateBucketCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const SUFFIX = Date.now().toString(36);
@@ -24,12 +23,12 @@ test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ mode: 'serial', timeout: 300_000 });
 test.use({ actionTimeout: 15_000 });
 
-const s3 = new S3Client({
-  endpoint: BASE,
+const s3 = lazy(() => new S3Client({
+  endpoint: proxy.url,
   region: 'us-east-1',
   forcePathStyle: true,
   credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY },
-});
+}));
 
 async function count(bucket: string, prefix: string): Promise<number> {
   let total = 0;
@@ -62,7 +61,7 @@ async function signIn(page: Page, url: string) {
 
 /** Starts a one-off with the page's admin session; returns its number. */
 async function startJob(page: Page, kind: string, params: unknown): Promise<{ id: number; notBefore?: number }> {
-  const res = await page.request.post('/_/api/admin/jobs', { data: { kind, params }, headers: { Origin: BASE } });
+  const res = await page.request.post('/_/api/admin/jobs', { data: { kind, params }, headers: { Origin: proxy.url } });
   expect(res.ok(), await res.text()).toBe(true);
   const body = (await res.json()) as { job_id: number; not_before?: number };
   return { id: body.job_id, notBefore: body.not_before };

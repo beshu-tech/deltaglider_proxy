@@ -8,11 +8,10 @@
  * carries a signature the trace cannot verify); the page says so and never guesses.
  */
 import { createHmac } from 'node:crypto';
-import { test, expect, request, type Page } from './fixtures';
+import { test, expect, request, type Page, proxy } from './fixtures';
 import { S3Client, CreateBucketCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const SUFFIX = Date.now().toString(36);
@@ -32,7 +31,7 @@ test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.use({ actionTimeout: 15_000 });
 
-const client = (key: string, secret: string) => new S3Client({ endpoint: BASE, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: key, secretAccessKey: secret } });
+const client = (key: string, secret: string) => new S3Client({ endpoint: proxy.url, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: key, secretAccessKey: secret } });
 
 /** The HTTP status of a signed GET. */
 async function signedGet(who: { key: string; secret: string }, key: string): Promise<number> {
@@ -48,7 +47,7 @@ async function signedGet(who: { key: string; secret: string }, key: string): Pro
 /** The HTTP status of an unsigned GET. */
 async function unsignedGet(key: string): Promise<number> {
   const ctx = await request.newContext();
-  const r = await ctx.get(`${BASE}/${BUCKET}/${key}`);
+  const r = await ctx.get(`${proxy.url}/${BUCKET}/${key}`);
   const status = r.status();
   await ctx.dispose();
   return status;
@@ -57,7 +56,7 @@ async function unsignedGet(key: string): Promise<number> {
 /** The HTTP status of an unsigned request. */
 async function unsigned(method: string, path: string, data?: string): Promise<number> {
   const ctx = await request.newContext();
-  const r = await ctx.fetch(`${BASE}${path}`, { method, data });
+  const r = await ctx.fetch(`${proxy.url}${path}`, { method, data });
   const status = r.status();
   await ctx.dispose();
   return status;
@@ -76,7 +75,7 @@ async function formUpload(who: { key: string; secret: string }, bucket: string, 
   })).toString('base64');
   const signingKey = hmac(hmac(hmac(hmac(`AWS4${who.secret}`, day), 'us-east-1'), 's3'), 'aws4_request');
   const ctx = await request.newContext();
-  const r = await ctx.post(`${BASE}/${bucket}`, {
+  const r = await ctx.post(`${proxy.url}/${bucket}`, {
     multipart: {
       key,
       'x-amz-algorithm': 'AWS4-HMAC-SHA256',
@@ -137,7 +136,7 @@ test.beforeAll(async () => {
   await boot.send(new PutObjectCommand({ Bucket: PUBLIC_BUCKET, Key: 'pub/p.txt', Body: 'public body' }));
   await boot.send(new CreateBucketCommand({ Bucket: WHOLE_BUCKET }));
   await boot.send(new PutObjectCommand({ Bucket: WHOLE_BUCKET, Key: 'w.txt', Body: 'whole body' }));
-  const admin = await request.newContext({ baseURL: BASE, extraHTTPHeaders: { Origin: BASE } });
+  const admin = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
   expect((await admin.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
   const rules = await admin.put('/_/api/admin/config/section/admission', {
     data: {

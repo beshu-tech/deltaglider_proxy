@@ -2,20 +2,19 @@
  * QA regression pass: drives the real admin UI + file browser like a user.
  * NOT part of the CI merge gate.
  *
- * Run locally against a proxy in bootstrap mode (filesystem backend, bootstrap
- * SigV4 creds in `access:`, bootstrap password `testpass`, and a bucket policy
- * `qa-public: { public_prefixes: ["pub/"] }`):
+ * The proxy is in bootstrap mode (filesystem backend, bootstrap SigV4 creds in
+ * `access:`, bootstrap password `testpass`, and a bucket policy
+ * `qa-public: { public_prefixes: ["pub/"] }`); scripts/qa-e2e.sh starts it:
  *
- *   QA_ACCESS_KEY=... QA_SECRET_KEY=... \
- *   PLAYWRIGHT_BASE_URL=http://127.0.0.1:18600 npm run e2e:qa
+ *   QA_SPECS=qa-regression scripts/qa-e2e.sh
  *
- * Without QA_REGRESSION=1 (set by `e2e:qa`) the spec skips itself, so the CI
+ * Without QA_REGRESSION=1 (set by scripts/qa-e2e.sh) the spec skips itself, so the CI
  * smoke run (`playwright test e2e/`) does not pick it up.
  *
  * The spec seeds its own data (unique bucket names per run) and fails on any
  * console error or 4xx/5xx response that a step does not expect.
  */
-import { test, expect, type Page, type Response } from './fixtures';
+import { test, expect, type Page, type Response, proxy } from './fixtures';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { readFileSync } from 'node:fs';
 import {
@@ -27,7 +26,6 @@ import {
 } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
 const PUBLIC_BUCKET = process.env.QA_PUBLIC_BUCKET ?? 'qa-public';
@@ -96,7 +94,7 @@ class Watch {
 
 function s3(): S3Client {
   return new S3Client({
-    endpoint: BASE,
+    endpoint: proxy.url,
     region: 'us-east-1',
     forcePathStyle: true,
     credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY },
@@ -490,7 +488,7 @@ const SCOPED_SECRET = 'qa-scoped-secret-0123456789abcdef';
 
 function s3As(accessKeyId: string, secretAccessKey: string): S3Client {
   return new S3Client({
-    endpoint: BASE,
+    endpoint: proxy.url,
     region: 'us-east-1',
     forcePathStyle: true,
     credentials: { accessKeyId, secretAccessKey },

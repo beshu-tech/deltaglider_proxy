@@ -12,23 +12,19 @@
  * key id shows, the old one is a legacy key, and every object still reads.
  *
  * The proxy is the bootstrap mode of scripts/lib/e2e-proxy.sh (one
- * filesystem backend, data in QA_DATA_DIR): the spec reads the stored files
- * there to see the at-rest form.
+ * filesystem backend): the spec reads the stored files in its data dir
+ * (`proxy.dataDir`) to see the at-rest form.
  *
- *   QA_REGRESSION=1 QA_ACCESS_KEY=... QA_SECRET_KEY=... QA_DATA_DIR=... \
- *   PLAYWRIGHT_BASE_URL=http://127.0.0.1:18600 \
- *   npx playwright test e2e/qa-jobs-encryption.spec.ts
+ *   QA_SPECS=qa-jobs-encryption scripts/qa-e2e.sh
  */
-import { test, expect, type Page } from './fixtures';
+import { test, expect, type Page, proxy } from './fixtures';
 import { S3Client, CreateBucketCommand, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
-const DATA_DIR = process.env.QA_DATA_DIR ?? '';
 const BUCKET = `qa-enc-${Date.now().toString(36)}`;
 const KEY_ID = `${BUCKET}-k1`;
 const KEY_ID_2 = `${BUCKET}-k2`;
@@ -42,7 +38,7 @@ test.use({ actionTimeout: 15_000 });
 
 function s3(): S3Client {
   return new S3Client({
-    endpoint: BASE,
+    endpoint: proxy.url,
     region: 'us-east-1',
     forcePathStyle: true,
     credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY },
@@ -60,7 +56,7 @@ async function get(key: string): Promise<Buffer> {
 
 /** The stored file of a passthrough object on the filesystem backend. */
 function atRest(key: string): Buffer {
-  return readFileSync(join(DATA_DIR, BUCKET, 'deltaspaces', key));
+  return readFileSync(join(proxy.dataDir, BUCKET, 'deltaspaces', key));
 }
 
 async function effective(page: Page): Promise<Record<string, unknown>> {
@@ -104,7 +100,7 @@ async function applyNewKey(page: Page, keyId: string, summary: string): Promise<
 }
 
 test('a bucket key from the bucket card: ciphertext at rest, re-encrypt, rotate', async ({ browser }) => {
-  expect(DATA_DIR, 'QA_DATA_DIR names the data dir of the filesystem backend').not.toBe('');
+  expect(proxy.dataDir, 'the proxy names the data dir of the filesystem backend').not.toBe('');
   const pageErrors: string[] = [];
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
   const page = await ctx.newPage();

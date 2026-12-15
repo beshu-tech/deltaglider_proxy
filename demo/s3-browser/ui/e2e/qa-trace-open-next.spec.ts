@@ -6,11 +6,10 @@
  * requests the anonymous user may not run pass, and the page shows the server's outcome (reaches the operation, or
  * cannot verify a signature), never a refusal. An allow rule still filters a listing.
  */
-import { test, expect, request, type Page } from './fixtures';
+import { test, expect, request, type Page, proxy } from './fixtures';
 import { S3Client, CreateBucketCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const SUFFIX = Date.now().toString(36);
 const BUCKET = `qa-trace-open-${SUFFIX}`;
 const TESTER = '/_/admin/diagnostics/trace?ui=next';
@@ -21,14 +20,14 @@ test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.use({ actionTimeout: 15_000 });
 
-const client = (secret = SIGNER) => new S3Client({ endpoint: BASE, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: SIGNER, secretAccessKey: secret } });
+const client = (secret = SIGNER) => new S3Client({ endpoint: proxy.url, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: SIGNER, secretAccessKey: secret } });
 // The admission section before this spec, put back after it.
 let savedAdmission: unknown = {};
 
 /** The HTTP status of an unsigned request. */
 async function unsigned(method: string, path: string, data?: string): Promise<number> {
   const ctx = await request.newContext();
-  const r = await ctx.fetch(`${BASE}${path}`, { method, data });
+  const r = await ctx.fetch(`${proxy.url}${path}`, { method, data });
   const status = r.status();
   await ctx.dispose();
   return status;
@@ -37,7 +36,7 @@ async function unsigned(method: string, path: string, data?: string): Promise<nu
 /** The status and body of an unsigned GET. */
 async function unsignedBody(path: string): Promise<{ status: number; body: string }> {
   const ctx = await request.newContext();
-  const r = await ctx.get(`${BASE}${path}`);
+  const r = await ctx.get(`${proxy.url}${path}`);
   const out = { status: r.status(), body: await r.text() };
   await ctx.dispose();
   return out;
@@ -89,7 +88,7 @@ test.beforeAll(async () => {
   await client().send(new CreateBucketCommand({ Bucket: BUCKET }));
   expect(await unsigned('PUT', `/${BUCKET}/shared/c.txt`, 'body of shared/c.txt')).toBe(200);
   expect(await unsigned('PUT', `/${BUCKET}/open/a.txt`, 'body of open/a.txt')).toBe(200);
-  const admin = await request.newContext({ baseURL: BASE, extraHTTPHeaders: { Origin: BASE } });
+  const admin = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
   expect((await admin.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
   savedAdmission = await (await admin.get('/_/api/admin/config/section/admission')).json();
   const rules = await admin.put('/_/api/admin/config/section/admission', {
@@ -104,7 +103,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  const admin = await request.newContext({ baseURL: BASE, extraHTTPHeaders: { Origin: BASE } });
+  const admin = await request.newContext({ baseURL: proxy.url, extraHTTPHeaders: { Origin: proxy.url } });
   expect((await admin.post('/_/api/admin/login', { data: { password: PASSWORD } })).ok()).toBe(true);
   const blocks = (savedAdmission as { blocks?: unknown[] }).blocks ?? [];
   const res = await admin.put('/_/api/admin/config/section/admission', { data: { blocks } });

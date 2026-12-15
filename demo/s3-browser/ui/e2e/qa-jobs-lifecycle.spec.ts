@@ -7,20 +7,18 @@
  *   the run deletes exactly that many → the result message and the Runs tab
  *   say "deleted".
  *
- * Run with the other QA specs: `npm run e2e:qa` (scripts/qa-e2e.sh starts the
- * proxy and exports QA_DATA_DIR, the data dir of its filesystem backend).
+ * Run with the other QA specs: scripts/qa-e2e.sh starts the proxy; the spec
+ * plants files in `proxy.dataDir`, the data dir of its filesystem backend.
  * Without QA_REGRESSION=1 the spec skips itself.
  */
-import { test, expect } from './fixtures';
+import { test, expect, proxy } from './fixtures';
 import { S3Client, CreateBucketCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
-const DATA_DIR = process.env.QA_DATA_DIR ?? '';
 const SUFFIX = Date.now().toString(36);
 const BUCKET = `qa-lc-${SUFFIX}`;
 const RULE = `qa-expire-${SUFFIX}`;
@@ -28,12 +26,12 @@ const OLD = 12;
 const NEW = 3;
 
 test.skip(!process.env.QA_REGRESSION, 'QA pass: run with `npm run e2e:qa`');
-test.skip(!DATA_DIR, 'needs QA_DATA_DIR (scripts/qa-e2e.sh exports it)');
+test.beforeEach(() => test.skip(!proxy.dataDir, 'needs the data dir of the proxy (scripts/qa-e2e.sh starts it)'));
 test.describe.configure({ timeout: 90_000 });
 
 function s3(): S3Client {
   return new S3Client({
-    endpoint: BASE,
+    endpoint: proxy.url,
     region: 'us-east-1',
     forcePathStyle: true,
     credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY },
@@ -43,7 +41,7 @@ function s3(): S3Client {
 /** Write `key` straight to the backend's disk with a 2020 modification time:
  *  an object that the proxy did not write, which lifecycle ages by mtime. */
 function plantOld(key: string) {
-  const file = path.join(DATA_DIR, BUCKET, 'deltaspaces', key);
+  const file = path.join(proxy.dataDir, BUCKET, 'deltaspaces', key);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `restored ${key}\n`);
   const t = new Date('2020-01-01T00:00:00Z');

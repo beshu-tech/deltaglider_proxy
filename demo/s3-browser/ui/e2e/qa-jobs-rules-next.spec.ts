@@ -1,6 +1,6 @@
 /**
  * QA jobs pass, Replication and Lifecycle on the new interface (?ui=next), against a real proxy
- * (scripts/qa-e2e.sh, bootstrap mode; QA_DATA_DIR is the data dir of its filesystem backend).
+ * (scripts/qa-e2e.sh, bootstrap mode; `proxy.dataDir` is the data dir of its filesystem backend).
  * Nightly; it skips itself without QA_REGRESSION=1.
  *
  * Lifecycle: the Run Now question counts the due objects from a new preview, and the run deletes
@@ -11,14 +11,12 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { test, expect, type Page } from './fixtures';
+import { test, expect, type Page, proxy, lazy } from './fixtures';
 import { S3Client, CreateBucketCommand, DeleteObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const PASSWORD = 'testpass';
-const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:18600';
 const ACCESS_KEY = process.env.QA_ACCESS_KEY ?? 'qa-admin-key';
 const SECRET_KEY = process.env.QA_SECRET_KEY ?? 'qa-admin-secret-0123456789';
-const DATA_DIR = process.env.QA_DATA_DIR ?? '';
 const SUFFIX = Date.now().toString(36);
 const OLD = 12;
 const NEW = 3;
@@ -27,12 +25,12 @@ test.skip(!process.env.QA_REGRESSION, 'QA pass: run with QA_REGRESSION=1');
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.use({ actionTimeout: 15_000 });
 
-const s3 = new S3Client({
-  endpoint: BASE,
+const s3 = lazy(() => new S3Client({
+  endpoint: proxy.url,
   region: 'us-east-1',
   forcePathStyle: true,
   credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET_KEY },
-});
+}));
 const count = async (bucket: string, prefix: string) => (await s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix }))).KeyCount ?? 0;
 
 async function signIn(page: Page, url: string) {
@@ -72,13 +70,13 @@ async function addRule(page: Page, fill: (dialog: ReturnType<Page['getByRole']>)
 }
 
 test('lifecycle: the Run Now question counts the due objects, and the run deletes exactly those', async ({ page }) => {
-  test.skip(!DATA_DIR, 'needs QA_DATA_DIR (scripts/qa-e2e.sh exports it)');
+  test.skip(!proxy.dataDir, 'needs the data dir of the proxy (scripts/qa-e2e.sh starts it)');
   const bucket = `qa-lcn-${SUFFIX}`;
   const rule = `qa-expire-${SUFFIX}`;
   await s3.send(new CreateBucketCommand({ Bucket: bucket }));
   // Objects the proxy did not write, with a 2020 modification time: lifecycle ages them by mtime.
   for (let i = 0; i < OLD; i += 1) {
-    const file = path.join(DATA_DIR, bucket, 'deltaspaces', `logs/old-${String(i).padStart(2, '0')}.log`);
+    const file = path.join(proxy.dataDir, bucket, 'deltaspaces', `logs/old-${String(i).padStart(2, '0')}.log`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `restored ${i}\n`);
     fs.utimesSync(file, new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
