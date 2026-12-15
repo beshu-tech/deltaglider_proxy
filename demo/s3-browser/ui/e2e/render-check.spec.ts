@@ -4477,3 +4477,70 @@ test.describe('Search Bucket', () => {
     await ctx.close();
   });
 });
+
+test.describe('System and Compression Health', () => {
+  const SYSTEM = '/_/admin/system?ui=next';
+  const CMP_BUCKET = `rc-cmp-${Date.now().toString(36)}`;
+  const COMPRESSION = `/_/admin/diagnostics/delta-efficiency?ui=next&bucket=${CMP_BUCKET}&min=1`;
+  const DIALOGS = [
+    'Change Largest File…',
+    'Change Listen Address…',
+    'Change TLS…',
+    'Change Caches…',
+    'Change Log Level…',
+    'Change Sync Bucket…',
+    'Show Section YAML…',
+    'Export Settings YAML…',
+    'Import Settings YAML…',
+    'Export Full IAM…',
+    'Import Full IAM…',
+  ];
+
+  test.beforeAll(async ({ playwright, baseURL }) => {
+    const api = await playwright.request.newContext({ baseURL });
+    expect((await api.put(`/${CMP_BUCKET}`)).ok()).toBe(true);
+    // Four versions of one file: the first is the reference, the others are deltas.
+    for (let i = 0; i < 4; i++) {
+      const body = Buffer.alloc(300_000, 7);
+      body.write(`version-${i}`, 1000 + i * 50);
+      expect((await api.put(`/${CMP_BUCKET}/app/app-1.${i}.zip`, { data: body })).ok()).toBe(true);
+    }
+    await api.dispose();
+  });
+
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`System and Compression Health render cleanly: ${theme}, ${width}px`, async ({ page }, testInfo) => {
+        await page.addInitScript((t) => localStorage.setItem('dg-theme', t), theme);
+        await page.setViewportSize({ width, height: 800 });
+        const tag = `${theme}-${width}`;
+
+        await signIn(page, SYSTEM);
+        await expect(page.getByRole('heading', { level: 1, name: 'System' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('main').getByRole('heading', { name: 'Storage' })).toBeVisible();
+        await check(page, testInfo, `system-${tag}`);
+        expect.soft(await keyboardDefects(page, 120), `${tag}: system tab stops`).toEqual([]);
+        for (const button of DIALOGS) {
+          await page.getByRole('button', { name: button }).click();
+          const dialog = page.getByRole('dialog');
+          await expect(dialog).toBeVisible();
+          await check(page, testInfo, `system-${button.toLowerCase().replace(/[^a-z]+/g, '-')}-${tag}`);
+          await page.keyboard.press('Escape');
+          await expect(dialog).toHaveCount(0);
+        }
+
+        await page.goto(COMPRESSION);
+        await expect(page.getByRole('heading', { level: 1, name: 'Compression Health' })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('heading', { name: 'No Scan Yet' })).toBeVisible();
+        await check(page, testInfo, `compression-empty-${tag}`);
+        await page.getByRole('button', { name: 'Scan', exact: true }).click();
+        await expect(page.getByRole('heading', { name: 'Verdicts' })).toBeVisible({ timeout: 60_000 });
+        await check(page, testInfo, `compression-result-${tag}`);
+        expect.soft(await keyboardDefects(page, 120), `${tag}: compression tab stops`).toEqual([]);
+        await page.getByRole('button', { name: /^Verify app/ }).first().click();
+        await expect(page.getByText(/Verified with \d+ HEAD requests/).first()).toBeVisible({ timeout: 30_000 });
+        await check(page, testInfo, `compression-verified-${tag}`);
+      });
+    }
+  }
+});

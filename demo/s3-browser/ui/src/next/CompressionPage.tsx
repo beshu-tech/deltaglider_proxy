@@ -52,6 +52,7 @@ export function CompressionView({ search, navigate, onSessionExpired }: PageProp
   const [minText, setMinText] = useState(String(query.min));
   const touched = useTouched<'min'>();
   const minError = minDeltasError(minText);
+  const shownMinError = touched.shown('min', minError);
   // The scan uses the last valid minimum while the field is invalid.
   const [min, setMin] = useState(query.min);
   const [requested, setRequested] = useState<{ bucket: string; min: number } | null>(null);
@@ -104,7 +105,7 @@ export function CompressionView({ search, navigate, onSessionExpired }: PageProp
   return (
     <>
       {heading}
-      <BoxedGroup level={2} title="Scan" caption={INTRO}>
+      <BoxedGroup level={2} title="Scan" captionId="compression-intro" caption={`${INTRO}. ${MIN_DELTAS_HELP}`}>
         <SelectRow
           title="Bucket"
           value={bucket}
@@ -118,12 +119,9 @@ export function CompressionView({ search, navigate, onSessionExpired }: PageProp
           onChange={setMinText}
           onBlur={() => touched.touch('min')}
           mono
-          isInvalid={touched.shown('min', minError) !== undefined}
-          describedBy="compression-min-help"
+          isInvalid={shownMinError !== undefined}
+          describedBy={shownMinError ? 'compression-min-error' : 'compression-intro'}
         />
-        <p id="compression-min-help" className="next-dialog-note" role={touched.shown('min', minError) ? 'alert' : undefined}>
-          {touched.shown('min', minError) ?? MIN_DELTAS_HELP}
-        </p>
         <ActionRow
           label={response ? 'Re-Scan' : 'Scan'}
           icon="objects"
@@ -135,6 +133,7 @@ export function CompressionView({ search, navigate, onSessionExpired }: PageProp
         />
         {scanning && <PropertyRow label="Scan" below={<span role="status">{scanningText(listedKeys)}</span>} />}
       </BoxedGroup>
+      {shownMinError && <p id="compression-min-error" className="next-dialog-note" role="alert">{shownMinError}</p>}
 
       {!response && !rawError && !loading && !scanning && (
         <Placeholder icon="objects" title="No Scan Yet" description="Select a bucket and press Scan to see how well each folder compresses." />
@@ -231,23 +230,20 @@ function Results({ response, onSessionExpired }: { response: DeltaEfficiencyResp
             <PropertyRow
               key={key}
               label={name}
-              mono
-              value={<StatusText tone={VERDICT_TONE[r.efficiency]}>{isActionable(r.efficiency) ? `${efficiencyLabel(r.efficiency)}: re-upload` : efficiencyLabel(r.efficiency)}</StatusText>}
               below={
                 <span className="next-lines">
+                  <span><StatusText tone={VERDICT_TONE[r.efficiency]}>{isActionable(r.efficiency) ? `${efficiencyLabel(r.efficiency)}: re-upload` : efficiencyLabel(r.efficiency)}</StatusText></span>
                   {folderLines(r).map((l) => <span key={l}>{l}</span>)}
                   {state?.status === 'loading' && <span role="status">Verifying…</span>}
                   {state?.status === 'error' && <span role="alert"><StatusText tone="bad">{`Verify failed. ${state.message}`}</StatusText></span>}
                   {state?.status === 'ok' && verifiedLines(state.result, r.ratio_median).map((l) => <span key={l}>{l}</span>)}
                   <span className="next-quiet kit-mono">{folderUri(r)}</span>
-                </span>
-              }
-              action={
-                <span className="next-marks">
-                  <Button onPress={() => void runVerify(r.bucket, r.prefix)} isPending={state?.status === 'loading'} aria-label={`${state?.status === 'ok' ? 'Verify again' : 'Verify'} ${name}. ${VERIFY_COST(r.deltas)}`}>
-                    {state?.status === 'ok' ? 'Verify Again' : 'Verify'}
-                  </Button>
-                  <Button onPress={() => void copy(folderUri(r))} aria-label={`Copy the URI of ${name}`}>Copy URI</Button>
+                  <span className="next-marks">
+                    <Button onPress={() => void runVerify(r.bucket, r.prefix)} isPending={state?.status === 'loading'} aria-label={`${state?.status === 'ok' ? 'Verify again' : 'Verify'} ${name}. ${VERIFY_COST(r.deltas)}`}>
+                      {state?.status === 'ok' ? 'Verify Again' : 'Verify'}
+                    </Button>
+                    <Button onPress={() => void copy(folderUri(r))} aria-label={`Copy URI of ${name}`}>Copy URI</Button>
+                  </span>
                 </span>
               }
             />
