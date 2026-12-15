@@ -9,6 +9,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import CredentialsModePanel from '../components/CredentialsModePanel';
+import { removeBootstrapText, signingState } from '../next/credentialsView';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -17,6 +18,7 @@ beforeEach(() => {
   http = mockFetch();
   http.on('GET', '/_/api/admin/config/section/access', json({ iam_mode: 'gui' }));
   http.on('GET', '/_/api/admin/config', json({ access_key_id: 'AKIA-BOOTSTRAP', auth_enabled: true, env_overrides: [] }));
+  http.on('GET', '/_/api/admin/users', json([]));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -79,4 +81,35 @@ test('after the removal the editor reads the section again, so its version is cu
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
   await waitFor(() => expect(http.callsTo('DELETE', '/_/api/admin/config/bootstrap-credentials')).toHaveLength(1));
   await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/config/section/access')).toHaveLength(2));
+});
+
+const iam = [{ name: 'dana', access_key_id: 'AKIA-DANA' }];
+
+test('the removal asks with the text of the new page: no IAM user means every S3 request is refused', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<CredentialsModePanel />);
+  await user.click(await screen.findByRole('button', { name: 'Remove bootstrap credentials' }));
+  const dialog = await screen.findByRole('dialog');
+  const ask = `${removeBootstrapText({ pair: 'AKIA-BOOTSTRAP', authMode: 'auto', iamUsers: [] })}.`;
+  expect(within(dialog).getByText(ask)).toBeInTheDocument();
+  expect(ask).toContain('refuses every S3 request');
+  expect(dialog).not.toHaveTextContent('IAM users keep working');
+});
+
+test('with an IAM user the removal says the pair signs nothing anyway, and the Alert says who signs', async () => {
+  http.on('GET', '/_/api/admin/users', json(iam.map((u) => ({ ...u, id: 1, enabled: true, permissions: [], group_ids: [], auth_source: 'local' }))));
+  const user = userEvent.setup();
+  renderWithQuery(<CredentialsModePanel />);
+  const facts = { pair: 'AKIA-BOOTSTRAP', authMode: 'auto' as const, iamUsers: iam };
+  expect(await screen.findByText(`${signingState(facts).below}.`)).toBeInTheDocument();
+  await user.click(await screen.findByRole('button', { name: 'Remove bootstrap credentials' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText(`${removeBootstrapText(facts)}.`)).toBeInTheDocument();
+  expect(dialog).toHaveTextContent('sign nothing while IAM users exist');
+});
+
+test('the access key help says the key signs only while no IAM user exists, and the Alert never says "read and write"', async () => {
+  renderWithQuery(<CredentialsModePanel />);
+  expect(await screen.findByText('S3 clients sign with this key only while no IAM user exists.')).toBeInTheDocument();
+  expect(screen.queryByText(/can read and write/)).toBeNull();
 });

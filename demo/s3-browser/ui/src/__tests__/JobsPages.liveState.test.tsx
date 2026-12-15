@@ -177,7 +177,7 @@ test('Cancel of a running migration asks first and says what it deletes', async 
   await user.click(within(row).getByRole('button', { name: 'More actions for releases' }));
   await user.click(await screen.findByText('Cancel…'));
   expect((await screen.findAllByText('Cancel the migration of "releases"?')).length).toBeGreaterThan(0);
-  expect(screen.getAllByText(/deletes the copies it made on the target backend/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/If the stop arrives before the switch-over, the proxy deletes the copies this job made on backend aws-dr/).length).toBeGreaterThan(0);
   expect(http.callsTo('POST', '/_/api/admin/jobs/maintenance%3A9/cancel')).toHaveLength(0);
   await user.click(screen.getByRole('button', { name: 'Cancel job' }));
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs/maintenance%3A9/cancel')).toHaveLength(1));

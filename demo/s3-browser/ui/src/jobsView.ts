@@ -173,7 +173,7 @@ export function runEndedMessage(row: JobRow, verb?: LifecycleVerb): { type: 'suc
     return { type: 'warning', text: `${what}: the run finished with errors — ${label}` };
   if (row.status === 'cancelled' || row.status === 'paused') return { type: 'warning', text: `${what}: the run stopped — ${label}` };
   if (row.status === 'deferred')
-    return { type: 'warning', text: `${what}: the proxy stopped the run; it goes on from there at the rule's next run — ${label}` };
+    return { type: 'warning', text: `${what}: the proxy stopped the run before its end${row.kind === 'replication' ? '; the next run goes on from there' : ''} — ${label}` };
   return { type: 'success', text: `${what}: the run finished — ${label}` };
 }
 
@@ -430,8 +430,7 @@ export function availableActions(row: JobRow): JobAction[] {
     // paused lifecycle rule: the row shows that button disabled, with the
     // reason from `lifecycleRunNowBlock`.
     if (!isActiveJobStatus(row.status)) out.push('run-now');
-    // Kill the in-flight run at will: it stops at the next object and, unlike
-    // pause, drops the cursor (lifecycle) or interrupts the copy (replication).
+    // Kill the in-flight run at will: see killRunText for what each kind does.
     if (row.status === 'running') out.push('kill');
     out.push('delete');
     return out;
@@ -1441,8 +1440,15 @@ function fmtTs(ts?: number | null): string {
   return ts ? new Date(ts * 1000).toLocaleString() : '—';
 }
 
+/** What Kill Run does to a running rule run. Server: replication/worker/driver.rs (kill poll), lifecycle/worker.rs settle_stopped. */
+export function killRunText(kind: string): string {
+  return kind === 'replication'
+    ? 'The run stops within about a second. Transfers in progress are cancelled. What it copied stays, and the next run goes on from where it stopped.'
+    : 'The run stops at the next object. What it did stays, and the next run starts again from the first object.';
+}
+
 /**
- * What Cancel of a one-off does, for its confirmation. A migration
+ * What Cancel of a one-off does, for its confirmation (the classic pages use stopAsk of the new Jobs page; only BucketJobs still reads this). A migration
  * cancelled before the switch deletes the copies it made so far.
  */
 export function cancelConfirmText(row: Pick<JobRow, 'kind' | 'phase' | 'scope'>): { title: string; content: string } {

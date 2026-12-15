@@ -319,8 +319,10 @@ test('runEndedMessage says how a run the operator started ended', () => {
   assert.equal(runEndedMessage({ ...lc, status: 'completed', progress: { ...lc.progress, failed: 1 } }).type, 'warning');
   // A deferred run names no time: a full destination disk waits at least 5 minutes, a job gate about one.
   const deferred = runEndedMessage({ ...lc, status: 'deferred' }).text;
-  assert.match(deferred, /at the rule's next run/);
-  assert.doesNotMatch(deferred, /minute/);
+  assert.match(deferred, /the proxy stopped the run before its end/);
+  assert.doesNotMatch(deferred, /minute|goes on/);
+  // Only a replication run keeps its cursor, so only it goes on from there.
+  assert.match(runEndedMessage({ ...lc, kind: 'replication', id: 'replication:x', status: 'deferred' }).text, /the next run goes on from there/);
   assert.equal(
     runEndedMessage(
       { ...lc, status: 'completed', progress: { processed: 3, skipped: 0, failed: 0, bytes: 0 } },

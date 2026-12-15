@@ -13,18 +13,20 @@
  *     reserved `public-prefix:` prefix (which is reserved for
  *     synthesised blocks).
  *   * `match.method[]`: uppercase HTTP verbs.
- *   * `match.source_ip_list` cap: 4096 entries.
+ *   * `match.source_ip_list` cap: SOURCE_IPS_MAX entries (spec.rs MAX_SOURCE_IP_LIST).
  *   * `match.path_glob`: must compile (server checks this with the
  *     `glob` crate; we accept any non-empty string and trust the
  *     server's compile check to catch invalid globs).
  *   * `action.reject.status`: 400-599.
- *   * `action.reject.message`: optional, up to 4096 chars.
+ *   * `action.reject.message`: optional. The server sets no limit; the form
+ *     allows MESSAGE_MAX_CHARS characters.
  *
  * The schema type is what `react-hook-form` binds to. The submit
  * path converts this back to the server's `AdmissionBlock` shape
  * (which matches exactly).
  */
 import { z } from 'zod';
+import { MESSAGE_MAX_CHARS, SOURCE_IPS_MAX } from '../components/admissionTexts';
 
 export const METHODS = [
   'GET',
@@ -44,7 +46,7 @@ const admissionMatchSchema = z
     method: z.array(z.enum(METHODS)).optional(),
     source_ip_list: z
       .array(z.string().trim().min(1, 'Remove the empty source IP entry.').max(64))
-      .max(4096, 'Enter at most 4096 source IPs.')
+      .max(SOURCE_IPS_MAX, `Enter at most ${SOURCE_IPS_MAX} source IPs.`)
       .optional(),
     bucket: z
       .string()
@@ -68,7 +70,7 @@ const admissionRejectSchema = z.object({
     .int()
     .min(400, 'Use a status code from 400 to 599.')
     .max(599, 'Use a status code from 400 to 599.'),
-  message: z.string().max(4096).optional(),
+  message: z.string().max(MESSAGE_MAX_CHARS).optional(),
 });
 
 /**

@@ -48,7 +48,7 @@ import { progressLabel } from '../jobsView';
 import { runJobAction } from '../adminApi';
 import { useBucketMaintenance } from '../queries/maintenance';
 import { bucketWritesBlocked } from '../maintenanceStatus';
-import { cancelConfirmText } from '../jobsView';
+import { cancelConfirm } from './jobs/stopTexts';
 import { formatBytes } from '../utils';
 import { gibFromBytes } from '../savings';
 import { activateOnKey } from '../keyboard';
@@ -681,16 +681,11 @@ export default function BucketCard({
               type="text"
               danger
               style={{ fontSize: 11, padding: '0 4px' }}
-              title={
-                maintenanceJob.kind === 'migrate'
-                  ? 'Stop the migration. The bucket stays on its current backend; nothing has switched over.'
-                  : 'Stop the job. Already-rewritten objects stay rewritten (the job is idempotent — re-running later skips them).'
-              }
+              title="Cancel this job"
               onClick={(e) => {
                 e.stopPropagation();
-                // A migration cancelled before the switch deletes the copies
-                // it made: ask first, with the same words as the Jobs page.
-                const text = cancelConfirmText(maintenanceJob);
+                // Ask first, with the words of the Jobs page.
+                const text = cancelConfirm(maintenanceJob);
                 Modal.confirm({
                   title: text.title,
                   content: text.content,

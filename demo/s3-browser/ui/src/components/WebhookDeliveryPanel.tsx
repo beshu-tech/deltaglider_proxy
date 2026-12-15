@@ -8,6 +8,7 @@
  * `MaskedSecretInput` and pass the sentinel through untouched, and the server
  * restores them by destination name and field.
  */
+import { DESTINATIONS_HELP, ENABLE_HELP, RETENTION_HELP } from './eventDeliveryTexts';
 import { useMemo, useRef } from 'react';
 import { Alert, Button, Input, Space, Switch, Typography } from 'antd';
 import { ApiOutlined } from '@ant-design/icons';
@@ -208,7 +209,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
           <FormField
             label="Enable delivery"
             yamlPath="advanced.event_delivery.enabled"
-            helpText="Sends object events (create/delete/copy) to the destinations below. While this is off, the proxy keeps an event only until event-driven replication reads it, and with replication off it deletes events soon after they happen. Turning delivery on sends the events that are still in the event log, then every new event."
+            helpText={ENABLE_HELP}
           >
             <Switch checked={form.enabled} onChange={(v) => setField({ enabled: v })} />
           </FormField>
@@ -300,7 +301,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
               fv={inline}
               label="Delivered retention"
               yamlPath="advanced.event_delivery.delivered_retention"
-              help="Delivered rows older than this are pruned. 0s keeps them until manually pruned."
+              help={RETENTION_HELP}
               value={form.delivered_retention}
               placeholder="24h"
               onChange={(v) => setField({ delivered_retention: v })}
@@ -331,7 +332,7 @@ export default function WebhookDeliveryPanel({ onSessionExpired }: Props) {
         <SectionHeader
           icon={<ApiOutlined />}
           title="Destinations"
-          description="Each destination gets the events of the objects it selects. A webhook gets the deltaglider.event.v2 JSON envelope; Slack gets a chat message. An event is marked delivered after every destination that selects it returns 2xx."
+          description={DESTINATIONS_HELP}
         />
         <RowListEditor<DestinationRow>
           items={form.destinations}

@@ -46,7 +46,10 @@ import {
   SafetyOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
-import { removeBootstrapCredentials, type IamMode } from '../adminApi';
+import { getUsers, removeBootstrapCredentials, type IamMode } from '../adminApi';
+import { removeBootstrapText, type S3Facts } from '../next/credentialsView';
+import { useUsers } from '../queries/users';
+import { KEY_HELP, signingAlert } from './credentialsTexts';
 import { ApiError } from '../errorHandling';
 import { plainError, type PlainError } from '../plainError';
 import PlainErrorAlert from './PlainErrorAlert';
@@ -86,6 +89,12 @@ const EMPTY_ACCESS: AccessSectionBody = {
 };
 
 type AuthMode = 'auto' | 'none';
+
+/** The signing rule of the server for the IAM users and the bootstrap pair that exist now. */
+function SigningAlert({ facts }: { facts: S3Facts }) {
+  const alert = signingAlert(facts);
+  return <Alert type={alert.type} showIcon style={{ marginBottom: SPACE.md }} title={alert.title} />;
+}
 
 /**
  * The PUT body: an empty key field means "keep the current value" (the
@@ -140,6 +149,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
   // The RUNNING auth state (env variables included), so the page never
   // implies auth is off while an env-provided key keeps SigV4 on.
   const { data: runtimeConfig } = useAdminConfig({ onSessionExpired });
+  const users = useUsers();
 
   // Derive the auth-mode radio from the `authentication` string. The
   // server stores it as `Option<String>` — absent / `null` means
@@ -216,11 +226,19 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
     setForm((prev) => ({ ...prev, access_key_id: v === runningKeyId ? undefined : v }));
 
   const removeBootstrap = async () => {
+    // IAM users decide what the removal changes: read them now if the list is not here yet.
+    let iamUsers = users.data;
+    if (!iamUsers) {
+      try {
+        iamUsers = (await qc.fetchQuery({ queryKey: qk.users.list(), queryFn: getUsers })) ?? [];
+      } catch (e) {
+        setRemoveError(plainError(e, 'The proxy could not read the IAM users, so it cannot say what the removal changes.'));
+        return;
+      }
+    }
     const ok = await confirmDialog({
       title: 'Remove the bootstrap credentials?',
-      content:
-        'S3 clients that sign with this access key are refused from now on. IAM users keep working. ' +
-        'The admin GUI password does not change.',
+      content: `${removeBootstrapText({ pair: runningKeyId ?? null, authMode, iamUsers })}.`,
       okText: 'Remove',
       danger: true,
     });
@@ -363,18 +381,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
           title="S3 authentication mode"
           description="Whether S3 clients must sign their requests."
         />
-        {runtimeConfig && (
-          <Alert
-            type={runtimeConfig.auth_enabled ? 'success' : 'warning'}
-            showIcon
-            style={{ marginBottom: SPACE.md }}
-            title={
-              runtimeConfig.auth_enabled
-                ? 'SigV4 authentication is on. Every S3 request must be signed.'
-                : 'SigV4 authentication is off. Anyone who can reach the proxy can read and write.'
-            }
-          />
-        )}
+        {runtimeConfig && users.data && <SigningAlert facts={{ pair: runtimeConfig.access_key_id ?? null, authMode, iamUsers: users.data }} />}
         <div>
           {authEnv && (
             <Text type="secondary" data-testid="auth-mode-env-note" style={{ fontSize: 12, display: 'block', marginBottom: SPACE.xs }}>
@@ -421,7 +428,7 @@ export default function CredentialsModePanel({ onSessionExpired }: Props) {
           <FormField
             label="Access key ID"
             yamlPath="access.access_key_id"
-            helpText="Clients use this key to sign S3 requests."
+            helpText={KEY_HELP}
           >
             <Input
               value={accessKeyShown}

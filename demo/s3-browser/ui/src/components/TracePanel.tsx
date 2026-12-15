@@ -38,6 +38,10 @@ import {
   CloseCircleOutlined,
 } from '@ant-design/icons';
 import { traceAdmission } from '../adminApi';
+import { NOT_CHECKED } from '../next/traceView';
+
+/** What the test does not check about a signature: the text of the new Trace page. */
+const SIGNATURE_NOTE = NOT_CHECKED.find((c) => c.title === 'Signature')?.text ?? '';
 import { isSessionExpired } from '../errorHandling';
 import { plainError } from '../plainError';
 import PlainErrorAlert from './PlainErrorAlert';
@@ -291,8 +295,8 @@ export default function TracePanel({ onSessionExpired }: Props) {
           title="How to read the output"
           description={
             <Paragraph type="secondary" style={{ fontSize: 13, marginBottom: 0 }}>
-              The test uses the same request rules as real traffic,
-              but sends nothing to the backends. <b>Decision</b> is
+              The test sends nothing to the backends. {SIGNATURE_NOTE}.{' '}
+              <b>Decision</b> is
               what happens to the request. <b>Anonymous access</b>{' '}
               shows what an allow-anonymous rule lets a caller without
               credentials do. <b>Reason path</b> shows

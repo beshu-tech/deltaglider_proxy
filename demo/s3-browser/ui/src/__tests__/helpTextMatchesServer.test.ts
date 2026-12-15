@@ -13,7 +13,8 @@ const src = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url),
 test('Enable delivery help matches the outbox prune rule', () => {
   const panel = src('components/WebhookDeliveryPanel.tsx');
   expect(panel).not.toContain('events are not kept for later');
-  expect(panel).toMatch(/Enable delivery[\s\S]{0,400}replication/);
+  expect(panel).toContain('helpText={ENABLE_HELP}');
+  expect(src('components/eventDeliveryTexts.ts')).toMatch(/ENABLE_HELP =[\s\S]{0,800}replication/);
 });
 
 // The backup buttons live in the last card of the System page (RecoveryPanel,

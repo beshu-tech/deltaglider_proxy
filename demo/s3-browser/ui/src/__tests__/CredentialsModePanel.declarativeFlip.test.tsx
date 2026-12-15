@@ -15,6 +15,7 @@ let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
   http = mockFetch();
   http.on('GET', '/_/api/admin/config', json({ access_key_id: 'AKIA-BOOTSTRAP', auth_enabled: true, env_overrides: [] }));
+  http.on('GET', '/_/api/admin/users', json([]));
 });
 afterEach(() => vi.unstubAllGlobals());
 

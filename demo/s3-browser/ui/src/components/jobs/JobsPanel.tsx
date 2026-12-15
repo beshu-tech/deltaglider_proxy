@@ -16,11 +16,11 @@ import Dropdown from '../KeyboardDropdown';
 import type { RunEntry, RunFilters } from '../../adminApi';
 import { killRun, runJobAction } from '../../adminApi';
 import {
-  cancelConfirmText,
   isActiveJobStatus,
   jobStatusLabel,
   jobStatusTone,
   kindLabel,
+  killRunText,
   kindTone,
   parseJobId,
   rowMeterInput,
@@ -58,6 +58,7 @@ import MigrateBucketModal from '../MigrateBucketModal';
 import RecordList, { type RecordColumn } from './RecordList';
 import OutcomeMeter from './OutcomeMeter';
 import JobDrawer from './JobDrawer';
+import { cancelConfirm, removeConfirm, stopDoneText } from './stopTexts';
 import RunDrawer from './RunDrawer';
 import TruncatedName from '../TruncatedName';
 
@@ -73,30 +74,25 @@ interface Props {
 function actionConfirm(run: RunEntry, action: RunAction): { title: string; content: string; okText: string } {
   switch (action) {
     case 'cancel':
-      return { ...cancelConfirmText(run), okText: 'Cancel job' };
+      return { ...cancelConfirm(run), okText: 'Cancel job' };
     case 'kill':
       return {
         title: `Kill the running "${runName(run)}" run?`,
-        content: 'Transfers in progress stop immediately.',
+        content: killRunText(run.kind),
         okText: 'Kill run',
       };
     case 'remove':
       return {
         title: `Remove this ${kindLabel(run.kind).toLowerCase()} job from the list?`,
-        content: 'This removes the job record and its failures. It changes no object.',
+        content: removeConfirm(run),
         okText: 'Remove',
       };
   }
 }
 
-const ACTION_UI: Record<RunAction, { label: string; icon: React.ReactNode; wire: 'cancel' | 'kill' | 'delete'; done: string }> = {
-  cancel: {
-    label: 'Cancel',
-    icon: <StopOutlined />,
-    wire: 'cancel',
-    done: 'Cancellation requested — the job stops at the next safe point',
-  },
-  kill: { label: 'Kill run', icon: <ThunderboltOutlined />, wire: 'kill', done: 'Kill requested' },
+const ACTION_UI: Record<RunAction, { label: string; icon: React.ReactNode; wire: 'cancel' | 'kill' | 'delete'; done?: string }> = {
+  cancel: { label: 'Cancel', icon: <StopOutlined />, wire: 'cancel' },
+  kill: { label: 'Kill run', icon: <ThunderboltOutlined />, wire: 'kill' },
   remove: { label: 'Remove', icon: <DeleteOutlined />, wire: 'delete', done: 'Job removed from the list' },
 };
 
@@ -182,9 +178,9 @@ export default function JobsPanel({ search }: Props) {
   const runAction = async (run: RunEntry, action: RunAction) => {
     setBusy(`${run.id}:${action}`);
     try {
-      if (action === 'kill' && run.run_id !== undefined) await killRun(run.job_id, run.run_id);
-      else await runJobAction(run.job_id, ACTION_UI[action].wire);
-      messageApi.success(ACTION_UI[action].done);
+      const answer =
+        action === 'kill' && run.run_id !== undefined ? await killRun(run.job_id, run.run_id) : await runJobAction(run.job_id, ACTION_UI[action].wire);
+      messageApi.success(action === 'remove' ? ACTION_UI.remove.done ?? '' : stopDoneText(answer, action === 'kill' ? 'run' : 'job'));
       if (action === 'remove' && openJob === run.id) closeDrawer();
       refresh(run);
     } catch (e) {

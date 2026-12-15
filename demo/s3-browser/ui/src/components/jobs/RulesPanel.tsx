@@ -61,7 +61,9 @@ import {
   triggerLabel,
   watchSettled,
   parseJobId,
+  killRunText,
 } from '../../jobsView';
+import { stopDoneText } from './stopTexts';
 import { carryRuleUids, ruleUid } from '../../ruleUid';
 import { tickPeriodMs, useNow } from '../../hooks/useNow';
 import { qk } from '../../queries/keys';
@@ -248,7 +250,6 @@ const ACTION_META: Record<
     label: 'Kill run',
     icon: <ThunderboltOutlined />,
     danger: true,
-    done: 'Kill requested — the running sweep aborts in-flight',
   },
   delete: { label: 'Remove rule', icon: <DeleteOutlined />, danger: true },
 };
@@ -270,10 +271,9 @@ const MENU_CONFIRM: Record<MenuAction, (row: JobRow) => RowActionConfirm> = {
       'The rule is removed, with its run history, when you review and apply. Until then it keeps running, and Discard keeps it.',
     okText: 'Remove rule',
   }),
-  // Kill aborts in-flight work mid-object.
   kill: (row) => ({
     title: `Kill the running "${row.name}" run?`,
-    content: 'Transfers in progress stop immediately.',
+    content: killRunText(row.kind),
     okText: 'Kill run',
   }),
 };
@@ -711,6 +711,8 @@ function RulesPanel<C extends RulesConfig<R>, R extends { name: string; enabled:
       const result = action === 'kill' && row.run_id !== undefined ? await killRun(row.id, row.run_id) : await runJobAction(row.id, action);
       if (action === 'run-now') {
         messageApi.success(runNowMessage(row.kind, result));
+      } else if (action === 'kill') {
+        messageApi.success(stopDoneText(result, 'run'));
       } else {
         messageApi.success(ACTION_META[action].done ?? `${ACTION_META[action].label} OK`);
       }

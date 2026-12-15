@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { FAILED_STEP, FAILED_WHY, RECORDS_HINT } from './eventDeliveryTexts';
 import { withKeyboardSort } from '../tableSort';
 import { confirmDialog } from '../confirmDialog';
 import { Button, Input, message, Select, Space, Switch, Table, Tag, Typography } from 'antd';
@@ -69,7 +70,7 @@ function fmtRelative(ts: number | null | undefined): string {
 /** Second line of the Timing cell: what happens next to this event. */
 function nextStep(row: EventOutboxRecord): string {
   if (row.delivered_at) return `delivered ${fmtRelative(row.delivered_at)}`;
-  if (row.status === 'failed') return 'retries used up';
+  if (row.status === 'failed') return FAILED_STEP;
   if (row.next_attempt_at) {
     return row.next_attempt_at * 1000 <= Date.now()
       ? 'next try due now'
@@ -353,7 +354,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
   const purgeFailed = async () => {
     if (!(await confirmDialog({
       title: `Permanently delete all ${counts.failed} failed event(s)?`,
-      content: 'They have exhausted their retries. A requeue would only fail again against a target that is still broken.',
+      content: FAILED_WHY,
       okText: 'Delete',
       danger: true,
     }))) {
@@ -422,7 +423,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
           onClick={() => void purgeFailed()}
           disabled={counts.failed === 0}
           loading={requeueing === 'purge'}
-          title="Permanently delete all failed events (retries exhausted)"
+          title="Permanently delete all failed events"
           style={{ flex: narrow ? '1 1 140px' : undefined }}
         >
           {bulkLabel('Purge failed', counts.failed)}
@@ -493,7 +494,7 @@ export default function EventOutboxPanel({ onSessionExpired }: Props) {
                 compact
                 icon={<InboxOutlined />}
                 title="No object events have been recorded yet"
-                hint="The proxy records events only while event delivery or replication is on."
+                hint={RECORDS_HINT}
               />
             ) : (
               <EmptyState compact title="No events match this view" hint="Change the search or the status filter." />

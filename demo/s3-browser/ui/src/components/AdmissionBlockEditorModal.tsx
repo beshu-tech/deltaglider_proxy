@@ -23,6 +23,7 @@
  * `putSection('admission', { blocks: [...] })` through the section
  * API).
  */
+import { ACTION_HELP, MESSAGE_HELP, SOURCE_IPS_HELP } from './admissionTexts';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm, useController, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -71,14 +72,6 @@ interface Props {
   onCancel: () => void;
   onSave: (block: AdmissionBlock) => void;
 }
-
-/** What each action does, in one plain sentence under the radios. */
-const ACTION_HELP: Record<string, string> = {
-  'allow-anonymous': 'A matching request skips sign-in and runs as the anonymous user.',
-  deny: 'A matching request gets a 403 Access Denied response.',
-  reject: 'A matching request gets the status code and the message below.',
-  continue: 'A matching request goes on to sign-in, and the later rules are not checked.',
-};
 
 /** Default empty-block form state. */
 const EMPTY: AdmissionBlockForm = {
@@ -281,7 +274,7 @@ export default function AdmissionBlockEditorModal({
         <FormField
           label="Source IPs"
           yamlPath="match.source_ip_list"
-          helpText="One IP address or network (CIDR) per line. A pasted list separated by commas or spaces also works. Up to 4096 entries."
+          helpText={SOURCE_IPS_HELP}
           style={FIELD_GAP}
         >
           <Input.TextArea
@@ -423,7 +416,7 @@ export default function AdmissionBlockEditorModal({
             <FormField
               label="Response message"
               yamlPath="action.message"
-              helpText="Optional. The message in the response body, up to 4096 characters."
+              helpText={MESSAGE_HELP}
             >
               <Input
                 value={currentAction.message}

@@ -12,6 +12,7 @@ import type { ErrorGate } from './useErrorGate';
 import { ruleUid } from '../../ruleUid';
 import RowActionsMenu from '../RowActionsMenu';
 import { draftRemoveAction } from './draftRemoveAction';
+import { cancelConfirm } from './stopTexts';
 import { cloneRuleAction } from './cloneRuleAction';
 import { useColors } from '../../ThemeContext';
 import './OutcomeMeter.css';
@@ -19,7 +20,6 @@ import type { LifecycleConfig, ReplicationConfig } from '../../adminApi';
 import type { JobRow, LifecycleVerb } from '../../jobsView';
 import {
   availableActions,
-  cancelConfirmText,
   DRAFT_KEY_MARK,
   findEditorRule,
   UNNAMED_RULE,
@@ -262,7 +262,7 @@ export default function JobDrawer({
       const entries = oneOffDefinition(serverRow, nowSec);
       const canCancel = availableActions(serverRow).includes('cancel') && !!onCancelJob;
       const askCancel = () => {
-        const text = cancelConfirmText(serverRow);
+        const text = cancelConfirm(serverRow);
         Modal.confirm({
           title: text.title,
           content: text.content,
