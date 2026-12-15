@@ -186,7 +186,7 @@ describe('Migrate Bucket', () => {
 });
 
 describe('the job group', () => {
-  test('a running migration shows its state and progress; Migrate waits; Stop asks with the classic words and sends the cancel', async () => {
+  test('a running migration shows its state and progress; Migrate waits; Stop asks with the words of the Jobs page and sends the cancel', async () => {
     serve([backend('hetzner-fsn1', PLAIN), backend('local-disk', PLAIN)], eff());
     jobs = [migrateRow()];
     http.on('POST', '/_/api/admin/jobs/maintenance%3A7/cancel', json({ ok: true }));
@@ -201,7 +201,7 @@ describe('the job group', () => {
     expect(migrate).toHaveAccessibleDescription(/A job runs on this bucket/);
     await user.click(screen.getByRole('button', { name: 'Stop Migration…' }));
     const ask = await screen.findByRole('alertdialog', { name: 'Stop the Migration of releases?' });
-    expect(ask).toHaveTextContent('The proxy deletes the copies it made on the target backend so far');
+    expect(ask).toHaveTextContent('the proxy deletes the copies this job made on backend local-disk');
     await user.click(within(ask).getByRole('button', { name: 'Stop Migration' }));
     await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/jobs/maintenance%3A7/cancel')).toHaveLength(1));
   });
