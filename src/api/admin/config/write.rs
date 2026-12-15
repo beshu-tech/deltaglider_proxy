@@ -334,8 +334,8 @@ pub(super) async fn run(
 /// The dry run's gates after the static ones: the atomic-writes gate of
 /// the apply (N2, a fresh probe: a validate answers what the apply would),
 /// then the conversion step: what the apply would start (with the RUNNING
-/// engine's listing and an object count for the dialog), and the same
-/// active-job refusal.
+/// engine's listing and an object count for the dialog), the same
+/// active-job refusal, and the lockout rule.
 async fn dry_run_gates(
     state: &Arc<AdminState>,
     old: &Config,
@@ -353,6 +353,7 @@ async fn dry_run_gates(
             .await?;
     let buckets: Vec<&str> = planned.iter().map(|p| p.bucket.as_str()).collect();
     super::conversion_start::refuse_active_jobs(&state.s3_state, &buckets, false).await?;
+    super::transition::dry_run_lockout(state, old, new).await?;
     Ok(planned)
 }
 

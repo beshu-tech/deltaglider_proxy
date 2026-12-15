@@ -683,6 +683,96 @@ pub(super) fn declarative_reconcile_needed(
     new_cfg.declarative_reconcile_needed(old_cfg)
 }
 
+/// The declarative IAM the new config would reconcile, if it needs one.
+fn declarative_snapshot(
+    old_cfg: &crate::config::Config,
+    new_cfg: &crate::config::Config,
+) -> Option<crate::iam::DeclarativeIam> {
+    declarative_reconcile_needed(old_cfg, new_cfg).then(|| {
+        crate::iam::snapshot_from_access(
+            &new_cfg.iam_users,
+            &new_cfg.iam_groups,
+            &new_cfg.auth_providers,
+            &new_cfg.group_mapping_rules,
+            &[],
+        )
+    })
+}
+
+/// False when nothing IAM-side changes: no lock (a held write, such as the
+/// rule delete, keeps the DB lock across its transition) and nothing to
+/// refuse (the lockout rule compares two equal surfaces).
+fn iam_side_changes(
+    state: &AdminState,
+    new_cfg: &crate::config::Config,
+    yaml: Option<&crate::iam::DeclarativeIam>,
+) -> bool {
+    yaml.is_some() || state.iam_state.load().when_empty() != new_cfg.empty_iam_outcome()
+}
+
+/// THE lockout rule on two auth surfaces (no I/O): `Some(reason)` when the
+/// change takes S3 from a credential to none. Nothing else decides a lockout.
+pub(super) fn would_lock_out(
+    old: crate::iam::AuthSurface<'_>,
+    new: crate::iam::AuthSurface<'_>,
+) -> Option<String> {
+    crate::iam::check_lockout(old, new)
+        .err()
+        .map(|e| e.to_string())
+}
+
+/// Gather the two auth surfaces of a change (the IAM users now and after
+/// the reconcile) and ask [`would_lock_out`]. `db` is the locked config DB.
+fn lockout_refusal(
+    state: &AdminState,
+    db: Option<&crate::config_db::ConfigDb>,
+    new_cfg: &crate::config::Config,
+    yaml: Option<&crate::iam::DeclarativeIam>,
+) -> Result<(), String> {
+    let current = state.iam_state.load();
+    let users_now = match db {
+        Some(db) => db
+            .load_users()
+            .map_err(|e| format!("could not count the IAM users (no state changed): {e}"))?
+            .len(),
+        None => current.user_count(),
+    };
+    let users_after = match (yaml, db) {
+        (Some(yaml), Some(db)) => crate::iam::preview_declarative_iam(db, yaml)
+            .map_err(|e| format!("declarative IAM reconcile failed (no state changed): {e}"))?
+            .users_after(users_now),
+        _ => users_now,
+    };
+    let (before, after) = (current.when_empty(), new_cfg.empty_iam_outcome());
+    let surface = |users, when_empty| crate::iam::AuthSurface { users, when_empty };
+    match would_lock_out(surface(users_now, &before), surface(users_after, &after)) {
+        Some(reason) => Err(reason),
+        None => Ok(()),
+    }
+}
+
+/// The dry run's lockout check: the same refusal as the apply's, read-only.
+pub(super) async fn dry_run_lockout(
+    state: &Arc<AdminState>,
+    old_cfg: &crate::config::Config,
+    new_cfg: &crate::config::Config,
+) -> Result<(), TransitionError> {
+    let yaml = declarative_snapshot(old_cfg, new_cfg);
+    if !iam_side_changes(state, new_cfg, yaml.as_ref()) {
+        return Ok(());
+    }
+    let db = match &state.config_db {
+        Some(db) => Some(db.lock().await),
+        None => None,
+    };
+    Ok(lockout_refusal(
+        state,
+        db.as_deref(),
+        new_cfg,
+        yaml.as_ref(),
+    )?)
+}
+
 /// The IAM half of a transition, in ONE DB-locked section: (a) the A14
 /// lockout re-check, (b) the declarative reconcile (one SQLite
 /// transaction), (c) the publish of the new config's empty-IAM outcome. A
@@ -702,15 +792,7 @@ async fn commit_iam(
     String,
 > {
     let mut warnings = Vec::new();
-    let yaml_snapshot = declarative_reconcile_needed(old_cfg, new_cfg).then(|| {
-        crate::iam::snapshot_from_access(
-            &new_cfg.iam_users,
-            &new_cfg.iam_groups,
-            &new_cfg.auth_providers,
-            &new_cfg.group_mapping_rules,
-            &[],
-        )
-    });
+    let yaml_snapshot = declarative_snapshot(old_cfg, new_cfg);
     if let Some(yaml) = &yaml_snapshot {
         // The empty-YAML gate and the DB-presence check ran in the pre-commit
         // gate; they repeat here because the DB lock was released in between.
@@ -724,10 +806,7 @@ async fn commit_iam(
         }
     }
     let outcome = new_cfg.empty_iam_outcome();
-    // Nothing IAM-side changes: no lock (a held write, such as the rule
-    // delete, keeps the DB lock across its transition) and nothing to
-    // refuse (the lockout rule compares two equal surfaces).
-    if yaml_snapshot.is_none() && state.iam_state.load().when_empty() == outcome {
+    if !iam_side_changes(state, new_cfg, yaml_snapshot.as_ref()) {
         return Ok((warnings, None));
     }
     let db = match &state.config_db {
@@ -737,24 +816,7 @@ async fn commit_iam(
 
     // (a) A14: the change may not take S3 from a credential to none.
     if !restoring {
-        let current = state.iam_state.load();
-        let users_now = match &db {
-            Some(db) => db
-                .load_users()
-                .map_err(|e| format!("could not count the IAM users (no state changed): {e}"))?
-                .len(),
-            None => current.user_count(),
-        };
-        let users_after = match (&yaml_snapshot, &db) {
-            (Some(yaml), Some(db)) => crate::iam::preview_declarative_iam(db, yaml)
-                .map_err(|e| format!("declarative IAM reconcile failed (no state changed): {e}"))?
-                .users_after(users_now),
-            _ => users_now,
-        };
-        let before = current.when_empty();
-        let surface = |users, when_empty| crate::iam::AuthSurface { users, when_empty };
-        crate::iam::check_lockout(surface(users_now, &before), surface(users_after, &outcome))
-            .map_err(|e| e.to_string())?;
+        lockout_refusal(state, db.as_deref(), new_cfg, yaml_snapshot.as_ref())?;
     }
 
     // (b) The declarative reconcile: the only fallible write.
@@ -1171,7 +1233,7 @@ mod transition_order_tests {
     #[test]
     fn commit_iam_fails_only_before_its_first_write() {
         let body = fn_body(concat!("async fn ", "commit_iam("));
-        let lockout = body.find("check_lockout(").expect("the lockout re-check");
+        let lockout = body.find("lockout_refusal(").expect("the lockout re-check");
         let reconcile = body
             .find("reconcile_declarative_iam(")
             .expect("the reconcile");
@@ -1247,5 +1309,64 @@ mod keyless_proxy_gate_tests {
             (n == "DGP_BACKEND_HETZNER_FSN1_ENCRYPTION_KEY").then(|| key.clone())
         });
         assert!(cfg.keyless_proxy_backends().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod would_lock_out_tests {
+    use super::would_lock_out;
+    use crate::iam::{AuthConfig, AuthSurface, EmptyIamOutcome};
+
+    fn pair() -> EmptyIamOutcome {
+        EmptyIamOutcome::Legacy(AuthConfig {
+            access_key_id: "AK".into(),
+            secret_access_key: "SK".into(),
+        })
+    }
+
+    /// Every pair of (users, outcome) surfaces: refused only from a
+    /// credential to none.
+    #[test]
+    fn truth_table() {
+        let outcomes = [pair(), EmptyIamOutcome::Disabled, EmptyIamOutcome::DenyAll];
+        for (bu, bo) in [0usize, 1]
+            .into_iter()
+            .flat_map(|u| outcomes.iter().map(move |o| (u, o)))
+        {
+            for (au, ao) in [0usize, 1]
+                .into_iter()
+                .flat_map(|u| outcomes.iter().map(move |o| (u, o)))
+            {
+                let before = AuthSurface {
+                    users: bu,
+                    when_empty: bo,
+                };
+                let after = AuthSurface {
+                    users: au,
+                    when_empty: ao,
+                };
+                let expect = before.has_credential() && !after.has_credential();
+                assert_eq!(
+                    would_lock_out(before, after).is_some(),
+                    expect,
+                    "{bu} {bo:?} -> {au} {ao:?}"
+                );
+            }
+        }
+        let deny = EmptyIamOutcome::DenyAll;
+        let off = EmptyIamOutcome::Disabled;
+        let from = AuthSurface {
+            users: 0,
+            when_empty: &off,
+        };
+        let to = AuthSurface {
+            users: 0,
+            when_empty: &deny,
+        };
+        assert!(would_lock_out(from, to)
+            .unwrap()
+            .contains("without authentication"));
+        // A peer sync can leave deny-all; staying there is no change.
+        assert!(would_lock_out(to, to).is_none());
     }
 }

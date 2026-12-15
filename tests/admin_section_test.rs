@@ -1800,3 +1800,99 @@ async fn allowlisted_env_values_never_echo_in_document_writes() {
         assert!(!body.contains(SECRET), "{op} echoed the value: {body}");
     }
 }
+
+/// #220 T7: a change that leaves S3 with no credential is refused by the
+/// apply, and the section and document validate answer the same refusal.
+#[tokio::test]
+async fn validate_answers_the_lockout_refusal_of_the_apply() {
+    // Open access, no IAM user: dropping `authentication: none` locks S3.
+    let server = TestServer::builder().open_access().build().await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let url = |p: &str| format!("{}/_/api/admin/config/{p}", server.endpoint());
+    let export = admin
+        .get(url("export"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(&export).unwrap();
+    let access = doc
+        .as_mapping_mut()
+        .unwrap()
+        .entry("access".into())
+        .or_insert_with(|| serde_yaml::Value::Mapping(Default::default()));
+    access
+        .as_mapping_mut()
+        .unwrap()
+        .insert("authentication".into(), serde_yaml::Value::Null);
+    let yaml = serde_yaml::to_string(&doc).unwrap();
+    let section = json!({ "authentication": null });
+
+    async fn answer(r: reqwest::Response) -> (StatusCode, serde_json::Value) {
+        let status = r.status();
+        let body: serde_json::Value = r.json().await.unwrap_or_default();
+        (status, body)
+    }
+    let apply = answer(
+        admin
+            .put(url("section/access"))
+            .json(&section)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(apply.0, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", apply.1);
+    let error = apply.1["error"].as_str().unwrap_or_default().to_string();
+    assert!(error.contains("without authentication"), "{:?}", apply.1);
+
+    let section_validate = answer(
+        admin
+            .post(url("section/access/validate"))
+            .json(&section)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    let doc_validate = answer(
+        admin
+            .post(url("validate"))
+            .json(&json!({ "yaml": yaml }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    let doc_apply = answer(
+        admin
+            .post(url("apply"))
+            .json(&json!({ "yaml": yaml }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        doc_apply.0,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        doc_apply.1
+    );
+    // Each surface wraps the reason in its own stage prefix on apply only.
+    for (name, got, want) in [
+        ("section validate", &section_validate, &apply),
+        ("document validate", &doc_validate, &doc_apply),
+    ] {
+        assert_eq!(got.0, want.0, "{name}: {:?}", got.1);
+        let reason = got.1["error"].as_str().unwrap();
+        assert!(
+            reason.contains("without authentication"),
+            "{name}: {reason}"
+        );
+        let applied = want.1["error"].as_str().unwrap();
+        assert!(applied.ends_with(reason), "{name}: {reason} vs {applied}");
+    }
+}

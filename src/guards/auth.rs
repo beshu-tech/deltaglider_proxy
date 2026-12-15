@@ -564,7 +564,10 @@ fn user_removals_without_lockout(src: &crate::source_scan::ast::Source) -> Vec<(
                 .fields
                 .iter()
                 .any(|x| x.func == c.func && x.line <= c.line && x.name == "allow_empty");
-            !(call("check_lockout") || call("import_lockout_check") || allow)
+            !(call("check_lockout")
+                || call("lockout_refusal")
+                || call("import_lockout_check")
+                || allow)
         })
         .map(|c| (c.line, c.name.clone()))
         .collect()
@@ -593,6 +596,58 @@ fn the_lockout_guard_ignores_comments_and_earlier_fns() {
         n("fn a() { check_lockout(&db); }\nfn b() { db.delete_user(1); }"),
         1
     );
+}
+
+/// #220 T7: in the config write pipeline only `would_lock_out` calls the
+/// lockout rule, and the apply and the dry run both reach it.
+#[test]
+fn only_would_lock_out_decides_a_config_lockout() {
+    let mut rule_calls = 0;
+    let mut bad = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        if !src.rel.starts_with("src/api/admin/config/") {
+            continue;
+        }
+        for c in src.prod.calls_named("check_lockout") {
+            rule_calls += 1;
+            let ok = src.rel.ends_with("/transition.rs") && src.fn_name(c.func) == "would_lock_out";
+            // The document import has its own pre-existing fn.
+            if !ok && src.fn_name(c.func) != "import_lockout_check" {
+                bad.push(format!(
+                    "{}:{}: in `{}`",
+                    src.rel,
+                    c.line,
+                    src.fn_name(c.func)
+                ));
+            }
+        }
+    }
+    assert!(
+        rule_calls >= 2,
+        "the scan found the rule calls ({rule_calls})"
+    );
+    assert!(
+        bad.is_empty(),
+        "decide a lockout in would_lock_out:\n{}",
+        bad.join("\n")
+    );
+    let callers = |name: &str| -> Vec<String> {
+        crate::source_scan::ast::src()
+            .iter()
+            .filter(|s| s.rel.starts_with("src/api/admin/config/"))
+            .flat_map(|s| {
+                s.prod
+                    .calls_named(name)
+                    .map(|c| s.fn_name(c.func).to_string())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    assert_eq!(callers("would_lock_out"), ["lockout_refusal"]);
+    let mut sites = callers("lockout_refusal");
+    sites.sort();
+    assert_eq!(sites, ["commit_iam", "dry_run_lockout"]);
+    assert_eq!(callers("dry_run_lockout"), ["dry_run_gates"]);
 }
 
 /// A declarative reconcile writes the `auth_providers` table, and the
