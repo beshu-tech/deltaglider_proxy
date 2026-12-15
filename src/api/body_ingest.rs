@@ -40,15 +40,24 @@ use crate::deltaglider::KnownSha256;
 
 /// True when s3s already removed the aws-chunked framing. It does so for
 /// every SigV4 HEADER-signed streaming request (it verifies each chunk
-/// signature while it decodes). Decoding again made every signed SDK
-/// streaming PUT / UploadPart fail with 400 (review C1). Unsigned or
-/// presigned streaming bodies still reach us framed.
+/// signature while it decodes) and, with no credentials, for a request that
+/// declares exactly one `x-amz-content-sha256: STREAMING-UNSIGNED-PAYLOAD-TRAILER`
+/// (`ops/mod.rs::install_anonymous_aws_chunked_body`). Decoding again made
+/// every signed SDK streaming PUT / UploadPart fail with 400 (review C1).
+/// Presigned streaming bodies never reach us (s3s refuses them), and any
+/// other unsigned streaming body still arrives framed.
 fn s3s_decoded_aws_chunked(headers: &axum::http::HeaderMap, has_credentials: bool) -> bool {
-    has_credentials
-        && headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.starts_with("AWS4-HMAC-SHA256 "))
+    if !has_credentials {
+        let mut declared = headers.get_all("x-amz-content-sha256").iter();
+        return matches!(
+            (declared.next(), declared.next()),
+            (Some(v), None) if v.as_bytes() == b"STREAMING-UNSIGNED-PAYLOAD-TRAILER"
+        );
+    }
+    headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("AWS4-HMAC-SHA256 "))
 }
 
 /// What the ingest of a body needs from the request besides the body: the
@@ -223,15 +232,57 @@ where
 /// (400), not a 500. The match is on Display because the type is private to
 /// s3s; `test_sigv4_payload_hash_mismatch_rejected` catches a rename.
 pub(crate) fn body_read_error(e: s3s::StdError) -> S3Error {
-    if e.to_string().contains("Sha256Mismatch") {
-        tracing::warn!(
-            "request body sha256 doesn't match x-amz-content-sha256 header — rejecting as BadDigest"
-        );
-        return S3Error::BadDigest;
+    use s3s::stream::aws_chunked_stream::AwsChunkedStreamError as Chunked;
+    use s3s::stream::upload_stream::UploadStreamError as Upload;
+    if let Some(chunked) = e.downcast_ref::<Chunked>() {
+        return chunked_body_error(chunked, &e);
+    }
+    match e.downcast_ref::<Upload>() {
+        Some(Upload::Sha256Mismatch) => {
+            tracing::warn!(
+                "request body sha256 doesn't match x-amz-content-sha256 header — rejecting as BadDigest"
+            );
+            return S3Error::BadDigest;
+        }
+        Some(Upload::LengthMismatch | Upload::Incomplete) => {
+            return S3Error::IncompleteBody(BODY_TERMINATED.to_string());
+        }
+        Some(Upload::Underlying(_)) | None => {}
     }
     tracing::error!(error = ?e, "request body: chunk read failed");
     S3Error::InternalError(format!("failed to read request body: {e}"))
 }
+
+/// The answer of S3 for an aws-chunked body that the client broke: its error
+/// code and message from s3s (`to_s3_error_code`, `message`), so a short, a
+/// long or an unfinished body is a 400 and never a 500.
+fn chunked_body_error(
+    chunked: &s3s::stream::aws_chunked_stream::AwsChunkedStreamError,
+    source: &s3s::StdError,
+) -> S3Error {
+    use s3s::stream::aws_chunked_stream::AwsChunkedStreamError as Chunked;
+    use s3s::S3ErrorCode as Code;
+    let code = chunked.to_s3_error_code();
+    let text = chunked
+        .message()
+        .or_else(|| code.default_message())
+        .unwrap_or(BODY_TERMINATED)
+        .to_string();
+    match code {
+        Code::SignatureDoesNotMatch => S3Error::SignatureDoesNotMatch,
+        Code::MalformedTrailerError => S3Error::MalformedTrailer(text),
+        Code::EntityTooLarge => S3Error::EntityTooLargeReason(text),
+        Code::IncompleteBody => S3Error::IncompleteBody(text),
+        _ => {
+            debug_assert!(matches!(chunked, Chunked::Underlying(_)), "{chunked}");
+            tracing::error!(error = ?source, "request body: chunk read failed");
+            S3Error::InternalError(format!("failed to read request body: {source}"))
+        }
+    }
+}
+
+/// The text of S3 for a body that ended before it was complete.
+const BODY_TERMINATED: &str = "The request body terminated unexpectedly";
 
 /// THE ingest of an S3 object body (PutObject): see the module docs. The
 /// bucket quota admits the declared size before the body is read; its
@@ -532,6 +583,25 @@ mod tests {
         assert!(!s3s_decoded_aws_chunked(&h, true), "SigV2 is not decoded");
     }
 
+    /// s3s decodes an anonymous `STREAMING-UNSIGNED-PAYLOAD-TRAILER` body (one
+    /// declared value). Any other anonymous shape still arrives framed.
+    #[test]
+    fn s3s_decodes_the_anonymous_unsigned_trailer_body() {
+        let case = |values: &[&str], creds: bool| {
+            let mut h = axum::http::HeaderMap::new();
+            for v in values {
+                h.append("x-amz-content-sha256", v.parse().unwrap());
+            }
+            s3s_decoded_aws_chunked(&h, creds)
+        };
+        let marker = "STREAMING-UNSIGNED-PAYLOAD-TRAILER";
+        assert!(case(&[marker], false));
+        assert!(!case(&[marker, marker], false), "repeated header");
+        assert!(!case(&["UNSIGNED-PAYLOAD"], false));
+        assert!(!case(&["STREAMING-AWS4-HMAC-SHA256-PAYLOAD"], false));
+        assert!(!case(&[], false));
+    }
+
     /// Truth table of `s3s_verified_payload_sha256`: a digest only for a
     /// unique SigV4 header with a unique lowercase-hex payload hash and no
     /// SigV2 query signature.
@@ -646,9 +716,50 @@ mod tests {
 
     #[test]
     fn a_failed_read_is_bad_digest_only_for_the_payload_hash() {
-        let mismatch: s3s::StdError = "UploadStreamError: Sha256Mismatch".into();
+        use s3s::stream::upload_stream::UploadStreamError as Upload;
+        let mismatch: s3s::StdError = Box::new(Upload::Sha256Mismatch);
         assert_eq!(body_read_error(mismatch).code(), "BadDigest");
+        let short: s3s::StdError = Box::new(Upload::Incomplete);
+        assert_eq!(body_read_error(short).code(), "IncompleteBody");
+        // A text that only looks like the s3s error is not the error.
+        let text: s3s::StdError = "UploadStreamError: Sha256Mismatch".into();
+        assert_eq!(body_read_error(text).code(), "InternalError");
         let reset: s3s::StdError = "connection reset".into();
         assert_eq!(body_read_error(reset).code(), "InternalError");
+    }
+
+    /// The aws-chunked decoder of s3s fails a broken body with its own
+    /// error; the client gets the code and message of S3 for it, never a 500.
+    #[test]
+    fn a_broken_aws_chunked_body_is_a_client_error() {
+        use s3s::stream::aws_chunked_stream::AwsChunkedStreamError as Chunked;
+        let cases: Vec<(Chunked, &str, u16)> = vec![
+            (Chunked::Incomplete, "IncompleteBody", 400),
+            (Chunked::LengthMismatch, "IncompleteBody", 400),
+            (Chunked::TrailersEmpty, "IncompleteBody", 400),
+            (Chunked::FormatError, "IncompleteBody", 400),
+            (Chunked::TrailersMissing, "MalformedTrailerError", 400),
+            (Chunked::SignatureMismatch, "SignatureDoesNotMatch", 403),
+            (Chunked::ChunkMetaTooLarge(2, 1), "EntityTooLarge", 400),
+            (Chunked::ChunkDataTooLarge(2, 1), "EntityTooLarge", 400),
+            (Chunked::TrailersTooLarge(2, 1), "IncompleteBody", 400),
+            (Chunked::TooManyTrailerHeaders(2, 1), "IncompleteBody", 400),
+            (
+                Chunked::Underlying("connection reset".into()),
+                "InternalError",
+                500,
+            ),
+        ];
+        for (error, code, status) in cases {
+            let label = error.to_string();
+            let got = body_read_error(Box::new(error));
+            assert_eq!(
+                (got.code(), got.status_code().as_u16()),
+                (code, status),
+                "{label}"
+            );
+        }
+        let got = body_read_error(Box::new(Chunked::LengthMismatch));
+        assert!(got.to_string().contains("terminated unexpectedly"), "{got}");
     }
 }

@@ -308,6 +308,7 @@ jobs:
               admin_login_as_test::
               auth_integration_test::
               aws_chunked_upload_test::
+              aws_conditional_headers_test::
               broken_reference_metadata_test::
               common::
               coordination_bucket_reserved_test::

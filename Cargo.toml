@@ -246,7 +246,8 @@ prometheus = { version = "0.14", default-features = false, features = ["process"
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 iam-rs = "0.15"
 tower = { version = "0.5", features = ["limit"] }
-s3s = "0.17"
+# back to crates.io at the first release after 0.17.0
+s3s = { version = "0.17", git = "https://github.com/s3s-project/s3s", rev = "81dccd0cef5784cb437f72ebc7ac5e773434571b" }
 # #87: the schedule-latency histogram. Tokio refuses the `schedule-latency`
 # feature without `--cfg tokio_unstable` (compile_error!) and on 32-bit
 # targets, so the feature is switched on only where both hold. Cargo reads

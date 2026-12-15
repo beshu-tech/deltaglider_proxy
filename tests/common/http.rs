@@ -93,6 +93,7 @@ pub async fn put_object(
     let resp = client
         .s3_request(reqwest::Method::PUT, &url)
         .header("content-type", content_type)
+        .header("content-length", data.len().to_string())
         .body(data)
         .send()
         .await

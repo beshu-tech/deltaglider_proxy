@@ -169,6 +169,10 @@ pub enum S3Error {
     #[error("IncompleteBody: {0}")]
     IncompleteBody(String),
 
+    /// An aws-chunked body announced trailing headers and sent none (400).
+    #[error("MalformedTrailerError: {0}")]
+    MalformedTrailer(String),
+
     /// The request declares no body length (411).
     #[error("MissingContentLength: You must provide the Content-Length HTTP header.")]
     MissingContentLength,
@@ -253,6 +257,7 @@ impl S3Error {
             S3Error::BadDigest | S3Error::BadDigestReason(_) => "BadDigest",
             S3Error::InvalidDigest => "InvalidDigest",
             S3Error::IncompleteBody(_) => "IncompleteBody",
+            S3Error::MalformedTrailer(_) => "MalformedTrailerError",
             S3Error::MissingContentLength => "MissingContentLength",
             S3Error::NotImplemented(_) => "NotImplemented",
             S3Error::AccessDenied => "AccessDenied",
@@ -291,7 +296,9 @@ impl S3Error {
             S3Error::InvalidPart(_) => StatusCode::BAD_REQUEST,
             S3Error::InvalidPartOrder => StatusCode::BAD_REQUEST,
             S3Error::BadDigest | S3Error::BadDigestReason(_) => StatusCode::BAD_REQUEST,
-            S3Error::InvalidDigest | S3Error::IncompleteBody(_) => StatusCode::BAD_REQUEST,
+            S3Error::InvalidDigest | S3Error::IncompleteBody(_) | S3Error::MalformedTrailer(_) => {
+                StatusCode::BAD_REQUEST
+            }
             S3Error::MissingContentLength => StatusCode::LENGTH_REQUIRED,
             S3Error::NotImplemented(_) => StatusCode::NOT_IMPLEMENTED,
             S3Error::AccessDenied => StatusCode::FORBIDDEN,
@@ -455,6 +462,7 @@ impl From<S3Error> for s3s::S3Error {
             S3Error::BadDigestReason(msg) => s3s::s3_error!(BadDigest, "{}", msg),
             S3Error::InvalidDigest => s3s::s3_error!(InvalidDigest),
             S3Error::IncompleteBody(msg) => s3s::s3_error!(IncompleteBody, "{}", msg),
+            S3Error::MalformedTrailer(msg) => s3s::s3_error!(MalformedTrailerError, "{}", msg),
             S3Error::MissingContentLength => s3s::s3_error!(MissingContentLength),
             S3Error::SignatureDoesNotMatch => s3s::s3_error!(SignatureDoesNotMatch),
             S3Error::RequestTimeTooSkewed => s3s::s3_error!(RequestTimeTooSkewed),
@@ -1218,6 +1226,7 @@ mod tests {
             S3Error::BadDigestReason("x".into()),
             S3Error::InvalidDigest,
             S3Error::IncompleteBody("x".into()),
+            S3Error::MalformedTrailer("x".into()),
             S3Error::MissingContentLength,
             S3Error::NotImplemented("x".into()),
             S3Error::AccessDenied,

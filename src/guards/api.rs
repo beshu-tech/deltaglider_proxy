@@ -70,6 +70,79 @@ fn s3s_error_headers_go_through_error_with_headers() {
     );
 }
 
+/// An `If-Match` / `If-None-Match` value can be a list of entity tags
+/// (`ETagCondition::List`). `as_etag` and `into_etag` answer `None` for a
+/// list, so a check built on them reads a list as "no match". Only
+/// `matches_strong` and `matches_weak` judge a condition.
+#[test]
+fn entity_tag_conditions_are_judged_by_the_list_aware_matchers() {
+    let mut offenders = Vec::new();
+    for src in crate::source_scan::ast::src() {
+        for name in ["as_etag", "into_etag"] {
+            for c in src.prod.calls_named(name) {
+                offenders.push(format!("{}:{} {name}", src.rel, c.line));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "judge an ETagCondition with matches_strong / matches_weak:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// S3 ignores a `Range` it cannot serve as one byte range and reads the
+/// unit in lowercase only. s3s classifies the field by the RFC 9110 rules, so
+/// the adapter judges the raw header (`object::aws_range`) and never reads
+/// the typed `input.range` (`BYTES=0-5` and `bytes=18446744073709551615-`
+/// differ). Pinned by `tests/aws_conditional_headers_test.rs`.
+#[test]
+fn the_range_and_the_dates_of_a_read_are_judged_on_the_raw_headers() {
+    let mut offenders = Vec::new();
+    for (rel, text) in crate::source_scan::prod_sources("src/s3_adapter_s3s") {
+        for (n, line) in crate::source_scan::prod_text(&text).lines().enumerate() {
+            let parsed_by_s3s = [
+                "input.range",
+                "input.if_modified_since",
+                "input.if_unmodified_since",
+                "copy_source_if_modified_since",
+                "copy_source_if_unmodified_since",
+            ]
+            .iter()
+            .any(|field| line.contains(field));
+            if parsed_by_s3s && !line.trim_start().starts_with("//") {
+                offenders.push(format!("{rel}:{}", n + 1));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "use aws_range / SinceDates on req.headers:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// The `minio` feature of s3s adds `x-minio-force-delete` (a DeleteObject
+/// that removes every version) and the `ListObjectsV2` metadata extension.
+/// A client could use them to skip our delete accounting and our metadata
+/// rules, so the feature stays off.
+#[test]
+fn s3s_is_built_without_its_minio_feature() {
+    let manifest = crate::source_scan::read("Cargo.toml");
+    let line = manifest
+        .lines()
+        .find(|l| l.trim_start().starts_with("s3s ="))
+        .expect("Cargo.toml names s3s");
+    assert!(
+        !line.contains("minio"),
+        "s3s must not enable `minio`: {line}"
+    );
+    assert!(
+        !line.contains("default-features"),
+        "s3s keeps its defaults (http2, tokio-timer): {line}"
+    );
+}
+
 /// The refusal texts that name a path and free-space figures
 /// (`spool_refusal_message`, `backend_refusal_message`) are log lines.
 /// A client text is the fixed `UPLOADS_PAUSED_MESSAGE`; only

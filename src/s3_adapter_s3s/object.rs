@@ -12,6 +12,8 @@ pub(super) async fn head_object(
 ) -> s3s::S3Result<s3s::S3Response<s3s::dto::HeadObjectOutput>> {
     let reader = Reader::for_object(&req.extensions, &req.input.bucket, &req.input.key);
     let if_range = req.headers.get(axum::http::header::IF_RANGE).cloned();
+    let range = aws_range(&req.headers);
+    let since = SinceDates::of(&req.headers, "if-modified-since", "if-unmodified-since");
     let input = req.input;
     let engine = svc.state.engine.load();
     let meta = match engine.head(&input.bucket, &input.key).await {
@@ -26,12 +28,12 @@ pub(super) async fn head_object(
         &meta,
         input.if_match.as_ref(),
         input.if_none_match.as_ref(),
-        input.if_modified_since.as_ref(),
-        input.if_unmodified_since.as_ref(),
+        since.modified.as_ref(),
+        since.unmodified.as_ref(),
     )?;
 
     let mut output = head_object_output_from_metadata(&meta, reader)?;
-    if let Some(checked) = served_range(input.range.as_ref(), if_range.as_ref(), &meta)? {
+    if let Some(checked) = served_range(range.as_ref(), if_range.as_ref(), &meta)? {
         let range_len = checked.end.saturating_sub(checked.start);
         output.content_length = Some(i64::try_from(range_len).unwrap_or(i64::MAX));
         output.content_range = Some(format!(
@@ -58,18 +60,19 @@ pub(super) async fn get_object(
     let anonymous_principal =
         crate::iam::request_principal(&req.extensions).is_some_and(|u| u.is_anonymous());
     let if_range = req.headers.get(axum::http::header::IF_RANGE).cloned();
+    let range = aws_range(&req.headers);
+    let since = SinceDates::of(&req.headers, "if-modified-since", "if-unmodified-since");
     let input = req.input;
     check_response_overrides_allowed(&input, anonymous_principal)?;
     let engine = svc.state.engine.load();
     // A plain GET (no range, no conditional, no partNumber) reads the
     // metadata and the bytes from one response (`retrieve_stream_fresh`):
     // one round trip, and the ETag and the body describe one version.
-    let plain = input.range.is_none()
+    let plain = range.is_none()
         && input.part_number.is_none()
         && input.if_match.is_none()
         && input.if_none_match.is_none()
-        && input.if_modified_since.is_none()
-        && input.if_unmodified_since.is_none();
+        && since.is_empty();
     if plain {
         let response = match engine
             .retrieve_stream_fresh(&input.bucket, &input.key)
@@ -91,9 +94,8 @@ pub(super) async fn get_object(
         && if_range.is_none()
         && input.if_match.is_none()
         && input.if_none_match.is_none()
-        && input.if_modified_since.is_none()
-        && input.if_unmodified_since.is_none();
-    if let (true, Some(s3s::dto::Range::Int { first, last })) = (conditional_free, &input.range) {
+        && since.is_empty();
+    if let (true, Some(s3s::dto::Range::Int { first, last })) = (conditional_free, &range) {
         if last.is_none_or(|last| last >= *first) {
             let end = last.unwrap_or(u64::MAX - 1);
             let ranged = match engine
@@ -141,10 +143,10 @@ pub(super) async fn get_object(
         &head,
         input.if_match.as_ref(),
         input.if_none_match.as_ref(),
-        input.if_modified_since.as_ref(),
-        input.if_unmodified_since.as_ref(),
+        since.modified.as_ref(),
+        since.unmodified.as_ref(),
     )?;
-    let checked = served_range(input.range.as_ref(), if_range.as_ref(), &head)?
+    let checked = served_range(range.as_ref(), if_range.as_ref(), &head)?
         .map(|checked| (checked, head.file_size));
 
     if let Some((checked, file_size)) = checked {
@@ -156,7 +158,7 @@ pub(super) async fn get_object(
             .retrieve_stream_range(&input.bucket, &input.key, start, end_inclusive, None)
             .await?
         {
-            served_the_judged_version(&head, &metadata, &input, true)?;
+            served_the_judged_version(&head, &metadata, &input, &since, true)?;
             return ranged_response(
                 svc,
                 &input,
@@ -172,7 +174,7 @@ pub(super) async fn get_object(
         // range; what it leaves is a delta or reference object at most the
         // spool threshold, or a key gone since its HEAD.
         let (data, metadata) = engine.retrieve(&input.bucket, &input.key).await?;
-        served_the_judged_version(&head, &metadata, &input, true)?;
+        served_the_judged_version(&head, &metadata, &input, &since, true)?;
         // `checked` was validated against the HEAD `file_size`, but we
         // slice into the freshly-reconstructed `data`. If stored
         // `file_size` metadata is stale / larger than the actual bytes
@@ -213,7 +215,7 @@ pub(super) async fn get_object(
         RetrieveResponse::Streamed { metadata, .. }
         | RetrieveResponse::Buffered { metadata, .. } => metadata,
     };
-    served_the_judged_version(&head, served, &input, false)?;
+    served_the_judged_version(&head, served, &input, &since, false)?;
     finish_get(svc, &input, reader, response)
 }
 
@@ -234,6 +236,7 @@ fn served_the_judged_version(
     judged: &FileMetadata,
     served: &FileMetadata,
     input: &s3s::dto::GetObjectInput,
+    since: &SinceDates,
     ranged: bool,
 ) -> s3s::S3Result<()> {
     if same_client_version(judged, served) {
@@ -243,8 +246,8 @@ fn served_the_judged_version(
         served,
         input.if_match.as_ref(),
         input.if_none_match.as_ref(),
-        input.if_modified_since.as_ref(),
-        input.if_unmodified_since.as_ref(),
+        since.modified.as_ref(),
+        since.unmodified.as_ref(),
     )?;
     if ranged {
         return Err(s3s::s3_error!(
@@ -667,6 +670,19 @@ pub(super) async fn put_object(
     Ok(resp)
 }
 
+/// The `Range` of a GET or HEAD, judged as S3 judges it: the first `Range`
+/// field line, exactly `bytes=` (lowercase) and one byte range whose numbers
+/// fit in `i64`. Anything else is ignored and the whole object is served
+/// (`BYTES=0-5`, `bytes=18446744073709551615-`, `bytes=abc`, `bytes=5-2`,
+/// several ranges). s3s classifies the field by the RFC 9110 rules (unit in
+/// any case, numbers that saturate), which differ from S3 for those two
+/// shapes, and the signature covers the field, so the adapter reads the raw
+/// header with the strict `Range::parse` instead of `input.range`.
+pub(super) fn aws_range(headers: &axum::http::HeaderMap) -> Option<s3s::dto::Range> {
+    let line = headers.get(axum::http::header::RANGE)?.to_str().ok()?;
+    s3s::dto::Range::parse(line.trim()).ok()
+}
+
 /// The byte range a GET or HEAD serves; `None` serves the whole object.
 ///
 /// - s3s's `Range::check` accepts a suffix range on an empty object as `0..0`.
@@ -772,11 +788,7 @@ pub(super) fn evaluate_read_conditionals_s3s(
     let last_modified = http_last_modified(meta);
 
     if let Some(cond) = if_match {
-        let matches = cond.is_any()
-            || cond
-                .as_etag()
-                .is_some_and(|candidate| candidate.strong_cmp(&current));
-        if !matches {
+        if !cond.matches_strong(&current) {
             return Err(s3s::s3_error!(PreconditionFailed));
         }
         // AWS/S3: a passing If-Match wins over If-Unmodified-Since.
@@ -787,11 +799,7 @@ pub(super) fn evaluate_read_conditionals_s3s(
     }
 
     if let Some(cond) = if_none_match {
-        let matches = cond.is_any()
-            || cond
-                .as_etag()
-                .is_some_and(|candidate| candidate.weak_cmp(&current));
-        if matches {
+        if cond.matches_weak(&current) {
             return Err(not_modified(&current, &last_modified));
         }
         // AWS/S3: a passing If-None-Match wins over If-Modified-Since.

@@ -63,8 +63,8 @@ pub fn check_target(target: &RequestTarget) -> Result<(), S3Error> {
     Ok(())
 }
 
-/// Pure: at most one `Authorization` header. With two, s3s verifies neither, so
-/// admission would judge a request that no layer authenticates.
+/// Pure: at most one `Authorization` header (S3 answers 501). Refused before
+/// admission, which reads the header as a signed marker and cannot tell which line counts.
 pub fn check_headers(headers: &axum::http::HeaderMap) -> Result<(), S3Error> {
     if headers
         .get_all(axum::http::header::AUTHORIZATION)
@@ -72,8 +72,9 @@ pub fn check_headers(headers: &axum::http::HeaderMap) -> Result<(), S3Error> {
         .count()
         > 1
     {
-        return Err(S3Error::InvalidArgument(
-            "The request has more than one Authorization header; send exactly one".to_string(),
+        // The answer of S3: 501 with this text.
+        return Err(S3Error::NotImplemented(
+            "A header you provided implies functionality that is not implemented".to_string(),
         ));
     }
     Ok(())

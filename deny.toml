@@ -75,4 +75,5 @@ wildcards = "deny"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# back to crates.io at the first release after 0.17.0
+allow-git = ["https://github.com/s3s-project/s3s"]

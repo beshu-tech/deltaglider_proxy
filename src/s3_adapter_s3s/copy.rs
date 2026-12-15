@@ -12,6 +12,11 @@ pub(super) async fn copy_object(
     let auth_user = crate::iam::request_principal(&req.extensions).cloned();
     let writer = Reader::for_object(&req.extensions, &req.input.bucket, &req.input.key);
     let input = req.input;
+    let since = SinceDates::of(
+        &req.headers,
+        "x-amz-copy-source-if-modified-since",
+        "x-amz-copy-source-if-unmodified-since",
+    );
     let (source_bucket, source_key) = copy_source_bucket_key(&input.copy_source)?;
     let client_ip = req
         .extensions
@@ -78,8 +83,8 @@ pub(super) async fn copy_object(
         &source_meta,
         input.copy_source_if_match.as_ref(),
         input.copy_source_if_none_match.as_ref(),
-        input.copy_source_if_modified_since.as_ref(),
-        input.copy_source_if_unmodified_since.as_ref(),
+        since.modified.as_ref(),
+        since.unmodified.as_ref(),
     )?;
     let dest_metadata = if directive.eq_ignore_ascii_case("REPLACE") {
         input.metadata.clone().unwrap_or_default()
@@ -353,6 +358,11 @@ pub(super) async fn upload_part_copy(
 ) -> s3s::S3Result<s3s::S3Response<s3s::dto::UploadPartCopyOutput>> {
     let auth_user = crate::iam::request_principal(&req.extensions).cloned();
     let input = req.input;
+    let since = SinceDates::of(
+        &req.headers,
+        "x-amz-copy-source-if-modified-since",
+        "x-amz-copy-source-if-unmodified-since",
+    );
     let (source_bucket, source_key) = copy_source_bucket_key(&input.copy_source)?;
     let client_ip = req
         .extensions
@@ -394,8 +404,8 @@ pub(super) async fn upload_part_copy(
         &source_meta,
         input.copy_source_if_match.as_ref(),
         input.copy_source_if_none_match.as_ref(),
-        input.copy_source_if_modified_since.as_ref(),
-        input.copy_source_if_unmodified_since.as_ref(),
+        since.modified.as_ref(),
+        since.unmodified.as_ref(),
     )?;
     svc.state
         .multipart
@@ -608,12 +618,7 @@ pub(super) fn evaluate_copy_source_conditionals_s3s(
     let last_modified = http_last_modified(source_meta);
 
     if let Some(cond) = if_match {
-        let matches = cond.is_any()
-            || cond
-                .as_etag()
-                .map(|wanted| wanted.weak_cmp(&current))
-                .unwrap_or(false);
-        if !matches {
+        if !cond.matches_weak(&current) {
             return Err(s3s::s3_error!(PreconditionFailed));
         }
         // AWS CopyObject: a passing ETag condition wins over date guard.
@@ -624,12 +629,7 @@ pub(super) fn evaluate_copy_source_conditionals_s3s(
     }
 
     if let Some(cond) = if_none_match {
-        let matches = cond.is_any()
-            || cond
-                .as_etag()
-                .map(|wanted| wanted.weak_cmp(&current))
-                .unwrap_or(false);
-        if matches {
+        if cond.matches_weak(&current) {
             return Err(s3s::s3_error!(PreconditionFailed));
         }
         // AWS CopyObject: a passing negative ETag condition wins over date guard.

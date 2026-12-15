@@ -29,13 +29,14 @@ use std::time::SystemTime;
 
 mod bucket;
 mod copy;
+mod http_date;
 mod list;
 mod list_token;
 mod multipart;
 mod object;
 
 // The verb groups share helpers through these imports (and `use super::*`).
-use self::{bucket::*, list::*, object::*};
+use self::{bucket::*, http_date::*, list::*, object::*};
 #[cfg(test)]
 use self::{copy::*, multipart::*};
 #[cfg(test)]

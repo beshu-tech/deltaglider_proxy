@@ -59,11 +59,7 @@ impl Precondition {
             };
             let current = s3s::dto::ETag::parse_http_header(meta.etag().as_bytes())
                 .map_err(|_| ConditionalError::PreconditionFailed)?;
-            let matches = cond.is_any()
-                || cond
-                    .as_etag()
-                    .is_some_and(|wanted| wanted.strong_cmp(&current));
-            if !matches {
+            if !cond.matches_strong(&current) {
                 return Err(ConditionalError::PreconditionFailed);
             }
         }
@@ -626,6 +622,8 @@ mod tests {
         let etag = meta.etag();
         let cond = |v: &str| ETagCondition::parse_http_header(v.as_bytes()).unwrap();
         let weak = format!("W/{etag}");
+        let list_hit = format!("\"zzz\", {etag}");
+        let list_miss = "\"zzz\", \"yyy\"".to_string();
         // (object exists, If-Match, If-None-Match, error code)
         type Case<'a> = (bool, Option<&'a str>, Option<&'a str>, Option<&'a str>);
         let cases: &[Case] = &[
@@ -641,6 +639,11 @@ mod tests {
             (true, None, Some("*"), Some("PreconditionFailed")),
             (true, None, Some("\"other\""), Some("NotImplemented")),
             (false, None, Some(&etag), Some("NotImplemented")),
+            // An entity tag list: any member decides (RFC 9110 13.1.1).
+            (true, Some(&list_hit), None, None),
+            (true, Some(&list_miss), None, Some("PreconditionFailed")),
+            (false, Some(&list_hit), None, Some("NoSuchKey")),
+            (true, None, Some(&list_hit), Some("NotImplemented")),
         ];
         for &(exists, im, inm, want) in cases {
             let pre = Precondition {

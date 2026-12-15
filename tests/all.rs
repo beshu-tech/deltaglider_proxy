@@ -38,6 +38,8 @@ mod atomic_writes_gate_test;
 mod auth_integration_test;
 #[path = "aws_chunked_upload_test.rs"]
 mod aws_chunked_upload_test;
+#[path = "aws_conditional_headers_test.rs"]
+mod aws_conditional_headers_test;
 #[path = "backend_capability_gate_test.rs"]
 mod backend_capability_gate_test;
 #[path = "backend_health_test.rs"]

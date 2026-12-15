@@ -284,6 +284,8 @@ pub fn s3s_config(clock_skew_secs: u32) -> std::sync::Arc<s3s::config::StaticCon
     config.post_object_max_file_size = S3S_POST_OBJECT_MAX_FILE_SIZE;
     // The ingest owns the object size limit (`max_object_size`, may exceed 5 GiB).
     config.put_object_max_size = None;
+    // AWS has no `x-s3s-payload-length` header: a client must not set the body length with it.
+    config.payload_length_extension = false;
     // ONE list of headers that may stay unsigned: ours.
     config.unsigned_amz_header_allowlist = crate::api::auth::UNSIGNED_AMZ_EXEMPT
         .iter()
@@ -456,6 +458,11 @@ mod tests {
             s3s_config(900).snapshot().xml_max_body_size,
             S3S_XML_MAX_BODY_SIZE
         );
+    }
+
+    #[test]
+    fn the_non_aws_payload_length_header_is_off() {
+        assert!(!s3s_config(900).snapshot().payload_length_extension);
     }
 
     /// The largest legitimate XML body fits under the cap and parses.

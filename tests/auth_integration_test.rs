@@ -195,6 +195,7 @@ fn build_signed_put(
         .header("authorization", auth_header)
         .header("x-amz-date", timestamp)
         .header("x-amz-content-sha256", &payload_hash)
+        .header("content-length", "0")
         .header("host", host)
 }
 
@@ -2582,7 +2583,7 @@ async fn test_forged_presigned_signature_rejected() {
 
 /// Two `Authorization` headers carrying a known access key and garbage
 /// signatures. s3s reads the header with `get_unique`, sees no unique
-/// value, and verifies nothing, so the proxy answers 400 before any layer
+/// value, and verifies nothing, so the proxy answers 501 (as AWS) before any layer
 /// reads an identity from either header.
 #[tokio::test]
 async fn test_duplicate_authorization_headers_do_not_bypass_signature() {
@@ -2617,7 +2618,7 @@ async fn test_duplicate_authorization_headers_do_not_bypass_signature() {
         .unwrap();
     assert_eq!(
         get.status(),
-        StatusCode::BAD_REQUEST,
+        StatusCode::NOT_IMPLEMENTED,
         "duplicate Authorization headers must not read the object"
     );
 
@@ -2628,7 +2629,7 @@ async fn test_duplicate_authorization_headers_do_not_bypass_signature() {
         .send()
         .await
         .unwrap();
-    assert_eq!(del.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(del.status(), StatusCode::NOT_IMPLEMENTED);
     client
         .get_object()
         .bucket(server.bucket())

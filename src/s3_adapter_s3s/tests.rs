@@ -954,6 +954,49 @@ fn date_conditionals_compare_at_http_date_precision() {
     }
 }
 
+/// `If-Match` / `If-None-Match` with a list of entity tags: any member
+/// decides, on a read and on a copy source (RFC 9110 13.1.1 and 13.1.2).
+#[test]
+fn entity_tag_lists_are_judged_as_lists() {
+    let meta = meta_at_subsecond();
+    let etag = meta.etag();
+    let cond = |v: &str| s3s::dto::ETagCondition::parse_http_header(v.as_bytes()).unwrap();
+    let code = |r: s3s::S3Result<()>| r.err().map(|e| e.code().as_str().to_string());
+    let hit = cond(&format!("\"zzz\", {etag}"));
+    let miss = cond("\"zzz\", \"yyy\"");
+    // (If-Match, If-None-Match, read answer, copy answer)
+    type Case<'a> = (
+        Option<&'a s3s::dto::ETagCondition>,
+        Option<&'a s3s::dto::ETagCondition>,
+        Option<&'a str>,
+        Option<&'a str>,
+    );
+    let cases: &[Case] = &[
+        (Some(&hit), None, None, None),
+        (
+            Some(&miss),
+            None,
+            Some("PreconditionFailed"),
+            Some("PreconditionFailed"),
+        ),
+        (
+            None,
+            Some(&hit),
+            Some("NotModified"),
+            Some("PreconditionFailed"),
+        ),
+        (None, Some(&miss), None, None),
+    ];
+    for (i, &(im, inm, read, copy)) in cases.iter().enumerate() {
+        let got = code(evaluate_read_conditionals_s3s(&meta, im, inm, None, None));
+        assert_eq!(got.as_deref(), read, "read case {i}");
+        let got = code(evaluate_copy_source_conditionals_s3s(
+            &meta, im, inm, None, None,
+        ));
+        assert_eq!(got.as_deref(), copy, "copy case {i}");
+    }
+}
+
 #[test]
 fn served_range_truth_table() {
     let object = |size: u64| {
