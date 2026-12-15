@@ -12,7 +12,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import ReloginModal from '../components/ReloginModal';
 import { queryClient } from '../queries/client';
 import { getCredentials, setCredentials } from '../s3client';
-import { requestRelogin } from '../sessionRelogin';
+import { adminRequest } from '../adminApi/core';
+import { requestRelogin, type ReloginAnswer } from '../sessionRelogin';
 import { useSectionEditor } from '../useSectionEditor';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderHookWithQuery, renderWithQuery } from '../test/render';
@@ -33,7 +34,7 @@ test('the modal signs in with the admin password and resolves true', async () =>
   http.on('POST', '/_/api/admin/login', json({ ok: true }));
   const user = userEvent.setup();
   renderWithQuery(<ReloginModal />);
-  let answer: Promise<boolean> = Promise.resolve(false);
+  let answer: Promise<ReloginAnswer> = Promise.resolve(false);
   act(() => { answer = requestRelogin(); });
   const dialog = await screen.findByRole('dialog', { name: /Your session expired/ });
   await user.type(within(dialog).getByLabelText('Admin password'), 'testpass');
@@ -47,9 +48,10 @@ test('the modal signs in an IAM admin with an access key', async () => {
   http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
   http.on('POST', '/_/api/admin/login-as', json({ ok: true }));
   http.on('PUT', '/_/api/admin/session/s3-credentials', json({ ok: true }));
+  await setCredentials('REVIEWADMIN', 'secret-1234');
   const user = userEvent.setup();
   renderWithQuery(<ReloginModal />);
-  let answer: Promise<boolean> = Promise.resolve(false);
+  let answer: Promise<ReloginAnswer> = Promise.resolve(false);
   act(() => { answer = requestRelogin(); });
   const dialog = await screen.findByRole('dialog', { name: /Your session expired/ });
   await user.type(await within(dialog).findByLabelText('Access key ID'), 'REVIEWADMIN');
@@ -65,8 +67,8 @@ test('a sign-in as another user empties the query cache; the same user keeps it'
   http.on('PUT', '/_/api/admin/session/s3-credentials', json({ ok: true }));
   const user = userEvent.setup();
   renderWithQuery(<ReloginModal />);
-  const signInAs = async (key: string) => {
-    let answer: Promise<boolean> = Promise.resolve(false);
+  const signInAs = async (key: string, expected: ReloginAnswer) => {
+    let answer: Promise<ReloginAnswer> = Promise.resolve(false);
     act(() => { answer = requestRelogin(); });
     const dialog = await screen.findByRole('dialog', { name: /Your session expired/ });
     const keyField = await within(dialog).findByLabelText('Access key ID');
@@ -74,16 +76,37 @@ test('a sign-in as another user empties the query cache; the same user keeps it'
     await user.type(keyField, key);
     await user.type(within(dialog).getByLabelText('Secret access key'), 'secret-1234');
     await user.click(within(dialog).getByRole('button', { name: 'Sign in' }));
-    expect(await answer).toBe(true);
+    expect(await answer).toBe(expected);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   };
   await setCredentials('FIRSTADMIN', 'secret-1234');
   queryClient.setQueryData(['users'], ['what FIRSTADMIN read']);
-  await signInAs('FIRSTADMIN');
+  await signInAs('FIRSTADMIN', true);
   expect(queryClient.getQueryData(['users'])).toBeDefined();
-  await signInAs('OTHERADMIN');
+  await signInAs('OTHERADMIN', 'other-user');
   expect(queryClient.getQueryData(['users'])).toBeUndefined();
   expect(getCredentials().accessKeyId).toBe('OTHERADMIN');
+});
+
+test.each([
+  ['FIRSTADMIN', 2],
+  ['OTHERADMIN', 1],
+])('a delete that met the expired session, after a sign-in as %s, is sent %i time(s)', async (key, sent) => {
+  let deletes = 0;
+  http.on('DELETE', '/_/api/admin/users/7', () => (++deletes === 1 ? json({ error: 'unauthorized' }, 401) : json({})));
+  http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: null }));
+  http.on('POST', '/_/api/admin/login-as', json({ ok: true }));
+  http.on('PUT', '/_/api/admin/session/s3-credentials', json({ ok: true }));
+  await setCredentials('FIRSTADMIN', 'secret-1234');
+  const user = userEvent.setup();
+  renderWithQuery(<ReloginModal />);
+  const outcome = adminRequest('/api/admin/users/7', { method: 'DELETE' }).then(() => 'done', (e: Error) => e.message);
+  const dialog = await screen.findByRole('dialog', { name: /Your session expired/ });
+  await user.type(await within(dialog).findByLabelText('Access key ID'), key);
+  await user.type(within(dialog).getByLabelText('Secret access key'), 'secret-1234');
+  await user.click(within(dialog).getByRole('button', { name: 'Sign in' }));
+  expect(await outcome).toMatch(sent === 2 ? /^done$/ : /This step did not run/);
+  expect(deletes).toBe(sent);
 });
 
 test('a 401 on validate asks for the sign-in, then validates the same edits again', async () => {

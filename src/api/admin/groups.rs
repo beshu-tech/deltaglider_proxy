@@ -447,7 +447,7 @@ fn user_target(db: &crate::config_db::ConfigDb, id: i64) -> String {
 
 /// The `(action, target)` audit lines of an edit's member changes, with one
 /// user load and one group lookup for all of them.
-fn member_audit_lines(
+pub(crate) fn member_audit_lines(
     db: &crate::config_db::ConfigDb,
     group_id: i64,
     add: &[i64],

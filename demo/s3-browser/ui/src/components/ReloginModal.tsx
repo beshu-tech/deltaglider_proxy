@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Input, Modal, Typography } from 'antd';
 import { adminLogin, loginAs, whoami } from '../adminApi';
 import type { WhoamiResponse } from '../adminApi';
-import { setCredentials } from '../s3client';
+import { getCredentials, setCredentials } from '../s3client';
 import { signInChoices } from '../signInChoices';
 import { plainError, type PlainError } from '../plainError';
 import PlainErrorAlert from './PlainErrorAlert';
 import MaskedSecretInput from './MaskedSecretInput';
-import { registerReloginHandler } from '../sessionRelogin';
+import { registerReloginHandler, type ReloginAnswer } from '../sessionRelogin';
 
 type Mode = WhoamiResponse['mode'];
 
@@ -24,12 +24,12 @@ export default function ReloginModal() {
   const [secretKey, setSecretKey] = useState('');
   const [error, setError] = useState<PlainError | null>(null);
   const [busy, setBusy] = useState(false);
-  const resolveRef = useRef<((ok: boolean) => void) | null>(null);
+  const resolveRef = useRef<((answer: ReloginAnswer) => void) | null>(null);
 
   useEffect(() => {
     const unregister = registerReloginHandler(
       () =>
-        new Promise<boolean>((resolve) => {
+        new Promise<ReloginAnswer>((resolve) => {
           resolveRef.current = resolve;
           setError(null);
           setPassword('');
@@ -46,9 +46,9 @@ export default function ReloginModal() {
     };
   }, []);
 
-  const finish = (ok: boolean) => {
+  const finish = (answer: ReloginAnswer) => {
     setOpen(false);
-    resolveRef.current?.(ok);
+    resolveRef.current?.(answer);
     resolveRef.current = null;
   };
 
@@ -63,8 +63,9 @@ export default function ReloginModal() {
         return;
       }
       // Another user empties what the first one read; the new session also needs the keys.
+      const before = getCredentials().accessKeyId;
       if (keys) await setCredentials(accessKey.trim(), secretKey);
-      finish(true);
+      finish(keys && before !== accessKey.trim() ? 'other-user' : true);
     } catch (e) {
       setError(plainError(e, 'Sign-in failed. Check the credentials and try again.'));
     } finally {
@@ -85,7 +86,7 @@ export default function ReloginModal() {
       destroyOnHidden
     >
       <Typography.Paragraph type="secondary" style={{ fontSize: 13 }}>
-        Sign in again to continue. Your unsaved changes stay on the page, and the step you started runs again.
+        Sign in again to continue. Your unsaved changes stay on the page, and the step you started runs again. If another user signs in, that step does not run.
       </Typography.Paragraph>
       <form onSubmit={(e) => { e.preventDefault(); void signIn(); }}>
         {signInChoices(mode).primary === 'keys' ? (

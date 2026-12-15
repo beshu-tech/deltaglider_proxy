@@ -588,12 +588,18 @@ pub async fn oauth_callback(
     let merged = merge_group_memberships(existing_groups.clone(), &rule_groups);
     if merged != existing_groups {
         synced_change = true;
-        if let Err(e) = db.set_user_group_memberships(user.id, &merged) {
-            tracing::warn!(
+        match db.set_user_group_memberships(user.id, &merged) {
+            Ok(()) => {
+                let gained = vec![(user.id, added_groups(&existing_groups, &merged))];
+                for (action, target) in mapped_member_lines(&db, &gained) {
+                    audit_log_traffic(action, &user.name, &target, &req_headers);
+                }
+            }
+            Err(e) => tracing::warn!(
                 "Failed to update group memberships for user {}: {}",
                 user.id,
                 e
-            );
+            ),
         }
     }
 
@@ -1220,6 +1226,7 @@ pub struct SyncResult {
 
 pub async fn sync_memberships(
     State(state): State<Arc<AdminState>>,
+    req_headers: HeaderMap,
 ) -> Result<impl IntoResponse, AdminError> {
     let db = state
         .config_db
@@ -1233,6 +1240,7 @@ pub async fn sync_memberships(
 
     let mut users_updated = 0;
     let mut memberships_changed = 0;
+    let mut gained = Vec::new();
 
     for ext_id in &identities {
         // Skip identities whose provider has been deleted
@@ -1272,15 +1280,25 @@ pub async fn sync_memberships(
                 );
                 continue;
             }
+            gained.push((ext_id.user_id, added_groups(&current_groups, &merged)));
             memberships_changed += symmetric_diff_count(&current_groups, &merged);
             users_updated += 1;
         }
     }
 
     if users_updated > 0 {
+        let lines = mapped_member_lines(&db, &gained);
         let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
         drop(db);
-        after_iam_write(rebuild_result, || trigger_config_sync(&state), || ())?;
+        after_iam_write(
+            rebuild_result,
+            || trigger_config_sync(&state),
+            || {
+                for (action, target) in &lines {
+                    audit_log(action, "admin", target, &req_headers);
+                }
+            },
+        )?;
     }
 
     Ok(Json(SyncResult {
@@ -1484,6 +1502,30 @@ fn merge_group_memberships(existing: Vec<i64>, rule_groups: &[i64]) -> Vec<i64> 
         }
     }
     merged
+}
+
+/// The groups of `merged` that `before` does not hold.
+fn added_groups(before: &[i64], merged: &[i64]) -> Vec<i64> {
+    let added = merged.iter().filter(|g| !before.contains(g));
+    added.copied().collect()
+}
+
+/// The `add_member` audit lines of the groups that mapping rules gave to users
+/// (`(user, groups)`): one user load for each group.
+fn mapped_member_lines(
+    db: &crate::config_db::ConfigDb,
+    gained: &[(i64, Vec<i64>)],
+) -> Vec<(&'static str, String)> {
+    let mut by_group = std::collections::BTreeMap::<i64, Vec<i64>>::new();
+    for (user, groups) in gained {
+        for group in groups {
+            by_group.entry(*group).or_default().push(*user);
+        }
+    }
+    by_group
+        .iter()
+        .flat_map(|(group, users)| super::groups::member_audit_lines(db, *group, users, &[]))
+        .collect()
 }
 
 fn symmetric_diff_count(a: &[i64], b: &[i64]) -> usize {

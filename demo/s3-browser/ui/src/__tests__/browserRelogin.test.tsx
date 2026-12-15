@@ -18,6 +18,7 @@ vi.mock('../s3client', async (importOriginal) => {
   };
 });
 
+import { getCredentials } from '../s3client';
 import Root from '../Root';
 import ThemeProvider from '../ThemeProvider';
 
@@ -41,4 +42,17 @@ test('a 401 from an admin read in the browser opens the sign-in dialog, not a si
   await waitFor(() => expect(http.callsTo('GET', '/_/api/admin/config').length).toBeGreaterThan(0));
   expect(await screen.findByRole('dialog', { name: /Your session expired/ })).toBeInTheDocument();
   expect(http.callsTo('POST', '/_/api/admin/logout')).toHaveLength(0);
+});
+
+test('a Sign Out in another tab ends this tab too: no S3 keys stay in memory', async () => {
+  http.on('GET', '/_/api/admin/config', json({}));
+  renderWithQuery(<ThemeProvider><Root /></ThemeProvider>);
+  await waitFor(() => expect(getCredentials().accessKeyId).toBe('AK'));
+  const otherTab = new BroadcastChannel('dg-sign-out');
+  otherTab.postMessage('signed-out');
+  expect(await screen.findByLabelText('Admin password')).toBeInTheDocument();
+  expect(getCredentials()).toEqual({ accessKeyId: '', secretAccessKey: '' });
+  // The tab that signed out told the server already.
+  expect(http.callsTo('POST', '/_/api/admin/logout')).toHaveLength(0);
+  otherTab.close();
 });

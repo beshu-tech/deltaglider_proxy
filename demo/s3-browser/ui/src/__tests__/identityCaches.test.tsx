@@ -117,7 +117,8 @@ test('dropClient empties the registered caches and, on a sign-out or another ide
 
 test('Sign Out and an expired session end in disconnect(), the one site that empties the query cache', () => {
   const app = readFileSync(join(SRC, 'App.tsx'), 'utf8');
-  expect(app).toMatch(/const endSession = async[\s\S]*?disconnect\(\);/);
+  expect(app).toMatch(/const leaveSession = [^\n]*\n {4}disconnect\(\);/);
+  expect(app).toMatch(/const endSession = async[\s\S]*?leaveSession\(after\);\n {2}\};/);
   expect(app).toMatch(/const handleLogout = \(\) => endSession\('sign-out'\)/);
   expect(app).toMatch(/const handleSessionExpired = \(\) => \{[\s\S]*?void handleLogout\(\)/);
 });

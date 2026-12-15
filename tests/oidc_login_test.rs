@@ -797,6 +797,60 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
         .unwrap_or_else(|| panic!("{users}"))["id"]
         .as_i64()
         .unwrap();
+    // The group that the login gave is in the audit log as traffic; the group that
+    // a re-sync gives after a new rule is a record.
+    let r = admin
+        .post(format!("{ep}/_/api/admin/groups"))
+        .json(&json!({ "name": "Late", "permissions": [] }))
+        .send()
+        .await
+        .unwrap();
+    let late = r.json::<Value>().await.unwrap()["id"].as_i64().unwrap();
+    let r = admin
+        .post(format!("{ep}/_/api/admin/ext-auth/mappings"))
+        .json(&json!({ "match_type": "email_domain", "match_value": "acme.example", "group_id": late }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let r = admin
+        .post(format!("{ep}/_/api/admin/ext-auth/sync-memberships"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.json::<Value>().await.unwrap()["users_updated"], 1);
+    let audit: Value = admin
+        .get(format!("{ep}/_/api/admin/audit?limit=100"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut added: Vec<(String, String)> = audit["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["action"] == "add_member")
+        .map(|e| {
+            let text = |f: &str| e[f].as_str().unwrap().to_string();
+            (text("class"), text("target"))
+        })
+        .collect();
+    added.sort();
+    assert_eq!(
+        added,
+        [
+            (
+                "record".to_string(),
+                format!("user Alice (id {alice}) to group Late (id {late})")
+            ),
+            (
+                "traffic".to_string(),
+                format!("user Alice (id {alice}) to group Admins (id {gid})")
+            ),
+        ]
+    );
     for (method, url, body) in [
         (
             "PATCH",

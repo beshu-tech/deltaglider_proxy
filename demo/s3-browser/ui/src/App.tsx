@@ -324,15 +324,8 @@ export default function App() {
     }
   }, [s3.loading, s3.connected, firstLoadDone, sessionValid]);
 
-  // THE end of a session: the sign-in screen next. Sign Out goes home; a sign-in that
-  // stopped working (keys refused) stays at the URL, so the new sign-in returns there.
-  const endSession = async (after: 'sign-out' | 'sign-in-again') => {
-    try {
-      await clearSessionCredentials();
-      await adminLogout();
-    } catch {
-      /* still leave the app shell */
-    }
+  // This tab's part of the end of a session: forget the keys and what the user read.
+  const leaveSession = (after: 'sign-out' | 'sign-in-again') => {
     disconnect();
     if (after === 'sign-out') writeStorage('dg-session-user-signed-out', '1', 'session');
     setFirstLoadDone(false);
@@ -342,7 +335,30 @@ export default function App() {
     setSessionCaps(deriveSessionCapabilities({ valid: false, admin_gui: false }));
     if (after === 'sign-out') navigate(buildViewUrl('browser'));
   };
+
+  // THE end of a session: the sign-in screen next. Sign Out goes home; a sign-in that
+  // stopped working (keys refused) stays at the URL, so the new sign-in returns there.
+  const signOutChannel = useRef<BroadcastChannel | null>(null);
+  const endSession = async (after: 'sign-out' | 'sign-in-again') => {
+    try {
+      await clearSessionCredentials();
+      await adminLogout();
+    } catch {
+      /* still leave the app shell */
+    }
+    if (after === 'sign-out') signOutChannel.current?.postMessage('signed-out');
+    leaveSession(after);
+  };
   const handleLogout = () => endSession('sign-out');
+  // The tabs share one session, but each holds the S3 keys in memory: a Sign Out in one tab ends all.
+  const leaveRef = useRef(leaveSession);
+  leaveRef.current = leaveSession;
+  useEffect(() => {
+    const channel = new BroadcastChannel('dg-sign-out');
+    channel.onmessage = () => leaveRef.current('sign-out');
+    signOutChannel.current = channel;
+    return () => channel.close();
+  }, []);
   const signInAgain = () => void endSession('sign-in-again');
 
   // An admin request answered 401 (or "admin session required"): the session

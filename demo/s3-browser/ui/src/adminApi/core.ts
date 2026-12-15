@@ -36,10 +36,13 @@ async function responseIsExpiredSession(res: Response): Promise<boolean> {
   }
 }
 
+const OTHER_USER =
+  'This step did not run: it belongs to the user who signed in before you. Check the page, then do the step again if you want it.';
+
 /**
  * THE place where an admin request meets an expired session. It asks the
  * mounted ReloginModal to sign in again (sessionRelogin.ts) and sends the
- * same request once more; without a modal, or when the admin cancels, the
+ * same request once more (a change only for the same user); without a modal, or when the admin cancels, the
  * original response goes back to the caller. Every admin request goes
  * through here (adminFetch, and the ZIP download); a source test keeps raw
  * `fetch` out of the rest of src.
@@ -48,7 +51,10 @@ export async function fetchWithRelogin(url: string, init: RequestInit): Promise<
   const res = await fetch(url, init);
   if (NO_RELOGIN.test(url) || !(await responseIsExpiredSession(res))) return res;
   const background = (init.method ?? 'GET').toUpperCase() === 'GET';
-  if (!(await requestRelogin({ background }))) return res;
+  const answer = await requestRelogin({ background });
+  if (!answer) return res;
+  // A read is safe for any user; a change of the first user is not the second one's.
+  if (answer === 'other-user' && !background) throw new ApiError(OTHER_USER, 409, 'other_user');
   return fetch(url, init);
 }
 
