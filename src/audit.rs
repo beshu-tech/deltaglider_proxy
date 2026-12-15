@@ -290,7 +290,7 @@ fn merge_newest(
 ) -> Vec<Arc<AuditEntry>> {
     let mut all = a;
     all.extend(b);
-    all.sort_by(|x, y| (y.timestamp, y.seq).cmp(&(x.timestamp, x.seq)));
+    all.sort_by_key(|x| std::cmp::Reverse((x.timestamp, x.seq)));
     all.truncate(limit);
     all
 }
