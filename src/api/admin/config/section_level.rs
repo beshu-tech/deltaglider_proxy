@@ -268,9 +268,10 @@ pub async fn put_section(
 pub async fn validate_section(
     State(state): State<Arc<AdminState>>,
     Path(name): Path<String>,
+    headers: HeaderMap,
     body: AdminJson<serde_json::Value>,
 ) -> impl IntoResponse {
-    section_write(&state, &name, &body.0, Mode::DryRun, None).await
+    section_write(&state, &name, &body.0, Mode::DryRun, Some(&headers)).await
 }
 
 /// Shared body of PUT + validate: build the incoming config, run the write

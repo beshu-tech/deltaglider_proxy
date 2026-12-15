@@ -47,7 +47,7 @@ test('a bucket gets a key, converts, and turns off with a confirmation', async (
 
   await page.getByRole('button', { name: 'Change Encryption…' }).click();
   const dialog = page.getByRole('dialog', { name: `Change Encryption of ${BUCKET}` });
-  await dialog.getByRole('radio', { name: /Encrypt With a Bucket Key/ }).click();
+  await dialog.locator('label.kit-row').filter({ has: page.getByRole('radio', { name: /Encrypt With a Bucket Key/ }) }).click();
   const key = (await dialog.innerText()).match(/\b[0-9a-f]{64}\b/)?.[0];
   expect(key, 'the dialog shows the key once').toBeTruthy();
   await expect(dialog.getByRole('button', { name: 'Review' })).toBeDisabled();
@@ -55,7 +55,7 @@ test('a bucket gets a key, converts, and turns off with a confirmation', async (
   await dialog.getByRole('button', { name: 'Review' }).click();
 
   const review = page.getByRole('dialog', { name: `Review the Encryption of ${BUCKET}` });
-  await expect(review.getByText(/already in bucket .* are not encrypted yet/)).toBeVisible({ timeout: 30_000 });
+  await expect(review.getByText(/already in bucket .* (is|are) not encrypted yet/)).toBeVisible({ timeout: 30_000 });
   const applied = page.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === '/_/api/admin/config/section/storage');
   await review.getByRole('button', { name: 'Apply Encryption' }).click();
   expect((await applied).status()).toBeLessThan(300);
@@ -71,7 +71,7 @@ test('a bucket gets a key, converts, and turns off with a confirmation', async (
 
   await page.getByRole('button', { name: 'Change Encryption…' }).click();
   const off = page.getByRole('dialog', { name: `Change Encryption of ${BUCKET}` });
-  await off.getByRole('radio', { name: /Off for This Bucket/ }).click();
+  await off.locator('label.kit-row').filter({ has: page.getByRole('radio', { name: /Off for This Bucket/ }) }).click();
   await off.getByRole('button', { name: 'Review' }).click();
   const downgrade = page.waitForRequest((r) => r.method() === 'PUT' && new URL(r.url()).pathname === '/_/api/admin/config/section/storage');
   await page.getByRole('dialog', { name: `Review the Encryption of ${BUCKET}` }).getByRole('button', { name: 'Apply Encryption' }).click();

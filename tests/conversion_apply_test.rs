@@ -782,3 +782,31 @@ async fn a_stale_marker_gets_a_new_cutoff_from_the_next_apply() {
         String::from_utf8_lossy(&got.1)
     );
 }
+
+/// A validate judges the confirmation headers like the apply does: a downgrade
+/// that the PUT accepts with its headers is not refused by the dry run.
+#[tokio::test]
+async fn a_validate_with_the_downgrade_confirmation_matches_the_apply() {
+    let env = Env::new("valdown", &[]).await;
+    let (code, v) = env.encrypt(false).await;
+    assert_eq!(code, 200, "{v}");
+    let ep = env.server.endpoint();
+    let body = common::default_encryption_patch(&env.admin, &ep, json!({ "mode": "none" })).await;
+    let url = format!("{ep}/_/api/admin/config/section/storage/validate");
+    let bare = env.admin.post(&url).json(&body).send().await.unwrap();
+    assert_eq!(bare.status().as_u16(), 422, "no confirmation: refused");
+    let confirmed = env
+        .admin
+        .post(&url)
+        .header(
+            "x-dgp-confirm-encryption-downgrade",
+            "backend:default,route:default",
+        )
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let code = confirmed.status().as_u16();
+    let v: Value = confirmed.json().await.unwrap_or_default();
+    assert_eq!(code, 200, "the confirmation is judged by the validate: {v}");
+}

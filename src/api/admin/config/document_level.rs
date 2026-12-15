@@ -413,6 +413,7 @@ const EMPTY_DOCUMENT: &str = "empty YAML body: apply requires a full canonical c
 /// by the admin GUI's pre-apply confirmation modal.
 pub async fn validate_config_doc(
     State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
     AdminJson(body): AdminJson<ConfigDocumentRequest>,
 ) -> impl IntoResponse {
     let known = state.config.read().await.env_refs.clone();
@@ -420,7 +421,7 @@ pub async fn validate_config_doc(
     let write = ConfigWrite {
         surface: Surface::Document { yaml: &body.yaml },
         mode: Mode::DryRun,
-        headers: None,
+        headers: Some(&headers),
         extra_env: &no_env,
     };
     shape_validate(run_document(&state, &body.yaml, known, write).await)

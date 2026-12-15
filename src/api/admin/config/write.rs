@@ -123,7 +123,7 @@ impl Surface<'_> {
 pub(super) struct ConfigWrite<'a> {
     pub surface: Surface<'a>,
     pub mode: Mode,
-    /// Request headers (If-Match, audit). `None` only for a dry run.
+    /// Request headers (If-Match, confirmations, audit). `None` only for a write that no request made.
     pub headers: Option<&'a HeaderMap>,
     /// Extra `${env:NAME}` values the write may resolve (backup restore);
     /// also scrubbed from the response.
