@@ -414,9 +414,9 @@ fn every_storing_verb_asks_the_store_gate_and_no_delete_does() {
     crate::source_scan::subject::require_defined(
         "every_storing_verb_asks_the_store_gate_and_no_delete_does",
         &[
-            "upload_part_copy",
-            "create_multipart_upload",
-            "upload_part",
+            "copy::upload_part_copy",
+            "multipart::create_multipart_upload",
+            "multipart::upload_part",
             "check_client_store_allowed",
             "start_transfer_job",
         ],
@@ -636,9 +636,9 @@ fn every_reference_write_forgets_the_kept_file() {
     crate::source_scan::subject::require_defined(
         "every_reference_write_forgets_the_kept_file",
         &[
-            "put_reference",
-            "put_reference_from_file",
-            "delete_reference",
+            "ReferenceLockGuard::put_reference",
+            "ReferenceLockGuard::put_reference_from_file",
+            "ReferenceLockGuard::delete_reference",
             "rewrite_reference_if",
             "forget_reference_files",
         ],

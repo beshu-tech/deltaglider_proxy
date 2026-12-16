@@ -212,7 +212,7 @@ impl Facts {
                 .name()
                 .unwrap_or("a guard")
                 .to_string();
-            super::subject::require_defined(&guard, &[name]);
+            super::subject::require_exists(&guard, name);
         }
         self.calls.iter().filter(move |c| {
             if c.method {

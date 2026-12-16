@@ -760,7 +760,11 @@ mod tests {
     fn priors_outside_the_engine_are_read_ahead_or_gated() {
         crate::source_scan::subject::require_defined(
             "priors_outside_the_engine_are_read_ahead_or_gated",
-            &["CounterPrior", "Present", "Absent"],
+            &[
+                "CounterPrior",
+                "CounterPrior::Present",
+                "CounterPrior::Absent",
+            ],
         );
         // Each file builds the prior of a copy into a bucket that its
         // maintenance job holds behind the write gate.

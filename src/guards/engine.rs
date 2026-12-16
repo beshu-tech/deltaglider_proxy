@@ -196,7 +196,7 @@ fn every_door_that_reads_large_objects_sets_a_spool_scope() {
             "as_principal",
             "as_background",
             "capture_context",
-            "retrieve",
+            "DeltaGliderEngine::retrieve",
             "retrieve_stream",
             "retrieve_stream_fresh",
             "retrieve_stream_range",
@@ -298,8 +298,8 @@ fn whole_object_reads_are_marked_small() {
     crate::source_scan::subject::require_defined(
         "whole_object_reads_are_marked_small",
         &[
-            "retrieve",
-            "get_object",
+            "DeltaGliderEngine::retrieve",
+            "StorageBackend::get_object",
             "get_delta",
             "get_reference",
             "get_passthrough",
@@ -539,13 +539,13 @@ fn every_engine_write_takes_an_admission() {
     crate::source_scan::subject::require_defined(
         "every_engine_write_takes_an_admission",
         &[
-            "Admitted",
-            "store",
+            "gate::Admitted",
+            "DeltaGliderEngine::store",
             "store_conditional",
             "lock_object_write",
-            "delete",
+            "DeltaGliderEngine::delete",
             "delete_batch",
-            "delete_bucket",
+            "DeltaGliderEngine::delete_bucket",
             "rewrite_object_if_unchanged",
             "rewrite_reference_if_unchanged",
         ],

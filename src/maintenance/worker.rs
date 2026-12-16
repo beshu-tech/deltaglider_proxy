@@ -2753,12 +2753,7 @@ mod tests {
     fn only_the_job_steps_that_store_bytes_ask_the_disk() {
         crate::source_scan::subject::require_defined(
             "only_the_job_steps_that_store_bytes_ask_the_disk",
-            &[
-                "refused",
-                "backend_store_refusal",
-                "transient_key",
-                "WRITES_BYTES",
-            ],
+            &["WalkStep::refused", "backend_store_refusal", "WRITES_BYTES"],
         );
         const { assert!(<Reencrypt<'static> as ObjectVisitor>::WRITES_BYTES) };
         const { assert!(!<super::super::backfill::Backfill<'static> as ObjectVisitor>::WRITES_BYTES) };
@@ -2789,7 +2784,7 @@ mod tests {
     fn nothing_but_the_spool_reads_the_disk_level_alone() {
         crate::source_scan::subject::require_defined(
             "nothing_but_the_spool_reads_the_disk_level_alone",
-            &["write_refusal", "refusal", "gate"],
+            &["SpoolDir::write_refusal"],
         );
         for file in crate::source_scan::rust_files("src") {
             let rel = crate::source_scan::rel(&file);

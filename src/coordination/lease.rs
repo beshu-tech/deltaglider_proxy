@@ -407,7 +407,7 @@ mod tests {
     fn one_shot_lease_owners_use_the_releasing_acquire() {
         crate::source_scan::subject::require_defined(
             "one_shot_lease_owners_use_the_releasing_acquire",
-            &["try_acquire"],
+            &["CoordinationLease::try_acquire"],
         );
         const OWNER_KEPT: &[&str] = &[
             "src/lifecycle/scheduler.rs",

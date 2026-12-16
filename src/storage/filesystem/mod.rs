@@ -2798,7 +2798,7 @@ mod reserved_name_tests {
     fn wrappers_forward_the_new_key_refusal() {
         crate::source_scan::subject::require_defined(
             "wrappers_forward_the_new_key_refusal",
-            &["new_key_refusal"],
+            &["StorageBackend::new_key_refusal"],
         );
         for (name, src) in [
             ("routing", include_str!("../routing.rs")),

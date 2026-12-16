@@ -940,7 +940,12 @@ mod tests {
     fn the_boot_opens_a_window_only_after_the_record_and_a_whole_scan() {
         crate::source_scan::subject::require_defined(
             "the_boot_opens_a_window_only_after_the_record_and_a_whole_scan",
-            &["open_window", "encrypts_recorded", "ScanScope", "Whole"],
+            &[
+                "conversion::open_window",
+                "DeltaGliderEngine::encrypts_recorded",
+                "ScanScope",
+                "Whole",
+            ],
         );
         let text = include_str!("conversion.rs");
         let body = &text[text.find("pub async fn start_at_boot(").unwrap()..];

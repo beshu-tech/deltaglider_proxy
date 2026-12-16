@@ -72,8 +72,7 @@ pub(crate) fn test_module_lines(text: &str) -> Vec<(usize, &str)> {
             j += 1;
         }
         let head = lines.get(j).map(|l| l.trim_start()).unwrap_or("");
-        let head = head.strip_prefix("pub(crate) ").unwrap_or(head);
-        if !(head.starts_with("mod ") && head.ends_with('{')) {
+        if !(is_mod_head(head) && head.ends_with('{')) {
             i = j;
             continue;
         }
@@ -184,6 +183,17 @@ pub(crate) fn prod_text(text: &str) -> String {
         .join("\n")
 }
 
+/// Is `line` the head of a module: `mod x`, `pub mod x`, `pub(crate) mod x`, `pub(super) mod x`?
+fn is_mod_head(line: &str) -> bool {
+    let rest = line.strip_prefix("pub").map_or(line, |r| {
+        let r = r
+            .strip_prefix('(')
+            .map_or(r, |r| r.split_once(')').map_or(r, |(_, t)| t));
+        r.trim_start()
+    });
+    rest.starts_with("mod ")
+}
+
 /// The text before the first `#[cfg(test)] mod`: the production head of a file.
 /// A `#[cfg(test)]` on another item does not end it, and braces inside string
 /// literals cannot confuse it (unlike the brace count of `prod_mask`).
@@ -196,9 +206,7 @@ pub(crate) fn prod_head(text: &str) -> String {
             while j < lines.len() && lines[j].trim_start().starts_with("#[") {
                 j += 1;
             }
-            let head = lines.get(j).map_or("", |l| l.trim_start());
-            let head = head.strip_prefix("pub(crate) ").unwrap_or(head);
-            if head.starts_with("mod ") {
+            if is_mod_head(lines.get(j).map_or("", |l| l.trim_start())) {
                 return lines[..i].join("\n");
             }
             i = j;
@@ -268,6 +276,12 @@ fn prod_head_ends_at_the_first_test_module_only() {
         "{head}"
     );
     assert_eq!(prod_head("fn a() {}"), "fn a() {}");
+    // A module with a visibility is a test module too (s3_adapter_s3s/multipart.rs).
+    for vis in ["pub(super) ", "pub(crate) ", "pub "] {
+        let src = format!("fn a() {{}}\n#[cfg(test)]\n{vis}mod t {{\n    fn c() {{}}\n}}\n");
+        assert_eq!(prod_head(&src), "fn a() {}", "{vis}");
+        assert!(!prod_text(&src).contains("fn c()"), "{vis}");
+    }
 }
 
 #[test]

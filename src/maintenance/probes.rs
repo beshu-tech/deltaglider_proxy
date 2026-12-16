@@ -265,7 +265,7 @@ mod tests {
         crate::source_scan::subject::require_defined(
             "the_boot_installs_the_probes_through_one_function",
             &[
-                "install",
+                "probes::install",
                 "set_write_refusal_probe",
                 "set_disk_refusal_probe",
             ],

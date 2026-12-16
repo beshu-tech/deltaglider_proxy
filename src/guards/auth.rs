@@ -438,7 +438,7 @@ fn every_secret_check_in_a_handler_enters_a_rate_limit_guard_first() {
             "iam_user_secret_valid",
             "probe_key",
             "RateLimitGuard",
-            "enter",
+            "RateLimitGuard::enter",
         ],
     );
     let checks = ["bcrypt::verify(", "probe_key("];
@@ -471,7 +471,7 @@ fn every_secret_check_in_a_handler_enters_a_rate_limit_guard_first() {
 fn no_handler_authorises_by_a_display_name() {
     crate::source_scan::subject::require_defined(
         "no_handler_authorises_by_a_display_name",
-        &["triggered_by"],
+        &["MaintenanceJobView::triggered_by"],
     );
     let mut offenders = Vec::new();
     for (file, text) in crate::source_scan::prod_sources("src/api") {
@@ -922,7 +922,7 @@ fn production_text(rel: &str) -> String {
 fn client_entry_points_use_the_client_write_gate() {
     crate::source_scan::subject::require_defined(
         "client_entry_points_use_the_client_write_gate",
-        &["WriteOrigin", "Job", "Client"],
+        &["WriteOrigin", "WriteOrigin::Job", "WriteOrigin::Client"],
     );
     for rel in CLIENT_WRITE_FILES {
         let text = production_text(rel);

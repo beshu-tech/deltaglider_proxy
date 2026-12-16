@@ -6,9 +6,10 @@ A source guard is a lib test that reads `src/` (text through `source_scan`, synt
 
 `source_scan::subject` holds the check.
 
-- `require_defined(guard, names)` fails when `src/` defines no item with one of the names (functions, methods, types, fields, variants, constants, modules). A name of std or of a dependency is listed in `EXTERNAL` with a reason.
+- `require_defined(guard, names)` fails when a name does not resolve to an item that `src/` defines (a function, method, type, trait, constant, static, module, variant or macro). A field is no item: write it as `Struct::field`. A local variable is no item either, except a local closure that a guard calls by name. A name of std or of a dependency is listed in `EXTERNAL` with a reason.
+- A name that several items carry (`store`, `delete`, `record`, `Client`, `get_object`) is refused as a bare name: a rename of one item would leave the others and the guard green. Write it as `Type::method`, `Trait::method`, `Enum::Variant` or `module::function`. The same impl, trait, enum, struct or module must define it.
 - `require_text(guard, file, text, needles)` does the same for text that is not code (a workflow, a doc, a TypeScript file).
-- `Facts::calls_named` (the syntax-tree guards) runs `require_defined` on the real tree, so every guard that looks up a call by name has the check without an edit.
+- `Facts::calls_named` (the syntax-tree guards) runs `require_exists` on the real tree: a call name is a method name, so any item of that name is enough. Every guard that looks up a call by name has the check without an edit.
 
 `source_scan::prod_head(text)` is the production head of a file: the text before its first `#[cfg(test)] mod`. A guard never cuts a file at the first `#[cfg(test)]` text, because that attribute can sit on a test-only item inside production code. `guards_read_production_text_through_prod_head` refuses the raw cut. The guard `store_commits_record_the_counter_before_the_next_await` scanned only the first 78 lines of `store.rs` for this reason.
 

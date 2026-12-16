@@ -851,9 +851,9 @@ fn client_writes_take_the_object_lock_after_the_body() {
     crate::source_scan::subject::require_defined(
         "client_writes_take_the_object_lock_after_the_body",
         &[
-            "put_object",
+            "DeltaGliderS3Service::put_object",
             "ingest_client_body",
-            "copy_through_store",
+            "copy::copy_through_store",
             "read_copy_source",
             "handle_form_post_upload",
             "ingest_form_file",
