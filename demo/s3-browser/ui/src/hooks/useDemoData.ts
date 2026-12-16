@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { makeReleaseZip } from '../makeZip';
 import { uploadObject } from '../s3client';
 
-export const DEMO_VERSIONS = 5;
+const DEMO_VERSIONS = 5;
 
-export const DEMO_TEXT = {
+const DEMO_TEXT = {
   version: (v: number) => `Uploading version ${v}/${DEMO_VERSIONS}...`,
   done: 'Done!',
   failed: 'Error generating demo data',

@@ -105,10 +105,6 @@ export function limitBelow(source: string, detail: string, envVar?: string): str
 
 // ───────────────────────────── Listener and TLS ─────────────────────────────
 
-/** The line of the banner when the config file is on a read-only mount. */
-export const configFileNote = (path: string | undefined): string =>
-  `The config file${path ? ` ${path}` : ''} is read-only. A change that you apply here works until the next restart. A setting that needs a restart (listener, TLS, blocking threads, sync bucket) never takes effect. Export the YAML and update your deployment`;
-
 export const LISTEN_DEFAULT = '0.0.0.0:9000';
 export const RESTART_NOTE = 'A change takes effect after a restart of the proxy';
 

@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { configFileNote } from '../configFileNote';
 import { describe, expect, test } from 'vitest';
 import { CUSTOM_LOG_LEVEL } from '../components/admin/logLevelPresets';
 import { limitSourceWords } from '../derivedLimits';
@@ -7,7 +10,6 @@ import {
   cachePatch,
   cacheValue,
   CACHE_FIELDS,
-  configFileNote,
   limitBelow,
   limitEffect,
   limitError,
@@ -176,4 +178,15 @@ test('the read-only config file note names the path and the fields that need a r
   expect(configFileNote(undefined)).not.toContain('undefined');
   expect(configFileNote(undefined)).toContain('blocking threads');
   expect(configFileNote(undefined)).not.toContain('cache size');
+});
+
+// A second copy of the note said "cache size" needs a restart, which it does not: the text lives in one module.
+test('the list of settings that need a restart is written in configFileNote.ts only', () => {
+  const root = join(__dirname, '..');
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? (e.name === '__tests__' ? [] : walk(join(dir, e.name))) : /\.tsx?$/.test(e.name) && !/\.test\./.test(e.name) ? [join(dir, e.name)] : [],
+    );
+  const copies = walk(root).filter((f) => /\(listener, TLS/.test(readFileSync(f, 'utf8'))).map((f) => relative(root, f));
+  expect(copies).toEqual(['configFileNote.ts']);
 });

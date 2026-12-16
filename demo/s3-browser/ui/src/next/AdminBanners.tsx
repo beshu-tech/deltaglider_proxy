@@ -5,7 +5,7 @@ import { useAdminConfig } from '../queries/config';
 import { useStorageStatus } from '../queries/storageStatus';
 import { storageBannerCopy } from '../storageStatusView';
 import { settingsHref } from './settingsNav';
-import { configFileNote } from './systemView';
+import { configFileNote } from '../configFileNote';
 
 const SYSTEM = settingsHref({ page: 'system' });
 

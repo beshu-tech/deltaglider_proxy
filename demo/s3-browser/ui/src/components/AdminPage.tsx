@@ -33,6 +33,7 @@ import { AdminGateScreen } from './admin/AdminGateScreen';
 import { useAdminGate } from './admin/useAdminGate';
 import RestoreBackupModal from './admin/RestoreBackupModal';
 import { DECLARATIVE_IMPORT_BLOCKED } from '../iamImportSummary';
+import { configFileNote } from '../configFileNote';
 
 /**
  * Resolve an incoming `subPath` to a canonical leaf of the 7-group IA.
@@ -451,7 +452,7 @@ export default function AdminPage({ onBack, onSessionExpired, subPath, search, a
               type="warning"
               showIcon
               banner
-              title={`The config file ${adminConfig.data.config_file_path ?? ''} is read-only. Changes you apply here work until the next restart, and settings that need a restart (listener, TLS, cache size, sync bucket) never take effect. Export the YAML and update your deployment.`}
+              title={`${configFileNote(adminConfig.data.config_file_path)}.`}
             />
           )}
           {unknownPath ? (
