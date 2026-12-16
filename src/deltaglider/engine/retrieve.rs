@@ -707,6 +707,10 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         // A backend body ends at its rate rule (`body_stream`, `StallPolicy::for_transfer`): the
         // request's total clock waits.
         let _total_clock = crate::request_deadline::pause();
+        let stall = crate::config::test_seams::test_seams().fill_stall_ms;
+        if stall > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(stall)).await;
+        }
         use std::io::Write;
 
         // Asked BEFORE anything is reserved, downloaded or decoded: the fill

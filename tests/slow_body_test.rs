@@ -283,3 +283,41 @@ async fn a_store_phase_longer_than_the_total_answers_200() {
         started.elapsed()
     );
 }
+
+/// Two GETs of one large delta: the second waits for the fill that the first
+/// runs, and that fill is longer than the 2 s total. Both answer 200. Before
+/// the wait paused the clock, the second ended `504`.
+#[tokio::test]
+async fn a_get_that_waits_for_a_fill_outlives_the_total() {
+    let server = TestServer::builder()
+        .open_access()
+        .env("DGP_REQUEST_TIMEOUT_SECS", "2")
+        .env("DGP_SPOOL_THRESHOLD_BYTES", "65536")
+        .env("DGP_TEST_FILL_STALL_MS", "3500")
+        .build()
+        .await;
+    let client = reqwest::Client::new();
+    let base: Vec<u8> = (0..100 * KIB as u32).map(|n| (n % 251) as u8).collect();
+    let mut next = base.clone();
+    next[500] ^= 0xff;
+    let url = |name: &str| format!("{}/{}/builds/{name}", server.endpoint(), server.bucket());
+    for (name, body) in [("a.zip", &base), ("b.zip", &next)] {
+        let put = client
+            .put(url(name))
+            .body(body.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put.status(), 200);
+    }
+    let get = || async {
+        let response = client.get(url("b.zip")).send().await.unwrap();
+        let status = response.status();
+        (status, response.bytes().await.map(|b| b.len()))
+    };
+    let (first, second) = tokio::join!(get(), get());
+    assert_eq!(first.0, 200, "{first:?}");
+    assert_eq!(second.0, 200, "{second:?}");
+    assert_eq!(first.1.unwrap(), next.len());
+    assert_eq!(second.1.unwrap(), next.len());
+}

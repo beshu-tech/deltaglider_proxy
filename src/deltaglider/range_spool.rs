@@ -669,7 +669,12 @@ impl RangeSpoolCache {
             return fill().await.map(Arc::new);
         }
         let slot = self.slots.lock().entry(key.clone()).or_default().clone();
-        let mut entry = slot.entry.lock().await;
+        // The wait for a fill that another reader runs. Each fill has its own bounds, and a chain
+        // of failing fills is one per waiter at most, so the total clock waits.
+        let mut entry = {
+            let _waiting = crate::request_deadline::pause();
+            slot.entry.lock().await
+        };
         if let Some(e) = entry.as_mut() {
             let alive = e.kept.is_none() || e.alive();
             let fresh = match e.kept.as_mut() {
