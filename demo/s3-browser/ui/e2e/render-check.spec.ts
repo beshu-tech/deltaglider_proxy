@@ -2444,6 +2444,11 @@ test.describe('Event Delivery', () => {
         const add = page.getByRole('dialog', { name: 'Add Destination' });
         await expect(add.getByRole('textbox', { name: 'Name' })).toBeFocused();
         await check(page, testInfo, `add-destination-${tag}`);
+        await add.locator('label.kit-row').filter({ has: page.getByRole('radio', { name: /^Slack/ }) }).click();
+        await expect(add.getByRole('radio', { name: /^Slack/ })).toBeChecked();
+        await add.getByRole('button', { name: 'Setup Steps' }).click();
+        await expect(add.getByText('Create a Slack app')).toBeVisible();
+        await check(page, testInfo, `add-destination-slack-${tag}`);
         await page.keyboard.press('Escape');
         await expect(add).toBeHidden();
 
