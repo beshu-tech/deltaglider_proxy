@@ -896,10 +896,10 @@ test('Objects screen: delete with Undo: a double press starts one job; a slow st
 });
 
 /** Controls whose hit area is under 44 px on a side: a press 21 px from the centre misses them. */
-async function smallTouchTargets(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
+async function smallTouchTargets(page: Page, within?: string): Promise<string[]> {
+  return page.evaluate((within) => {
     const out: string[] = [];
-    for (const el of document.querySelectorAll('button, a[href], summary, [role="menuitem"], [role="option"], input:not([type="hidden"]), select')) {
+    for (const el of (within ? document.querySelector(within) ?? document.body : document).querySelectorAll('button, a[href], summary, [role="menuitem"], [role="option"], input:not([type="hidden"]), select')) {
       if (el.closest('[aria-hidden="true"], [inert], .kit-sr-only') || (el.tagName === 'A' && el.closest('p, .kit-group__caption'))) continue;
       const target = el.matches('input[type="checkbox"], input[type="radio"]') ? (el.closest('label, .kit-row') ?? el) : el.matches('input, select') ? (el.closest('.kit-row, label') ?? el) : el;
       const r = target.getBoundingClientRect();
@@ -926,7 +926,7 @@ async function smallTouchTargets(page: Page): Promise<string[]> {
       if (miss.length > 0) out.push(`${el.tagName.toLowerCase()}.${String(target.className).trim().split(/\s+/)[0]} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)}" ${Math.round(r.width)}×${Math.round(r.height)}`);
     }
     return out;
-  });
+  }, within);
 }
 
 test('Objects screen: with a touch screen every control has a 44 px target', async ({ browser, baseURL }) => {
@@ -968,6 +968,10 @@ test('Objects screen: with a touch screen every control has a 44 px target', asy
   await page.getByRole('button', { name: /^Upload/ }).first().click({ timeout: 30_000 });
   await (await chooser).setFiles({ name: 'touch-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('t') });
   await expect(page.getByRole('button', { name: 'Remove touch-upload.txt' })).toBeVisible({ timeout: 30_000 });
+  // The toast of the finished upload covers the top of a short list: its buttons are checked on their own, then it closes.
+  expect.soft(await smallTouchTargets(page, '.kit-toast'), 'upload toast').toEqual([]);
+  await page.locator('.kit-toast').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.locator('.kit-toast')).toHaveCount(0);
   expect.soft(await smallTouchTargets(page), 'upload list').toEqual([]);
   await ctx.close();
 });
