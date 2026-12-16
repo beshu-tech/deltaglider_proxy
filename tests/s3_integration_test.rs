@@ -1490,11 +1490,13 @@ async fn test_startup_sweeps_orphan_relay_artifacts() {
     // Relay roots are per-process (a shared root let one booting proxy delete a
     // live sibling's relay parts). Crash leftovers live under a DEAD pid's root
     // and are reaped once STALE; the test shrinks the staleness bound to zero.
-    // The relay root is in the spool dir.
-    // The harness strips inherited DGP_* vars, so the proxy uses the
-    // default spool dir whatever the runner exports.
-    let spool_dir = std::env::temp_dir().join("dgp-spool");
-    let relay_root = spool_dir.join("deltaglider-mpu-relay").join("999999999"); // a pid no live process owns
+    // The relay root is in the spool dir; give this server its own so the sweep
+    // touches nothing outside this test.
+    let spool_dir = tempfile::tempdir().expect("create spool temp dir");
+    let relay_root = spool_dir
+        .path()
+        .join("deltaglider-mpu-relay")
+        .join("999999999"); // a pid no live process owns
     let orphan_dir = relay_root.join(format!("orphan-dir-{}", unique_prefix()));
     let orphan_file = relay_root.join(format!("orphan-file-{}.tmp", unique_prefix()));
     fs::create_dir_all(&orphan_dir).expect("create orphan relay dir");
@@ -1502,6 +1504,7 @@ async fn test_startup_sweeps_orphan_relay_artifacts() {
     fs::write(&orphan_file, b"orphan").expect("write orphan relay file");
 
     let _server = TestServer::builder()
+        .env("DGP_SPOOL_DIR", &spool_dir.path().display().to_string())
         .env("DGP_RELAY_FOREIGN_MIN_AGE_SECS", "0")
         .build()
         .await;
