@@ -35,6 +35,7 @@ const FACTS = {
   remove: fact('Remove deletes the row of an ended one-off and its failures; 409 while active, 404 unknown; it changes no object', ['config_db/job_store/oneoffs.rs', '"DELETE FROM job_runs WHERE id = ? AND {ONEOFF} AND status NOT IN {}",'], ['api/admin/maintenance.rs', '"the job is still active: cancel it first",'], ['api/admin/maintenance.rs', 'return Err(AdminError::not_found(format!("job {id} not found")));']),
   killRepl: fact('Stop Run names the run id; 409 when that run does not run; a killed replication run is `cancelled` and its cursor is kept', ['api/admin/jobs.rs', 'is not running{on}'], ['replication/worker.rs', '!i.killed && !i.stopped_paused && !i.stopped_deferred && !i.hit_fatal_error && !i.truncated;'], ['replication/worker.rs', 'RunStatus::Cancelled\n    } else if i.stopped_paused {']),
   killLc: fact('a lifecycle kill stops at the next object (250 ms stop poll) and drops the cursor', ['lifecycle/worker.rs', 'const STOP_POLL: std::time::Duration = std::time::Duration::from_millis(250);'], ['lifecycle/worker.rs', 'let _ = db.lock().await.jobs().rule_set_cursor(']),
+  verifyCounts: fact('a finished verify stores total = the source objects compared, processed = the matches, skipped = the objects it could not read', ['replication/verify.rs', 'total: Some(o.source_objects as i64),'], ['replication/verify.rs', 'processed: o.matched as i64,'], ['replication/verify.rs', 'skipped: o.unresolved as i64,']),
   deletePage: fact('a delete job checks its stop between pages of 1000 keys', ['maintenance/delete.rs', 'const PAGE_KEYS: usize = 1000;'], ['jobs/walk.rs', 'Some(c) => c.check().await,']),
   copyPage: fact('a move works in pages of 500 and deletes the sources of a page only when every copy of it landed', ['maintenance/bulk_copy.rs', 'pub const PAGE_ITEMS: usize = 500;'], ['maintenance/bulk_copy.rs', 'pub(crate) fn sources_to_delete(outcomes: &[ItemOutcome]) -> Option<Vec<usize>> {'], ['maintenance/bulk_copy.rs', '.any(|o| matches!(o, ItemOutcome::Failed(_) | ItemOutcome::Held))']),
   phaseCheck: fact('re-encrypt, backfill and migrate phases check the stop every 20 objects', ['maintenance/paged.rs', 'pub(crate) const CANCEL_CHECK_EVERY: usize = 20;'], ['maintenance/paged.rs', 'check_every: Some(CANCEL_CHECK_EVERY),']),
@@ -109,6 +110,13 @@ describe('counts use the words of the kind', () => {
       run({ kind: 'move', progress: { processed: 5, deleted: 4, bytes: 0, failed: 1, skipped: 1 }, detail: { in_place: 3 } }),
     );
     expect(t).toBe('5 copied to the destination, 4 deleted from the source, 1 not moved: the destination held an object, 3 already in place, 1 failed');
+  });
+
+  test(`verify: what it compared, what matches, what differs and what it could not read (${FACTS.verifyCounts.says})`, () => {
+    const progress = { processed: 7, total: 10, bytes: 0, failed: 0, skipped: 1 };
+    expect(runCountsText(run({ kind: 'verify', progress }))).toBe('10 compared, 7 match, 2 differ, 1 could not be read');
+    // A run that found every object different is no empty run.
+    expect(runCountsText(run({ kind: 'verify', progress: { processed: 0, total: 4, bytes: 0, failed: 0, skipped: 0 } }))).toBe('4 compared, 4 differ');
   });
 
   test('a run that counted nothing says so', () => {

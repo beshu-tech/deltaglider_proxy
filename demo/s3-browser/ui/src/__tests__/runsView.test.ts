@@ -39,6 +39,12 @@ test('filters round-trip through the URL query and drop unknown values', () => {
   assert.deepEqual(runFiltersFromQuery({ status: 'all' }), {});
 });
 
+test('a verify run is named after its rule, not after the source bucket', () => {
+  const r = run({ kind: 'verify', name: 'nightly', scope: { bucket: 'releases' }, detail: { rule: 'nightly', scope: 'every' } });
+  assert.equal(runName(r), 'nightly');
+  assert.equal(runTitle(r), 'nightly');
+});
+
 test('the Job cell title tells one run from the next', () => {
   const r = run({ id: 'replication:nightly#4', job_id: 'replication:nightly', kind: 'replication', run_id: 4 });
   assert.equal(runName(r), 'nightly');

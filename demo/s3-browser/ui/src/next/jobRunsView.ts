@@ -147,6 +147,15 @@ export function runCountsText(run: Pick<RunEntry, 'kind' | 'progress' | 'detail'
       add(p.skipped, 'not moved: the destination held an object');
       add(inPlace(run), 'already in place');
       break;
+    case 'verify': {
+      // verify.rs result_counters: total = source objects compared, processed = matches, skipped = objects it could not read.
+      const total = p.total ?? 0;
+      add(total, 'compared');
+      add(p.processed, 'match');
+      add(Math.max(0, total - p.processed - p.skipped), 'differ');
+      add(p.skipped, 'could not be read');
+      break;
+    }
     default:
       add(p.processed, 'processed');
       add(p.skipped, 'skipped');

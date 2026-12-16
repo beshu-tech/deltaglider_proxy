@@ -83,7 +83,9 @@ export function runSubject(run: RunEntry): string {
 
 /** The name of a run's rule, or the bucket of a one-off. */
 export function runName(run: RunEntry): string {
-  return isRuleRun(run) ? (parseJobId(run.job_id)?.key ?? run.name) : run.scope.bucket;
+  if (isRuleRun(run)) return parseJobId(run.job_id)?.key ?? run.name;
+  // A verify is named after its rule (the server's `name`); its scope bucket is the source bucket.
+  return run.kind === 'verify' ? run.name : run.scope.bucket;
 }
 
 /** What the proxy starts by itself. */
