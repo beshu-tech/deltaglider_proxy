@@ -821,7 +821,10 @@ fn idents(text: &str) -> Option<Vec<String>> {
     fn walk(ts: proc_macro2::TokenStream, out: &mut Vec<String>) {
         for t in ts {
             match t {
-                proc_macro2::TokenTree::Ident(i) => out.push(i.to_string()),
+                proc_macro2::TokenTree::Ident(i) => {
+                    let name = i.to_string();
+                    out.push(name.strip_prefix("r#").map_or(name.clone(), str::to_string));
+                }
                 proc_macro2::TokenTree::Group(g) => {
                     out.push("(".to_string());
                     walk(g.stream(), out);
@@ -919,7 +922,17 @@ fn a_size_limit_refuses_through_one_function() {
     ];
     // Every site that makes or maps a FINAL size refusal, counted per file. A
     // new final comes from a listed site: add it here and say why in the commit.
-    let finals: [(&str, &[(&str, usize)]); 4] = [
+    let finals: [(&str, &[(&str, usize)]); 5] = [
+        (
+            // The decision of final or retryable: a new file or an alias of it fails here.
+            "over_budget",
+            &[
+                ("src/api/admin/backends.rs", 2),
+                ("src/api/errors.rs", 1),
+                ("src/multipart.rs", 6),
+                ("src/replication/walk.rs", 2),
+            ],
+        ),
         (
             "never_fits",
             &[
@@ -1017,6 +1030,28 @@ fn a_size_limit_refuses_through_one_function() {
                 offenders.push(format!("{rel}: builds a SlowDown"));
             }
             _ => {}
+        }
+        // The text of the wire code and the status of a size refusal: made in one place each.
+        for (literal, sites) in [
+            (
+                "\"EntityTooLarge\"",
+                &[("src/api/errors.rs", 1), ("src/storage/s3/errors.rs", 1)][..],
+            ),
+            (
+                "PAYLOAD_TOO_LARGE",
+                &[
+                    ("src/api/admin/error.rs", 1),
+                    ("src/api/admin/objects.rs", 1),
+                ][..],
+            ),
+        ] {
+            let want = sites.iter().find(|(f, _)| *f == rel).map_or(0, |(_, n)| *n);
+            if text.matches(literal).count() != want {
+                offenders.push(format!(
+                    "{rel}: {} {literal} sites, the guard counts {want}",
+                    text.matches(literal).count()
+                ));
+            }
         }
         // The final answer of a size limit is `never_fits` or `over_budget`; a raw reason lacks its suffix.
         if rel != "src/api/errors.rs"
