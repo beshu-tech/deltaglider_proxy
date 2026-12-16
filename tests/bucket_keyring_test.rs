@@ -763,11 +763,12 @@ async fn a_plain_bucket_next_to_an_encrypted_one_lists_original_sizes_minio() {
     let plain_sizes = put_versions(&writer, &plain, N).await;
     let enc_sizes = put_versions(&writer, &enc, 3).await;
 
-    // The facts are written in the background.
+    // The facts are written in the background: one per stored object, the first
+    // version included (it is a delta too).
     let raw = common::minio_client().await;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while facts_keys(&raw, &plain, "rel/").await.len() < N
-        || facts_keys(&raw, &enc, "rel/").await.len() < 3
+    while facts_keys(&raw, &plain, "rel/").await.len() < plain_sizes.len()
+        || facts_keys(&raw, &enc, "rel/").await.len() < enc_sizes.len()
     {
         assert!(std::time::Instant::now() < deadline, "facts written");
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -778,31 +779,16 @@ async fn a_plain_bucket_next_to_an_encrypted_one_lists_original_sizes_minio() {
         enc_markers.iter().all(|k| !k.contains("!!1")),
         "sealed objects write no !!1 facts: {enc_markers:?}"
     );
-    // An old release's plain deltas: no facts. A background write can land after the
-    // count above, so delete until the folder stays empty.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    loop {
-        let keys = facts_keys(&raw, &plain, "rel/").await;
-        if keys.is_empty() {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            if facts_keys(&raw, &plain, "rel/").await.is_empty() {
-                break;
-            }
-            continue;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "facts keep coming: {keys:?}"
-        );
-        for k in keys {
-            raw.delete_object()
-                .bucket(&plain)
-                .key(k)
-                .send()
-                .await
-                .unwrap();
-        }
+    // An old release's plain deltas: no facts.
+    for k in facts_keys(&raw, &plain, "rel/").await {
+        raw.delete_object()
+            .bucket(&plain)
+            .key(k)
+            .send()
+            .await
+            .unwrap();
     }
+    assert!(facts_keys(&raw, &plain, "rel/").await.is_empty());
     // A forged `!!1` entry for a sealed delta (exact stored ETag and size).
     let stored = "rel/v001.zip.delta";
     let head = raw
@@ -841,7 +827,7 @@ async fn a_plain_bucket_next_to_an_encrypted_one_lists_original_sizes_minio() {
     );
     // The plain bucket's first LIST wrote the facts.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while facts_keys(&raw, &plain, "rel/").await.len() < N {
+    while facts_keys(&raw, &plain, "rel/").await.len() < plain_sizes.len() {
         assert!(
             std::time::Instant::now() < deadline,
             "facts written by the first LIST"
@@ -863,10 +849,11 @@ async fn a_backfill_writes_the_facts_of_a_plain_bucket_next_to_an_encrypted_one_
     let node = || spawn(Shape::NamedMinio, None, &buckets, "", &plain);
     let writer = node().await;
     writer.create(&enc).await;
-    put_versions(&writer, &plain, N).await;
+    // N + 1 objects: the first version is a delta too.
+    let stored = put_versions(&writer, &plain, N).await.len();
     let raw = common::minio_client().await;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while facts_keys(&raw, &plain, "rel/").await.len() < N {
+    while facts_keys(&raw, &plain, "rel/").await.len() < stored {
         assert!(std::time::Instant::now() < deadline, "facts written");
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
@@ -892,10 +879,10 @@ async fn a_backfill_writes_the_facts_of_a_plain_bucket_next_to_an_encrypted_one_
     assert!(resp.status().is_success(), "backfill: {}", resp.status());
     wait_job_done(&runner.admin, &endpoint, &plain).await;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while facts_keys(&raw, &plain, "rel/").await.len() < N {
+    while facts_keys(&raw, &plain, "rel/").await.len() < stored {
         assert!(
             std::time::Instant::now() < deadline,
-            "the job wrote {} of {N} facts",
+            "the job wrote {} of {stored} facts",
             facts_keys(&raw, &plain, "rel/").await.len()
         );
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
