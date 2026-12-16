@@ -310,6 +310,12 @@ fn first_foreign(
         .min()
 }
 
+/// What a job gate, a rule run or an admin list reads when the key claim
+/// refuses writes: one fixed text, no bucket, key label or object name.
+pub const KEY_CLAIM_CLIENT_REFUSAL: &str =
+    "this instance refuses writes to the bucket because it holds objects that were sealed with \
+     a key that this instance does not have. Reads and deletes keep working";
+
 /// The operator's text of a refused write (logged; the client gets less,
 /// see `api::errors`). Names the key by its public label, never by key
 /// material.

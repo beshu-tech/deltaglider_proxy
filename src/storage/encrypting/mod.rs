@@ -3084,7 +3084,12 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
         let r = sentinel.refusal(bucket, std::time::Instant::now(), |fp| {
             cfg.ring().get(fp).is_some()
         })?;
-        Some(sentinel::refusal_detail(bucket, &r, None))
+        // The detail names the bucket, the key and an object: the log has it.
+        tracing::debug!(
+            "encryption key claim refused a write: {}",
+            sentinel::refusal_detail(bucket, &r, None)
+        );
+        Some(sentinel::KEY_CLAIM_CLIENT_REFUSAL.to_string())
     }
     async fn put_directory_marker(&self, b: &str, k: &str) -> Result<(), StorageError> {
         self.check_write(b).await?;

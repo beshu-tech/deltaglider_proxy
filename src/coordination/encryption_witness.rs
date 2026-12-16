@@ -538,6 +538,13 @@ impl Judged {
         matches!(self.standing(s), Standing::Live(_) | Standing::Bad(_))
     }
 
+    /// Does any storage stand rolled back (an older entry, or a gone one)?
+    fn any_rolled_back(&self) -> bool {
+        self.entries
+            .keys()
+            .any(|s| matches!(self.standing(s), Standing::Bad(MismatchReason::RolledBack)))
+    }
+
     /// The storages with a live or a bad entry.
     pub fn storages(&self) -> impl Iterator<Item = Storage> + '_ {
         self.entries.keys().filter(|s| self.has_entry(s)).cloned()
@@ -1096,6 +1103,31 @@ fn parse_manifest(body: &[u8]) -> Result<Manifest, String> {
     Ok(m)
 }
 
+/// The wait before the one re-read of a manifest that looks rolled back.
+const REREAD_DELAY: std::time::Duration = std::time::Duration::from_millis(750);
+
+/// A store that lags can answer a read with the object from before a write
+/// that it took. So a read that judges a storage `rolled_back` is read once
+/// more after [`REREAD_DELAY`], and the second read counts. A real rollback
+/// shows again, and the verdict only comes one read later. Pure but for
+/// `again`.
+async fn settle<F, Fut>(
+    read: Manifest,
+    keys: &WitnessKeys,
+    floors: &Floors,
+    again: F,
+) -> Result<Manifest, WitnessError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<Manifest, WitnessError>>,
+{
+    if !Judged::judge(&read, keys, floors).any_rolled_back() {
+        return Ok(read);
+    }
+    tokio::time::sleep(REREAD_DELAY).await;
+    again().await
+}
+
 /// How many times a CAS write re-reads and merges after a lost race.
 const CAS_ATTEMPTS: usize = 8;
 
@@ -1402,8 +1434,12 @@ impl EncryptionWitness {
                 pending.len()
             );
         }
-        let read = self.read_manifest().await?.0;
         let floors = self.state.lock().floors.clone();
+        let first = self.read_manifest().await?.0;
+        let read = settle(first, &self.keys, &floors, || async {
+            Ok(self.read_manifest().await?.0)
+        })
+        .await?;
         let before = Judged::judge(&read, &self.keys, &floors);
         // Never over an entry that is there, verified or not.
         let missing: Vec<(Storage, WriteEncryption)> = seeds(cfg)
@@ -2482,6 +2518,52 @@ mod tests {
         w.judge(&cfg);
         assert_eq!(w.status().state_error, None, "the retry worked");
         assert!(missing.join(MANIFEST_CACHE_FILE).exists());
+    }
+
+    /// A lagging store answers with the manifest from before a write. One
+    /// more read settles it; a real rollback stays.
+    #[tokio::test(start_paused = true)]
+    async fn a_rollback_is_read_once_more_before_the_verdict() {
+        let keys = test_keys(&[K1], "coord");
+        let new = signed(&keys, &[(rel(), aes("rel-a"), 200)]);
+        let old = signed(&keys, &[(rel(), aes("rel-a"), 100)]);
+        let mut floors = Floors::default();
+        floors.raise(&rel(), 200);
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let again = |m: Manifest| {
+            let reads = &reads;
+            move || async move {
+                reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(m)
+            }
+        };
+        // The lag: the first read is old, the second is the newer entry.
+        let got = settle(old.clone(), &keys, &floors, again(new.clone()))
+            .await
+            .unwrap();
+        assert_eq!(got.raw(&rel()).unwrap().set_at, 200);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // A real rollback: the second read is old too, and stays old.
+        let got = settle(old.clone(), &keys, &floors, again(old.clone()))
+            .await
+            .unwrap();
+        assert_eq!(got.raw(&rel()).unwrap().set_at, 100);
+        // A gone object, twice.
+        let got = settle(
+            Manifest::default(),
+            &keys,
+            &floors,
+            again(Manifest::default()),
+        )
+        .await
+        .unwrap();
+        assert!(got.raw(&rel()).is_none());
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 3);
+        // No rollback: no second read.
+        settle(new.clone(), &keys, &floors, again(old))
+            .await
+            .unwrap();
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
     #[test]

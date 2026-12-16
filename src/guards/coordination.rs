@@ -138,3 +138,38 @@ fn the_witness_detail_reaches_no_client() {
     assert_eq!(detail_reads, 1, "one reader of the gate detail");
     assert_eq!(fixed_constructors, 1, "one constructor of the refusal");
 }
+
+/// `write_refusal` is read by the job gates, the rule runs and the admin
+/// lists, so it carries the fixed text of the key claim and never its
+/// detail (bucket, key label, object name). The detail goes to the log, and
+/// to the write error that `api::errors` shortens for a client.
+#[test]
+fn the_key_claim_detail_reaches_no_job_gate() {
+    let mut calls = 0;
+    for (rel, text) in crate::source_scan::prod_sources("src") {
+        let prod = crate::source_scan::prod_text(&text);
+        let n = prod.matches("refusal_detail(").count();
+        if rel == "src/storage/encrypting/sentinel.rs" {
+            continue;
+        }
+        calls += n;
+        if rel == "src/storage/encrypting/mod.rs" {
+            let body = prod
+                .split("fn write_refusal(")
+                .nth(1)
+                .expect("the wrapper answers write_refusal");
+            let body = &body[..body.find("\n    }\n").unwrap_or(body.len())];
+            assert!(
+                body.contains("KEY_CLAIM_CLIENT_REFUSAL")
+                    && !body.contains("Some(sentinel::refusal_detail"),
+                "write_refusal returns the fixed text of the key claim:\n{body}"
+            );
+        } else {
+            assert_eq!(n, 0, "{rel}: reads the key claim detail");
+        }
+    }
+    assert_eq!(
+        calls, 2,
+        "the write error, the log of write_refusal, and nothing else"
+    );
+}

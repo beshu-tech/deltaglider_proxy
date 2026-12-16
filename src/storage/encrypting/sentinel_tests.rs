@@ -265,7 +265,17 @@ async fn write_refusal_reports_the_sentinels_verdict() {
     assert_eq!(b.write_refusal("releases"), None, "no evidence yet");
     refused_key(put(&b, "releases", "x.bin").await);
     let why = b.write_refusal("releases").expect("cached verdict");
-    assert!(why.contains(&label(0xa1)), "{why}");
+    assert_eq!(why, sentinel::KEY_CLAIM_CLIENT_REFUSAL);
+    for name in [
+        label(0xa1),
+        "releases".to_string(),
+        "sealed.bin".to_string(),
+    ] {
+        assert!(
+            !why.contains(&name),
+            "the job gate text names {name}: {why}"
+        );
+    }
 }
 
 /// The claim does not keep an emptied bucket, and a new bucket of the same
