@@ -4110,6 +4110,8 @@ async function adminAt(page: Page, url: string) {
 
 /** Answer GET /backends with the real list, the backend `default` probed as unreachable (or healthy). */
 async function backendHealth(page: Page, status: () => 'unreachable' | 'healthy') {
+  // The host's own disk level must not add its banner.
+  await page.route('**/_/api/admin/storage/status', (r) => r.fulfill({ json: { state: 'healthy', largest_file: 1000 } }));
   await page.route('**/_/api/admin/backends', async (route) => {
     const res = await route.fetch();
     const body = await res.json();
