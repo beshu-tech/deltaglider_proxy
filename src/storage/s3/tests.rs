@@ -1934,25 +1934,60 @@ pub(crate) mod test_support {
             }
             None
         });
+        // The body of each `impl S3Backend {` / `impl T for S3Backend {`: `Self` is the backend there.
+        let mut own_impls: Vec<std::ops::Range<usize>> = Vec::new();
+        for i in 0..toks.len() {
+            if !is(i, "impl") {
+                continue;
+            }
+            let Some(open) = (i..toks.len()).find(|&k| is(k, "{")) else {
+                continue;
+            };
+            if !toks[i..open].iter().any(|t| names.contains(&t.text)) {
+                continue;
+            }
+            let mut depth = 0usize;
+            for (k, t) in toks.iter().enumerate().skip(open) {
+                match t.text.as_str() {
+                    "{" | "(" | "[" => depth += 1,
+                    "}" | ")" | "]" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            own_impls.push(open..k);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut bad = Vec::new();
         for i in 0..toks.len() {
-            if !names.contains(&toks[i].text) {
+            let is_backend = names.contains(&toks[i].text)
+                || (toks[i].text == "Self" && own_impls.iter().any(|r| r.contains(&i)));
+            if !is_backend {
                 continue;
             }
             let j = if is(i + 1, ">") { i + 2 } else { i + 1 };
-            if !(is(j, ":") && is(j + 1, ":") && is(j + 2, "new") && is(j + 3, "(")) {
+            if !(is(j, ":") && is(j + 1, ":") && is(j + 2, "new")) {
                 continue;
             }
             if exempt.as_ref().is_some_and(|r| r.contains(&i)) {
                 continue;
             }
+            // `S3Backend::new` as a value (a path, not a call): no chain to judge.
+            if !is(j + 3, "(") {
+                bad.push(toks[i].line);
+                continue;
+            }
             let (mut depth, mut named) = (0usize, false);
-            for t in &toks[j + 3..] {
+            for (k, t) in toks.iter().enumerate().skip(j + 3) {
                 match t.text.as_str() {
                     "(" | "{" | "[" => depth += 1,
                     ")" | "}" | "]" if depth == 0 => break,
                     ")" | "}" | "]" => depth -= 1,
-                    ";" if depth == 0 => break,
+                    ";" | "," if depth == 0 => break,
+                    "=" if depth == 0 && is(k + 1, ">") => break,
                     "in_test_storage" => named = true,
                     _ => {}
                 }
@@ -2011,6 +2046,15 @@ pub(crate) mod test_support {
             1
         );
         assert_eq!(bad("fn f() -> S3Backend { r#S3Backend::new(&c, n) }\nfn g() { x.in_test_storage(&e); }"), 1);
+        // Match arms and the arguments of one call: each chain ends at `,` and `=>`.
+        let arms = "fn f(k: u8) { match k { 0 => S3Backend::new(&c, n).in_test_storage(&e), _ => S3Backend::new(&c, n) }; }";
+        assert_eq!(bad(arms), 1);
+        let two = "fn f() { g(S3Backend::new(&c, n).in_test_storage(&e), S3Backend::new(&c, n)); }";
+        assert_eq!(bad(two), 1);
+        // A path used as a value, and `Self` inside an impl of the backend.
+        assert_eq!(bad("fn f() { let mk = S3Backend::new; }"), 1);
+        assert_eq!(bad("impl S3Backend { fn g() { Self::new(&c, n); } }"), 1);
+        assert_eq!(bad("impl Other { fn g() { Self::new(&c, n); } }"), 0);
         // A call at the end of a block stops at the block.
         assert_eq!(
             bad("fn f() { { S3Backend::new(&c, n) }\n g().in_test_storage(&e); }"),
