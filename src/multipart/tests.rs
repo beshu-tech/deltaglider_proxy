@@ -2811,9 +2811,11 @@ async fn the_backend_share_refuses_added_parts_not_a_lone_part_or_a_shrink() {
     let lone = store.create("b", "lone", None, HashMap::new()).unwrap();
     crate::deltaglider::spool::scoped("backend-a", async {
         // One 5 MiB part is above the share of 4 MiB, and admitted as a PUT of 5 MiB is.
-        store
-            .admit_part("test-owner", &lone, "b", "lone", 1, 5 * MIB)
-            .expect("a lone part is not refused for the share");
+        drop(
+            store
+                .admit_part("test-owner", &lone, "b", "lone", 1, 5 * MIB)
+                .expect("a lone part is not refused for the share"),
+        );
     })
     .await;
     // Parts that arrived outside the scope (6 MiB): a smaller or equal part
@@ -2823,9 +2825,11 @@ async fn the_backend_share_refuses_added_parts_not_a_lone_part_or_a_shrink() {
         put_by("test-owner", &store, &id, "b", "k", n, mib_part()).unwrap();
     }
     crate::deltaglider::spool::scoped("backend-a", async {
-        store
-            .admit_part("test-owner", &id, "b", "k", 1, 1)
-            .expect("a part that grows nothing is not refused");
+        drop(
+            store
+                .admit_part("test-owner", &id, "b", "k", 1, 1)
+                .expect("a part that grows nothing is not refused"),
+        );
         let err = store
             .admit_part("test-owner", &id, "b", "k", 7, MIB)
             .err()
