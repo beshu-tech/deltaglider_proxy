@@ -30,6 +30,8 @@ import {
   exportConfigYaml,
   validateConfigYaml,
   applyConfigYaml,
+  getConfigDocumentVersion,
+  ConfigConflictError,
   type ConfigApplyResponse,
 } from '../adminApi';
 import { useColors } from '../ThemeContext';
@@ -59,6 +61,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
   const [warnings, setWarnings] = useState<string[]>([]);
   const { copy, copied } = useCopyToClipboard();
   const [validated, setValidated] = useState(false);
+  const [version, setVersion] = useState<string | null>(null);
   const [applyResult, setApplyResult] = useState<ConfigApplyResponse | null>(null);
   const textAreaRef = useRef<TextAreaRef>(null);
 
@@ -106,7 +109,9 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     }
     setLoading(true);
     try {
+      const read = await getConfigDocumentVersion();
       const resp = await validateConfigYaml(yaml);
+      setVersion(read);
       setWarnings(resp.warnings || []);
       if (resp.ok) {
         setValidated(true);
@@ -124,7 +129,7 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
     setError(null);
     setLoading(true);
     try {
-      const resp = await applyConfigYaml(yaml);
+      const resp = await applyConfigYaml(yaml, version);
       setApplyResult(resp);
       if (!resp.applied) {
         setError({ text: resp.error || 'The proxy did not apply the YAML and gave no reason.' });
@@ -132,11 +137,16 @@ export function YamlImportExportModal({ open, mode, onClose, onApplied }: YamlMo
         onApplied();
       }
     } catch (e) {
-      setError(plainError(e, 'The proxy could not apply the YAML. Try again.'));
+      if (e instanceof ConfigConflictError) {
+        setValidated(false);
+        setError({ text: 'The configuration changed after the check, so nothing was saved. Check the YAML again.' });
+      } else {
+        setError(plainError(e, 'The proxy could not apply the YAML. Try again.'));
+      }
     } finally {
       setLoading(false);
     }
-  }, [yaml, onApplied]);
+  }, [yaml, onApplied, version]);
 
   const title =
     mode === 'export' ? (

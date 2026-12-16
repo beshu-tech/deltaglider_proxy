@@ -277,6 +277,24 @@ test('the review rule catches a dialog that validates and applies by itself, and
   expect(reviewRuleBreaks([{ name: 'reviewedWrite.ts', source: 'validateSection(' }])).toEqual([]);
 });
 
+/** Files whose review builder ignores the read: it takes no argument, and the file is not the patch dialog. */
+function blindReviewBuilders(files: Array<{ name: string; source: string }>): string[] {
+  return files
+    .filter((f) => f.name !== 'SectionChangeDialog.tsx' && /\bflow\.review(<[^(]*>)?\(\s*\(\s*\)\s*=>/.test(f.source))
+    .map((f) => f.name);
+}
+
+test('a review builder reads the server state it was given, never page-cached values', () => {
+  expect(blindReviewBuilders([{ name: 'X.tsx', source: 'flow.review(() => ({ body }))' }])).toEqual(['X.tsx']);
+  expect(blindReviewBuilders([{ name: 'X.tsx', source: 'flow.review<A, B>(() => ({ body }))' }])).toEqual(['X.tsx']);
+  expect(blindReviewBuilders([{ name: 'X.tsx', source: 'flow.review(({ section }) => ({ body }))' }])).toEqual([]);
+  expect(blindReviewBuilders([{ name: 'SectionChangeDialog.tsx', source: 'flow.review(() => ({ body }))' }])).toEqual([]);
+  const files = readdirSync(NEXT)
+    .filter((f) => /\.tsx?$/.test(f))
+    .map((name) => ({ name, source: readFileSync(join(NEXT, name), 'utf8') }));
+  expect(blindReviewBuilders(files)).toEqual([]);
+});
+
 test('every src/next dialog with a review step runs on reviewedWrite.ts', () => {
   const files = readdirSync(NEXT)
     .filter((f) => /\.tsx?$/.test(f))

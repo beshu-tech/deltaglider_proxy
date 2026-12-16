@@ -88,7 +88,7 @@ const ENCRYPTION_READS: Record<string, [number, string]> = {
   'bucketEncryption.ts': [1, 'the YAML path in the key file text'],
   'next/BackendsPage.tsx': [1, 'the backend detail shows that backend\'s own mode'],
   'next/backendsView.ts': [1, 'a backend row names that backend\'s own mode'],
-  'next/EncryptionDialogs.tsx': [1, 'the backend dialog edits that backend\'s own mode (GET /backends answer)'],
+  'next/EncryptionDialogs.tsx': [2, 'the backend dialog edits that backend\'s own mode: the opened one and the one the review reads (GET /backends answer)'],
   'next/BackendDialogs.tsx': [1, 'the default backend\'s own mode (the route:default downgrade warning)'],
 };
 

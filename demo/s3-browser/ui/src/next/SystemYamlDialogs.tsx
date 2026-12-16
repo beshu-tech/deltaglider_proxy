@@ -138,12 +138,15 @@ const YAML_WORDS = {
   failure: (e: unknown, fallback: string) => fieldSentence(failureText(e, fallback)),
 };
 
+const SETTINGS_CONFLICT = 'The configuration changed after the check, so nothing was saved. Check the YAML again';
+const IAM_CONFLICT = 'The users, groups, providers or rules changed after the check, so nothing was saved. Check the YAML again';
+
 /** Change the whole configuration from YAML: check it, then apply and save the text that was checked. */
 export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base & { onDone: (answer: WriteAnswer) => void }) {
   const qc = useQueryClient();
   const note = useId();
   const [yaml, setYaml] = useState('');
-  const flow = useReviewedSettingsYaml(onSessionExpired, YAML_WORDS, () => qc.invalidateQueries());
+  const flow = useReviewedSettingsYaml(onSessionExpired, { ...YAML_WORDS, conflict: SETTINGS_CONFLICT }, () => qc.invalidateQueries());
   const staged = flow.reviewed;
   const warnings = staged?.plan ?? null;
   return (
@@ -186,7 +189,7 @@ export function ImportIamDialog({ onClose, onDone, onSessionExpired }: Base & { 
   const qc = useQueryClient();
   const note = useId();
   const [yaml, setYaml] = useState('');
-  const flow = useReviewedIamYaml(onSessionExpired, YAML_WORDS, () => qc.invalidateQueries());
+  const flow = useReviewedIamYaml(onSessionExpired, { ...YAML_WORDS, conflict: IAM_CONFLICT }, () => qc.invalidateQueries());
   const preview = flow.reviewed?.plan ?? null;
   const lines = preview ? iamChangeLines(preview) : [];
   return (

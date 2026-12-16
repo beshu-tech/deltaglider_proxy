@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import type { BackendCapabilityVerdict, BackendEncryptionMode, BackendInfo, EffectiveEncryption, SectionApplyResponse } from '../adminApi';
+import { getBackends, getBucketOrigins, type BackendCapabilityVerdict, type BackendEncryptionMode, type BackendInfo, type EffectiveEncryption, type SectionApplyResponse } from '../adminApi';
 import { generateAesKeyHex } from '../aesKeyGen';
 import { expandDiff, formatDiffValue } from '../applyDiff';
 import { atomicWrites, encryptionUnavailableReason, UNCHECKED_NOTE } from '../atomicWrites';
@@ -194,8 +194,16 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
   /** Review: the body, the version and the confirmations of this moment are frozen with the plan. */
   const review = () => {
     if (!change || problem !== null || slot || flow.busy) return;
-    const patch = backendPatch(change, current);
-    void flow.review<StorageSectionBackends>((storage) => buildEncryptionSectionBody(backend.name, patch, storage), backendConfirm(backend.name, current, change), { change, current });
+    // The setting that the change starts from is read now, with the section: the page's copy may be old.
+    void flow.review<StorageSectionBackends, BackendInfo[]>(
+      ({ section: storage, extra: backends }) => {
+        const fresh = backends.find((b) => b.name === backend.name);
+        if (!fresh) throw new Error(`The backend ${backend.name} is gone`);
+        const now = fresh.encryption;
+        return { body: buildEncryptionSectionBody(backend.name, backendPatch(change, now), storage), confirm: backendConfirm(backend.name, now, change), shown: { change, current: now } };
+      },
+      async () => (await getBackends()).backends,
+    );
   };
 
   const pick = (mode: BackendEncryptionMode) => {
@@ -414,7 +422,15 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
   /** Review: the body, the version and the confirmations of this moment are frozen with the plan. */
   const review = () => {
     if (!change || problem !== null || flow.busy) return;
-    void flow.review(() => bucketEncryptionBody(bucket, eff, change), confirmFor(bucket, eff, change), { change, eff, rotating });
+    // The effective encryption, the pin and the key to confirm come from the read of this moment, not from the page.
+    void flow.review<unknown, EffectiveEncryption>(
+      ({ extra: now }) => ({ body: bucketEncryptionBody(bucket, now, change), confirm: confirmFor(bucket, now, change), shown: { change, eff: now, rotating } }),
+      async () => {
+        const now = (await getBucketOrigins()).buckets.find((b) => b.name === bucket)?.effective_encryption;
+        if (!now) throw new Error(`The bucket ${bucket} is gone`);
+        return now;
+      },
+    );
   };
 
   if (flow.reviewed) {

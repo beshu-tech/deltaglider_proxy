@@ -5,7 +5,9 @@ import {
   applyConfigYaml,
   applyFullIamYaml,
   ConfigConflictError,
+  getConfigDocumentVersion,
   getSectionVersioned,
+  isStaleVersion,
   validateConfigYaml,
   validateFullIamYaml,
   validateSection,
@@ -33,17 +35,33 @@ export interface Reviewed<S> {
   shown: S;
 }
 
-/** One read of the section, the body built from it, and the server's dry run of that body. Nothing is written. */
-async function reviewSection<S, T = unknown>(
+/** What a review builds from its read: the body, the confirmations and what the review shows. */
+export interface Planned<S> {
+  body: unknown;
+  confirm?: ConfirmHeaders;
+  shown: S;
+}
+
+/** What `build` may use: the section and what `extra` read right after it. Nothing page-cached. */
+interface Read<T, X> {
+  section: T;
+  extra: X;
+}
+
+/**
+ * One read of the section (its version is the If-Match of the write), the
+ * reads that the dialog needs besides (after it, so they are never older
+ * than the version), the change built from them and the server's dry run of that body. Nothing is written.
+ */
+async function reviewSection<S, T, X>(
   section: SectionName,
-  make: (current: T) => unknown,
-  confirm: ConfirmHeaders | undefined,
-  shown: S,
+  build: (read: Read<T, X>) => Planned<S>,
+  extra: (() => Promise<X>) | undefined,
 ): Promise<ReviewOutcome<Reviewed<S>>> {
   const { body: current, version } = await getSectionVersioned<T>(section);
-  const body = make(current);
-  const plan = await validateSection(section, body, confirm);
-  return plan.ok ? { ok: true, reviewed: { plan, body, version, confirm, shown } } : { ok: false, error: plan.error };
+  const planned = build({ section: current, extra: (await extra?.()) as X });
+  const plan = await validateSection(section, planned.body, planned.confirm);
+  return plan.ok ? { ok: true, reviewed: { plan, body: planned.body, version, confirm: planned.confirm, shown: planned.shown } } : { ok: false, error: plan.error };
 }
 
 /** The write of a reviewed change. `purge` adds the option of the same write; it is no part of the review. */
@@ -87,7 +105,7 @@ function useReviewSteps<R>(onSessionExpired: () => void, words: Words, onConflic
       await work();
     } catch (e) {
       if (isSessionExpired(e)) onSessionExpired();
-      else if (e instanceof ConfigConflictError && onConflict !== undefined) {
+      else if ((e instanceof ConfigConflictError || isStaleVersion(e)) && onConflict !== undefined) {
         setReviewed(null);
         setError(onConflict);
       } else setError(words.failure(e, fallback));
@@ -141,62 +159,76 @@ export function useReviewedWrite<S>(section: SectionName, onSessionExpired: () =
   const [purge, setPurge] = useState(false);
   const steps = useReviewSteps<Reviewed<S>>(onSessionExpired, words, words.conflict);
 
-  /** Read, build, dry-run. */
-  const review = <T = unknown>(make: (current: T) => unknown, confirm: ConfirmHeaders | undefined, shown: S) =>
-    steps.review(() => reviewSection<S, T>(section, make, confirm, shown), () => setPurge(false));
+  /**
+   * Read, build, dry-run. `build` gets the read and returns the whole
+   * change: the body, the confirmations and what the review shows. It uses
+   * nothing that the page cached before the read: another admin may have
+   * changed it, and the write must not undo that. `extra` is a second read
+   * (a view of the server) that `build` needs.
+   */
+  const review = <T = unknown, X = undefined>(build: (read: Read<T, X>) => Planned<S>, extra?: () => Promise<X>) =>
+    steps.review(() => reviewSection<S, T, X>(section, build, extra), () => setPurge(false));
 
   const apply = (done: (res: SectionApplyResponse) => void) => steps.apply((r) => applyReviewed(qc, section, r, purge), done);
 
   return { ...steps, review, apply, purge, setPurge };
 }
 
-/** A text document after its review: the text that the dry run read, and what it answered. */
+/** A text document after its review: the text that the dry run read, the version it was read at, and what it answered. */
 interface ReviewedDocument<P, S> {
   text: string;
+  /** The version of the document at the dry run: the write sends it as If-Match. */
+  version: string | null;
   plan: P;
   shown: S;
 }
 
 /**
  * A whole-document change in two steps (a YAML text): the dry run reads
- * `text`, and the write sends that same text, however the form changes.
- * The document routes have no version to send, so there is no stale answer.
+ * `text`, and the write sends that same text with the version that the dry
+ * run saw, however the form changes. A document that changed in between is
+ * refused (409): the dialog goes back to the check step, with the text kept.
  */
-function useReviewedDocument<P, S, A extends WriteAnswer>(onSessionExpired: () => void, words: Words, ops: {
-  dryRun: (text: string) => Promise<{ ok: true; plan: P } | { ok: false; error: string | undefined }>;
-  write: (text: string) => Promise<A>;
+function useReviewedDocument<P, S, A extends WriteAnswer>(onSessionExpired: () => void, words: Words & { conflict: string }, ops: {
+  /** Reads the version BEFORE the dry run, so the write is refused when the document moved after it. */
+  dryRun: (text: string) => Promise<{ ok: true; plan: P; version: string | null } | { ok: false; error: string | undefined }>;
+  write: (text: string, version: string | null) => Promise<A>;
 }) {
-  const steps = useReviewSteps<ReviewedDocument<P, S>>(onSessionExpired, words);
+  const steps = useReviewSteps<ReviewedDocument<P, S>>(onSessionExpired, words, words.conflict);
   const review = (text: string, shown: S) =>
     steps.review(async () => {
       const out = await ops.dryRun(text);
-      return out.ok ? { ok: true, reviewed: { text, plan: out.plan, shown } } : out;
+      return out.ok ? { ok: true, reviewed: { text, version: out.version, plan: out.plan, shown } } : out;
     });
-  const apply = (done: (answer: A) => void) => steps.apply((r) => ops.write(r.text), done);
+  const apply = (done: (answer: A) => void) => steps.apply((r) => ops.write(r.text, r.version), done);
   return { ...steps, review, apply };
 }
 
 /** The settings YAML: the dry run of the validator, then the apply of the same text. `warnings` is what the review lists. */
-export function useReviewedSettingsYaml(onSessionExpired: () => void, words: Words, afterApply: () => Promise<void>) {
+export function useReviewedSettingsYaml(onSessionExpired: () => void, words: Words & { conflict: string }, afterApply: () => Promise<void>) {
   return useReviewedDocument<string[], null, ConfigApplyResponse & WriteAnswer>(onSessionExpired, words, {
     dryRun: async (text) => {
+      const version = await getConfigDocumentVersion();
       const res = await validateConfigYaml(text);
-      return res.ok ? { ok: true, plan: res.warnings ?? [] } : { ok: false, error: res.error };
+      return res.ok ? { ok: true, plan: res.warnings ?? [], version } : { ok: false, error: res.error };
     },
-    write: async (text) => {
-      const res = await applyConfigYaml(text);
+    write: async (text, version) => {
+      const res = await applyConfigYaml(text, version);
       if (res.applied) await afterApply();
       return { ...res, ok: res.applied };
     },
   });
 }
 
-/** The full IAM YAML: the dry run with the counts, then the apply of the same text. */
-export function useReviewedIamYaml(onSessionExpired: () => void, words: Words, afterApply: () => Promise<void>) {
+/** The full IAM YAML: the dry run with the counts and the version of the IAM set it read, then the apply of the same text. */
+export function useReviewedIamYaml(onSessionExpired: () => void, words: Words & { conflict: string }, afterApply: () => Promise<void>) {
   return useReviewedDocument<IamImportSummary, null, IamImportSummary & WriteAnswer>(onSessionExpired, words, {
-    dryRun: async (text) => ({ ok: true, plan: await validateFullIamYaml(text) }),
-    write: async (text) => {
-      const done = await applyFullIamYaml(text);
+    dryRun: async (text) => {
+      const plan = await validateFullIamYaml(text);
+      return { ok: true, plan, version: plan.version ?? null };
+    },
+    write: async (text, version) => {
+      const done = await applyFullIamYaml(text, version);
       await afterApply();
       return { ...done, ok: true };
     },

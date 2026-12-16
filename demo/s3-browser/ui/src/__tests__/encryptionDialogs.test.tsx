@@ -40,7 +40,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 const plan = (over: object = {}) => json({ ok: true, diff: { storage: { 'backends': { before: [{ name: 'hetzner-fsn1' }], after: [{ name: 'hetzner-fsn1', encryption: { mode: 'x' } }] } } }, ...over });
 
+/** The server's view of the bucket, as the review reads it. */
+const serveBucket = (e: ReturnType<typeof eff>) => http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases', effective_encryption: e }] }));
+
 function backendDialog(b: BackendInfo = backend(), intent: 'change' | 'rotate' = 'change') {
+  http.on('GET', '/_/api/admin/backends', json({ default_backend: 'hetzner-fsn1', backends: [b] }));
   return mount(<BackendEncryptionDialog backend={b} intent={intent} onClose={onClose} onApplied={applied} onSessionExpired={expired} />);
 }
 
@@ -269,8 +273,10 @@ describe('Backend: refusals stay in the dialog', () => {
 });
 
 describe('Bucket', () => {
-  const bucketDialog = (e = eff({ source: 'bucket', mode: 'none', reencrypt: true, bucket_modes: ['none', 'aes256-gcm-proxy', 'sse-s3'] }), intent: 'change' | 'rotate' = 'change', capability: BackendInfo['capability'] = { verdict: 'cas-verified', via: 'probe' }) =>
-    mount(<BucketEncryptionDialog bucket="releases" eff={e} capability={capability} intent={intent} onClose={onClose} onApplied={applied} onSessionExpired={expired} />);
+  const bucketDialog = (e = eff({ source: 'bucket', mode: 'none', reencrypt: true, bucket_modes: ['none', 'aes256-gcm-proxy', 'sse-s3'] }), intent: 'change' | 'rotate' = 'change', capability: BackendInfo['capability'] = { verdict: 'cas-verified', via: 'probe' }) => {
+    serveBucket(e);
+    return mount(<BucketEncryptionDialog bucket="releases" eff={e} capability={capability} intent={intent} onClose={onClose} onApplied={applied} onSessionExpired={expired} />);
+  };
 
   test('a bucket with its own key cannot inherit while objects use it', async () => {
     bucketDialog(bucketKeyEff());
@@ -505,6 +511,7 @@ describe('The review is the copy that is applied', () => {
     const dialog = (e: ReturnType<typeof eff>) => (
       <RouterProvider navigate={vi.fn()}><ToastProvider><BucketEncryptionDialog bucket="releases" eff={e} capability={{ verdict: 'cas-verified', via: 'probe' }} intent="change" onClose={onClose} onApplied={applied} onSessionExpired={expired} /></ToastProvider></RouterProvider>
     );
+    serveBucket(before);
     const { rerender } = renderWithQuery(dialog(before));
     await user.click(screen.getByRole('radio', { name: /Off for This Bucket/ }));
     await user.click(screen.getByRole('button', { name: 'Review' }));
@@ -516,6 +523,50 @@ describe('The review is the copy that is applied', () => {
   });
 });
 
+describe('A route change between open and review', () => {
+  const caps = { verdict: 'cas-verified', via: 'probe' } as const;
+
+  test('a bucket review builds its body from the read: the pin follows the bucket, not the open dialog', async () => {
+    http.on('POST', `${SECTION}/validate`, () => plan());
+    http.on('PUT', SECTION, json({ ok: true }));
+    const user = userEvent.setup();
+    const opened = eff({ pinned: false, backend: 'hetzner-fsn1', bucket_modes: ['none', 'sse-kms'] });
+    serveBucket(eff({ pinned: false, backend: 'aws-dr', bucket_modes: ['none', 'sse-kms'] }));
+    mount(<BucketEncryptionDialog bucket="releases" eff={opened} capability={caps} intent="change" onClose={onClose} onApplied={applied} onSessionExpired={expired} />);
+    await user.click(screen.getByRole('radio', { name: /SSE-KMS on This Bucket/ }));
+    await user.type(screen.getByRole('textbox', { name: /KMS Key ARN or Alias/ }), 'alias/b');
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply Encryption' }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    const sent = (b: unknown) => (b as { buckets: { releases: { backend?: string } } }).buckets.releases.backend;
+    expect(sent(validates()[0].body)).toBe('aws-dr');
+    expect(sent(puts()[0].body)).toBe('aws-dr');
+  });
+
+  test('a bucket that another admin already turned off needs no downgrade confirmation', async () => {
+    http.on('POST', `${SECTION}/validate`, () => plan());
+    const user = userEvent.setup();
+    serveBucket(eff({ bucket_modes: ['none', 'aes256-gcm-proxy'] }));
+    mount(<BucketEncryptionDialog bucket="releases" eff={bucketKeyEff()} capability={caps} intent="change" onClose={onClose} onApplied={applied} onSessionExpired={expired} />);
+    await user.click(screen.getByRole('radio', { name: /Off for This Bucket/ }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await screen.findByRole('button', { name: 'Apply Encryption' });
+    expect(validates()[0].headers['x-dgp-confirm-encryption-downgrade']).toBeUndefined();
+  });
+
+  test('a backend that another admin already turned off needs no downgrade confirmation', async () => {
+    http.on('POST', `${SECTION}/validate`, () => plan());
+    const user = userEvent.setup();
+    const opened = backend({ encryption: { mode: 'sse-s3', has_key: false, shim_active: false } });
+    http.on('GET', '/_/api/admin/backends', json({ default_backend: 'hetzner-fsn1', backends: [backend()] }));
+    mount(<BackendEncryptionDialog backend={opened} intent="change" onClose={onClose} onApplied={applied} onSessionExpired={expired} />);
+    await user.click(screen.getByRole('radio', { name: /No Encryption/ }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await screen.findByRole('button', { name: 'Apply Encryption' });
+    expect(validates()[0].headers['x-dgp-confirm-encryption-downgrade']).toBeUndefined();
+  });
+});
+
 describe('The warning about a lost key', () => {
   test('the backend and the bucket dialog show it in the same form: a callout', async () => {
     const user = userEvent.setup();
@@ -523,6 +574,7 @@ describe('The warning about a lost key', () => {
     await user.click(screen.getByRole('radio', { name: /Proxy Encryption/ }));
     expect(screen.getByText(/If you lose this key, the encrypted objects are unrecoverable/).closest('.next-callout')).not.toBeNull();
     unmount();
+    serveBucket(eff());
     mount(<BucketEncryptionDialog bucket="releases" eff={eff()} capability={{ verdict: 'cas-verified', via: 'probe' }} intent="change" onClose={onClose} onApplied={applied} onSessionExpired={expired} />);
     await user.click(screen.getByRole('radio', { name: /Encrypt With a Bucket Key/ }));
     expect(screen.getByText(/If you lose this key, the encrypted objects are unrecoverable/).closest('.next-callout')).not.toBeNull();

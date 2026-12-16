@@ -15,6 +15,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 test('a document apply that did not persist says the change is lost at restart', async () => {
   const http = mockFetch();
+  http.on('GET', '/_/api/admin/config/export', () => new Response('x', { headers: { etag: '"v1"' } }));
   http.on('POST', '/_/api/admin/config/validate', json({ ok: true, warnings: [] }));
   http.on('POST', '/_/api/admin/config/apply', json({
     applied: true,
@@ -40,4 +41,19 @@ test.each(['import', 'export'] as const)('the %s modal focuses the YAML box on o
   renderWithQuery(<YamlImportExportModal open mode={mode} onClose={() => {}} />);
   const box = await screen.findByRole('textbox', { name: mode === 'import' ? 'YAML to import' : 'Exported YAML' });
   await vi.waitFor(() => expect(document.activeElement).toBe(box));
+});
+
+test('the classic import sends the version it read before the check, and a changed document asks for a new check', async () => {
+  const http = mockFetch();
+  http.on('GET', '/_/api/admin/config/export', () => new Response('x', { headers: { etag: '"v-doc-1"' } }));
+  http.on('POST', '/_/api/admin/config/validate', json({ ok: true, warnings: [] }));
+  http.on('POST', '/_/api/admin/config/apply', json({ applied: false, error: 'config_conflict: the document changed', current_version: 'v-doc-2' }, 409));
+  const user = userEvent.setup();
+  renderWithQuery(<YamlImportExportModal open mode="import" onClose={() => {}} />);
+  fireEvent.change(screen.getByRole('textbox', { name: 'YAML to import' }), { target: { value: 'advanced:\n  cache_size_mb: 2048\n' } });
+  await user.click(screen.getByRole('button', { name: 'Validate' }));
+  await user.click(await screen.findByRole('button', { name: 'Apply and Persist' }));
+  expect(await screen.findByText(/changed after the check, so nothing was saved/i)).toBeInTheDocument();
+  expect(http.callsTo('POST', '/_/api/admin/config/apply')[0].headers['if-match']).toBe('"v-doc-1"');
+  expect(screen.getByRole('button', { name: 'Validate' })).toBeInTheDocument();
 });

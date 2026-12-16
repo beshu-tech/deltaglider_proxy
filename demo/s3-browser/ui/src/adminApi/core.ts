@@ -504,6 +504,15 @@ export async function traceAdmission<T>(body: unknown): Promise<T> {
  * button flows. Returns the raw YAML string — the UI renders it
  * syntax-highlighted in a modal.
  */
+/**
+ * The version of the whole config document (the ETag of the export). Read it
+ * BEFORE the dry run of a YAML and send it with the apply of the same text.
+ */
+export async function getConfigDocumentVersion(): Promise<string | null> {
+  const res = await adminRequest('/api/admin/config/export', { context: 'Config version' });
+  return res.headers.get('etag');
+}
+
 export async function exportConfigYaml(): Promise<string> {
   const res = await adminRequest('/api/admin/config/export', { context: 'Config export' });
   return res.text();
@@ -590,9 +599,14 @@ export interface ConfigApplyResponse {
  * config, and persists to disk. Admin GUI's "Import from YAML" and
  * "Paste YAML" flows both terminate here.
  */
-export async function applyConfigYaml(yaml: string): Promise<ConfigApplyResponse> {
+export async function applyConfigYaml(yaml: string, version?: string | null): Promise<ConfigApplyResponse> {
   const path = '/api/admin/config/apply';
-  const res = await adminFetch(path, 'POST', { yaml });
+  const res = await adminFetch(path, 'POST', { yaml }, undefined, version ? { 'If-Match': version } : undefined);
+  // The document changed after the version was read: the caller checks again (no write happened).
+  if (res.status === 409 && version) {
+    const body = (await res.clone().json().catch(() => null)) as { error?: string; current_version?: string } | null;
+    if (body?.error?.startsWith('config_conflict')) throw new ConfigConflictError(body.error, body.current_version ?? null);
+  }
   // 500 with `applied: true` + `persist_error`: live, but not saved to the
   // file. An outcome to report, not a failed apply (same as putSection).
   if (res.status === 500) {
@@ -646,6 +660,8 @@ export interface IamImportSummary {
    *  binding does not count). */
   external_identities_applied: number;
   no_changes: boolean;
+  /** Of the dry run: the version of the IAM set that it read. Send it with the apply. */
+  version?: string;
 }
 
 /**
@@ -666,11 +682,12 @@ export async function validateFullIamYaml(yaml: string): Promise<IamImportSummar
  * atomically (single SQLite transaction), rebuild the index, sync to
  * peers, and audit each mutation. Returns the applied change summary.
  */
-export async function applyFullIamYaml(yaml: string): Promise<IamImportSummary> {
+export async function applyFullIamYaml(yaml: string, version?: string | null): Promise<IamImportSummary> {
   return adminJson('/api/admin/config/declarative-iam-apply', {
     method: 'POST',
     body: { yaml },
     context: 'Full IAM import apply',
+    ...(version ? { headers: { 'If-Match': `"${version}"` } } : {}),
   });
 }
 

@@ -51,7 +51,8 @@ export function SectionChangeDialog({ section, title, target, verb, destructive,
   const staged = flow.reviewed;
   const check = () => {
     if (!patch || flow.busy) return;
-    void flow.review(() => patch, undefined, { effect, verb, destructive: Boolean(destructive), done: onDone });
+    // The patch is the dialog's own input, not a copy of page state: it needs nothing from the read.
+    void flow.review(() => ({ body: patch, shown: { effect, verb, destructive: Boolean(destructive), done: onDone } }));
   };
   return (
     <ActionDialog

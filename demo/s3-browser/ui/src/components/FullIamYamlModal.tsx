@@ -39,6 +39,7 @@ import {
   exportFullIamYaml,
   validateFullIamYaml,
   applyFullIamYaml,
+  isStaleVersion,
   type IamImportSummary,
 } from '../adminApi';
 import { useColors } from '../ThemeContext';
@@ -169,15 +170,20 @@ export function FullIamYamlModal({ open, mode, onClose, onApplied }: Props) {
     setError(null);
     setLoading(true);
     try {
-      const res = await applyFullIamYaml(yaml);
+      const res = await applyFullIamYaml(yaml, preview?.version);
       setApplied(res);
       onApplied?.();
     } catch (e) {
-      setError(plainError(e, 'The proxy could not apply the IAM YAML. Try again.'));
+      if (isStaleVersion(e)) {
+        setPreview(null);
+        setError({ text: 'The users, groups, providers or mapping rules changed after the check, so nothing was saved. Check the YAML again.' });
+      } else {
+        setError(plainError(e, 'The proxy could not apply the IAM YAML. Try again.'));
+      }
     } finally {
       setLoading(false);
     }
-  }, [yaml, onApplied]);
+  }, [yaml, onApplied, preview]);
 
   const title =
     mode === 'export' ? (
