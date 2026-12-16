@@ -671,6 +671,10 @@ fn spawned_request_tasks_carry_the_request_clock() {
     {
         for c in src.prod.calls.iter().filter(|c| spawn(&c.name)) {
             seen += 1;
+            // `CommitTracker::spawn` captures the context itself (its own fn is checked here).
+            if c.receiver_idents.iter().any(|r| r == "commit_tracker") {
+                continue;
+            }
             let func = src.fn_name(c.func);
             let carries = src
                 .prod
@@ -752,13 +756,15 @@ fn every_commit_point_of_the_store_begins_its_commit() {
          async fn unawaited(l: &L, s: &S) { let _g = async { l.begin_commit(); }; s.put_delta(1).await; } \
          async fn arm(l: &L, s: &S, o: Option<u8>) { match o { Some(_) => l.begin_commit(), None => {} } s.put_delta(1).await; } \
          async fn short_circuit(l: &L, s: &S, f: bool) { let _ = f && l.begin_commit(); s.put_delta(1).await; } \
+         async fn macro_gate(l: &L, s: &S) { tokio::select! { _ = l.begin_commit() => {} } s.put_delta(1).await; } \
+         async fn macro_both(l: &L, s: &S) { tokio::select! { _ = { l.begin_commit(); s.put_delta(1) } => {} } } \
          async fn inside(l: &L, s: &S, f: bool) { l.begin_commit(); if f { s.put_delta(1).await; } } \
          async fn together(l: &L, s: &S, f: bool) { if f { l.begin_commit(); s.put_delta(1).await; } } \
          async fn reads(s: &S) { s.get(1).await; }",
     );
     let caught = commit_points_without_begin_commit(&fixture, &[]);
-    assert_eq!(caught.len(), 7, "{caught:#?}");
-    for bad in ["branch", "unawaited", "arm", "short_circuit"] {
+    assert_eq!(caught.len(), 8, "{caught:#?}");
+    for bad in ["branch", "unawaited", "arm", "short_circuit", "macro_gate"] {
         assert!(
             caught
                 .iter()
@@ -766,7 +772,7 @@ fn every_commit_point_of_the_store_begins_its_commit() {
             "{bad}: {caught:#?}"
         );
     }
-    for good in ["inside", "together"] {
+    for good in ["inside", "together", "macro_both"] {
         assert!(
             !caught.iter().any(|c| c.contains(&format!(": {good} acts"))),
             "{good}: {caught:#?}"

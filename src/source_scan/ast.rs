@@ -1007,14 +1007,17 @@ impl Collector {
     }
 
     /// Visit a macro body: its expressions as code, the rest by token scan.
+    /// The body is its own scope: a macro (`select!`) may run only a part of it.
     fn visit_body(&mut self, tokens: &TokenStream) {
         let body = macro_body(tokens);
-        for e in &body.exprs {
-            self.visit_expr(e);
-        }
-        for raw in body.raw {
-            self.scan_tokens(raw);
-        }
+        self.in_scope(|c| {
+            for e in &body.exprs {
+                c.visit_expr(e);
+            }
+            for raw in body.raw {
+                c.scan_tokens(raw);
+            }
+        });
     }
 
     /// Record a call found by token scan; its arguments are what the group
