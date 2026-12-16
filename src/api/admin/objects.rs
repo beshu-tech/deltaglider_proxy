@@ -2085,7 +2085,7 @@ mod tests {
     #[test]
     fn bulk_handlers_list_only_through_the_s3_list_walk() {
         let src = std::fs::read_to_string("src/api/admin/objects.rs").unwrap();
-        let body = src.split("#[cfg(test)]").next().unwrap();
+        let body = crate::source_scan::prod_head(&src);
         for raw in [".list_objects", ".list("] {
             assert!(
                 !body.contains(raw),
@@ -2156,8 +2156,8 @@ mod tests {
         let mut offenders = Vec::new();
         for file in files {
             let src = std::fs::read_to_string(&file).unwrap();
-            let body = src.split("#[cfg(test)]").next().unwrap();
-            for hit in spawned_audits(body) {
+            let body = crate::source_scan::prod_head(&src);
+            for hit in spawned_audits(&body) {
                 offenders.push(format!("{}: {hit}", file.display()));
             }
         }

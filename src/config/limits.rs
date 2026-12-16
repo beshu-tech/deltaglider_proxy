@@ -2002,7 +2002,7 @@ mod tests {
             ],
         );
         let spool = include_str!("../deltaglider/spool.rs");
-        let code = &spool[..spool.find("#[cfg(test)]").unwrap()];
+        let code = &crate::source_scan::prod_head(spool);
         assert!(
             code.contains("derive_limits("),
             "the spool derives its budget"
@@ -2012,7 +2012,7 @@ mod tests {
             "no fixed default of the budget remains"
         );
         let multipart = include_str!("../multipart.rs");
-        let code = &multipart[..multipart.find("#[cfg(test)]").unwrap_or(multipart.len())];
+        let code = &crate::source_scan::prod_head(multipart);
         assert!(
             code.contains("default_per_upload(") && code.contains("default_total_multipart("),
             "the multipart defaults come from config::limits"

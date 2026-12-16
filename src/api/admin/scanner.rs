@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn usage_handlers_read_the_run_before_the_rows() {
         let src = std::fs::read_to_string("src/api/admin/scanner.rs").unwrap();
-        let body = src.split("#[cfg(test)]").next().unwrap();
+        let body = crate::source_scan::prod_head(&src);
         let handlers = [
             (
                 "pub async fn get_all_usage(",

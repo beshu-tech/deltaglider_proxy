@@ -184,6 +184,30 @@ pub(crate) fn prod_text(text: &str) -> String {
         .join("\n")
 }
 
+/// The text before the first `#[cfg(test)] mod`: the production head of a file.
+/// A `#[cfg(test)]` on another item does not end it, and braces inside string
+/// literals cannot confuse it (unlike the brace count of `prod_mask`).
+pub(crate) fn prod_head(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].trim() == "#[cfg(test)]" {
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim_start().starts_with("#[") {
+                j += 1;
+            }
+            let head = lines.get(j).map_or("", |l| l.trim_start());
+            let head = head.strip_prefix("pub(crate) ").unwrap_or(head);
+            if head.starts_with("mod ") {
+                return lines[..i].join("\n");
+            }
+            i = j;
+        }
+        i += 1;
+    }
+    text.to_string()
+}
+
 /// Files declared as `#[cfg(test)] mod NAME;` (test module in its own
 /// file), also with a `#[path = "FILE.rs"]` line between the two.
 pub(crate) fn out_of_line_test_modules(files: &[PathBuf]) -> Vec<PathBuf> {
@@ -233,6 +257,17 @@ pub(crate) fn prod_sources(dir: &str) -> Vec<(String, String)> {
         .filter(|f| !tests.contains(f))
         .map(|f| (rel(&f), std::fs::read_to_string(&f).unwrap()))
         .collect()
+}
+
+#[test]
+fn prod_head_ends_at_the_first_test_module_only() {
+    let src = "fn a() {}\n#[cfg(test)]\nfn only_in_tests() {}\nfn b() {}\n#[cfg(test)]\nmod tests {\n    fn c() {}\n}\n";
+    let head = prod_head(src);
+    assert!(
+        head.contains("fn b()") && !head.contains("fn c()"),
+        "{head}"
+    );
+    assert_eq!(prod_head("fn a() {}"), "fn a() {}");
 }
 
 #[test]

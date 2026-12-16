@@ -107,7 +107,7 @@ fn job_pages_are_made_by_the_one_from_impl() {
             .to_string_lossy()
             .to_string();
         let text = std::fs::read_to_string(&path).unwrap();
-        let prod = text.split("#[cfg(test)]").next().unwrap_or("");
+        let prod = crate::source_scan::prod_head(&text);
         let literal = ["KeyPage", " {"].concat();
         for (n, line) in prod.lines().enumerate() {
             let t = line.trim_start();

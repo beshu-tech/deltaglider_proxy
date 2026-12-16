@@ -1230,7 +1230,7 @@ mod transition_order_tests {
             ],
         );
         let src = include_str!("transition.rs");
-        let prod = src.split("#[cfg(test)]").next().unwrap();
+        let prod = crate::source_scan::prod_head(src);
         for call in [
             "spawn_discovery(",
             "discover_providers(",

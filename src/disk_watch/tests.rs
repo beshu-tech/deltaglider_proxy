@@ -723,10 +723,7 @@ fn readiness_does_not_read_the_disk_level() {
         &["disk_watch"],
     );
     let status = crate::source_scan::read("src/api/handlers/status.rs");
-    let ready = status
-        .split("#[cfg(test)]")
-        .next()
-        .expect("production part of status.rs");
+    let ready = crate::source_scan::prod_head(&status);
     assert!(
         !ready.contains("disk_watch"),
         "readiness must not depend on the disk level"

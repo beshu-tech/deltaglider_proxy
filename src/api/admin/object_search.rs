@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn the_search_lists_only_through_the_list_filter_and_never_spawns() {
         let src = std::fs::read_to_string("src/api/admin/object_search.rs").unwrap();
-        let body = src.split("#[cfg(test)]").next().unwrap();
+        let body = crate::source_scan::prod_head(&src);
         for raw in [".list_objects", ".list(", ".list_lite(", "spawn("] {
             assert!(!body.contains(raw), "object_search.rs calls `{raw}`");
         }

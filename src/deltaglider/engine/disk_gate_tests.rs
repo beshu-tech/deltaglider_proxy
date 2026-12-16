@@ -385,7 +385,7 @@ fn spool_response_streams_are_made_in_one_charging_function() {
         &["stream_spool", "charge_stream", "principal_spool_scope"],
     );
     let text = crate::source_scan::read("src/deltaglider/engine/retrieve.rs");
-    let code = &text[..text.find("#[cfg(test)]").unwrap_or(text.len())];
+    let code = &crate::source_scan::prod_head(&text);
     assert_eq!(
         code.matches("ReaderStream::new").count(),
         1,

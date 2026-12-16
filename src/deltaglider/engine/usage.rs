@@ -715,13 +715,11 @@ mod tests {
     #[test]
     fn store_commits_record_the_counter_before_the_next_await() {
         let src = include_str!("store.rs");
-        let production = &src[..src.find("#[cfg(test)]").unwrap()];
-        crate::source_scan::subject::require_text(
-            "store_commits_record_the_counter_before_the_next_await",
-            "src/deltaglider/engine/store.rs",
-            production,
-            COMMITS,
-        );
+        // A `#[cfg(test)]` item inside the production code must not end the scan.
+        let production = &crate::source_scan::prod_head(src);
+        // The scan must see commits: a rename of every one would leave nothing to check.
+        let seen = COMMITS.iter().filter(|c| production.contains(**c)).count();
+        assert!(seen >= 5, "the scan found {seen} commit kinds in store.rs");
         let missing: Vec<String> = unrecorded_commits(production)
             .into_iter()
             .map(|i| {

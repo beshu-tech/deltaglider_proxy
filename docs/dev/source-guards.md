@@ -10,6 +10,8 @@ A source guard is a lib test that reads `src/` (text through `source_scan`, synt
 - `require_text(guard, file, text, needles)` does the same for text that is not code (a workflow, a doc, a TypeScript file).
 - `Facts::calls_named` (the syntax-tree guards) runs `require_defined` on the real tree, so every guard that looks up a call by name has the check without an edit.
 
+`source_scan::prod_head(text)` is the production head of a file: the text before its first `#[cfg(test)] mod`. A guard never cuts a file at the first `#[cfg(test)]` text, because that attribute can sit on a test-only item inside production code. `guards_read_production_text_through_prod_head` refuses the raw cut. The guard `store_commits_record_the_counter_before_the_next_await` scanned only the first 78 lines of `store.rs` for this reason.
+
 A new guard that bans or counts a name starts with `require_defined`. Its failure text tells the author to update the name.
 
 ## Fix column

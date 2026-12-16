@@ -522,7 +522,7 @@ fn store_pipeline_sets_user_metadata_through_the_hint_filter() {
         &["set_user_metadata", "user_metadata"],
     );
     let src = include_str!("store.rs");
-    let production = src.split("#[cfg(test)]").next().unwrap();
+    let production = crate::source_scan::prod_head(src);
     assert!(
         !production.contains(".user_metadata = "),
         "assign user metadata with FileMetadata::set_user_metadata"

@@ -912,7 +912,7 @@ const JOB_WRITE_FILES: &[&str] = &[
 fn production_text(rel: &str) -> String {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/").to_string() + rel)
         .unwrap_or_else(|e| panic!("{rel}: {e}"));
-    text.split("#[cfg(test)]").next().unwrap().to_string()
+    crate::source_scan::prod_head(&text)
 }
 
 /// The write gate of a key follows who writes: a client entry point never

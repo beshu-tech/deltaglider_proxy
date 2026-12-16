@@ -1495,10 +1495,7 @@ mod tests {
             &["wildcard_match"],
         );
         let source = include_str!("compiled.rs");
-        let production: String = source
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap()
+        let production: String = crate::source_scan::prod_head(source)
             .lines()
             .filter(|l| !l.trim_start().starts_with("//"))
             .collect();

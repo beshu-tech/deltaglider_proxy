@@ -1699,7 +1699,7 @@ mod tests {
             ("serve.rs", include_str!("serve.rs")),
             ("rate_limiter.rs", include_str!("rate_limiter.rs")),
         ] {
-            let prod = &text[..text.find("#[cfg(test)]").unwrap_or(text.len())];
+            let prod = &crate::source_scan::prod_head(text);
             assert!(prod.contains("security::peer_bucket("), "{name}");
             assert!(
                 !prod.contains("u64::MAX"),

@@ -730,3 +730,34 @@ fn spool_budget_waits_are_proved_by_the_queue_not_a_deadline() {
         offenders.join("\n")
     );
 }
+
+/// A guard reads production text through `source_scan::prod_head`. A cut at the
+/// first `#[cfg(test)]` stops at a test-only item inside production code (store.rs
+/// line 79) and the guard then scans a few lines.
+#[test]
+fn guards_read_production_text_through_prod_head() {
+    let needles = [
+        ["split(\"#[cfg", "(test)]\")"].concat(),
+        ["find(\"#[cfg", "(test)]\")"].concat(),
+    ];
+    let mut offenders = Vec::new();
+    let files = crate::source_scan::rust_files("src");
+    assert!(files.len() > 100, "the scan found the sources");
+    for f in files {
+        let rel = crate::source_scan::rel(&f);
+        if rel.starts_with("src/source_scan") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            if needles.iter().any(|p| line.contains(p.as_str())) {
+                offenders.push(format!("{rel}:{}", n + 1));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "read production text with source_scan::prod_head:\n{}",
+        offenders.join("\n")
+    );
+}
