@@ -3320,8 +3320,8 @@ test.describe('Users', () => {
 
   async function signInWithKeys(page: Page, url: string) {
     await page.goto(url);
-    await page.getByLabel('Access key ID', { exact: true }).fill(ADMIN_KEY);
-    await page.getByLabel('Secret access key', { exact: true }).fill(ADMIN_SECRET);
+    await page.getByLabel(/^Access key ID$/i).fill(ADMIN_KEY);
+    await page.getByLabel(/^Secret access key$/i).fill(ADMIN_SECRET);
     await page.getByRole('button', { name: /^Sign in$/i }).click();
   }
 
@@ -4077,8 +4077,8 @@ test.describe('First user', () => {
     await expect(page.getByRole('button', { name: /^Upload/ })).toHaveCount(0);
     await expect(page.locator('.kit-path__caption')).toHaveCount(0);
     await signInButton.click();
-    await page.getByLabel('Access key ID', { exact: true }).fill(KEY);
-    await page.getByLabel('Secret access key', { exact: true }).fill(SECRET);
+    await page.getByLabel(/^Access key ID$/i).fill(KEY);
+    await page.getByLabel(/^Secret access key$/i).fill(SECRET);
     await page.getByRole('button', { name: /^Sign in$/i }).click();
     await expect(page.getByRole('link', { name: 'readme.md' })).toBeVisible({ timeout: 30_000 });
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(url);
@@ -4509,7 +4509,13 @@ test.describe('System and Compression Health', () => {
         await check(page, testInfo, `system-${tag}`);
         expect.soft(await keyboardDefects(page, 120), `${tag}: system tab stops`).toEqual([]);
         for (const button of DIALOGS) {
-          await page.getByRole('button', { name: button }).click();
+          const opener = page.getByRole('button', { name: button });
+          // A setting that a variable of the proxy's environment sets is off and says which variable (its dialog has a unit test).
+          if (await opener.isDisabled()) {
+            await expect(opener, `${button} is off for a reason`).toHaveAccessibleDescription(/DGP_|environment variable/i);
+            continue;
+          }
+          await opener.click();
           const dialog = page.getByRole('dialog');
           await expect(dialog).toBeVisible();
           await check(page, testInfo, `system-${button.toLowerCase().replace(/[^a-z]+/g, '-')}-${tag}`);

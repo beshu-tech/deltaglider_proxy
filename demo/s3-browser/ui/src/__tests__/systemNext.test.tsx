@@ -105,6 +105,29 @@ test('a variable that sets the largest file turns its change action off and name
   expect(action).toHaveAccessibleDescription(/DGP_MAX_OBJECT_SIZE/);
 });
 
+test('Log Level: a preset goes through the dry run and the apply with If-Match, and its words name the target', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Change Log Level…' }));
+  const dialog = await screen.findByRole('dialog', { name: /Log Level/ });
+  expect(dialog).toHaveTextContent('Setting Log level');
+  await user.click(within(dialog).getByRole('radio', { name: /^Info/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  expect(http.callsTo('POST', `${SECTION}/validate`)[0].body).toEqual({ log_level: 'deltaglider_proxy=info,tower_http=info' });
+  await user.click(await within(dialog).findByRole('button', { name: 'Save Level' }));
+  await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
+  expect(http.callsTo('PUT', SECTION)[0].body).toEqual({ log_level: 'deltaglider_proxy=info,tower_http=info' });
+  expect(http.callsTo('PUT', SECTION)[0].headers['if-match']).toBe('"v1"');
+});
+
+test('a variable that sets the log level turns its change action off and names the variable', async () => {
+  http.on('GET', '/_/api/admin/config', config({ env_overrides: [{ yaml_path: 'advanced.log_level', env: 'DGP_LOG_LEVEL', secret: false, value: 'deltaglider_proxy=warn' }] }));
+  view();
+  const action = await screen.findByRole('button', { name: 'Change Log Level…' });
+  expect(action).toBeDisabled();
+  expect(action).toHaveAccessibleDescription(/DGP_LOG_LEVEL/);
+});
+
 test('TLS: one path without the other keeps Continue off and says why after the field is touched', async () => {
   const user = userEvent.setup();
   view();

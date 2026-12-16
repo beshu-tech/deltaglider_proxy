@@ -96,8 +96,8 @@ async function formUpload(who: { key: string; secret: string }, bucket: string, 
 
 async function signIn(page: Page) {
   await page.goto(TESTER);
-  await page.getByLabel('Access key ID', { exact: true }).fill(ADMIN.key);
-  await page.getByLabel('Secret access key', { exact: true }).fill(ADMIN.secret);
+  await page.getByLabel(/^Access key ID$/i).fill(ADMIN.key);
+  await page.getByLabel(/^Secret access key$/i).fill(ADMIN.secret);
   await page.getByRole('button', { name: /^Sign in$/i }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Request Rule Tester' })).toBeVisible({ timeout: 30_000 });
 }

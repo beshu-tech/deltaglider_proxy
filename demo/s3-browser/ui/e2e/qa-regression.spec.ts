@@ -510,8 +510,8 @@ test('5. IAM: create prefix-scoped user and a group, delete the last user → bo
   await openAdmin('access/users', 'Users');
   await page.getByRole('button', { name: 'New user' }).click();
   await page.getByTestId('user-name').fill(`qa-scoped-${RUN}`);
-  await page.getByLabel('Access key ID', { exact: true }).fill(SCOPED_KEY);
-  await page.getByLabel('Secret access key', { exact: true }).fill(SCOPED_SECRET);
+  await page.getByLabel(/^Access key ID$/i).fill(SCOPED_KEY);
+  await page.getByLabel(/^Secret access key$/i).fill(SCOPED_SECRET);
   const resource = page.getByRole('combobox', { name: 'Resource pattern' });
   await resource.fill(`${BUCKET}/scoped/*`);
   // Leaving the Where field must not move Can do: its suggestion chips used
