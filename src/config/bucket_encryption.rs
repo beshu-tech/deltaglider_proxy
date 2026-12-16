@@ -482,6 +482,40 @@ impl Config {
         errors
     }
 
+    /// The apply gate of a backend's LEGACY (decrypt-only) key, like the
+    /// bucket one: it leaves only when the request confirms its id
+    /// (`X-DGP-Confirm-Key-Removal`, `config apply --confirm-key-removal`),
+    /// after the operator checked `GET /backends/<backend>/legacy-key-usage`.
+    /// A backend that leaves the config takes its keys with it and is not
+    /// judged here.
+    pub fn dropped_backend_keys(&self, old: &Config, confirmed: &[String]) -> Vec<String> {
+        let mut errors = Vec::new();
+        for backend in &old.backends {
+            let Some(site) = self.encryption_at(&EncryptionSite::Backend(backend.name.clone()))
+            else {
+                continue;
+            };
+            let before = resolve_site_keys(KeyScope::Backend(&backend.name), &backend.encryption);
+            let after = resolve_site_keys(KeyScope::Backend(&backend.name), site);
+            let Some(id) = before.legacy_id().filter(|id| {
+                after.primary_id() != Some(*id)
+                    && after.legacy_id() != Some(*id)
+                    && !confirmed.iter().any(|c| c == id)
+            }) else {
+                continue;
+            };
+            errors.push(format!(
+                "backend '{}': this change removes the legacy (decrypt-only) key id '{id}'. \
+                 Objects that still carry it would become unreadable. Check GET \
+                 /_/api/admin/backends/{}/legacy-key-usage; when it answers safe_to_clear, \
+                 send the change again with the header `X-DGP-Confirm-Key-Removal: {id}` \
+                 (`config apply --confirm-key-removal {id}`)",
+                backend.name, backend.name
+            ));
+        }
+        errors
+    }
+
     /// For the apply response: one note per configured bucket whose
     /// effective write encryption (mode and key id) changes from `old`.
     /// Existing objects keep the form they were written in; the

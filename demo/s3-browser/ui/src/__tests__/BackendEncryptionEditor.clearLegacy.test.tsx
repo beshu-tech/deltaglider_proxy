@@ -12,7 +12,7 @@ import BackendEncryptionEditor from '../components/BackendEncryptionEditor';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
-const CURRENT = { mode: 'aes256-gcm-proxy' as const, has_key: true, key_id: 'k-2026', shim_active: true };
+const CURRENT = { mode: 'aes256-gcm-proxy' as const, has_key: true, key_id: 'k-2026', shim_active: true, legacy_key_id: 'k-2025' };
 const USAGE = '/_/api/admin/backends/local-disk/legacy-key-usage';
 
 function usage(over: Record<string, unknown>) {
@@ -81,6 +81,23 @@ test('a clean scan enables the button; the confirm dialog explains the consequen
   expect(dialog).toHaveTextContent(/keep a copy of the old key/i);
   await user.click(within(dialog).getByRole('button', { name: 'Clear' }));
   await waitFor(() => expect(onClear).toHaveBeenCalledTimes(1));
+});
+
+test('a check of another key id keeps the button disabled', async () => {
+  http.on('GET', USAGE, json(usage({ legacy_key_id: 'k-2024' })));
+  await renderEditor();
+  await screen.findByRole('button', { name: 'Check again' });
+  expect(screen.getByRole('button', { name: 'Clear legacy key' })).toBeDisabled();
+});
+
+test('Clear passes the id of the current legacy key', async () => {
+  http.on('GET', USAGE, json(usage({})));
+  const onClear = await renderEditor();
+  const button = await screen.findByRole('button', { name: 'Clear legacy key' });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.setup().click(button);
+  await userEvent.setup().click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Clear' }));
+  await waitFor(() => expect(onClear).toHaveBeenCalledWith('k-2025'));
 });
 
 test('without an active shim the banner and the scan are absent', async () => {

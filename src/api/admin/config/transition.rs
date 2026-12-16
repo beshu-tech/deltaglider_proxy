@@ -561,6 +561,8 @@ pub(super) fn static_transition_gates(
     // A bucket's active key never leaves the keyring in one step (issue
     // #116): its objects would become unreadable.
     fatal.extend(new_cfg.dropped_bucket_keys(old_cfg, &inputs.key_removals, absent_buckets));
+    // The same for the legacy key of a backend.
+    fatal.extend(new_cfg.dropped_backend_keys(old_cfg, &inputs.key_removals));
     // A bucket that would store plaintext where it encrypted needs an
     // explicit confirmation (issue #116 P3).
     fatal.extend(new_cfg.unconfirmed_encryption_downgrades(old_cfg, inputs.downgrades.as_deref()));

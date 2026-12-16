@@ -593,7 +593,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
       </BoxedGroup>
       {eff && ownKey && !eff.key_env && rotateReason && <p id={notes.rotate} className="next-caption">{rotateReason}</p>}
       {eff && eff.source === 'bucket' && eff.legacy_key_id && (
-        <LegacyKeyGroup owner={`bucket ${name}`} backend={eff.backend} bucket={name} readOnly={Boolean(eff.key_env)} clear={clearLegacy} />
+        <LegacyKeyGroup owner={`bucket ${name}`} backend={eff.backend} bucket={name} legacyKeyId={eff.legacy_key_id} readOnly={Boolean(eff.key_env)} clear={clearLegacy} />
       )}
 
       {reencryptable && (

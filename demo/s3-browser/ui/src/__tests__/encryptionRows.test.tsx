@@ -54,6 +54,20 @@ describe('ConversionRow', () => {
     expect(http.callsTo('POST', START)[0].body).toEqual({ kind: 'reencrypt', params: { buckets: ['releases'], purge_plaintext_versions: true, open_window: true } });
   });
 
+  test('the delete-old-versions box is unticked on every open, also after a Resume', async () => {
+    http.on('POST', START, json({ started: [{ bucket: 'releases', job_id: 9 }], errors: [] }, 202));
+    const user = userEvent.setup();
+    row(view({ open: false, versioned: true }));
+    const resume = () => screen.getByRole('button', { name: 'Resume the conversion of releases' });
+    await user.click(resume());
+    await user.click(await screen.findByRole('checkbox', { name: /Also delete the old unencrypted versions/ }));
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(http.callsTo('POST', START)).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
+    await user.click(resume());
+    expect(await screen.findByRole('checkbox', { name: /Also delete the old unencrypted versions/ })).not.toBeChecked();
+  });
+
   test('a refusal of the job stays on the row', async () => {
     http.on('POST', START, json({ started: [], errors: [{ bucket: 'releases', error: 'releases is under maintenance' }] }, 409));
     const user = userEvent.setup();
@@ -78,8 +92,8 @@ describe('LegacyKeyGroup', () => {
   const usage = (over: Partial<LegacyKeyUsage> = {}): LegacyKeyUsage =>
     ({ legacy_key_id: 'old', complete: true, limit: 50000, buckets: ['releases'], objects_scanned: 5, references_scanned: 1, objects_under_legacy_key: 0, references_under_legacy_key: 0, errors: [], examples: [], safe_to_clear: true, ...over }) as LegacyKeyUsage;
   const USAGE = '/_/api/admin/backends/hetzner-fsn1/legacy-key-usage';
-  const group = (clear = vi.fn(async () => null as string | null), readOnly = false) =>
-    ({ clear, ...mount(<LegacyKeyGroup owner="backend hetzner-fsn1" backend="hetzner-fsn1" readOnly={readOnly} clear={clear} />) });
+  const group = (clear = vi.fn(async () => null as string | null), readOnly = false, legacyKeyId = 'old') =>
+    ({ clear, ...mount(<LegacyKeyGroup owner="backend hetzner-fsn1" backend="hetzner-fsn1" legacyKeyId={legacyKeyId} readOnly={readOnly} clear={clear} />) });
 
   test('Clear stays off until a check proves that no object needs the key', async () => {
     http.on('GET', USAGE, json(usage({ objects_under_legacy_key: 2, safe_to_clear: false })));
@@ -101,6 +115,15 @@ describe('LegacyKeyGroup', () => {
     expect(await screen.findByText(/cannot be read any more after this/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear Legacy Key' }));
     await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+  });
+
+  test('a check of another key id does not enable Clear', async () => {
+    http.on('GET', USAGE, json(usage({ legacy_key_id: 'older' })));
+    const user = userEvent.setup();
+    group();
+    await user.click(screen.getByRole('button', { name: 'Check Usage' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check Again' })).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /Clear Legacy Key/ })).toBeDisabled();
   });
 
   test('a refused clear keeps the dialog open with the reason', async () => {

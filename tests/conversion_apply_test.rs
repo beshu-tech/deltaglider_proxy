@@ -810,3 +810,72 @@ async fn a_validate_with_the_downgrade_confirmation_matches_the_apply() {
     let v: Value = confirmed.json().await.unwrap_or_default();
     assert_eq!(code, 200, "the confirmation is judged by the validate: {v}");
 }
+
+/// The legacy key of a BACKEND leaves only with the confirmation of its id,
+/// as a bucket's does: the validate and the apply both refuse without it.
+#[tokio::test]
+async fn a_backend_legacy_key_leaves_only_with_the_confirmation_of_its_id() {
+    let env = Env::new("legacyback", &[]).await;
+    let ep = env.server.endpoint();
+    for key in ["1", "2"] {
+        let body = common::default_encryption_patch(
+            &env.admin,
+            &ep,
+            json!({ "mode": "aes256-gcm-proxy", "key": key.repeat(64), "key_id": format!("k-{key}") }),
+        )
+        .await;
+        let (code, v) = env.storage(body, false).await;
+        assert_eq!(code, 200, "{v}");
+    }
+    // The backend list names the legacy key id that a removal confirms.
+    let list: serde_json::Value = env
+        .admin
+        .get(format!("{ep}/_/api/admin/backends"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let default = list["backends"]
+        .as_array()
+        .and_then(|b| b.iter().find(|b| b["name"] == "default"))
+        .expect("the default backend is listed");
+    assert_eq!(default["encryption"]["legacy_key_id"], "k-1", "{list}");
+    let clear = common::default_encryption_patch(
+        &env.admin,
+        &ep,
+        json!({ "legacy_key": null, "legacy_key_id": null }),
+    )
+    .await;
+    for validate in [true, false] {
+        let (code, v) = env.storage(clear.clone(), validate).await;
+        assert_eq!(code, 422, "validate {validate}: {v}");
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("X-DGP-Confirm-Key-Removal: k-1"),
+            "{v}"
+        );
+    }
+    let url = format!("{ep}/_/api/admin/config/section/storage");
+    let wrong = env
+        .admin
+        .put(&url)
+        .header("x-dgp-confirm-key-removal", "k-2")
+        .json(&clear)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status().as_u16(), 422, "another id does not confirm");
+    let ok = env
+        .admin
+        .put(&url)
+        .header("x-dgp-confirm-key-removal", "k-1")
+        .json(&clear)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status().as_u16(), 200, "{:?}", ok.text().await);
+}

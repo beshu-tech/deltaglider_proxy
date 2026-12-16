@@ -13,7 +13,7 @@ import BackendEncryptionEditor from '../components/BackendEncryptionEditor';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
-const CURRENT = { mode: 'aes256-gcm-proxy' as const, has_key: true, key_id: 'k-2026', shim_active: true };
+const CURRENT = { mode: 'aes256-gcm-proxy' as const, has_key: true, key_id: 'k-2026', shim_active: true, legacy_key_id: 'k-2025' };
 const USAGE = '/_/api/admin/backends/local-disk/legacy-key-usage';
 
 let http: ReturnType<typeof mockFetch>;

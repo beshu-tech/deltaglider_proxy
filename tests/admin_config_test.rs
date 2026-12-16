@@ -1829,6 +1829,39 @@ async fn config_write_surfaces_answer_as_the_golden_file() {
         .json(&json!({ "yaml": "advanced:\n  log_level: \"not==valid\"\n" }));
     record(&mut out, "doc_validate_400", r.send().await.unwrap()).await;
 
+    // A backend's legacy key leaves only with the confirmation of its id.
+    let ep = server.endpoint();
+    let k1 = "1".repeat(64);
+    let k2 = "2".repeat(64);
+    for key in [&k1, &k2] {
+        let body = common::default_encryption_patch(
+            &admin,
+            &ep,
+            json!({ "mode": "aes256-gcm-proxy", "key": key, "key_id": format!("k-{}", &key[..1]) }),
+        )
+        .await;
+        let r = admin.put(url("/section/storage")).json(&body);
+        assert!(r.send().await.unwrap().status().is_success());
+    }
+    let body = common::default_encryption_patch(
+        &admin,
+        &ep,
+        json!({ "legacy_key": null, "legacy_key_id": null }),
+    )
+    .await;
+    let r = admin.put(url("/section/storage")).json(&body);
+    record(
+        &mut out,
+        "section_backend_legacy_key_422",
+        r.send().await.unwrap(),
+    )
+    .await;
+    // The diff holds the temp path of this run: keep the stable fields.
+    out["section_backend_legacy_key_422"]["body"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diff");
+
     let got = serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap();
     let golden_path = concat!(
         env!("CARGO_MANIFEST_DIR"),

@@ -244,8 +244,10 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
 
   /** Clear Legacy Key: null when done, else the sentence that says why not. */
   const clearLegacy = async (): Promise<string | null> => {
+    const legacyId = enc.legacy_key_id;
+    if (!legacyId) return 'The proxy shows no legacy key on this backend. Reload the page';
     try {
-      const res = await applyChange(qc, (storage) => buildClearLegacySectionBody(b.name, storage), undefined);
+      const res = await applyChange(qc, (storage) => buildClearLegacySectionBody(b.name, storage), { keyRemovals: [legacyId] });
       if (!res.ok) return refusalText(res.error);
       page.report(res);
       qc.removeQueries({ queryKey: qk.backends.legacyKeyUsage(b.name) });
@@ -403,7 +405,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         </BoxedGroup>
       )}
 
-      {enc.shim_active && <LegacyKeyGroup owner={`backend ${b.name}`} backend={b.name} readOnly={Boolean(encEnv)} clear={clearLegacy} />}
+      {enc.shim_active && <LegacyKeyGroup owner={`backend ${b.name}`} backend={b.name} legacyKeyId={enc.legacy_key_id ?? ''} readOnly={Boolean(encEnv)} clear={clearLegacy} />}
 
       <BoxedGroup level={2} caption={removeReason ?? undefined} captionId={removeReasonId}>
         <ActionRow
@@ -440,6 +442,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         actionLabel="Remove Backend"
         busyLabel="Removing…"
         destructive
+        target={{ kind: 'Backend', name: b.name }}
         onCancel={() => setRemoving(false)}
         onAction={remove}
       >
@@ -450,6 +453,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         title={`Make ${b.name} the Default Backend?`}
         actionLabel="Make Default"
         destructive
+        target={{ kind: 'Backend', name: b.name }}
         onCancel={() => setAskDefault(null)}
         onAction={() => {
           setAskDefault(null);

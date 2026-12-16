@@ -119,7 +119,11 @@ export function ConversionRow({ bucket, view, backend, capability, onSessionExpi
               isPending={busy}
               aria-label={`Resume the conversion of ${bucket}`}
               aria-describedby={blocked ? note : undefined}
-              onPress={() => (ask ? setAsking(true) : void resume(false))}
+              onPress={() => {
+                if (!ask) return void resume(false);
+                setPurge(false);
+                setAsking(true);
+              }}
             >
               Resume
             </Button>
@@ -157,18 +161,21 @@ export function ConversionRow({ bucket, view, backend, capability, onSessionExpi
  * Check Usage runs the server's scan, and Clear Legacy Key is on only when
  * the scan finds nothing that still needs the key.
  */
-export function LegacyKeyGroup({ owner, backend, bucket, readOnly, clear }: {
+export function LegacyKeyGroup({ owner, backend, bucket, legacyKeyId, readOnly, clear }: {
   /** "backend hetzner-fsn1" or "bucket releases". */
   owner: string;
   backend: string;
   bucket?: string;
+  /** The legacy key id the site holds now; a check of another id does not count. */
+  legacyKeyId: string;
   readOnly: boolean;
   /** The write that drops the key: null when done, else the sentence that says why not. */
   clear: () => Promise<string | null>;
 }) {
   const usage = useLegacyKeyUsage(backend, bucket);
   const [asking, setAsking] = useState(false);
-  const u = usage.data;
+  // A cached check of an older key id says nothing about the key held now.
+  const u = usage.data?.legacy_key_id === legacyKeyId ? usage.data : undefined;
   const note = useId();
   const status = usage.isFetching
     ? 'Checking which objects still use the legacy key…'
@@ -193,7 +200,7 @@ export function LegacyKeyGroup({ owner, backend, bucket, readOnly, clear }: {
             {u && u.errors.length > 0 && <span className="kit-mono">{`Not readable: ${u.errors.join('; ')}`}</span>}
           </span>
         }
-        action={<Button isPending={usage.isFetching} onPress={() => void usage.refetch()}>{u || usage.error ? 'Check Again' : 'Check Usage'}</Button>}
+        action={<Button isPending={usage.isFetching} onPress={() => void usage.refetch()}>{usage.data || usage.error ? 'Check Again' : 'Check Usage'}</Button>}
       />
       {!readOnly && <ActionRow label="Clear Legacy Key…" destructive onPress={() => setAsking(true)} isDisabled={!u?.safe_to_clear || usage.isFetching} describedBy={note} />}
       <Dialog
@@ -202,6 +209,7 @@ export function LegacyKeyGroup({ owner, backend, bucket, readOnly, clear }: {
         actionLabel="Clear Legacy Key"
         busyLabel="Clearing…"
         destructive
+        target={bucket ? { kind: 'Bucket', name: bucket } : { kind: 'Backend', name: backend }}
         onCancel={() => setAsking(false)}
         onAction={async () => {
           const text = await clear();
@@ -209,7 +217,7 @@ export function LegacyKeyGroup({ owner, backend, bucket, readOnly, clear }: {
           return text;
         }}
       >
-        <p>{clearLegacyAsk(owner, u?.legacy_key_id)}</p>
+        <p>{clearLegacyAsk(owner, legacyKeyId)}</p>
       </Dialog>
     </BoxedGroup>
   );

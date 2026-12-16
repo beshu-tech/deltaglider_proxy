@@ -328,6 +328,8 @@ export interface BackendEncryptionSummary {
   key_id?: string;
   kms_key_id?: string;
   shim_active: boolean;
+  /** Id of the decrypt-only legacy key: the id that a removal confirms. */
+  legacy_key_id?: string;
 }
 
 /** A bucket whose conversion an apply would start (validate). */

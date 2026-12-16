@@ -396,6 +396,7 @@ export default function BucketEncryptionGroup({
         <LegacyKeyBanner
           backendName={eff.backend}
           bucket={bucket}
+          legacyKeyId={eff.legacy_key_id}
           readOnly={readOnly || !!blockedReason}
           onClearLegacy={async () => {
             await apply({ kind: 'clear-legacy' });

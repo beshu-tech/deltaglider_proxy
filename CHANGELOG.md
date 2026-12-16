@@ -51,6 +51,7 @@ Each item names the replacement. The sections below have the details.
 - `POST /_/api/admin/jobs/<rule>/kill` without a run → `?run_id=<run>` is required (`400` without it); take `run_id` from the job row. The answer field `instance_local` is gone.
 - The `origin` of a run: a delete, copy or move job that a client other than the file browser started is `api` (it was `file-browser` or `admin`), and the new values `quota`, `boot`, `config` and `unknown` name starts that read `admin`.
 - A config write that removes or renames a rule whose run is in progress was accepted → `409`. A write that edits or switches off such a rule stops its run with the status `deferred`.
+- A config write that removes the legacy (decrypt-only) key of a backend was accepted → refused (`422`) unless the request carries `X-DGP-Confirm-Key-Removal: <key id>` (`config apply --confirm-key-removal <key id>`), as for a bucket. `GET /_/api/admin/backends` shows `encryption.legacy_key_id`.
 - The bucket status field `deletes` of `GET /_/api/admin/jobs/bucket/:bucket` → `bulk` (only the jobs that the session may stop).
 - A copy or move answer with counts, `skipped_items` and per-item reasons → `202` with a job id; counts in `objects_skipped` of the job.
 - The audit actions `bulk_copy` and `bulk_move` → `bulk_copy_job_started` and `bulk_move_job_started`.

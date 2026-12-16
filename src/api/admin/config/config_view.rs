@@ -111,6 +111,9 @@ pub struct BackendEncryptionSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kms_key_id: Option<String>,
     pub shim_active: bool,
+    /// Id of the decrypt-only legacy key (the id that a removal must confirm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legacy_key_id: Option<String>,
 }
 
 impl BackendEncryptionSummary {
@@ -119,6 +122,17 @@ impl BackendEncryptionSummary {
     /// surfaced here. A `key_id` the operator left implicit is the key's
     /// fingerprint id (`fp-<hex>`), the one the engine presents.
     pub fn from_config(backend_name: &str, enc: &crate::config::BackendEncryptionConfig) -> Self {
+        let legacy_key_id =
+            crate::config::resolve_site_keys(crate::config::KeyScope::Backend(backend_name), enc)
+                .legacy_id()
+                .map(str::to_string);
+        Self {
+            legacy_key_id,
+            ..Self::without_legacy_id(backend_name, enc)
+        }
+    }
+
+    fn without_legacy_id(backend_name: &str, enc: &crate::config::BackendEncryptionConfig) -> Self {
         use crate::config::BackendEncryptionConfig as E;
         match enc {
             E::None { legacy_key, .. } => Self {
@@ -127,6 +141,7 @@ impl BackendEncryptionSummary {
                 key_id: None,
                 kms_key_id: None,
                 shim_active: legacy_key.is_some(),
+                legacy_key_id: None,
             },
             E::Aes256GcmProxy {
                 key,
@@ -150,6 +165,7 @@ impl BackendEncryptionSummary {
                     key_id: resolved_kid,
                     kms_key_id: None,
                     shim_active: legacy_key.is_some(),
+                    legacy_key_id: None,
                 }
             }
             E::SseKms {
@@ -162,6 +178,7 @@ impl BackendEncryptionSummary {
                 key_id: None,
                 kms_key_id: Some(kms_key_id.clone()),
                 shim_active: legacy_key.is_some(),
+                legacy_key_id: None,
             },
             E::SseS3 { legacy_key, .. } => Self {
                 mode: "sse-s3".into(),
@@ -169,6 +186,7 @@ impl BackendEncryptionSummary {
                 key_id: None,
                 kms_key_id: None,
                 shim_active: legacy_key.is_some(),
+                legacy_key_id: None,
             },
         }
     }

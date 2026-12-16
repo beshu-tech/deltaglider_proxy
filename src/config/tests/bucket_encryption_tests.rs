@@ -644,3 +644,50 @@ fn a_removed_plaintext_reads_fails_the_load_and_says_what_to_do() {
     assert!(!schema.to_string().contains("plaintext_reads"));
     assert_eq!(schema["title"], "BackendEncryptionConfig");
 }
+
+/// A backend whose own block holds a primary key and a decrypt-only one.
+fn backend_with_legacy() -> Config {
+    Config::from_yaml_str(&format!(
+        r#"
+storage:
+  backends:
+    - name: local-disk
+      type: filesystem
+      path: /tmp/dgp-backend-legacy
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "{KA}"
+        key_id: local-2026
+        legacy_key: "{KB}"
+        legacy_key_id: local-2025
+"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_backend_legacy_key_leaves_only_with_the_confirmation_of_its_id() {
+    let old = backend_with_legacy();
+    let mut cleared = old.clone();
+    let enc = &mut cleared.backends[0].encryption;
+    *enc.legacy_key_mut().unwrap() = None;
+    let errs = cleared.dropped_backend_keys(&old, &[]);
+    assert!(
+        errs.iter().any(|e| e.contains("backend 'local-disk'")
+            && e.contains("X-DGP-Confirm-Key-Removal: local-2025")),
+        "{errs:?}"
+    );
+    assert!(cleared
+        .dropped_backend_keys(&old, &["local-2025".to_string()])
+        .is_empty());
+    // The confirmation of another id does not count.
+    assert!(!cleared
+        .dropped_backend_keys(&old, &["local-2026".to_string()])
+        .is_empty());
+    // A change that keeps the key is not gated.
+    assert!(old.dropped_backend_keys(&old, &[]).is_empty());
+    // A backend that leaves the config takes its keys with it: no gate here.
+    let mut gone = old.clone();
+    gone.backends.clear();
+    assert!(gone.dropped_backend_keys(&old, &[]).is_empty());
+}

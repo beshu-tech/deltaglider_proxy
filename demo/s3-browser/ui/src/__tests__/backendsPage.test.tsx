@@ -85,6 +85,30 @@ test('Default Backend: one validated write of default_backend, then Saved', asyn
   expect(put?.headers['x-dgp-confirm-encryption-downgrade']).toBeUndefined();
 });
 
+test('Clear Legacy Key sends the id of the key as the key-removal confirmation', async () => {
+  const user = userEvent.setup();
+  const SECTION = '/_/api/admin/config/section/storage';
+  http.on('GET', '/_/api/admin/backends', json({
+    ...BACKENDS,
+    backends: [{ ...BACKENDS.backends[0], encryption: { ...AES, shim_active: true, legacy_key_id: 'k0' } }, BACKENDS.backends[1]],
+  }));
+  http.on('GET', '/_/api/admin/backends/main/legacy-key-usage', json({
+    backend: 'main', legacy_key_id: 'k0', buckets: [], objects_scanned: 1, objects_under_legacy_key: 0,
+    references_scanned: 0, references_under_legacy_key: 0, examples: [], errors: [], complete: true, limit: 50000, safe_to_clear: true,
+  }));
+  http.on('GET', SECTION, () => new Response(JSON.stringify(STORAGE), { status: 200, headers: { 'content-type': 'application/json', etag: '"v1"' } }));
+  http.on('PUT', SECTION, json({ ok: true, warnings: [], requires_restart: false }));
+  screenOf(<BackendDetail name="main" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Check Usage' }));
+  const clear = await screen.findByRole('button', { name: /Clear Legacy Key…/ });
+  await waitFor(() => expect(clear).toBeEnabled());
+  await user.click(clear);
+  await screen.findByText(/cannot be read any more after this/);
+  await user.click(screen.getByRole('button', { name: 'Clear Legacy Key' }));
+  await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
+  expect(http.callsTo('PUT', SECTION)[0].headers['x-dgp-confirm-key-removal']).toBe('k0');
+});
+
 test('Default Backend: a refused write puts the switch back and says why, with Retry', async () => {
   const user = userEvent.setup();
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: true, warnings: [], requires_restart: false }));

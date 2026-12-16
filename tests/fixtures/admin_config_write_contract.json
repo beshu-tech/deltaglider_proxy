@@ -146,6 +146,15 @@
     "etag": true,
     "status": 409
   },
+  "section_backend_legacy_key_422": {
+    "body": {
+      "error": "Section 'storage' refused (no state changed): config refused: backend 'default': this change removes the legacy (decrypt-only) key id 'k-1'. Objects that still carry it would become unreadable. Check GET /_/api/admin/backends/default/legacy-key-usage; when it answers safe_to_clear, send the change again with the header `X-DGP-Confirm-Key-Removal: k-1` (`config apply --confirm-key-removal k-1`)",
+      "ok": false,
+      "requires_restart": false
+    },
+    "etag": false,
+    "status": 422
+  },
   "section_key_only": {
     "body": {
       "diff": {

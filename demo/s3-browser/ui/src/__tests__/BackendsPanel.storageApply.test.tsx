@@ -13,7 +13,7 @@ const SECTION = '/_/api/admin/config/section/storage';
 const BACKEND = {
   name: 'local-disk', backend_type: 'filesystem', path: '/var/lib/dgp', endpoint: null, region: null,
   force_path_style: null, has_credentials: false,
-  encryption: { mode: 'aes256-gcm-proxy', has_key: true, key_id: 'k-2026', shim_active: true },
+  encryption: { mode: 'aes256-gcm-proxy', has_key: true, key_id: 'k-2026', shim_active: true, legacy_key_id: 'k-2025' },
 };
 
 let http: ReturnType<typeof mockFetch>;
@@ -55,6 +55,7 @@ test('clearing the legacy key moves sibling editors to the new version', async (
   expect(await screen.findByText(/Legacy key cleared on backend 'local-disk'/)).toBeInTheDocument();
   off();
   expect(http.callsTo('PUT', SECTION)[0].headers['if-match']).toBe('"v1"');
+  expect(http.callsTo('PUT', SECTION)[0].headers['x-dgp-confirm-key-removal']).toBe('k-2025');
   expect(moves).toEqual([['"v1"', '"v2"']]);
 });
 

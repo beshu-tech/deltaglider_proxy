@@ -38,11 +38,11 @@ In the admin UI:
 
 6. Open **Storage → Jobs** (`/_/admin/jobs`), and wait until every re-encrypt job shows `completed`. The rows show the progress in objects and bytes. To see only these jobs, select **Re-encrypt** in **Every kind**.
 7. Back on **Storage → Backends**, the card of `hetzner-fsn1` shows the banner **Decrypt-only shim active**. Click **Check usage**. The proxy then checks the metadata of every object on the backend, and the banner counts the objects and delta references that still carry the legacy key id. The check reads every object, so it runs only when you click the button. Click **Check again** after the jobs finish.
-8. When the check finds no such object, click **Clear legacy key**, and then click **Clear** in the dialog **Clear the legacy key?**.
+8. When the check finds no such object, click **Clear legacy key**, and then click **Clear** in the dialog **Clear the legacy key?**. The request carries the header `X-DGP-Confirm-Key-Removal: hetzner-2026-06`, which confirms the id of the key that leaves.
 
    ![The hetzner-fsn1 backend shows the legacy key banner, which reports that no object uses the legacy key id hetzner-2026-06; a box marks Clear legacy key.](/_/screenshots/rotate-clear-legacy.webp)
 
-   The button is enabled only when the check read every object and found none under the legacy key id. On a backend with more than 10000 objects, the check stops early, and the button stays disabled. In that case, send `GET /_/api/admin/backends/hetzner-fsn1/legacy-key-usage?limit=N` with a higher limit ([admin API](../reference/admin-api.md#backends)), and clear the key with a section update that sets `legacy_key: null` and `legacy_key_id: null`. After the clear, you can destroy the old key.
+   The button is enabled only when the check read every object, found none under the legacy key id, and was made for the legacy key id that the backend holds now. On a backend with more than 10000 objects, the check stops early, and the button stays disabled. In that case, send `GET /_/api/admin/backends/hetzner-fsn1/legacy-key-usage?limit=N` with a higher limit ([admin API](../reference/admin-api.md#backends)), and clear the key with a section update that sets `legacy_key: null` and `legacy_key_id: null` and carries the header `X-DGP-Confirm-Key-Removal: hetzner-2026-06`. After the clear, you can destroy the old key.
 
 While a shim is active, **Rotate key** and the **Encryption mode** list are disabled. The shim holds exactly one legacy generation, so clear it before the next rotation.
 
@@ -59,7 +59,7 @@ The steps above write the keys into the `storage` section of `deltaglider_proxy.
         legacy_key_id: hetzner-2026-06    # the id of the old key
 ```
 
-After you edit the file, restart the proxy, or apply the file with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`. The CLI expands the `${env:...}` references from your own environment before it sends the file. When every re-encrypt job shows `completed`, remove `legacy_key` and `legacy_key_id`, and apply again.
+After you edit the file, restart the proxy, or apply the file with `deltaglider_proxy config apply deltaglider_proxy.yaml --server https://s3.acme.example`. The CLI expands the `${env:...}` references from your own environment before it sends the file. When every re-encrypt job shows `completed`, remove `legacy_key` and `legacy_key_id`, and apply again with `--confirm-key-removal hetzner-2026-06`.
 
 **Several instances (`config_sync_bucket` set).** The encryption witness keeps the key of the backend the same on every instance ([How to run multiple instances](run-multiple-instances.md#change-the-encryption-of-a-bucket)). Rotate in one of two ways:
 

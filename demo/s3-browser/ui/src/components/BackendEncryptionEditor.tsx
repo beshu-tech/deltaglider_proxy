@@ -78,7 +78,7 @@ interface Props {
    * shim banner, enabled only when the server's scan finds nothing that
    * still needs the key. Resolves on success.
    */
-  onClearLegacy?: () => Promise<void>;
+  onClearLegacy?: (legacyKeyId: string) => Promise<void>;
   /** The conversions of the buckets that take this backend's setting:
    *  one status row each. */
   conversions?: ReadonlyArray<{ bucket: string; view: ConversionView }>;
@@ -341,7 +341,7 @@ export default function BackendEncryptionEditor({
         </div>
       )}
       {current.shim_active && !pending && (
-        <LegacyKeyBanner backendName={backendName} readOnly={readOnly} onClearLegacy={onClearLegacy} />
+        <LegacyKeyBanner backendName={backendName} legacyKeyId={current.legacy_key_id} readOnly={readOnly} onClearLegacy={onClearLegacy} />
       )}
 
       {/* Per-mode edit surface. Renders only when `pending` is set. */}

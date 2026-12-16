@@ -20,23 +20,27 @@ import { plainError } from '../plainError';
 export default function LegacyKeyBanner({
   backendName,
   bucket,
+  legacyKeyId,
   readOnly,
   onClearLegacy,
 }: {
   backendName: string;
   /** Scope: one bucket's own legacy key. */
   bucket?: string;
+  /** The legacy key id the site holds now; a check of another id does not count. */
+  legacyKeyId?: string;
   readOnly?: boolean;
-  onClearLegacy?: () => Promise<void>;
+  onClearLegacy?: (legacyKeyId: string) => Promise<void>;
 }) {
   // The check HEADs every object of the backend: it runs only on a click.
   const usage = useLegacyKeyUsage(backendName, bucket);
   const owner = bucket ? <>bucket <code>{bucket}</code></> : <>backend <code>{backendName}</code></>;
   const [clearing, setClearing] = useState(false);
-  const u = usage.data;
+  // A cached check of an older key id says nothing about the key held now.
+  const u = legacyKeyId !== undefined && usage.data?.legacy_key_id === legacyKeyId ? usage.data : undefined;
 
   const clear = async () => {
-    if (!onClearLegacy || !u) return;
+    if (!onClearLegacy || !u || !legacyKeyId) return;
     const ok = await confirmDialog({
       title: 'Clear the legacy key?',
       content: (
@@ -53,7 +57,7 @@ export default function LegacyKeyBanner({
     if (!ok) return;
     setClearing(true);
     try {
-      await onClearLegacy();
+      await onClearLegacy(legacyKeyId);
     } finally {
       setClearing(false);
     }
@@ -94,7 +98,7 @@ export default function LegacyKeyBanner({
           )}
           <Space wrap>
             <Button size="small" onClick={() => void usage.refetch()} loading={usage.isFetching}>
-              {u || usage.error ? 'Check again' : 'Check usage'}
+              {u || usage.error || usage.data ? 'Check again' : 'Check usage'}
             </Button>
             {onClearLegacy && !readOnly && (
               <Button

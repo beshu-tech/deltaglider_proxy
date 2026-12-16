@@ -464,10 +464,10 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
   };
 
   /** Drop a backend's decrypt-only legacy key (the shim banner's action). */
-  const handleClearLegacy = async (backendName: string): Promise<void> => {
+  const handleClearLegacy = async (backendName: string, legacyKeyId: string): Promise<void> => {
     try {
       const { body: storage, version } = await getSectionVersioned<StorageSectionBackends>('storage');
-      const result = await applySection(qc, 'storage', buildClearLegacySectionBody(backendName, storage), version);
+      const result = await applySection(qc, 'storage', buildClearLegacySectionBody(backendName, storage), version, { keyRemovals: [legacyKeyId] });
       if (!result.ok) {
         setSaveResult({ ok: false, message: result.error || 'Failed to clear the legacy key' });
         return;
@@ -721,7 +721,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
                 backendName={b.name}
                 current={b.encryption}
                 onApply={(patch) => handleEncryptionApply(b.name, b.encryption.mode, patch)}
-                onClearLegacy={() => handleClearLegacy(b.name)}
+                onClearLegacy={(id) => handleClearLegacy(b.name, id)}
                 conversions={backendConversions[b.name]}
                 readOnly={!!encryptionEnv(b)}
                 usage={backendBucketCountText(encryptionCounts[b.name])}
