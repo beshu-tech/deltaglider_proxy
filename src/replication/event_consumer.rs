@@ -3193,6 +3193,86 @@ storage:
         .await;
     }
 
+    /// D1 S2b: a maintenance job that arms the destination while an event
+    /// copy still waits for its object lock (before any write) cuts the
+    /// copy at once. The drain does not wait for the lock, nothing is
+    /// written, and the event is held.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_event_copy_that_waits_is_cut_when_a_job_arms() {
+        let mut f = fixture(false).await;
+        f.put("k.bin").await;
+        f.fake.clear();
+        let held = f
+            .engine
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "k.bin",
+                crate::types::WriteOrigin::Client,
+            )
+            .await;
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
+        {
+            let mut drain = std::pin::pin!(f.drain_gated(None, &gate));
+            let counted = crate::test_wait::until("the copy is counted and waits", || {
+                gate.inflight_writes("dst") > 0
+            });
+            tokio::select! {
+                () = &mut drain => panic!("the drain ended while its lock was held"),
+                () = counted => {}
+            }
+            gate.set_busy("dst");
+            // The lock stays held: only the arm can end the drain.
+            tokio::time::timeout(std::time::Duration::from_secs(30), drain)
+                .await
+                .expect("an armed job waited for a copy that waits for its lock");
+        }
+        drop(held);
+        assert_eq!(f.cursor().await, 0, "the event is held for a retry");
+        assert_eq!(
+            f.count(|r| r.starts_with("PUT") || r.starts_with("COPY") || r.starts_with("DELETE")),
+            0,
+            "a cut copy wrote: {:?}",
+            f.fake.requests()
+        );
+        assert!(f.engine.head("dst", "k.bin").await.is_err(), "no object");
+        assert_eq!(gate.inflight_writes("dst"), 0, "the count is released");
+    }
+
+    /// D1 S2b: a job that arms while the commit of an event copy runs does
+    /// not cut it. The copy ends for the drain, the commit task keeps the
+    /// count to its end, and the object lands whole.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_event_copy_that_commits_is_not_cut_when_a_job_arms() {
+        let mut f = fixture(false).await;
+        f.put("k.bin").await;
+        f.fake.stall("PUT", "dst/");
+        f.fake.stall("COPY", "dst/");
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
+        let fake = f.fake.clone();
+        {
+            let mut drain = std::pin::pin!(f.drain_gated(None, &gate));
+            tokio::select! {
+                () = &mut drain => panic!("the drain ended before its commit was held"),
+                () = fake.until_stalled(&["PUT", "COPY"], "dst/") => {}
+            }
+            gate.set_busy("dst");
+            tokio::time::timeout(std::time::Duration::from_secs(30), drain)
+                .await
+                .expect("an armed job held the drain of a copy past its cut");
+        }
+        assert!(
+            gate.inflight_writes("dst") > 0,
+            "the commit that still runs is still counted"
+        );
+        fake.release_stalls();
+        crate::test_wait::until("the count ended with the commit", || {
+            gate.inflight_writes("dst") == 0
+        })
+        .await;
+        assert!(f.engine.head("dst", "k.bin").await.is_ok(), "landed whole");
+    }
+
     /// Mirror deletes work at level critical: an event DELETE is admitted as
     /// a write that frees space and goes through, while an event COPY of the
     /// same drain is refused for the full disk. The copy event is SKIPPED, not

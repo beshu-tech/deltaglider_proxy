@@ -126,6 +126,9 @@ pub struct ObjectWriteGuard {
     /// of it ([`Self::commit_flag`]) lives wherever the guard's holder
     /// needs to know, even from a task the write spawned.
     committed: Arc<std::sync::atomic::AtomicBool>,
+    /// Set before the first backend write of this guard's store
+    /// ([`Self::begin_commit`]). From then on the store must end whole.
+    committing: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Proof that the key under an [`ObjectWriteGuard`] passed the write gate of
@@ -183,6 +186,19 @@ impl ObjectWriteGuard {
     /// committed.
     pub(crate) fn commit_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
         self.committed.clone()
+    }
+
+    /// A handle on the flag that [`Self::begin_commit`] sets.
+    pub(crate) fn committing_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.committing.clone()
+    }
+
+    /// The engine: the store under this guard is about to send its first
+    /// backend write. A task that holds [`Self::committing_flag`] stops a
+    /// store that did not get here, and lets one that did run to its end.
+    pub(super) fn begin_commit(&self) {
+        self.committing
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// The engine: a write under this guard just committed.
@@ -345,6 +361,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             origin,
             checked: None,
             committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            committing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 

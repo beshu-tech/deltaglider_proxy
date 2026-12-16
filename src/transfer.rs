@@ -250,6 +250,86 @@ where
     }
 }
 
+/// A store that runs in its own task, so the backend write that it sends
+/// cannot outlive the count and the lock that its caller drops: a client
+/// CompleteMultipartUpload (`complete_multipart_upload`). Until the store
+/// raises `committing` (its first backend write), a dropped caller stops
+/// it (the join, the delta encode), as a dropped request must. From then
+/// on it runs to its end, bookkeeping included, and the task holds
+/// `count` until then. The task polls the store alone, so the flag
+/// cannot change between the check and the stop.
+///
+/// The output is `None` only when the caller was dropped (nobody reads it).
+pub(crate) fn cancellable_until_commit<T>(
+    count: Arc<crate::maintenance::gate::CommitCount>,
+    committing: Arc<std::sync::atomic::AtomicBool>,
+    store: futures::future::BoxFuture<'static, T>,
+) -> CommitUnit<T>
+where
+    T: Send + 'static,
+{
+    let (cut, cut_rx) = tokio::sync::oneshot::channel::<()>();
+    let context = crate::deltaglider::spool::capture_context();
+    let task = tokio::spawn(async move {
+        let _count = count;
+        crate::deltaglider::spool::in_context(context, async move {
+            let mut store = store;
+            let mut cut_rx = cut_rx;
+            let mut cut_seen = false;
+            loop {
+                tokio::select! {
+                    biased;
+                    out = &mut store => return Some(out),
+                    _ = &mut cut_rx, if !cut_seen => {
+                        cut_seen = true;
+                        if !committing.load(std::sync::atomic::Ordering::SeqCst) {
+                            return None;
+                        }
+                    }
+                }
+            }
+        })
+        .await
+    });
+    CommitUnit {
+        task,
+        cut: Some(cut),
+    }
+}
+
+/// The caller's end of [`cancellable_until_commit`]. Dropping it asks the
+/// task to stop, if it has not begun to commit.
+pub(crate) struct CommitUnit<T> {
+    task: tokio::task::JoinHandle<Option<T>>,
+    cut: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl<T> std::future::Future for CommitUnit<T> {
+    type Output = Option<T>;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<T>> {
+        match std::pin::Pin::new(&mut self.task).poll(cx) {
+            std::task::Poll::Pending => std::task::Poll::Pending,
+            std::task::Poll::Ready(Ok(out)) => std::task::Poll::Ready(out),
+            std::task::Poll::Ready(Err(e)) if e.is_panic() => {
+                std::panic::resume_unwind(e.into_panic())
+            }
+            std::task::Poll::Ready(Err(_)) => std::task::Poll::Ready(None),
+        }
+    }
+}
+
+impl<T> Drop for CommitUnit<T> {
+    fn drop(&mut self) {
+        if let Some(cut) = self.cut.take() {
+            let _ = cut.send(());
+        }
+    }
+}
+
 /// [`detached_commit`] for a writer that holds no maintenance count and
 /// need not outlive its caller (a test): runs `commit` inline with its ticket.
 #[cfg(test)]
@@ -279,24 +359,35 @@ pub(crate) mod admitted {
     use crate::transfer::{CopyError, ObjectTransferOutcome, ObjectTransferRequest};
     use std::sync::Arc;
 
-    /// Bound one copy by `timeout` (`None`: unbounded). An admitted copy
-    /// keeps its bucket counted, so a maintenance job that arms meanwhile
-    /// defers until it ends and clients get 503 on that bucket: the
-    /// timeout bounds that wait. A copy cut at it is a transient failure
-    /// (retried later: the event is held, the run records it), never a
-    /// partial object (the store commits only a whole body).
+    /// Bound one copy by `timeout` (`None`: unbounded) and by its admission:
+    /// a maintenance job that arms a bucket of `permit` cuts the copy at
+    /// once ([`Admitted::cut`]), so a drain waits for the commit that
+    /// already runs, never for the reads and the encode before it. A copy
+    /// cut at either is a transient failure (retried later: the event is
+    /// held, the run records it), never a partial object: the commit runs
+    /// in its own task that holds the count ([`crate::transfer::detached_commit`]).
     pub(crate) async fn bounded(
         timeout: Option<std::time::Duration>,
+        permit: &crate::maintenance::gate::Admitted,
         copy: impl std::future::Future<Output = Result<ObjectTransferOutcome, CopyError>>,
     ) -> Result<ObjectTransferOutcome, CopyError> {
-        match timeout {
-            Some(t) => tokio::time::timeout(t, copy).await.unwrap_or_else(|_| {
-                Err(CopyError::new(
-                    crate::transfer::CopyClass::Transient,
-                    format!("object copy timed out after {}s", t.as_secs()),
-                ))
-            }),
-            None => copy.await,
+        let timer = async {
+            match timeout {
+                Some(t) => {
+                    tokio::time::sleep(t).await;
+                    format!("object copy timed out after {}s", t.as_secs())
+                }
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            done = copy => done,
+            () = permit.cut() => Err(CopyError::new(
+                crate::transfer::CopyClass::Transient,
+                "object copy cut: a maintenance job armed on its bucket".to_string(),
+            )),
+            why = timer => Err(CopyError::new(crate::transfer::CopyClass::Transient, why)),
         }
     }
 
@@ -309,6 +400,7 @@ pub(crate) mod admitted {
     ) -> Result<ObjectTransferOutcome, CopyError> {
         bounded(
             timeout,
+            request.permit,
             crate::transfer::copy_object_known(engine, request, source, destination_prior),
         )
         .await
@@ -322,6 +414,7 @@ pub(crate) mod admitted {
     ) -> Result<ObjectTransferOutcome, CopyError> {
         bounded(
             timeout,
+            request.permit,
             crate::transfer::copy_object_from(engine, request, source),
         )
         .await
@@ -334,6 +427,7 @@ pub(crate) mod admitted {
     ) -> Result<ObjectTransferOutcome, CopyError> {
         bounded(
             timeout,
+            request.permit,
             crate::transfer::copy_object_with_retries(engine, request),
         )
         .await
@@ -2421,7 +2515,11 @@ mod tests {
         // Virtual time: with no cut, the outer limit ends the test, not a hang.
         let err = tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            admitted::bounded(Some(timeout), std::future::pending()),
+            admitted::bounded(
+                Some(timeout),
+                &crate::maintenance::gate::Admitted::for_test(),
+                std::future::pending(),
+            ),
         )
         .await
         .expect("the copy was never cut")
@@ -4328,7 +4426,8 @@ mod multipart_abort_tests {
                     .await,
             );
             let copy = stream_copy_passthrough(&engine, &lock, req, &meta);
-            let _ = admitted::bounded(None, copy).await;
+            let _ = admitted::bounded(None, &crate::maintenance::gate::Admitted::for_test(), copy)
+                .await;
         });
         crate::test_wait::until("the copy reached its Complete request", || {
             spy.completes_started.load(Ordering::SeqCst) > 0

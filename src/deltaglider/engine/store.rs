@@ -1482,6 +1482,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             put.content_type.clone(),
         );
         let cache_key = self.cache_key(put.bucket, put.deltaspace_id);
+        put.lock.begin_commit();
         match put.body {
             PutBody::Buffered(data) => {
                 xnode
@@ -1573,6 +1574,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         );
         metadata.set_user_metadata(put.user_metadata.clone());
         metadata.multipart_etag = put.multipart_etag.clone();
+        put.lock.begin_commit();
         xnode
             .put_delta(
                 &*self.storage,
@@ -1639,6 +1641,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             source,
         } = write;
         let filename = metadata.original_name.clone();
+        lock.begin_commit();
         match source {
             PassthroughSource::Bytes(data) => {
                 self.storage
@@ -2054,6 +2057,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         metadata.multipart_etag = Some(multipart_etag);
 
         let paths: Vec<PathBuf> = parts.iter().map(|p| p.path.clone()).collect();
+        lock.begin_commit();
         self.storage
             .put_passthrough_parts(
                 bucket,

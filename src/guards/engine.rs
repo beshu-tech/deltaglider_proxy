@@ -692,3 +692,67 @@ fn spawned_request_tasks_carry_the_request_clock() {
         offenders.join("\n")
     );
 }
+
+/// The backend writes that make an object (a store's commit).
+const COMMIT_WRITES: [&str; 6] = [
+    "put_passthrough",
+    "put_passthrough_file",
+    "put_passthrough_parts",
+    "put_delta",
+    "put_reference",
+    "put_reference_from_file",
+];
+
+/// Problems of the commit points of the store pipeline: a fn of
+/// `engine/store.rs` that sends a [`COMMIT_WRITES`] request must call
+/// `begin_commit` first, outside a closure. A Complete runs in a task that a
+/// dropped request stops only before that call (`cancellable_until_commit`);
+/// a write that skips it can land after the task stopped and its locks ended.
+/// `exempt` names a fn with the reason (it holds no object write).
+fn commit_points_without_begin_commit(
+    src: &crate::source_scan::ast::Source,
+    exempt: &[&str],
+) -> Vec<String> {
+    let mut fns: Vec<&str> = src
+        .prod
+        .calls
+        .iter()
+        .filter(|c| COMMIT_WRITES.iter().any(|w| c.named(w)))
+        .map(|c| src.fn_name(c.func))
+        .collect();
+    fns.sort_unstable();
+    fns.dedup();
+    fns.into_iter()
+        .filter(|f| !exempt.contains(f))
+        .flat_map(|f| {
+            src.gate_problems(f, "begin_commit", |c| {
+                COMMIT_WRITES.iter().any(|w| c.named(w))
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn every_commit_point_of_the_store_begins_its_commit() {
+    // The restamp (a heal job) writes the bytes that the reference holds, for no object.
+    const EXEMPT: [&str; 1] = ["restamp_reference"];
+    let src = crate::source_scan::ast::src()
+        .iter()
+        .find(|s| s.rel == "src/deltaglider/engine/store.rs")
+        .expect("store.rs is scanned");
+    let found = commit_points_without_begin_commit(src, &EXEMPT);
+    assert!(found.is_empty(), "{found:#?}");
+    let fixture = crate::source_scan::ast::parse(
+        "src/x.rs",
+        "async fn ok(l: &L, s: &S) { l.begin_commit(); s.put_delta(1).await; } \
+         async fn late(l: &L, s: &S) { s.put_delta(1).await; l.begin_commit(); } \
+         async fn closure(l: &L, s: &S) { let f = || l.begin_commit(); s.put_reference(1).await; } \
+         async fn absent(s: &S) { s.put_passthrough_parts(1).await; } \
+         async fn reads(s: &S) { s.get(1).await; }",
+    );
+    let caught = commit_points_without_begin_commit(&fixture, &[]);
+    assert_eq!(caught.len(), 3, "{caught:#?}");
+    assert!(caught.iter().any(|c| c.contains("late")), "{caught:#?}");
+    assert!(caught.iter().any(|c| c.contains("closure")), "{caught:#?}");
+    assert!(caught.iter().any(|c| c.contains("absent")), "{caught:#?}");
+}

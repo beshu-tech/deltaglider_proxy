@@ -61,6 +61,8 @@ pub(crate) struct FakeS3 {
     delays: parking_lot::Mutex<HashMap<String, u64>>,
     /// Milliseconds an object PUT waits AFTER it committed, before it answers.
     answer_delay_ms: std::sync::atomic::AtomicU64,
+    /// An object PUT answers 500 AFTER it committed ([`FakeS3::set_put_answer_fails`]).
+    answer_fails: std::sync::atomic::AtomicBool,
     /// Requests in flight per operation, and the peak: a test can see
     /// whether a client sends requests concurrently.
     in_flight: parking_lot::Mutex<HashMap<String, (usize, usize)>>,
@@ -147,6 +149,13 @@ impl FakeS3 {
     pub(crate) fn set_put_answer_delay_ms(&self, ms: u64) {
         self.answer_delay_ms
             .store(ms, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Make every object PUT answer `500` after it committed: the client
+    /// sees a failure for an object that is stored.
+    pub(crate) fn set_put_answer_fails(&self, fails: bool) {
+        self.answer_fails
+            .store(fails, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Make every request of operation `op` take `ms` milliseconds.
@@ -1084,6 +1093,15 @@ pub(crate) async fn start() -> (String, Arc<FakeS3>) {
                                 if wait > 0 {
                                     tokio::time::sleep(std::time::Duration::from_millis(wait))
                                         .await;
+                                }
+                                if f.answer_fails.load(std::sync::atomic::Ordering::SeqCst) {
+                                    return (
+                                        StatusCode::INTERNAL_SERVER_ERROR,
+                                        HeaderMap::new(),
+                                        b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error>\
+                                          <Code>InternalError</Code><Message>after commit</Message></Error>"
+                                            .to_vec(),
+                                    );
                                 }
                                 (StatusCode::OK, h, Vec::new())
                             }

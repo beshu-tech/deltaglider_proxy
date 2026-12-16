@@ -310,35 +310,52 @@ pub(super) async fn complete_multipart_upload(
                 input.upload_id.clone(),
             );
             let parts = requested_parts.clone();
-            // The store is a write of the bucket until its body ends, also
-            // after the 200 went out: the maintenance drain waits for it.
-            let gate_write = svc.state.write_gate.begin_body_write(&input.bucket);
-            // The response body polls this work, outside the request task.
-            let scope = crate::deltaglider::spool::current_scope();
-            let work = crate::deltaglider::spool::scoped_in(scope, async move {
-                let _gate_write = gate_write;
-                let result = run_multipart_completion(
-                    &write_lock,
-                    state,
-                    bucket,
-                    key,
-                    upload_id,
-                    parts,
-                    stores_whole,
-                )
-                .await
-                .map_err(s3s::S3Error::from);
-                // The store ran: its failure is the upload's, whoever asks
-                // (the refusals that depend on the owner's headers or
-                // principal were judged before it, above). A joiner gets the
-                // real answer, not "ended before it finished" (`owner_gone`
-                // is for a store that did not run to its end).
-                match &result {
-                    Ok((etag, _)) => publisher.publish(Ok(etag.clone())),
-                    Err(e) => publisher.publish(Err(crate::multipart::CompletionFailure::of(e))),
-                }
-                result.map(|(etag, stored)| (etag, Some(stored)))
-            });
+            // The store runs in its own task (`cancellable_until_commit`):
+            // a dropped connection stops it until its first backend write,
+            // and from then on it ends whole, holding the write count and
+            // the key lock to its end, also after the 200 went out.
+            let count = std::sync::Arc::new(crate::maintenance::gate::CommitCount::of_body_write(
+                svc.state.write_gate.begin_body_write(&input.bucket),
+            ));
+            let committing = write_lock.committing_flag();
+            let unit = crate::transfer::cancellable_until_commit(
+                count,
+                committing,
+                Box::pin(async move {
+                    let result = run_multipart_completion(
+                        &write_lock,
+                        state,
+                        bucket,
+                        key,
+                        upload_id,
+                        parts,
+                        stores_whole,
+                    )
+                    .await
+                    .map_err(s3s::S3Error::from);
+                    // The store ran: its failure is the upload's, whoever
+                    // asks (the refusals that depend on the owner's headers
+                    // or principal were judged before it, above). A joiner
+                    // gets the real answer, not "ended before it finished"
+                    // (`owner_gone` is for a store that did not run to its
+                    // end).
+                    match &result {
+                        Ok((etag, _)) => publisher.publish(Ok(etag.clone())),
+                        Err(e) => {
+                            publisher.publish(Err(crate::multipart::CompletionFailure::of(e)))
+                        }
+                    }
+                    result.map(|(etag, stored)| (etag, Some(stored)))
+                }),
+            );
+            let work = async move {
+                unit.await.unwrap_or_else(|| {
+                    Err(s3s::S3Error::with_message(
+                        s3s::S3ErrorCode::InternalError,
+                        "the completion ended before it finished",
+                    ))
+                })
+            };
             answer_in_time(
                 after,
                 work,
@@ -656,6 +673,9 @@ pub(super) async fn run_multipart_completion(
     let completing = state
         .multipart
         .completing_guard(&upload_id, &etag, committed.clone());
+    // Test seam: the parts are assembled (checked, guarded), no store ran.
+    #[cfg(test)]
+    hold_before_store::wait(&upload_id).await;
     let store = async {
         if stores_whole {
             engine
@@ -712,6 +732,42 @@ pub(super) async fn run_multipart_completion(
     )
     .await;
     Ok((etag, result))
+}
+
+/// Test seam: hold `run_multipart_completion` after its parts are assembled
+/// and before its store starts, for the uploads that name themselves here.
+#[cfg(test)]
+pub(super) mod hold_before_store {
+    use std::sync::Arc;
+
+    pub(in crate::s3_adapter_s3s) struct Hold {
+        pub reached: std::sync::atomic::AtomicBool,
+        pub go: tokio::sync::Semaphore,
+    }
+
+    static HELD: parking_lot::Mutex<Vec<(String, Arc<Hold>)>> = parking_lot::Mutex::new(Vec::new());
+
+    pub(in crate::s3_adapter_s3s) fn arm(upload_id: &str) -> Arc<Hold> {
+        let hold = Arc::new(Hold {
+            reached: false.into(),
+            go: tokio::sync::Semaphore::new(0),
+        });
+        HELD.lock().push((upload_id.to_string(), hold.clone()));
+        hold
+    }
+
+    pub(super) async fn wait(upload_id: &str) {
+        let hold = HELD
+            .lock()
+            .iter()
+            .find(|(id, _)| id == upload_id)
+            .map(|(_, h)| h.clone());
+        if let Some(hold) = hold {
+            hold.reached
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = hold.go.acquire().await;
+        }
+    }
 }
 
 /// Test seam: panic in `run_multipart_completion` right after its store
@@ -1243,27 +1299,154 @@ mod multipart_cost_tests {
         assert_eq!(*late.code(), s3s::S3ErrorCode::PreconditionFailed);
     }
 
-    /// A CompleteMultipartUpload whose request is gone (client disconnect,
-    /// request timeout) stops: its store is dropped, no write of the bucket
-    /// stays in flight, and the upload is Open again for a retry.
-    #[tokio::test]
-    async fn a_cut_completion_stops_and_leaves_the_upload_open() {
-        let (engine, fake) = crate::deltaglider::s3_engine().await;
-        let state = AppState::for_tests(engine);
-        let svc = service(state.clone());
+    /// One part of `key`'s new upload: the upload id and the part's ETag.
+    async fn one_part(
+        state: &Arc<AppState>,
+        svc: &DeltaGliderS3Service,
+        key: &str,
+        bytes: Vec<u8>,
+    ) -> (String, s3s::dto::ETag) {
         let id = state
             .multipart
-            .create("b", "a/photo.jpg", None, Default::default())
+            .create("b", key, None, Default::default())
             .unwrap();
-        let etag = upload_part(&svc, request(part(&id, 1)))
+        let input = s3s::dto::UploadPartInput::builder()
+            .bucket("b".into())
+            .key(key.into())
+            .upload_id(id.clone())
+            .part_number(1)
+            .body(Some(s3s::dto::StreamingBlob::from(s3s::Body::from(bytes))))
+            .build()
+            .unwrap();
+        let etag = upload_part(svc, request(input))
             .await
             .unwrap()
             .output
             .e_tag
             .unwrap();
+        (id, etag)
+    }
+
+    fn complete_of(
+        key: &str,
+        id: &str,
+        etag: &s3s::dto::ETag,
+        create_only: bool,
+    ) -> s3s::dto::CompleteMultipartUploadInput {
+        let mut input = complete_input(id, etag, create_only);
+        input.key = key.into();
+        input
+    }
+
+    fn puts_of(fake: &crate::storage::fake_s3::FakeS3, key: &str) -> usize {
+        let prefix = format!("PUT /b/{key}");
+        fake.requests()
+            .iter()
+            .filter(|r| r.starts_with(&prefix))
+            .count()
+    }
+
+    /// A state with a jobs DB, to read the events of the commits.
+    async fn state_with_events() -> (Arc<AppState>, Arc<crate::storage::fake_s3::FakeS3>) {
+        let (engine, fake) = crate::deltaglider::s3_engine().await;
+        let mut state = AppState::for_tests(engine);
+        Arc::get_mut(&mut state).unwrap().jobs_db = Some(Arc::new(tokio::sync::Mutex::new(
+            crate::config_db::JobsDb::in_memory("test").unwrap(),
+        )));
+        (state, fake)
+    }
+
+    async fn events_of(state: &Arc<AppState>) -> i64 {
+        let db = state.jobs_db.as_ref().unwrap();
+        crate::event_outbox::flush_appends(db).await;
+        db.lock().await.event_outbox_count(None).unwrap()
+    }
+
+    /// D3, cut stage 1: the parts are assembled and guarded, no backend
+    /// write was sent. A request that is gone stops the store, releases the
+    /// count and the key lock, and leaves the upload Open for a retry.
+    #[tokio::test]
+    async fn a_cut_before_the_store_stops_and_leaves_the_upload_open() {
+        let (engine, fake) = crate::deltaglider::s3_engine().await;
+        let state = AppState::for_tests(engine);
+        let svc = service(state.clone());
+        let (id, etag) = one_part(&state, &svc, "a/photo.jpg", vec![1u8; 1024]).await;
+        let hold = hold_before_store::arm(&id);
         let input = complete_input(&id, &etag, false);
-        // Cut while the object's PUT is in flight.
-        fake.set_delay_ms("PUT", 2_000);
+        tokio::select! {
+            biased;
+            _ = complete_multipart_upload(&svc, request(input.clone())) => panic!("answered"),
+            () = eventually("the store waits before its first write", || {
+                hold.reached.load(std::sync::atomic::Ordering::SeqCst)
+            }) => {}
+        }
+        eventually("the cut store released its count", || {
+            state.write_gate.inflight_writes("b") == 0
+        })
+        .await;
+        assert_eq!(puts_of(&fake, "a/photo.jpg"), 0, "a cut store wrote");
+        assert!(state.engine.load().head("b", "a/photo.jpg").await.is_err());
+        assert_eq!(state.multipart.count_uploads(), 1, "the upload is Open");
+        hold.go.add_permits(1);
+        complete_multipart_upload(&svc, request(input))
+            .await
+            .expect("the retry of a cut Complete completes");
+        assert!(state.engine.load().head("b", "a/photo.jpg").await.is_ok());
+    }
+
+    /// D3, cut stage 2: the delta store reads the reference (its fence) and
+    /// has sent no write of the object. A cut stops it; the upload stays Open.
+    #[tokio::test]
+    async fn a_cut_during_the_delta_store_before_its_write_stops_and_leaves_the_upload_open() {
+        let (state, fake) = state_with_events().await;
+        let svc = service(state.clone());
+        let body = |seed: u8| -> Vec<u8> {
+            (0..64 * 1024u32)
+                .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8 ^ seed)
+                .collect()
+        };
+        let (id1, etag1) = one_part(&state, &svc, "a/app.zip", body(0)).await;
+        complete_multipart_upload(&svc, request(complete_of("a/app.zip", &id1, &etag1, false)))
+            .await
+            .expect("the first version stores");
+        let (id2, etag2) = one_part(&state, &svc, "a/app2.zip", body(0)).await;
+        fake.stall("HEAD", "reference.bin");
+        let input = complete_of("a/app2.zip", &id2, &etag2, false);
+        let cut = tokio::select! {
+            biased;
+            _ = complete_multipart_upload(&svc, request(input.clone())) => false,
+            () = fake.until_stalled(&["HEAD"], "reference.bin") => true,
+        };
+        assert!(
+            cut,
+            "the store did not reach the reference fence: {:?} {:?}",
+            fake.requests(),
+            state.engine.load().head("b", "a/app2.zip").await
+        );
+        eventually("the cut store released its count", || {
+            state.write_gate.inflight_writes("b") == 0
+        })
+        .await;
+        fake.release_stalls();
+        assert_eq!(puts_of(&fake, "a/app2.zip"), 0, "a cut encode wrote");
+        assert!(state.engine.load().head("b", "a/app2.zip").await.is_err());
+        assert_eq!(state.multipart.count_uploads(), 1, "the upload is Open");
+        complete_multipart_upload(&svc, request(input))
+            .await
+            .expect("the retry of a cut Complete completes");
+    }
+
+    /// D3, cut stage 3: the backend write is in flight. A request that is
+    /// gone does not stop it: the task holds the count and the key lock to
+    /// the write's end, the object lands whole, the upload finishes, the
+    /// event is queued, and the retry gets the success with no second write.
+    #[tokio::test]
+    async fn a_cut_during_the_backend_commit_lets_it_end_whole() {
+        let (state, fake) = state_with_events().await;
+        let svc = service(state.clone());
+        let (id, etag) = one_part(&state, &svc, "a/photo.jpg", vec![1u8; 1024]).await;
+        let input = complete_input(&id, &etag, true);
+        fake.set_delay_ms("PUT", 1_000);
         let cut = fake
             .cut_at(
                 complete_multipart_upload(&svc, request(input.clone())),
@@ -1271,73 +1454,52 @@ mod multipart_cost_tests {
             )
             .await;
         assert!(cut, "the store ended before the request was cut");
-        assert_eq!(state.write_gate.inflight_writes("b"), 0);
         assert!(
-            state.engine.load().head("b", "a/photo.jpg").await.is_err(),
-            "a cut request stored the object"
+            state.write_gate.inflight_writes("b") > 0,
+            "the write that still runs is not counted"
         );
-        // The retry completes the same upload.
+        eventually("the commit ended", || {
+            state.write_gate.inflight_writes("b") == 0
+        })
+        .await;
+        assert_eq!(fake.stored_count("b/a/photo.jpg"), 1, "landed whole");
+        assert_eq!(state.multipart.count_uploads(), 0, "the upload finished");
+        assert_eq!(events_of(&state).await, 1, "the commit's event");
         fake.set_delay_ms("PUT", 0);
-        complete_multipart_upload(&svc, request(input))
+        let retry = complete_multipart_upload(&svc, request(input))
             .await
-            .expect("the retry of a cut Complete completes");
-        assert!(state.engine.load().head("b", "a/photo.jpg").await.is_ok());
+            .expect("the retry gets the success");
+        assert!(retry.output.e_tag.is_some());
+        assert_eq!(puts_of(&fake, "a/photo.jpg"), 1, "the retry wrote nothing");
     }
 
-    /// A drop after the backend committed the object and before the answer:
-    /// the retry (also with `If-None-Match: *`) finds its own object and
-    /// confirms it, with the event of a normal commit, and PUTs nothing.
+    /// D3, cut stage 4: the object is stored and the answer is not back. The
+    /// bookkeeping (the upload, the event) still runs, and a retry that
+    /// comes while it runs joins it.
     #[tokio::test]
-    async fn a_retry_confirms_the_object_that_a_cut_try_landed() {
-        let (engine, fake) = crate::deltaglider::s3_engine().await;
-        let mut state = AppState::for_tests(engine);
-        Arc::get_mut(&mut state).unwrap().jobs_db = Some(Arc::new(tokio::sync::Mutex::new(
-            crate::config_db::JobsDb::in_memory("test").unwrap(),
-        )));
+    async fn a_cut_after_the_commit_still_finishes_the_bookkeeping() {
+        let (state, fake) = state_with_events().await;
         let svc = service(state.clone());
-        let id = state
-            .multipart
-            .create("b", "a/photo.jpg", None, Default::default())
-            .unwrap();
-        let etag = upload_part(&svc, request(part(&id, 1)))
-            .await
-            .unwrap()
-            .output
-            .e_tag
-            .unwrap();
+        let (id, etag) = one_part(&state, &svc, "a/photo.jpg", vec![1u8; 1024]).await;
         let first = complete_input(&id, &etag, true);
-        fake.set_put_answer_delay_ms(60_000);
-        let landed = async {
-            while fake.stored_count("b/a/photo.jpg") == 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
-        };
+        fake.set_put_answer_delay_ms(500);
         tokio::select! {
             biased;
-            _ = landed => {}
+            () = eventually("the object landed", || fake.stored_count("b/a/photo.jpg") == 1) => {}
             _ = complete_multipart_upload(&svc, request(first.clone())) => panic!("answered"),
         }
-        // The cut dropped the first try: the object is stored, the upload is Open.
-        assert_eq!(state.multipart.count_uploads(), 1);
-        fake.set_put_answer_delay_ms(0);
-        let puts = || {
-            fake.requests()
-                .iter()
-                .filter(|r| r.starts_with("PUT /b/a/photo.jpg"))
-                .count()
-        };
-        assert_eq!(puts(), 1);
-
+        // The retry meets the commit that is still running.
         let retry = complete_multipart_upload(&svc, request(first))
             .await
-            .expect("create-only retry finds its own object");
+            .expect("a create-only retry gets its own object");
         assert!(retry.output.e_tag.is_some());
-        assert_eq!(puts(), 1, "the retry stored nothing");
-        assert_eq!(state.multipart.count_uploads(), 0, "the upload is finished");
-        let db = state.jobs_db.as_ref().unwrap();
-        crate::event_outbox::flush_appends(db).await;
-        assert_eq!(db.lock().await.event_outbox_count(None).unwrap(), 1);
-        // The upload id is stored on the object and hidden from the client.
+        eventually("the commit ended", || {
+            state.write_gate.inflight_writes("b") == 0
+        })
+        .await;
+        assert_eq!(puts_of(&fake, "a/photo.jpg"), 1, "the retry stored nothing");
+        assert_eq!(state.multipart.count_uploads(), 0, "the upload finished");
+        assert_eq!(events_of(&state).await, 1);
         let meta = state.engine.load().head("b", "a/photo.jpg").await.unwrap();
         assert_eq!(
             meta.user_metadata
@@ -1346,7 +1508,38 @@ mod multipart_cost_tests {
         );
         let shown = response_metadata_map(&meta, Reader::of_principal(None));
         assert!(!shown.keys().any(|k| k.contains("upload-id")), "{shown:?}");
-        // A second retry hits the tombstone.
+    }
+
+    /// The backend stored the object and its answer was a failure: the
+    /// store rolled the upload back to Open. The retry (also with
+    /// `If-None-Match: *`) finds its own object and confirms it, with the
+    /// event of a normal commit, and PUTs nothing.
+    #[tokio::test]
+    async fn a_retry_confirms_the_object_that_a_failed_answer_left() {
+        let (state, fake) = state_with_events().await;
+        let svc = service(state.clone());
+        let (id, etag) = one_part(&state, &svc, "a/photo.jpg", vec![1u8; 1024]).await;
+        let first = complete_input(&id, &etag, true);
+        fake.set_put_answer_fails(true);
+        complete_multipart_upload(&svc, request(first.clone()))
+            .await
+            .expect_err("the answer of the backend was a failure");
+        fake.set_put_answer_fails(false);
+        assert_eq!(fake.stored_count("b/a/photo.jpg"), 1, "the object landed");
+        assert_eq!(state.multipart.count_uploads(), 1, "the upload is Open");
+        let puts = puts_of(&fake, "a/photo.jpg");
+
+        let retry = complete_multipart_upload(&svc, request(first))
+            .await
+            .expect("create-only retry finds its own object");
+        assert!(retry.output.e_tag.is_some());
+        assert_eq!(
+            puts_of(&fake, "a/photo.jpg"),
+            puts,
+            "the retry stored nothing"
+        );
+        assert_eq!(state.multipart.count_uploads(), 0, "the upload is finished");
+        assert_eq!(events_of(&state).await, 1);
         complete_multipart_upload(&svc, request(complete_input(&id, &etag, false)))
             .await
             .expect("the tombstone answers");
@@ -1405,18 +1598,14 @@ mod multipart_cost_tests {
                     .await
                     .unwrap();
             }
-            // U2: same parts, first try cut at its PUT, then a create-only retry.
+            // U2: same parts, first try failed at its PUT, then a create-only retry.
             let (id2, etag2) = new_upload().await;
-            fake.set_delay_ms("PUT", 5_000);
-            let cut = fake
-                .cut_at(
-                    complete_multipart_upload(&svc, request(complete_input(&id2, &etag2, false))),
-                    |r| r.starts_with("PUT /b/a/photo.jpg"),
-                )
-                .await;
-            assert!(cut);
+            fake.fail("PUT", "a/photo.jpg", 500, "InternalError", u32::MAX);
+            complete_multipart_upload(&svc, request(complete_input(&id2, &etag2, false)))
+                .await
+                .expect_err("the PUT of the first try failed");
+            fake.clear_faults();
             assert!(state.multipart.store_was_tried(&id2));
-            fake.set_delay_ms("PUT", 0);
             let retry =
                 complete_multipart_upload(&svc, request(complete_input(&id2, &etag2, true)))
                     .await

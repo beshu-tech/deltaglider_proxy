@@ -92,6 +92,9 @@ pub struct WriteGate {
     /// ([`WriteGate::mark_disk_deferred`]) and clears it before the job
     /// runs again ([`WriteGate::clear_disk_deferred`]).
     disk_deferred: DashMap<i64, i64>,
+    /// Woken when the busy set changes: a background copy waits on it to
+    /// learn that a job armed its bucket ([`Admitted::cut`]).
+    armed: tokio::sync::Notify,
 }
 
 /// Pure: the run-level verdict of one refusal ([`WriteGate::run_blocked`]).
@@ -137,6 +140,7 @@ impl Default for WriteGate {
             health_refusal: std::sync::OnceLock::new(),
             busy_job: ArcSwap::from_pointee(HashMap::new()),
             disk_deferred: DashMap::new(),
+            armed: tokio::sync::Notify::new(),
         }
     }
 }
@@ -363,6 +367,7 @@ impl WriteGate {
             .retain(|id, _| arms.iter().any(|a| a.job_id == *id));
         self.busy.store(Arc::new(busy_set(&arms, &unwinding)));
         self.busy_job.store(Arc::new(busy_jobs(&arms, &unwinding)));
+        self.armed.notify_waiters();
     }
 
     /// Does the gate hold a bucket for this job now? A re-encrypt whose
@@ -441,6 +446,7 @@ impl WriteGate {
         let mut next = HashMap::clone(&self.busy.load());
         next.insert(bucket.to_ascii_lowercase(), "reencrypt".to_string());
         self.busy.store(Arc::new(next));
+        self.armed.notify_waiters();
     }
 
     /// Test-only: a re-encrypt of `bucket` that WAITS FOR DISK SPACE holds
@@ -608,6 +614,13 @@ impl CommitCount {
         Self { _guards: vec![] }
     }
 
+    /// The count of one body write ([`WriteGate::begin_body_write`]).
+    pub fn of_body_write(guard: WriteGuard) -> Self {
+        Self {
+            _guards: vec![guard],
+        }
+    }
+
     /// Does it hold a background (maintenance) write count?
     pub fn is_background(&self) -> bool {
         self._guards.iter().any(|g| g.background)
@@ -687,6 +700,41 @@ impl Admitted {
                 .map(WriteGuard::another)
                 .collect(),
         }
+    }
+
+    /// Has a maintenance job armed a bucket of this admission since it was
+    /// made? The admission passed the gate, so a bucket that the gate holds
+    /// now (for the kind of this write) was armed after it. An admission with
+    /// no counted bucket (a job hold, a page, a test) is never cut.
+    pub fn is_cut(&self) -> bool {
+        let Some(gate) = self.gate() else {
+            return false;
+        };
+        self.targets
+            .iter()
+            .any(|(bucket, kind)| gate.is_busy_for(bucket, *kind))
+    }
+
+    /// Resolves when [`Self::is_cut`] holds; never for an admission that
+    /// cannot be cut. A copy races its prepare phase against it
+    /// (`transfer::admitted::bounded`).
+    pub async fn cut(&self) {
+        let Some(gate) = self.gate() else {
+            return std::future::pending().await;
+        };
+        loop {
+            // Armed before the check: an arm in between wakes this wait.
+            let armed = gate.armed.notified();
+            if self.is_cut() {
+                return;
+            }
+            armed.await;
+        }
+    }
+
+    /// The gate that counts this admission, when one does.
+    fn gate(&self) -> Option<&Arc<WriteGate>> {
+        self.guards.iter().flatten().map(|g| &g.gate).next()
     }
 
     /// The count that a commit of a background admission's write holds to
@@ -1586,6 +1634,40 @@ mod tests {
             admit_stores(Some(&Arc::new(g)), &["full"]),
             Err(r) if r.is_disk()
         ));
+    }
+
+    /// D1 S2b: an arm after the admission cuts a store of its bucket, and a
+    /// write that frees space only when a job waits for disk. An admission
+    /// with no count is never cut.
+    #[tokio::test]
+    async fn a_job_that_arms_cuts_the_admissions_of_its_bucket() {
+        let gate = Arc::new(WriteGate::default());
+        let store = admit_stores(Some(&gate), &["b"]).unwrap();
+        let frees = admit_all(Some(&gate), &["b"]).unwrap();
+        let other = admit_stores(Some(&gate), &["other"]).unwrap();
+        let none = Admitted::for_test();
+        for a in [&store, &frees, &other, &none] {
+            assert!(!a.is_cut(), "nothing is armed");
+        }
+        let wait = async { store.cut().await };
+        let mut wait = std::pin::pin!(wait);
+        assert!(
+            futures::FutureExt::now_or_never(wait.as_mut()).is_none(),
+            "a wait before the arm"
+        );
+        gate.set_busy("b");
+        tokio::time::timeout(std::time::Duration::from_secs(10), wait)
+            .await
+            .expect("the arm did not wake the wait");
+        assert!(store.is_cut() && frees.is_cut());
+        assert!(!other.is_cut() && !none.is_cut());
+        // A job that waits for disk lets a write that frees space pass.
+        let disk = Arc::new(WriteGate::default());
+        let store = admit_stores(Some(&disk), &["b"]).unwrap();
+        let frees = admit_all(Some(&disk), &["b"]).unwrap();
+        disk.hold_for_disk("b");
+        assert!(store.is_cut(), "a store waits for the disk");
+        assert!(!frees.is_cut(), "a delete frees space");
     }
 
     fn arm(job_id: i64, key: &str, kind: &str) -> GateArm {

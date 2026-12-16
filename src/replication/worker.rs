@@ -807,16 +807,7 @@ async fn copy_one_object(
         // The walk bounds the copy itself (below, with its stall seam).
         crate::transfer::admitted::copy_from(None, engine, transfer, src_meta).await
     };
-    let copy_result = match object_timeout {
-        Some(timeout) => match tokio::time::timeout(timeout, copy_fut).await {
-            Ok(r) => r,
-            Err(_elapsed) => Err(crate::transfer::CopyError::new(
-                crate::transfer::CopyClass::Transient,
-                format!("object copy timed out after {}s", timeout.as_secs()),
-            )),
-        },
-        None => copy_fut.await,
-    };
+    let copy_result = crate::transfer::admitted::bounded(object_timeout, admitted, copy_fut).await;
 
     match copy_result {
         Ok(outcome) => {
