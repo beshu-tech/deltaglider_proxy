@@ -24,7 +24,7 @@ test('texts that point at the backup name the System page', () => {
     expect(src(f), f).not.toMatch(/Avatar menu|use Backup →|Full Backup/);
   }
   expect(src('components/CopySectionYamlButton.tsx')).toContain('System → System');
-  expect(src('components/IamSourceBanner.tsx')).toMatch(/download a backup[\s\S]*System page/);
+  expect(src('iamSourceView.ts')).toMatch(/download a backup[\s\S]*System page/);
   expect(src('components/RecoveryPanel.tsx')).toContain('Download backup');
 });
 

@@ -29,7 +29,6 @@ import { Button } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
 import type { MenuEntry } from '../kit/logic';
 import { MenuButton } from '../kit/Menu';
-import { Banner } from '../kit/Shell';
 import { LoadingState, Placeholder } from '../kit/StatePage';
 import { useToast } from '../kit/toastContext';
 import { failureText } from './errorText';
@@ -51,6 +50,7 @@ import {
   testResultText,
   updateProviderPatch,
 } from './externalAuthView';
+import { IamReadOnlyBanner } from './IamReadOnlyBanner';
 import { leafCaption, settingsHref } from './settingsNav';
 import { usePageWrites } from './useSettingWrite';
 import { fieldSentence } from './usersView';
@@ -103,12 +103,9 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       <p className="next-caption">{leafCaption('access/external-auth')}</p>
     </header>
   );
-  const banner =
-    iamMode === 'declarative' ? (
-      <Banner>Read-only: the YAML configuration owns the providers and mapping rules</Banner>
-    ) : loadError ? (
-      <Banner>{`Read-only: the IAM mode did not load. ${fieldSentence(loadError)}`}</Banner>
-    ) : null;
+  const banner = (
+    <IamReadOnlyBanner subject="the providers and mapping rules" resource="OAuth providers + mapping rules" iamMode={iamMode} loadError={loadError} />
+  );
 
   if (providers.isLoading || rules.isLoading || identities.isLoading || groups.isLoading) {
     return <LoadingState label="Loading the external authentication settings" heading="External Authentication" />;

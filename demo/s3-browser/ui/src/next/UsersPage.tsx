@@ -339,7 +339,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 
   return (
     <>
-      <IamReadOnlyBanner subject="users" declarative={iamMode === 'declarative'} loadError={loadError} />
+      <IamReadOnlyBanner subject="users" iamMode={iamMode} loadError={loadError} />
       <header className="next-pagehead">
         <div className="next-viewhead">
           <h1 className="next-title" tabIndex={-1}>Users</h1>
@@ -655,7 +655,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const created = sqliteUtc(user.created_at);
   return (
     <>
-      <IamReadOnlyBanner subject="users" declarative={iamMode === 'declarative'} loadError={loadError} />
+      <IamReadOnlyBanner subject="users" iamMode={iamMode} loadError={loadError} />
       <WriteBanner page={page} />
       <header className="next-pagehead">
         <PathBar crumbs={[{ label: 'Users', href: LIST_HREF }, { label: user.name, href: userHref(user.name) }]} />

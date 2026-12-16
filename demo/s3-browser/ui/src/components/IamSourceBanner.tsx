@@ -9,6 +9,7 @@ import { DatabaseOutlined, FileTextOutlined } from '@ant-design/icons';
 import type { IamMode } from '../adminApi';
 import { useNavigation } from '../NavigationContext';
 import { buildViewUrl } from '../urlState';
+import { iamSourceNote } from '../iamSourceView';
 
 interface Props {
   iamMode: IamMode | undefined;
@@ -21,16 +22,10 @@ interface Props {
 export default function IamSourceBanner({ iamMode, loadError, resource }: Props) {
   const colors = useColors();
   const { navigate } = useNavigation();
-  // Mode unknown and still loading: say nothing rather than guess.
-  if (!iamMode && !loadError) return null;
-  const isDeclarative = iamMode === 'declarative';
-  const accent = loadError ? colors.ACCENT_RED : isDeclarative ? colors.ACCENT_AMBER : colors.ACCENT_BLUE;
-
-  const text = loadError
-    ? `Read-only — could not load the IAM mode, so editing ${resource} is off until it loads. ${loadError}`
-    : isDeclarative
-    ? `Read-only — your YAML config owns ${resource}. Edit it and apply to make changes.`
-    : `${capitalise(resource)} live in the encrypted database, not YAML. To export them, download a backup on the`;
+  const note = iamSourceNote(iamMode, loadError, resource);
+  if (!note) return null;
+  const isDeclarative = note.kind === 'declarative';
+  const accent = note.kind === 'load-error' ? colors.ACCENT_RED : isDeclarative ? colors.ACCENT_AMBER : colors.ACCENT_BLUE;
   const systemHref = buildViewUrl('admin', 'system');
 
   return (
@@ -55,8 +50,8 @@ export default function IamSourceBanner({ iamMode, loadError, resource }: Props)
         {isDeclarative ? <FileTextOutlined /> : <DatabaseOutlined />}
       </span>
       <span>
-        {text}
-        {!loadError && !isDeclarative && (
+        {note.text}
+        {note.kind === 'gui' && (
           <>
             {' '}
             <a
@@ -69,24 +64,20 @@ export default function IamSourceBanner({ iamMode, loadError, resource }: Props)
                 navigate(systemHref);
               }}
             >
-              System page
+              {note.linkLabel}
             </a>
             .
           </>
         )}{' '}
-        {!loadError && (
+        {note.kind !== 'load-error' && (
           <code
             title="YAML key controlling where IAM state lives"
             style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: colors.TEXT_MUTED }}
           >
-            access.iam_mode: {isDeclarative ? 'declarative' : 'gui'}
+            {note.chip}
           </code>
         )}
       </span>
     </div>
   );
-}
-
-function capitalise(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }

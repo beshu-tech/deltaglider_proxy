@@ -215,7 +215,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
 
   return (
     <>
-      <IamReadOnlyBanner subject="groups" declarative={iamMode === 'declarative'} loadError={loadError} />
+      <IamReadOnlyBanner subject="groups" iamMode={iamMode} loadError={loadError} />
       <header className="next-pagehead">
         <div className="next-viewhead">
           <h1 className="next-title" tabIndex={-1}>Groups</h1>
@@ -436,7 +436,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const created = sqliteUtc(group.created_at);
   return (
     <>
-      <IamReadOnlyBanner subject="groups" declarative={iamMode === 'declarative'} loadError={loadError} />
+      <IamReadOnlyBanner subject="groups" iamMode={iamMode} loadError={loadError} />
       <WriteBanner page={page} />
       <header className="next-pagehead">
         <PathBar crumbs={[{ label: 'Groups', href: LIST_HREF }, { label: group.name, href: groupHref(group.name) }]} />

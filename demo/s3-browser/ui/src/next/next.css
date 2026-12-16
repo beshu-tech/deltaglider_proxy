@@ -570,7 +570,7 @@
   flex-direction: column;
   gap: 12px;
   margin: 0;
-  padding: 12px 16px 12px 36px;
+  padding: 12px 16px 12px 32px;
 }
 .next-steps p {
   margin: 4px 0 0;
@@ -583,4 +583,8 @@
 .next-steps__note {
   color: var(--kit-text-secondary);
   font-size: 12px;
+}
+.next-iamsource code {
+  font-family: var(--kit-font-mono);
+  font-size: 11px;
 }
