@@ -18,9 +18,6 @@ yanked = "warn"
 # so the gate still fails on any NEW/unlisted advisory (the whole point of
 # un-masking `cargo deny`). Re-audit on every dependency bump.
 ignore = [
-    # rustls-pemfile unmaintained (repo archived Aug 2025); thin wrapper pulled
-    # transitively by axum-server, no safe upgrade published yet.
-    "RUSTSEC-2025-0134",
     # chrono unmaintained (2026-09). No fix exists; s3s 0.14 and iam-rs use it
     # in their public APIs, so it stays until both move to jiff or time.
     "RUSTSEC-2026-0543",

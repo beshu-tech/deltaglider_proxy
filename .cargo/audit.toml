@@ -1,6 +1,2 @@
 [advisories]
-ignore = [
-    # rustls-pemfile 2.2.0 (unmaintained): transitive from reqwest/aws-sdk TLS stack.
-    # Upstream needs to migrate to rustls-pki-types PemObject.
-    "RUSTSEC-2025-0134",
-]
+ignore = []
