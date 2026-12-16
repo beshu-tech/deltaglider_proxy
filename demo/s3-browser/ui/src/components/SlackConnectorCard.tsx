@@ -18,9 +18,8 @@ import FormField from './FormField';
 import { SlackSetupGuideDrawer } from './SlackSetupGuide';
 import { SPACE } from './shared-styles';
 import MaskedSecretInput from './MaskedSecretInput';
-import type { DestinationRow, SlackConnect } from './webhookDeliveryPayload';
-
-type SlackMode = SlackConnect;
+import { slackPreview, type SlackMode, type SlackPreview } from '../slackView';
+import type { DestinationRow } from './webhookDeliveryPayload';
 
 interface Props {
   row: DestinationRow;
@@ -145,8 +144,6 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
     </div>
   );
 
-  const sample = { bucket: row.bucket.trim() || 'releases', key: `${row.prefix}firmware/fw-2.4.1.tar` };
-  const channel = mode === 'webhook' ? 'webhook channel' : fmtChannel(row.channel) || '#your-channel';
   const sideColumn = (
     <div
       style={{
@@ -171,11 +168,8 @@ export default function SlackConnectorCard({ row, update, yamlBase, inputRadius,
           Live preview: what lands in the channel
         </div>
         <SlackMessagePreview
-          row={row}
           colors={colors}
-          sampleBucket={sample.bucket}
-          sampleKey={sample.key}
-          channels={[channel]}
+          preview={slackPreview({ connect: mode, username: row.username, channel: row.channel, events: row.events, bucket: row.bucket, prefix: row.prefix })}
         />
       </div>
     </div>
@@ -239,49 +233,14 @@ function SetupHelpCard({
   );
 }
 
-/** Display a channel as `#name` / `C0123…` (prefix-aware), like Slack shows it. */
-function fmtChannel(c: string): string {
-  const t = c.trim();
-  if (!t) return '';
-  return t.startsWith('#') || t.startsWith('C') ? t : `#${t}`;
-}
-
 // ─────────────────────────────────────────────────────────────────────────
 // Live faux-Slack preview — rendered purely client-side from current settings.
 // ─────────────────────────────────────────────────────────────────────────
 
-function SlackMessagePreview({
-  row,
-  colors,
-  sampleBucket,
-  sampleKey,
-  channels,
-}: {
-  row: DestinationRow;
-  colors: ReturnType<typeof useColors>;
-  sampleBucket: string;
-  sampleKey: string;
-  /** Resolved channel label(s) for the sample. Empty = posts nowhere. */
-  channels: string[];
-}) {
+function SlackMessagePreview({ colors, preview }: { colors: ReturnType<typeof useColors>; preview: SlackPreview }) {
   // Slack's surfaces are always light; render a fixed light card so the preview
   // reads as "this is what Slack shows", independent of the admin theme.
-  const appName =
-    row.slackConnect === 'webhook' && row.username.trim() ? row.username.trim() : 'DeltaGlider';
-  const kind = row.events[0] ?? 'ObjectCreated';
-  const channelLabel =
-    channels.length === 0 ? '(not posted)' : channels.join(', ');
-
-  const verb =
-    kind === 'ObjectDeleted'
-      ? 'Deleted'
-      : kind === 'ObjectCopied' || kind === 'ReplicationObjectCopied'
-        ? 'Copied'
-        : kind === 'LifecycleExpired'
-          ? 'Expired'
-          : kind === 'LifecycleTransitioned'
-            ? 'Transitioned'
-            : 'New object';
+  const { appName, verb, posts: channelLabel, bucket: sampleBucket, key: sampleKey, detail } = preview;
 
   return (
     <div
@@ -352,7 +311,7 @@ function SlackMessagePreview({
               {sampleKey}
             </code>
           </div>
-          <div style={{ color: '#616061', fontSize: 12, marginTop: 2 }}>2.4 MiB · application/gzip</div>
+          <div style={{ color: '#616061', fontSize: 12, marginTop: 2 }}>{detail}</div>
         </div>
       </div>
     </div>

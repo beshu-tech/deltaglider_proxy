@@ -3,6 +3,7 @@
 import { EMPTY_FORM, EVENT_KINDS, type EventDeliveryWire, type EventDestinationWire } from '../components/webhookDeliveryPayload';
 import { durationSeconds } from '../components/jobs/humanDuration';
 import { globError } from '../components/jobs/lifecycleText';
+import type { SlackMode } from '../slackView';
 import { needsAllowLocal } from './outboundAddress';
 import { fieldSentence } from './usersView';
 
@@ -124,7 +125,7 @@ export function maskedUrl(raw: string | undefined): string {
   }
 }
 
-type SlackConnect = 'webhook' | 'bot';
+type SlackConnect = SlackMode;
 const slackConnectOf = (d: Destination): SlackConnect => (d.type === 'slack' && !(d.url ?? '').trim() && ((d.channel ?? '').trim() || (d.bot_token ?? '').trim()) ? 'bot' : 'webhook');
 
 /** Where a destination posts, in words a list may show. */

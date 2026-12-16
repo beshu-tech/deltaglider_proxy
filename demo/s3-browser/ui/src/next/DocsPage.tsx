@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, RouterProvider } from 'react-aria-components';
 import '../kit/kit.css';
 import './next.css';
@@ -21,13 +21,13 @@ import { SidebarTree } from '../kit/SidebarTree';
 import { toObjectsUrl } from '../objectsUrl';
 import { rememberInterface, withoutNextFlag } from '../nextUi';
 import { themedShotSrc } from '../docsMarkdown';
-import { useCopyToClipboard } from '../useCopyToClipboard';
 import { useIsNarrow } from '../useIsNarrow';
 import { useTheme } from '../ThemeContext';
 import { buildBrowserUrl } from '../urlState';
 import { SETTINGS_HOME } from './settingsNav';
 import { docHref, docsPaletteSections, docsTreeGroups } from './docsView';
 import { useOpenGoTo } from './frameContext';
+import { useCopy } from './useObjectActions';
 
 interface Props {
   /** The doc in the URL (/_/docs/<id>); none = the index. */
@@ -100,7 +100,17 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
   const [searching, setSearching] = useState(false);
   const [about, setAbout] = useState(false);
   const openGoTo = useOpenGoTo();
-  const { copy, copied } = useCopyToClipboard();
+  const copy = useCopy();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(t);
+  }, [copied]);
+  // A stable function: a new one on each scroll step would render the whole article again.
+  const latestCopy = useRef(copy);
+  latestCopy.current = copy;
+  const copyCode = useCallback((text: string) => latestCopy.current(text, 'Code copied'), []);
   const openDoc = useCallback((id: string) => {
     setDrawerOpen(false);
     navigate(docHref(id));
@@ -160,15 +170,12 @@ export default function DocsPage({ docId, navigate, canAdmin, onShowShortcuts, o
         doc={selectedDoc}
         onDocLink={v.handleDocLink}
         onAnchor={v.scrollToHeading}
+        copyCode={copyCode}
         inlineToc={!wide && headings.length > 2 ? <InlineToc headings={headings} onPick={v.scrollToHeading} /> : null}
         actions={
           <Button
             variant="normal"
-            onPress={() => void copy(selectedDoc.content, {
-              successMessage: 'Page copied as Markdown',
-              fallbackFilename: selectedDoc.filename.slice(selectedDoc.filename.lastIndexOf('/') + 1),
-              fallbackMimeType: 'text/markdown',
-            })}
+            onPress={() => void copy(selectedDoc.content, 'Page copied as Markdown').then((ok) => ok && setCopied(true))}
           >
             {copied ? 'Copied' : 'Copy Page'}
           </Button>

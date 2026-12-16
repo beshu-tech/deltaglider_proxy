@@ -47,10 +47,10 @@ function RowText({ title, subtitle }: { title: ReactNode; subtitle?: ReactNode }
   );
 }
 
-/** A row that opens another view: the whole row is the link, a chevron ends it (`leaves`: the leave mark). */
-export function LinkRow({ href, title, subtitle, value, leaves }: { href: string; title: ReactNode; subtitle?: ReactNode; value?: ReactNode; leaves?: string }) {
+/** A row that opens another view: the whole row is the link, a chevron ends it (`leaves`: the leave mark; `external`: a new tab). */
+export function LinkRow({ href, title, subtitle, value, leaves, external }: { href: string; title: ReactNode; subtitle?: ReactNode; value?: ReactNode; leaves?: string; external?: boolean }) {
   return (
-    <Link href={href} className="kit-row kit-row--link">
+    <Link href={href} className="kit-row kit-row--link" {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
       <RowText title={title} subtitle={subtitle} />
       {value !== undefined && <span className="kit-row__value">{value}</span>}
       <span className="kit-row__chevron">{leaves === undefined ? <Icon name="next" /> : <LeaveMark note={leaves} />}</span>

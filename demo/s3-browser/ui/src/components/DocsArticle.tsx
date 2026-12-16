@@ -142,9 +142,14 @@ function nodeToText(node: ReactNode): string {
 }
 
 /** A fenced code block with a copy button (the website has the same). */
-function CodeBlock({ children, ...props }: React.HTMLAttributes<HTMLPreElement>) {
+function CodeBlock({ children, copyCode, ...props }: React.HTMLAttributes<HTMLPreElement> & { copyCode: (text: string) => Promise<boolean> }) {
   const ref = useRef<HTMLPreElement>(null);
-  const { copy, copied } = useCopyToClipboard();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(t);
+  }, [copied]);
   return (
     <div className="docs-pre-wrap">
       <pre ref={ref} {...props}>{children}</pre>
@@ -153,7 +158,7 @@ function CodeBlock({ children, ...props }: React.HTMLAttributes<HTMLPreElement>)
         className={`docs-copy-btn${copied ? ' is-copied' : ''}`}
         aria-label="Copy the code to the clipboard"
         title="Copy the code"
-        onClick={() => { void copy(ref.current?.innerText ?? '', { successMessage: 'Code copied' }); }}
+        onClick={() => { void copyCode(ref.current?.innerText ?? '').then((ok) => ok && setCopied(true)); }}
       >
         {copied ? <CheckOutlined aria-hidden="true" /> : <CopyOutlined aria-hidden="true" />}
         <span>{copied ? 'Copied' : 'Copy'}</span>
@@ -170,13 +175,17 @@ interface ArticleProps {
   onAnchor: (id: string) => void;
   /** Folds in under the title (a phone's "On this page"). */
   inlineToc: ReactNode;
+  /** Copies a code block and says so; the interface's own toast. Default: the classic one. */
+  copyCode?: (text: string) => Promise<boolean>;
   /** Above the text, at the end of the line (Copy page). */
   actions?: ReactNode;
 }
 
 /** One doc as an article: the markdown, its diagrams, tables, shots and links. Both interfaces render it. */
-export default function DocsArticle({ doc, onDocLink, onAnchor, inlineToc, actions }: ArticleProps) {
+export default function DocsArticle({ doc, onDocLink, onAnchor, inlineToc, copyCode, actions }: ArticleProps) {
   const { isDark } = useTheme();
+  const { copy: classicCopy } = useCopyToClipboard();
+  const copy = useMemo(() => copyCode ?? ((text: string) => classicCopy(text, { successMessage: 'Code copied' })), [copyCode, classicCopy]);
   const markdownComponents = useMemo<Components>(() => ({
     a: ({ href, children, node: _node, ...props }) => {
       const target = href ? classifyDocHref(href) : null;
@@ -199,7 +208,7 @@ export default function DocsArticle({ doc, onDocLink, onAnchor, inlineToc, actio
       }
       return <a {...props} href={href}>{children}</a>;
     },
-    pre: ({ node: _node, ...props }) => <CodeBlock {...props} />,
+    pre: ({ node: _node, ...props }) => <CodeBlock {...props} copyCode={copy} />,
     // Tables scroll inside their own box, so a wide one never widens the page.
     // A long table gets a filter box.
     table: ({ node: _node, ...props }) => (
@@ -244,7 +253,7 @@ export default function DocsArticle({ doc, onDocLink, onAnchor, inlineToc, actio
       }
       return <p {...props}>{children}</p>;
     },
-  }), [onDocLink, onAnchor, inlineToc, isDark]);
+  }), [onDocLink, onAnchor, inlineToc, isDark, copy]);
 
   return (
     <article className="docs-content" style={{ flex: 1, minWidth: 0 }}>

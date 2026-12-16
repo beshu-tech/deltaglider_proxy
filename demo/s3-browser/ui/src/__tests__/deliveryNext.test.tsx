@@ -399,3 +399,21 @@ test('an Add whose name another admin took in the meantime says so and keeps the
   expect(within(dialog).getByRole('button', { name: 'Add Destination' })).toBeDisabled();
   expect(puts()).toHaveLength(1);
 });
+
+test('a Slack destination shows the sample message and the setup steps of its way of posting', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Add Destination…' }));
+  const add = await screen.findByRole('dialog', { name: 'Add Destination' });
+  await user.click(within(add).getByRole('radio', { name: /Slack/ }));
+  await user.type(within(add).getByRole('textbox', { name: 'Sender Name' }), 'Release bot');
+  expect(within(add).getByText('What Lands in the Channel')).toBeInTheDocument();
+  expect(within(add).getByText('Release bot')).toBeInTheDocument();
+  await user.click(within(add).getByRole('button', { name: 'Setup Steps' }));
+  expect(within(add).getByText('Add a webhook to a channel')).toBeInTheDocument();
+  expect(within(add).queryByText('Add bot token scopes')).toBeNull();
+  await user.click(within(add).getByRole('radio', { name: /Bot token/ }));
+  expect(within(add).getByText('Add bot token scopes')).toBeInTheDocument();
+  expect(within(add).getByRole('button', { name: 'Copy chat:write.public' })).toBeInTheDocument();
+  expect(within(add).getByRole('link', { name: /Open the Slack App Builder/ }).getAttribute('href')).toBe('https://api.slack.com/apps?new_app=1');
+});

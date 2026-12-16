@@ -30,6 +30,8 @@ import {
 } from './deliveryView';
 import { failureText } from './errorText';
 import { fieldSentence } from './usersView';
+import { slackPreview } from '../slackView';
+import { SlackGuide, SlackPreviewRows } from './SlackGuide';
 
 /** The effect of a save, shown before it. */
 function EffectNote({ id, effect }: { id: string; effect: Effect | null }) {
@@ -212,6 +214,8 @@ export function DestinationDialog({ held, ctx, save, onClose, onSessionExpired }
               />
             </BoxedGroup>
           )}
+          <SlackPreviewRows preview={slackPreview({ connect: form.slackConnect, username: form.username, channel: form.channel, events: form.events, bucket: form.bucket, prefix: form.prefix })} />
+          <SlackGuide mode={form.slackConnect} />
         </>
       )}
       <section className="kit-group">

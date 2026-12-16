@@ -13,6 +13,7 @@
  * header rename, a type change or a new URL leaves a masked secret with no saved value to follow it: the form asks for
  * the value again.
  */
+import type { SlackMode } from '../slackView';
 
 const REDACTED_SENTINEL = '__redacted__';
 
@@ -28,7 +29,7 @@ export const EVENT_KINDS = [
 
 export type DestinationType = 'webhook' | 'slack';
 /** UI-only: how a Slack destination posts (the wire derives it from `url` vs `channel`). */
-export type SlackConnect = 'webhook' | 'bot';
+type SlackConnect = SlackMode;
 
 interface ObjectSelectorWire {
   bucket?: string;

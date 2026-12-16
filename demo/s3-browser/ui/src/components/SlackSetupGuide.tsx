@@ -18,12 +18,11 @@ import { Button, Drawer, Typography } from 'antd';
 import { CheckOutlined, CopyOutlined, SlackOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import { useCopyToClipboard } from '../useCopyToClipboard';
+import { richParts, SLACK_APPS_URL, SLACK_GUIDE, SLACK_GUIDE_INTRO, type SlackMode } from '../slackView';
 
 const { Text } = Typography;
 
-const SLACK_APPS_URL = 'https://api.slack.com/apps?new_app=1';
-
-type Mode = 'webhook' | 'bot';
+type Mode = SlackMode;
 
 /**
  * Roomy slide-in guide. The parent owns `open`/`onClose` (UI-only local state)
@@ -67,10 +66,9 @@ export function SlackSetupGuideDrawer({
       styles={{ body: { padding: '24px 24px 32px' } }}
     >
       <Text style={{ fontSize: 13, color: c.TEXT_MUTED, display: 'block', marginBottom: 24, lineHeight: 1.6 }}>
-        One-time, ~2 minutes. No OAuth callback — you create the app in Slack and paste a
-        credential back here. Nothing needs to reach this proxy.
+        {SLACK_GUIDE_INTRO}
       </Text>
-      {mode === 'webhook' ? <WebhookFlow c={c} /> : <BotFlow c={c} />}
+      <Flow mode={mode} c={c} />
     </Drawer>
   );
 }
@@ -267,136 +265,100 @@ function Toggle({ on = true }: { on?: boolean }) {
 
 // ── The two flows ────────────────────────────────────────────────────────────
 
-function WebhookFlow({ c }: { c: ReturnType<typeof useColors> }) {
+/** The text of a step: its **bold** and `code` runs. */
+function Rich({ text, c }: { text: string; c: ReturnType<typeof useColors> }) {
   return (
-    <div>
-      <StepCard n={1} title="Create a Slack app" c={c}>
-        Go to the Slack app builder and click <b>Create New App → From scratch</b>. Name it (e.g.
-        “DeltaGlider”) and pick your workspace.
-        <div>
-          <CreateAppButton />
-        </div>
+    <>
+      {richParts(text).map((p, i) =>
+        p.kind === 'bold' ? <b key={i}>{p.text}</b> : p.kind === 'code' ? <code key={i} style={{ color: c.ACCENT_BLUE }}>{p.text}</code> : <span key={i}>{p.text}</span>,
+      )}
+    </>
+  );
+}
+
+/** The faux Slack screen that shows where a step happens, by flow and step number. */
+function mockup(mode: Mode, n: number, c: ReturnType<typeof useColors>): React.ReactNode {
+  if (mode === 'webhook') {
+    if (n === 0) {
+      return (
         <SlackScreen title="Create an app" c={c}>
           <div style={{ fontSize: 12, marginBottom: 8 }}>Pick a name &amp; workspace</div>
-          <div
-            style={{
-              border: '1px solid #ddd',
-              borderRadius: 4,
-              padding: '4px 8px',
-              fontSize: 12,
-              color: '#1d1c1d',
-              marginBottom: 8,
-            }}
-          >
-            DeltaGlider
-          </div>
+          <div style={{ border: '1px solid #ddd', borderRadius: 4, padding: '4px 8px', fontSize: 12, color: '#1d1c1d', marginBottom: 8 }}>DeltaGlider</div>
           <SlackBtn>Create App</SlackBtn>
         </SlackScreen>
-      </StepCard>
-
-      <StepCard n={2} title="Enable Incoming Webhooks" c={c}>
-        In the left sidebar open <b>Incoming Webhooks</b> and flip <b>Activate Incoming Webhooks</b>{' '}
-        to On.
+      );
+    }
+    if (n === 1) {
+      return (
         <SlackScreen title="Incoming Webhooks" c={c}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              fontSize: 12,
-            }}
-          >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12 }}>
             <span>Activate Incoming Webhooks</span>
             <Toggle on />
           </div>
         </SlackScreen>
-      </StepCard>
-
-      <StepCard n={3} title="Add a webhook to a channel" c={c}>
-        Click <b>Add New Webhook to Workspace</b>, choose the channel to post to, and <b>Allow</b>.
-        Slack creates a webhook URL bound to that one channel.
+      );
+    }
+    if (n === 2) {
+      return (
         <SlackScreen title="Add Webhook → choose channel" c={c}>
           <div style={{ fontSize: 12, marginBottom: 8 }}>
             Post to <code style={{ color: '#1264a3' }}>#deploys</code>
           </div>
           <SlackBtn>Allow</SlackBtn>
         </SlackScreen>
-      </StepCard>
-
-      <StepCard
-        n={4}
-        title="Copy the Webhook URL → paste below"
-        c={c}
-      >
-        Copy the generated{' '}
-        <code style={{ color: c.ACCENT_BLUE }}>https://hooks.slack.com/services/…</code> URL and
-        paste it into the <b>Endpoints</b> field below. Done — that channel now gets your events.
-      </StepCard>
-    </div>
-  );
+      );
+    }
+    return null;
+  }
+  if (n === 1) {
+    return (
+      <SlackScreen title="OAuth &amp; Permissions → Bot Token Scopes" c={c}>
+        <ScopeRow name="chat:write" />
+        <ScopeRow name="chat:write.public" />
+      </SlackScreen>
+    );
+  }
+  if (n === 2) {
+    return (
+      <SlackScreen title="OAuth &amp; Permissions" c={c}>
+        <SlackBtn>Install to Workspace</SlackBtn>
+      </SlackScreen>
+    );
+  }
+  if (n === 3) {
+    return (
+      <SlackScreen title="OAuth Tokens for Your Workspace" c={c}>
+        <div style={{ fontSize: 11, color: '#616061', marginBottom: 4 }}>Bot User OAuth Token</div>
+        <div style={{ fontFamily: 'monospace', fontSize: 12, background: '#f8f8f8', border: '1px solid #ddd', borderRadius: 4, padding: '4px 8px', color: '#1d1c1d' }}>xoxb-2-•••••••••••••</div>
+      </SlackScreen>
+    );
+  }
+  return null;
 }
 
-function BotFlow({ c }: { c: ReturnType<typeof useColors> }) {
+function Flow({ mode, c }: { mode: Mode; c: ReturnType<typeof useColors> }) {
   return (
     <div>
-      <StepCard n={1} title="Create a Slack app" c={c}>
-        Open the Slack app builder → <b>Create New App → From scratch</b>, name it, pick your
-        workspace.
-        <div>
-          <CreateAppButton />
-        </div>
-      </StepCard>
-
-      <StepCard n={2} title="Add bot token scopes" c={c}>
-        Open <b>OAuth &amp; Permissions</b> → under <b>Bot Token Scopes</b> add these two (copy them):
-        <div style={{ marginBottom: 4 }}>
-          <CopyChip value="chat:write" c={c} />
-          <CopyChip value="chat:write.public" c={c} />
-        </div>
-        <span style={{ fontSize: 11, color: c.TEXT_MUTED }}>
-          <code>chat:write.public</code> lets the bot post to any public channel without being
-          invited.
-        </span>
-        <SlackScreen title="OAuth &amp; Permissions → Bot Token Scopes" c={c}>
-          <ScopeRow name="chat:write" />
-          <ScopeRow name="chat:write.public" />
-        </SlackScreen>
-      </StepCard>
-
-      <StepCard n={3} title="Install to your workspace" c={c}>
-        Scroll up and click <b>Install to Workspace</b>, then <b>Allow</b>.
-        <SlackScreen title="OAuth &amp; Permissions" c={c}>
-          <SlackBtn>Install to Workspace</SlackBtn>
-        </SlackScreen>
-      </StepCard>
-
-      <StepCard n={4} title="Copy the Bot User OAuth Token → paste below" c={c}>
-        After installing, copy the <b>Bot User OAuth Token</b> (starts with{' '}
-        <code style={{ color: c.ACCENT_BLUE }}>xoxb-</code>) and paste it into <b>Bot token</b> below.
-        Then set the target <b>Channel</b> (a channel id like <code>C0123ABC</code> or{' '}
-        <code>#name</code>).
-        <SlackScreen title="OAuth Tokens for Your Workspace" c={c}>
-          <div style={{ fontSize: 11, color: '#616061', marginBottom: 4 }}>Bot User OAuth Token</div>
-          <div
-            style={{
-              fontFamily: 'monospace',
-              fontSize: 12,
-              background: '#f8f8f8',
-              border: '1px solid #ddd',
-              borderRadius: 4,
-              padding: '4px 8px',
-              color: '#1d1c1d',
-            }}
-          >
-            xoxb-2-•••••••••••••
-          </div>
-        </SlackScreen>
-      </StepCard>
-
-      <StepCard n={5} title="Invite the bot (only for PRIVATE channels)" c={c}>
-        Public channels work automatically via <code>chat:write.public</code>. For a <b>private</b>{' '}
-        channel, type <code>/invite @YourApp</code> in that channel once.
-      </StepCard>
+      {SLACK_GUIDE[mode].map((step, i) => (
+        <StepCard key={step.title} n={i + 1} title={step.title} c={c} mockup={mockup(mode, i, c)}>
+          {step.body && <Rich text={step.body} c={c} />}
+          {step.opensBuilder && (
+            <div>
+              <CreateAppButton />
+            </div>
+          )}
+          {step.copy && (
+            <div style={{ marginBottom: 4 }}>
+              {step.copy.map((v) => <CopyChip key={v} value={v} c={c} />)}
+            </div>
+          )}
+          {step.note && (
+            <span style={{ fontSize: 11, color: c.TEXT_MUTED }}>
+              <Rich text={step.note} c={c} />
+            </span>
+          )}
+        </StepCard>
+      ))}
     </div>
   );
 }
