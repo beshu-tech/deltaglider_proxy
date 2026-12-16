@@ -73,6 +73,7 @@ test('the Buckets row says a count or that none is stored, never both', async ()
 
 test('Default Backend: one validated write of default_backend, then Saved', async () => {
   const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/config/section/storage', () => new Response(JSON.stringify(STORAGE), { status: 200, headers: { 'content-type': 'application/json', etag: '"v3"' } }));
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: true, warnings: [], requires_restart: false }));
   http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: true, warnings: [], requires_restart: false }));
   screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
@@ -82,6 +83,7 @@ test('Default Backend: one validated write of default_backend, then Saved', asyn
   expect(await screen.findByText('Saved')).toBeInTheDocument();
   const put = http.calls.find((c) => c.method === 'PUT');
   expect(put?.body).toEqual({ default_backend: 'aws-dr' });
+  expect(put?.headers['if-match']).toBe('"v3"');
   expect(put?.headers['x-dgp-confirm-encryption-downgrade']).toBeUndefined();
 });
 
@@ -111,6 +113,7 @@ test('Clear Legacy Key sends the id of the key as the key-removal confirmation',
 
 test('Default Backend: a refused write puts the switch back and says why, with Retry', async () => {
   const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/config/section/storage', () => new Response(JSON.stringify(STORAGE), { status: 200, headers: { 'content-type': 'application/json', etag: '"v3"' } }));
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: true, warnings: [], requires_restart: false }));
   http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: false, error: 'aws-dr failed its connection probe — connect timeout (nothing was changed)' }, 400));
   screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
@@ -124,6 +127,7 @@ test('Default Backend: a refused write puts the switch back and says why, with R
 
 test('Default Backend: a change that makes writes plaintext asks first, then sends the confirmation', async () => {
   const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/config/section/storage', () => new Response(JSON.stringify(STORAGE), { status: 200, headers: { 'content-type': 'application/json', etag: '"v4"' } }));
   http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: false, error: 'confirm with X-DGP-Confirm-Encryption-Downgrade: route:default' }, 422));
   http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: true, warnings: [], requires_restart: false }));
   screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
@@ -134,7 +138,35 @@ test('Default Backend: a change that makes writes plaintext asks first, then sen
   await user.click(within(dialog).getByRole('button', { name: 'Make Default' }));
   await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
   const put = http.calls.find((c) => c.method === 'PUT');
+  expect(put?.headers['if-match']).toBe('"v4"');
   expect(put?.headers['x-dgp-confirm-encryption-downgrade']).toBe('route:default');
+});
+
+test('Default Backend: sends the captured If-Match version without re-fetching and shows a conflict on 409', async () => {
+  const user = userEvent.setup();
+  let reads = 0;
+  http.on('GET', '/_/api/admin/config/section/storage', () => {
+    reads += 1;
+    return new Response(JSON.stringify(STORAGE), {
+      status: 200,
+      headers: { 'content-type': 'application/json', etag: `"v${reads}"` },
+    });
+  });
+  http.on('POST', '/_/api/admin/config/section/storage/validate', json({ ok: false, error: 'confirm with X-DGP-Confirm-Encryption-Downgrade: route:default' }, 422));
+  http.on('PUT', '/_/api/admin/config/section/storage', json({ ok: false, error: 'config_conflict: storage changed', current_version: 'v2' }, 409));
+  screenOf(<BackendDetail name="aws-dr" navigate={navigate} onSessionExpired={vi.fn()} />);
+  const sw = await screen.findByRole('switch', { name: /Default Backend/ });
+  await user.click(sw);
+  const dialog = await screen.findByRole('alertdialog', { name: 'Make aws-dr the Default Backend?' });
+  expect(reads).toBe(1);
+  await user.click(within(dialog).getByRole('button', { name: 'Make Default' }));
+  await waitFor(() => expect(http.calls.some((c) => c.method === 'PUT')).toBe(true));
+  expect(reads).toBe(1);
+  const put = http.calls.find((c) => c.method === 'PUT');
+  expect(put?.headers['if-match']).toBe('"v1"');
+  expect(await screen.findByText(/This section changed in another tab or by another admin/)).toBeInTheDocument();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(sw).not.toBeChecked();
 });
 
 test('Edit Connection: the PUT keeps the stored secret, and a refusal shows in the dialog', async () => {

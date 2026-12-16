@@ -3,13 +3,15 @@ import { Link } from 'react-aria-components';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   backendHealthSentence,
+  ConfigConflictError,
   deleteBackend,
+  getSectionVersioned,
   probeBackend,
   validateSection,
   type BackendInfo,
   type ConfirmHeaders,
 } from '../adminApi';
-import { applySection } from '../applySection';
+import { applySection, sectionApplyErrorText } from '../applySection';
 import { backendKind } from '../backendSummary';
 import { backendBucketCountText, backendBucketCounts, bucketsWhoseEncryptionChanged, dominantTransition, type ReencryptTransition } from '../bucketEncryption';
 import { buildClearLegacySectionBody } from '../backendEncryptionPayload';
@@ -145,15 +147,15 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
   const [testing, setTesting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [askDefault, setAskDefault] = useState<{ from: string } | null>(null);
+  const [askDefault, setAskDefault] = useState<{ from: string; version: string | null } | null>(null);
   const [encrypting, setEncrypting] = useState<'change' | 'rotate' | null>(null);
   const [proposal, setProposal] = useState<{ buckets: string[]; transition: ReencryptTransition } | null>(null);
   const editReasonId = useId();
   const removeReasonId = useId();
   const encReasonId = useId();
   const page = usePageWrites(onSessionExpired);
-  // The confirmation the next default write carries (set by the dialog that asked for it).
-  const confirmNext = useRef<ConfirmHeaders | undefined>(undefined);
+  // The confirmation and reviewed version the next default write carries (set by the dialog that asked for it).
+  const confirmNext = useRef<{ confirm: ConfirmHeaders; version: string | null } | undefined>(undefined);
 
   const refresh = () =>
     Promise.all([
@@ -170,19 +172,34 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     currentDefault === name,
     page,
     async () => {
-      const confirm = confirmNext.current;
+      const pending = confirmNext.current;
       confirmNext.current = undefined;
       const body = { default_backend: name };
-      if (!confirm) {
+      let version: string | null;
+      let confirm: ConfirmHeaders | undefined;
+      if (pending) {
+        version = pending.version;
+        confirm = pending.confirm;
+      } else {
+        ({ version } = await getSectionVersioned('storage'));
         const plan = await validateSection('storage', body);
         if (!plan.ok && /route:default/.test(plan.error ?? '')) {
-          setAskDefault({ from: currentDefault ?? '' });
+          setAskDefault({ from: currentDefault ?? '', version });
           return null;
         }
       }
-      const res = await applySection(qc, 'storage', body, null, confirm);
-      if (res.ok) await refresh();
-      return res;
+      try {
+        const res = await applySection(qc, 'storage', body, version, confirm);
+        if (res.ok) await refresh();
+        return res;
+      } catch (e) {
+        if (e instanceof ConfigConflictError) {
+          setAskDefault(null);
+          void refresh();
+          throw new Error(sectionApplyErrorText(e, ''), { cause: e });
+        }
+        throw e;
+      }
     },
     'The proxy did not change the default backend',
   );
@@ -456,8 +473,9 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
         target={{ kind: 'Backend', name: b.name }}
         onCancel={() => setAskDefault(null)}
         onAction={() => {
+          const version = askDefault?.version ?? null;
           setAskDefault(null);
-          confirmNext.current = { routeDefault: true };
+          confirmNext.current = { confirm: { routeDefault: true }, version };
           void makeDefault.set(true);
         }}
       >
