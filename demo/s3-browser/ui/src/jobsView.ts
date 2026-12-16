@@ -1446,6 +1446,8 @@ export function oneOffDefinition(row: JobRow, nowSec: number): Array<[string, st
       ...(total != null ? [`of ${n(total)}`] : []),
     ].join(' · '),
   ]);
+  if (row.kind === 'reencrypt' && typeof d.relocated === 'number' && d.relocated > 0)
+    out.push(['Sealed for this bucket name', `${n(d.relocated)} (their seal opened at a previous bucket name)`]);
   out.push(['Data', formatBytes(pr.bytes)]);
   out.push(['Created', fmtTs(row.created_at)]);
   out.push(['Started', fmtTs(row.started_at)]);

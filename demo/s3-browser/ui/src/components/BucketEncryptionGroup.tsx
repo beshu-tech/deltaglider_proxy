@@ -29,6 +29,7 @@
  */
 import { useState } from 'react';
 import { Alert, Button, Checkbox, Input, Radio, Space, Tag, Typography, message } from 'antd';
+import RowListEditor from './RowListEditor';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type { BackendCapabilityVerdict, EffectiveEncryption, SectionApplyResponse } from '../adminApi';
@@ -46,6 +47,7 @@ import {
   isDowngrade,
   modeWord,
   offeredChoices,
+  previousLocationsProblem,
   type BucketEncryptionChange,
   type BucketEncryptionChoice,
 } from '../bucketEncryption';
@@ -132,6 +134,8 @@ export default function BucketEncryptionGroup({
   const [purge, setPurge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<PlainError | null>(null);
+  // The old bucket names being edited (null: not editing them).
+  const [oldNames, setOldNames] = useState<{ id: string; value: string }[] | null>(null);
 
   // Sentence case, like the other group titles of the bucket card (D67).
   const groupLabel: React.CSSProperties = {
@@ -156,7 +160,7 @@ export default function BucketEncryptionGroup({
 
   const current = currentChoice(eff);
   const selected = choice ?? current;
-  const editing = rotating || selected !== current;
+  const editing = rotating || selected !== current || oldNames !== null;
   const ownKey = eff.source === 'bucket' && eff.mode === 'aes256-gcm-proxy' && eff.has_key;
   const rotateBlocked = choiceBlocked(eff, 'off'); // the same slot rule as any retirement
   const readOnly = !!eff.key_env;
@@ -175,10 +179,15 @@ export default function BucketEncryptionGroup({
     setRotating(false);
     setKeyValue(null);
     setKmsKeyId('');
+    setOldNames(null);
     setError(null);
   };
 
   const pendingChange = (): BucketEncryptionChange | null => {
+    if (oldNames) {
+      const locations = oldNames.map((n) => n.value.trim()).filter(Boolean);
+      return previousLocationsProblem(locations, bucket) ? null : { kind: 'previous-locations', locations };
+    }
     if (rotating || selected === 'bucket-key') {
       return keyValue?.ready ? { kind: 'bucket-key', key: keyValue.key, keyId: keyValue.keyId } : null;
     }
@@ -320,6 +329,7 @@ export default function BucketEncryptionGroup({
     ? !dialog.eff.encrypts &&
       dialog.change.kind !== 'off' &&
       dialog.change.kind !== 'clear-legacy' &&
+      dialog.change.kind !== 'previous-locations' &&
       (dialog.change.kind !== 'inherit' || dialog.eff.inherited.encrypts)
     : false;
   const summary = dialog && (
@@ -328,6 +338,13 @@ export default function BucketEncryptionGroup({
         <Text style={{ fontSize: 12 }}>
           New writes to <code>{bucket}</code> are encrypted with key id <code>{dialog.change.keyId}</code>.
           {rotating || ownKey ? ' The current key stays as a decrypt-only legacy key.' : ''}
+        </Text>
+      )}
+      {dialog.change.kind === 'previous-locations' && (
+        <Text style={{ fontSize: 12 }}>
+          {dialog.change.locations.length
+            ? `${bucket} also opens objects that were sealed for ${dialog.change.locations.join(', ')}. New writes are sealed for ${bucket}. Run the re-encrypt job to seal the old objects for ${bucket}, then remove the old names.`
+            : `${bucket} no longer opens objects that were sealed for another bucket name. Objects that the re-encrypt job has not sealed for ${bucket} become unreadable.`}
         </Text>
       )}
       {conversionText ? (
@@ -457,6 +474,24 @@ export default function BucketEncryptionGroup({
         </Text>
       )}
 
+      {ownKey && !editing && !readOnly && (
+        <div style={{ marginTop: SPACE.xs }}>
+          {eff.previous_locations?.length ? (
+            <Text type="secondary" style={{ fontSize: 12, display: 'block' }} data-testid="previous-locations-now">
+              Also opens objects sealed for: {eff.previous_locations.join(', ')}
+            </Text>
+          ) : null}
+          <Button
+            size="small"
+            disabled={!!blockedReason}
+            title={blockedReason ?? 'Open objects that were sealed for the old name of this bucket (a restore under another name).'}
+            onClick={() => setOldNames((eff.previous_locations ?? []).map((value) => ({ id: `${value}-${Math.random()}`, value })))}
+          >
+            Previous bucket names
+          </Button>
+        </div>
+      )}
+
       {eff.source === 'bucket' && eff.legacy_key_id && !editing && (
         <LegacyKeyBanner
           backendName={eff.backend}
@@ -493,6 +528,45 @@ export default function BucketEncryptionGroup({
                 <Text style={{ fontSize: 12 }}>Enable S3 bucket keys (fewer KMS requests)</Text>
               </Checkbox>
             </>
+          )}
+          {oldNames && (
+            <div data-testid="previous-locations-editor">
+              <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: SPACE.xs }}>
+                Old names of this bucket, as they were when the objects were written. This bucket opens objects that
+                were sealed for these names; writes never use them. Remove them after the re-encrypt job.
+              </Text>
+              <RowListEditor
+                items={oldNames}
+                onChange={setOldNames}
+                newItem={() => ({ id: `new-${Math.random()}`, value: '' })}
+                addLabel="Add an old bucket name"
+                renderRow={(item, update, remove) => (
+                  <div style={{ display: 'flex', gap: SPACE.xs }}>
+                    <Input
+                      aria-label="Old bucket name"
+                      size="small"
+                      value={item.value}
+                      onChange={(e) => update({ value: e.target.value })}
+                      style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                    />
+                    <Button size="small" onClick={remove} aria-label="Remove this old bucket name">
+                      Remove
+                    </Button>
+                  </div>
+                )}
+              />
+              {(() => {
+                const problem = previousLocationsProblem(
+                  oldNames.map((n) => n.value.trim()).filter(Boolean),
+                  bucket,
+                );
+                return problem ? (
+                  <Text type="danger" style={{ fontSize: 12, display: 'block', marginTop: SPACE.xs }}>
+                    {problem}
+                  </Text>
+                ) : null;
+              })()}
+            </div>
           )}
           {selected === 'off' && !rotating && eff.encrypts && (
             <Alert

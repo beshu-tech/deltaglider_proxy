@@ -172,6 +172,11 @@
       "order": 65
     },
     {
+      "path": "how-to/restore-an-encrypted-bucket-under-another-name",
+      "group": "Guides: storage & data",
+      "order": 67
+    },
+    {
       "path": "how-to/rotate-encryption-keys",
       "group": "Guides: storage & data",
       "order": 70

@@ -35,7 +35,7 @@ import { CheckAgainButton } from './AtomicWritesNotice';
 import { LinkifiedText } from './LinkifiedText';
 import { DownOutlined, RightOutlined, SyncOutlined } from '@ant-design/icons';
 import type { BackendInfo, EffectiveEncryption } from '../adminApi';
-import { describeBucketEncryption } from '../bucketEncryption';
+import { describeBucketEncryption, previousLocationsChip } from '../bucketEncryption';
 import BucketEncryptionGroup from './BucketEncryptionGroup';
 import { useColors } from '../ThemeContext';
 import SimpleAutoComplete from './SimpleAutoComplete';
@@ -405,6 +405,18 @@ export default function BucketCard({
         title={encryptionInfo.tooltip}
       >
         {encryptionInfo.label}
+      </Chip>
+    );
+  }
+  const previousText = previousLocationsChip(effectiveEncryption);
+  if (real && previousText) {
+    chips.push(
+      <Chip
+        key="prevloc"
+        tone={colors.ACCENT_AMBER}
+        title="A restore under another name: remove the old names after the re-encrypt job has sealed the objects for this bucket."
+      >
+        {previousText}
       </Chip>
     );
   }

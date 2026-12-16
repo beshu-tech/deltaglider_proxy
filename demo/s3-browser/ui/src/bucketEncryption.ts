@@ -90,9 +90,11 @@ export function describeBucketEncryption(eff: EffectiveEncryption | null | undef
       isEncrypted: false,
     };
   }
-  const legacy = eff.legacy_key_id
-    ? ` Objects written under the legacy key id ${eff.legacy_key_id} stay readable.`
+  const previous = eff.previous_locations?.length
+    ? ` It also opens objects that were sealed for the old bucket names ${eff.previous_locations.join(', ')}.`
     : '';
+  const legacy =
+    (eff.legacy_key_id ? ` Objects written under the legacy key id ${eff.legacy_key_id} stay readable.` : '') + previous;
   if (eff.mode === 'aes256-gcm-proxy' && !eff.encrypts) {
     return {
       label: 'No key · writes refused',
@@ -221,7 +223,8 @@ export type BucketEncryptionChange =
   | { kind: 'bucket-key'; key: string; keyId: string }
   | { kind: 'sse-kms'; kmsKeyId: string; bucketKeyEnabled: boolean }
   | { kind: 'sse-s3' }
-  | { kind: 'clear-legacy' };
+  | { kind: 'clear-legacy' }
+  | { kind: 'previous-locations'; locations: string[] };
 
 /** One bucket's merge-patch for a change. */
 export function bucketEncryptionBody(
@@ -235,7 +238,9 @@ export function bucketEncryptionBody(
       encryption = null;
       break;
     case 'off':
-      encryption = { mode: 'none' };
+      // A mode that is not proxy AES has no `previous_locations`: the merge
+      // patch would keep the old list and the server refuses the field.
+      encryption = { mode: 'none', previous_locations: null };
       break;
     case 'bucket-key':
       // A bucket that starts to encrypt with objects in it: the server
@@ -243,13 +248,21 @@ export function bucketEncryptionBody(
       encryption = { mode: 'aes256-gcm-proxy', key: change.key, key_id: change.keyId };
       break;
     case 'sse-kms':
-      encryption = { mode: 'sse-kms', kms_key_id: change.kmsKeyId, bucket_key_enabled: change.bucketKeyEnabled };
+      encryption = {
+        mode: 'sse-kms',
+        kms_key_id: change.kmsKeyId,
+        bucket_key_enabled: change.bucketKeyEnabled,
+        previous_locations: null,
+      };
       break;
     case 'sse-s3':
-      encryption = { mode: 'sse-s3' };
+      encryption = { mode: 'sse-s3', previous_locations: null };
       break;
     case 'clear-legacy':
       encryption = { legacy_key: null, legacy_key_id: null };
+      break;
+    case 'previous-locations':
+      encryption = { previous_locations: change.locations.length ? change.locations : null };
       break;
   }
   const policy: Record<string, unknown> = { encryption };
@@ -267,6 +280,7 @@ function encryptsAfter(eff: EffectiveEncryption, change: BucketEncryptionChange)
     case 'off':
       return false;
     case 'clear-legacy':
+    case 'previous-locations':
       return eff.encrypts;
     default:
       return true;
@@ -415,4 +429,31 @@ export function encryptedAtRestText(eff: EffectiveEncryption | null | undefined)
   const key = eff.mode === 'aes256-gcm-proxy' ? eff.key_id : eff.mode === 'sse-kms' ? eff.kms_key_id : undefined;
   const owner = eff.source === 'bucket' ? 'this bucket' : `backend ${eff.backend}`;
   return `Encrypted at rest: ${encryptionWord(eff)}${key ? `, key ${key}` : ''} (set on ${owner})`;
+}
+
+/** The most `previous_locations` that one bucket lists (the server's limit). */
+const MAX_PREVIOUS_LOCATIONS = 4;
+
+/** What is wrong with a list of previous locations, or null. The server
+ *  still decides (it also refuses a bucket that is live in the config). */
+export function previousLocationsProblem(list: string[], ownBucket: string): string | null {
+  if (list.length > MAX_PREVIOUS_LOCATIONS) return `At most ${MAX_PREVIOUS_LOCATIONS} old bucket names are allowed.`;
+  const seen = new Set<string>();
+  for (const raw of list) {
+    const name = raw.trim();
+    if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(name)) {
+      return `"${name}" is not a bucket name. Type the old bucket name only, with no prefix.`;
+    }
+    if (name === ownBucket) return 'The bucket cannot list itself.';
+    if (seen.has(name)) return `"${name}" is listed twice.`;
+    seen.add(name);
+  }
+  return null;
+}
+
+/** The chip text of a bucket that also opens objects sealed for old bucket
+ *  names, or null. */
+export function previousLocationsChip(eff: EffectiveEncryption | null | undefined): string | null {
+  const list = eff?.previous_locations ?? [];
+  return list.length ? `Also reads objects sealed for: ${list.join(', ')}` : null;
 }

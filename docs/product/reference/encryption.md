@@ -22,6 +22,7 @@ A backend with no `encryption` block has `mode: none`. `Config::check` rejects `
 | `key_id` | `aes256-gcm-proxy` | The name of the key. The admin UI, the audit log, the encryption witness and the legacy-key scan show the key under this name. On a backend, optional: without it, the id is `fp-` and the 16 hexadecimal characters of the key's fingerprint (see [Key IDs](#key-ids)). On a bucket, required. |
 | `kms_key_id` | `sse-kms` | The KMS key: a key ARN or alias ARN (`arn:aws:kms:<region>:<account>:key/<id>`), an alias name (`alias/<name>`), a key id (a UUID) or a multi-Region key id (`mrk-<32 hex digits>`). On MinIO, write a key name as `arn:aws:kms:<key name>`. The proxy refuses to start with an empty or malformed value, on a backend and on a bucket, because every write would fail with an S3 error. |
 | `bucket_key_enabled` | `sse-kms` | S3 Bucket Keys; reduces per-request KMS cost. |
+| `previous_locations` | `aes256-gcm-proxy`, bucket block only | Up to 4 old bucket names whose seals this bucket also opens. See [Restoring a bucket under another name](#restoring-a-bucket-under-another-name). A backend block, another mode, and a name of a bucket of this config are refused. |
 | `legacy_key`, `legacy_key_id` | any mode | Decrypt-only shim for objects written under a previous proxy-AES key. Valid under every mode, including `none`. |
 
 ### Environment variables
@@ -208,6 +209,17 @@ Every change of a bucket's write encryption writes one audit entry per subject, 
 A change of a backend's own encryption therefore writes one entry for `backend:<name>` and one entry for each bucket that the config names and that inherits that encryption (1 + N entries). A change of `default_backend` writes one entry for `route:default`. With `config_sync_bucket` set, `witness publish` writes `bucket_encryption_witness_publish`.
 
 The target of the entry is `<subject>: <before> -> <after>`, for example `db-archive: aes256-gcm-proxy (key id 'db-archive-2026') -> none`. The subject is the bucket name, or `backend:<name>` for a change of the backend's own encryption. A change that the proxy makes by itself (the flip of a migrate) has the user `background`.
+
+### Restoring a bucket under another name
+
+The seal of an encrypted object names the bucket, the folder and the object name where the proxy wrote it. When you copy the files of a bucket to a bucket with another name, the proxy refuses every object, because the seal does not match the new place. The field `previous_locations` of a bucket block lists the old bucket names. The proxy opens an object at the bucket's own name first. When that fails, it opens the object at each listed name, with the same folder and object name. An object that opened at a listed name is presented as before, and the proxy counts the read in `deltaglider_encryption_previous_location_reads_total{bucket}`.
+
+- The proxy never writes at an old name. A new object, a copy, a metadata rewrite and a re-encrypt are sealed for the bucket's own name.
+- The re-encrypt job rewrites each object that opened at a listed name, and counts it in `objects_relocated`. No job starts by itself: you run it, and you remove the entry afterwards.
+- `previous_locations` is valid only in the block of a bucket in `aes256-gcm-proxy` mode, with at most 4 names. The names must be valid bucket names. A name must not be the bucket itself, a bucket of the config, or the real bucket behind one, and two buckets cannot list the same name.
+- While an entry exists, a writer on the backend can put any object that the proxy ever sealed for the old bucket at the same place in this bucket. See [the threat model](../explanation/encryption-threat-model.md#dropbox-an-attacker-who-reads-and-writes-the-backend). Remove the entry when the job ends.
+
+For the steps, see [How to restore an encrypted bucket under another name](../how-to/restore-an-encrypted-bucket-under-another-name.md).
 
 ### The keyring
 

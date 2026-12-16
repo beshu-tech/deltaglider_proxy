@@ -241,6 +241,7 @@ While a backend of encrypted buckets has no verdict yet (boot, a config change),
 | `has_key` | Proxy mode: a key is configured. Native modes: always `true`. |
 | `key_id` | The key id that new writes carry (proxy mode). |
 | `legacy_key_id` | The decrypt-only legacy key id of the bucket's block, or of the backend when `source` is `backend`. Absent when there is none. |
+| `previous_locations` | The old bucket names that the bucket's block lists (proxy mode). Absent when there are none. |
 | `kms_key_id` | The KMS key of SSE-KMS (an identifier, not a secret). |
 | `key_env` | The environment variable that supplies the bucket's own key (`key: ${env:NAME}`). The admin UI shows the bucket's encryption read-only then. |
 | `encrypts` | New writes are stored encrypted. A proxy mode without a key is `false`: the proxy refuses those writes. |

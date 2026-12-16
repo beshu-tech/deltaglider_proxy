@@ -22,6 +22,8 @@ import {
   manualReencryptTransition,
   keyTailMatches,
   offeredChoices,
+  previousLocationsChip,
+  previousLocationsProblem,
   reencryptTransition,
   suggestKeyId,
 } from '../bucketEncryption';
@@ -107,7 +109,7 @@ describe('the wire body is one bucket merge-patch', () => {
   });
   test('a pinned bucket keeps its route untouched', () => {
     expect(bucketEncryptionBody('db-archive', bucketKey, { kind: 'off' })).toEqual({
-      buckets: { 'db-archive': { encryption: { mode: 'none' } } },
+      buckets: { 'db-archive': { encryption: { mode: 'none', previous_locations: null } } },
     });
   });
   test('inherit removes the block and never pins', () => {
@@ -222,4 +224,51 @@ test('backend card counts', () => {
   expect(backendBucketCountText(c['hetzner-fsn1'])).toBe('Applies to 2 buckets · 1 bucket has its own setting');
   expect(backendBucketCountText(c['local-disk'])).toBe('Applies to 1 bucket');
   expect(backendBucketCountText(undefined)).toBeNull();
+});
+
+describe('previous locations (a restore under another name)', () => {
+  test('a change sends the list, or null to remove the field', () => {
+    expect(
+      bucketEncryptionBody('db-archive', bucketKey, { kind: 'previous-locations', locations: ['releases-2025'] }),
+    ).toEqual({ buckets: { 'db-archive': { encryption: { previous_locations: ['releases-2025'] } } } });
+    expect(bucketEncryptionBody('db-archive', bucketKey, { kind: 'previous-locations', locations: [] })).toEqual({
+      buckets: { 'db-archive': { encryption: { previous_locations: null } } },
+    });
+  });
+  test('a key rotation keeps the list: the patch does not name the field', () => {
+    const body = bucketEncryptionBody('db-archive', bucketKey, { kind: 'bucket-key', key: KEY, keyId: 'db-archive-2027' });
+    expect(body.buckets['db-archive'].encryption).not.toHaveProperty('previous_locations');
+  });
+  test('a change to a mode that is not proxy AES drops the list', () => {
+    for (const change of [
+      { kind: 'off' as const },
+      { kind: 'sse-s3' as const },
+      { kind: 'sse-kms' as const, kmsKeyId: 'arn:aws:kms:eu-central-1:1:key/a', bucketKeyEnabled: true },
+    ]) {
+      const enc = bucketEncryptionBody('db-archive', bucketKey, change).buckets['db-archive'].encryption as Record<string, unknown>;
+      expect(enc.previous_locations, change.kind).toBeNull();
+    }
+  });
+  test('the list is no downgrade', () => {
+    expect(isDowngrade(bucketKey, { kind: 'previous-locations', locations: ['a-old'] })).toBe(false);
+  });
+  test('the shape check names the problem', () => {
+    expect(previousLocationsProblem(['releases-2025'], 'db-archive')).toBeNull();
+    expect(previousLocationsProblem(['releases/v1'], 'db-archive')).toMatch(/not a bucket name/);
+    expect(previousLocationsProblem(['Releases'], 'db-archive')).toMatch(/not a bucket name/);
+    expect(previousLocationsProblem(['db-archive'], 'db-archive')).toMatch(/itself/);
+    expect(previousLocationsProblem(['old-aa', 'old-aa'], 'db-archive')).toMatch(/twice/);
+    expect(previousLocationsProblem(['a-1', 'b-2', 'c-3', 'd-4', 'e-5'], 'db-archive')).toMatch(/At most 4/);
+  });
+  test('the chip lists the old names; no list, no chip', () => {
+    expect(previousLocationsChip(eff({ previous_locations: ['releases-2025', 'old-x'] }))).toBe(
+      'Also reads objects sealed for: releases-2025, old-x',
+    );
+    expect(previousLocationsChip(eff())).toBeNull();
+    expect(previousLocationsChip(null)).toBeNull();
+  });
+  test('the card text names them', () => {
+    const d = describeBucketEncryption({ ...bucketKey, previous_locations: ['releases-2025'] });
+    expect(d.tooltip).toContain('releases-2025');
+  });
 });

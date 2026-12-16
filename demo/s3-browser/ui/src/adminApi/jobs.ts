@@ -33,6 +33,8 @@ interface JobRunEntry {
   delta_passthrough?: number;
   bytes_egress_saved?: number;
   reconstructed?: number;
+  /** Re-encrypt: objects sealed for the current bucket name after their seal opened at a previous one. */
+  objects_relocated?: number;
   // Lifecycle only: what the run did with the objects it acted on, and why
   // it skipped the others.
   objects_moved?: number;

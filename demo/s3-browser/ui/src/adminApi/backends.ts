@@ -43,6 +43,8 @@ export interface EffectiveEncryption {
   key_id?: string;
   /** Decrypt-only legacy key id of the site (the bucket's or the backend's). */
   legacy_key_id?: string;
+  /** Real buckets whose sealed objects the bucket also opens (a restore under another name). */
+  previous_locations?: string[];
   kms_key_id?: string;
   /** The bucket's own key comes from this environment variable. */
   key_env?: string;

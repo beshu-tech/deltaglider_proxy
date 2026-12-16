@@ -22,6 +22,8 @@ export interface MaintenanceJobView {
   objects_failed: number;
   /** Objects kept because a client wrote them after the job read them (a delayed delete: an ETag changed). */
   objects_skipped_changed?: number;
+  /** Re-encrypt: objects sealed for the current bucket name after their seal opened at a previous one. */
+  objects_relocated?: number;
   /** Move: the sources removed. */
   objects_deleted?: number;
   /** Move: items already at their destination. */

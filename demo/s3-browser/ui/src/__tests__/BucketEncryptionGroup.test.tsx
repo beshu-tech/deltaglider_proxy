@@ -98,7 +98,7 @@ test('off on an encrypted bucket is confirmed and carries the downgrade header',
   await waitFor(() => expect(http.callsTo('POST', VALIDATE)).toHaveLength(1));
   const [validate] = http.callsTo('POST', VALIDATE);
   expect(validate.headers['x-dgp-confirm-encryption-downgrade']).toBe('db-archive');
-  expect(validate.body).toEqual({ buckets: { 'db-archive': { encryption: { mode: 'none' } } } });
+  expect(validate.body).toEqual({ buckets: { 'db-archive': { encryption: { mode: 'none', previous_locations: null } } } });
   const apply = await screen.findByText('Review changes before applying');
   await user.click(within(apply.closest('.ant-modal') as HTMLElement).getByRole('button', { name: /Apply/ }));
   await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
@@ -291,4 +291,31 @@ test('the review builds its body from the read of this moment, not from the page
   await screen.findByRole('dialog');
   const body = http.callsTo('POST', VALIDATE)[0].body as { buckets: Record<string, { backend?: string }> };
   expect(body.buckets['db-archive'].backend).toBe('aws-dr');
+});
+
+test('previous bucket names: the editor shows the list, checks its shape and applies one patch', async () => {
+  const user = userEvent.setup();
+  const onApplied = renderGroup({ ...bucketKeyEff(), previous_locations: ['releases-2025'] });
+  expect(screen.getByTestId('previous-locations-now')).toHaveTextContent('releases-2025');
+  await user.click(screen.getByRole('button', { name: 'Previous bucket names' }));
+  const editor = screen.getByTestId('previous-locations-editor');
+  const input = within(editor).getByLabelText('Old bucket name');
+  expect((input as HTMLInputElement).value).toBe('releases-2025');
+  const review = screen.getByRole('button', { name: 'Review & apply' });
+  await user.clear(input);
+  await user.type(input, 'releases/v1');
+  expect(editor).toHaveTextContent(/not a bucket name/);
+  expect(review).toBeDisabled();
+  await user.clear(input);
+  await user.type(input, 'releases-2024');
+  await waitFor(() => expect(review).toBeEnabled());
+  await user.click(review);
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog).toHaveTextContent(/re-encrypt job/);
+  const [validate] = http.callsTo('POST', VALIDATE);
+  const body = validate.body as { buckets: Record<string, { encryption: Record<string, unknown> }> };
+  expect(body.buckets['db-archive'].encryption).toEqual({ previous_locations: ['releases-2024'] });
+  expect(validate.headers['x-dgp-confirm-encryption-downgrade']).toBeUndefined();
+  await user.click(within(dialog).getByRole('button', { name: /Apply/ }));
+  await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
 });
