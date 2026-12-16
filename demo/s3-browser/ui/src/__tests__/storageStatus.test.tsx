@@ -86,7 +86,7 @@ describe('the Storage card', () => {
     ['filling_up', 'ACCENT_AMBER'],
     ['large_paused', 'ACCENT_RED'],
   ] as const)('the icon of the %s card has the colour %s', async (state, tone) => {
-    mockFetch().on('GET', STATUS, json({ state, largest_file: 37 * GB, disk, measured_secs_ago: 3 }));
+    mockFetch().on('GET', STATUS, json({ state, largest_file: 37 * GB, disk, measured_secs_ago: 3, cleanup: NOTHING }));
     renderWithQuery(<StorageCard />);
     const card = await screen.findByTestId('storage-card');
     const chip = card.querySelector('.anticon')?.parentElement as HTMLElement;

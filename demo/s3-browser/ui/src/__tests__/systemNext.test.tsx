@@ -181,7 +181,7 @@ test.each([
   ['filling_up', 'warn'],
   ['large_paused', 'bad'],
 ] as const)('the Storage status of the %s state has the tone %s', async (state, tone) => {
-  http.on('GET', '/_/api/admin/storage/status', json({ state, largest_file: 1024 ** 3, disk: { path: '/d', free_bytes: 1024 ** 3, total_bytes: 1024 ** 4 }, measured_secs_ago: 1 }));
+  http.on('GET', '/_/api/admin/storage/status', json({ state, largest_file: 1024 ** 3, disk: { path: '/d', free_bytes: 1024 ** 3, total_bytes: 1024 ** 4 }, measured_secs_ago: 1, cleanup: { unfinished_uploads: { count: 0, bytes: 0 }, cached_bytes: 0 } }));
   view();
   const row = (await screen.findByText('Status')).closest('.kit-row') as HTMLElement;
   const status = row.querySelector('.kit-status') as HTMLElement;

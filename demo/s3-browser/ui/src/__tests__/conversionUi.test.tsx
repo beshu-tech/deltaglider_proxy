@@ -45,6 +45,8 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function renderGroup(e: EffectiveEncryption, navigate = vi.fn()) {
+  // The review builds its body from a read of this moment.
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'db-archive', effective_encryption: e }] }));
   renderWithQuery(
     <NavigationContext.Provider value={{ navigate, subPath: '' } as never}>
       <BucketEncryptionGroup bucket="db-archive" eff={e} onApplied={vi.fn()} />
