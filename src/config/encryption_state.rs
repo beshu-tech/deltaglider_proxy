@@ -31,6 +31,9 @@ pub struct WriteEncryption {
     /// the key's v2 fingerprint (issue #120).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kcv: Option<String>,
+    /// Objects show the backend's stored ETag, not the MD5 (proxy mode).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opaque_etag: bool,
 }
 
 /// The key check value of a proxy key: its v2 fingerprint in hex (8
@@ -63,6 +66,7 @@ impl WriteEncryption {
             mode: enc.mode_tag().to_string(),
             key_id,
             kcv,
+            opaque_etag: enc.opaque_etag(),
         }
     }
 
@@ -79,9 +83,14 @@ impl WriteEncryption {
 
     /// `mode (key id 'x')`, for messages and audit targets.
     pub fn describe(&self) -> String {
-        match &self.key_id {
+        let base = match &self.key_id {
             Some(id) => format!("{} (key id '{id}')", self.mode),
             None => self.mode.clone(),
+        };
+        if self.opaque_etag {
+            format!("{base}, opaque ETag")
+        } else {
+            base
         }
     }
 }
@@ -228,7 +237,9 @@ fn change_kind(before: &WriteEncryption, after: &WriteEncryption) -> Option<Encr
         None
     } else if before.encrypts() && !after.encrypts() {
         Some(EncryptionChangeKind::Cleared)
-    } else if before.mode == after.mode {
+    } else if before.mode == after.mode
+        && (before.key_id != after.key_id || before.kcv != after.kcv)
+    {
         Some(EncryptionChangeKind::KeyRotated)
     } else {
         Some(EncryptionChangeKind::Set)
@@ -796,6 +807,7 @@ mod tests {
             mode: mode.into(),
             key_id: key_id.map(str::to_string),
             kcv: None,
+            opaque_etag: false,
         }
     }
 

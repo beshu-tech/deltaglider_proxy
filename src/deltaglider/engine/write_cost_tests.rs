@@ -835,3 +835,185 @@ async fn a_kept_streaming_delta_commits_from_its_spool_file() {
     })
     .await
 }
+
+/// Issue #130: in a proxy-encrypted S3 bucket with `opaque_etag: true`, a
+/// passthrough write keeps NO `!!2` listing token (one backend request less)
+/// and a cold LIST reads neither `.dg/facts/` nor HEAD, inverting the
+/// ciphertext length for the size and showing the stored ETag. A delta still
+/// keeps its token for the plaintext size, while showing its stored ETag.
+#[tokio::test]
+async fn a_passthrough_in_an_opaque_bucket_writes_no_listing_token() {
+    use crate::storage::encrypting::{EncryptingBackend, EncryptionConfig};
+    use crate::storage::EncryptionKey;
+
+    let enc_engine = |endpoint: &str, opaque: bool| -> (DynEngine, crate::storage::FactsWriter) {
+        let s3 = crate::storage::s3_test_support::for_test_endpoint(endpoint);
+        let fw = s3.facts_writer();
+        let cfg = Arc::new(arc_swap::ArcSwap::from_pointee(EncryptionConfig {
+            key: Some(EncryptionKey([0x5a; 32])),
+            key_id: Some("k1".into()),
+            opaque_etag: opaque,
+            ..Default::default()
+        }));
+        let wrapped = EncryptingBackend::new(s3, cfg);
+        let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(wrapped);
+        (
+            DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None),
+            fw,
+        )
+    };
+
+    let facts_puts = |fake: &FakeS3| -> usize {
+        fake.requests()
+            .into_iter()
+            .filter(|r| r.starts_with("PUT ") && r.contains(".dg/facts/"))
+            .count()
+    };
+    let facts_lists = |fake: &FakeS3| -> usize {
+        fake.requests()
+            .into_iter()
+            .filter(|r| r.starts_with("GET ") && r.contains("list-type=2") && r.contains("facts"))
+            .count()
+    };
+
+    let body = noise(99, 4096);
+    let plain_md5 = format!(
+        "\"{}\"",
+        hex::encode(<md5::Md5 as md5::Digest>::digest(&body))
+    );
+
+    // Control: opaque_etag = false writes one !!2 token on passthrough PUT.
+    let (ep_plain, fake_plain) = crate::storage::fake_s3::start().await;
+    let (e_plain, fw_plain) = enc_engine(&ep_plain, false);
+    e_plain.create_bucket("b").await.unwrap();
+    fake_plain.clear();
+    let r_plain = e_plain
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "img/a.jpg",
+            &body,
+            None,
+            HashMap::new(),
+        )
+        .await
+        .unwrap();
+    fw_plain.settle("b").await;
+    assert_eq!(
+        facts_puts(&fake_plain),
+        1,
+        "non-opaque passthrough writes one listing token: {:#?}",
+        fake_plain.requests()
+    );
+    assert_eq!(
+        e_plain.written_etag("b", &r_plain.metadata).unwrap(),
+        plain_md5
+    );
+
+    // Opaque: passthrough writes ZERO !!2 tokens (one request less).
+    let (ep_op, fake_op) = crate::storage::fake_s3::start().await;
+    let (e_op, fw_op) = enc_engine(&ep_op, true);
+    e_op.create_bucket("b").await.unwrap();
+    fake_op.clear();
+    let r_op = e_op
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "img/a.jpg",
+            &body,
+            None,
+            HashMap::new(),
+        )
+        .await
+        .unwrap();
+    fw_op.settle("b").await;
+    assert_eq!(
+        facts_puts(&fake_op),
+        0,
+        "opaque passthrough must write no listing token: {:#?}",
+        fake_op.requests()
+    );
+    let written_etag = e_op.written_etag("b", &r_op.metadata).unwrap();
+    assert_ne!(
+        written_etag, plain_md5,
+        "opaque ETag is not the plaintext MD5"
+    );
+
+    // Cold LIST on a peer engine: zero .dg/facts/ LISTs, zero HEADs, exact size + stored ETag.
+    let (peer, _) = enc_engine(&ep_op, true);
+    fake_op.clear();
+    let page = peer
+        .list_objects_for_client("b", "img/", None, 100, None, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        facts_lists(&fake_op),
+        0,
+        "no token scan: {:#?}",
+        fake_op.requests()
+    );
+    assert_eq!(
+        count(&fake_op, "HEAD"),
+        0,
+        "no HEAD on list: {:#?}",
+        fake_op.requests()
+    );
+    assert_eq!(page.objects.len(), 1);
+    assert_eq!(page.objects[0].1.file_size, body.len() as u64);
+    assert_eq!(page.objects[0].1.etag(), written_etag);
+
+    // Delta pair in the opaque bucket: delta keeps its token for logical size, shows stored ETag.
+    let base = noise(101, 64 * 1024);
+    let mut v2 = base.clone();
+    v2[1000..1100].fill(7);
+    let r1 = e_op
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/v1.zip",
+            &base,
+            None,
+            HashMap::new(),
+        )
+        .await
+        .unwrap();
+    fw_op.settle("b").await;
+    fake_op.clear();
+    let r2 = e_op
+        .store(
+            crate::maintenance::gate::Admitted::for_test(),
+            "b",
+            "rel/v2.zip",
+            &v2,
+            None,
+            HashMap::new(),
+        )
+        .await
+        .unwrap();
+    fw_op.settle("b").await;
+    assert_eq!(r1.metadata.storage_info.label(), "delta");
+    assert_eq!(r2.metadata.storage_info.label(), "delta");
+    assert_eq!(
+        facts_puts(&fake_op),
+        1,
+        "opaque delta still writes its listing token: {:#?}",
+        fake_op.requests()
+    );
+    let delta_etag = e_op.written_etag("b", &r2.metadata).unwrap();
+    let v2_md5 = format!(
+        "\"{}\"",
+        hex::encode(<md5::Md5 as md5::Digest>::digest(&v2))
+    );
+    assert_ne!(delta_etag, v2_md5);
+    let page = peer
+        .list_objects_for_client("b", "rel/", None, 100, None, false)
+        .await
+        .unwrap();
+    let listed_v2 = page
+        .objects
+        .iter()
+        .find(|(k, _)| k == "rel/v2.zip")
+        .expect("v2 listed");
+    assert_eq!(listed_v2.1.file_size, v2.len() as u64);
+    assert_eq!(listed_v2.1.etag(), delta_etag);
+}

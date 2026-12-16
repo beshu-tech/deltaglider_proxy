@@ -1344,12 +1344,10 @@ where
         bucket,
         &head.resolved_key,
     );
-    let mut response = (
-        StatusCode::NO_CONTENT,
-        [("ETag", result.metadata.etag())],
-        "",
-    )
-        .into_response();
+    let etag = engine
+        .written_etag(bucket, &result.metadata)
+        .map_err(crate::api::S3Error::from)?;
+    let mut response = (StatusCode::NO_CONTENT, [("ETag", etag)], "").into_response();
     let writer = crate::s3_adapter_s3s::Reader::for_form_writer(
         auth.user.as_deref(),
         extensions.get::<crate::admission::ResourceRules>(),

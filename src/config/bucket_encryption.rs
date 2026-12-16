@@ -352,6 +352,39 @@ impl Config {
         errors
     }
 
+    /// The fatal rule of `opaque_etag`: the stored ETag exists on an S3
+    /// backend only (a filesystem backend has no ETag of the stored form).
+    pub(super) fn opaque_etag_errors(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        for named in &self.backends {
+            if named.encryption.opaque_etag()
+                && matches!(named.backend, BackendConfig::Filesystem { .. })
+            {
+                errors.push(format!(
+                    "backend '{}': encryption.opaque_etag needs an S3 backend: a filesystem \
+                     backend has no stored ETag to show. Remove opaque_etag or use an S3 backend",
+                    named.name
+                ));
+            }
+        }
+        for (bucket, policy) in &self.buckets {
+            let Some(_) = policy.encryption.as_ref().filter(|e| e.opaque_etag()) else {
+                continue;
+            };
+            let on_filesystem = self
+                .bucket_storage(bucket)
+                .and_then(|(backend, _)| self.backend_by_name(&backend))
+                .is_some_and(|def| matches!(def, BackendConfig::Filesystem { .. }));
+            if on_filesystem {
+                errors.push(format!(
+                    "bucket '{bucket}': encryption.opaque_etag needs an S3 backend: the bucket \
+                     is stored on a filesystem backend, which has no stored ETag to show"
+                ));
+            }
+        }
+        errors
+    }
+
     /// Two configured names on one `(backend, real bucket)` whose effective
     /// encryption differs: one deltaspace would be written in two forms.
     fn alias_encryption_disagreements(&self) -> Vec<String> {

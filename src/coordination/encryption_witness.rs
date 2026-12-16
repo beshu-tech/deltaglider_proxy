@@ -220,6 +220,7 @@ impl Manifest {
             mode: "none".into(),
             key_id: None,
             kcv: None,
+            opaque_etag: false,
         };
         self.write(keys, s, gone, true, by, now, floor)
     }
@@ -290,7 +291,12 @@ fn opt(out: &mut Vec<u8>, v: &Option<String>) {
 /// list EVERY field of the entry: a new field breaks this function until it
 /// joins the input (and the label changes).
 pub fn entry_mac_input(coordination_bucket: &str, s: &Storage, p: &Published) -> Vec<u8> {
-    let WriteEncryption { mode, key_id, kcv } = &p.intent;
+    let WriteEncryption {
+        mode,
+        key_id,
+        kcv,
+        opaque_etag,
+    } = &p.intent;
     let Published {
         intent: _,
         set_by,
@@ -305,6 +311,7 @@ pub fn entry_mac_input(coordination_bucket: &str, s: &Storage, p: &Published) ->
     lp(&mut out, mode);
     opt(&mut out, key_id);
     opt(&mut out, kcv);
+    out.push(u8::from(*opaque_etag));
     out.extend_from_slice(&set_at.to_be_bytes());
     lp(&mut out, set_by);
     out.push(u8::from(*removed));
@@ -1759,6 +1766,7 @@ mod tests {
             mode: "aes256-gcm-proxy".into(),
             key_id: Some(id.into()),
             kcv: Some("00".into()),
+            opaque_etag: false,
         }
     }
 
@@ -1767,6 +1775,7 @@ mod tests {
             mode: "none".into(),
             key_id: None,
             kcv: None,
+            opaque_etag: false,
         }
     }
 
@@ -1795,6 +1804,33 @@ mod tests {
         // A storage on a backend this node does not define is not judged.
         m = Judged::trusted(&[(rel(), ia), (("aws-dr".into(), "x".into()), aes("x"))]);
         assert_eq!(mismatches(&b, &m).len(), 1);
+    }
+
+    #[test]
+    fn witness_mismatch_on_opaque_etag() {
+        let plain_etag = aes("rel-a");
+        let opaque = WriteEncryption {
+            opaque_etag: true,
+            ..plain_etag.clone()
+        };
+        assert_ne!(plain_etag, opaque);
+        assert!(opaque.describe().contains("opaque ETag"));
+        assert!(!plain_etag.describe().contains("opaque ETag"));
+
+        let node_plain = with_key();
+        let node_opaque = cfg(&format!(
+            "{{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: rel-a, opaque_etag: true }} }}"
+        ));
+        let m = Judged::trusted(&[(rel(), intent_of(&node_opaque, &rel()).unwrap())]);
+        assert!(mismatches(&node_opaque, &m).is_empty());
+        let found = mismatches(&node_plain, &m);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].reason, MismatchReason::Differs);
+        assert!(
+            found[0].refusal().contains("opaque ETag"),
+            "{}",
+            found[0].refusal()
+        );
     }
 
     /// Review of P3 (probe-verified): a node that boots with `mode: none`
@@ -2035,10 +2071,11 @@ mod tests {
             EntryVerdict::Valid { primary: true }
         );
         type Edit = fn(&mut Published);
-        let edits: [(&str, Edit); 6] = [
+        let edits: [(&str, Edit); 7] = [
             ("mode", |p| p.intent.mode = "none".into()),
             ("key_id", |p| p.intent.key_id = Some("rel-b".into())),
             ("kcv", |p| p.intent.kcv = Some("ff".into())),
+            ("opaque_etag", |p| p.intent.opaque_etag = true),
             ("set_at", |p| p.set_at += 1),
             ("set_by", |p| p.set_by = "node-z".into()),
             ("removed", |p| p.removed = true),
@@ -2621,6 +2658,7 @@ mod tests {
             String,
             Option<String>,
             Option<String>,
+            bool,
             i64,
             String,
             bool,
@@ -2634,6 +2672,7 @@ mod tests {
                 text(),
                 some(),
                 some(),
+                any::<bool>(),
                 any::<i64>(),
                 text(),
                 any::<bool>(),
@@ -2641,9 +2680,15 @@ mod tests {
         }
 
         fn input(c: &Case) -> Vec<u8> {
-            let (coord, backend, bucket, mode, key_id, kcv, set_at, set_by, removed) = c.clone();
+            let (coord, backend, bucket, mode, key_id, kcv, opaque_etag, set_at, set_by, removed) =
+                c.clone();
             let p = Published {
-                intent: WriteEncryption { mode, key_id, kcv },
+                intent: WriteEncryption {
+                    mode,
+                    key_id,
+                    kcv,
+                    opaque_etag,
+                },
                 set_by,
                 set_at,
                 removed,

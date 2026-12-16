@@ -388,6 +388,24 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         self.codec.armor_disabled()
     }
 
+    /// Does `bucket` show the backend's stored ETag as the ETag of its objects?
+    pub fn presents_stored_etag(&self, bucket: &str) -> bool {
+        self.storage.presents_stored_etag(bucket)
+    }
+
+    /// The ETag that the response of a write of `meta` into `bucket` names.
+    /// A bucket that shows the stored ETag and a write that left no receipt
+    /// is a bug: the answer is an error, never the MD5 that the bucket hides.
+    pub fn written_etag(&self, bucket: &str, meta: &FileMetadata) -> Result<String, EngineError> {
+        meta.written_etag(self.storage.presents_stored_etag(bucket))
+            .ok_or_else(|| {
+                EngineError::Storage(StorageError::S3(format!(
+                    "the backend returned no ETag for the write of {bucket}/{}",
+                    meta.original_name
+                )))
+            })
+    }
+
     /// Returns the maximum object size in bytes.
     pub fn max_object_size(&self) -> u64 {
         self.max_object_size

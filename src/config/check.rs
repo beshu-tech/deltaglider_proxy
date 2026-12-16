@@ -367,6 +367,7 @@ impl Config {
                 legacy_key: _,
                 legacy_key_id: _,
                 previous_locations: _,
+                opaque_etag: _,
             } = enc
             {
                 if key.is_none() {
@@ -518,6 +519,7 @@ impl Config {
         errors.extend(self.coordination_bucket_exposures());
         errors.extend(self.bucket_encryption_errors());
         errors.extend(self.previous_location_errors());
+        errors.extend(self.opaque_etag_errors());
         errors.extend(self.kms_key_id_errors());
         errors.extend(self.public_url.as_deref().and_then(public_url_error));
         errors
@@ -853,6 +855,7 @@ mod object_size_tests {
             encryption: if encrypted {
                 BackendEncryptionConfig::Aes256GcmProxy {
                     previous_locations: Vec::new(),
+                    opaque_etag: false,
                     key: Some("ab".repeat(32)),
                     key_id: Some("k1".into()),
                     legacy_key: None,

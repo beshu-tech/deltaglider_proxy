@@ -33,6 +33,9 @@ pub struct EffectiveEncryption {
     /// (`previous_locations` of its own block).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub previous_locations: Vec<String>,
+    /// Objects show the backend's stored ETag, not the MD5 (proxy mode).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub opaque_etag: bool,
     /// SSE-KMS: the KMS key (an identifier, not a secret).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kms_key_id: Option<String>,
@@ -219,6 +222,7 @@ pub fn effective_encryption(
         key_id,
         legacy_key_id,
         previous_locations: e.config.previous_locations().to_vec(),
+        opaque_etag: e.config.opaque_etag(),
         kms_key_id,
         key_env,
         encrypts,

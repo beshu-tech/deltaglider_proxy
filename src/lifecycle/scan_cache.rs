@@ -90,7 +90,7 @@ impl StoredId {
     /// LastModified and the size and ETag are the stored ones.
     fn of(lite: &FileMetadata) -> Self {
         Self {
-            etag: lite.etag(),
+            etag: lite.content_etag(),
             size: lite.file_size,
             last_modified: lite.created_at,
         }

@@ -95,6 +95,7 @@ const HEX32_B: &str = "020202020202020202020202020202020202020202020202020202020
 fn proxy(key: Option<&str>, legacy: Option<&str>) -> E {
     E::Aes256GcmProxy {
         previous_locations: Vec::new(),
+        opaque_etag: false,
         key: key.map(str::to_string),
         key_id: None,
         legacy_key: legacy.map(str::to_string),
@@ -238,6 +239,7 @@ fn merge_kept_field_truth_table() {
 fn key_id_follows_the_rule_only_with_its_own_key() {
     let old = E::Aes256GcmProxy {
         previous_locations: Vec::new(),
+        opaque_etag: false,
         key: Some(HEX32.into()),
         key_id: Some("k-explicit".into()),
         legacy_key: None,
@@ -250,6 +252,7 @@ fn key_id_follows_the_rule_only_with_its_own_key() {
     let run = |key: Option<&str>, key_id: Option<&str>, p: BackendKeyPresence| {
         let mut new = E::Aes256GcmProxy {
             previous_locations: Vec::new(),
+            opaque_etag: false,
             key: key.map(str::to_string),
             key_id: key_id.map(str::to_string),
             legacy_key: None,
@@ -307,6 +310,7 @@ fn absent_key_id_is_kept_with_an_unchanged_key() {
     // id, and objects stamped with the explicit id would match no key.
     let old = E::Aes256GcmProxy {
         previous_locations: Vec::new(),
+        opaque_etag: false,
         key: Some(HEX32.into()),
         key_id: Some("k-explicit".into()),
         legacy_key: Some(HEX32_B.into()),
@@ -314,6 +318,7 @@ fn absent_key_id_is_kept_with_an_unchanged_key() {
     };
     let mut new = E::Aes256GcmProxy {
         previous_locations: Vec::new(),
+        opaque_etag: false,
         key: None,
         key_id: None,
         legacy_key: None,
@@ -345,6 +350,7 @@ fn rotation_keeps_the_old_key_as_legacy_with_its_stamped_id() {
 fn rotation_with_explicit_old_key_id_keeps_that_id() {
     let old = E::Aes256GcmProxy {
         previous_locations: Vec::new(),
+        opaque_etag: false,
         key: Some(HEX32.into()),
         key_id: Some("k-old".into()),
         legacy_key: None,
@@ -362,6 +368,7 @@ fn rotation_that_keeps_the_key_id_is_refused() {
     // be picked for objects stamped with the old key's id.
     let old = E::Aes256GcmProxy {
         previous_locations: Vec::new(),
+        opaque_etag: false,
         key: Some(HEX32.into()),
         key_id: Some("k1".into()),
         legacy_key: None,
@@ -369,6 +376,7 @@ fn rotation_that_keeps_the_key_id_is_refused() {
     };
     let mut new = E::Aes256GcmProxy {
         previous_locations: Vec::new(),
+        opaque_etag: false,
         key: Some(HEX32_B.into()),
         key_id: Some("k1".into()),
         legacy_key: None,
@@ -417,6 +425,7 @@ fn mode_flip_promotion_carries_the_old_key_id() {
 fn unchanged_key_keeps_the_existing_legacy_pair() {
     let old = E::Aes256GcmProxy {
         previous_locations: Vec::new(),
+        opaque_etag: false,
         key: Some(HEX32_B.into()),
         key_id: None,
         legacy_key: Some(HEX32.into()),

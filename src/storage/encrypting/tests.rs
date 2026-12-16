@@ -592,6 +592,10 @@ mod wrapper_tests {
     }
 
     impl StorageBackend for CountingBackend {
+        fn presents_stored_etag(&self, _bucket: &str) -> bool {
+            false
+        }
+
         async fn needs_legacy_ref_key_conversion(
             &self,
             bucket: &str,
@@ -3201,5 +3205,232 @@ mod kept_reference_tests {
         assert!(w.keeps_reference_files("b"));
         slot.store(Arc::new(keyed(key(1), "kid-1")));
         assert!(!w.keeps_reference_files("b"));
+    }
+}
+
+/// Issue #130: toggling `opaque_etag` on and off on an S3 backend.
+mod opaque_etag_transition_tests {
+    use super::*;
+    use crate::deltaglider::RefWriteProof;
+    use crate::storage::fake_s3;
+    use crate::storage::list_size_cache::ResolveListed;
+
+    fn md5_quoted(data: &[u8]) -> String {
+        format!(
+            "\"{}\"",
+            hex::encode(<md5::Md5 as md5::Digest>::digest(data))
+        )
+    }
+
+    fn cfg(opaque_etag: bool) -> EncryptionConfig {
+        EncryptionConfig {
+            opaque_etag,
+            ..keyed(key(9), "kid-9")
+        }
+    }
+
+    fn sha256_hex(data: &[u8]) -> String {
+        use sha2::Digest;
+        hex::encode(sha2::Sha256::digest(data))
+    }
+
+    /// Turning `opaque_etag` on changes HEAD and LIST ETags together from
+    /// plaintext MD5 to the backend's stored ETag (for passthrough and delta).
+    #[tokio::test]
+    async fn turning_opaque_on_changes_every_etag_once() {
+        let (ep, fake) = fake_s3::start().await;
+        let slot = shared(cfg(false));
+        let w = EncryptingBackend::new(
+            crate::storage::s3::test_support::for_test_endpoint(&ep),
+            slot.clone(),
+        );
+        w.create_bucket("b").await.unwrap();
+
+        let body = b"hello opaque transition world".to_vec();
+        let plain_etag = md5_quoted(&body);
+        let pass_meta = FileMetadata::new_passthrough(
+            "a.txt".into(),
+            sha256_hex(&body),
+            plain_etag.trim_matches('"').into(),
+            body.len() as u64,
+            None,
+        );
+        w.put_passthrough("b", "p", "a.txt", Bytes::from(body.clone()), &pass_meta)
+            .await
+            .unwrap();
+        let delta_bytes = b"xdelta-payload".to_vec();
+        let delta_meta = FileMetadata::new_delta(
+            "b.zip".into(),
+            sha256_hex(&delta_bytes),
+            "11111111111111111111111111111111".into(),
+            12345,
+            "reference.bin".into(),
+            "0000000000000000000000000000000000000000000000000000000000000000".into(),
+            delta_bytes.len() as u64,
+            None,
+        );
+        w.put_delta(
+            "b",
+            "p",
+            "b.zip",
+            crate::storage::PutBody::Bytes(Bytes::from(delta_bytes)),
+            &delta_meta,
+            RefWriteProof::for_tests(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            fake.wait_for(|r| r.starts_with("PUT /b/.dg/facts/") && r.contains("b.zip"))
+                .await,
+            "delta token landed"
+        );
+
+        // While off: HEAD and LIST both report plaintext MD5.
+        let head_a = w.get_passthrough_metadata("b", "p", "a.txt").await.unwrap();
+        let head_b = w.get_delta_metadata("b", "p", "b.zip").await.unwrap();
+        assert_eq!(head_a.etag(), plain_etag);
+        assert_eq!(head_b.etag(), "\"11111111111111111111111111111111\"");
+
+        // Turn opaque_etag ON: HEAD and LIST switch to the backend's stored ETag.
+        slot.store(Arc::new(cfg(true)));
+        let head_a_on = w.get_passthrough_metadata("b", "p", "a.txt").await.unwrap();
+        let head_b_on = w.get_delta_metadata("b", "p", "b.zip").await.unwrap();
+        assert_ne!(head_a_on.etag(), plain_etag);
+        assert_ne!(head_b_on.etag(), "\"11111111111111111111111111111111\"");
+
+        let mut listed = w
+            .list_objects_delegated("b", "p/", None, 100, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .objects;
+        w.resolve_listed_sizes("b", &mut listed, ResolveListed::default())
+            .await;
+        let list_a = listed.iter().find(|(k, _)| k == "p/a.txt").unwrap();
+        let list_b = listed.iter().find(|(k, _)| k == "p/b.zip").unwrap();
+        assert_eq!(
+            list_a.1.etag(),
+            head_a_on.etag(),
+            "passthrough LIST == HEAD"
+        );
+        assert_eq!(list_a.1.file_size, body.len() as u64);
+        assert_eq!(list_b.1.etag(), head_b_on.etag(), "delta LIST == HEAD");
+        assert_eq!(list_b.1.file_size, 12345);
+    }
+
+    /// Turning `opaque_etag` off: passthroughs written while on had no token,
+    /// so the first LIST inverts their size (`passthrough_inverted`) and
+    /// queues the background token healer; once healed, LIST shows the MD5.
+    #[tokio::test]
+    async fn turning_it_off_heals_tokens() {
+        let (ep, fake) = fake_s3::start().await;
+        let writer = EncryptingBackend::new(
+            crate::storage::s3::test_support::for_test_endpoint(&ep),
+            shared(cfg(true)),
+        );
+        writer.create_bucket("b").await.unwrap();
+
+        let body = b"written while opaque_etag was enabled".to_vec();
+        let plain_etag = md5_quoted(&body);
+        let pass_meta = FileMetadata::new_passthrough(
+            "obj.bin".into(),
+            sha256_hex(&body),
+            plain_etag.trim_matches('"').into(),
+            body.len() as u64,
+            None,
+        );
+        writer
+            .put_passthrough("b", "p", "obj.bin", Bytes::from(body.clone()), &pass_meta)
+            .await
+            .unwrap();
+        writer.inner().facts_writer().settle("b").await;
+        assert!(
+            !fake
+                .requests()
+                .iter()
+                .any(|r| r.starts_with("PUT ") && r.contains(".dg/facts/")),
+            "opaque passthrough writes no token"
+        );
+
+        // Fresh reader with opaque_etag = false (empty in-process cache).
+        let reader = EncryptingBackend::new(
+            crate::storage::s3::test_support::for_test_endpoint(&ep),
+            shared(cfg(false)),
+        );
+        let inverted_before = token_heal::LISTING_TOKEN_MISSES
+            .with_label_values(&[token_heal::PASSTHROUGH_INVERTED])
+            .get();
+        let healed_before = token_heal::LISTING_TOKEN_MISSES
+            .with_label_values(&[token_heal::HEALED])
+            .get();
+
+        // HEAD already reports the plaintext MD5.
+        let head = reader
+            .get_passthrough_metadata("b", "p", "obj.bin")
+            .await
+            .unwrap();
+        assert_eq!(head.etag(), plain_etag);
+
+        // First LIST inverts size and kicks off background token healing.
+        let mut listed = reader
+            .list_objects_delegated("b", "p/", None, 100, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .objects;
+        let sizes = reader
+            .resolve_listed_sizes("b", &mut listed, ResolveListed::default())
+            .await;
+        assert_eq!(
+            sizes,
+            vec![crate::storage::list_size_cache::ListedSize::SizeOnly]
+        );
+        assert_eq!(listed[0].1.file_size, body.len() as u64);
+        assert_ne!(
+            listed[0].1.etag(),
+            plain_etag,
+            "before healing, LIST still shows the stored ETag"
+        );
+        assert!(
+            token_heal::LISTING_TOKEN_MISSES
+                .with_label_values(&[token_heal::PASSTHROUGH_INVERTED])
+                .get()
+                > inverted_before
+        );
+
+        // Wait for the background healer to persist the !!2 token.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while token_heal::LISTING_TOKEN_MISSES
+            .with_label_values(&[token_heal::HEALED])
+            .get()
+            == healed_before
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "token healer did not heal the passthrough in time"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(
+            fake.wait_for(|r| r.starts_with("PUT /b/.dg/facts/")).await,
+            "healer wrote the !!2 token to S3"
+        );
+
+        // A second fresh reader sees the healed !!2 token and lists the plaintext MD5.
+        let after = EncryptingBackend::new(
+            crate::storage::s3::test_support::for_test_endpoint(&ep),
+            shared(cfg(false)),
+        );
+        let mut listed2 = after
+            .list_objects_delegated("b", "p/", None, 100, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .objects;
+        after
+            .resolve_listed_sizes("b", &mut listed2, ResolveListed::default())
+            .await;
+        assert_eq!(listed2[0].1.file_size, body.len() as u64);
+        assert_eq!(listed2[0].1.etag(), plain_etag);
     }
 }

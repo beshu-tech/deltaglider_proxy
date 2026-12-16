@@ -1093,3 +1093,43 @@ fn a_size_limit_refuses_through_one_function() {
         offenders.join("\n")
     );
 }
+
+/// Only client-facing S3/admin surfaces and conditional checks read
+/// `FileMetadata::etag()` (which returns the stored ETag when `opaque_etag`
+/// is on). Internal identity checks must use `content_etag()`.
+#[test]
+fn client_etag_call_sites() {
+    let allowed = |rel: &str| {
+        rel.starts_with("src/s3_adapter_s3s/")
+            || matches!(
+                rel,
+                "src/api/handlers/form_post.rs"
+                    | "src/api/handlers/object_helpers.rs"
+                    | "src/api/admin/objects.rs"
+                    | "src/deltaglider/engine/conditional.rs"
+                    | "src/types.rs"
+            )
+    };
+    let calls = |s: &ast::Source| -> Vec<usize> {
+        if allowed(&s.rel) {
+            return Vec::new();
+        }
+        s.prod
+            .calls
+            .iter()
+            .filter(|c| c.method && c.name == "etag" && c.argc == 0)
+            .map(|c| c.line)
+            .collect()
+    };
+    let bad: Vec<String> = ast::src()
+        .iter()
+        .flat_map(|s| calls(s).into_iter().map(|l| format!("{}:{l}", s.rel)))
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "internal code calls `.etag()` instead of `.content_etag()`: {bad:?}"
+    );
+    // Floor + self-check: the scan reaches known callers and rejects an unlisted file.
+    let probe = ast::parse("src/lifecycle/x.rs", "fn f(m: M) { let _ = m.etag(); }");
+    assert_eq!(calls(&probe).len(), 1);
+}

@@ -498,11 +498,7 @@ async fn adopt_landed_completion(
         )
         .await;
     let meta = engine.head(&input.bucket, &input.key).await.ok()?;
-    let own = meta.etag().trim_matches('"') == expected.trim_matches('"')
-        && meta
-            .user_metadata
-            .get(crate::multipart::UPLOAD_ID_METADATA_KEY)
-            .is_some_and(|id| *id == input.upload_id);
+    let own = is_own_landed_completion(&meta, &expected, &input.upload_id);
     if !own {
         return None;
     }
@@ -514,6 +510,7 @@ async fn adopt_landed_completion(
         )
         .holding(extensions),
     );
+    let response_etag = meta.etag();
     let publisher = publisher.take();
     let (state, bucket, key, upload_id) = (
         state.clone(),
@@ -529,7 +526,7 @@ async fn adopt_landed_completion(
             hold_before_store::wait(&format!("adopt:{upload_id}")).await;
             let _lock = lock;
             if let Some(publisher) = publisher {
-                publisher.publish(Ok(expected.clone()));
+                publisher.publish(Ok(response_etag.clone()));
             }
             state.multipart.finish_upload(&upload_id);
             engine.note_unrecorded_write(&bucket);
@@ -538,10 +535,24 @@ async fn adopt_landed_completion(
                 &state, &bucket, &key, &result,
             )
             .await;
-            expected
+            response_etag
         }),
     )
     .await
+}
+
+/// Pure: does `meta` belong to an earlier try of this multipart upload? Uses
+/// `content_etag()` because an opaque bucket shows the stored ETag instead.
+fn is_own_landed_completion(
+    meta: &crate::types::FileMetadata,
+    expected_composite_etag: &str,
+    upload_id: &str,
+) -> bool {
+    meta.content_etag().trim_matches('"') == expected_composite_etag.trim_matches('"')
+        && meta
+            .user_metadata
+            .get(crate::multipart::UPLOAD_ID_METADATA_KEY)
+            .is_some_and(|id| id == upload_id)
 }
 
 /// A request that joins a completion, or hits its tombstone, is the same
@@ -712,9 +723,11 @@ pub(super) async fn run_multipart_completion(
     // Armed from here: a pre-commit error, panic or drop rolls the upload
     // back; once the write committed, an exit completes it instead.
     let committed = write_lock.commit_flag();
-    let completing = state
-        .multipart
-        .completing_guard(&upload_id, &etag, committed.clone());
+    let initial_etag = (!engine.presents_stored_etag(&bucket)).then(|| etag.clone());
+    let mut completing =
+        state
+            .multipart
+            .completing_guard(&upload_id, initial_etag, committed.clone());
     // Test seam: the parts are assembled (checked, guarded), no store ran.
     #[cfg(test)]
     hold_before_store::wait(&upload_id).await;
@@ -755,6 +768,8 @@ pub(super) async fn run_multipart_completion(
         Ok(result) => result,
         Err(e) => return Err(e.into()),
     };
+    let written_etag = engine.written_etag(&bucket, &result.metadata)?;
+    completing.set_etag(written_etag.clone());
     // A store that returned Ok has committed, so it noted its commit. If
     // it did not, the signal is lost and the guard would roll back a stored object.
     if !committed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -773,7 +788,7 @@ pub(super) async fn run_multipart_completion(
         &state, &bucket, &key, &result,
     )
     .await;
-    Ok((etag, result))
+    Ok((written_etag, result))
 }
 
 /// Test seam: hold `run_multipart_completion` after its parts are assembled
@@ -1929,5 +1944,36 @@ mod multipart_cost_tests {
             .expect("the uploads lock was held while the Complete stored the object")
             .unwrap();
         complete.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn multipart_complete_recovery_uses_the_content_etag() {
+        let mut meta = crate::types::FileMetadata::new_passthrough(
+            "big.bin".into(),
+            "sha".into(),
+            "0123456789abcdef0123456789abcdef".into(),
+            100,
+            None,
+        );
+        meta.multipart_etag = Some("\"deadbeef-2\"".into());
+        meta.opaque_etag = Some("\"ciphertext-stored-etag\"".into());
+        meta.user_metadata.insert(
+            crate::multipart::UPLOAD_ID_METADATA_KEY.into(),
+            "up-1".into(),
+        );
+
+        // Client-facing etag is the opaque stored ETag, not the composite content ETag.
+        assert_eq!(meta.etag(), "\"ciphertext-stored-etag\"");
+        assert_eq!(meta.content_etag(), "\"deadbeef-2\"");
+
+        assert!(is_own_landed_completion(&meta, "\"deadbeef-2\"", "up-1"));
+        assert!(is_own_landed_completion(&meta, "deadbeef-2", "up-1"));
+        assert!(!is_own_landed_completion(
+            &meta,
+            "\"ciphertext-stored-etag\"",
+            "up-1"
+        ));
+        assert!(!is_own_landed_completion(&meta, "\"other-2\"", "up-1"));
+        assert!(!is_own_landed_completion(&meta, "\"deadbeef-2\"", "up-2"));
     }
 }

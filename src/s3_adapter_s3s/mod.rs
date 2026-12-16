@@ -571,6 +571,11 @@ fn response_metadata_map(
         }
     }
     strip_fingerprint_metadata(&mut map, reader);
+    if meta.has_opaque_etag() {
+        // Never leak the plaintext MD5 (or multipart MD5) in any response header.
+        map.remove(crate::types::meta_keys::MD5);
+        map.remove("dg-multipart-etag");
+    }
     if !reader.sees_delta_facts() {
         for key in DELTA_FACT_KEYS {
             map.remove(key);

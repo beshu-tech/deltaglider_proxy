@@ -1904,7 +1904,7 @@ async fn a_panic_before_the_commit_rolls_the_upload_back() {
         let (store, id) = (store.clone(), id.clone());
         async move {
             let _owner = owner;
-            let _guard = store.completing_guard(&id, "\"etag\"", committed);
+            let _guard = store.completing_guard(&id, Some("\"etag\"".into()), committed);
             panic!("the store panicked");
         }
     });
@@ -1927,7 +1927,7 @@ async fn a_panic_after_the_commit_completes_the_upload() {
         let (store, id, committed) = (store.clone(), id.clone(), committed.clone());
         async move {
             let _owner = owner;
-            let _guard = store.completing_guard(&id, "\"etag\"", committed.clone());
+            let _guard = store.completing_guard(&id, Some("\"etag\"".into()), committed.clone());
             committed.store(true, std::sync::atomic::Ordering::SeqCst);
             panic!("a step after the commit panicked");
         }
@@ -1952,7 +1952,9 @@ async fn a_panic_after_the_commit_completes_the_upload() {
 async fn a_finished_completing_guard_changes_nothing() {
     let (store, id, _owner, _rx) = guard_fixture();
     let committed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    store.completing_guard(&id, "\"etag\"", committed).finish();
+    store
+        .completing_guard(&id, Some("\"etag\"".into()), committed)
+        .finish();
     assert_eq!(
         store.uploads.read().get(&id).map(|u| u.state),
         Some(MultipartState::Completing)
@@ -1997,7 +1999,7 @@ fn retry_verdict_table() {
 async fn an_error_after_the_commit_never_erases_the_success() {
     let (store, id, owner, rx) = guard_fixture();
     let committed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    drop(store.completing_guard(&id, "\"etag\"", committed));
+    drop(store.completing_guard(&id, Some("\"etag\"".into()), committed));
     owner.publish(Err(CompletionFailure::internal(
         "a step after the commit failed",
     )));
@@ -2025,7 +2027,7 @@ async fn a_cut_between_finish_and_publish_keeps_the_tombstone() {
     };
     let completed = store.complete_parts(&id, "b", "k", &parts).unwrap();
     let committed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let guard = store.completing_guard(&id, &completed.etag, committed);
+    let guard = store.completing_guard(&id, Some(completed.etag.clone()), committed);
     store.finish_upload(&id);
     guard.finish();
     // The request is cut here: the publisher drops unpublished.

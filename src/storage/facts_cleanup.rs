@@ -497,7 +497,24 @@ impl FactsCleanupQueue {
     /// Wait until no facts write of `bucket` is queued or in flight (at most
     /// [`SETTLE_TIMEOUT`]). DeleteBucket calls it before it purges the facts.
     pub(super) async fn settle(&self, bucket: &str) {
-        let outstanding = &self.writer.outstanding;
+        self.writer.settle(bucket).await;
+    }
+}
+
+/// The write side of a [`FactsCleanupQueue`]. The write task ends when the
+/// queue and every writer are dropped.
+#[derive(Clone)]
+pub(crate) struct FactsWriter {
+    tx: mpsc::Sender<Write>,
+    rewritten: Rewritten,
+    outstanding: Arc<Outstanding>,
+    dropped: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl FactsWriter {
+    /// Wait until no facts write of `bucket` is queued or in flight.
+    pub(crate) async fn settle(&self, bucket: &str) {
+        let outstanding = &self.outstanding;
         let deadline = tokio::time::Instant::now() + SETTLE_TIMEOUT;
         loop {
             let changed = outstanding.changed.notified();
@@ -510,16 +527,6 @@ impl FactsCleanupQueue {
             }
         }
     }
-}
-
-/// The write side of a [`FactsCleanupQueue`]. The write task ends when the
-/// queue and every writer are dropped.
-#[derive(Clone)]
-pub(super) struct FactsWriter {
-    tx: mpsc::Sender<Write>,
-    rewritten: Rewritten,
-    outstanding: Arc<Outstanding>,
-    dropped: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Queue `item` without waiting (the callers are request paths). `false`

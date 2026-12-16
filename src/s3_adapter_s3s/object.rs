@@ -665,8 +665,14 @@ pub(super) async fn put_object(
         },
     )
     .await?;
+    let etag = svc
+        .state
+        .engine
+        .load()
+        .written_etag(&input.bucket, &result.metadata)
+        .map_err(crate::api::S3Error::from)?;
     let mut resp = s3s::S3Response::new(s3s::dto::PutObjectOutput {
-        e_tag: Some(parse_s3s_etag(&result.metadata.etag())?),
+        e_tag: Some(parse_s3s_etag(&etag)?),
         ..Default::default()
     });
     add_write_fact_headers(&mut resp.headers, &result, writer);

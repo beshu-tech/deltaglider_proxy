@@ -162,9 +162,15 @@ pub(super) async fn copy_object(
             .await?
         }
     };
+    let etag = svc
+        .state
+        .engine
+        .load()
+        .written_etag(&input.bucket, &result.metadata)
+        .map_err(crate::api::S3Error::from)?;
     let mut resp = s3s::S3Response::new(s3s::dto::CopyObjectOutput {
         copy_object_result: Some(s3s::dto::CopyObjectResult {
-            e_tag: Some(parse_s3s_etag(&result.metadata.etag())?),
+            e_tag: Some(parse_s3s_etag(&etag)?),
             last_modified: Some(SystemTime::from(result.metadata.created_at).into()),
             ..Default::default()
         }),

@@ -445,6 +445,8 @@ impl S3Backend {
             listing_token: Default::default(),
             stored_last_modified: None,
             backend_version: None,
+            opaque_etag: None,
+            stored_receipt: Default::default(),
         })
     }
 

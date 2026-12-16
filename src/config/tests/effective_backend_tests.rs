@@ -224,6 +224,7 @@ fn encryption_for_bucket_follows_the_effective_backend() {
     let mut cfg = Config::from_yaml_str(NAMED).unwrap();
     cfg.backends[1].encryption = BackendEncryptionConfig::Aes256GcmProxy {
         previous_locations: Vec::new(),
+        opaque_etag: false,
         key: Some("ab".repeat(32)),
         key_id: Some("local-2026".into()),
         legacy_key: None,

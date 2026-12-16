@@ -99,10 +99,25 @@ pub(crate) fn strip_encryption_markers(
 /// copy the caller carries (a client's `x-amz-meta-dg-sealed`, a sync tool
 /// replaying GET metadata into a PUT) is dropped first.
 fn without_markers(metadata: &FileMetadata) -> FileMetadata {
-    let mut meta = metadata.clone();
+    let mut meta = metadata.derive();
     strip_encryption_markers(&mut meta.user_metadata);
     meta.listing_token = Default::default();
     meta
+}
+
+/// A listed entry of a bucket that shows the stored ETag: a listing names
+/// the stored object's ETag in `md5` until its facts replace it, a HEAD in
+/// `backend_version`. Taken here, before any facts are applied.
+fn stamp_listed_etag(raw: &mut FileMetadata) {
+    if raw.opaque_etag.is_some() {
+        return;
+    }
+    let listed = (raw.is_unresolved_delta_stub() || !raw.is_delta()) && !raw.md5.is_empty();
+    raw.opaque_etag = raw
+        .backend_version
+        .as_deref()
+        .map(crate::types::quote_etag)
+        .or_else(|| listed.then(|| crate::types::quote_etag(&raw.md5)));
 }
 
 /// A spool refusal is back-pressure: `Throttled` reaches the client as a
@@ -182,6 +197,8 @@ pub struct EncryptionConfig {
     /// reads its history under the backend's key, a rotated key, or a
     /// removed override.
     pub keyring: std::collections::HashMap<String, EncryptionKey>,
+    /// The backend's own `opaque_etag` (a bucket in `buckets` uses its own).
+    pub opaque_etag: bool,
     /// Every key above, by fingerprint (built on first use).
     pub(crate) ring: std::sync::OnceLock<seal::Keyring>,
 }
@@ -312,6 +329,8 @@ pub struct BucketKeys {
     /// Real buckets whose sealed objects this bucket also opens (reads
     /// only, `previous_locations`).
     pub previous_locations: Vec<String>,
+    /// The bucket shows the backend's stored ETag (`opaque_etag`).
+    pub opaque_etag: bool,
     /// The native SSE headers of the bucket's writes (an S3 backend reads
     /// them per request through [`EncryptionConfig::native_for`]).
     /// `None` for a proxy-AES or plaintext override.
@@ -340,6 +359,14 @@ impl EncryptionConfig {
             }
             ring
         })
+    }
+
+    /// Does `bucket` (real name) show the stored ETag? A bucket with its own
+    /// override uses its own flag, any other uses the backend's.
+    pub(crate) fn opaque_etag(&self, bucket: &str) -> bool {
+        self.buckets
+            .get(bucket)
+            .map_or(self.opaque_etag, |b| b.opaque_etag)
     }
 
     /// The previous locations of `bucket` (real name), or none.
@@ -1239,7 +1266,7 @@ fn object_of<'a>(variant: super::traits::ObjectVariant, filename: &'a str) -> St
 /// own filename as its original name, so a scan (which returns metadata
 /// without keys) finds the location of its seal.
 fn named(meta: &FileMetadata, object: StoredObject<'_>) -> FileMetadata {
-    let mut m = meta.clone();
+    let mut m = meta.derive();
     if let StoredObject::Delta(f) | StoredObject::Passthrough(f) = object {
         m.original_name = f.to_string();
     }
@@ -1448,6 +1475,11 @@ async fn open_body_stream(
 }
 
 impl<B: StorageBackend> EncryptingBackend<B> {
+    #[cfg(test)]
+    pub(crate) fn inner(&self) -> &B {
+        &self.inner
+    }
+
     /// THE write-side decision for one REAL bucket: the bucket's own
     /// override when it has one (issue #116), else the backend's. `Err`
     /// under [`WriteMode::Refuse`]: the write must fail, never fall back
@@ -1595,6 +1627,32 @@ impl<B: StorageBackend> EncryptingBackend<B> {
         raw: &FileMetadata,
         window: &conversion::Window,
     ) -> Result<Opened, StorageError> {
+        let mut opened = self.open_raw(bucket, prefix, object, raw, window)?;
+        if self.config.load().opaque_etag(bucket) && !is_folder(object) {
+            // The ETag of the stored form: a LIST set it before, a HEAD or GET
+            // names it as the backend's version.
+            let etag = raw
+                .opaque_etag
+                .clone()
+                .or_else(|| raw.backend_version.as_deref().map(crate::types::quote_etag))
+                .ok_or_else(|| {
+                    StorageError::S3(format!(
+                        "the backend named no ETag for {bucket}/{prefix} {object:?}"
+                    ))
+                })?;
+            opened.meta.opaque_etag = Some(etag);
+        }
+        Ok(opened)
+    }
+
+    fn open_raw(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        object: StoredObject<'_>,
+        raw: &FileMetadata,
+        window: &conversion::Window,
+    ) -> Result<Opened, StorageError> {
         let at = seal::location(bucket, prefix, object);
         match seal::sealed_of(raw)? {
             Some(sealed) => {
@@ -1650,6 +1708,9 @@ impl<B: StorageBackend> EncryptingBackend<B> {
         object: StoredObject<'_>,
         mut raw: FileMetadata,
     ) -> FileMetadata {
+        if !is_folder(object) && self.config.load().opaque_etag(bucket) {
+            stamp_listed_etag(&mut raw);
+        }
         if !raw.user_metadata.contains_key(seal::SEALED_KEY) {
             return raw;
         }
@@ -1697,6 +1758,30 @@ impl<B: StorageBackend> EncryptingBackend<B> {
             .collect()
     }
 
+    /// The listing token of a stored object. A passthrough of a bucket that
+    /// shows the stored ETag keeps none: its size follows from its stored size.
+    fn maker(
+        &self,
+        site: Arc<v2::SiteKey>,
+        bucket: &str,
+        object: StoredObject<'_>,
+        facts: &v2::SealedFacts,
+    ) -> crate::types::ListingTokenMaker {
+        if matches!(object, StoredObject::Passthrough(_)) && self.config.load().opaque_etag(bucket)
+        {
+            return Default::default();
+        }
+        token_maker(site, bucket, facts)
+    }
+
+    /// A client write into a bucket that shows the stored ETag: the backend
+    /// fills the receipt of `metadata` with the ETag it stored.
+    fn arm_receipt(&self, bucket: &str, metadata: &FileMetadata) {
+        if self.config.load().opaque_etag(bucket) {
+            metadata.stored_receipt.arm();
+        }
+    }
+
     /// The stored metadata of a write of `meta` (body of `body_len` bytes)
     /// sealed with fresh object keys of `site`, and the content sealer.
     fn seal_new(
@@ -1722,7 +1807,7 @@ impl<B: StorageBackend> EncryptingBackend<B> {
                 seal::body_len(&facts)
             )));
         }
-        stored.listing_token = token_maker(site.clone(), bucket, &facts);
+        stored.listing_token = self.maker(site.clone(), bucket, object, &facts);
         Ok((sealer, stored))
     }
 
@@ -1774,7 +1859,7 @@ impl<B: StorageBackend> EncryptingBackend<B> {
                  than the stored body"
             )));
         }
-        stored.listing_token = token_maker(entry.site.clone(), bucket, &facts);
+        stored.listing_token = self.maker(entry.site.clone(), bucket, object, &facts);
         Ok(stored)
     }
 
@@ -2246,7 +2331,10 @@ impl<B: StorageBackend + Send + Sync + 'static> EncryptingBackend<B> {
                     meta.file_size = n;
                     *size = ListedSize::SizeOnly;
                     count(token_heal::PASSTHROUGH_INVERTED);
-                    background.push(miss);
+                    // An opaque bucket keeps no token for a passthrough.
+                    if !self.config.load().opaque_etag(b) {
+                        background.push(miss);
+                    }
                 }
                 MissDecision::HeadNow => {
                     budget -= 1;
@@ -2324,6 +2412,7 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
     ) -> Result<super::traits::CopyOutcome, StorageError> {
         self.check_write(dst.bucket).await?;
         use super::traits::CopyOutcome;
+        self.arm_receipt(dst.bucket, metadata);
         let dst_site = self.write_key(dst.bucket)?;
         let src_object = object_of(variant, src.filename);
         let raw = self
@@ -2357,7 +2446,7 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
                 if seal::body_len(&facts) != opened.sealed.as_ref().map_or(0, |b| b.len) {
                     return Ok(CopyOutcome::Unsupported);
                 }
-                stored.listing_token = token_maker(site, dst.bucket, &facts);
+                stored.listing_token = self.maker(site, dst.bucket, dst_object, &facts);
                 stored
             }
             _ => return Ok(CopyOutcome::Unsupported),
@@ -2382,6 +2471,7 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
         metadata: &FileMetadata,
     ) -> Result<(), StorageError> {
         self.check_write(bucket).await?;
+        self.arm_receipt(bucket, metadata);
         match (body, target) {
             (body @ (PutBody::File { .. } | PutBody::Parts { .. }), _) => {
                 let write = FileWrite::Put(target);
@@ -2592,7 +2682,14 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
             }
             self.put_passthrough_chunked(&upload.bucket, prefix, filename, assembled, metadata)
                 .await?;
-            return Ok(metadata.etag());
+            return metadata
+                .written_etag(self.presents_stored_etag(&upload.bucket))
+                .ok_or_else(|| {
+                    StorageError::S3(format!(
+                        "the backend returned no ETag for the write of {}/{}",
+                        upload.bucket, metadata.original_name
+                    ))
+                });
         }
         self.inner
             .complete_multipart_upload(
@@ -2634,6 +2731,10 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
         self.writes_plaintext(bucket)
             && !self.config.load().bucket_may_hold_sealed(bucket)
             && self.inner.keeps_reference_files(bucket)
+    }
+
+    fn presents_stored_etag(&self, bucket: &str) -> bool {
+        self.config.load().opaque_etag(bucket)
     }
 
     fn supports_native_multipart(&self, bucket: &str) -> bool {
@@ -2942,6 +3043,14 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
         objects: &mut [(String, FileMetadata)],
         how: ResolveListed,
     ) -> Vec<ListedSize> {
+        let opaque = self.config.load().opaque_etag(b);
+        if opaque {
+            for (key, meta) in objects.iter_mut() {
+                if !key.ends_with('/') {
+                    stamp_listed_etag(meta);
+                }
+            }
+        }
         if !self.has_any_key() {
             return self.inner.resolve_listed_sizes(b, objects, how).await;
         }
@@ -2960,22 +3069,48 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
             return sizes;
         }
         downgrade_ciphertext_listings(objects, &mut sizes);
-        let tokens = self.inner.listing_tokens(b, objects).await;
-        let cfg = self.config.load();
-        for (((_, meta), size), token) in objects.iter_mut().zip(sizes.iter_mut()).zip(tokens) {
-            let Some(t) = token else { continue };
-            if *size != ListedSize::StoredOnly {
-                continue;
-            }
-            if let Some(lf) = open_token(cfg.ring(), b, &t) {
-                if apply_listing_facts(meta, &t, &lf) {
-                    *size = ListedSize::Cached;
+        if opaque {
+            // Passthroughs in an opaque bucket have no listing token: their ETag
+            // is the stored ETag and their size follows from the ciphertext length.
+            let has_passthrough = objects
+                .iter()
+                .zip(&sizes)
+                .any(|((_, meta), size)| *size == ListedSize::StoredOnly && !meta.is_delta());
+            if has_passthrough && !self.writes_plaintext(b) && !self.window_of(b).await.is_open() {
+                for ((_, meta), size) in objects.iter_mut().zip(sizes.iter_mut()) {
+                    if *size == ListedSize::StoredOnly && !meta.is_delta() {
+                        if let Some(n) = v2::plaintext_len_of(meta.stored_size()) {
+                            meta.file_size = n;
+                            *size = ListedSize::Listed;
+                        }
+                    }
                 }
-            } else if let (Some(sentinel), Some(fp)) =
-                (&self.sentinel, v2::token_fingerprint(&t.token))
-            {
-                if cfg.ring().get(&fp).is_none() {
-                    sentinel.sighted(b, fp, &t.stored_key, std::time::Instant::now());
+            }
+        }
+        let need_tokens: Vec<usize> = sizes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| (*s == ListedSize::StoredOnly).then_some(i))
+            .collect();
+        if !need_tokens.is_empty() {
+            let subset: Vec<(String, FileMetadata)> =
+                need_tokens.iter().map(|&i| objects[i].clone()).collect();
+            let tokens = self.inner.listing_tokens(b, &subset).await;
+            let cfg = self.config.load();
+            for (i, token) in need_tokens.into_iter().zip(tokens) {
+                let Some(t) = token else { continue };
+                let (_, meta) = &mut objects[i];
+                let size = &mut sizes[i];
+                if let Some(lf) = open_token(cfg.ring(), b, &t) {
+                    if apply_listing_facts(meta, &t, &lf) {
+                        *size = ListedSize::Cached;
+                    }
+                } else if let (Some(sentinel), Some(fp)) =
+                    (&self.sentinel, v2::token_fingerprint(&t.token))
+                {
+                    if cfg.ring().get(&fp).is_none() {
+                        sentinel.sighted(b, fp, &t.stored_key, std::time::Instant::now());
+                    }
                 }
             }
         }

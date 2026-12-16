@@ -114,6 +114,8 @@ pub struct BackendEncryptionSummary {
     /// Id of the decrypt-only legacy key (the id that a removal must confirm).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_key_id: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub opaque_etag: bool,
 }
 
 impl BackendEncryptionSummary {
@@ -142,11 +144,13 @@ impl BackendEncryptionSummary {
                 kms_key_id: None,
                 shim_active: legacy_key.is_some(),
                 legacy_key_id: None,
+                opaque_etag: false,
             },
             E::Aes256GcmProxy {
                 key,
                 key_id,
                 legacy_key,
+                opaque_etag,
                 ..
             } => {
                 // Surface the same id the engine stamps on written
@@ -166,6 +170,7 @@ impl BackendEncryptionSummary {
                     kms_key_id: None,
                     shim_active: legacy_key.is_some(),
                     legacy_key_id: None,
+                    opaque_etag: *opaque_etag,
                 }
             }
             E::SseKms {
@@ -179,6 +184,7 @@ impl BackendEncryptionSummary {
                 kms_key_id: Some(kms_key_id.clone()),
                 shim_active: legacy_key.is_some(),
                 legacy_key_id: None,
+                opaque_etag: false,
             },
             E::SseS3 { legacy_key, .. } => Self {
                 mode: "sse-s3".into(),
@@ -187,6 +193,7 @@ impl BackendEncryptionSummary {
                 kms_key_id: None,
                 shim_active: legacy_key.is_some(),
                 legacy_key_id: None,
+                opaque_etag: false,
             },
         }
     }

@@ -2105,8 +2105,8 @@ async fn delta_passthrough_copy(
     let dest_prefix2 = dest_prefix.clone();
     let engine2 = engine.clone();
     // The shipped delta's metadata, for the heal after the lock (the
-    // original moves into the closure).
-    let counter_meta = meta.clone();
+    // original moves into the closure); `derive` shares the stored ETag receipt.
+    let counter_meta = meta.derive();
     let meta_generation = source_head.clone();
     let counter_dest_bucket = dest_bucket.clone();
     // Snapshot the dest's PRIOR metadata BEFORE the write — reading it after
@@ -2331,7 +2331,7 @@ async fn heal_stripped_dest_delta(
     let dest_key = ObjectKey::parse(request.destination_bucket, request.destination_key);
     let bucket = request.destination_bucket.to_string();
     let key = request.destination_key.to_string();
-    let (engine, lock, meta) = (engine.clone(), lock.clone(), meta.clone());
+    let (engine, lock, meta) = (engine.clone(), lock.clone(), meta.derive());
     // Re-fetch + re-PUT UNDER the deltaspace prefix lock so a concurrent same-key
     // writer can't slip a newer blob between our read and re-stamp (which would
     // re-stamp the newer bytes with the older source's metadata → unreconstructable).
@@ -3722,6 +3722,10 @@ mod multipart_abort_tests {
     }
 
     impl StorageBackend for AbortSpy {
+        fn presents_stored_etag(&self, _bucket: &str) -> bool {
+            false
+        }
+
         async fn needs_legacy_ref_key_conversion(
             &self,
             bucket: &str,
@@ -4083,6 +4087,10 @@ mod multipart_abort_tests {
     struct SpyRef(Arc<AbortSpy>);
 
     impl StorageBackend for SpyRef {
+        fn presents_stored_etag(&self, bucket: &str) -> bool {
+            self.0.presents_stored_etag(bucket)
+        }
+
         async fn needs_legacy_ref_key_conversion(
             &self,
             bucket: &str,

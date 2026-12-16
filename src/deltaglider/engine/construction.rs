@@ -491,6 +491,7 @@ pub(super) fn resolve_encryption_config(
         legacy_key_id: legacy_kid_opt,
         buckets: bucket_keys,
         keyring,
+        opaque_etag: enc.opaque_etag(),
         ..Default::default()
     })
 }
@@ -593,6 +594,7 @@ pub(super) fn resolve_bucket_keys(
         // whose own mode is native.
         keys.native = native_encryption_for(o.config);
         keys.previous_locations = o.config.previous_locations().to_vec();
+        keys.opaque_etag = o.config.opaque_etag();
         if let Some(slot) = site.legacy {
             let crate::config::SiteKey {
                 key, key_id: kid, ..

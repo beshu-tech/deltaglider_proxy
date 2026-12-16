@@ -5,6 +5,8 @@
 pub mod encrypting;
 mod facts_cleanup;
 #[cfg(test)]
+pub(crate) use facts_cleanup::FactsWriter;
+#[cfg(test)]
 pub(crate) mod fake_s3;
 #[cfg(test)]
 pub(crate) use fake_s3::{backend as fake_s3_backend, FakeS3};

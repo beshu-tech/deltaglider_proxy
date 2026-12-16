@@ -74,6 +74,7 @@ impl S3Backend {
         if crate::types::is_reference_key(key) {
             return;
         }
+        meta.stored_receipt.record(stored_etag);
         // A sealed object has no facts in clear: its listing token, made by
         // the encrypting wrapper's maker now that the stored ETag and size
         // are known, takes their place.

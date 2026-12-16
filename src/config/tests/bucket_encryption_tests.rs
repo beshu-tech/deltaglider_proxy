@@ -1008,3 +1008,74 @@ storage:
         assert!(e.contains("previous_locations"), "{block}: {e}");
     }
 }
+
+#[test]
+fn opaque_etag_is_refused_on_a_filesystem_backend() {
+    // On a filesystem backend block.
+    let on_fs_backend = format!(
+        r#"
+storage:
+  backends:
+    - name: local-disk
+      type: filesystem
+      path: /tmp/dgp-opaque-fs
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "{KA}"
+        opaque_etag: true
+"#
+    );
+    let errs = fatal(&on_fs_backend);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("backend 'local-disk'") && e.contains("opaque_etag")),
+        "{errs:?}"
+    );
+
+    // On a bucket stored on a filesystem backend.
+    let on_fs_bucket = named(&format!(
+        "{{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: db-2026, opaque_etag: true }} }}"
+    ));
+    let errs = fatal(&on_fs_bucket);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("bucket 'db-archive'") && e.contains("opaque_etag")),
+        "{errs:?}"
+    );
+
+    // On an S3 backend block and an S3 bucket block: accepted.
+    let on_s3 = format!(
+        r#"
+storage:
+  backends:
+    - name: hetzner-fsn1
+      type: s3
+      endpoint: http://127.0.0.1:9000
+      region: us-east-1
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "{KA}"
+        opaque_etag: true
+  buckets:
+    db-archive:
+      backend: hetzner-fsn1
+      encryption:
+        mode: aes256-gcm-proxy
+        key: "{KB}"
+        key_id: db-2026
+        opaque_etag: true
+"#
+    );
+    assert!(fatal(&on_s3).is_empty(), "{:?}", fatal(&on_s3));
+
+    // In another mode the field is an unknown field: a load error.
+    for block in [
+        "{ mode: none, opaque_etag: true }",
+        "{ mode: sse-s3, opaque_etag: true }",
+        "{ mode: sse-kms, kms_key_id: \"alias/k\", opaque_etag: true }",
+    ] {
+        let doc = named(&format!("{{ backend: hetzner-fsn1, encryption: {block} }}"));
+        let e = Config::from_yaml_str(&doc).unwrap_err().to_string();
+        assert!(e.contains("opaque_etag"), "{block}: {e}");
+    }
+}

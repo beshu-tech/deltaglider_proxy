@@ -69,7 +69,7 @@ impl LogicalFacts {
         }
         Some(Self {
             size: meta.file_size,
-            etag: bare_etag(&meta.etag()).to_string(),
+            etag: bare_etag(&meta.content_etag()).to_string(),
         })
     }
 }

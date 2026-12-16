@@ -492,6 +492,7 @@ mod tests {
         // Singleton proxy with explicit key_id.
         *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
             previous_locations: Vec::new(),
+            opaque_etag: false,
             key: Some("00".repeat(32)),
             key_id: Some("explicit-id".into()),
             legacy_key: None,
@@ -507,6 +508,7 @@ mod tests {
         // A derived key id is `fp-` and the key's fingerprint.
         *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
             previous_locations: Vec::new(),
+            opaque_etag: false,
             key: Some("00".repeat(32)),
             key_id: None,
             legacy_key: None,
@@ -524,6 +526,7 @@ mod tests {
         // Proxy without key = reject.
         *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
             previous_locations: Vec::new(),
+            opaque_etag: false,
             key: None,
             key_id: None,
             legacy_key: None,

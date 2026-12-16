@@ -1640,7 +1640,7 @@ impl Snapshot {
     fn of(meta: &crate::types::FileMetadata) -> Self {
         Self {
             created_at: meta.created_at,
-            etag: meta.etag(),
+            etag: meta.content_etag(),
             size: meta.file_size,
         }
     }
@@ -1674,7 +1674,7 @@ fn classify_delete_check(
 
 fn same_object(snapshot: &Snapshot, current: &crate::types::FileMetadata) -> bool {
     same_generation(snapshot.created_at, current.created_at)
-        || (current.etag() == snapshot.etag
+        || (current.content_etag() == snapshot.etag
             && current.file_size == snapshot.size
             && (current.created_at - snapshot.created_at)
                 .num_seconds()

@@ -519,6 +519,103 @@ pub struct FileMetadata {
     /// stored.
     #[serde(skip)]
     pub backend_version: Option<String>,
+
+    /// The ETag that a bucket with `opaque_etag` shows for this object: the
+    /// backend's stored ETag of the stored form, quoted. Set by the
+    /// encrypting wrapper on every read of such a bucket; `None` elsewhere.
+    #[serde(skip)]
+    pub opaque_etag: Option<String>,
+
+    /// What the backend answered to the write of this object, for a bucket
+    /// with `opaque_etag` (see [`StoredReceipt`]). Never stored.
+    #[serde(skip)]
+    pub stored_receipt: StoredReceipt,
+}
+
+/// The stored ETag that a write of one object got from the backend, and
+/// whether the object's bucket shows it as the ETag (`opaque_etag`). The
+/// encrypting wrapper arms it, the S3 backend records into it where it keeps
+/// the listing facts of a write, and the wrapper copies it back to the
+/// caller's metadata, so the response of the write and every later read name
+/// one value. A clone copies the value; `share` hands out the same receipt.
+#[derive(Default)]
+pub struct StoredReceipt(std::sync::Arc<parking_lot::Mutex<ReceiptState>>);
+
+#[derive(Clone, Default)]
+struct ReceiptState {
+    armed: bool,
+    etag: Option<String>,
+}
+
+impl Clone for StoredReceipt {
+    fn clone(&self) -> Self {
+        Self(std::sync::Arc::new(parking_lot::Mutex::new(
+            self.0.lock().clone(),
+        )))
+    }
+}
+
+impl std::fmt::Debug for StoredReceipt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let st = self.0.lock();
+        write!(
+            f,
+            "StoredReceipt(armed: {}, set: {})",
+            st.armed,
+            st.etag.is_some()
+        )
+    }
+}
+
+impl StoredReceipt {
+    /// The same receipt: a write through the copy fills this one too.
+    pub fn share(&self) -> Self {
+        Self(self.0.clone())
+    }
+
+    /// This object's bucket shows the stored ETag: forget an earlier one.
+    pub fn arm(&self) {
+        *self.0.lock() = ReceiptState {
+            armed: true,
+            etag: None,
+        };
+    }
+
+    /// The backend stored the object and named its ETag.
+    pub fn record(&self, stored_etag: &str) {
+        let mut st = self.0.lock();
+        if st.armed && !stored_etag.is_empty() {
+            st.etag = Some(quote_etag(stored_etag));
+        }
+    }
+
+    /// Take the ETag that `other` recorded (the wrapper's inner write).
+    pub fn forward_from(&self, other: &StoredReceipt) {
+        let from = other.0.lock().clone();
+        let mut st = self.0.lock();
+        if st.armed && from.etag.is_some() {
+            st.etag = from.etag;
+        }
+    }
+
+    /// The ETag to show: only for an armed receipt that the backend filled.
+    pub fn etag(&self) -> Option<String> {
+        let st = self.0.lock();
+        st.armed.then(|| st.etag.clone()).flatten()
+    }
+
+    /// Armed, and the write named no ETag yet: the response must not be
+    /// built from this metadata.
+    pub fn pending(&self) -> bool {
+        let st = self.0.lock();
+        st.armed && st.etag.is_none()
+    }
+}
+
+/// `etag` in the quoted form of an ETag header.
+pub fn quote_etag(etag: &str) -> String {
+    let bare = etag.trim_matches('"');
+    format!("\"{bare}\"")
 }
 
 /// Makes the listing token of a sealed object from its stored key, stored
@@ -687,6 +784,8 @@ impl FileMetadata {
             listing_token: Default::default(),
             stored_last_modified: None,
             backend_version: None,
+            opaque_etag: None,
+            stored_receipt: Default::default(),
         }
     }
 
@@ -726,6 +825,8 @@ impl FileMetadata {
             listing_token: Default::default(),
             stored_last_modified: None,
             backend_version: None,
+            opaque_etag: None,
+            stored_receipt: Default::default(),
         }
     }
 
@@ -752,6 +853,8 @@ impl FileMetadata {
             listing_token: Default::default(),
             stored_last_modified: None,
             backend_version: None,
+            opaque_etag: None,
+            stored_receipt: Default::default(),
         }
     }
 
@@ -790,6 +893,8 @@ impl FileMetadata {
             listing_token: Default::default(),
             stored_last_modified: None,
             backend_version: None,
+            opaque_etag: None,
+            stored_receipt: Default::default(),
         }
     }
 
@@ -810,6 +915,8 @@ impl FileMetadata {
             listing_token: Default::default(),
             stored_last_modified: None,
             backend_version: None,
+            opaque_etag: None,
+            stored_receipt: Default::default(),
         }
     }
 
@@ -880,8 +987,47 @@ impl FileMetadata {
         map
     }
 
-    /// Get ETag value (quoted MD5)
+    /// The ETag that a client sees: the stored ETag in a bucket with
+    /// `opaque_etag`, else [`Self::content_etag`]. Only the client surfaces
+    /// call it (guard `client_etag_call_sites`).
     pub fn etag(&self) -> String {
+        if let Some(stored) = self.stored_receipt.etag() {
+            return stored;
+        }
+        if let Some(stored) = &self.opaque_etag {
+            return stored.clone();
+        }
+        self.content_etag()
+    }
+
+    /// True when this metadata presents the backend's stored ETag rather than
+    /// the plaintext MD5 (`opaque_etag`).
+    pub fn has_opaque_etag(&self) -> bool {
+        self.opaque_etag.is_some() || self.stored_receipt.etag().is_some()
+    }
+
+    /// A copy for the stored form of this write: it shares the receipt, so
+    /// the backend's stored ETag reaches the caller's metadata.
+    pub fn derive(&self) -> FileMetadata {
+        let mut m = self.clone();
+        m.stored_receipt = self.stored_receipt.share();
+        m
+    }
+
+    /// The ETag that the response of a write names. A bucket that shows the
+    /// stored ETag needs the receipt that its backend filled (a folder marker
+    /// has none: its stored ETag is the MD5 of nothing). `None`: the write
+    /// left no receipt, and no response may name an ETag.
+    pub fn written_etag(&self, presents_stored: bool) -> Option<String> {
+        if !presents_stored || self.original_name.ends_with('/') {
+            return Some(self.etag());
+        }
+        self.stored_receipt.etag()
+    }
+
+    /// The ETag of the content: the quoted MD5, or the multipart ETag that
+    /// the Complete answered. Internal identity checks use this one.
+    pub fn content_etag(&self) -> String {
         // H1 fix: CompleteMultipartUpload returns `"md5(concat)-N"`
         // as the ETag. When present, honour it verbatim so HEAD/GET/LIST
         // agree with the Complete response. Otherwise fall back to

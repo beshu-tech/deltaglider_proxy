@@ -425,6 +425,15 @@ pub enum BackendEncryptionConfig {
         /// (a restore under another name). A bucket block only; reads only.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         previous_locations: Vec<String>,
+        /// Every object of the bucket shows the backend's stored ETag, not
+        /// the MD5 of its plaintext. S3 backends only.
+        #[serde(
+            default,
+            skip_serializing_if = "std::ops::Not::not",
+            deserialize_with = "lenient::bool_or_string"
+        )]
+        #[schemars(schema_with = "lenient::bool_or_string_schema")]
+        opaque_etag: bool,
     },
 
     /// S3 native SSE-KMS. Proxy does not wrap; AWS encrypts on write.
@@ -649,6 +658,16 @@ impl BackendEncryptionConfig {
             } => previous_locations,
             Self::None { .. } | Self::SseKms { .. } | Self::SseS3 { .. } => &[],
         }
+    }
+    /// Objects show the stored ETag (proxy mode only).
+    pub fn opaque_etag(&self) -> bool {
+        matches!(
+            self,
+            Self::Aes256GcmProxy {
+                opaque_etag: true,
+                ..
+            }
+        )
     }
     /// Mutable accessor for the `legacy_key` slot — used by
     /// `preserve_backend_encryption_secrets` to re-populate the old

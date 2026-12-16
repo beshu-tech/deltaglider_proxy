@@ -216,7 +216,7 @@ pub fn seal(
     at: &Location<'_>,
     keys: &ObjectMeta,
 ) -> Result<FileMetadata, StorageError> {
-    let mut stored = meta.clone();
+    let mut stored = meta.derive();
     super::strip_encryption_markers(&mut stored.user_metadata);
     let facts = facts_of(&stored)?;
     let sealed = keys.seal(at, &facts)?;

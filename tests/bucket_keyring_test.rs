@@ -2885,3 +2885,375 @@ mod witness_lib {
         assert_eq!(a_old.status().status, "agree", "{:?}", a_old.status());
     }
 }
+
+/// Issue #130: in a proxy-encrypted S3 bucket with `opaque_etag: true`, every
+/// write surface (small PUT, delta pair, multipart, CopyObject, form POST) and
+/// every read/list surface (HEAD, GET, range GET, ListObjectsV2, ListObjects
+/// V1) report the same stored ETag; conditional requests work with it; the
+/// ETag is not the plaintext MD5 and no response header holds the plaintext
+/// MD5 hex.
+#[tokio::test]
+async fn opaque_etag_is_one_value_everywhere() {
+    skip_unless_minio!();
+    use aws_sdk_s3::primitives::ByteStream;
+    use md5::{Digest, Md5};
+
+    let bucket = common::unique_bucket("opaque-etag");
+    let backend_enc = format!(
+        "{{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: opaque-2026, opaque_etag: true }}"
+    );
+    let buckets_yaml = format!("    {bucket}: {{ backend: local-disk, max_delta_ratio: 0.95 }}\n");
+    let env = spawn(
+        Shape::NamedMinio,
+        Some(&backend_enc),
+        &buckets_yaml,
+        "",
+        &bucket,
+    )
+    .await;
+    let s3 = env.server.s3_client().await;
+
+    let md5_hex = |data: &[u8]| hex::encode(Md5::digest(data));
+    let quote = |s: &str| format!("\"{}\"", s.trim_matches('"'));
+
+    // 1. Small passthrough PUT.
+    let plain_body = b"opaque etag passthrough payload 1234567890".to_vec();
+    let put_plain = s3
+        .put_object()
+        .bucket(&bucket)
+        .key("plain.txt")
+        .body(ByteStream::from(plain_body.clone()))
+        .send()
+        .await
+        .expect("PUT plain.txt");
+    let plain_etag = quote(put_plain.e_tag().expect("PUT ETag"));
+
+    // 2. Delta pair (v1 reference + v2 delta).
+    let v1_body = common::generate_binary(100_000, 77);
+    let v2_body = common::mutate_binary(&v1_body, 0.05);
+    let put_v1 = s3
+        .put_object()
+        .bucket(&bucket)
+        .key("rel/v1.zip")
+        .body(ByteStream::from(v1_body.clone()))
+        .send()
+        .await
+        .expect("PUT v1");
+    let v1_etag = quote(put_v1.e_tag().expect("PUT v1 ETag"));
+    let put_v2 = s3
+        .put_object()
+        .bucket(&bucket)
+        .key("rel/v2.zip")
+        .body(ByteStream::from(v2_body.clone()))
+        .send()
+        .await
+        .expect("PUT v2");
+    let v2_etag = quote(put_v2.e_tag().expect("PUT v2 ETag"));
+
+    // 3. Multipart upload (2 parts).
+    let part1 = vec![0x41u8; 64 * 1024];
+    let part2 = vec![0x42u8; 32 * 1024];
+    let mut multi_body = Vec::with_capacity(part1.len() + part2.len());
+    multi_body.extend_from_slice(&part1);
+    multi_body.extend_from_slice(&part2);
+    let create = s3
+        .create_multipart_upload()
+        .bucket(&bucket)
+        .key("multi.bin")
+        .send()
+        .await
+        .expect("CreateMultipartUpload");
+    let upload_id = create.upload_id().expect("upload_id").to_string();
+    let up1 = s3
+        .upload_part()
+        .bucket(&bucket)
+        .key("multi.bin")
+        .upload_id(&upload_id)
+        .part_number(1)
+        .body(ByteStream::from(part1.clone()))
+        .send()
+        .await
+        .expect("UploadPart 1");
+    let up2 = s3
+        .upload_part()
+        .bucket(&bucket)
+        .key("multi.bin")
+        .upload_id(&upload_id)
+        .part_number(2)
+        .body(ByteStream::from(part2.clone()))
+        .send()
+        .await
+        .expect("UploadPart 2");
+    let complete = s3
+        .complete_multipart_upload()
+        .bucket(&bucket)
+        .key("multi.bin")
+        .upload_id(&upload_id)
+        .multipart_upload(
+            aws_sdk_s3::types::CompletedMultipartUpload::builder()
+                .parts(
+                    aws_sdk_s3::types::CompletedPart::builder()
+                        .part_number(1)
+                        .set_e_tag(up1.e_tag)
+                        .build(),
+                )
+                .parts(
+                    aws_sdk_s3::types::CompletedPart::builder()
+                        .part_number(2)
+                        .set_e_tag(up2.e_tag)
+                        .build(),
+                )
+                .build(),
+        )
+        .send()
+        .await
+        .expect("CompleteMultipartUpload");
+    let multi_etag = quote(complete.e_tag().expect("Complete ETag"));
+
+    // 4. CopyObject (passthrough copy + delta copy).
+    let copy_plain = s3
+        .copy_object()
+        .bucket(&bucket)
+        .key("copy-plain.txt")
+        .copy_source(format!("{bucket}/plain.txt"))
+        .copy_source_if_match(&plain_etag)
+        .send()
+        .await
+        .expect("CopyObject plain with copy-source-if-match");
+    let copy_plain_etag = quote(
+        copy_plain
+            .copy_object_result()
+            .and_then(|r| r.e_tag())
+            .expect("CopyObject ETag"),
+    );
+    let copy_delta = s3
+        .copy_object()
+        .bucket(&bucket)
+        .key("rel/copy-v2.zip")
+        .copy_source(format!("{bucket}/rel/v2.zip"))
+        .copy_source_if_match(&v2_etag)
+        .send()
+        .await
+        .expect("CopyObject delta with copy-source-if-match");
+    let copy_delta_etag = quote(
+        copy_delta
+            .copy_object_result()
+            .and_then(|r| r.e_tag())
+            .expect("CopyObject delta ETag"),
+    );
+
+    // 5. Browser form POST (`post/x.txt` with body b"hi").
+    let form_resp = common::signed_form_post(&env.server.endpoint(), &bucket, AUTH)
+        .send()
+        .await
+        .expect("form POST");
+    assert_eq!(form_resp.status(), 204);
+    let form_etag = quote(
+        form_resp
+            .headers()
+            .get("etag")
+            .expect("form POST ETag")
+            .to_str()
+            .unwrap(),
+    );
+    let form_body = b"hi".to_vec();
+
+    // Wait briefly for the delta listing token background write to land.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    // Collect ListObjectsV2 and ListObjects V1 once.
+    let v2_list = s3
+        .list_objects_v2()
+        .bucket(&bucket)
+        .send()
+        .await
+        .expect("ListObjectsV2");
+    let v1_list = s3
+        .list_objects()
+        .bucket(&bucket)
+        .send()
+        .await
+        .expect("ListObjects V1");
+
+    let cases: Vec<(&str, &str, &[u8])> = vec![
+        ("plain.txt", &plain_etag, &plain_body),
+        ("rel/v1.zip", &v1_etag, &v1_body),
+        ("rel/v2.zip", &v2_etag, &v2_body),
+        ("multi.bin", &multi_etag, &multi_body),
+        ("copy-plain.txt", &copy_plain_etag, &plain_body),
+        ("rel/copy-v2.zip", &copy_delta_etag, &v2_body),
+        ("post/x.txt", &form_etag, &form_body),
+    ];
+
+    for (key, write_etag, expected_body) in &cases {
+        let plain_md5 = md5_hex(expected_body);
+        assert_ne!(
+            write_etag.trim_matches('"'),
+            plain_md5,
+            "{key}: ETag must not equal plaintext MD5"
+        );
+
+        // HEAD: ETag matches, Content-Length == plaintext len, no header leaks plaintext MD5.
+        let head_http = env
+            .server
+            .http()
+            .head(format!("{}/{bucket}/{key}", env.server.endpoint()))
+            .send()
+            .await
+            .expect("HTTP HEAD");
+        assert_eq!(head_http.status(), 200, "{key}: HEAD status");
+        assert_eq!(
+            quote(head_http.headers().get("etag").unwrap().to_str().unwrap()),
+            *write_etag,
+            "{key}: HEAD ETag != write ETag"
+        );
+        assert_eq!(
+            head_http
+                .headers()
+                .get("content-length")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap(),
+            expected_body.len(),
+            "{key}: HEAD Content-Length"
+        );
+        for (hname, hval) in head_http.headers() {
+            let text = hval.to_str().unwrap_or("");
+            assert!(
+                !text.contains(&plain_md5),
+                "{key}: HEAD header {hname} leaked plaintext MD5: {text}"
+            );
+        }
+
+        // GET: ETag matches, body == plaintext, no header leaks plaintext MD5.
+        let get_http = env
+            .server
+            .http()
+            .get(format!("{}/{bucket}/{key}", env.server.endpoint()))
+            .send()
+            .await
+            .expect("HTTP GET");
+        assert_eq!(get_http.status(), 200, "{key}: GET status");
+        assert_eq!(
+            quote(get_http.headers().get("etag").unwrap().to_str().unwrap()),
+            *write_etag,
+            "{key}: GET ETag != write ETag"
+        );
+        for (hname, hval) in get_http.headers() {
+            let text = hval.to_str().unwrap_or("");
+            assert!(
+                !text.contains(&plain_md5),
+                "{key}: GET header {hname} leaked plaintext MD5: {text}"
+            );
+        }
+        let got_body = get_http.bytes().await.unwrap();
+        assert_eq!(got_body.as_ref(), *expected_body, "{key}: GET body");
+
+        // Range GET: ETag matches, slice == expected slice.
+        let end = expected_body.len().min(16) - 1;
+        let range_get = s3
+            .get_object()
+            .bucket(&bucket)
+            .key(*key)
+            .range(format!("bytes=0-{end}"))
+            .send()
+            .await
+            .expect("Range GET");
+        assert_eq!(
+            quote(range_get.e_tag().expect("Range GET ETag")),
+            *write_etag,
+            "{key}: Range GET ETag != write ETag"
+        );
+        let range_bytes = range_get.body.collect().await.unwrap().into_bytes();
+        assert_eq!(
+            range_bytes.as_ref(),
+            &expected_body[..=end],
+            "{key}: Range body"
+        );
+
+        // ListObjectsV2 and ListObjects V1: ETag and size match.
+        let obj_v2 = v2_list
+            .contents()
+            .iter()
+            .find(|o| o.key() == Some(*key))
+            .unwrap_or_else(|| panic!("{key} missing from ListObjectsV2"));
+        assert_eq!(
+            quote(obj_v2.e_tag().unwrap()),
+            *write_etag,
+            "{key}: ListObjectsV2 ETag != write ETag"
+        );
+        assert_eq!(
+            obj_v2.size(),
+            Some(expected_body.len() as i64),
+            "{key}: ListObjectsV2 size"
+        );
+
+        let obj_v1 = v1_list
+            .contents()
+            .iter()
+            .find(|o| o.key() == Some(*key))
+            .unwrap_or_else(|| panic!("{key} missing from ListObjects V1"));
+        assert_eq!(
+            quote(obj_v1.e_tag().unwrap()),
+            *write_etag,
+            "{key}: ListObjects V1 ETag != write ETag"
+        );
+        assert_eq!(
+            obj_v1.size(),
+            Some(expected_body.len() as i64),
+            "{key}: ListObjects V1 size"
+        );
+
+        // Conditional GET: If-Match passes (200), If-None-Match gives 304.
+        let if_match_ok = env
+            .server
+            .http()
+            .get(format!("{}/{bucket}/{key}", env.server.endpoint()))
+            .header("If-Match", *write_etag)
+            .send()
+            .await
+            .expect("If-Match GET");
+        assert_eq!(if_match_ok.status(), 200, "{key}: If-Match GET");
+
+        let if_none_match = env
+            .server
+            .http()
+            .get(format!("{}/{bucket}/{key}", env.server.endpoint()))
+            .header("If-None-Match", *write_etag)
+            .send()
+            .await
+            .expect("If-None-Match GET");
+        assert_eq!(
+            if_none_match.status(),
+            304,
+            "{key}: If-None-Match GET -> 304"
+        );
+    }
+
+    // Conditional PUT with If-Match passes and yields a new opaque ETag.
+    let updated = b"updated plain content".to_vec();
+    let cond_put = s3
+        .put_object()
+        .bucket(&bucket)
+        .key("plain.txt")
+        .if_match(&plain_etag)
+        .body(ByteStream::from(updated.clone()))
+        .send()
+        .await
+        .expect("If-Match PUT");
+    let new_etag = quote(cond_put.e_tag().expect("updated PUT ETag"));
+    assert_ne!(new_etag, plain_etag);
+    assert_ne!(new_etag.trim_matches('"'), md5_hex(&updated));
+    // Stale If-Match PUT gets 412.
+    let stale = s3
+        .put_object()
+        .bucket(&bucket)
+        .key("plain.txt")
+        .if_match(&plain_etag)
+        .body(ByteStream::from(b"stale".to_vec()))
+        .send()
+        .await;
+    assert!(stale.is_err(), "stale If-Match PUT must fail with 412");
+}

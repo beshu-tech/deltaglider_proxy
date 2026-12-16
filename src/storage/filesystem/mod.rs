@@ -1577,6 +1577,10 @@ impl StorageBackend for FilesystemBackend {
         format!("{}\0{bucket}", self.root.display())
     }
 
+    fn presents_stored_etag(&self, _bucket: &str) -> bool {
+        false
+    }
+
     async fn needs_legacy_ref_key_conversion(
         &self,
         bucket: &str,

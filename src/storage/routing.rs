@@ -1565,6 +1565,11 @@ impl StorageBackend for RoutingBackend {
             .unwrap_or(false)
     }
 
+    fn presents_stored_etag(&self, bucket: &str) -> bool {
+        self.backend_hint(bucket, |b, real| b.presents_stored_etag(real))
+            .unwrap_or(false)
+    }
+
     fn new_key_refusal(&self, bucket: &str, prefix: &str, filename: &str) -> Option<String> {
         // An unknown home: the default backend's rule, as the multipart label does.
         self.backend_hint(bucket, |b, real| b.new_key_refusal(real, prefix, filename))
@@ -1838,6 +1843,10 @@ mod tests {
     }
 
     impl StorageBackend for TestBackend {
+        fn presents_stored_etag(&self, _bucket: &str) -> bool {
+            false
+        }
+
         async fn needs_legacy_ref_key_conversion(
             &self,
             bucket: &str,

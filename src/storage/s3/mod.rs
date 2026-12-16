@@ -1334,6 +1334,10 @@ impl StorageBackend for S3Backend {
         true
     }
 
+    fn presents_stored_etag(&self, _bucket: &str) -> bool {
+        false
+    }
+
     fn lite_list_carries_logical_facts(&self, _bucket: &str) -> bool {
         // S3 LIST returns NO user metadata (so replication-provenance ownership
         // can't be read from a lite entry) — parity must HEAD to know ownership.
@@ -1434,7 +1438,7 @@ impl StorageBackend for S3Backend {
         }
     }
 
-    #[instrument(skip(self, upload, parts, _assembled, _metadata))]
+    #[instrument(skip(self, upload, parts, _assembled, metadata))]
     async fn complete_multipart_upload(
         &self,
         upload: &MultipartUpload,
@@ -1442,7 +1446,7 @@ impl StorageBackend for S3Backend {
         filename: &str,
         parts: &[UploadedPart],
         _assembled: &[Bytes],
-        _metadata: &FileMetadata,
+        metadata: &FileMetadata,
     ) -> Result<String, StorageError> {
         // Its own timeouts bound this transfer: the request's total clock waits.
         let _total_clock = crate::request_deadline::pause();
@@ -1477,6 +1481,7 @@ impl StorageBackend for S3Backend {
             .e_tag()
             .map(|e| e.trim_matches('"').to_string())
             .unwrap_or_default();
+        metadata.stored_receipt.record(&etag);
         Ok(etag)
     }
 
@@ -2016,6 +2021,14 @@ impl StorageBackend for S3Backend {
 
         debug!("Created directory marker: {}/{}", bucket, key);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl S3Backend {
+    /// Wait for every queued listing-facts / listing-token write for `bucket`.
+    pub(crate) fn facts_writer(&self) -> super::facts_cleanup::FactsWriter {
+        self.facts_cleanup.writer()
     }
 }
 

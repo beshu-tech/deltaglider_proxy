@@ -633,6 +633,10 @@ impl crate::storage::StorageBackend for FencingFs {
         self.inner.storage_identity(bucket)
     }
 
+    fn presents_stored_etag(&self, bucket: &str) -> bool {
+        self.inner.presents_stored_etag(bucket)
+    }
+
     async fn needs_legacy_ref_key_conversion(
         &self,
         bucket: &str,

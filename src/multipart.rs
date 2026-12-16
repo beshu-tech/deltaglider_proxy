@@ -292,17 +292,25 @@ impl Drop for StoreInProgressGuard {
 pub struct CompletingGuard {
     store: std::sync::Arc<MultipartStore>,
     upload_id: String,
-    etag: String,
+    etag: Option<String>,
     committed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     finished: bool,
 }
 
 impl CompletingGuard {
+    /// Record the client-facing ETag once the store returned it (for an opaque
+    /// bucket, the backend's stored ETag is known only after the write).
+    pub fn set_etag(&mut self, etag: String) {
+        self.etag = Some(etag);
+    }
+
     /// The store succeeded and `finish_upload` ended the `Completing` state.
     pub fn finish(mut self) {
         self.finished = true;
         // The tombstone is written here: a cut before the publish still has it.
-        self.store.mark_done(&self.upload_id, &self.etag);
+        if let Some(etag) = &self.etag {
+            self.store.mark_done(&self.upload_id, etag);
+        }
     }
 }
 
@@ -312,10 +320,12 @@ impl Drop for CompletingGuard {
             return;
         }
         if self.committed.load(std::sync::atomic::Ordering::SeqCst) {
-            self.store.commit_unwound(&self.upload_id, &self.etag);
-        } else {
-            self.store.rollback_after_store(&self.upload_id);
+            if let Some(etag) = &self.etag {
+                self.store.commit_unwound(&self.upload_id, etag);
+                return;
+            }
         }
+        self.store.rollback_after_store(&self.upload_id);
     }
 }
 
@@ -1502,16 +1512,17 @@ impl MultipartStore {
 
     /// The guard of an upload that `complete_parts` flipped to `Completing`
     /// (see [`CompletingGuard`]); `committed` is set when the write commits.
+    /// `etag` is `None` in an opaque bucket until the write returns its receipt.
     pub fn completing_guard(
         self: &std::sync::Arc<Self>,
         upload_id: &str,
-        etag: &str,
+        etag: Option<String>,
         committed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> CompletingGuard {
         CompletingGuard {
             store: std::sync::Arc::clone(self),
             upload_id: upload_id.to_string(),
-            etag: etag.to_string(),
+            etag,
             committed,
             finished: false,
         }

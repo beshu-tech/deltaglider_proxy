@@ -1720,6 +1720,11 @@ pub trait StorageBackend: Send + Sync {
         false
     }
 
+    /// Does `bucket` show the backend's stored ETag as the ETag of its
+    /// objects (`opaque_etag`)? No default: a wrapper that does not forward
+    /// the question would answer MD5s in a bucket that hides them.
+    fn presents_stored_etag(&self, bucket: &str) -> bool;
+
     /// A name for the STORAGE behind `bucket`: two bucket names that store
     /// into the same real bucket (policy aliases) get the same identity, so
     /// the engine's deltaspace locks serialise them. An unrouted bucket is

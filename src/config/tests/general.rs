@@ -655,6 +655,7 @@ fn test_canonical_yaml_strips_infra_secrets() {
     };
     *cfg.default_encryption_mut() = BackendEncryptionConfig::Aes256GcmProxy {
         previous_locations: Vec::new(),
+        opaque_etag: false,
         key: Some("deadbeef-hex-encryption-key".into()),
         key_id: Some("singleton-kid".into()),
         legacy_key: None,
@@ -697,6 +698,7 @@ fn test_redact_all_secrets_full_paranoia() {
             },
             encryption: BackendEncryptionConfig::Aes256GcmProxy {
                 previous_locations: Vec::new(),
+                opaque_etag: false,
                 key: Some("deadbeef-hex-encryption-key".into()),
                 key_id: None,
                 legacy_key: Some("legacy-deadbeef-should-also-redact".into()),
@@ -718,6 +720,7 @@ fn test_redact_all_secrets_full_paranoia() {
         },
         encryption: BackendEncryptionConfig::Aes256GcmProxy {
             previous_locations: Vec::new(),
+            opaque_etag: false,
             key: Some("NAMED-ENCRYPTION-KEY-SHOULD-REDACT".into()),
             key_id: Some("hetzner-kid".into()),
             legacy_key: None,
@@ -1143,6 +1146,7 @@ fn test_check_warns_aes_without_key() {
             },
             encryption: BackendEncryptionConfig::Aes256GcmProxy {
                 previous_locations: Vec::new(),
+                opaque_etag: false,
                 key: None,
                 key_id: None,
                 legacy_key: None,
@@ -1376,6 +1380,7 @@ fn test_check_detects_key_id_collision_with_different_keys() {
                 },
                 encryption: BackendEncryptionConfig::Aes256GcmProxy {
                     previous_locations: Vec::new(),
+                    opaque_etag: false,
                     key: Some("K1".into()),
                     key_id: Some("shared".into()),
                     legacy_key: None,
@@ -1389,6 +1394,7 @@ fn test_check_detects_key_id_collision_with_different_keys() {
                 },
                 encryption: BackendEncryptionConfig::Aes256GcmProxy {
                     previous_locations: Vec::new(),
+                    opaque_etag: false,
                     key: Some("K2".into()),
                     key_id: Some("shared".into()),
                     legacy_key: None,
@@ -1421,6 +1427,7 @@ fn test_check_allows_shared_key_id_with_same_key() {
                 },
                 encryption: BackendEncryptionConfig::Aes256GcmProxy {
                     previous_locations: Vec::new(),
+                    opaque_etag: false,
                     key: Some("SAME".into()),
                     key_id: Some("portable".into()),
                     legacy_key: None,
@@ -1434,6 +1441,7 @@ fn test_check_allows_shared_key_id_with_same_key() {
                 },
                 encryption: BackendEncryptionConfig::Aes256GcmProxy {
                     previous_locations: Vec::new(),
+                    opaque_etag: false,
                     key: Some("SAME".into()),
                     key_id: Some("portable".into()),
                     legacy_key: None,
@@ -1463,6 +1471,7 @@ fn test_check_rejects_invalid_key_id_charset() {
             },
             encryption: BackendEncryptionConfig::Aes256GcmProxy {
                 previous_locations: Vec::new(),
+                opaque_etag: false,
                 key: Some("K".into()),
                 key_id: Some("has space!".into()),
                 legacy_key: None,
@@ -2379,6 +2388,7 @@ fn test_persist_to_file_preserves_yaml_stored_encryption_keys() {
             },
             encryption: BackendEncryptionConfig::Aes256GcmProxy {
                 previous_locations: Vec::new(),
+                opaque_etag: false,
                 // 64-char hex key — realistic shape.
                 key: Some(
                     "0101010101010101010101010101010101010101010101010101010101010101".into(),
