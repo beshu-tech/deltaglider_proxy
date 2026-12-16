@@ -264,6 +264,28 @@ impl Manifest {
     }
 }
 
+/// How far ahead of the server clock a `set_at` may be and still be re-signed.
+const RESIGN_SKEW_MS: i64 = 5 * 60 * 1000;
+
+/// PURE: may this node put its own MAC on an entry that only a previous key
+/// verifies? Only when the entry says what this node writes itself and its
+/// counter is not ahead of the server clock: a forged entry stays unsigned.
+fn resignable(p: &Published, own: Option<&WriteEncryption>, server_now: i64) -> bool {
+    own == Some(&p.intent) && p.set_at <= server_now.saturating_add(RESIGN_SKEW_MS)
+}
+
+/// PURE: the entries of `m` that this node re-signs (see [`resignable`]).
+fn resign_targets(m: &Manifest, judged: &Judged, cfg: &Config, now: i64) -> Vec<Storage> {
+    judged
+        .previous_key_only()
+        .into_iter()
+        .filter(|s| {
+            m.raw(s)
+                .is_some_and(|p| resignable(p, intent_of(cfg, s).as_ref(), now))
+        })
+        .collect()
+}
+
 fn in_range(set_at: i64) -> bool {
     (1..=MAX_SET_AT).contains(&set_at)
 }
@@ -1494,7 +1516,7 @@ impl EncryptionWitness {
         let stale = Judged::judge(&manifest, &self.keys, &floors).previous_key_only();
         if !stale.is_empty() {
             // Best effort: a failure keeps `previous_key_entries` above 0.
-            match self.resign(stale.len()).await {
+            match self.resign(cfg).await {
                 Ok((m, n)) => {
                     manifest = m;
                     if n > 0 {
@@ -1520,18 +1542,19 @@ impl EncryptionWitness {
     }
 
     /// Add this node's MAC of the primary key to the entries that verify
-    /// only with a previous key (their fields stay). Returns the manifest
-    /// and the number of entries re-signed. `_expected`: only for the log.
-    async fn resign(&self, _expected: usize) -> Result<(Manifest, usize), WitnessError> {
+    /// only with a previous key and that [`resignable`] accepts (their
+    /// fields stay). Returns the manifest and the number of entries
+    /// re-signed.
+    async fn resign(&self, cfg: &Config) -> Result<(Manifest, usize), WitnessError> {
         let mut n = 0;
         let m = self
-            .update_manifest(|m, j, _, _| {
-                let stale = j.previous_key_only();
-                n = stale.len();
-                for s in &stale {
+            .update_manifest(|m, j, _, now| {
+                let sign = resign_targets(m, j, cfg, now);
+                n = sign.len();
+                for s in &sign {
                     m.resign(&self.keys, s);
                 }
-                Ok(!stale.is_empty())
+                Ok(!sign.is_empty())
             })
             .await?;
         Ok((m, n))
@@ -2367,6 +2390,70 @@ mod tests {
             m.raw(&rel()).unwrap().set_at,
             100,
             "a re-sign changes no field"
+        );
+    }
+
+    #[test]
+    fn a_re_sign_needs_the_nodes_own_intent_and_a_counter_not_ahead_of_the_clock() {
+        let own = aes("rel-a");
+        let entry = |intent: WriteEncryption, set_at: i64| Published {
+            intent,
+            set_by: "node-b".into(),
+            set_at,
+            removed: false,
+            macs: BTreeMap::new(),
+        };
+        let now = 1_000_000;
+        assert!(resignable(&entry(own.clone(), now), Some(&own), now));
+        assert!(resignable(
+            &entry(own.clone(), now + RESIGN_SKEW_MS),
+            Some(&own),
+            now
+        ));
+        // Another intent, an own intent that the node does not have, a counter far ahead.
+        let other = WriteEncryption {
+            kcv: Some("11".into()),
+            ..own.clone()
+        };
+        assert!(!resignable(&entry(other, now), Some(&own), now));
+        assert!(!resignable(&entry(own.clone(), now), None, now));
+        assert!(!resignable(
+            &entry(own.clone(), now + RESIGN_SKEW_MS + 1),
+            Some(&own),
+            now
+        ));
+        assert!(!resignable(
+            &entry(own.clone(), MAX_SET_AT),
+            Some(&own),
+            now
+        ));
+    }
+
+    #[test]
+    fn a_rotation_re_signs_only_what_the_node_would_publish_itself() {
+        let old_writer = test_keys(&[K1], "coord");
+        let node = test_keys(&[K2, K1], "coord");
+        let node_cfg = with_key();
+        let mine = intent_of(&node_cfg, &rel()).unwrap();
+        let forged = WriteEncryption {
+            opaque_etag: !mine.opaque_etag,
+            ..mine.clone()
+        };
+        let now = 1_000_000;
+        let targets = |intent: &WriteEncryption, set_at: i64| {
+            let m = signed(&old_writer, &[(rel(), intent.clone(), set_at)]);
+            let judged = Judged::judge(&m, &node, &Floors::default());
+            assert_eq!(judged.previous_key_only(), vec![rel()]);
+            resign_targets(&m, &judged, &node_cfg, now)
+        };
+        assert_eq!(targets(&mine, 100), vec![rel()]);
+        assert!(
+            targets(&forged, 100).is_empty(),
+            "another intent stays unsigned"
+        );
+        assert!(
+            targets(&mine, MAX_SET_AT).is_empty(),
+            "a counter far ahead stays unsigned"
         );
     }
 
