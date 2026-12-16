@@ -226,3 +226,31 @@ test('src/next: the sign-in settings write no secret to storage, a log, a URL or
   const off = SECRET_PAGES.flatMap((f) => secretLeaks(readFileSync(join(NEXT, f), 'utf8')).map((hit) => `${f}: ${hit}`));
   expect(off).toEqual([]);
 });
+
+// ONE rule for a review-then-apply dialog: the review is frozen and the write sends exactly that copy (reviewedWrite.ts).
+const DRY_RUNS_AND_DOCUMENT_WRITES = /\b(validateSection|validateConfigYaml|validateFullIamYaml|applyConfigYaml|applyFullIamYaml)\(/;
+// BackendsPage asks the validator whether Make Default needs a confirmation; the one write has a fixed body.
+const DRY_RUN_PROBES = ['BackendsPage.tsx'];
+
+/** The files of src/next (not tests) that break the review-then-apply rule. */
+function reviewRuleBreaks(files: Array<{ name: string; source: string }>): string[] {
+  return files
+    .filter((f) => f.name !== 'reviewedWrite.ts' && !DRY_RUN_PROBES.includes(f.name))
+    .filter((f) => DRY_RUNS_AND_DOCUMENT_WRITES.test(f.source) || (/label: 'Back'/.test(f.source) && !/useReviewed(Write|Document|SettingsYaml|IamYaml)\b/.test(f.source)))
+    .map((f) => f.name);
+}
+
+test('the review rule catches a dialog that validates and applies by itself, and a Back step with no shared hook', () => {
+  expect(reviewRuleBreaks([{ name: 'X.tsx', source: 'const plan = await validateSection(s, body);' }])).toEqual(['X.tsx']);
+  expect(reviewRuleBreaks([{ name: 'X.tsx', source: 'await applyConfigYaml(yaml)' }])).toEqual(['X.tsx']);
+  expect(reviewRuleBreaks([{ name: 'X.tsx', source: "cancel={{ label: 'Back', onPress: back }}" }])).toEqual(['X.tsx']);
+  expect(reviewRuleBreaks([{ name: 'X.tsx', source: "useReviewedWrite<S>('storage', f, w); cancel={{ label: 'Back' }}" }])).toEqual([]);
+  expect(reviewRuleBreaks([{ name: 'reviewedWrite.ts', source: 'validateSection(' }])).toEqual([]);
+});
+
+test('every src/next dialog with a review step runs on reviewedWrite.ts', () => {
+  const files = readdirSync(NEXT)
+    .filter((f) => /\.tsx?$/.test(f))
+    .map((name) => ({ name, source: readFileSync(join(NEXT, name), 'utf8') }));
+  expect(reviewRuleBreaks(files)).toEqual([]);
+});

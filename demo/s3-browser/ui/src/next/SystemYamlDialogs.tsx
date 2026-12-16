@@ -1,14 +1,10 @@
 import { useEffect, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  applyConfigYaml,
-  applyFullIamYaml,
   exportConfigYaml,
   exportFullIamYaml,
   getSectionYaml,
   importBackup,
-  validateConfigYaml,
-  validateFullIamYaml,
   type IamImportSummary,
   type ImportBackupMode,
   type ImportBackupResult,
@@ -30,6 +26,7 @@ import { downloadText, writeClipboard } from '../useCopyToClipboard';
 import { ACCESS_EMPTY_YAML_EXPLAINER, isRedactedEmptyAccessYaml } from '../yamlUtils';
 import { Callout, DialogStatus } from './DialogParts';
 import { failureText } from './errorText';
+import { useReviewedIamYaml, useReviewedSettingsYaml } from './reviewedWrite';
 import type { WriteAnswer } from './settingWrite';
 import { fieldSentence } from './usersView';
 
@@ -136,62 +133,34 @@ export function ExportYamlDialog({ kind, onClose, onSessionExpired }: Base & { k
   );
 }
 
-/** Change the whole configuration from YAML: check it, then apply and save it. */
+const YAML_WORDS = {
+  refusal: (error: string | undefined) => fieldSentence(failureText(error ?? '', 'The proxy refused the YAML')),
+  failure: (e: unknown, fallback: string) => fieldSentence(failureText(e, fallback)),
+};
+
+/** Change the whole configuration from YAML: check it, then apply and save the text that was checked. */
 export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base & { onDone: (answer: WriteAnswer) => void }) {
   const qc = useQueryClient();
   const note = useId();
   const [yaml, setYaml] = useState('');
-  const [warnings, setWarnings] = useState<string[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const fail = (e: unknown, fallback: string) => {
-    if (isSessionExpired(e)) onSessionExpired();
-    else setError(fieldSentence(failureText(e, fallback)));
-  };
-  const check = async () => {
-    if (!yaml.trim() || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await validateConfigYaml(yaml);
-      if (res.ok) setWarnings(res.warnings ?? []);
-      else setError(fieldSentence(failureText(res.error ?? '', 'The proxy refused the YAML')));
-    } catch (e) {
-      fail(e, 'The proxy did not check the YAML');
-    }
-    setBusy(false);
-  };
-  const apply = async () => {
-    if (warnings === null || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await applyConfigYaml(yaml);
-      if (!res.applied) setError(fieldSentence(failureText(res.error ?? '', 'The proxy did not apply the YAML')));
-      else {
-        await qc.invalidateQueries();
-        onDone({ ok: true, warnings: res.warnings, requires_restart: res.requires_restart, persist_error: res.persist_error });
-        return;
-      }
-    } catch (e) {
-      fail(e, 'The proxy did not apply the YAML');
-    }
-    setBusy(false);
-  };
-  const staged = warnings !== null;
+  const flow = useReviewedSettingsYaml(onSessionExpired, YAML_WORDS, () => qc.invalidateQueries());
+  const staged = flow.reviewed;
+  const warnings = staged?.plan ?? null;
   return (
     <ActionDialog
       title="Import Settings YAML"
-      onEscape={staged && !busy ? () => setWarnings(null) : onClose}
+      onEscape={staged && !flow.busy ? flow.back : onClose}
       describedBy={note}
-      cancel={staged ? { label: 'Back', onPress: () => setWarnings(null) } : { label: 'Cancel', onPress: onClose }}
+      cancel={staged ? { label: 'Back', onPress: flow.back } : { label: 'Cancel', onPress: onClose }}
       action={
         staged
-          ? { label: 'Apply and Save', onPress: () => void apply(), isPending: busy, variant: 'destructive' }
-          : { label: 'Check YAML', onPress: () => void check(), isDisabled: !yaml.trim(), isPending: busy }
+          ? { label: 'Apply and Save', onPress: () => void flow.apply((res) => onDone({ ok: true, warnings: res.warnings, requires_restart: res.requires_restart, persist_error: res.persist_error })), isPending: flow.busy, variant: 'destructive' }
+          : { label: 'Check YAML', onPress: () => void flow.review(yaml, null), isDisabled: !yaml.trim(), isPending: flow.busy }
       }
+      isBusy={flow.busy}
+      status={<DialogStatus busy={flow.busy} busyText={staged ? 'Applying the YAML…' : 'Checking the YAML…'} error={flow.error} />}
     >
-      {staged ? (
+      {warnings ? (
         <>
           <Callout id={note}>The running configuration is replaced at once, and the file is written. Secrets that the YAML leaves out stay as they are</Callout>
           {warnings.length === 0 ? (
@@ -207,7 +176,6 @@ export function ImportSettingsDialog({ onClose, onDone, onSessionExpired }: Base
           <TextAreaRow label="Settings YAML" mono rows={12} value={yaml} onChange={setYaml} describedBy={note} placeholder={'storage:\n  filesystem: /var/dgp\nadvanced:\n  cache_size_mb: 2048'} />
         </BoxedGroup>
       )}
-      <DialogStatus busy={busy} busyText={staged ? 'Applying the YAML…' : 'Checking the YAML…'} error={error} />
     </ActionDialog>
   );
 }
@@ -217,50 +185,22 @@ export function ImportIamDialog({ onClose, onDone, onSessionExpired }: Base & { 
   const qc = useQueryClient();
   const note = useId();
   const [yaml, setYaml] = useState('');
-  const [preview, setPreview] = useState<IamImportSummary | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const fail = (e: unknown, fallback: string) => {
-    if (isSessionExpired(e)) onSessionExpired();
-    else setError(fieldSentence(failureText(e, fallback)));
-  };
-  const check = async () => {
-    if (!yaml.trim() || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setPreview(await validateFullIamYaml(yaml));
-    } catch (e) {
-      fail(e, 'The proxy did not check the IAM YAML');
-    }
-    setBusy(false);
-  };
-  const apply = async () => {
-    if (!preview || preview.no_changes || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const done = await applyFullIamYaml(yaml);
-      await qc.invalidateQueries();
-      onDone(done);
-      return;
-    } catch (e) {
-      fail(e, 'The proxy did not apply the IAM YAML');
-    }
-    setBusy(false);
-  };
+  const flow = useReviewedIamYaml(onSessionExpired, YAML_WORDS, () => qc.invalidateQueries());
+  const preview = flow.reviewed?.plan ?? null;
   const lines = preview ? iamChangeLines(preview) : [];
   return (
     <ActionDialog
       title="Import Full IAM"
-      onEscape={preview && !busy ? () => setPreview(null) : onClose}
+      onEscape={preview && !flow.busy ? flow.back : onClose}
       describedBy={note}
-      cancel={preview ? { label: 'Back', onPress: () => setPreview(null) } : { label: 'Cancel', onPress: onClose }}
+      cancel={preview ? { label: 'Back', onPress: flow.back } : { label: 'Cancel', onPress: onClose }}
       action={
         preview
-          ? { label: 'Apply IAM Changes', onPress: () => void apply(), isDisabled: preview.no_changes, isPending: busy, variant: 'destructive' }
-          : { label: 'Check YAML', onPress: () => void check(), isDisabled: !yaml.trim(), isPending: busy }
+          ? { label: 'Apply IAM Changes', onPress: () => void flow.apply(onDone), isDisabled: preview.no_changes, isPending: flow.busy, variant: 'destructive' }
+          : { label: 'Check YAML', onPress: () => void flow.review(yaml, null), isDisabled: !yaml.trim(), isPending: flow.busy }
       }
+      isBusy={flow.busy}
+      status={<DialogStatus busy={flow.busy} busyText={preview ? 'Applying the changes…' : 'Checking the YAML…'} error={flow.error} />}
     >
       {preview ? (
         <>
@@ -280,7 +220,6 @@ export function ImportIamDialog({ onClose, onDone, onSessionExpired }: Base & { 
           <TextAreaRow label="IAM YAML" mono rows={12} value={yaml} onChange={setYaml} describedBy={note} placeholder={'access:\n  iam_mode: declarative\n  iam_users: []'} />
         </BoxedGroup>
       )}
-      <DialogStatus busy={busy} busyText={preview ? 'Applying the changes…' : 'Checking the YAML…'} error={error} />
     </ActionDialog>
   );
 }
