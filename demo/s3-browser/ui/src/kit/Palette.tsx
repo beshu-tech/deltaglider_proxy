@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Autocomplete, Dialog as RacDialog, Header, Input, ListBox, ListBoxItem, ListBoxSection, Modal, ModalOverlay, TextField } from 'react-aria-components';
 import { ReturnFocus } from './focus';
-import { Icon, LeaveMark, type IconName } from './Icon';
+import { Icon, type IconName } from './Icon';
 
 export interface PaletteItem {
   /** Unique in the list. */
@@ -10,8 +10,6 @@ export interface PaletteItem {
   /** Muted text after the label (the group of a page). */
   detail?: string;
   href: string;
-  /** A link out of this interface: the note of its leave mark. */
-  leaves?: string;
   icon: IconName;
 }
 
@@ -80,7 +78,6 @@ export function Palette({ label, placeholder, query, onQueryChange, sections, st
                       <Icon name={item.icon} />
                       <span className="kit-truncate kit-palette__label">{item.label}</span>
                       {item.detail && <span className="kit-palette__detail">{item.detail}</span>}
-                      {item.leaves && <LeaveMark note={item.leaves} />}
                     </ListBoxItem>
                   ))}
                 </ListBoxSection>

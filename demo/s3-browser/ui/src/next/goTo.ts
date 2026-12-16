@@ -12,8 +12,6 @@ export interface GoToItem {
   /** The group of a settings page ("Access"). */
   detail?: string;
   href: string;
-  /** A classic page: the note of its leave mark. */
-  leaves?: string;
   icon: IconName;
 }
 
@@ -46,9 +44,9 @@ export function goToItems(src: GoToSources): GoToItem[] {
   const out = src.buckets.map((b) => item(`bucket:${b.name}`, { label: b.name, href: src.objectsHref(b.name, ''), icon: 'objects' }));
   if (!src.canAdmin) return out;
   const dashboard = switcherViews('', '').find((v) => v.id === 'dashboard');
-  if (dashboard) out.push(item('settings:dashboard', { label: dashboard.label, detail: ADMIN_IA.find((g) => g.entries.some((e) => e.path === 'dashboard'))?.group, icon: 'dashboard', href: dashboard.href, leaves: dashboard.leaves }));
+  if (dashboard) out.push(item('settings:dashboard', { label: dashboard.label, detail: ADMIN_IA.find((g) => g.entries.some((e) => e.path === 'dashboard'))?.group, icon: 'dashboard', href: dashboard.href }));
   for (const g of settingsGroups()) {
-    for (const r of g.rows) out.push(item(`settings:${r.id}`, { label: r.label, detail: g.category, href: r.href ?? '', leaves: r.leaves, icon: 'settings' }));
+    for (const r of g.rows) out.push(item(`settings:${r.id}`, { label: r.label, detail: g.category, href: r.href ?? '', icon: 'settings' }));
   }
   out.push(item('settings:setup', { label: 'Setup Wizard', detail: 'First run', href: settingsHref({ page: 'setup' }), icon: 'settings' }));
   for (const u of src.users ?? []) out.push(item(`user:${u.name}`, { label: u.name, href: settingsHref({ page: 'user', name: u.name }), icon: 'settings' }));

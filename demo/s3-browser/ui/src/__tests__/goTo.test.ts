@@ -13,27 +13,19 @@ const titles = (s: ReturnType<typeof goToSections>) => s.map((x) => x.title);
 const labels = (s: ReturnType<typeof goToSections>, title: string) => s.find((x) => x.title === title)?.items.map((i) => i.label);
 
 describe('Go To items', () => {
-  test('buckets open their root; settings pages open the new page or the marked classic page', () => {
+  test('buckets open their root; every settings page opens its page of the new interface', () => {
     const items = goToItems(src());
     expect(items.find((i) => i.id === 'bucket:photos')).toMatchObject({ label: 'photos', href: '/_/browse/photos/?ui=next' });
     const backends = items.find((i) => i.id === 'settings:storage/backends');
     expect(backends?.href).toContain('ui=next');
-    expect(backends?.leaves).toBeUndefined();
-    expect(items.find((i) => i.id === 'settings:access/groups')?.leaves).toBeUndefined();
-    expect(items.find((i) => i.id === 'settings:access/admission')?.leaves).toBeUndefined();
-    expect(items.find((i) => i.id === 'settings:storage/replication')?.leaves).toBeUndefined();
-    expect(items.find((i) => i.id === 'settings:system')?.leaves).toBeUndefined();
-    expect(items.find((i) => i.id === 'settings:diagnostics/delta-efficiency')?.leaves).toBeUndefined();
-    expect(items.find((i) => i.id === 'settings:jobs')?.leaves).toBeUndefined();
+    for (const i of items.filter((x) => x.id.startsWith('settings:'))) expect(i.href).toContain('ui=next');
     const dashboard = items.find((i) => i.id === 'settings:dashboard');
     expect(dashboard).toMatchObject({ href: '/_/admin/dashboard?ui=next', detail: 'Observability' });
-    expect(dashboard?.leaves).toBeUndefined();
   });
 
   test('the setup wizard opens its page of the new interface, for admins only', () => {
     const wizard = goToItems(src()).find((i) => i.id === 'settings:setup');
     expect(wizard).toMatchObject({ label: 'Setup Wizard', href: '/_/admin/setup?ui=next' });
-    expect(wizard?.leaves).toBeUndefined();
     expect(goToItems(src({ canAdmin: false })).some((i) => i.id === 'settings:setup')).toBe(false);
   });
 

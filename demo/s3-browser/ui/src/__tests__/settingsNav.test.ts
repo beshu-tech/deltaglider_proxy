@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { ADMIN_IA } from '../components/adminNavigation';
-import { classicPage, CLASSIC_NOTE, leafCaption, settingsGroups, settingsHref, SETTINGS_HOME, switcherViews } from '../next/settingsNav';
+import { classicAdminHref, leafCaption, settingsGroups, settingsHref, SETTINGS_HOME, switcherViews } from '../next/settingsNav';
 
 describe('settingsNav', () => {
   test('the sidebar is the admin IA: every group as a category, every leaf in order, but a view of the switcher', () => {
@@ -17,33 +17,13 @@ describe('settingsNav', () => {
     expect(views.filter((v) => sidebar.includes(v.id))).toEqual([]);
   });
 
-  test('a row or a view that opens the classic interface says so; a migrated one does not', () => {
-    const rows = settingsGroups().flatMap((g) => g.rows);
-    expect(rows.find((r) => r.id === 'diagnostics/delta-efficiency')?.leaves).toBeUndefined();
-    expect(rows.find((r) => r.id === 'system')?.leaves).toBeUndefined();
-    expect(rows.find((r) => r.id === 'jobs')?.leaves).toBeUndefined();
-    expect(rows.find((r) => r.id === 'storage/replication')?.leaves).toBeUndefined();
-    expect(rows.find((r) => r.id === 'storage/lifecycle')?.leaves).toBeUndefined();
-    expect(rows.find((r) => r.id === 'access/admission')?.leaves).toBeUndefined();
-    expect(rows.find((r) => r.id === 'access/credentials')?.leaves).toBeUndefined();
-    expect(rows.find((r) => r.id === 'access/groups')?.leaves).toBeUndefined();
-    expect(rows.find((r) => r.id === 'storage/backends')?.leaves).toBeUndefined();
-    for (const r of rows) expect(r.leaves === undefined).toBe(r.href.includes('ui=next'));
-    const views = switcherViews('/_/browse/?ui=next', SETTINGS_HOME);
-    expect(views.map((v) => v.leaves)).toEqual([undefined, undefined, undefined]);
-    expect(views.find((v) => v.id === 'dashboard')?.href).toBe('/_/admin/dashboard?ui=next');
+  test('Use Classic Interface opens the list page of the place: the classic interface has no page for one item', () => {
+    expect(classicAdminHref('storage/buckets')).toBe('/_/admin/storage/buckets');
+    expect(classicAdminHref('access/users/dana')).toBe('/_/admin/access/users');
+    expect(classicAdminHref('system')).toBe('/_/admin/system');
   });
 
-  test('a classic link to a migrated page asks for the classic interface, or a user who chose the new one is sent back', () => {
-    expect(classicPage('storage/buckets').href).toBe('/_/admin/storage/buckets?ui=classic');
-    expect(classicPage('storage/replication', { job: 'replication:a', tab: 'verify' }).href).toBe('/_/admin/storage/replication?job=replication%3Aa&tab=verify&ui=classic');
-    expect(classicPage('jobs', { kind: 'lifecycle' }).href).toBe('/_/admin/jobs?kind=lifecycle&ui=classic');
-    expect(classicPage('jobs').leaves).toBe(CLASSIC_NOTE);
-    expect(classicPage('system').href).toBe('/_/admin/system?ui=classic');
-    expect(classicPage('diagnostics/delta-efficiency').href).toBe('/_/admin/diagnostics/delta-efficiency?ui=classic');
-  });
-
-  test('a migrated leaf opens its new page; every other leaf its classic page', () => {
+  test('every leaf of the sidebar opens its page of the new interface', () => {
     const rows = settingsGroups().flatMap((g) => g.rows);
     expect(rows.find((r) => r.id === 'storage/backends')?.href).toBe('/_/admin/storage/backends?ui=next');
     expect(rows.find((r) => r.id === 'access/users')?.href).toBe('/_/admin/access/users?ui=next');

@@ -3,7 +3,7 @@ import { isUnknownAdminPath, nearestAdminPath, resolveAdminPath } from '../admin
 import { ADMIN_IA, type SidebarEntry } from '../components/adminNavigation';
 import type { SwitcherView } from '../kit/Shell';
 import type { TreeGroup } from '../kit/SidebarTree';
-import { settingsPath, settingsRoute, withClassicFlag, withNextFlag, withParams, type SettingsRoute } from '../nextUi';
+import { classicAdminPath, settingsPath, settingsRoute, withNextFlag, withParams, type SettingsRoute } from '../nextUi';
 import { buildViewUrl } from '../urlState';
 
 /** The URL of a Settings page of the new interface. */
@@ -24,16 +24,9 @@ export function verifyHref(name: string): string {
 /** Where "Settings" goes from the new interface: its first migrated page. */
 export const SETTINGS_HOME = settingsHref({ page: 'backends' });
 
-/** The note of every link that leaves the new interface (with the kit's leave mark). */
-export const CLASSIC_NOTE = 'opens the classic interface';
-
-/**
- * THE way src/next links a classic admin page: its URL and the note its link shows. A migrated page
- * carries `ui=classic`, or a user who chose the new interface is sent back to it.
- */
-export function classicPage(path: string, query?: Record<string, string>): { href: string; leaves: string } {
-  const url = buildViewUrl('admin', path, query);
-  return { href: settingsRoute(path) ? withClassicFlag(url) : url, leaves: CLASSIC_NOTE };
+/** The classic admin page of a Settings place: the one link of src/next that leaves the new interface ("Use Classic Interface"). */
+export function classicAdminHref(place: string): string {
+  return buildViewUrl('admin', classicAdminPath(place));
 }
 
 /** The views of the switcher (admins): one place per destination, so the Settings sidebar leaves them out. Pure. */
@@ -50,7 +43,7 @@ function leaves(entries: SidebarEntry[]): SidebarEntry[] {
   return entries.flatMap((e) => [e, ...leaves(e.children ?? [])]);
 }
 
-/** One category for each IA group, but the switcher's views. A migrated leaf opens its new page; any other leaf, its marked classic page. Pure. */
+/** One category for each IA group, but the switcher's views. Every leaf opens its page of the new interface. Pure. */
 export function settingsGroups(ia: typeof ADMIN_IA = ADMIN_IA): TreeGroup[] {
   return ia
     .map((g) => ({
@@ -58,7 +51,7 @@ export function settingsGroups(ia: typeof ADMIN_IA = ADMIN_IA): TreeGroup[] {
       category: g.group,
       rows: leaves(g.entries)
         .filter((e) => !SWITCHER_PATHS.has(e.path))
-        .map((e) => ({ id: e.path, label: e.label, ...(settingsRoute(e.path) ? { href: withNextFlag(buildViewUrl('admin', e.path)) } : classicPage(e.path)) })),
+        .map((e) => ({ id: e.path, label: e.label, href: withNextFlag(buildViewUrl('admin', e.path)) })),
     }))
     .filter((g) => g.rows.length > 0);
 }

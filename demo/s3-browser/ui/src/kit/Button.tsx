@@ -55,20 +55,16 @@ export interface IconButtonProps extends Omit<RacButtonProps, 'className' | 'chi
   text?: string;
   textHidden?: boolean;
   shortcut?: string;
-  /** The button leaves this interface: the note goes in the name and the tooltip (a top bar has no room for the mark). */
-  leaves?: string;
 }
 
 /** An icon button: its name is the tooltip, so the two never differ. */
-export function IconButton({ label, icon, text, textHidden, shortcut, leaves, ...props }: IconButtonProps) {
+export function IconButton({ label, icon, text, textHidden, shortcut, ...props }: IconButtonProps) {
   const showText = text !== undefined && !textHidden;
-  const name = leaves === undefined ? label : `${label} (${leaves})`;
   return (
-    <Tooltip label={name} shortcut={shortcut}>
-      <RacButton {...props} aria-label={showText ? undefined : name} className={showText ? 'kit-btn kit-btn--flat' : 'kit-btn kit-btn--flat kit-btn--icon'}>
+    <Tooltip label={label} shortcut={shortcut}>
+      <RacButton {...props} aria-label={showText ? undefined : label} className={showText ? 'kit-btn kit-btn--flat' : 'kit-btn kit-btn--flat kit-btn--icon'}>
         <Icon name={icon} />
         {showText && <span>{text}</span>}
-        {showText && leaves !== undefined && <span className="kit-sr-only">{` (${leaves})`}</span>}
       </RacButton>
     </Tooltip>
   );

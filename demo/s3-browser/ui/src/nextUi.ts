@@ -43,11 +43,6 @@ export function withNextFlag(url: string): string {
   return withParams(url, { [UI_PARAM]: UI_NEXT });
 }
 
-/** `url` on the classic interface, also for a user who chose the new one. */
-export function withClassicFlag(url: string): string {
-  return withParams(url, { [UI_PARAM]: UI_CLASSIC });
-}
-
 /** `url` on the classic interface. */
 export function withoutNextFlag(url: string): string {
   return withParams(url, { [UI_PARAM]: null });

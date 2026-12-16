@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from 'react';
 import { Link } from 'react-aria-components';
-import { Icon, LeaveMark } from './Icon';
+import { Icon } from './Icon';
 
 interface TreeRow {
   id: string;
@@ -8,8 +8,6 @@ interface TreeRow {
   href: string;
   /** Quiet text or an icon at the end of the row (a state, a count). */
   meta?: ReactNode;
-  /** The row leaves this interface: a trailing mark, and this note for assistive technology. */
-  leaves?: string;
 }
 
 export interface TreeGroup {
@@ -63,11 +61,6 @@ export function SidebarTree({ label, groups, current, before, after }: {
                   >
                     <span className="kit-tree__name kit-truncate" data-truncate="" title={r.label}>{r.label}</span>
                     {r.meta !== undefined && <span className="kit-tree__meta">{r.meta}</span>}
-                    {r.leaves !== undefined && (
-                      <span className="kit-tree__meta">
-                        <LeaveMark note={r.leaves} />
-                      </span>
-                    )}
                   </Link>
                 </li>
               ))}

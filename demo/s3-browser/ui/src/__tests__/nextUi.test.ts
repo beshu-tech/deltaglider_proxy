@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { classicAdminPath, isClassicSearch, isNextSearch, settingsItemName, settingsLeaf, settingsPath, settingsRoute, withClassicFlag, withNextFlag, withoutNextFlag } from '../nextUi';
+import { classicAdminPath, isClassicSearch, isNextSearch, settingsItemName, settingsLeaf, settingsPath, settingsRoute, withNextFlag, withoutNextFlag } from '../nextUi';
 
 describe('nextUi', () => {
   test('the ui flag selects the new interface', () => {
@@ -13,7 +13,6 @@ describe('nextUi', () => {
     expect(isClassicSearch('?ui=classic')).toBe(true);
     expect(isClassicSearch('?ui=next')).toBe(false);
     expect(isClassicSearch('')).toBe(false);
-    expect(withClassicFlag('/_/admin/jobs?rule=a&ui=next')).toBe('/_/admin/jobs?rule=a&ui=classic');
   });
 
   test('the flag is added and removed; other parameters keep their order', () => {

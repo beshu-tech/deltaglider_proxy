@@ -1719,12 +1719,10 @@ test.describe('Settings', () => {
         // Dashboard is a view of the switcher on the new interface, not a section.
         const dash = page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Dashboard', exact: true });
         await expect(dash).toHaveAttribute('href', '/_/admin/dashboard?ui=next');
-        await expect(dash.locator('.kit-leave')).toHaveCount(0);
         if (width >= 900) {
           const sections = page.getByRole('navigation', { name: 'Settings sections' });
           await expect(sections.getByRole('link', { name: /^Dashboard/ })).toHaveCount(0);
-          // Any leaf that is still classic: a name here goes stale with each migration.
-          await expect(sections.getByRole('link', { name: /opens the classic interface/ }).first()).toBeVisible();
+          await expect(sections.getByRole('link', { name: /classic/i })).toHaveCount(0);
           await expect(sections.getByRole('link', { name: 'Buckets', exact: true })).toBeVisible();
           await expect(sections.getByRole('link', { name: 'Backends', exact: true })).toBeVisible();
         }
@@ -1850,25 +1848,6 @@ test.describe('Settings', () => {
       });
     }
   }
-
-  test('Settings: a switch to a classic Settings page shows no admin gate in between', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await signIn(page, LIST);
-    await expect(page.getByRole('heading', { level: 1, name: 'Backends' })).toBeVisible({ timeout: 30_000 });
-    // The gate's session check is a large antd spinner; record it if it shows at any time.
-    await page.evaluate(() => {
-      const w = window as unknown as { gateSeen: boolean };
-      w.gateSeen = false;
-      new MutationObserver(() => {
-        if (document.querySelector('.ant-spin-lg')) w.gateSeen = true;
-      }).observe(document.body, { childList: true, subtree: true });
-    });
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: /opens the classic interface/ }).first().click();
-    await expect(page.locator('.next-app')).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.getByRole('textbox', { name: 'Admin password' })).toHaveCount(0);
-    await page.waitForTimeout(1_000);
-    expect(await page.evaluate(() => (window as unknown as { gateSeen: boolean }).gateSeen)).toBe(false);
-  });
 
   test('Backends: a refused, a doubled and a slow write', async ({ page }) => {
     test.setTimeout(180_000);

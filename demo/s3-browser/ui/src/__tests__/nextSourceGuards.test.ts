@@ -57,16 +57,45 @@ test('src/next names a stored baseline and the all-access preset only through th
   expect(off).toEqual([]);
 });
 
-// A link to a classic page is marked (an icon and "opens the classic interface"): it is built in settingsNav.ts only.
-test('src/next builds a classic admin URL only in settingsNav.ts, and every user of classicPage renders the mark', () => {
-  const files = readdirSync(NEXT).filter((f) => /\.tsx?$/.test(f));
-  expect(files.filter((f) => f !== 'settingsNav.ts' && readFileSync(join(NEXT, f), 'utf8').includes("buildViewUrl('admin'"))).toEqual([]);
-  const unmarked = files.filter((f) => {
-    const src = readFileSync(join(NEXT, f), 'utf8');
-    // The mark: LeaveMark, a `leaves` prop, a spread of the page ({...CLASSIC_X}), or the menu item that names the classic interface.
-    return f !== 'settingsNav.ts' && src.includes('classicPage(') && !/leaves=|LeaveMark|\{\.\.\.CLASSIC_[A-Z_]+\}|label: 'Use Classic Interface'/.test(src);
-  });
-  expect(unmarked).toEqual([]);
+// No link of the new interface opens the classic one, but the menu item "Use Classic Interface".
+const CLASSIC_EXITS = /classicAdminHref\(|rememberInterface\('classic'\)|withoutNextFlag\(/;
+
+/** The files of src/next (not tests) that leave the new interface with no "Use Classic Interface" item, or build an admin URL with no interface flag. */
+function classicLeaks(files: Array<{ name: string; source: string }>): string[] {
+  return files
+    .filter((f) => {
+      const exits = CLASSIC_EXITS.test(f.source) && f.name !== 'settingsNav.ts' && !f.source.includes("label: 'Use Classic Interface'");
+      const unflagged = f.source
+        .split('\n')
+        .some((line) => line.includes("buildViewUrl('admin'") && !line.includes('withNextFlag(') && !/return buildViewUrl\('admin', classicAdminPath\(place\)\)/.test(line));
+      const browser = (f.source.match(/buildBrowserUrl\(/g) ?? []).length !== (f.source.match(/toObjectsUrl\(buildBrowserUrl\(/g) ?? []).length;
+      return exits || unflagged || browser;
+    })
+    .map((f) => f.name);
+}
+
+test('the leak rule catches a classic exit with no menu item, an admin URL with no flag and a browser URL with no flag', () => {
+  expect(classicLeaks([{ name: 'X.tsx', source: 'navigate(classicAdminHref(place));' }])).toEqual(['X.tsx']);
+  expect(classicLeaks([{ name: 'X.tsx', source: "const u = buildViewUrl('admin', 'jobs');" }])).toEqual(['X.tsx']);
+  expect(classicLeaks([{ name: 'X.tsx', source: 'const u = buildBrowserUrl({});' }])).toEqual(['X.tsx']);
+  expect(classicLeaks([{ name: 'X.tsx', source: "label: 'Use Classic Interface', onAction: () => navigate(classicAdminHref(place))" }])).toEqual([]);
+  expect(classicLeaks([{ name: 'X.tsx', source: "withNextFlag(buildViewUrl('admin', e.path)); toObjectsUrl(buildBrowserUrl({}))" }])).toEqual([]);
+});
+
+test('src/next has no link to the classic interface but "Use Classic Interface"', () => {
+  const files = readdirSync(NEXT)
+    .filter((f) => /\.tsx?$/.test(f))
+    .map((name) => ({ name, source: readFileSync(join(NEXT, name), 'utf8') }));
+  expect(classicLeaks(files)).toEqual([]);
+});
+
+// The marked classic link is gone with the last classic page: a new classic-only function must be ported, not linked.
+test('no source file names the removed classic-link helpers', () => {
+  const ROOT = join(__dirname, '..');
+  const off = readdirSync(ROOT, { recursive: true, encoding: 'utf8' })
+    .filter((f) => /\.tsx?$/.test(f) && !f.includes('__tests__'))
+    .filter((f) => /\b(classicPage|CLASSIC_NOTE|withClassicFlag)\b/.test(readFileSync(join(ROOT, f), 'utf8')));
+  expect(off).toEqual([]);
 });
 
 // A view address built beside the two builders drops the interface flag: the user lands in the classic interface.

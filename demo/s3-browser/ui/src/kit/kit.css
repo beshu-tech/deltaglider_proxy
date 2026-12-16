@@ -192,10 +192,6 @@
   font-weight: 700;
   text-decoration: none;
 }
-.kit-leave {
-  display: inline-flex;
-  color: var(--kit-text-muted);
-}
 .kit-switcher__link[data-hovered] {
   background: var(--kit-hover);
 }

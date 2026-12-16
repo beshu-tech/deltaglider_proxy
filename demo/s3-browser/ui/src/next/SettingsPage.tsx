@@ -6,7 +6,7 @@ import { BREAKPOINT } from '../components/shared-styles';
 import { useIsNarrow } from '../useIsNarrow';
 import { buildBrowserUrl } from '../urlState';
 import { toObjectsUrl } from '../objectsUrl';
-import { classicAdminPath, rememberInterface, settingsLeaf, settingsPath, withoutNextFlag, type SettingsRoute } from '../nextUi';
+import { rememberInterface, settingsLeaf, settingsPath, type SettingsRoute } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { IconButton } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
@@ -38,7 +38,7 @@ import { GroupDetail, GroupsList } from './GroupsPage';
 import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from './UsersPage';
 import { useOpenGoTo } from './frameContext';
 import { docHref } from './docsView';
-import { classicPage, SETTINGS_HOME, settingsGroups, settingsHref, switcherViews } from './settingsNav';
+import { classicAdminHref, SETTINGS_HOME, settingsGroups, settingsHref, switcherViews } from './settingsNav';
 
 export interface SettingsPageProps {
   route: SettingsRoute;
@@ -113,7 +113,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
         label: 'Use Classic Interface',
         onAction: () => {
           rememberInterface('classic');
-          navigate(withoutNextFlag(classicPage(classicAdminPath(place)).href));
+          navigate(classicAdminHref(place));
         },
       },
       { id: 'about', label: 'About DeltaGlider Proxy', onAction: () => setAbout(true) },

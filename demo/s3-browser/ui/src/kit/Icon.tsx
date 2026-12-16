@@ -33,7 +33,7 @@ export type IconName = keyof typeof PATHS;
 /** A decorative symbolic icon: the control that holds it carries the name. */
 /**
  * The mark of a link that leaves this interface: an icon, and `note` for
- * assistive technology ("opens the classic interface"). Never colour alone.
+ * assistive technology ("opens slack.com in a new tab"). Never colour alone.
  */
 export function LeaveMark({ note }: { note: string }) {
   return (

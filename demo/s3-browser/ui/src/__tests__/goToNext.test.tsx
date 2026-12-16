@@ -78,20 +78,17 @@ test('Esc closes Go To and focus returns to where it was; the main menu item ope
   await waitFor(() => expect(menu).toHaveFocus());
 });
 
-test('an admin goes to settings pages; a classic page has the leave mark', async () => {
+test('an admin goes to settings pages, and none of them opens the classic interface', async () => {
   const navigate = vi.fn();
   showObjects(ADMIN, { props: { navigate } });
   const user = userEvent.setup();
   await screen.findByRole('table');
   await user.keyboard('{Control>}k{/Control}');
   const settings = within(palette()).getByRole('group', { name: 'Settings' });
-  expect(within(settings).getByRole('option', { name: /^Setup Wizard/ })).not.toHaveTextContent('opens the classic interface');
-  expect(within(settings).getByRole('option', { name: /^Compression health/ })).not.toHaveTextContent('opens the classic interface');
-  expect(within(settings).getByRole('option', { name: /^Jobs/ })).not.toHaveTextContent('opens the classic interface');
-  expect(within(settings).getByRole('option', { name: /^Replication/ })).not.toHaveTextContent('opens the classic interface');
-  expect(within(settings).getByRole('option', { name: /^Buckets/ })).not.toHaveTextContent('opens the classic interface');
-  expect(within(settings).getByRole('option', { name: /^Groups/ })).not.toHaveTextContent('opens the classic interface');
-  expect(within(settings).getByRole('option', { name: /^Backends/ })).not.toHaveTextContent('opens the classic interface');
+  for (const name of [/^Setup Wizard/, /^Compression health/, /^Jobs/, /^Replication/, /^Buckets/, /^Groups/, /^Backends/]) {
+    expect(within(settings).getByRole('option', { name })).toBeInTheDocument();
+  }
+  expect(within(settings).queryAllByRole('option', { name: /classic/i })).toEqual([]);
   await user.keyboard('backends{Enter}');
   expect(navigate).toHaveBeenCalledWith('/_/admin/storage/backends?ui=next');
 });
