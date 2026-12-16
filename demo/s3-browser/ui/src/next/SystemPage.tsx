@@ -281,7 +281,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
                   <span className="next-lines">
                     <span>{`On backend ${m.backend}`}</span>
                     <span>{`This instance: ${describeIntent(m.local)}`}</span>
-                    <span>{`Published: ${describeIntent(m.published)}${m.set_by ? ` (set by ${m.set_by})` : ''}`}</span>
+                    <span>{`Published: ${m.published ? describeIntent(m.published) : 'nothing'}${m.set_by ? ` (set by ${m.set_by})` : ''}`}</span>
                   </span>
                 }
                 action={<WitnessPublish onPress={() => askPublish([m])} label={`Publish This Instance's Setting for ${storageLabel(m)} on ${m.backend}`} pending={publish.isPending} />}
