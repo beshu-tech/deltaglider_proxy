@@ -1649,15 +1649,20 @@ impl StorageBackend for RoutingBackend {
     }
 
     async fn reserved_name(&self, bucket: &str) -> Option<String> {
-        let crate::storage::BucketHome::Backend(name) = self.bucket_home(bucket).await else {
-            // Undetermined: the wrapper that stores the write refuses it.
-            return None;
-        };
-        let real = match self.routes.get(bucket) {
-            Some(route) => route.real_bucket.as_deref().unwrap_or(bucket),
-            None => bucket,
-        };
-        self.backends.get(&name)?.reserved_name(real).await
+        // Config only, no I/O and no bucket home: a home that fails or names another backend must hide nothing.
+        let real = self
+            .routes
+            .get(bucket)
+            .and_then(|route| route.real_bucket.as_deref())
+            .unwrap_or(bucket);
+        for backend in self.backends.values() {
+            for name in [bucket, real] {
+                if let Some(why) = backend.reserved_name(name).await {
+                    return Some(why);
+                }
+            }
+        }
+        None
     }
 
     fn lite_list_carries_logical_facts(&self, bucket: &str) -> bool {
@@ -1837,6 +1842,8 @@ mod tests {
         list_gate: Arc<StdMutex<Option<Arc<tokio::sync::Notify>>>>,
         /// What `presents_stored_etag` answers (`opaque_etag` on).
         presents_stored: bool,
+        /// The bucket name that `reserved_name` refuses (a listed old name).
+        reserving: Option<String>,
     }
 
     impl TestBackend {
@@ -1852,7 +1859,14 @@ mod tests {
                 head_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 list_gate: Arc::new(StdMutex::new(None)),
                 presents_stored: false,
+                reserving: None,
             }
+        }
+
+        /// This backend reserves the bucket name `name`.
+        fn reserving(mut self, name: &str) -> Self {
+            self.reserving = Some(name.to_string());
+            self
         }
 
         /// This backend shows the stored ETag (`opaque_etag`).
@@ -1882,6 +1896,10 @@ mod tests {
     impl StorageBackend for TestBackend {
         fn presents_stored_etag(&self, _bucket: &str) -> bool {
             self.presents_stored
+        }
+
+        async fn reserved_name(&self, bucket: &str) -> Option<String> {
+            (self.reserving.as_deref() == Some(bucket)).then(|| "reserved".to_string())
         }
 
         async fn needs_legacy_ref_key_conversion(
@@ -2272,6 +2290,61 @@ mod tests {
             routing.presents_stored_etag("unrouted"),
             "an unresolved bucket fails closed"
         );
+    }
+
+    /// A reserved name is a fact of the config: a home that does not resolve (a
+    /// failed HeadBucket), or resolves to another backend, must not hide it, or a
+    /// copy into the name reads as done.
+    #[tokio::test]
+    async fn a_reserved_name_shows_whichever_backend_the_bucket_home_names() {
+        let build = |primary: TestBackend, archive: TestBackend| {
+            let mut backends = HashMap::new();
+            backends.insert(
+                "primary".to_string(),
+                Arc::new(DynStorageBackend::new_box(primary)),
+            );
+            backends.insert(
+                "archive".to_string(),
+                Arc::new(DynStorageBackend::new_box(archive)),
+            );
+            let mut routes = HashMap::new();
+            routes.insert(
+                "aliased".to_string(),
+                ("archive".to_string(), Some("dst".to_string())),
+            );
+            RoutingBackend::new(backends, routes, "primary".to_string()).unwrap()
+        };
+        let reserving = || TestBackend::with_buckets(&[]).reserving("dst");
+        for (label, routing) in [
+            (
+                "archive head fails",
+                build(
+                    TestBackend::default(),
+                    TestBackend::failing_head().reserving("dst"),
+                ),
+            ),
+            (
+                "primary head fails",
+                build(TestBackend::failing_head(), reserving()),
+            ),
+            (
+                "both fail",
+                build(
+                    TestBackend::failing_head(),
+                    TestBackend::failing_head().reserving("dst"),
+                ),
+            ),
+            ("all answer", build(TestBackend::default(), reserving())),
+        ] {
+            let home = routing.bucket_home("dst").await;
+            assert!(
+                routing.reserved_name("dst").await.is_some(),
+                "{label}: home {home:?}"
+            );
+            // The real bucket behind a route is judged too; another name is free.
+            assert!(routing.reserved_name("aliased").await.is_some(), "{label}");
+            assert!(routing.reserved_name("other").await.is_none(), "{label}");
+        }
     }
 
     #[tokio::test]

@@ -1634,10 +1634,9 @@ pub trait StorageBackend: Send + Sync {
     }
 
     /// The client text when the name of `bucket` is listed in another
-    /// bucket's `previous_locations` on the backend that stores it, or
-    /// `None`. Only the encrypting wrapper knows (from config); the router
-    /// resolves the backend that stores the bucket first, so it may send one
-    /// HeadBucket round that the write after it shares.
+    /// bucket's `previous_locations`, or `None`. Only the encrypting wrapper
+    /// knows (from config). It does no I/O: the router asks every backend, so
+    /// no bucket home can hide the name.
     fn reserved_name(&self, _bucket: &str) -> impl Future<Output = Option<String>> + Send {
         async { None }
     }
