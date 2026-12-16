@@ -196,23 +196,33 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         if need == 0 {
             return Ok(None);
         }
-        // Relay parts stay held beside the write's files: past the whole
-        // budget the clamp would over-commit the disk, and no retry helps.
-        let room = self
-            .spool
-            .backend_share_bytes()
-            .map_or(self.spool.max_bytes(), |share| {
-                share.min(self.spool.max_bytes())
-            });
-        if parts && !crate::deltaglider::ingest::spool_admits(need, room, held.mib()) {
-            return Err(EngineError::SpoolTooSmall(format!(
-                "this upload holds {} MiB of spool in its relay parts, and its storage write needs \
-                 {need} more bytes (the encrypted copy of the object, which the proxy builds \
-                 beside the parts). That does not fit the spool budget (DGP_SPOOL_MAX_BYTES, or the backend share DGP_BACKEND_SHARE_PERCENT, = {}, {})",
-                held.mib(),
-                room,
-                crate::deltaglider::spool::shared_budget_note()
-            )));
+        // Relay parts stay held beside the write's files: past the budget, or past the
+        // share of the backend, the clamp would over-commit the disk, and no retry helps.
+        if parts {
+            let max_bytes = self.spool.max_bytes();
+            let held_mib = held.mib();
+            if !crate::deltaglider::ingest::spool_admits(need, max_bytes, held_mib) {
+                return Err(EngineError::SpoolTooSmall(format!(
+                    "this upload holds {held_mib} MiB of spool in its relay parts, and its storage \
+                     write needs {need} more bytes (the encrypted copy of the object, which the \
+                     proxy builds beside the parts). That does not fit the spool budget \
+                     (DGP_SPOOL_MAX_BYTES = {max_bytes}, {})",
+                    crate::deltaglider::spool::shared_budget_note()
+                )));
+            }
+            if let Some(share) = self.spool.backend_share_bytes() {
+                if !crate::deltaglider::ingest::spool_admits(need, share, held_mib) {
+                    return Err(EngineError::SpoolTooSmall(
+                        crate::deltaglider::ingest::IngestError::<String>::BackendShareTooSmall {
+                            declared: need,
+                            held_mib,
+                            share,
+                            max_bytes,
+                        }
+                        .to_string(),
+                    ));
+                }
+            }
         }
         // Asked only when a spool is needed: a write without one is no spool write.
         let admission = self.admit_new_spool_write(held)?;

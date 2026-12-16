@@ -11,8 +11,6 @@ use super::*;
 use std::time::Duration;
 
 const BUDGET: Duration = Duration::from_millis(1_000);
-// Each test has its own key: the object locks are process-wide, so a test
-// that holds a write on a shared key makes the others wait on the budget.
 
 /// Run `work` under the deadline middleware with its backend write (`op` on a
 /// path with `path`) held until the write was seen and the budget passed. Only
@@ -60,19 +58,12 @@ fn put_request(key: &str, body: Vec<u8>) -> s3s::S3Request<s3s::dto::PutObjectIn
 async fn the_commit_task_of_a_put_pauses_the_clock_of_its_request() {
     let (state, fake) = state().await;
     let svc = service(state.clone());
-    let status = status_with_write_held(&fake, "PUT", "clock-put/photo.jpg", async move {
-        let _ =
-            super::object::put_object(&svc, put_request("clock-put/photo.jpg", vec![1u8; 1024]))
-                .await;
+    let status = status_with_write_held(&fake, "PUT", "a/photo.jpg", async move {
+        let _ = super::object::put_object(&svc, put_request("a/photo.jpg", vec![1u8; 1024])).await;
     })
     .await;
     assert_eq!(status, 200, "the write of a slow backend ended the request");
-    assert!(state
-        .engine
-        .load()
-        .head("b", "clock-put/photo.jpg")
-        .await
-        .is_ok());
+    assert!(state.engine.load().head("b", "a/photo.jpg").await.is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -85,7 +76,7 @@ async fn the_commit_task_of_a_copy_pauses_the_clock_of_its_request() {
         .store(
             crate::maintenance::gate::Admitted::for_test(),
             "b",
-            "clock-copy/src.jpg",
+            "a/src.jpg",
             &[2u8; 1024],
             None,
             Default::default(),
@@ -94,23 +85,18 @@ async fn the_commit_task_of_a_copy_pauses_the_clock_of_its_request() {
         .unwrap();
     let input = s3s::dto::CopyObjectInput::builder()
         .bucket("b".into())
-        .key("clock-copy/copy.jpg".into())
+        .key("a/copy.jpg".into())
         .copy_source(s3s::dto::CopySource::Bucket {
             bucket: "b".into(),
-            key: "clock-copy/src.jpg".into(),
+            key: "a/src.jpg".into(),
             version_id: None,
         })
         .build()
         .unwrap();
-    let status = status_with_write_held(&fake, "COPY", "clock-copy/copy.jpg", async move {
+    let status = status_with_write_held(&fake, "COPY", "a/copy.jpg", async move {
         let _ = super::copy::copy_object(&svc, request(input)).await;
     })
     .await;
     assert_eq!(status, 200, "the write of a slow backend ended the request");
-    assert!(state
-        .engine
-        .load()
-        .head("b", "clock-copy/copy.jpg")
-        .await
-        .is_ok());
+    assert!(state.engine.load().head("b", "a/copy.jpg").await.is_ok());
 }

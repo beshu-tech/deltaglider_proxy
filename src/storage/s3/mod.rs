@@ -566,6 +566,13 @@ impl S3Backend {
 }
 
 impl StorageBackend for S3Backend {
+    /// A test backend has its own unique scope, so no two tests share the
+    /// process-wide object and deltaspace locks of one (bucket, key).
+    #[cfg(test)]
+    fn storage_identity(&self, bucket: &str) -> String {
+        format!("{}\0{bucket}", self.list_cache_scope)
+    }
+
     // === Bucket operations ===
 
     #[instrument(skip(self))]

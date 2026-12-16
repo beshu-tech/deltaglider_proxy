@@ -1831,6 +1831,15 @@ pub(crate) mod test_support {
         format!("{endpoint}/{node}#{n}")
     }
 
+    /// Two test backends never share a storage identity, so the process-wide
+    /// object and deltaspace locks never make one test wait on another.
+    #[tokio::test]
+    async fn two_test_backends_have_two_storage_identities() {
+        let (a, _fa) = crate::storage::fake_s3_backend().await;
+        let (b, _fb) = crate::storage::fake_s3_backend().await;
+        assert_ne!(a.storage_identity("b"), b.storage_identity("b"));
+    }
+
     /// No test backend takes a scope built from its endpoint alone (one
     /// scope of the endpoint leaks cache entries between tests): scopes
     /// come from [`test_scope`].

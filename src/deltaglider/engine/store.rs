@@ -3790,7 +3790,55 @@ mod review2_tests {
             .await;
         match r {
             Err(EngineError::SpoolTooSmall(text)) => {
-                assert!(text.contains("DGP_SPOOL_MAX_BYTES"), "{text}")
+                assert!(text.contains("DGP_SPOOL_MAX_BYTES"), "{text}");
+                assert!(!text.contains("DGP_BACKEND_SHARE_PERCENT"), "{text}");
+            }
+            other => panic!("not a final SpoolTooSmall: {other:?}"),
+        }
+    }
+
+    /// The same completion, with a budget that holds both and a backend
+    /// share that does not: final too, and the text names the share setting.
+    #[tokio::test]
+    async fn an_encrypted_completion_that_never_fits_the_backend_share_names_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut engine = encrypted_engine(&tmp, 8 * 1024 * 1024).await;
+        // 8 MiB budget, a share of 4 MiB: 3 MiB of parts + about 3 MiB of ciphertext.
+        engine.spool = Arc::new(
+            crate::deltaglider::spool::SpoolDir::new(tmp.path().join("spool2"), 8 * 1024 * 1024)
+                .unwrap()
+                .with_backend_share(50),
+        );
+        let path = tmp.path().join("part1");
+        let v = vec![5u8; 3 * 1024 * 1024];
+        tokio::fs::write(&path, &v).await.unwrap();
+        let part = RelayPart::of_file(&path);
+        let lock = engine
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "x/a.png",
+                crate::types::WriteOrigin::Client,
+            )
+            .await;
+        let r = crate::deltaglider::spool::scoped(
+            "backend-a",
+            engine.store_passthrough_relayed_parts_with_multipart_etag(
+                &lock,
+                "b",
+                "x/a.png",
+                std::slice::from_ref(&part),
+                v.len() as u64,
+                None,
+                HashMap::new(),
+                "\"0123456789abcdef0123456789abcdef-1\"".to_string(),
+            ),
+        )
+        .await;
+        match r {
+            Err(EngineError::SpoolTooSmall(text)) => {
+                assert!(text.contains("DGP_BACKEND_SHARE_PERCENT"), "{text}");
+                assert!(text.contains("share"), "{text}");
             }
             other => panic!("not a final SpoolTooSmall: {other:?}"),
         }

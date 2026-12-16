@@ -494,7 +494,7 @@ impl<E: std::fmt::Display> std::fmt::Display for IngestError<E> {
                 max_bytes,
             } => write!(
                 f,
-                "a body of {declared} bytes, beside the {held_mib} MiB of spool that this request \
+                "{declared} more bytes of spool, beside the {held_mib} MiB that this request \
                  holds already, does not fit the share of the spool budget that the requests to \
                  one storage backend may hold ({share} bytes: DGP_BACKEND_SHARE_PERCENT of \
                  DGP_SPOOL_MAX_BYTES = {max_bytes})"
