@@ -644,7 +644,7 @@ impl Mismatch {
         );
         match (&self.reason, &self.published) {
             (MismatchReason::Differs, Some(p)) => {
-                let keys_differ = self.local.mode == p.mode && self.local.key_id == p.key_id;
+                let keys_differ = same_id_other_key(&self.local, p);
                 format!(
                     "{which}: this instance writes with {}, but the encryption that the \
                      instances share (coordination bucket) is {}{}, set by '{}'. This instance \
@@ -683,6 +683,29 @@ impl Mismatch {
             self.bucket.clone()
         }
     }
+}
+
+/// Reads a body up to `cap` bytes; a longer one is an error, with or without a content length.
+async fn collect_capped<E>(
+    body: impl futures::Stream<Item = Result<bytes::Bytes, E>>,
+    cap: usize,
+) -> Result<Vec<u8>, String> {
+    use futures::StreamExt;
+    let mut body = std::pin::pin!(body);
+    let mut out = Vec::new();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(|_| "reading broke off".to_string())?;
+        if out.len() + chunk.len() > cap {
+            return Err(format!("larger than {cap} bytes"));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+/// One key id with another key: same mode and id, a different key check value.
+fn same_id_other_key(a: &WriteEncryption, b: &WriteEncryption) -> bool {
+    a.mode == b.mode && a.key_id == b.key_id && a.kcv != b.kcv
 }
 
 // ── Pure decisions ──────────────────────────────────────────────────────
@@ -1327,13 +1350,13 @@ impl EncryptionWitness {
                     return Err(format!("{key} is larger than {MAX_MANIFEST_BYTES} bytes"));
                 }
                 let etag = out.e_tag().map(str::to_string);
-                let body = out
-                    .body
-                    .collect()
+                let chunks = futures::stream::unfold(out.body, |mut b| async {
+                    b.try_next().await.transpose().map(|r| (r, b))
+                });
+                let body = collect_capped(chunks, MAX_MANIFEST_BYTES as usize)
                     .await
-                    .map_err(|_| format!("reading {key} broke off"))?
-                    .into_bytes();
-                Ok(Some((body.to_vec(), etag)))
+                    .map_err(|e| format!("{key}: {e}"))?;
+                Ok(Some((body, etag)))
             }
             Err(e) if e.as_service_error().is_some_and(|se| se.is_no_such_key()) => Ok(None),
             Err(e) => Err(format!("GET {key}: {}", sdk_error_signal(&e))),
@@ -1831,6 +1854,52 @@ mod tests {
             "{}",
             found[0].refusal()
         );
+    }
+
+    #[test]
+    fn the_same_key_id_hint_needs_another_key() {
+        let published = aes("rel-a");
+        let node_opaque = WriteEncryption {
+            opaque_etag: true,
+            ..published.clone()
+        };
+        let other_key = WriteEncryption {
+            kcv: Some("11".into()),
+            ..published.clone()
+        };
+        let refusal = |local: &WriteEncryption| {
+            Mismatch {
+                bucket: "rel".into(),
+                backend: "local-disk".into(),
+                local: local.clone(),
+                published: Some(published.clone()),
+                set_by: "node-b".into(),
+                reason: MismatchReason::Differs,
+            }
+            .refusal()
+        };
+        let only_opaque = refusal(&node_opaque);
+        assert!(!only_opaque.contains("same key id"), "{only_opaque}");
+        assert!(only_opaque.contains("opaque ETag"), "{only_opaque}");
+        let other = refusal(&other_key);
+        assert!(
+            other.contains("the same key id names another key"),
+            "{other}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_body_without_a_length_is_read_up_to_the_cap() {
+        use bytes::Bytes;
+        let chunks = |n: usize| {
+            futures::stream::iter(
+                (0..n).map(|_| Ok::<_, std::io::Error>(Bytes::from(vec![0u8; 1024]))),
+            )
+        };
+        let ok = collect_capped(chunks(4), 4096).await.unwrap();
+        assert_eq!(ok.len(), 4096);
+        let err = collect_capped(chunks(5), 4096).await.unwrap_err();
+        assert!(err.contains("larger than 4096"), "{err}");
     }
 
     /// Review of P3 (probe-verified): a node that boots with `mode: none`
