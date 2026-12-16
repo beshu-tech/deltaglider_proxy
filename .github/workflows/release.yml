@@ -68,6 +68,27 @@ jobs:
         # leaves room for a queued run; it is not the CI timeout budget.
         run: scripts/require-green-ci.sh "$TAGGED_SHA" 2700
 
+      # The merge gate does not run RustSec or cargo-deny (the nightly does),
+      # so a release refuses a known advisory here. The same three commands
+      # as test-all-nightly.yml's supply-chain job, in the same builder image.
+      # A fresh advisory DB (--db): cargo-audit keeps files that the DB repository deleted
+      # in a reused DB directory, and then stops on a duplicate advisory ID.
+      - name: Supply chain (cargo audit + cargo deny)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          BUILDER: ghcr.io/beshu-tech/deltaglider_proxy/builder:latest
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker run --rm -v "$PWD:/w" -w /w "$BUILDER" bash -euo pipefail -c '
+            git config --global --add safe.directory /w
+            cargo audit --db /tmp/advisory-db
+            cargo deny check
+            cargo deny --manifest-path operator/Cargo.toml check advisories
+          '
+
+  # ── Job 2: Validate ─────────────────────────────────────────────────
   validate:
     name: Validate Release
     needs: verify-ci

@@ -323,3 +323,34 @@ fn a_release_tag_needs_a_green_ci_run() {
         &["conclusion == \"success\"", "skipped"],
     );
 }
+
+/// The merge gate runs no RustSec or cargo-deny check, so the release refuses a known
+/// advisory in `verify-ci`: the same commands as the nightly `supply-chain` job.
+#[test]
+fn the_release_gate_runs_the_supply_chain_checks() {
+    let release = workflow(".github/workflows/release.yml");
+    let verify = steps_of(&release, "verify-ci");
+    let run = verify
+        .iter()
+        .filter_map(|(_, s)| s["run"].as_str())
+        .find(|r| r.contains("cargo audit"))
+        .expect("release.yml verify-ci has no step that runs `cargo audit`: restore the supply-chain step");
+    crate::source_scan::subject::require_text(
+        "the_release_gate_runs_the_supply_chain_checks",
+        ".github/workflows/release.yml (verify-ci)",
+        run,
+        &[
+            "docker login ghcr.io",
+            "cargo audit",
+            "cargo deny check",
+            "cargo deny --manifest-path operator/Cargo.toml check advisories",
+        ],
+    );
+    let nightly = crate::source_scan::read(".github/workflows/test-all-nightly.yml");
+    for cmd in ["cargo audit", "cargo deny check"] {
+        assert!(
+            nightly.contains(cmd),
+            "the nightly supply-chain job runs `{cmd}`"
+        );
+    }
+}

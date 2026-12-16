@@ -26,6 +26,8 @@ jobs:
       github.event.pull_request.merged == true &&
       startsWith(github.event.pull_request.title, 'chore(release): v')
     runs-on: ubuntu-latest
+    # The CI wait is 30 min; the rest of the job is seconds.
+    timeout-minutes: 40
     permissions:
       contents: write
       actions: write
@@ -62,7 +64,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: scripts/require-green-ci.sh "$HEAD_SHA" 0
+        run: scripts/require-green-ci.sh "$HEAD_SHA" 1800
 
       - name: Cross-check Cargo.toml matches PR title
         env:

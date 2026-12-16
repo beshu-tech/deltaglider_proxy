@@ -84,8 +84,26 @@ The final tag is allowed only when every item has a written result in the releas
 `tag-on-merge.yml` refuses to tag when the head commit of the release PR has no
 successful `ci.yml` run, or when the only successful runs skipped a job. It uses
 `scripts/require-green-ci.sh`, the same script that the `verify-ci` job of
-`release.yml` runs for the tagged commit. A refusal leaves no tag. Fix the cause
-on `main`, then tag by hand as described under "Manual fallback".
+`release.yml` runs for the tagged commit. The job waits up to 30 minutes for a
+run that is still active. A refusal leaves no tag.
+
+When CI turns green after a refusal, run the `Tag on Release Merge` job again:
+GitHub → Actions → the `Tag on Release Merge` run of the merged PR → **Re-run
+all jobs**. It reads the state of CI at that moment.
+
+A pull request run skips the jobs outside its change scope
+(`scripts/change-scope.sh`). A release candidate PR changes only `Cargo.toml` and
+`Cargo.lock`, so its pull request run skips the frontend jobs and the gate
+refuses it. Before the merge, start a full run on the head of the PR branch
+(a manual run always runs everything), and wait until it is green:
+
+```bash
+gh workflow run ci.yml --ref release/vX.Y.Z-rc.N
+```
+
+A final release PR changes the operator and Helm pins, so its pull request run
+is a full run and needs nothing more. If neither case applies, fix the cause on
+`main`, then tag by hand as described under "Manual fallback".
 
 ## Prerequisites
 
