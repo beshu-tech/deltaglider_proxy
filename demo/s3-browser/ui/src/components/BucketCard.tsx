@@ -22,6 +22,7 @@
  * a policy row whose bucket doesn't exist ("not found" chip; name editable
  * for pre-provisioning drafts).
  */
+import { reasonText, refusedChipText, type WitnessReason } from '../encryptionWitness';
 import { bucketNameError } from '../bucketName';
 import { Children, isValidElement, useEffect, useState, useId } from 'react';
 import type { ReactNode } from 'react';
@@ -118,6 +119,8 @@ interface CardProps {
   /** The encryption witness (several instances) refuses writes to this
    *  bucket on this instance: its encryption differs from the cluster's. */
   witnessRefused?: boolean;
+  /** Why the witness refuses (default `differs`). */
+  witnessReason?: WitnessReason;
   /** A field of the card has a value that cannot be staged (the parent
    *  counts it, and the dirty bar refuses to apply). Null = fixed. */
   onFieldError?: (error: string | null) => void;
@@ -202,6 +205,7 @@ export default function BucketCard({
   maintenanceJob = null,
   onReencrypt,
   witnessRefused = false,
+  witnessReason = 'differs',
   rules = [],
   onFieldError,
 }: CardProps) {
@@ -630,7 +634,7 @@ export default function BucketCard({
         <div style={{ padding: '0 12px 12px' }}>
           <span
             data-testid="witness-refused-chip"
-            title="Several instances share this cluster. This instance encrypts new writes to this bucket differently from the setting that the cluster published, so it refuses them. Reads keep working."
+            title={`Several instances share this cluster. ${reasonText(witnessReason)} This instance refuses writes to this bucket. Reads keep working.`}
             style={{
               display: 'inline-flex',
               flexWrap: 'wrap',
@@ -645,7 +649,7 @@ export default function BucketCard({
             }}
           >
             <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.ACCENT_RED }} />
-            Writes refused on this instance: encryption differs from the cluster.
+            {refusedChipText(witnessReason)}
             <a
               href={witnessUrl}
               onClick={(e) => {

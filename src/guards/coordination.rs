@@ -88,3 +88,53 @@ fn the_probe_folder_is_spelled_in_one_place() {
         bad.join("\n")
     );
 }
+
+/// The detail of a witness refusal (backend, bucket, key ids, node names)
+/// reaches no client: the gate's detail is read in `check_witness` only,
+/// and the error that it makes carries `WITNESS_CLIENT_REFUSAL`. Every
+/// surface that shows a storage error (S3 XML, form POST, bulk items, job
+/// rings) then shows the fixed text.
+#[test]
+fn the_witness_detail_reaches_no_client() {
+    let mut offenders = Vec::new();
+    let mut detail_reads = 0;
+    let mut fixed_constructors = 0;
+    for (rel, text) in crate::source_scan::prod_sources("src") {
+        let prod = crate::source_scan::prod_text(&text);
+        if rel != "src/storage/encrypting/witness.rs" && prod.contains("gate.refusal(name, bucket)")
+        {
+            detail_reads += 1;
+            if rel != "src/storage/encrypting/mod.rs" {
+                offenders.push(format!("{rel}: reads the detail of the witness gate"));
+            }
+        }
+        for part in prod.split("WritesRefused(").skip(1) {
+            let arg = part.trim_start();
+            let arg_end = arg.find(')').unwrap_or(arg.len());
+            let name: String = arg[..arg_end]
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let binding = name == "_"
+                || name == "String"
+                || name
+                    .trim_end_matches(".clone(")
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c == '_');
+            if arg.starts_with("WITNESS_CLIENT_REFUSAL") {
+                fixed_constructors += 1;
+                if rel != "src/storage/encrypting/mod.rs" {
+                    offenders.push(format!("{rel}: builds a witness refusal"));
+                }
+            } else if !binding {
+                offenders.push(format!(
+                    "{rel}: `WritesRefused({}` carries a text of its own",
+                    &arg[..arg.len().min(40)]
+                ));
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "{offenders:?}");
+    assert_eq!(detail_reads, 1, "one reader of the gate detail");
+    assert_eq!(fixed_constructors, 1, "one constructor of the refusal");
+}

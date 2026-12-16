@@ -21,6 +21,8 @@ import { useEncryptionWitness, usePublishEncryptionWitness } from '../queries/en
 import { useAdminConfig } from '../queries/config';
 import {
   describeIntent,
+  mismatchReason,
+  reasonText,
   isPlaintext,
   publishPlan,
   storageLabel,
@@ -124,6 +126,16 @@ export default function EncryptionWitnessCard() {
           <ErrorState compact error={witness.error} what="the witness status" onRetry={() => void witness.refetch()} />
         )}
         {text && <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>{text.body}</Text>}
+        {(status?.previous_key_entries ?? 0) > 0 && (
+          <Alert
+            type="info"
+            showIcon
+            data-testid="witness-previous-key"
+            title="DGP_CONFIG_DB_KEY_PREVIOUS is still needed"
+            description={`${status?.previous_key_entries} shared entries verify only with the previous key. Keep it until this number is 0 on every instance.`}
+            style={{ marginBottom: 12 }}
+          />
+        )}
         {status?.error && (
           <Alert type="warning" showIcon title="Last sync error" description={status.error} style={{ marginBottom: 12 }} />
         )}
@@ -153,11 +165,17 @@ export default function EncryptionWitnessCard() {
                     <Text type="secondary">This instance: </Text>
                     <Text>{describeIntent(m.local)}</Text>
                   </div>
-                  <div>
-                    <Text type="secondary">Published: </Text>
-                    <Text>{describeIntent(m.published)}</Text>
-                    {m.set_by && <Text type="secondary"> (set by {m.set_by})</Text>}
-                  </div>
+                  {mismatchReason(m) === 'differs' && m.published ? (
+                    <div>
+                      <Text type="secondary">Published: </Text>
+                      <Text>{describeIntent(m.published)}</Text>
+                      {m.set_by && <Text type="secondary"> (set by {m.set_by})</Text>}
+                    </div>
+                  ) : (
+                    <div data-testid="witness-reason">
+                      <Text type="secondary">{reasonText(mismatchReason(m))}</Text>
+                    </div>
+                  )}
                 </div>
                 <Button
                   size="small"

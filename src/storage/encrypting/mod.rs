@@ -49,7 +49,7 @@ pub use seal::{ENCRYPTION_MARKER_KEYS, PRESENTED_MARKER_VALUE};
 pub use encrypts_record::EncryptsRecord;
 pub use format::*;
 pub use sentinel::KeySentinel;
-pub use witness::{WitnessGate, WitnessGateState, WITNESS_BACKEND_DEFAULT};
+pub use witness::{WitnessGate, WitnessGateState, WITNESS_BACKEND_DEFAULT, WITNESS_CLIENT_REFUSAL};
 
 /// The id of a key that the config does not name: `fp-` and the hex of
 /// its v2 fingerprint (issue #120). It depends on the key alone, so the
@@ -573,7 +573,14 @@ impl<B: StorageBackend> EncryptingBackend<B> {
             .as_ref()
             .and_then(|(name, gate)| gate.refusal(name, bucket))
         {
-            Some(msg) => Err(StorageError::WritesRefused(msg)),
+            Some(detail) => {
+                // The detail names the backend, the bucket and the keys: the
+                // log and the admin status have it, the caller does not.
+                tracing::debug!("encryption witness refused a write: {detail}");
+                Err(StorageError::WritesRefused(
+                    WITNESS_CLIENT_REFUSAL.to_string(),
+                ))
+            }
             None => Ok(()),
         }
     }

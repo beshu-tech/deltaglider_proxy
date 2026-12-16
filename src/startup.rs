@@ -1678,6 +1678,7 @@ pub async fn build_encryption_witness(
     config: &Config,
     boot: &CoordinationBoot,
     gate: Arc<deltaglider_proxy::storage::WitnessGate>,
+    db_keys: &deltaglider_proxy::config_db::ConfigDbKeys,
 ) -> Option<Arc<deltaglider_proxy::coordination::EncryptionWitness>> {
     use deltaglider_proxy::coordination::{durable_node_id, EncryptionWitness};
     let sync_bucket = config
@@ -1729,6 +1730,7 @@ pub async fn build_encryption_witness(
             gate,
             config,
             Some(&dir),
+            db_keys,
         )
         .with_profile_cell(boot.profile.clone()),
     );

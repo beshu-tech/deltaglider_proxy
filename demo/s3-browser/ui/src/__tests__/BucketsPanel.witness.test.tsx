@@ -71,3 +71,19 @@ test('a single instance shows no chip', async () => {
   await vi.waitFor(() => expect(http.callsTo('GET', WITNESS)).toHaveLength(1));
   expect(screen.queryByTestId('witness-refused-chip')).toBeNull();
 });
+
+test('an entry that did not verify says the cluster entry cannot be trusted', async () => {
+  http.on('GET', WITNESS, json({
+    status: 'mismatch',
+    mismatches: [{ backend: 'hetzner-fsn1', bucket: 'releases', local: { mode: 'none' }, set_by: '', reason: 'unauthenticated' }],
+  }));
+  renderWithQuery(
+    <NavigationContext.Provider value={{ navigate: vi.fn(), subPath: 'storage/buckets' }}>
+      <BucketsPanel />
+    </NavigationContext.Provider>,
+  );
+  const chip = await screen.findByTestId('witness-refused-chip');
+  expect(chip).toHaveTextContent(/Writes refused on this instance: the cluster's encryption entry cannot be trusted/);
+  expect(chip).not.toHaveTextContent(CHIP);
+  expect(chip).toHaveAttribute('title', expect.stringContaining('does not verify with this instance'));
+});

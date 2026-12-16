@@ -28,9 +28,11 @@ The synced database, and the local database of every instance, move to the new k
 1. Generate a new key (`openssl rand -hex 32`).
 2. On every instance, set `DGP_CONFIG_DB_KEY_PREVIOUS` to the current key and `DGP_CONFIG_DB_KEY` to the new key.
 3. Restart the instances one at a time. Each instance re-encrypts its local database with the new key. Because its database changed key, it also uploads its database to the sync bucket at start, so the synced copy moves to the new key too. An instance that downloads a synced copy that opens only with the previous key also uploads its merged database under the new key. While the rollout runs, the instances that already run with the new key still read a synced copy under the previous key.
-4. When every instance runs with the new key, remove `DGP_CONFIG_DB_KEY_PREVIOUS` everywhere and restart again. An instance that later finds a synced copy under the old key logs an error that names `DGP_CONFIG_DB_KEY` and does not merge it.
+4. When every instance runs with the new key and `previous_key_entries` is `0` everywhere, remove `DGP_CONFIG_DB_KEY_PREVIOUS` everywhere and restart again. An instance that later finds a synced copy under the old key logs an error that names `DGP_CONFIG_DB_KEY` and does not merge it.
 
 Instances that have not restarted yet cannot read uploads under the new key, so avoid IAM changes during step 3.
+
+The signatures of the encryption witness ([the entries are signed](run-multiple-instances.md#the-entries-are-signed)) follow the same rotation. An instance with both keys signs each entry with both, and it signs again the entries that carry only the signature of the previous key. An instance that still has the old key as its only key verifies the old signature, so it works during the rollout. Before step 4, make sure that no entry needs the previous key: `GET /_/api/admin/encryption-witness` shows `previous_key_entries`, and it must be `0` on every instance (one poll of 30 seconds after the last restart). The Encryption witness card shows a notice while the number is above 0.
 
 ## Verify
 

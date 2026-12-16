@@ -29,7 +29,7 @@ pub use encrypting::AtomicityGate;
 pub use encrypting::LISTING_TOKEN_MISSES;
 pub use encrypting::{
     BucketKeys, EncryptingBackend, EncryptionConfig, EncryptionKey, EncryptionPolicies, PolicySlot,
-    WitnessGate, WitnessGateState, WriteMode, WITNESS_BACKEND_DEFAULT,
+    WitnessGate, WitnessGateState, WriteMode, WITNESS_BACKEND_DEFAULT, WITNESS_CLIENT_REFUSAL,
 };
 #[cfg(test)]
 pub(crate) use filesystem::fault::{fail_io, Fault, FaultPoint, Faults, FaultyFs, Hook};

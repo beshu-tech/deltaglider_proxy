@@ -186,6 +186,16 @@ With `config_sync_bucket` set, this release keeps a witness of each bucket's enc
 - A backend key or mode that you change by editing the file or an environment variable and restarting the instances is not published by the restart. After such a rollout, every instance with the new key refuses all writes to that backend until you run `deltaglider_proxy witness publish backend:<name>` once on one of them. A change made with a config apply is published at once and needs nothing else.
 - An instance that starts while the sync bucket does not answer refuses writes to every encrypting backend and to every bucket with its own `encryption` block until its first check succeeds.
 
+## The encryption witness is signed (next release)
+
+With `config_sync_bucket` set, every entry of the encryption witness now carries a signature that is made with a key from `DGP_CONFIG_DB_KEY`, and the entries live in a new object, `_dgp/encryption/intent-v2.json` ([How to run multiple instances](run-multiple-instances.md#the-entries-are-signed)). Nothing changes for a cluster that does not encrypt.
+
+1. Upgrade every instance. Do not change the encryption of any bucket, and do not publish with `witness publish`, until the last instance runs the new release. An instance of the old release writes only the old object `_dgp/encryption/intent.json`, and the two kinds of instance do not see each other's entries.
+2. The first new instance that starts reads the old object once and creates the new object from it, with the same key ids and numbers. It trusts the old content as much as before. After that, no instance reads the old object. Check the log for `imported … entries of _dgp/encryption/intent.json`.
+3. When every instance runs the new release, delete `_dgp/encryption/intent.json`.
+
+An instance that has seen the new object and then finds it missing refuses writes to the storages that it saw, and does not read the old object again. Run `witness publish` for them.
+
 ## Encryption at rest, format v2 (2.0.15)
 
 This release replaces the format of proxy-side encryption (`aes256-gcm-proxy`). The earlier formats, `aes-256-gcm-v1` and `aes-256-gcm-chunked-v1` (body magic `DGE1`), have no reader and no migration path in this release, because no deployment used them. If a backend or a bucket of yours encrypted objects with an earlier release, those objects fail to read after the upgrade. Decrypt them before the upgrade, for example with a migrate job to a plaintext backend, and encrypt them again after it. Deployments without `aes256-gcm-proxy` have nothing to do for this change. The changes that you can see:

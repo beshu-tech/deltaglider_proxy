@@ -150,3 +150,28 @@ test('unavailable says that the witnessed buckets refuse writes', async () => {
   expect(await screen.findByTestId('witness-status')).toHaveTextContent('Unavailable');
   expect(screen.getByText(/refuses writes to the buckets that the witness covers/)).toBeInTheDocument();
 });
+
+test('an entry that did not verify shows its reason, never a published form', async () => {
+  http.on('GET', WITNESS, json({
+    status: 'mismatch',
+    previous_key_entries: 2,
+    mismatches: [
+      { backend: 'hetzner-fsn1', bucket: 'releases', local: AES, set_by: '', reason: 'unauthenticated' },
+      { backend: 'hetzner-fsn1', bucket: 'db-archive', local: AES, set_by: '', reason: 'rolled_back' },
+    ],
+  }));
+  renderWithQuery(<EncryptionWitnessCard />);
+  expect(await screen.findByTestId('witness-status')).toHaveTextContent('Mismatch');
+  const rows = screen.getAllByRole('listitem');
+  expect(rows[0]).toHaveTextContent('does not verify with this instance');
+  expect(rows[1]).toHaveTextContent('older than one that this instance saw, or it is gone');
+  for (const row of rows) expect(row).not.toHaveTextContent('Published:');
+  expect(screen.getByTestId('witness-previous-key')).toHaveTextContent('2 shared entries verify only with the previous key');
+});
+
+test('no previous-key notice when no entry needs the previous key', async () => {
+  http.on('GET', WITNESS, json({ status: 'agree', previous_key_entries: 0 }));
+  renderWithQuery(<EncryptionWitnessCard />);
+  expect(await screen.findByTestId('witness-status')).toHaveTextContent('Agree');
+  expect(screen.queryByTestId('witness-previous-key')).toBeNull();
+});

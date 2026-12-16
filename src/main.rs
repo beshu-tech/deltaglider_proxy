@@ -856,6 +856,7 @@ async fn async_main(
         &config,
         &coordination_check,
         engine.encryption_policies().witness_gate(),
+        &db_keys,
     )
     .await;
     let disk_watch = startup::install_disk_watch();

@@ -27,6 +27,15 @@ export interface WitnessIntent {
   kcv?: string;
 }
 
+/**
+ * Why a storage is a mismatch (issue #129):
+ *   * `differs`: a verified entry, and this instance writes another form;
+ *   * `unauthenticated`: the entry does not verify (edited, of another
+ *     storage or cluster, or signed with a key that this instance lacks);
+ *   * `rolled_back`: the entry is older than one this instance saw, or gone.
+ */
+export type WitnessReason = 'differs' | 'unauthenticated' | 'rolled_back';
+
 export interface WitnessMismatch {
   /** The raw backend name. */
   backend: string;
@@ -34,10 +43,12 @@ export interface WitnessMismatch {
   bucket: string;
   /** This instance's form. */
   local: WitnessIntent;
-  /** The form that the cluster published. */
-  published: WitnessIntent;
-  /** The instance that published it. */
+  /** The form that the cluster published; only for `differs` (the text of an entry that did not verify is never sent). */
+  published?: WitnessIntent;
+  /** The instance that published it; empty unless the entry verified. */
   set_by: string;
+  /** Absent in the answer of a server before issue #129: then `differs`. */
+  reason?: WitnessReason;
 }
 
 export type WitnessState = 'agree' | 'mismatch' | 'unknown' | 'unavailable';
@@ -46,6 +57,8 @@ export interface WitnessStatus {
   status: WitnessState;
   mismatches?: WitnessMismatch[];
   error?: string;
+  /** Entries that verify only with DGP_CONFIG_DB_KEY_PREVIOUS: the previous key must stay while it is above 0. */
+  previous_key_entries?: number;
 }
 
 /** The part of the config that decides where a bucket is stored. */
@@ -80,6 +93,30 @@ export function describeIntent(intent: WitnessIntent): string {
       ? ' · no usable key'
       : '';
   return `${intent.mode}${key}`;
+}
+
+/** The reason of a mismatch; a server without the field means `differs`. */
+export function mismatchReason(m: Pick<WitnessMismatch, 'reason'>): WitnessReason {
+  return m.reason ?? 'differs';
+}
+
+/** One sentence for the reason, for the bucket card and the witness card. */
+export function reasonText(reason: WitnessReason): string {
+  switch (reason) {
+    case 'unauthenticated':
+      return 'The shared entry does not verify with this instance\'s DGP_CONFIG_DB_KEY: it was edited, it belongs to another storage or cluster, or it is signed with a key that this instance does not hold.';
+    case 'rolled_back':
+      return 'The shared entry is older than one that this instance saw, or it is gone: someone replaced or deleted it.';
+    case 'differs':
+      return 'This instance encrypts new writes differently from the setting that the cluster published.';
+  }
+}
+
+/** The chip text of a bucket card that this instance refuses to write. */
+export function refusedChipText(reason: WitnessReason): string {
+  return reason === 'differs'
+    ? 'Writes refused on this instance: encryption differs from the cluster.'
+    : 'Writes refused on this instance: the cluster\'s encryption entry cannot be trusted.';
 }
 
 /** What the mismatch covers, in words. */

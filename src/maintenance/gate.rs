@@ -2337,14 +2337,20 @@ mod tests {
             vec!["b".to_string()],
             Vec::new(),
         );
-        assert_eq!(check.gated().as_deref(), Some("witness mismatch"));
+        assert_eq!(
+            check.gated().as_deref(),
+            Some(crate::storage::WITNESS_CLIENT_REFUSAL)
+        );
         let gate = WriteGate::new();
         assert_eq!(gate.write_blocked("b"), None, "no probe: single instance");
         let probe_state = state.clone();
         gate.set_write_refusal_probe(Arc::new(move |b: &str| {
             probe_state.engine.load().write_refusal(b)
         }));
-        assert_eq!(gate.write_blocked("b").as_deref(), Some("witness mismatch"));
+        assert_eq!(
+            gate.write_blocked("b").as_deref(),
+            Some(crate::storage::WITNESS_CLIENT_REFUSAL)
+        );
         assert_eq!(gate.write_blocked("other"), None);
         gate.set_busy("other");
         assert!(gate

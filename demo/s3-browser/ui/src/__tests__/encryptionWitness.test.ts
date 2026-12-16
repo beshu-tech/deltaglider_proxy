@@ -9,6 +9,9 @@ import { expect, test } from 'vitest';
 import {
   bucketMismatch,
   describeIntent,
+  mismatchReason,
+  reasonText,
+  refusedChipText,
   publishPlan,
   publishSubject,
   storageLabel,
@@ -89,4 +92,17 @@ test('the view names an intent and the "*" storage in words', () => {
   expect(describeIntent({ mode: 'sse-kms', key_id: 'arn:aws:kms:k' })).toBe('sse-kms · key arn:aws:kms:k');
   expect(storageLabel(m('aws-dr', '*'))).toBe('All buckets without their own setting');
   expect(storageLabel(m('aws-dr', 'releases'))).toBe('releases');
+});
+
+test('a server before the MACs sends no reason: it means differs', () => {
+  expect(mismatchReason({})).toBe('differs');
+  expect(mismatchReason({ reason: 'rolled_back' })).toBe('rolled_back');
+});
+
+test('every reason has its own sentence, and only differs claims a published form', () => {
+  const reasons = ['differs', 'unauthenticated', 'rolled_back'] as const;
+  expect(new Set(reasons.map(reasonText)).size).toBe(3);
+  expect(refusedChipText('differs')).toMatch(/encryption differs from the cluster/);
+  expect(refusedChipText('unauthenticated')).toBe(refusedChipText('rolled_back'));
+  expect(refusedChipText('rolled_back')).toMatch(/cannot be trusted/);
 });

@@ -405,6 +405,22 @@ The proxy's own writes follow the same rule. In an encrypted bucket on a backend
 
 With `config_sync_bucket` set, the encryption witness publishes, for each proxy-AES key that a bucket writes with, a key check value (`kcv`) next to the key id. The key check value is the fingerprint of the key in hexadecimal (16 characters, see [Key IDs](#key-ids)). Two instances that use the same key id with different key bytes then disagree, and the witness refuses writes on the instance that differs. The value is a one-way function of the key, and only 64 bits of it are published, so it reveals nothing practical about a random 256-bit key. Every object that the key encrypts carries the same fingerprint, so the witness and the objects name a key in the same way. A change that keeps the key id but changes the key changes the key check value, so the audit entry of that change is a `bucket_encryption_key_rotated`.
 
+## The witness manifest
+
+With `config_sync_bucket` set, the object `_dgp/encryption/intent-v2.json` in the sync bucket holds one entry for each stored bucket. This section describes the fields. The way to run it is in [How to run multiple instances](../how-to/run-multiple-instances.md#the-entries-are-signed).
+
+| Field | Meaning |
+|---|---|
+| `mode`, `key_id`, `kcv` | The write encryption that the instances share. `kcv` is the key check value (see above). |
+| `set_by` | The instance that set the entry. It is text from the object: the proxy shows it only when the signature of the entry verifies. |
+| `set_at` | The number of the entry: the time in milliseconds on the clock of the sync bucket server when that is above the old number, and the old number plus one otherwise. It never goes down, also not when a clock jumps. The largest value is 2^52. |
+| `removed` | `true` for a signed marker that replaces a removed entry. The storage then has no entry, and an older copy of the entry does not come back. |
+| `macs` | A map of key id to the hex HMAC-SHA256 of the entry, one for each key of the writer (`DGP_CONFIG_DB_KEY` and `DGP_CONFIG_DB_KEY_PREVIOUS`). The key id of a MAC key is the first 8 hex characters of an HMAC of the label `dgp-witness-kid`. |
+
+The MAC key is `HKDF-SHA256(DGP_CONFIG_DB_KEY, info = "dgp-witness-mac-v1")`: a key of its own for this purpose, other than the key of the list tokens. The MAC covers the label `dgp-witness-entry-v2`, the name of the sync bucket, the backend, the real bucket, `mode`, `key_id`, `kcv`, `set_at`, `set_by` and `removed`. Each text is prefixed with its length. A new field in the MAC needs a new label. An instance accepts an entry when a MAC under any key that it holds verifies.
+
+A storage is refused (`503 SlowDown`) when its entry differs from this instance's encryption (`differs`), when no MAC verifies (`unauthenticated`), or when the entry is older than the highest number that this instance saw, or is gone (`rolled_back`).
+
 ## Key IDs
 
 Every proxy-AES key has a fingerprint: the first 8 bytes of an HKDF-SHA256 expansion of the key (salt `DGE2 site`, info `DGE2 fp`). The fingerprint depends on the key alone. Every object that the key encrypts stores this fingerprint, and no object stores a key id.

@@ -1610,9 +1610,27 @@ async fn the_witness_makes_a_disagreeing_instance_refuse_writes_minio() {
     );
     let (code, body) = b.raw_put(&data, "b.txt", b"written by B").await;
     assert_eq!(code, 503, "{body}");
+    // The client reads one fixed text: no key id, bucket or instance name.
     assert!(
-        body.contains("SlowDown") && body.contains("key id &apos;ha-b&apos;") && !body.contains(KB),
+        body.contains("SlowDown")
+            && body.contains(deltaglider_proxy::storage::WITNESS_CLIENT_REFUSAL)
+            && ![
+                "ha-b",
+                KB,
+                data.as_str(),
+                "node-",
+                "witness publish",
+                "default"
+            ]
+            .iter()
+            .any(|t| body.contains(t)),
         "{body}"
+    );
+    // The detail is in the admin status.
+    let detail = w["mismatches"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("key id 'ha-b'") && detail.contains("witness publish"),
+        "{detail}"
     );
     assert_eq!(
         b.get(&data, "a.txt").await,
@@ -1664,7 +1682,7 @@ async fn the_witness_makes_a_disagreeing_instance_refuse_writes_minio() {
         .await
         .get_object()
         .bucket(&coord)
-        .key("_dgp/encryption/intent.json")
+        .key("_dgp/encryption/intent-v2.json")
         .send()
         .await
         .unwrap()
@@ -1714,7 +1732,13 @@ async fn a_restart_rollout_converges_by_witness_publish_minio() {
     assert_eq!(b.witness().await["status"], "mismatch");
     let (code, body) = b.raw_put(&data, "x.txt", b"refused").await;
     assert_eq!(code, 503, "{body}");
-    assert!(body.contains("witness publish"), "{body}");
+    assert!(
+        body.contains(deltaglider_proxy::storage::WITNESS_CLIENT_REFUSAL)
+            && !body.contains("witness publish"),
+        "{body}"
+    );
+    let detail = b.witness().await["mismatches"][0]["detail"].to_string();
+    assert!(detail.contains("witness publish"), "{detail}");
     // The operator publishes B's encryption.
     let out = cli_publish(&b, &[&data], &[]);
     assert_eq!(
@@ -2228,6 +2252,10 @@ async fn the_encryption_preview_of_a_new_bucket() {
 
 mod witness_lib {
     use super::*;
+
+    /// The config DB key of the nodes of these tests.
+    pub(super) const DB_KEY: &str = "witness-db-key-of-the-tests-0123456789abcdef";
+
     use deltaglider_proxy::config::Config;
     use deltaglider_proxy::coordination::EncryptionWitness;
     use deltaglider_proxy::storage::WitnessGate;
@@ -2250,6 +2278,23 @@ mod witness_lib {
         cfg: &Config,
         cache: Option<&std::path::Path>,
     ) -> (EncryptionWitness, Arc<WitnessGate>) {
+        witness_keyed(
+            bucket,
+            node,
+            cfg,
+            cache,
+            &deltaglider_proxy::config_db::ConfigDbKeys::primary_only(DB_KEY),
+        )
+        .await
+    }
+
+    async fn witness_keyed(
+        bucket: &str,
+        node: &str,
+        cfg: &Config,
+        cache: Option<&std::path::Path>,
+        db_keys: &deltaglider_proxy::config_db::ConfigDbKeys,
+    ) -> (EncryptionWitness, Arc<WitnessGate>) {
         let gate = Arc::new(WitnessGate::default());
         let w = EncryptionWitness::new(
             Some(common::minio_client().await),
@@ -2259,6 +2304,7 @@ mod witness_lib {
             gate.clone(),
             cfg,
             cache,
+            db_keys,
         )
         .with_profile_cell(
             deltaglider_proxy::coordination::if_match::ProfileCell::with(Default::default()),
@@ -2278,12 +2324,26 @@ mod witness_lib {
         b
     }
 
+    async fn drop_bucket(bucket: &str) {
+        let s3 = common::minio_client().await;
+        let listed = s3.list_objects_v2().bucket(bucket).send().await.unwrap();
+        for o in listed.contents() {
+            s3.delete_object()
+                .bucket(bucket)
+                .key(o.key().unwrap())
+                .send()
+                .await
+                .unwrap();
+        }
+        s3.delete_bucket().bucket(bucket).send().await.unwrap();
+    }
+
     async fn manifest_text(bucket: &str) -> String {
         let out = common::minio_client()
             .await
             .get_object()
             .bucket(bucket)
-            .key("_dgp/encryption/intent.json")
+            .key("_dgp/encryption/intent-v2.json")
             .send()
             .await
             .unwrap();
@@ -2316,9 +2376,9 @@ mod witness_lib {
             let mode = std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
-        // B restarts; its coordination bucket is missing.
-        let missing = common::unique_bucket("enc-missing");
-        let (wb2, gate) = witness(&missing, "node-b", &plain, Some(dir.path())).await;
+        // B restarts; its coordination bucket is gone.
+        drop_bucket(&coord).await;
+        let (wb2, gate) = witness(&coord, "node-b", &plain, Some(dir.path())).await;
         let err = wb2
             .sync(&plain)
             .await
@@ -2349,7 +2409,7 @@ mod witness_lib {
         let s3 = common::minio_client().await;
         s3.delete_object()
             .bucket(&coord)
-            .key("_dgp/encryption/intent.json")
+            .key("_dgp/encryption/intent-v2.json")
             .send()
             .await
             .unwrap();
@@ -2359,7 +2419,7 @@ mod witness_lib {
         s3.create_bucket().bucket(&coord).send().await.unwrap();
         s3.put_object()
             .bucket(&coord)
-            .key("_dgp/encryption/intent.json")
+            .key("_dgp/encryption/intent-v2.json")
             .body(ByteStream::from(before.into_bytes()))
             .send()
             .await
@@ -2387,7 +2447,12 @@ mod witness_lib {
         assert!(manifest_text(&coord).await.contains("lib-b"));
         w.restore_last_publish(&without).await.unwrap();
         let after = manifest_text(&coord).await;
-        assert!(!after.contains(&data), "the new entry is removed: {after}");
+        let v: serde_json::Value = serde_json::from_str(&after).unwrap();
+        assert_eq!(
+            v["storages"]["default"][data.as_str()]["removed"],
+            true,
+            "a signed tombstone replaces the new entry: {after}"
+        );
         assert_eq!(w.status().status, "agree");
         // A replaced entry is put back.
         let rotated = cfg(&data, &aes(KC, "lib-c"));
@@ -2400,5 +2465,193 @@ mod witness_lib {
             after.contains("lib-b") && !after.contains("lib-c"),
             "{after}"
         );
+    }
+
+    async fn put_manifest(bucket: &str, key: &str, body: String) {
+        common::minio_client()
+            .await
+            .put_object()
+            .bucket(bucket)
+            .key(key)
+            .body(ByteStream::from(body.into_bytes()))
+            .send()
+            .await
+            .unwrap();
+    }
+
+    async fn manifest_exists(bucket: &str) -> bool {
+        common::minio_client()
+            .await
+            .head_object()
+            .bucket(bucket)
+            .key("_dgp/encryption/intent-v2.json")
+            .send()
+            .await
+            .is_ok()
+    }
+
+    /// Issue #129: a raw edit of an entry (anyone who can write the
+    /// coordination bucket can make it) makes both nodes refuse writes, with
+    /// the reason; the text of the edit is shown nowhere; `witness publish`
+    /// heals both.
+    #[tokio::test]
+    async fn an_edited_entry_makes_both_nodes_refuse_and_publish_heals_minio() {
+        skip_unless_minio!();
+        let coord = new_bucket("enc-wmac").await;
+        let data = common::unique_bucket("enc-data");
+        let enc = cfg(&data, &aes(KB, "lib-b"));
+        let (a, gate_a) = witness(&coord, "node-a", &enc, None).await;
+        let (b, gate_b) = witness(&coord, "node-b", &enc, None).await;
+        a.sync(&enc).await.unwrap();
+        b.sync(&enc).await.unwrap();
+        assert_eq!((a.status().status, b.status().status), ("agree", "agree"));
+        // The edit: another key id, the MAC of the old entry stays.
+        let edited = manifest_text(&coord).await.replace("lib-b", "FORGED-ID");
+        put_manifest(&coord, "_dgp/encryption/intent-v2.json", edited).await;
+        for (w, gate) in [(&a, &gate_a), (&b, &gate_b)] {
+            w.sync(&enc).await.unwrap();
+            let st = w.status();
+            assert_eq!(st.status, "mismatch", "{st:?}");
+            let shown = serde_json::to_string(&st).unwrap();
+            assert!(
+                shown.contains("unauthenticated") && !shown.contains("FORGED"),
+                "{shown}"
+            );
+            assert!(gate.refusal("default", &data).is_some());
+        }
+        // Healed by an operator publish on A; B follows at its next sync.
+        let headers = axum::http::HeaderMap::new();
+        a.publish_subjects(&enc, std::slice::from_ref(&data), &[], &headers)
+            .await
+            .unwrap();
+        assert_eq!(a.status().status, "agree", "{:?}", a.status());
+        b.sync(&enc).await.unwrap();
+        assert_eq!(b.status().status, "agree", "{:?}", b.status());
+        assert_eq!(gate_b.refusal("default", &data), None);
+        assert!(manifest_text(&coord).await.contains("lib-b"));
+    }
+
+    /// Issue #129: a deleted manifest is refused, not seeded over; a publish
+    /// writes it again.
+    #[tokio::test]
+    async fn a_deleted_manifest_is_refused_not_seeded_minio() {
+        skip_unless_minio!();
+        let coord = new_bucket("enc-wmac").await;
+        let data = common::unique_bucket("enc-data");
+        let enc = cfg(&data, &aes(KB, "lib-b"));
+        let (a, gate) = witness(&coord, "node-a", &enc, None).await;
+        a.sync(&enc).await.unwrap();
+        assert!(manifest_exists(&coord).await);
+        common::minio_client()
+            .await
+            .delete_object()
+            .bucket(&coord)
+            .key("_dgp/encryption/intent-v2.json")
+            .send()
+            .await
+            .unwrap();
+        a.sync(&enc).await.unwrap();
+        let st = a.status();
+        assert_eq!(st.status, "mismatch", "{st:?}");
+        assert!(
+            serde_json::to_string(&st).unwrap().contains("rolled_back"),
+            "{st:?}"
+        );
+        assert!(gate.refusal("default", &data).is_some());
+        assert!(!manifest_exists(&coord).await, "nothing seeded over it");
+        let headers = axum::http::HeaderMap::new();
+        a.publish_subjects(&enc, std::slice::from_ref(&data), &[], &headers)
+            .await
+            .unwrap();
+        assert!(manifest_exists(&coord).await);
+        assert_eq!(a.status().status, "agree");
+        assert_eq!(gate.refusal("default", &data), None);
+    }
+
+    /// Issue #129: the first node of the release imports the v1 object once;
+    /// after that the v1 object is never read: an edit of it, and a deleted
+    /// v2 object, change nothing.
+    #[tokio::test]
+    async fn v1_is_imported_once_then_never_read_minio() {
+        skip_unless_minio!();
+        let coord = new_bucket("enc-wmac").await;
+        let data = common::unique_bucket("enc-data");
+        let enc = cfg(&data, &aes(KB, "lib-b"));
+        let intent = deltaglider_proxy::coordination::encryption_witness::intent_of(
+            &enc,
+            &("default".to_string(), data.clone()),
+        )
+        .unwrap();
+        let v1 = |intent: &serde_json::Value| {
+            serde_json::json!({"version": 1, "storages": {"default": {data.as_str(): {
+                "mode": intent["mode"], "key_id": intent["key_id"], "kcv": intent["kcv"],
+                "set_by": "node-old", "set_at": 1_700_000_000_000_i64}}}})
+            .to_string()
+        };
+        let good = serde_json::to_value(&intent).unwrap();
+        put_manifest(&coord, "_dgp/encryption/intent.json", v1(&good)).await;
+        let (a, gate) = witness(&coord, "node-a", &enc, None).await;
+        a.sync(&enc).await.unwrap();
+        assert_eq!(a.status().status, "agree", "{:?}", a.status());
+        let imported = manifest_text(&coord).await;
+        assert!(
+            imported.contains("\"set_at\":1700000000000") && imported.contains("node-old"),
+            "{imported}"
+        );
+        // v1 now says something else, and v2 is gone: no second import.
+        let mut other = good.clone();
+        other["key_id"] = "lib-other".into();
+        put_manifest(&coord, "_dgp/encryption/intent.json", v1(&other)).await;
+        common::minio_client()
+            .await
+            .delete_object()
+            .bucket(&coord)
+            .key("_dgp/encryption/intent-v2.json")
+            .send()
+            .await
+            .unwrap();
+        a.sync(&enc).await.unwrap();
+        assert_eq!(a.status().status, "mismatch", "{:?}", a.status());
+        assert!(gate.refusal("default", &data).is_some());
+        assert!(!manifest_exists(&coord).await, "v1 is not imported again");
+    }
+
+    /// Issue #129: a rotation. An entry that the old key signed is verified
+    /// by the node with both keys, signed again for the new key (the status
+    /// counts down), and verified by a node that has the new key only; a
+    /// node with the old key only still verifies what the rotated node
+    /// wrote.
+    #[tokio::test]
+    async fn previous_key_entries_are_resigned_minio() {
+        skip_unless_minio!();
+        use deltaglider_proxy::config_db::{ConfigDbKeys, FallbackKind};
+        const NEW_KEY: &str = "witness-new-db-key-of-the-tests-0123456789abcdef";
+        let coord = new_bucket("enc-wmac").await;
+        let data = common::unique_bucket("enc-data");
+        let enc = cfg(&data, &aes(KB, "lib-b"));
+        let old = ConfigDbKeys::primary_only(DB_KEY);
+        let rotated =
+            ConfigDbKeys::primary_only(NEW_KEY).with_fallback(FallbackKind::PreviousKey, DB_KEY);
+        let new_only = ConfigDbKeys::primary_only(NEW_KEY);
+        let (a_old, _) = witness_keyed(&coord, "node-old", &enc, None, &old).await;
+        a_old.sync(&enc).await.unwrap();
+        let (r, _) = witness_keyed(&coord, "node-rot", &enc, None, &rotated).await;
+        r.sync(&enc).await.unwrap();
+        let st = r.status();
+        assert_eq!((st.status, st.previous_key_entries), ("agree", 0), "{st:?}");
+        let v: serde_json::Value = serde_json::from_str(&manifest_text(&coord).await).unwrap();
+        assert_eq!(
+            v["storages"]["default"][data.as_str()]["macs"]
+                .as_object()
+                .unwrap()
+                .len(),
+            2,
+            "a MAC of each key: {v}"
+        );
+        let (n, _) = witness_keyed(&coord, "node-new", &enc, None, &new_only).await;
+        n.sync(&enc).await.unwrap();
+        assert_eq!(n.status().status, "agree", "{:?}", n.status());
+        a_old.sync(&enc).await.unwrap();
+        assert_eq!(a_old.status().status, "agree", "{:?}", a_old.status());
     }
 }

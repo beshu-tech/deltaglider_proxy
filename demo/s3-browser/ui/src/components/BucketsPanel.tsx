@@ -32,7 +32,7 @@ import type { AdminConfig } from '../adminApi';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAdminConfig } from '../queries/config';
 import { useEncryptionWitness } from '../queries/encryptionWitness';
-import { bucketMismatch } from '../encryptionWitness';
+import { bucketMismatch, mismatchReason } from '../encryptionWitness';
 import { useBackends, useBucketNames, useBucketOrigins } from '../queries/backends';
 import { qk } from '../queries/keys';
 import { useCardStyles, contentColumn, CONTENT_FORM } from './shared-styles';
@@ -388,6 +388,17 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
   const listError = loadError ?? (!originsData ? originsQuery.error : null);
   const listLoading = !listError && (loading || !originsData);
 
+  // The witness mismatch that refuses writes to a bucket on this instance.
+  const witnessOf = (name: string) =>
+    cfg
+      ? bucketMismatch(
+          witnessMismatches,
+          cfg,
+          name,
+          effectiveByName.get(name)?.backend ?? originBackendByName.get(name),
+        )
+      : null;
+
   return (
     <div style={contentColumn(CONTENT_FORM)}>
       {pageActions}
@@ -448,15 +459,8 @@ export default function BucketsPanel({ onSessionExpired, search }: Props) {
                 onReencrypt={
                   effectiveByName.get(name)?.reencrypt ? () => openReencrypt(name) : undefined
                 }
-                witnessRefused={
-                  !!cfg &&
-                  bucketMismatch(
-                    witnessMismatches,
-                    cfg,
-                    name,
-                    effectiveByName.get(name)?.backend ?? originBackendByName.get(name),
-                  ) !== null
-                }
+                witnessRefused={witnessOf(name) !== null}
+                witnessReason={mismatchReason(witnessOf(name) ?? {})}
               />
             );
           })}

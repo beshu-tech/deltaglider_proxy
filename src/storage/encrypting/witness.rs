@@ -47,6 +47,13 @@ pub struct WitnessGateState {
 /// The bucket name that stands for a backend's buckets with no entry.
 pub const WITNESS_BACKEND_DEFAULT: &str = "*";
 
+/// What an S3 client, a form POST, a bulk request or a job reads when the
+/// witness refuses a write. One fixed text: no backend, bucket, key id or
+/// node name. The detail is in the admin status and the log.
+pub const WITNESS_CLIENT_REFUSAL: &str =
+    "this instance refuses writes to the bucket while the instances that share it do not agree on \
+     its encryption, or it cannot check that they agree. Try again later. Reads keep working";
+
 impl WitnessGate {
     /// Now, in ms on the monotonic clock of this process. Every age of a
     /// verdict is judged on it: a wall-clock step (NTP, an operator) must

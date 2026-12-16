@@ -336,14 +336,27 @@ async fn a_witness_refusal_stops_every_write_also_a_folder_marker() {
     gate.set(WitnessGateState {
         refused: HashMap::from([(
             ("local-disk".to_string(), "releases".to_string()),
-            "mismatch".to_string(),
+            "bucket 'releases' on backend 'local-disk': key id 'k9' set by 'node-z'".to_string(),
         )]),
         witnessed: Default::default(),
     });
+    // The gate holds the detail; the caller reads one fixed text, also the
+    // job gate (`write_refusal`): no backend, bucket, key id or node name.
     let marker = wrapper.put_directory_marker("releases", "dir/").await;
     assert!(
-        matches!(marker, Err(StorageError::WritesRefused(ref m)) if m == "mismatch"),
+        matches!(marker, Err(StorageError::WritesRefused(ref m)) if m == WITNESS_CLIENT_REFUSAL),
         "{marker:?}"
+    );
+    assert_eq!(
+        wrapper.write_refusal("releases").as_deref(),
+        Some(WITNESS_CLIENT_REFUSAL)
+    );
+    let shown = format!("{marker:?}{}", marker.as_ref().unwrap_err());
+    assert!(
+        !["releases", "local-disk", "k9", "node-z"]
+            .iter()
+            .any(|t| shown.contains(t)),
+        "{shown}"
     );
     let put = wrapper
         .put_passthrough(
