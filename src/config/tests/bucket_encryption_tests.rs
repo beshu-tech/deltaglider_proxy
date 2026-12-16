@@ -976,6 +976,34 @@ storage:
     );
 }
 
+/// Two names of ONE real bucket, both listing `old-aaa`.
+fn alias_pair(second_list: &str) -> String {
+    format!(
+        r#"
+storage:
+  backends:
+    - name: local-disk
+      type: filesystem
+      path: /tmp/dgp-bucket-enc-b
+  buckets:
+    one:
+      backend: local-disk
+      alias: shared-real
+      encryption: {{ mode: aes256-gcm-proxy, key: "{KB}", key_id: one-2026, previous_locations: [old-aaa] }}
+    one-b:
+      backend: local-disk
+      alias: shared-real
+      encryption: {{ mode: aes256-gcm-proxy, key: "{KB}", key_id: one-2026, previous_locations: {second_list} }}
+"#
+    )
+}
+
+#[test]
+fn two_names_of_one_real_bucket_can_list_the_same_previous_location() {
+    let errs = fatal(&alias_pair("[old-aaa]"));
+    assert!(errs.is_empty(), "{errs:?}");
+}
+
 #[test]
 fn previous_locations_belongs_to_a_bucket_block_in_proxy_mode_only() {
     // On a backend block.

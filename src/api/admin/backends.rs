@@ -406,6 +406,19 @@ pub async fn create_bucket_on_backend(
     // Buckets are keyed by virtual bucket name, normalized lowercase.
     let bucket_key = bucket.to_ascii_lowercase();
 
+    // A name that a bucket lists in `previous_locations` stays free.
+    if let Some(holder) = state
+        .config
+        .read()
+        .await
+        .previous_location_holder(&bucket_key)
+    {
+        return Err(AdminError::conflict(format!(
+            "bucket name '{bucket_key}' is reserved: bucket '{holder}' lists it in \
+             encryption.previous_locations. Remove the entry first, or use another name"
+        )));
+    }
+
     // An existing bucket is not created again: routing it to another backend
     // would hide every object it holds from clients.
     let existing = state

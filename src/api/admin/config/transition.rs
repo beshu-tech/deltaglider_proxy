@@ -513,6 +513,9 @@ pub(super) struct GateInputs {
     pub absent: Vec<String>,
     /// The writer is the migrate job's own: it owns the `__dgmigrate_*` routes.
     pub server_writer: bool,
+    /// `(backend, real bucket)` of the buckets that the storage lists, read
+    /// only when the new config has a `previous_locations` entry.
+    pub listed: Vec<(Option<String>, String)>,
 }
 
 impl GateInputs {
@@ -537,6 +540,7 @@ impl GateInputs {
             downgrades: judged(CONFIRM_ENCRYPTION_DOWNGRADE_HEADER),
             absent,
             server_writer,
+            listed: listed_buckets(app, new_cfg).await,
         }
     }
 }
@@ -566,6 +570,8 @@ pub(super) fn static_transition_gates(
     // A bucket that would store plaintext where it encrypted needs an
     // explicit confirmation (issue #116 P3).
     fatal.extend(new_cfg.unconfirmed_encryption_downgrades(old_cfg, inputs.downgrades.as_deref()));
+    // A listed old bucket name must not exist: a client could write to it.
+    fatal.extend(new_cfg.previous_locations_in_use(&inputs.listed));
     // A webhook URL that every delivery would refuse: refuse the apply that
     // adds it, instead of failing (and retrying) every event later.
     fatal.extend(
@@ -589,6 +595,26 @@ pub(super) fn static_transition_gates(
         crate::config::process_env(crate::config_db::key::CONFIG_DB_KEY_ENV).as_deref(),
     )
     .map_err(|e| format!("config refused: {e}"))
+}
+
+/// The `(backend, real bucket)` pairs that the storage lists, when `cfg` has
+/// a `previous_locations` entry to judge; none otherwise. A failed listing
+/// gives none: the create of such a name is refused by the storage anyway.
+async fn listed_buckets(
+    app: &AppState,
+    cfg: &crate::config::Config,
+) -> Vec<(Option<String>, String)> {
+    if cfg.previous_location_entries().is_empty() {
+        return Vec::new();
+    }
+    let Ok(listed) = app.engine.load().list_bucket_origins().await else {
+        return Vec::new();
+    };
+    listed
+        .into_iter()
+        .filter(|b| b.unavailable.is_none())
+        .map(|b| (b.backend_name, b.real_bucket.unwrap_or(b.name)))
+        .collect()
 }
 
 /// The configured buckets with their own encryption block that the storage
@@ -1286,7 +1312,38 @@ mod keyless_proxy_gate_tests {
             downgrades: Some(Vec::new()),
             absent: absent.iter().map(|s| s.to_string()).collect(),
             server_writer: false,
+            listed: Vec::new(),
         }
+    }
+
+    /// `db-archive` on `local-disk` lists `old-aaa`.
+    fn restored() -> Config {
+        let key = "ab".repeat(32);
+        Config::from_yaml_str(&format!(
+            "storage:\n  backends:\n    - name: local-disk\n      type: filesystem\n      path: /tmp/dgp-gate-previous\n  buckets:\n    db-archive:\n      backend: local-disk\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{key}\", key_id: db-2026, previous_locations: [old-aaa] }}\n"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_listed_old_name_that_exists_as_a_bucket_is_refused() {
+        let cfg = restored();
+        let at = |backend: Option<&str>, name: &str| GateInputs {
+            listed: vec![(backend.map(str::to_string), name.to_string())],
+            ..inputs(&[])
+        };
+        let err = static_transition_gates(&cfg, &cfg, &at(Some("local-disk"), "old-aaa"))
+            .expect_err("the old bucket exists on the backend");
+        assert!(
+            err.contains("old-aaa") && err.contains("exists on backend 'local-disk'"),
+            "{err}"
+        );
+        // A listing with no backend name judges by the name.
+        assert!(static_transition_gates(&cfg, &cfg, &at(None, "old-aaa")).is_err());
+        // Another bucket, or the same name on another backend, is no conflict.
+        static_transition_gates(&cfg, &cfg, &at(Some("local-disk"), "other")).unwrap();
+        static_transition_gates(&cfg, &cfg, &at(Some("aws-dr"), "old-aaa")).unwrap();
+        static_transition_gates(&cfg, &cfg, &inputs(&[])).unwrap();
     }
 
     fn proxy(key: Option<&str>) -> BackendEncryptionConfig {

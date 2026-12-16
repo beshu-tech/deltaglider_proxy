@@ -661,6 +661,90 @@ async fn a_restored_bucket_reads_through_previous_locations_minio() {
     restore_under_another_name(env, &old, &new).await;
 }
 
+/// An old name that a bucket lists cannot become a bucket (S3, admin API), and an
+/// apply refuses a listed name that exists on the backend.
+#[tokio::test]
+async fn a_listed_old_name_is_never_a_live_bucket_minio() {
+    skip_unless_minio!();
+    let (old, new, taken) = (
+        common::unique_bucket("be-old"),
+        common::unique_bucket("be-new"),
+        common::unique_bucket("be-taken"),
+    );
+    let env = spawn(
+        Shape::NamedMinio,
+        None,
+        &format!(
+            "    {new}: {{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: releases-b, previous_locations: [{old}] }} }}\n"
+        ),
+        "",
+        &new,
+    )
+    .await;
+    let raw = common::minio_client().await;
+    let exists = |name: String| {
+        let raw = raw.clone();
+        async move { raw.head_bucket().bucket(name).send().await.is_ok() }
+    };
+
+    // S3 CreateBucket.
+    let err = env
+        .server
+        .s3_client()
+        .await
+        .create_bucket()
+        .bucket(&old)
+        .send()
+        .await
+        .expect_err("a listed name is not created");
+    assert_eq!(
+        err.as_service_error().and_then(|e| e.meta().code()),
+        Some("BucketAlreadyExists"),
+        "{err:?}"
+    );
+    assert!(!exists(old.clone()).await);
+
+    // Admin bucket creation.
+    let resp = env
+        .admin
+        .post(format!("{}/_/api/admin/buckets", env.server.endpoint()))
+        .json(&json!({ "name": old, "backend_name": "local-disk" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        409,
+        "{}",
+        resp.text().await.unwrap()
+    );
+    assert!(!exists(old.clone()).await);
+
+    // An apply that lists a name that exists is refused; the bucket gone, it applies.
+    raw.create_bucket().bucket(&taken).send().await.unwrap();
+    let list = |names: &[&str]| {
+        let mut patch = json!({ "buckets": {} });
+        patch["buckets"][&new] = json!({ "encryption": { "previous_locations": names } });
+        patch
+    };
+    let (code, v) = env.storage_patch(list(&[&old, &taken])).await;
+    assert!(
+        code >= 400 && v.to_string().contains("exists on backend"),
+        "{code} {v}"
+    );
+    raw.delete_bucket().bucket(&taken).send().await.unwrap();
+    // The bucket roster is cached for a few seconds.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let (code, v) = env.storage_patch(list(&[&old, &taken])).await;
+        if code == 200 && v["ok"] == true {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{code} {v}");
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
 // ── Scenario: rotation A → B ────────────────────────────────────────────
 
 /// A new key on the override: the admin API keeps the old one as the

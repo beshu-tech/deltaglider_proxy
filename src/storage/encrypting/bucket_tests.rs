@@ -638,6 +638,18 @@ async fn a_restored_bucket_reads_only_through_its_previous_locations() {
 }
 
 #[tokio::test]
+async fn a_listed_previous_location_is_never_created_as_a_bucket() {
+    let r = rig(restore_config(&["old-aaa"])).await;
+    let err = r.wrapper.create_bucket("old-aaa").await.unwrap_err();
+    assert!(matches!(err, StorageError::AlreadyExists(_)), "{err:?}");
+    assert!(!r.wrapper.head_bucket("old-aaa").await.unwrap());
+    r.wrapper.create_bucket("other").await.unwrap();
+    // The entry is gone: the name is free.
+    r.cfg.store(Arc::new(restore_config(&[])));
+    r.wrapper.create_bucket("old-aaa").await.unwrap();
+}
+
+#[tokio::test]
 async fn writes_seal_for_the_current_location_only() {
     let r = rig(restore_config(&["releases"])).await;
     r.put("db-archive", "new", b"written here").await.unwrap();

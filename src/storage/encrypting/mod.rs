@@ -369,6 +369,14 @@ impl EncryptionConfig {
             .map_or(self.opaque_etag, |b| b.opaque_etag)
     }
 
+    /// The real bucket whose `previous_locations` lists `name`, if any.
+    pub(crate) fn previous_location_holder(&self, name: &str) -> Option<&str> {
+        self.buckets
+            .iter()
+            .find(|(_, b)| b.previous_locations.iter().any(|p| p == name))
+            .map(|(holder, _)| holder.as_str())
+    }
+
     /// The previous locations of `bucket` (real name), or none.
     pub(crate) fn previous_of(&self, bucket: &str) -> &[String] {
         self.buckets
@@ -3130,6 +3138,14 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
     // ── Pass-through ──
 
     async fn create_bucket(&self, b: &str) -> Result<(), StorageError> {
+        // A listed old name stays free: a client bucket of that name could be sealed for it.
+        if let Some(holder) = self.config.load().previous_location_holder(b) {
+            tracing::warn!(
+                "encryption: CreateBucket '{b}' refused: bucket '{holder}' lists it in \
+                 encryption.previous_locations"
+            );
+            return Err(StorageError::AlreadyExists(b.to_string()));
+        }
         self.inner.create_bucket(b).await
     }
     async fn ensure_declared_bucket(&self, b: &str) -> Result<(), StorageError> {

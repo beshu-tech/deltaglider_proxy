@@ -293,7 +293,11 @@ impl Config {
                     .chain(std::iter::once(n.clone()))
             })
             .collect();
-        let mut listed_by: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+        // Old name → the storages that list it (one bucket under two names is one storage).
+        let mut listed_by: std::collections::BTreeMap<
+            &str,
+            std::collections::BTreeMap<(String, String), Vec<&str>>,
+        > = Default::default();
         for (bucket, policy) in &self.buckets {
             let Some(enc) = &policy.encryption else {
                 continue;
@@ -338,11 +342,20 @@ impl Config {
                          bucket of this config uses"
                     ));
                 }
-                listed_by.entry(name).or_default().push(bucket);
+                let storage = self
+                    .bucket_storage(bucket)
+                    .unwrap_or_else(|| (String::new(), bucket.to_ascii_lowercase()));
+                listed_by
+                    .entry(name)
+                    .or_default()
+                    .entry(storage)
+                    .or_default()
+                    .push(bucket);
             }
         }
-        for (name, buckets) in listed_by {
-            if buckets.len() > 1 {
+        for (name, storages) in listed_by {
+            if storages.len() > 1 {
+                let buckets: Vec<&str> = storages.into_values().flatten().collect();
                 errors.push(format!(
                     "buckets {buckets:?} all list '{name}' in encryption.previous_locations. \
                      One old bucket name can be restored into one bucket only"
@@ -350,6 +363,58 @@ impl Config {
             }
         }
         errors
+    }
+
+    /// Every old bucket name that a bucket lists, as `(listing bucket,
+    /// backend of its storage, old name)`.
+    pub fn previous_location_entries(&self) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        for (bucket, policy) in &self.buckets {
+            let Some((backend, _)) = self.bucket_storage(bucket) else {
+                continue;
+            };
+            for name in policy
+                .encryption
+                .iter()
+                .flat_map(|e| e.previous_locations())
+            {
+                out.push((bucket.clone(), backend.clone(), name.clone()));
+            }
+        }
+        out
+    }
+
+    /// The bucket whose `previous_locations` lists `name`, if any. A listed
+    /// name is never a client bucket (see `previous_location_errors`).
+    pub fn previous_location_holder(&self, name: &str) -> Option<String> {
+        let name = name.to_ascii_lowercase();
+        self.previous_location_entries()
+            .into_iter()
+            .find(|(_, _, old)| *old == name)
+            .map(|(holder, _, _)| holder)
+    }
+
+    /// The listed old names that exist as buckets: `listed` = `(backend,
+    /// bucket)` pairs of the live storage (`None` backend = any). A name that
+    /// exists can be written by a client, so its seals could be forged.
+    pub fn previous_locations_in_use(&self, listed: &[(Option<String>, String)]) -> Vec<String> {
+        self.previous_location_entries()
+            .into_iter()
+            .filter(|(_, backend, old)| {
+                listed
+                    .iter()
+                    .any(|(b, name)| name == old && b.as_ref().is_none_or(|b| b == backend))
+            })
+            .map(|(holder, backend, old)| {
+                format!(
+                    "bucket '{holder}': encryption.previous_locations entry '{old}' is a bucket \
+                     that exists on backend '{backend}'. A client can write to an existing \
+                     bucket, and the objects would then open in '{holder}'. Empty and delete \
+                     the bucket '{old}' (the bucket list is cached for a few seconds), or remove the \
+                     entry"
+                )
+            })
+            .collect()
     }
 
     /// The fatal rule of `opaque_etag`: the stored ETag exists on an S3
