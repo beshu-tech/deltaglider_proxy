@@ -69,18 +69,20 @@ const description =
     <h2>What it costs in speed</h2>
 
     <p>
-      We measured these numbers by running the repo's own benchmark
-      harness on the same artifacts in four modes, in one Hetzner
-      region, over a single stream:
+      We measured these numbers in December 2026 by running the repo's
+      own benchmark harness on five Alpine ISO releases in four modes.
+      The client, the proxy and MinIO ran on one host, so no network
+      link limits them. Each number is the median of three single-stream
+      trials:
     </p>
 
     <Ledger
       head={['Mode', 'PUT', 'Cold GET', 'Warm GET', 'Verdict']}
       rows={[
-        { cells: ['Passthrough (baseline)', '106 MB/s', '97 MB/s', '90 MB/s'], verdict: { mood: 'calm', text: 'Baseline' } },
-        { cells: ['Encryption only', '94 MB/s', 'no slowdown', 'no slowdown'], verdict: { mood: 'happy', text: 'Effectively free' } },
-        { cells: ['Delta compression', '9 MB/s', '89 MB/s', 'no slowdown'], verdict: { mood: 'worried', text: 'Slower PUT' } },
-        { cells: ['Compression + encryption', '9 MB/s', '85 MB/s', 'no slowdown'], verdict: { mood: 'worried', text: 'Slower PUT' } },
+        { cells: ['Passthrough (baseline)', '121 MB/s', '758 MB/s', '878 MB/s'], verdict: { mood: 'calm', text: 'Baseline' } },
+        { cells: ['Encryption only', '93 MB/s', '641 MB/s', '548 MB/s'], verdict: { mood: 'calm', text: 'Smaller cost' } },
+        { cells: ['Delta compression', '8 MB/s', '68 MB/s', '192 MB/s'], verdict: { mood: 'worried', text: 'Slower PUT' } },
+        { cells: ['Compression + encryption', '8 MB/s', '66 MB/s', '197 MB/s'], verdict: { mood: 'worried', text: 'Slower PUT' } },
       ]}
     />
 
@@ -88,10 +90,12 @@ const description =
       <div>
         <p>
           The tax lands on the write path, once, where CI is the one
-          waiting: the xdelta3 encode makes a single-stream upload about
-          twelve times slower. Reads are the path a person feels. They
-          pay about 30% on time to first byte when the reference is cold
-          and nothing when it is warm. Encryption is effectively free.
+          waiting: the xdelta3 encode gives about 90% lower upload
+          throughput. Reads are the path a person feels. A cold read of a
+          delta ran at 68&nbsp;MB/s and a warm read at 192&nbsp;MB/s. A
+          file stored whole is limited by the network, so on a link below
+          about 190&nbsp;MB/s a warm read shows no slowdown. Encryption
+          costs less than delta compression.
         </p>
 
         <p class="case-study-link">

@@ -418,11 +418,12 @@ function renderDescription(id: string, description: string): string {
           <Bubble who="pip"><h4>What does it cost in speed?</h4></Bubble>
           <Bubble who="delta">
             <p>
-              The compute tax lands on writes, once: delta encoding makes a
-              single-stream upload roughly twelve times slower, on the CI
-              path, where nobody waits on it. Reads pay about 30% on time
-              to first byte when cold and nothing when warm. Encryption is
-              effectively free. The measured numbers and the methodology
+              The compute tax lands on writes, once: delta encoding gives
+              about 90% lower upload throughput, on the CI path, where
+              nobody waits on it. A cold read of a delta ran at
+              68&nbsp;MB/s and a warm read at 192&nbsp;MB/s, so a warm read
+              shows no slowdown on a link below about 190&nbsp;MB/s.
+              Encryption costs less than delta compression. The measured numbers and the methodology
               are in
               <a href="/docs/explanation/the-compute-tax">the compute tax</a>.
             </p>

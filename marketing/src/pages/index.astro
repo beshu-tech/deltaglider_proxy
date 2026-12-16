@@ -165,21 +165,23 @@ const PRICE_ARMS = [
     <Chapter n={5}>The catch</Chapter>
     <h2>What it costs</h2>
     <p>
-      Compression is not free. We measured these on our own artifacts,
-      in one Hetzner region, over a single stream.
+      Compression is not free. We measured these on Alpine ISO
+      releases with the repo's benchmark harness, in December 2026. The
+      client, the proxy and MinIO ran on one host, over a single stream.
     </p>
 
     <StickyNote title="Uploads are slower" tilt={-1}>
       <p>
-        A PUT that is stored as a delta ran at 9&nbsp;MB/s, against
-        106&nbsp;MB/s for a file stored whole. The proxy computes the
+        A PUT that is stored as a delta ran at 8&nbsp;MB/s, against
+        121&nbsp;MB/s for a file stored whole. The proxy computes the
         diff before it answers.
       </p>
     </StickyNote>
     <StickyNote title="Downloads are about the same" tilt={0.7}>
       <p>
-        A cold GET of a delta ran at 89&nbsp;MB/s, against
-        97&nbsp;MB/s. A warm GET showed no slowdown.
+        A cold GET of a delta ran at 68&nbsp;MB/s, and a warm GET at
+        192&nbsp;MB/s. A file stored whole is limited by the network. On
+        a link below about 190&nbsp;MB/s, a warm GET shows no slowdown.
       </p>
     </StickyNote>
     <StickyNote title="It is one more service to run" tilt={-0.5}>
