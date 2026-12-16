@@ -1331,6 +1331,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             return Err(EngineError::TooLarge {
                 size: metadata.file_size,
                 max: self.max_object_size,
+                limit: crate::config::limits::SizeLimit::MaxObjectSize,
             });
         }
         let _codec_permit = self
@@ -1526,6 +1527,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
                     return Err(EngineError::TooLarge {
                         size: metadata.file_size,
                         max: self.max_object_size,
+                        limit: crate::config::limits::SizeLimit::MaxObjectSize,
                     });
                 }
 

@@ -655,6 +655,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             return Err(EngineError::TooLarge {
                 size: data.len() as u64,
                 max: self.max_object_size,
+                limit: crate::config::limits::SizeLimit::MaxObjectSize,
             });
         }
 
@@ -875,6 +876,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             return Err(EngineError::TooLarge {
                 size,
                 max: self.max_passthrough_object_size,
+                limit: crate::config::limits::SizeLimit::MaxPassthroughObjectSize,
             });
         }
         let prior = self.prior_or_read(bucket, key, known_prior).await;
@@ -1905,6 +1907,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
             return Err(EngineError::TooLarge {
                 size: total_size,
                 max: self.max_passthrough_object_size,
+                limit: crate::config::limits::SizeLimit::MaxPassthroughObjectSize,
             });
         }
         Ok(())
@@ -3751,6 +3754,46 @@ mod review2_tests {
         store().await.unwrap();
         let (got, _) = engine.retrieve("b", "x/a.png").await.unwrap();
         assert_eq!(got, v);
+    }
+
+    /// The relay parts and the ciphertext file of a completion must fit the
+    /// spool together: when they never can, it is a final SpoolTooSmall,
+    /// where the clamp of the reservation used to over-commit the disk.
+    #[tokio::test]
+    async fn an_encrypted_completion_that_can_never_fit_the_spool_is_final() {
+        let tmp = tempfile::tempdir().unwrap();
+        // 1 MiB of parts + about 1 MiB of ciphertext do not fit 2 MiB beside each other.
+        let engine = encrypted_engine(&tmp, 2 * 1024 * 1024).await;
+        let path = tmp.path().join("part1");
+        let v = vec![5u8; 1024 * 1024];
+        tokio::fs::write(&path, &v).await.unwrap();
+        let part = RelayPart::of_file(&path);
+        let lock = engine
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "b",
+                "x/a.png",
+                crate::types::WriteOrigin::Client,
+            )
+            .await;
+        let r = engine
+            .store_passthrough_relayed_parts_with_multipart_etag(
+                &lock,
+                "b",
+                "x/a.png",
+                std::slice::from_ref(&part),
+                v.len() as u64,
+                None,
+                HashMap::new(),
+                "\"0123456789abcdef0123456789abcdef-1\"".to_string(),
+            )
+            .await;
+        match r {
+            Err(EngineError::SpoolTooSmall(text)) => {
+                assert!(text.contains("DGP_SPOOL_MAX_BYTES"), "{text}")
+            }
+            other => panic!("not a final SpoolTooSmall: {other:?}"),
+        }
     }
 
     /// Review-2 (144b303b): the deltaspace lock is keyed by the VIRTUAL

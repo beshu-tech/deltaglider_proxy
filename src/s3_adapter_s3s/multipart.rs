@@ -55,6 +55,16 @@ pub(super) fn part_size_limit(max_object_size: u64) -> u64 {
     S3_MAX_SINGLE_TRANSFER_BYTES.min(max_object_size)
 }
 
+/// The setting that [`part_size_limit`] is.
+pub(super) fn part_limit_setting(max_object_size: u64) -> crate::config::limits::SizeLimit {
+    use crate::config::limits::SizeLimit;
+    if max_object_size < S3_MAX_SINGLE_TRANSFER_BYTES {
+        SizeLimit::MaxObjectSize
+    } else {
+        SizeLimit::OneTransfer
+    }
+}
+
 pub(super) async fn upload_part(
     svc: &DeltaGliderS3Service,
     req: s3s::S3Request<s3s::dto::UploadPartInput>,
@@ -84,7 +94,10 @@ pub(super) async fn upload_part(
             key: &input.key,
             part_number,
         },
-        part_size_limit(max_object_size),
+        (
+            part_size_limit(max_object_size),
+            part_limit_setting(max_object_size),
+        ),
         input.content_md5.as_deref(),
     )
     .await?;

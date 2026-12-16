@@ -568,7 +568,9 @@ async fn a_copy_that_holds_its_source_spool_never_waits_for_more() {
         .await
         .expect("the copy waited for spool budget")
         .expect_err("the copy cannot fit the spool");
-        assert!(err.to_string().contains("Object too large"), "{err}");
+        let text = err.to_string();
+        assert!(text.contains("DGP_SPOOL_MAX_BYTES"), "{text}");
+        assert!(!text.contains("Object too large"), "{text}");
         assert_eq!(engine.spool.free_mib(), 3);
 
         // Another holder (the stream of a concurrent copy of another source)
@@ -664,6 +666,31 @@ async fn a_copy_of_a_spooled_source_is_final_when_it_never_fits_and_retried_when
         read_copy_source(&engine, "b", "rel/a.zip", "dst", body.len() as u64)
             .await
             .expect("fits once the other stream ends");
+    })
+    .await
+}
+
+/// With two backends, a copy holds its source spool and its destination
+/// spool in the share of its backend. Together above that share they never
+/// fit, though the budget holds them: a final EntityTooLarge, not a 503.
+#[tokio::test]
+async fn a_copy_that_never_fits_the_backend_share_is_final() {
+    use crate::s3_adapter_s3s::copy::read_copy_source;
+    crate::deltaglider::spool::as_background(async {
+        // 8 MiB budget, a share of 50 % = 4 MiB: 3 MiB source + 3 MiB destination.
+        let (_dir, engine, _) = engine_with_spool(1024, 0, |dir| {
+            crate::deltaglider::spool::SpoolDir::new(dir, 8 * MIB)
+                .unwrap()
+                .with_backend_share(50)
+        })
+        .await;
+        let body = noise(15, 3 * MIB as usize);
+        legacy_reference(&engine, "a.zip", &body, &body).await;
+        let copy = read_copy_source(&engine, "b", "rel/a.zip", "dst", body.len() as u64);
+        let Err(err) = crate::deltaglider::spool::scoped("backend-a", copy).await else {
+            panic!("the copy cannot fit the share of its backend")
+        };
+        assert_eq!(*err.code(), s3s::S3ErrorCode::EntityTooLarge, "{err:?}");
     })
     .await
 }

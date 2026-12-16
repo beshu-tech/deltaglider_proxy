@@ -261,6 +261,7 @@ fn over_cap_refusal(cap: FileCap, bucket: &str, key: &str) -> S3Error {
         FileBound::Limit => S3Error::EntityTooLarge {
             size: cap.bytes.saturating_add(1),
             max: cap.bytes,
+            limit: crate::config::limits::SizeLimit::MaxObjectSize,
         },
         FileBound::Form => S3Error::InvalidRequest("The file part is longer than the form.".into()),
     }
@@ -297,6 +298,7 @@ pub(crate) fn form_body_len(headers: &HeaderMap, limit: u64) -> Result<u64, S3Er
         return Err(S3Error::EntityTooLarge {
             size: len,
             max: limit,
+            limit: crate::config::limits::SizeLimit::MaxObjectSize,
         });
     }
     Ok(len)
@@ -944,6 +946,7 @@ async fn ingest_form_file(
     let plan = IngestPlan {
         declared: cap.bytes,
         limit: engine.max_object_size(),
+        setting: crate::config::limits::SizeLimit::MaxObjectSize,
         sha256: Sha256Need::decide(Destination::Object, None, false),
         held_spool: HeldSpool::NOTHING,
         // The cap is an upper bound: the file's length is known only

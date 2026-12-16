@@ -98,6 +98,12 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         self.spool.max_bytes()
     }
 
+    /// The bytes that the backend scope of this request may hold of the
+    /// spool; `None` outside a scope or without a share.
+    pub fn spool_backend_share_bytes(&self) -> Option<u64> {
+        self.spool.backend_share_bytes()
+    }
+
     /// Can the engine make a spool file now? (Re-creates a removed spool
     /// directory.) Blocking: call it from `spawn_blocking`.
     pub fn spool_usable(&self) -> bool {
@@ -189,6 +195,24 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         let need = self.storage_spool_bytes(bucket, bytes, parts).await;
         if need == 0 {
             return Ok(None);
+        }
+        // Relay parts stay held beside the write's files: past the whole
+        // budget the clamp would over-commit the disk, and no retry helps.
+        let room = self
+            .spool
+            .backend_share_bytes()
+            .map_or(self.spool.max_bytes(), |share| {
+                share.min(self.spool.max_bytes())
+            });
+        if parts && !crate::deltaglider::ingest::spool_admits(need, room, held.mib()) {
+            return Err(EngineError::SpoolTooSmall(format!(
+                "this upload holds {} MiB of spool in its relay parts, and its storage write needs \
+                 {need} more bytes (the encrypted copy of the object, which the proxy builds \
+                 beside the parts). That does not fit the spool budget (DGP_SPOOL_MAX_BYTES, or the backend share DGP_BACKEND_SHARE_PERCENT, = {}, {})",
+                held.mib(),
+                room,
+                crate::deltaglider::spool::shared_budget_note()
+            )));
         }
         // Asked only when a spool is needed: a write without one is no spool write.
         let admission = self.admit_new_spool_write(held)?;

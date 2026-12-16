@@ -235,6 +235,34 @@ pub const S3_SINGLE_PUT_MAX_BYTES: u64 = 5 * GIB;
 /// parts).
 pub const S3_OBJECT_MAX_BYTES: u64 = 5 * 1024 * GIB;
 
+/// The size limit that a request passed: names the setting that changes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeLimit {
+    MaxObjectSize,
+    MaxPassthroughObjectSize,
+    /// The S3 limit of one part or one copy source.
+    OneTransfer,
+    /// The largest object that the S3 backend takes.
+    BackendObject,
+}
+
+impl SizeLimit {
+    /// The limit and how to change it, for the text of a refusal.
+    pub fn names(self) -> &'static str {
+        match self {
+            Self::MaxObjectSize => {
+                "max_object_size (advanced.max_object_size, DGP_MAX_OBJECT_SIZE)"
+            }
+            Self::MaxPassthroughObjectSize => {
+                "max_passthrough_object_size (advanced.max_passthrough_object_size, \
+                 DGP_MAX_PASSTHROUGH_OBJECT_SIZE)"
+            }
+            Self::OneTransfer => "the S3 limit of 5 GiB for one part or one copy source",
+            Self::BackendObject => "the largest object that the S3 backend takes (5 TiB)",
+        }
+    }
+}
+
 /// Spool files of a delta encode, each up to the object's size: the body,
 /// the reference and the delta output.
 pub const DELTA_FILES_PLAIN: u64 = 3;

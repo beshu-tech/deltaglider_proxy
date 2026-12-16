@@ -919,6 +919,15 @@ impl SpoolDir {
         )
     }
 
+    /// The bytes that the current backend scope may hold of the budget
+    /// (`DGP_BACKEND_SHARE_PERCENT`); `None` outside a scope or without a share.
+    pub fn backend_share_bytes(&self) -> Option<u64> {
+        if self.share_mib >= self.budget.max || SPOOL_SCOPE.try_with(|_| ()).is_err() {
+            return None;
+        }
+        Some((self.share_mib as u64).saturating_mul(1024 * 1024))
+    }
+
     /// The share budget of the current backend scope; `None` outside a
     /// scope or without a share.
     fn scope_share(&self) -> Option<Arc<Budget>> {

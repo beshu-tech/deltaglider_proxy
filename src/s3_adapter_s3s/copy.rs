@@ -91,10 +91,12 @@ pub(super) async fn copy_object(
     } else {
         source_meta.user_metadata.clone()
     };
-    if source_meta.file_size > copy_size_limit(&engine) {
+    let (copy_max, copy_setting) = copy_limit(&engine);
+    if source_meta.file_size > copy_max {
         return Err(crate::api::S3Error::EntityTooLarge {
             size: source_meta.file_size,
-            max: copy_size_limit(&engine),
+            max: copy_max,
+            limit: copy_setting,
         }
         .into());
     }
@@ -283,7 +285,21 @@ fn copy_destination_fields(
 /// a copy; with it, rclone and mc copies of larger objects failed with
 /// EntityTooLarge.
 pub(super) fn copy_size_limit(engine: &crate::deltaglider::DynEngine) -> u64 {
-    super::multipart::S3_MAX_SINGLE_TRANSFER_BYTES.min(engine.max_passthrough_object_size())
+    copy_limit(engine).0
+}
+
+/// [`copy_size_limit`] and the setting that it is.
+fn copy_limit(engine: &crate::deltaglider::DynEngine) -> (u64, crate::config::limits::SizeLimit) {
+    use crate::config::limits::SizeLimit;
+    let passthrough = engine.max_passthrough_object_size();
+    if passthrough < super::multipart::S3_MAX_SINGLE_TRANSFER_BYTES {
+        (passthrough, SizeLimit::MaxPassthroughObjectSize)
+    } else {
+        (
+            super::multipart::S3_MAX_SINGLE_TRANSFER_BYTES,
+            SizeLimit::OneTransfer,
+        )
+    }
 }
 
 /// Read a copy source through the same ingest as a PutObject body: up to
@@ -325,7 +341,8 @@ pub(crate) async fn read_copy_source(
     // The proxy's own ingest paces this read, not the client: no stall guard.
     let plan = IngestPlan {
         declared: head_size,
-        limit: copy_size_limit(engine),
+        limit: copy_limit(engine).0,
+        setting: copy_limit(engine).1,
         sha256: crate::deltaglider::ingest::Sha256Need::Compute,
         // A large delta or reference source streams from a spool file that
         // the stream holds: the ingest of the copy holds that budget, so
@@ -431,6 +448,7 @@ pub(super) async fn upload_part_copy(
         return Err(crate::api::S3Error::EntityTooLarge {
             size: part_len,
             max: part_limit,
+            limit: super::multipart::part_limit_setting(engine.max_object_size()),
         }
         .into());
     }
@@ -510,6 +528,7 @@ pub(super) async fn upload_part_copy(
     let plan = crate::deltaglider::ingest::IngestPlan {
         declared: part_len,
         limit: super::multipart::part_size_limit(engine.max_object_size()),
+        setting: super::multipart::part_limit_setting(engine.max_object_size()),
         // No signed payload hash to check: only the part's MD5.
         sha256: crate::deltaglider::ingest::Sha256Need::decide(
             crate::deltaglider::ingest::Destination::MultipartPart,
@@ -805,7 +824,11 @@ mod large_copy_tests {
             .unwrap_err();
         assert_eq!(*err.code(), s3s::S3ErrorCode::EntityTooLarge, "{err:?}");
         let text = err.message().unwrap_or_default();
-        assert!(text.contains("DGP_MAX_OBJECT_SIZE"), "{text}");
+        assert!(
+            text.contains("DGP_MAX_PASSTHROUGH_OBJECT_SIZE")
+                && !text.contains("DGP_MAX_OBJECT_SIZE"),
+            "{text}"
+        );
         assert!(text.contains("never fit"), "{text}");
     }
 }

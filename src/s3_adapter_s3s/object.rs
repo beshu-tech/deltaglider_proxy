@@ -638,7 +638,10 @@ pub(super) async fn put_object(
         (&input.bucket, &input.key),
         input.body,
         &body_ctx,
-        engine.max_object_size(),
+        (
+            engine.max_object_size(),
+            crate::config::limits::SizeLimit::MaxObjectSize,
+        ),
         input.content_md5.as_deref(),
     )
     .await?;

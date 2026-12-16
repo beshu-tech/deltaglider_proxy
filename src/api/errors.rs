@@ -126,8 +126,12 @@ pub enum S3Error {
     #[error("BucketAlreadyExists: The requested bucket name is not available.")]
     BucketAlreadyExists(String),
 
-    #[error("EntityTooLarge: {}", too_large_text(.size, .max))]
-    EntityTooLarge { size: u64, max: u64 },
+    #[error("EntityTooLarge: {}", too_large_text(.size, .max, .limit))]
+    EntityTooLarge {
+        size: u64,
+        max: u64,
+        limit: crate::config::limits::SizeLimit,
+    },
 
     /// `EntityTooLarge` whose message names the limit (and how to raise it).
     #[error("EntityTooLarge: {0}")]
@@ -415,8 +419,8 @@ impl From<S3Error> for s3s::S3Error {
             S3Error::NoSuchBucket(_) => s3s::s3_error!(NoSuchBucket),
             S3Error::BucketAlreadyExists(_) => s3s::s3_error!(BucketAlreadyExists),
             S3Error::BucketNotEmpty(_) => s3s::s3_error!(BucketNotEmpty),
-            S3Error::EntityTooLarge { size, max } => {
-                s3s::s3_error!(EntityTooLarge, "{}", too_large_text(&size, &max))
+            S3Error::EntityTooLarge { size, max, limit } => {
+                s3s::s3_error!(EntityTooLarge, "{}", too_large_text(&size, &max, &limit))
             }
             S3Error::EntityTooLargeReason(msg) => s3s::s3_error!(EntityTooLarge, "{}", msg),
             S3Error::InvalidArgument(msg) => s3s::s3_error!(InvalidArgument, "{}", msg),
@@ -582,9 +586,11 @@ impl From<crate::storage::StorageError> for S3Error {
             crate::storage::StorageError::BucketNotFound(b) => S3Error::NoSuchBucket(b),
             crate::storage::StorageError::BucketNotEmpty(b) => S3Error::BucketNotEmpty(b),
             crate::storage::StorageError::AlreadyExists(b) => S3Error::BucketAlreadyExists(b),
-            crate::storage::StorageError::TooLarge { size, max } => {
-                S3Error::EntityTooLarge { size, max }
-            }
+            crate::storage::StorageError::TooLarge { size, max } => S3Error::EntityTooLarge {
+                size,
+                max,
+                limit: crate::config::limits::SizeLimit::BackendObject,
+            },
             // A full disk clears when the operator frees space: a 503 that
             // SDKs retry with backoff, with a text that names the cause. (An
             // S3 `InsufficientStorage` code does not exist; a 507 is no S3
@@ -668,6 +674,7 @@ impl From<crate::deltaglider::CodecError> for S3Error {
             C::TooLarge { size, max } => S3Error::EntityTooLarge {
                 size: size as u64,
                 max: max as u64,
+                limit: crate::config::limits::SizeLimit::MaxObjectSize,
             },
             C::Io(e) if crate::storage::io_error_is_disk_full(&e) => disk_full_503(&e.to_string()),
             e @ (C::EncodeFailed(_) | C::DecodeFailed(_) | C::Io(_)) => {
@@ -718,13 +725,15 @@ pub fn sanitise_for_client(err: &dyn std::fmt::Display) -> String {
 /// The client text of a sanitised 500.
 const SANITISED_500: &str = "Internal server error. See server logs for details.";
 
+/// The client text of a refusal that no retry changes.
+const NEVER_FITS: &str = "This request can never fit, so a retry does not help";
+
 /// The text of a request above a size limit: the limit that it passed, the
 /// setting that changes it, and that a retry does not help.
-fn too_large_text(size: &u64, max: &u64) -> String {
+fn too_large_text(size: &u64, max: &u64, limit: &crate::config::limits::SizeLimit) -> String {
     format!(
-        "a request of {size} bytes is above the limit of {max} bytes: max_object_size \
-         (advanced.max_object_size, DGP_MAX_OBJECT_SIZE) for an object, 5 GiB for one part or \
-         one copy source. This request can never fit, so a retry does not help"
+        "a request of {size} bytes is above the limit of {max} bytes: {}. {NEVER_FITS}",
+        limit.names()
     )
 }
 
@@ -749,9 +758,7 @@ impl S3Error {
     /// THE final answer of a size limit: 400 `EntityTooLarge`, `text` names
     /// the limit, and the client learns that a retry does not help.
     pub fn never_fits(text: impl std::fmt::Display) -> Self {
-        S3Error::EntityTooLargeReason(format!(
-            "{text}. This request can never fit, so a retry does not help"
-        ))
+        S3Error::EntityTooLargeReason(format!("{text}. {NEVER_FITS}"))
     }
 
     /// Is this the final answer of [`Self::over_budget`] (or any other
@@ -799,7 +806,11 @@ mod tests {
             "{text}"
         );
         // A request of a size above a limit names its setting on the wire.
-        let too_large = S3Error::EntityTooLarge { size: 9, max: 5 };
+        let too_large = S3Error::EntityTooLarge {
+            size: 9,
+            max: 5,
+            limit: crate::config::limits::SizeLimit::MaxObjectSize,
+        };
         assert!(too_large.is_never());
         assert!(too_large.to_string().contains("DGP_MAX_OBJECT_SIZE"));
         let wire: s3s::S3Error = too_large.into();
@@ -1145,7 +1156,17 @@ mod tests {
             ),
             (
                 "EngineError::TooLarge",
-                en(EngineError::TooLarge { size: 2, max: 1 }),
+                en(EngineError::TooLarge {
+                    size: 2,
+                    max: 1,
+                    limit: crate::config::limits::SizeLimit::MaxObjectSize,
+                }),
+                400,
+                "EntityTooLarge",
+            ),
+            (
+                "EngineError::SpoolTooSmall",
+                en(EngineError::SpoolTooSmall("x".into())),
                 400,
                 "EntityTooLarge",
             ),
@@ -1292,7 +1313,11 @@ mod tests {
             S3Error::NoSuchBucket("b".into()),
             S3Error::BucketNotEmpty("b".into()),
             S3Error::BucketAlreadyExists("b".into()),
-            S3Error::EntityTooLarge { size: 2, max: 1 },
+            S3Error::EntityTooLarge {
+                size: 2,
+                max: 1,
+                limit: crate::config::limits::SizeLimit::MaxObjectSize,
+            },
             S3Error::EntityTooLargeReason("r".into()),
             S3Error::InternalError("x".into()),
             S3Error::InvalidArgument("x".into()),
@@ -1461,6 +1486,7 @@ mod tests {
         let err = S3Error::EntityTooLarge {
             size: 200,
             max: 100,
+            limit: crate::config::limits::SizeLimit::MaxObjectSize,
         };
         assert_eq!(err.status_code(), StatusCode::BAD_REQUEST);
         assert_eq!(err.status_code().as_u16(), 400);

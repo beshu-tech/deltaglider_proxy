@@ -85,7 +85,16 @@ pub enum EngineError {
     ReferenceNotInMemory { deltaspace: String, size: u64 },
 
     #[error("Object too large: {size} bytes (max: {max} bytes)")]
-    TooLarge { size: u64, max: u64 },
+    TooLarge {
+        size: u64,
+        max: u64,
+        limit: crate::config::limits::SizeLimit,
+    },
+
+    /// The spool budget can never hold the body (and what the op holds):
+    /// the text names `DGP_SPOOL_MAX_BYTES`.
+    #[error("{0}")]
+    SpoolTooSmall(String),
 
     #[error("InvalidArgument: {0}")]
     InvalidArgument(String),
@@ -154,10 +163,12 @@ impl EngineError {
                 deltaspace: deltaspace.clone(),
                 size: *size,
             },
-            Self::TooLarge { size, max } => Self::TooLarge {
+            Self::TooLarge { size, max, limit } => Self::TooLarge {
                 size: *size,
                 max: *max,
+                limit: *limit,
             },
+            Self::SpoolTooSmall(s) => Self::SpoolTooSmall(s.clone()),
             Self::InvalidArgument(s) => Self::InvalidArgument(s.clone()),
             Self::KeyRefused(s) => Self::KeyRefused(s.clone()),
             Self::Overloaded(o) => Self::Overloaded(o.clone()),
@@ -236,9 +247,10 @@ impl From<EngineError> for crate::api::S3Error {
     fn from(err: EngineError) -> Self {
         match err {
             EngineError::NotFound(key) => crate::api::S3Error::NoSuchKey(key),
-            EngineError::TooLarge { size, max } => {
-                crate::api::S3Error::EntityTooLarge { size, max }
+            EngineError::TooLarge { size, max, limit } => {
+                crate::api::S3Error::EntityTooLarge { size, max, limit }
             }
+            EngineError::SpoolTooSmall(text) => crate::api::S3Error::never_fits(text),
             EngineError::InvalidArgument(msg) | EngineError::KeyRefused(msg) => {
                 crate::api::S3Error::InvalidArgument(msg)
             }

@@ -2459,6 +2459,7 @@ async fn spooled_copy(
         declared: source_size,
         // The stored source sets the size; the store applies its limits.
         limit: u64::MAX,
+        setting: crate::config::limits::SizeLimit::MaxObjectSize,
         sha256: ingest::Sha256Need::Compute,
         held_spool,
         strict_length: true,
@@ -2469,16 +2470,19 @@ async fn spooled_copy(
         .map_err(|e| match e {
             IngestError::Source(e) => CopyError::storage("source stream error", e),
             IngestError::TooLong { .. } | IngestError::Incomplete { .. } => changed(),
-            IngestError::TooLarge { declared, limit }
-            | IngestError::SpoolTooSmall {
+            IngestError::TooLarge {
                 declared,
-                max_bytes: limit,
-                ..
+                limit,
+                setting,
             } => crate::deltaglider::EngineError::TooLarge {
                 size: declared,
                 max: limit,
+                limit: setting,
             }
             .into(),
+            e @ IngestError::SpoolTooSmall { .. } => {
+                crate::deltaglider::EngineError::SpoolTooSmall(e.to_string()).into()
+            }
             e @ IngestError::Stalled { .. } => CopyError::storage(
                 "source stream stalled",
                 crate::storage::StorageError::Io(std::io::Error::new(

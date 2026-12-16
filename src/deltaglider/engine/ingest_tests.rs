@@ -69,6 +69,7 @@ fn plan(declared: u64) -> IngestPlan {
     IngestPlan {
         declared,
         limit: 64 * MIB,
+        setting: crate::config::limits::SizeLimit::MaxObjectSize,
         sha256: crate::deltaglider::ingest::Sha256Need::Compute,
         held_spool: HeldSpool::NOTHING,
         strict_length: true,

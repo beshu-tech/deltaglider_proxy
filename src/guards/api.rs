@@ -839,11 +839,14 @@ fn a_size_limit_refuses_through_one_function() {
     }
     assert_eq!(
         multipart.matches("S3Error::over_budget(").count(),
-        5,
+        6,
         "the multipart limits that decide final or retryable: the open-upload share and count, \
-         the principal share, the total and the per-upload part bytes (a new one goes through \
+         the principal share, the total, the per-upload part bytes and the backend share (a new \
+         one goes through \
          S3Error::over_budget and is counted here)"
     );
+    // Files that may name EntityTooLarge in code: the one answer type, the
+    // places that decide a size limit, and the s3s chunked-body code match.
     let allowed = [
         "src/api/errors.rs",
         "src/api/body_ingest.rs",
@@ -852,29 +855,64 @@ fn a_size_limit_refuses_through_one_function() {
         "src/multipart.rs",
         "src/s3_adapter_s3s/copy.rs",
     ];
+    // Files that build a 503 SlowDown that is no size refusal (a gate, a
+    // backend condition, a rate): a size refusal answers through over_budget.
+    let slow_down_not_size = [
+        "src/api/errors.rs",
+        "src/api/handlers/status.rs",
+        "src/api/auth.rs",
+        "src/api/s3_router.rs",
+        "src/coordination/atomicity.rs",
+        "src/deltaglider/engine/mod.rs",
+        "src/maintenance/gate.rs",
+        "src/s3_adapter_s3s/object.rs",
+    ];
+    let code_lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with("//"))
+            .map(str::to_string)
+            .collect()
+    };
     let mut offenders = Vec::new();
     for (rel, text) in &sources {
-        let makes =
-            text.contains("S3Error::EntityTooLarge") || text.contains("S3Error::over_budget(");
-        if makes && !allowed.contains(&rel.as_str()) {
-            offenders.push(rel.clone());
+        let lines = code_lines(text);
+        let says = |needle: &str| lines.iter().any(|l| l.contains(needle));
+        // Any spelling of the code: the type, the s3s code, the macro, a bare name.
+        let spells = regex_lite::Regex::new(
+            r"(?:S3Error|S3ErrorCode|Code)::EntityTooLarge\b|s3_error!\(\s*EntityTooLarge|\bEntityTooLarge\s*(?:=>|,)",
+        )
+        .unwrap();
+        if lines.iter().any(|l| spells.is_match(l)) && !allowed.contains(&rel.as_str()) {
+            offenders.push(format!("{rel}: makes an EntityTooLarge"));
         }
-        // The final answer of a size limit is `never_fits`; a raw reason text lacks its suffix.
+        if says("over_budget(") && !allowed.contains(&rel.as_str()) {
+            offenders.push(format!("{rel}: calls over_budget"));
+        }
+        let slow_down = says("SlowDown(") || says("SlowDown,") || says("Code::SlowDown");
+        // `s3_error!(` and its code on the next line are one site.
+        if slow_down && !slow_down_not_size.contains(&rel.as_str()) && rel != "src/multipart.rs" {
+            offenders.push(format!("{rel}: builds a SlowDown"));
+        }
+        // The final answer of a size limit is `never_fits` or `over_budget`; a raw reason lacks its suffix.
         if rel != "src/api/errors.rs" && rel != "src/api/body_ingest.rs" {
             assert!(
-                !text.contains("EntityTooLargeReason("),
+                !says("EntityTooLargeReason("),
                 "{rel}: a final size refusal goes through S3Error::never_fits or over_budget"
             );
         }
-        assert!(
-            !text.contains("s3_error!(EntityTooLarge)"),
-            "{rel}: an EntityTooLarge must name its limit (S3Error::EntityTooLarge or over_budget)"
-        );
+        // Only the bridge to s3s (errors.rs) makes the wire error.
+        if rel != "src/api/errors.rs" {
+            assert!(
+                !says("s3_error!(EntityTooLarge") && !says("S3ErrorCode::EntityTooLarge"),
+                "{rel}: an EntityTooLarge is made by S3Error only (its text names the limit)"
+            );
+        }
     }
     assert!(
         offenders.is_empty(),
         "a size limit outside the known files; decide final or retryable with \
-         S3Error::over_budget and add the file here:\n{}",
+         S3Error::over_budget and add the file to the list here:\n{}",
         offenders.join("\n")
     );
 }

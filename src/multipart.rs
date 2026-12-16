@@ -1064,6 +1064,7 @@ impl MultipartStore {
             return Err(S3Error::EntityTooLarge {
                 size: cumulative_after,
                 max: max_object_size,
+                limit: crate::config::limits::SizeLimit::MaxObjectSize,
             });
         }
 
@@ -1200,7 +1201,7 @@ impl MultipartStore {
                         self.spool.budget_note()
                     )
                 };
-                return Err(S3Error::over_budget(
+                let err = S3Error::over_budget(
                     landed_after,
                     cap,
                     format!(
@@ -1215,6 +1216,27 @@ impl MultipartStore {
                          its relay parts, with the parts that are still arriving, over the cap \
                          of {cap} bytes ({RELAY_UPLOAD_MAX_ENV}); retry when they end"
                     ),
+                );
+                if err.is_never() || retry.is_none() {
+                    retry = Some(err);
+                }
+            }
+        }
+        // The parts hold the share of their backend too (DGP_BACKEND_SHARE_PERCENT):
+        // a part that the parts alone would push past it never fits, idle or not.
+        if let Some(share) = self.spool.backend_share_bytes() {
+            if landed_after > share {
+                retry = Some(S3Error::over_budget(
+                    landed_after,
+                    share,
+                    format!(
+                        "this multipart upload would hold {landed_after} bytes of spool budget, \
+                         and the requests to one storage backend may hold at most {share} bytes \
+                         of it (DGP_BACKEND_SHARE_PERCENT; each part holds whole MiB, at least \
+                         one). Raise DGP_BACKEND_SHARE_PERCENT or DGP_SPOOL_MAX_BYTES, or send a \
+                         smaller object"
+                    ),
+                    String::new(),
                 ));
             }
         }

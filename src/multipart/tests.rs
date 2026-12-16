@@ -997,7 +997,7 @@ fn test_upload_part_rejects_when_cumulative_exceeds_max_object_size() {
     )
     .unwrap_err();
     assert!(
-        matches!(err, S3Error::EntityTooLarge { size, max } if size == 1200 && max == 1024),
+        matches!(err, S3Error::EntityTooLarge { size, max, .. } if size == 1200 && max == 1024),
         "got {:?}",
         err
     );
@@ -2486,39 +2486,213 @@ fn a_part_sent_again_while_its_first_try_streams_is_retried_not_final() {
 
 const ODD_SIZES: [u64; 6] = [1, MIB, MIB + MIB / 2, 2 * MIB - 1, 2 * MIB, 3 * MIB];
 
-/// A refusal is final exactly when the same upload, alone on an idle store,
-/// is refused too (the rounding is the one of admission), and a retry is
-/// the answer exactly when the idle store admits the part.
-fn twin_store(dir: &tempfile::TempDir) -> MultipartStore {
-    shared_store(dir)
+/// What a request of the model must get, worked out from raw numbers only.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Verdict {
+    Ok,
+    Retry,
+    Final,
+}
+
+/// The configuration of a model run: the byte cap of all parts, the share,
+/// the per-upload cap (`None` = auto = half of the 64 MiB spool; `Some(0)` =
+/// none) and the open-upload count.
+#[derive(Debug, Clone, Copy)]
+struct ModelConfig {
+    percent: u64,
+    relay: Option<u64>,
+    max_uploads: usize,
+}
+
+const MODEL_CAP: u64 = 8 * MIB;
+
+/// A principal's lone share and the rest, from raw numbers.
+fn raw_caps(cap: u64, percent: u64, at_least: u64) -> (u64, u64) {
+    let own = (cap * percent / 100).max(at_least).min(cap.max(at_least));
+    (own, cap * (100 - percent) / 100)
+}
+
+fn raw_charge(size: u64) -> u64 {
+    size.div_ceil(MIB).max(1) * MIB
+}
+
+/// The parts of the model: upload -> part number -> (payer, size).
+type Landed = Vec<std::collections::BTreeMap<u32, (usize, u64)>>;
+/// The parts that stream: (upload, payer, charge).
+type Streaming = Vec<(usize, usize, u64)>;
+
+fn part_verdict(
+    cfg: ModelConfig,
+    landed: &Landed,
+    streaming: &Streaming,
+    (payer, up, part, size): (usize, usize, u32, u64),
+) -> Verdict {
+    let (own_cap, shared_cap) = raw_caps(MODEL_CAP, cfg.percent, MIB);
+    let charge = raw_charge(size);
+    let old = landed[up].get(&part).copied();
+    let old_charge = old.map_or(0, |(_, s)| raw_charge(s));
+    let same_payer = old.is_some_and(|(p, _)| p == payer);
+    let in_upload = |keep: &dyn Fn(usize) -> bool| -> u64 {
+        landed[up]
+            .values()
+            .filter(|(p, _)| keep(*p))
+            .map(|(_, s)| raw_charge(*s))
+            .sum()
+    };
+    let landed_after = in_upload(&|_| true) - old_charge + charge;
+    let payer_after = in_upload(&|p| p == payer) - if same_payer { old_charge } else { 0 } + charge;
+    let others_in_upload = in_upload(&|p| p != payer)
+        - if old.is_some() && !same_payer {
+            old_charge
+        } else {
+            0
+        };
+    let relay_cap = match cfg.relay {
+        None => Some(32 * MIB),
+        Some(0) => None,
+        Some(n) => Some(n),
+    };
+    let gated = charge > old_charge || (old.is_some() && !same_payer);
+    let reach = own_cap.max(shared_cap.saturating_sub(others_in_upload));
+    if (gated && (payer_after > reach || landed_after > MODEL_CAP))
+        || relay_cap.is_some_and(|c| landed_after > c)
+    {
+        return Verdict::Final;
+    }
+    let stream_of = |keep: &dyn Fn(&(usize, usize, u64)) -> bool| -> u64 {
+        streaming.iter().filter(|t| keep(t)).map(|t| t.2).sum()
+    };
+    let all_landed: u64 = landed
+        .iter()
+        .flat_map(|u| u.values())
+        .map(|(_, s)| raw_charge(*s))
+        .sum();
+    let own_landed: u64 = landed
+        .iter()
+        .flat_map(|u| u.values())
+        .filter(|(p, _)| *p == payer)
+        .map(|(_, s)| raw_charge(*s))
+        .sum();
+    let own_held =
+        own_landed + stream_of(&|t| t.1 == payer) - if same_payer { old_charge } else { 0 };
+    let total_held = all_landed + stream_of(&|_| true) - old_charge;
+    let share_refuses = !(own_held + charge <= own_cap || total_held + charge <= shared_cap);
+    let total_refuses = total_held + charge > MODEL_CAP;
+    let relay_refuses = relay_cap.is_some_and(|c| landed_after + stream_of(&|t| t.0 == up) > c);
+    if (gated && (share_refuses || total_refuses)) || relay_refuses {
+        Verdict::Retry
+    } else {
+        Verdict::Ok
+    }
+}
+
+fn create_verdict(cfg: ModelConfig, uploads: &[usize], owner: usize) -> Verdict {
+    if cfg.max_uploads == 0 {
+        return Verdict::Final;
+    }
+    let (own_cap, shared_cap) = raw_caps(cfg.max_uploads as u64, cfg.percent, 1);
+    let own = uploads.iter().filter(|o| **o == owner).count() as u64;
+    let total = uploads.len() as u64;
+    if !(own + 1 <= own_cap || total + 1 <= shared_cap) || uploads.len() >= cfg.max_uploads {
+        Verdict::Retry
+    } else {
+        Verdict::Ok
+    }
+}
+
+fn verdict_of<T>(r: &Result<T, S3Error>) -> Verdict {
+    match r {
+        Ok(_) => Verdict::Ok,
+        Err(e) if e.is_never() => Verdict::Final,
+        Err(S3Error::SlowDown(_)) => Verdict::Retry,
+        Err(other) => panic!("neither final nor retry: {other:?}"),
+    }
+}
+
+#[derive(Debug, Clone)]
+enum ModelOp {
+    Create(usize),
+    Put(usize, usize, u32, usize),
+    Admit(usize, usize, u32, usize),
+    Drop(usize),
+}
+
+fn model_op() -> impl proptest::strategy::Strategy<Value = ModelOp> {
+    use proptest::prelude::*;
+    prop_oneof![
+        (0usize..3).prop_map(ModelOp::Create),
+        (0usize..3, 0usize..4, 1u32..=4, 0usize..ODD_SIZES.len())
+            .prop_map(|(a, b, c, d)| ModelOp::Put(a, b, c, d)),
+        (0usize..3, 0usize..4, 1u32..=4, 0usize..ODD_SIZES.len())
+            .prop_map(|(a, b, c, d)| ModelOp::Admit(a, b, c, d)),
+        (0usize..8).prop_map(ModelOp::Drop),
+    ]
 }
 
 proptest::proptest! {
-    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+    /// The answer to every create and part is the one that the raw numbers
+    /// give: final when no idle store admits it, a retry when only what the
+    /// others hold now stands in the way, else admitted. Parts that stream
+    /// (admitted, not finished) count for a retry and never for a final.
     #[test]
-    fn a_refusal_is_final_exactly_when_an_idle_store_refuses_too(
-        ops in proptest::collection::vec((0usize..3, 0usize..3, 1u32..=4, 0usize..ODD_SIZES.len()), 1..30)
+    fn every_refusal_is_final_or_retried_as_the_raw_numbers_say(
+        percent in proptest::sample::select(vec![10u64, 25, 50, 100]),
+        relay in proptest::sample::select(vec![None, Some(0u64), Some(3 * MIB), Some(5 * MIB)]),
+        max_uploads in proptest::sample::select(vec![0usize, 2, 4, 8]),
+        ops in proptest::collection::vec(model_op(), 1..40),
     ) {
-        let dirs: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
-        let real = twin_store(&dirs[0]);
+        let cfg = ModelConfig { percent, relay, max_uploads };
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = MultipartStore::new_for_test(1 << 30, MODEL_CAP, Duration::hours(24))
+            .with_spool(small_spool(&dir, 64))
+            .with_principal_share(percent as u8)
+            .with_relay_upload_max(relay);
+        store.max_uploads = max_uploads;
         let owners = ["p0", "p1", "p2"];
-        let ids: Vec<String> = owners.iter().map(|o| create_as(&real, o).unwrap()).collect();
-        let twins: Vec<MultipartStore> = (0..3).map(|i| twin_store(&dirs[i + 1])).collect();
-        let twin_ids: Vec<String> = owners.iter().zip(&twins).map(|(o, t)| create_as(t, o).unwrap()).collect();
-        for (payer, up, part, size) in ops {
-            let (payer, size) = (owners[payer], ODD_SIZES[size]);
-            let data = vec![0u8; size as usize];
-            match put_by(payer, &real, &ids[up], "b", "k", part, &data) {
-                Ok(_) => {
-                    put_by(payer, &twins[up], &twin_ids[up], "b", "k", part, &data)
-                        .expect("an idle store admits what a busy one admitted");
+        let mut ids: Vec<(String, usize)> = Vec::new();
+        let mut landed: Landed = Vec::new();
+        let mut streaming: Streaming = Vec::new();
+        let mut held: Vec<PartAdmission> = Vec::new();
+        for op in ops {
+            match op {
+                ModelOp::Create(o) => {
+                    let owners_now: Vec<usize> = ids.iter().map(|(_, o)| *o).collect();
+                    let want = create_verdict(cfg, &owners_now, o);
+                    let got = create_as(&store, owners[o]);
+                    proptest::prop_assert_eq!(verdict_of(&got), want);
+                    if let Ok(id) = got {
+                        ids.push((id, o));
+                        landed.push(Default::default());
+                    }
                 }
-                Err(err) => {
-                    let idle = twins[up].admit_part(payer, &twin_ids[up], "b", "k", part, size);
-                    if err.is_never() {
-                        proptest::prop_assert!(idle.is_err(), "final, but idle admits: {err:?}");
-                    } else {
-                        proptest::prop_assert!(idle.is_ok(), "retried, but idle refuses: {err:?}");
+                ModelOp::Put(p, u, n, sz) | ModelOp::Admit(p, u, n, sz) if ids.is_empty() => {
+                    let _ = (p, u, n, sz);
+                }
+                ModelOp::Put(p, u, n, sz) => {
+                    let (u, size) = (u % ids.len(), ODD_SIZES[sz]);
+                    let want = part_verdict(cfg, &landed, &streaming, (p, u, n, size));
+                    let got = put_by(owners[p], &store, &ids[u].0, "b", "k", n, vec![0u8; size as usize]);
+                    proptest::prop_assert_eq!(verdict_of(&got), want, "{:?}", got.as_ref().err());
+                    if got.is_ok() {
+                        landed[u].insert(n, (p, size));
+                    }
+                }
+                ModelOp::Admit(p, u, n, sz) => {
+                    let (u, size) = (u % ids.len(), ODD_SIZES[sz]);
+                    let want = part_verdict(cfg, &landed, &streaming, (p, u, n, size));
+                    let got = store.admit_part(owners[p], &ids[u].0, "b", "k", n, size);
+                    proptest::prop_assert_eq!(verdict_of(&got), want, "{:?}", got.as_ref().err());
+                    if let Ok(a) = got {
+                        streaming.push((u, p, raw_charge(size)));
+                        held.push(a);
+                    }
+                }
+                ModelOp::Drop(i) => {
+                    if !held.is_empty() {
+                        let i = i % held.len();
+                        drop(held.remove(i));
+                        streaming.remove(i);
                     }
                 }
             }
@@ -2598,6 +2772,29 @@ fn a_part_that_the_parts_of_the_same_upload_leave_no_room_for_is_final() {
     )
     .unwrap_err();
     assert!(final_text(&err).contains(PRINCIPAL_SHARE_ENV), "{err:?}");
+}
+
+/// With two backends, the parts of one upload count against the share of
+/// its backend (`DGP_BACKEND_SHARE_PERCENT`) too. Parts that hold more than
+/// that share can never be joined by one more part, on an idle store too:
+/// that is a final refusal, not a 503 that no retry ends.
+#[tokio::test]
+async fn parts_past_the_share_of_their_backend_are_final_not_a_503() {
+    let dir = tempfile::tempdir().unwrap();
+    // 8 MiB spool, a backend share of 50 % = 4 MiB, no per-upload cap, a total of 8 MiB.
+    let store = MultipartStore::new_for_test(1 << 30, 8 * MIB, Duration::hours(24))
+        .with_spool(small_spool(&dir, 8).with_backend_share(50))
+        .with_principal_share(100)
+        .with_relay_upload_max(Some(0));
+    let id = store.create("b", "k", None, HashMap::new()).unwrap();
+    crate::deltaglider::spool::scoped("backend-a", async {
+        for n in 1..=4 {
+            put_by("test-owner", &store, &id, "b", "k", n, mib_part()).unwrap();
+        }
+        let err = put_by("test-owner", &store, &id, "b", "k", 5, mib_part()).unwrap_err();
+        assert!(err.is_never(), "a 503 that no retry ends: {err:?}");
+    })
+    .await;
 }
 
 #[test]

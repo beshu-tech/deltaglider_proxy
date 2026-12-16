@@ -304,6 +304,7 @@ pub fn admit_declared<E>(
         return Err(IngestError::TooLarge {
             declared: plan.declared,
             limit: plan.limit,
+            setting: plan.setting,
         });
     }
     let needed = plan.declared.saturating_add(storage_extra);
@@ -370,6 +371,8 @@ pub struct IngestPlan {
     pub declared: u64,
     /// The largest body this request may store.
     pub limit: u64,
+    /// The setting that `limit` is, for the text of a refusal.
+    pub setting: crate::config::limits::SizeLimit,
     /// The SHA-256 work ([`Sha256Need::decide`]).
     pub sha256: Sha256Need,
     /// Spool budget the op holds already (the other parts of a multipart
@@ -402,7 +405,11 @@ pub enum IngestError<E> {
     /// The body stream failed.
     Source(E),
     /// `declared` is above the request's limit (EntityTooLarge).
-    TooLarge { declared: u64, limit: u64 },
+    TooLarge {
+        declared: u64,
+        limit: u64,
+        setting: crate::config::limits::SizeLimit,
+    },
     /// `declared`, with the `storage_extra` that its storage write needs
     /// (the encrypted copy), is above what the spool budget can ever hold
     /// (`DGP_SPOOL_MAX_BYTES`; EntityTooLarge).
@@ -427,7 +434,9 @@ impl<E: std::fmt::Display> std::fmt::Display for IngestError<E> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Source(e) => write!(f, "request body: {e}"),
-            Self::TooLarge { declared, limit } => {
+            Self::TooLarge {
+                declared, limit, ..
+            } => {
                 write!(
                     f,
                     "a body of {declared} bytes is above the limit of {limit}"
@@ -494,7 +503,13 @@ where
     let storage_extra = engine
         .storage_spool_extra(bucket, plan.destination, plan.declared)
         .await;
-    admit_declared(&plan, engine.spool_max_bytes(), storage_extra)?;
+    // An op that holds spool never waits for more, and the share of its backend
+    // bounds what it holds: past that it never fits.
+    let room = match engine.spool_backend_share_bytes() {
+        Some(share) if plan.held_spool.mib() > 0 => share.min(engine.spool_max_bytes()),
+        _ => engine.spool_max_bytes(),
+    };
+    admit_declared(&plan, room, storage_extra)?;
     let threshold = engine.spool_threshold();
     let object = plan.destination == Destination::Object;
     let permit = (object && plan.declared <= threshold)
@@ -653,6 +668,7 @@ pub(crate) async fn ingest_bytes<B: StorageBackend>(
     let plan = IngestPlan {
         declared: data.len() as u64,
         limit,
+        setting: crate::config::limits::SizeLimit::MaxObjectSize,
         sha256: known_sha256.into(),
         held_spool: HeldSpool::NOTHING,
         strict_length: true,
@@ -899,6 +915,7 @@ mod tests {
         let plan = |declared, limit, held| IngestPlan {
             declared,
             limit,
+            setting: crate::config::limits::SizeLimit::MaxObjectSize,
             sha256: Sha256Need::Compute,
             held_spool: HeldSpool::of_stream_bytes(held as u64 * MIB),
             strict_length: true,

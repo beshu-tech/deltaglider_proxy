@@ -1540,9 +1540,9 @@ fn zip_failure_kind(e: &crate::deltaglider::EngineError) -> ZipFailure {
             ZipFailure::AccessDenied
         }
         EngineError::Storage(StorageError::AccessDenied(_)) => ZipFailure::AccessDenied,
-        EngineError::TooLarge { .. } | EngineError::Storage(StorageError::TooLarge { .. }) => {
-            ZipFailure::TooLarge
-        }
+        EngineError::TooLarge { .. }
+        | EngineError::SpoolTooSmall(_)
+        | EngineError::Storage(StorageError::TooLarge { .. }) => ZipFailure::TooLarge,
         EngineError::Overloaded(_) | EngineError::Storage(StorageError::Throttled(_)) => {
             ZipFailure::Overloaded
         }
@@ -2297,7 +2297,14 @@ mod tests {
             ))),
             Other
         );
-        assert_eq!(kind(&EngineError::TooLarge { size: 2, max: 1 }), TooLarge);
+        assert_eq!(
+            kind(&EngineError::TooLarge {
+                size: 2,
+                max: 1,
+                limit: crate::config::limits::SizeLimit::MaxObjectSize
+            }),
+            TooLarge
+        );
         assert_eq!(
             kind(&EngineError::Storage(StorageError::Throttled("x".into()))),
             Overloaded

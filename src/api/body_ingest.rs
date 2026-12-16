@@ -214,9 +214,14 @@ where
 {
     match e {
         IngestError::Source(e) => e.into(),
-        IngestError::TooLarge { declared, limit } => S3Error::EntityTooLarge {
+        IngestError::TooLarge {
+            declared,
+            limit,
+            setting,
+        } => S3Error::EntityTooLarge {
             size: declared,
             max: limit,
+            limit: setting,
         },
         e @ IngestError::SpoolTooSmall { .. } => S3Error::never_fits(e),
         e @ IngestError::TooLong { .. } => S3Error::InvalidArgument(e.to_string()),
@@ -294,7 +299,7 @@ pub(crate) async fn ingest_client_body(
     (bucket, key): (&str, &str),
     body: Option<s3s::dto::StreamingBlob>,
     ctx: &BodyContext,
-    limit: u64,
+    limit: (u64, crate::config::limits::SizeLimit),
     content_md5: Option<&str>,
 ) -> Result<(IngestedBody, QuotaVerdict), S3Error> {
     let engine = state.engine.load_full();
@@ -321,7 +326,7 @@ pub(crate) async fn ingest_part_body(
     body: Option<s3s::dto::StreamingBlob>,
     ctx: &BodyContext,
     part: PartTarget<'_>,
-    limit: u64,
+    limit: (u64, crate::config::limits::SizeLimit),
     content_md5: Option<&str>,
 ) -> Result<(IngestedBody, crate::multipart::PartAdmission), S3Error> {
     let engine = state.engine.load_full();
@@ -362,6 +367,7 @@ pub(crate) struct ClientBody<'a> {
     expected_md5: Option<Vec<u8>>,
     declared: u64,
     limit: u64,
+    setting: crate::config::limits::SizeLimit,
 }
 
 impl<'a> ClientBody<'a> {
@@ -370,7 +376,7 @@ impl<'a> ClientBody<'a> {
         engine: &crate::deltaglider::DynEngine,
         body: Option<s3s::dto::StreamingBlob>,
         ctx: &'a BodyContext,
-        limit: u64,
+        (limit, setting): (u64, crate::config::limits::SizeLimit),
         content_md5: Option<&str>,
     ) -> Result<Self, S3Error> {
         use s3s::stream::ByteStream as _;
@@ -389,6 +395,7 @@ impl<'a> ClientBody<'a> {
             expected_md5,
             declared,
             limit,
+            setting,
         };
         // The body alone, before the quota; the ingest judges it again with
         // the spool that its storage write needs (an encrypted copy).
@@ -410,6 +417,7 @@ impl<'a> ClientBody<'a> {
         IngestPlan {
             declared: self.declared,
             limit: self.limit,
+            setting: self.setting,
             sha256: Sha256Need::decide(
                 destination,
                 self.ctx.s3s_verified_sha256,
@@ -676,6 +684,7 @@ mod tests {
         assert_eq!(
             code(IngestError::TooLarge {
                 declared: 2,
+                setting: crate::config::limits::SizeLimit::MaxObjectSize,
                 limit: 1
             }),
             "EntityTooLarge"
