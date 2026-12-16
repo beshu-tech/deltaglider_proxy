@@ -917,6 +917,51 @@ fn a_size_limit_refuses_through_one_function() {
         "src/maintenance/worker.rs",
         "src/transfer.rs",
     ];
+    // Every site that makes or maps a FINAL size refusal, counted per file. A
+    // new final comes from a listed site: add it here and say why in the commit.
+    let finals: [(&str, &[(&str, usize)]); 4] = [
+        (
+            "never_fits",
+            &[
+                ("src/api/body_ingest.rs", 1),
+                ("src/api/errors.rs", 2),
+                ("src/deltaglider/engine/mod.rs", 1),
+            ],
+        ),
+        (
+            "EntityTooLarge",
+            &[
+                ("src/api/body_ingest.rs", 2),
+                ("src/api/errors.rs", 10),
+                ("src/api/handlers/form_post.rs", 3),
+                ("src/deltaglider/engine/mod.rs", 1),
+                ("src/multipart.rs", 2),
+                ("src/s3_adapter_s3s/copy.rs", 2),
+                ("src/storage/s3/errors.rs", 1),
+                ("src/storage/traits.rs", 3),
+            ],
+        ),
+        (
+            "SpoolTooSmall",
+            &[
+                ("src/api/admin/objects.rs", 1),
+                ("src/api/body_ingest.rs", 1),
+                ("src/deltaglider/engine/mod.rs", 4),
+                ("src/deltaglider/engine/resources.rs", 2),
+                ("src/deltaglider/ingest.rs", 4),
+                ("src/transfer.rs", 2),
+            ],
+        ),
+        (
+            "BackendShareTooSmall",
+            &[
+                ("src/api/body_ingest.rs", 1),
+                ("src/deltaglider/engine/resources.rs", 1),
+                ("src/deltaglider/ingest.rs", 3),
+                ("src/transfer.rs", 1),
+            ],
+        ),
+    ];
     let mut offenders = Vec::new();
     for (rel, text) in &sources {
         let rel = rel.as_str();
@@ -931,7 +976,7 @@ fn a_size_limit_refuses_through_one_function() {
                     .filter(|l| !l.trim_start().starts_with("//"))
                     .collect::<Vec<_>>()
                     .join("\n");
-                regex_lite::Regex::new(r"\b(EntityTooLarge|SlowDown|Overloaded|TooLarge)\b")
+                regex_lite::Regex::new(r"\b(EntityTooLarge|SlowDown|Overloaded|TooLarge|never_fits|SpoolTooSmall|BackendShareTooSmall)\b")
                     .unwrap()
                     .find_iter(&code)
                     .map(|m| m.as_str().to_string())
@@ -939,6 +984,15 @@ fn a_size_limit_refuses_through_one_function() {
             }
         };
         let count = |name: &str| tokens.iter().filter(|t| t.as_str() == name).count();
+        for (token, sites) in &finals {
+            let want = sites.iter().find(|(f, _)| *f == rel).map_or(0, |(_, n)| *n);
+            if count(token) != want {
+                offenders.push(format!(
+                    "{rel}: {} `{token}` sites, the guard counts {want}",
+                    count(token)
+                ));
+            }
+        }
         if count("EntityTooLarge") > 0
             && !size_files.contains(&rel)
             && !storage_files.contains(&rel)
