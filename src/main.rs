@@ -1269,16 +1269,34 @@ async fn async_main(
         deltaglider_proxy::serve::serve_plain(listener, app, shutdown_signal(), limits).await?;
     }
 
-    // Let a running maintenance job reach its stop point and hand its row
-    // back (resumable at once on the next boot). Bounded: one object copy
-    // can outlast it, and then the job's lease lapses as after a crash.
-    if let Some(worker) = maintenance_worker {
-        if tokio::time::timeout(Duration::from_secs(10), worker)
-            .await
-            .is_err()
-        {
-            tracing::warn!("maintenance worker did not stop within 10s; its job resumes after the lease lapses");
-        }
+    // The backend writes of clients that left, and a running maintenance job
+    // (it reaches its stop point and hands its row back, resumable at once on
+    // the next boot): both are waited for at the same time, under ONE
+    // deadline (`shutdown::budget`). A second signal ends the wait; the
+    // flushes below always run.
+    let drained = deltaglider_proxy::shutdown::drain_background(
+        maintenance_worker.map(|worker| async move {
+            let _ = worker.await;
+        }),
+        deltaglider_proxy::shutdown::budget::BACKGROUND,
+        deltaglider_proxy::shutdown::hurried(),
+    )
+    .await;
+    if drained.commits_left > 0 || !drained.worker_stopped {
+        tracing::warn!(
+            "shutdown stopped waiting{}: {} backend write(s) still ran, maintenance worker {}",
+            if drained.hurried {
+                " (second signal)"
+            } else {
+                ""
+            },
+            drained.commits_left,
+            if drained.worker_stopped {
+                "stopped"
+            } else {
+                "still ran; its job resumes after the lease lapses"
+            }
+        );
     }
 
     // #85: drain any un-flushed bucket-usage deltas. The periodic task runs
@@ -1294,14 +1312,15 @@ async fn async_main(
     // task; write them before exit (event-outbox.md promises it). Bounded,
     // like the other shutdown drains.
     if let Some(db) = jobs_db.as_ref() {
-        if tokio::time::timeout(
-            Duration::from_secs(10),
-            deltaglider_proxy::event_outbox::flush_appends(db),
-        )
-        .await
-        .is_err()
+        let bound = deltaglider_proxy::shutdown::budget::OUTBOX;
+        if tokio::time::timeout(bound, deltaglider_proxy::event_outbox::flush_appends(db))
+            .await
+            .is_err()
         {
-            tracing::warn!("queued object events were not written within 10s");
+            tracing::warn!(
+                "queued object events were not written within {}s",
+                bound.as_secs()
+            );
         }
     }
 

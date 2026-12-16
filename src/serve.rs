@@ -155,7 +155,7 @@ impl Default for ListenerLimits {
 /// How long a graceful shutdown waits for the requests in flight, on both
 /// listeners. A slow download must not hold back the steps after `serve`
 /// (usage flush, event-outbox flush) until the orchestrator sends SIGKILL.
-pub const GRACEFUL_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+pub const GRACEFUL_SHUTDOWN_DEADLINE: std::time::Duration = crate::shutdown::budget::CONNECTIONS;
 
 /// Serve `app` over plain HTTP on `listener` until `shutdown` resolves,
 /// then wait for the requests in flight, up to [`GRACEFUL_SHUTDOWN_DEADLINE`].
@@ -183,7 +183,6 @@ where
         .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .await;
     stop.abort();
-    drain_commits().await;
     served
 }
 
@@ -203,27 +202,9 @@ pub async fn serve_tls(
         )
         .handle(handle);
     configure(server.http_builder(), &limits);
-    let served = server
+    server
         .serve(app.into_make_service_with_connect_info::<SocketAddr>())
-        .await;
-    drain_commits().await;
-    served
-}
-
-/// How long a shutdown waits for the commit tasks whose client has left
-/// (a store that sent its first backend write ends whole).
-pub const COMMIT_DRAIN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// After the listener stopped: wait, within [`COMMIT_DRAIN_DEADLINE`], for the
-/// backend writes that no connection waits for any more.
-async fn drain_commits() {
-    let left = crate::transfer::drain_commits(COMMIT_DRAIN_DEADLINE).await;
-    if left > 0 {
-        tracing::warn!(
-            "{left} backend write(s) were still running after {}s of shutdown",
-            COMMIT_DRAIN_DEADLINE.as_secs()
-        );
-    }
+        .await
 }
 
 /// The HTTP settings that both listeners share.
@@ -750,58 +731,6 @@ mod tests {
         handle.shutdown();
         let _ = server.await;
         assert_nodelay(nodelay, &peers, "TLS");
-    }
-
-    /// A shutdown waits for a backend write whose client is gone: the
-    /// listener stops, the server future ends only after the commit task.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_shutdown_waits_for_a_commit_whose_client_left() {
-        let tracker = crate::transfer::CommitTracker::default();
-        let release = Arc::new(tokio::sync::Semaphore::new(0));
-        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (r, d) = (release.clone(), done.clone());
-        let commit = tokio::spawn(crate::transfer::TEST_COMMITS.scope(
-            tracker.clone(),
-            async move {
-                let count = crate::maintenance::gate::Counted::By(Arc::new(
-                    crate::maintenance::gate::CommitCount::none(),
-                ));
-                crate::transfer::detached_commit(count, None, move |_| {
-                    Box::pin(async move {
-                        r.acquire().await.unwrap().forget();
-                        d.store(true, std::sync::atomic::Ordering::SeqCst);
-                    })
-                })
-                .await
-            },
-        ));
-        crate::test_wait::until("the commit task runs", || tracker.running() == 1).await;
-        commit.abort();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let stop = Arc::new(tokio::sync::Notify::new());
-        let stopped = stop.clone();
-        let mut server = std::pin::pin!(crate::transfer::TEST_COMMITS.scope(
-            tracker.clone(),
-            serve_plain(
-                listener,
-                Router::new(),
-                async move { stopped.notified().await },
-                ListenerLimits::default(),
-            ),
-        ));
-        stop.notify_one();
-        assert!(
-            tokio::time::timeout(Duration::from_millis(500), &mut server)
-                .await
-                .is_err(),
-            "the shutdown ended while a backend write still ran"
-        );
-        release.add_permits(1);
-        tokio::time::timeout(Duration::from_secs(10), server)
-            .await
-            .expect("the shutdown ends once the write ended")
-            .unwrap();
-        assert!(done.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// Limits with a short header timeout, for the tests.

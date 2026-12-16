@@ -64,8 +64,9 @@ topologySpreadConstraints: []
 priorityClassName: ""
 runtimeClassName: ""
 
-# More than the longest stop: 10 s for requests, 10 s for a maintenance job,
-# 10 s for the event outbox and 10 s (DGP_SHUTDOWN_TIMEOUT_SECS) for blocking work.
+# More than the longest stop (45 s): 10 s for requests, 15 s for the writes of clients that
+# left and a maintenance job (at the same time), 10 s for the event outbox and 10 s
+# (DGP_SHUTDOWN_TIMEOUT_SECS) for blocking work.
 terminationGracePeriodSeconds: 60
 
 # One process per state directory: a new pod must not start while the old one

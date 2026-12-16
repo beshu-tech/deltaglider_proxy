@@ -2236,6 +2236,12 @@ pub async fn shutdown_signal() {
     // BEFORE the drain and the runtime teardown: background jobs must see it
     // before any teardown-caused error reaches them.
     deltaglider_proxy::shutdown::begin();
+    // A second signal ends the wait for background work (`shutdown::hurry`).
+    tokio::spawn(async {
+        let name = termination_signal().await;
+        warn!("Received {name} again, not waiting for background work...");
+        deltaglider_proxy::shutdown::hurry();
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────

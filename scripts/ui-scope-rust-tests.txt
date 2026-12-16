@@ -10,3 +10,4 @@ guards::auth::
 guards::ci::
 guards::config::
 guards::schema::
+shutdown::

@@ -477,6 +477,11 @@ mod supervisor_tests {
                 "let engine = state.engine.load_full();",
                 "one-shot: the boot-time plaintext sample returns after one pass",
             ),
+            (
+                "src/startup.rs",
+                "let name = termination_signal().await;",
+                "one-shot: waits for the second signal, then hurries the drain",
+            ),
         ];
         let mut offenders = Vec::new();
         for file in ["src/main.rs", "src/startup.rs"] {
