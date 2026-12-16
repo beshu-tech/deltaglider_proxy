@@ -1092,6 +1092,8 @@ export interface OutcomeMeterInput {
   excluded?: number | null;
   /** Lifecycle: of `skipped`, the objects not old enough yet (null: unknown). */
   notDue?: number | null;
+  /** The run's total: for a completed verify, the source objects it compared. */
+  total?: number | null;
 }
 
 export interface MeterView {
@@ -1181,6 +1183,10 @@ export function deriveMeter(p: OutcomeMeterInput): MeterView {
   if (status === 'failed' && acted === 0) {
     return { state: 'errors', greenPct: 0, redPct: 100, label: 'failed', aria };
   }
+  // A completed verify: total = compared, copied = match, skipped = could not read (verify.rs result_counters).
+  if (kind === 'verify' && status === 'completed' && p.total != null) {
+    return verifyMeter(p.total, copied, skipped, aria);
+  }
   if (acted === 0) {
     return {
       state: 'in-sync',
@@ -1207,6 +1213,17 @@ export function deriveMeter(p: OutcomeMeterInput): MeterView {
   return { state: 'copied', greenPct, redPct, label, aria };
 }
 
+/** The meter of a completed verify: what matched, what differs, what it could not read. */
+function verifyMeter(total: number, match: number, unread: number, aria: string): MeterView {
+  if (total <= 0) return { state: 'in-sync', greenPct: 0, redPct: 0, label: 'no objects', aria };
+  const differ = Math.max(0, total - match - unread);
+  const label = [`${n(total)} compared`, `${n(match)} match`, ...(differ > 0 ? [`${n(differ)} differ`] : []), ...(unread > 0 ? [`${n(unread)} could not be read`] : [])].join(' · ');
+  const greenPct = (match / total) * 100;
+  const redPct = ((differ + unread) / total) * 100;
+  const state: MeterState = differ + unread === 0 ? 'copied' : match > 0 ? 'mixed' : 'errors';
+  return { state, greenPct, redPct, label, aria };
+}
+
 /**
  * The meter input for a list row: live progress of the run in progress, or
  * of the last one-off run. `scanned` counts failures too (a failed object
@@ -1227,6 +1244,7 @@ export function rowMeterInput(row: JobRow, verb?: LifecycleVerb): OutcomeMeterIn
     verb: verb ?? lifecycleVerb(row.detail?.action),
     excluded: pr.excluded ?? null,
     notDue: pr.not_due ?? null,
+    total: row.total ?? pr.total ?? null,
   };
 }
 

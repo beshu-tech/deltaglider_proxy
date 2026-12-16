@@ -169,3 +169,18 @@ test('a verify that has not completed says read, never matched (its counters are
   assert.doesNotMatch(failed.aria, /matched/);
   assert.match(m({ kind: 'verify', status: 'completed', scanned: 40, copied: 40 }).aria, /40 matched/);
 });
+
+test('a completed verify shows what differs and what it could not read, from its total', () => {
+  const some = m({ kind: 'verify', status: 'completed', total: 100, scanned: 100, copied: 90 });
+  assert.equal(some.label, '100 compared · 90 match · 10 differ');
+  assert.equal(some.state, 'mixed');
+  assert.equal(some.redPct, 10);
+  const none = m({ kind: 'verify', status: 'completed', total: 100, scanned: 100, copied: 0 });
+  assert.equal(none.label, '100 compared · 0 match · 100 differ');
+  assert.equal(none.state, 'errors');
+  const unread = m({ kind: 'verify', status: 'completed', total: 10, scanned: 10, copied: 8, skipped: 2 });
+  assert.equal(unread.label, '10 compared · 8 match · 2 could not be read');
+  const all = m({ kind: 'verify', status: 'completed', total: 5, scanned: 5, copied: 5 });
+  assert.equal(all.state, 'copied');
+  assert.equal(all.greenPct, 100);
+});
