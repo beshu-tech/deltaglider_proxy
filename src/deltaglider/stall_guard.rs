@@ -20,7 +20,7 @@
 
 use bytes::Bytes;
 use futures::stream::BoxStream;
-use futures::Stream;
+use futures::{Future, Stream, StreamExt};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -66,10 +66,12 @@ pub fn min_bytes_for_body(bytes: u64, window_secs: u64, max_hold_secs: u64) -> u
 }
 
 impl StallPolicy {
-    /// THE rule of a request body that is read into the spool. It always
-    /// applies: a body above the spool threshold holds a reservation, so it
-    /// is never exempt (unlike [`Self::for_body`], which asks for a held file).
-    pub fn for_request_body(declared: u64, stall_secs: u64, max_hold_secs: u64) -> Self {
+    /// THE rule of a body that this process reads from a peer and that holds
+    /// something while it is read: a request body that goes to the spool, a
+    /// backend GET body. `bytes` is the length that the body sends. It always
+    /// applies: it is never exempt (unlike [`Self::for_body`], which asks
+    /// for a held file).
+    pub fn for_transfer(declared: u64, stall_secs: u64, max_hold_secs: u64) -> Self {
         let window = stall_secs.max(1);
         Self {
             window: Duration::from_secs(window),
@@ -306,6 +308,105 @@ impl Drop for StallGuard {
     }
 }
 
+/// A body stream that failed, or that the rate rule cut.
+pub(crate) enum Paced<E> {
+    Source(E),
+    Stalled { window_secs: u64, min_bytes: u64 },
+}
+
+/// A body that this process reads from a peer (a client's request body, a
+/// backend's GET body) under the rate rule ([`StallPolicy`]): in each window
+/// of the peer's time it must send the minimum, or the next poll fails with
+/// [`Paced::Stalled`]. The time that the consumer spends on a chunk (a spool
+/// write, a slow client) is not the peer's and does not count. With no
+/// policy the stream passes through.
+pub(crate) struct PacedBody<S> {
+    inner: S,
+    rule: Option<(StallClock, StallPolicy)>,
+    base: tokio::time::Instant,
+    wake: std::pin::Pin<Box<tokio::time::Sleep>>,
+    /// When the consumer got the last chunk: its processing runs since.
+    handed_out: bool,
+}
+
+impl<S> PacedBody<S> {
+    pub(crate) fn new(inner: S, policy: Option<StallPolicy>) -> Self {
+        Self {
+            inner,
+            rule: policy.map(|p| (StallClock::new(0, p), p)),
+            base: tokio::time::Instant::now(),
+            wake: Box::pin(tokio::time::sleep(std::time::Duration::ZERO)),
+            handed_out: false,
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.base.elapsed().as_millis()).unwrap_or(u64::MAX / 2)
+    }
+}
+
+impl<S, E> Stream for PacedBody<S>
+where
+    S: Stream<Item = Result<Bytes, E>> + Unpin,
+{
+    type Item = Result<Bytes, Paced<E>>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        use std::task::Poll;
+        let this = &mut *self;
+        if this.rule.is_none() {
+            return this
+                .inner
+                .poll_next_unpin(cx)
+                .map(|item| item.map(|r| r.map_err(Paced::Source)));
+        }
+        if std::mem::take(&mut this.handed_out) {
+            // The consumer is back: the time since the last chunk was its own.
+            let now = this.now_ms();
+            if let Some((clock, _)) = this.rule.as_mut() {
+                clock.chunk(now, 0);
+            }
+        }
+        loop {
+            let now = this.now_ms();
+            let (clock, policy) = this.rule.as_mut().expect("rule checked above");
+            match clock.check(now) {
+                Verdict::Cut => {
+                    return Poll::Ready(Some(Err(Paced::Stalled {
+                        window_secs: policy.window.as_secs(),
+                        min_bytes: policy.min_bytes,
+                    })));
+                }
+                Verdict::Wait(ms) => this
+                    .wake
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + std::time::Duration::from_millis(ms)),
+            }
+            match this.inner.poll_next_unpin(cx) {
+                Poll::Ready(Some(Ok(chunk))) => {
+                    let now = this.now_ms();
+                    if let Some((clock, _)) = this.rule.as_mut() {
+                        clock.chunk(now, chunk.len() as u64);
+                        clock.wait_begins(now);
+                    }
+                    this.handed_out = true;
+                    return Poll::Ready(Some(Ok(chunk)));
+                }
+                Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(Paced::Source(e)))),
+                Poll::Ready(None) => return Poll::Ready(None),
+                Poll::Pending => {
+                    if this.wake.as_mut().poll(cx).is_pending() {
+                        return Poll::Pending;
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,14 +542,14 @@ mod tests {
 
     #[test]
     fn a_request_body_always_has_a_rule() {
-        let p = StallPolicy::for_request_body(1, 60, 21_600);
+        let p = StallPolicy::for_transfer(1, 60, 21_600);
         assert_eq!(p.min_bytes, STALL_MIN_BYTES);
         assert_eq!(p.window, Duration::from_secs(60));
         // 1 GiB over 6 h at 60 s windows: 2.9 MiB per window.
-        let p = StallPolicy::for_request_body(GIB, 60, 21_600);
+        let p = StallPolicy::for_transfer(GIB, 60, 21_600);
         assert_eq!(p.min_bytes, GIB * 60 / 21_600);
         assert_eq!(
-            StallPolicy::for_request_body(5, 0, 0).window,
+            StallPolicy::for_transfer(5, 0, 0).window,
             Duration::from_secs(1)
         );
     }

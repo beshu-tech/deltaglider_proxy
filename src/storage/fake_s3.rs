@@ -82,6 +82,9 @@ pub(crate) struct FakeS3 {
     /// chunked, as some S3-compatible stores do
     /// ([`FakeS3::set_chunked_gets`]).
     chunked_gets: std::sync::atomic::AtomicBool,
+    /// Object GET bodies whose path contains the text come one byte per
+    /// `ms` milliseconds ([`FakeS3::trickle_gets`]).
+    trickle: parking_lot::Mutex<Option<(String, u64)>>,
     /// Object body bytes since the last [`FakeS3::clear`]: (sent by GET,
     /// received by PUT), without the background `.dg/` upkeep.
     bytes: parking_lot::Mutex<(u64, u64)>,
@@ -221,6 +224,13 @@ impl FakeS3 {
             .filter(|f| f.op == op && f.path_contains == path_contains)
             .map(|f| f.hits)
             .sum()
+    }
+
+    /// Send the body of each object GET whose path contains `path_contains`
+    /// one byte per `ms` milliseconds (the headers come at once): a backend
+    /// that sends far below any rate floor.
+    pub(crate) fn trickle_gets(&self, path_contains: &str, ms: u64) {
+        *self.trickle.lock() = Some((path_contains.to_string(), ms));
     }
 
     /// Send object GET bodies chunked, with no Content-Length header.
@@ -1148,7 +1158,38 @@ pub(crate) async fn start() -> (String, Arc<FakeS3>) {
                 async move {
                     let chunked = req.method() == Method::GET
                         && f.chunked_gets.load(std::sync::atomic::Ordering::SeqCst);
-                    let mut resp = next.run(req).await;
+                    let trickle = f.trickle.lock().clone().filter(|(text, _)| {
+                        req.method() == Method::GET && req.uri().path().contains(text.as_str())
+                    });
+                    let resp = next.run(req).await;
+                    let resp = match trickle {
+                        Some((_, ms)) if resp.status().is_success() => {
+                            let (mut parts, body) = resp.into_parts();
+                            let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+                            parts
+                                .headers
+                                .insert(axum::http::header::CONTENT_LENGTH, bytes.len().into());
+                            let pieces = futures::stream::unfold(0usize, move |at| {
+                                let bytes = bytes.clone();
+                                async move {
+                                    if at >= bytes.len() {
+                                        return None;
+                                    }
+                                    tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                                    Some((
+                                        Ok::<_, std::convert::Infallible>(bytes.slice(at..=at)),
+                                        at + 1,
+                                    ))
+                                }
+                            });
+                            axum::response::Response::from_parts(
+                                parts,
+                                axum::body::Body::from_stream(pieces),
+                            )
+                        }
+                        _ => resp,
+                    };
+                    let mut resp = resp;
                     // A backend whose clock differs from the test's own.
                     if let Some(unix) = *f.clock.lock() {
                         if let Ok(v) = http_date(unix).parse() {

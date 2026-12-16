@@ -675,8 +675,8 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         metadata: &FileMetadata,
         spool: crate::deltaglider::spool::Spool,
     ) -> Result<crate::deltaglider::spool::Spool, EngineError> {
-        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
-        // protection): the request's total clock waits.
+        // A backend body ends at its rate rule (`body_stream`, `StallPolicy::for_transfer`): the
+        // request's total clock waits.
         let _total_clock = crate::request_deadline::pause();
         let source = self
             .storage
@@ -704,8 +704,8 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         metadata: &FileMetadata,
         filled: &parking_lot::Mutex<Option<StreamCharge>>,
     ) -> Result<crate::deltaglider::spool::Spool, EngineError> {
-        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
-        // protection): the request's total clock waits.
+        // A backend body ends at its rate rule (`body_stream`, `StallPolicy::for_transfer`): the
+        // request's total clock waits.
         let _total_clock = crate::request_deadline::pause();
         use std::io::Write;
 
@@ -880,8 +880,8 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         metadata: &FileMetadata,
         fill: Option<&crate::deltaglider::spool::FillCharge>,
     ) -> Result<DecodeSpools, EngineError> {
-        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
-        // protection): the request's total clock waits.
+        // A backend body ends at its rate rule (`body_stream`, `StallPolicy::for_transfer`): the
+        // request's total clock waits.
         let _total_clock = crate::request_deadline::pause();
         let ref_sha256 = match &metadata.storage_info {
             StorageInfo::Delta { ref_sha256, .. } => ref_sha256.as_str(),
@@ -981,8 +981,8 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         held: &crate::deltaglider::spool::Spool,
         charge: Charge<'_>,
     ) -> Result<crate::deltaglider::spool::Spool, SharedReferenceError> {
-        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
-        // protection): the request's total clock waits.
+        // A backend body ends at its rate rule (`body_stream`, `StallPolicy::for_transfer`): the
+        // request's total clock waits.
         let _total_clock = crate::request_deadline::pause();
         let source = self
             .storage

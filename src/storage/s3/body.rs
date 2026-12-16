@@ -10,12 +10,19 @@
 //! ranged GET from the next byte, pinned with `If-Match` to the ETag of the
 //! first response, so the bytes after the break come from the same object
 //! version.
+//!
+//! The same stream holds THE rate rule of a backend body: the SDK read timeout
+//! covers the headers only, and its stalled-stream floor is 1 B/s. The body
+//! must send the minimum of [`StallPolicy::for_transfer`] in each window, or
+//! the read fails with a retryable error. A resume does not start the rule again.
 
 use super::*;
 use crate::coordination::if_match::IfMatchRequest;
+use crate::deltaglider::stall_guard::{Paced, PacedBody, StallPolicy};
 use crate::storage::traits::object_changed_while_read;
 use aws_sdk_s3::error::DisplayErrorContext;
 use aws_sdk_s3::operation::get_object::GetObjectOutput;
+use futures::StreamExt as _;
 
 /// Resumes of one GET body before its read fails.
 pub(super) const BODY_RESUMES: u32 = 3;
@@ -277,6 +284,21 @@ impl S3Backend {
         response: GetObjectOutput,
     ) -> BoxStream<'static, Result<Bytes, StorageError>> {
         let span = body_span(response.content_range(), response.content_length());
+        let len = span.map(|s| s.len());
+        self.body_stream_of(bucket, key, response, len)
+    }
+
+    /// [`Self::body_stream`] for a body whose length the caller knows (a
+    /// response without Content-Length): the rate rule sizes by it.
+    pub(super) fn body_stream_of(
+        &self,
+        bucket: &str,
+        key: &str,
+        response: GetObjectOutput,
+        len: Option<u64>,
+    ) -> BoxStream<'static, Result<Bytes, StorageError>> {
+        let span = body_span(response.content_range(), response.content_length());
+        let policy = self.body_policy(len.or(span.map(|s| s.len())).unwrap_or(0));
         let resume = match (response.e_tag(), span) {
             (Some(etag), Some(BodySpan { start, end, .. })) => Some(ResumePoint {
                 client: self.client.clone(),
@@ -297,10 +319,36 @@ impl S3Backend {
             received: 0,
             done: false,
         };
-        Box::pin(futures::stream::unfold(state, |mut state| async move {
+        let resumed = Box::pin(futures::stream::unfold(state, |mut state| async move {
             let item = state.next_chunk().await?;
             Some((item, state))
+        }));
+        // THE rate rule of every backend body: outside the resumes, so a
+        // resume does not start the rule again.
+        let (bucket, key) = (bucket.to_string(), key.to_string());
+        Box::pin(PacedBody::new(resumed, Some(policy)).map(move |item| {
+            item.map_err(|e| match e {
+                Paced::Source(e) => e,
+                Paced::Stalled {
+                    window_secs,
+                    min_bytes,
+                } => StorageError::Transient(format!(
+                    "The response body of {bucket}/{key} came at less than {min_bytes} bytes \
+                         in {window_secs} s (DGP_RESPONSE_STALL_SECS, DGP_RESPONSE_MAX_HOLD_SECS)"
+                )),
+            })
         }))
+    }
+
+    /// The rate rule of a backend body of `len` bytes: the rule of
+    /// [`StallPolicy::for_transfer`], on the settings of the process (or the
+    /// ones of [`S3Backend::with_body_rule`]).
+    fn body_policy(&self, len: u64) -> StallPolicy {
+        let (stall_secs, max_hold_secs) = self.body_rule.unwrap_or_else(|| {
+            let t = crate::config::tuning::current();
+            (t.response_stall_secs, t.response_max_hold_secs)
+        });
+        StallPolicy::for_transfer(len, stall_secs, max_hold_secs)
     }
 
     /// The size of the object `key` that the GET `response` read: the

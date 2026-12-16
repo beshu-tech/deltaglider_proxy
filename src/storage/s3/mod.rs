@@ -320,6 +320,9 @@ pub struct S3Backend {
     /// production constants (or the debug test seams). Set by
     /// [`S3Backend::with_copy_limits`].
     copy_limits: Option<(u64, u64)>,
+    /// `(stall window, max hold)` in seconds of the rate rule of GET bodies;
+    /// `None`: the settings of the process. Set by [`S3Backend::with_body_rule`].
+    body_rule: Option<(u64, u64)>,
     /// `(single-PUT limit, part size)` of a file body that is sent as a
     /// multipart upload; `None`: the production constants (or the debug
     /// test seams). Set by [`S3Backend::with_put_limits`].
@@ -378,6 +381,7 @@ impl S3Backend {
             acl_support: Default::default(),
             copy_unsupported: Default::default(),
             copy_limits: None,
+            body_rule: None,
             put_limits: None,
             complete_timeout: client::complete_timeout(),
             pinned_profile: None,
@@ -401,6 +405,15 @@ impl S3Backend {
             name.to_string(),
             crate::coordination::capability::fingerprint(config),
         ));
+        self
+    }
+
+    /// The rate rule of a GET body, `stall_secs` and `max_hold_secs`
+    /// (`DGP_RESPONSE_STALL_SECS`, `DGP_RESPONSE_MAX_HOLD_SECS`), for a test
+    /// that cannot wait a minute.
+    #[doc(hidden)]
+    pub fn with_body_rule(mut self, stall_secs: u64, max_hold_secs: u64) -> Self {
+        self.body_rule = Some((stall_secs, max_hold_secs));
         self
     }
 
@@ -840,7 +853,7 @@ impl StorageBackend for S3Backend {
         )?;
         debug!("S3 GET reference {}/{} ({} bytes)", bucket, key, size);
         Ok(super::ReferenceSource::stream(
-            self.body_stream(bucket, &key, response),
+            self.body_stream_of(bucket, &key, response, Some(size)),
             size,
             meta,
         ))
@@ -1252,7 +1265,7 @@ impl StorageBackend for S3Backend {
         )?;
         debug!("S3 GET stream {}/{} (with its metadata)", bucket, key);
         Ok(super::ObjectRead {
-            stream: self.body_stream(bucket, &key, response),
+            stream: self.body_stream_of(bucket, &key, response, Some(size)),
             metadata: meta,
             stored_total: size,
         })
@@ -1283,7 +1296,7 @@ impl StorageBackend for S3Backend {
             },
         )?;
         Ok(super::RangeRead {
-            stream: self.body_stream(bucket, &key, response),
+            stream: self.body_stream_of(bucket, &key, response, Some(len)),
             len,
             metadata: meta,
             stored_total: total,

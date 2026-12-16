@@ -1291,8 +1291,8 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         fresh_baseline: bool,
         max_ratio: f32,
     ) -> Result<(EncodeOutcome, EncodedDelta), EngineError> {
-        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
-        // protection): the request's total clock waits.
+        // A backend body ends at its rate rule (`body_stream`, `StallPolicy::for_transfer`): the
+        // request's total clock waits.
         let _total_clock = crate::request_deadline::pause();
         let stall = crate::config::test_seams::test_seams().store_stall_ms;
         if stall > 0 {
@@ -1737,8 +1737,8 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         xnode: &super::ReferenceLockGuard,
         verify: bool,
     ) -> Result<ReferenceHeal, EngineError> {
-        // A backend download is bounded by its own stall rules (S3: read timeout and stalled-stream
-        // protection): the request's total clock waits.
+        // A backend body ends at its rate rule (`body_stream`, `StallPolicy::for_transfer`): the
+        // request's total clock waits.
         let _total_clock = crate::request_deadline::pause();
         // The size from the read itself: a broken reference may record none.
         let source = self

@@ -29,13 +29,13 @@
 //! the permits (RAII), so nothing partial is kept.
 
 use bytes::{Bytes, BytesMut};
-use futures::{Future, Stream, StreamExt};
+use futures::{Stream, StreamExt};
 use md5::{Digest as _, Md5};
 use sha2::Sha256;
 
 use crate::deltaglider::memory_budget::MemoryPermit;
 use crate::deltaglider::spool::{mib_ceil, HeldSpool, Spool, SpoolFillError, SpoolReservation};
-use crate::deltaglider::stall_guard::{StallClock, StallPolicy, Verdict};
+use crate::deltaglider::stall_guard::{Paced, PacedBody, StallPolicy};
 use crate::deltaglider::{
     DeltaGliderEngine, EngineError, KnownSha256, SpoolWait, BLOCKING_HASH_THRESHOLD,
 };
@@ -632,110 +632,12 @@ fn body_policy(
     tuning: &crate::config::RuntimeTuning,
 ) -> Option<StallPolicy> {
     (declared > spool_threshold).then(|| {
-        StallPolicy::for_request_body(
+        StallPolicy::for_transfer(
             declared,
             tuning.response_stall_secs,
             tuning.response_max_hold_secs,
         )
     })
-}
-
-/// A body stream that failed, or that the rate rule cut.
-enum Paced<E> {
-    Source(E),
-    Stalled { window_secs: u64, min_bytes: u64 },
-}
-
-/// A request body under the rate rule ([`StallPolicy`]): in each window of
-/// client time it must send the minimum, or the next poll fails with
-/// [`Paced::Stalled`]. The time that the consumer spends on a chunk (the
-/// spool write) is not the client's and does not count. With no policy the
-/// stream passes through.
-struct PacedBody<S> {
-    inner: S,
-    rule: Option<(StallClock, StallPolicy)>,
-    base: tokio::time::Instant,
-    wake: std::pin::Pin<Box<tokio::time::Sleep>>,
-    /// When the consumer got the last chunk: its processing runs since.
-    handed_out: bool,
-}
-
-impl<S> PacedBody<S> {
-    fn new(inner: S, policy: Option<StallPolicy>) -> Self {
-        Self {
-            inner,
-            rule: policy.map(|p| (StallClock::new(0, p), p)),
-            base: tokio::time::Instant::now(),
-            wake: Box::pin(tokio::time::sleep(std::time::Duration::ZERO)),
-            handed_out: false,
-        }
-    }
-
-    fn now_ms(&self) -> u64 {
-        u64::try_from(self.base.elapsed().as_millis()).unwrap_or(u64::MAX / 2)
-    }
-}
-
-impl<S, E> Stream for PacedBody<S>
-where
-    S: Stream<Item = Result<Bytes, E>> + Unpin,
-{
-    type Item = Result<Bytes, Paced<E>>;
-
-    fn poll_next(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Self::Item>> {
-        use std::task::Poll;
-        let this = &mut *self;
-        if this.rule.is_none() {
-            return this
-                .inner
-                .poll_next_unpin(cx)
-                .map(|item| item.map(|r| r.map_err(Paced::Source)));
-        }
-        if std::mem::take(&mut this.handed_out) {
-            // The consumer is back: the time since the last chunk was its own.
-            let now = this.now_ms();
-            if let Some((clock, _)) = this.rule.as_mut() {
-                clock.chunk(now, 0);
-            }
-        }
-        loop {
-            let now = this.now_ms();
-            let (clock, policy) = this.rule.as_mut().expect("rule checked above");
-            match clock.check(now) {
-                Verdict::Cut => {
-                    return Poll::Ready(Some(Err(Paced::Stalled {
-                        window_secs: policy.window.as_secs(),
-                        min_bytes: policy.min_bytes,
-                    })));
-                }
-                Verdict::Wait(ms) => this
-                    .wake
-                    .as_mut()
-                    .reset(tokio::time::Instant::now() + std::time::Duration::from_millis(ms)),
-            }
-            match this.inner.poll_next_unpin(cx) {
-                Poll::Ready(Some(Ok(chunk))) => {
-                    let now = this.now_ms();
-                    if let Some((clock, _)) = this.rule.as_mut() {
-                        clock.chunk(now, chunk.len() as u64);
-                        clock.wait_begins(now);
-                    }
-                    this.handed_out = true;
-                    return Poll::Ready(Some(Ok(chunk)));
-                }
-                Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(Paced::Source(e)))),
-                Poll::Ready(None) => return Poll::Ready(None),
-                Poll::Pending => {
-                    if this.wake.as_mut().poll(cx).is_pending() {
-                        return Poll::Pending;
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// [`ingest`] of a body that is in memory already (tests that store a

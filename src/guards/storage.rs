@@ -286,6 +286,40 @@ fn every_s3_get_body_is_read_through_the_resuming_stream() {
     );
 }
 
+/// The resuming stream is also THE rate rule of a backend body: the one
+/// function that builds it wraps it in `PacedBody`, and builds no other
+/// stream of a GET body. The SDK read timeout covers the headers only, and
+/// its stalled-stream floor is 1 B/s.
+#[test]
+fn every_backend_get_body_is_under_the_rate_rule() {
+    let sources = crate::source_scan::ast::src();
+    let body = sources
+        .iter()
+        .find(|s| s.rel == "src/storage/s3/body.rs")
+        .expect("body.rs");
+    let in_fn = |name: &str, call: &str| {
+        body.prod
+            .calls
+            .iter()
+            .filter(|c| c.name.ends_with(call))
+            .filter(|c| body.fn_name(c.func) == name)
+            .count()
+    };
+    assert_eq!(in_fn("body_stream_of", "PacedBody::new"), 1);
+    let unfolds = body
+        .prod
+        .calls
+        .iter()
+        .filter(|c| c.name.ends_with("stream::unfold"))
+        .count();
+    assert_eq!(
+        unfolds,
+        in_fn("body_stream_of", "stream::unfold"),
+        "a GET body stream is built outside `body_stream_of`, where the rate rule wraps it"
+    );
+    assert_eq!(unfolds, 1, "the guard is blind to the resuming stream");
+}
+
 /// Lines where `src` reads the `body` of an S3 SDK response: a `.body`
 /// field read or a `GetObjectOutput { body, .. }` pattern. In scope: every
 /// file under `src/storage/` and every file that names `aws_sdk_s3`
@@ -712,9 +746,9 @@ fn size_dependent_requests_carry_their_own_timeouts() {
 
 /// The engine functions that download a whole object (the reference of a
 /// delta, the delta of a large GET) pause the request's total clock: the
-/// backend bounds the download by its own stall rules (S3: read timeout and
-/// stalled-stream protection), so it never ends in 504 only because the
-/// object is large.
+/// backend body ends at the rate rule of `body_stream` (the S3 read timeout
+/// covers only the headers), so it never ends in 504 only because the object
+/// is large.
 #[test]
 fn whole_object_downloads_pause_the_total_clock() {
     const DOWNLOADS: [&str; 2] = ["get_reference_to_file", "open_reference_source"];

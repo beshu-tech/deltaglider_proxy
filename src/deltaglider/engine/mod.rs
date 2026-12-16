@@ -378,6 +378,9 @@ mod ingest_tests;
 /// Large objects on the read side stay out of memory.
 #[cfg(test)]
 mod read_spool_tests;
+/// A backend that sends a body below the rate rule ends the read.
+#[cfg(test)]
+mod slow_backend_tests;
 
 /// The disk-level gate of new spool reservations.
 #[cfg(test)]
