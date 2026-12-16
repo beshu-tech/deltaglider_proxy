@@ -1786,6 +1786,13 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         let spool = self
             .spool_acquire_beside(admission, held, source.size.max(1))
             .await?;
+        // What the heal holds is its spool and the body of the client store that it runs
+        // under; the ciphertext file must fit beside both, decided BEFORE the download.
+        let held_all = held
+            .map_or(HeldSpool::NOTHING, HeldSpool::of)
+            .plus(HeldSpool::of(&spool));
+        self.storage_spool_fits(bucket, source.size, false, held_all)
+            .await?;
         source.write_to(spool.path()).await?;
         let (sha256, md5, size) = Self::hash_spool_file(spool.path()).await?;
         if verify && !ref_meta.file_sha256.is_empty() && ref_meta.file_sha256 != sha256 {
@@ -1807,7 +1814,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         );
         // The heal holds its spool, so this reservation never waits.
         let reserved = self
-            .reserve_storage_spool(bucket, size, false, HeldSpool::of(&spool))
+            .reserve_storage_spool(bucket, size, false, held_all)
             .await?;
         Ok(RestampPlan::Ready(Box::new(Restamp {
             spool,
@@ -3865,6 +3872,72 @@ mod review2_tests {
                 assert!(text.contains("DGP_SPOOL_MAX_BYTES"), "{text}")
             }
             other => panic!("not a final SpoolTooSmall: {:?}", other.map(|_| ())),
+        }
+    }
+
+    /// The reference heal of an encrypted bucket: the ciphertext file must fit
+    /// the spool beside the reference it copied AND the body of the client
+    /// store that it runs under, decided before the download.
+    #[tokio::test]
+    async fn a_reference_heal_that_never_fits_beside_its_ciphertext_is_final() {
+        const MIB: u64 = 1024 * 1024;
+        for (spool_mib, client_body_mib) in [(4u64, 0u64), (7, 1)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut engine = encrypted_engine(&tmp, 16 * MIB).await;
+            let body: Vec<u8> = (0..3 * MIB as u32)
+                .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+                .collect();
+            engine
+                .store(
+                    crate::maintenance::gate::Admitted::for_test(),
+                    "b",
+                    "x/a.zip",
+                    &body,
+                    None,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+            engine.spool = Arc::new(
+                crate::deltaglider::spool::SpoolDir::new(
+                    tmp.path().join("spool2"),
+                    spool_mib * MIB,
+                )
+                .unwrap(),
+            );
+            let client_body = if client_body_mib > 0 {
+                Some(
+                    engine
+                        .spool_acquire_ungated(client_body_mib * MIB)
+                        .await
+                        .unwrap(),
+                )
+            } else {
+                None
+            };
+            let ref_meta = FileMetadata::new_reference(
+                DeltaGliderEngine::<FilesystemBackend>::INTERNAL_REFERENCE_NAME.to_string(),
+                "a.zip".into(),
+                String::new(),
+                String::new(),
+                body.len() as u64,
+                None,
+            );
+            let plan = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                engine.restamp_prepare("b", "x", &ref_meta, client_body.as_ref(), false),
+            )
+            .await
+            .expect("the heal waited for a budget that never comes");
+            match plan {
+                Err(EngineError::SpoolTooSmall(text)) => {
+                    assert!(text.contains("DGP_SPOOL_MAX_BYTES"), "{text}")
+                }
+                other => panic!(
+                    "{spool_mib} MiB spool, client body {client_body_mib} MiB: not final: {:?}",
+                    other.map(|_| ())
+                ),
+            }
         }
     }
 

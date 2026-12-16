@@ -182,7 +182,11 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         let spool = if size > self.spool_threshold() {
             // A rewrite stores bytes: a new write for the disk gate.
             let admission = self.admit_new_spool_write(HeldSpool::NOTHING)?;
-            Some(self.spool_acquire(size, admission).await?)
+            let spool = self.spool_acquire(size, admission).await?;
+            // The ciphertext file beside the body: decided from the size, BEFORE the GET.
+            self.storage_spool_fits(bucket, size, false, HeldSpool::of(&spool))
+                .await?;
+            Some(spool)
         } else {
             None
         };

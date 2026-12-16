@@ -1415,6 +1415,75 @@ async fn a_large_reencrypt_visit_at_a_spool_refusing_by_use_defers() {
     assert_eq!(engine.retrieve("b", "large.jpg").await.unwrap().0, large);
 }
 
+/// A plaintext object that the spool can never hold beside its ciphertext
+/// (3 MiB and about 3 MiB in a 4 MiB spool) fails its visit at once: the
+/// rewrite decides from the size, before it reads one byte of the object.
+/// The visit is the object's failure, not a wait.
+#[tokio::test]
+async fn a_reencrypt_visit_of_an_object_that_never_fits_beside_its_ciphertext_fails_before_the_get()
+{
+    const MIB: u64 = 1024 * 1024;
+    let (s3, fake) = crate::storage::fake_s3_backend().await;
+    let wrapper = crate::storage::EncryptingBackend::new(
+        s3,
+        Arc::new(arc_swap::ArcSwap::new(Arc::new(
+            crate::storage::EncryptionConfig {
+                key: Some(crate::storage::EncryptionKey::from_hex(&"ab".repeat(32)).unwrap()),
+                key_id: Some("k1".into()),
+                ..Default::default()
+            },
+        ))),
+    );
+    let backend: Box<crate::storage::DynStorageBackend<'static>> =
+        crate::storage::DynStorageBackend::new_box(wrapper);
+    let mut cfg = crate::config::Config::default();
+    cfg.tuning.spool_threshold_bytes = Some(MIB);
+    let dir = tempfile::tempdir().unwrap();
+    let engine =
+        crate::deltaglider::DeltaGliderEngine::new_with_backend(Arc::new(backend), &cfg, None)
+            .with_spool_dir(
+                crate::deltaglider::spool::SpoolDir::new(dir.path().join("spool"), 4 * MIB)
+                    .unwrap(),
+            );
+    engine.create_bucket("b").await.unwrap();
+    let body = vec![7u8; (3 * MIB) as usize];
+    fake.insert_object("b/big.jpg", &body, &[]);
+    let engine = Arc::new(engine);
+    let marker = crate::maintenance::conversion::begin(&engine, "b", None)
+        .await
+        .unwrap();
+    let adoptions = crate::maintenance::conversion::Adoptions::default();
+    let config: SharedConfig = cfg.into_shared();
+    let visitor = Reencrypt {
+        config: &config,
+        bucket: "b",
+        desired: Some(DesiredEncryption::Proxy {
+            key_id: "k1".into(),
+        }),
+        writes_plaintext: false,
+        marker: &marker,
+        adoptions: &adoptions,
+        unconditional: crate::deltaglider::Unconditional::Allowed,
+    };
+    fake.clear();
+    let visit = crate::storage::encrypting::conversion::as_conversion_job(
+        ConversionReadProof::for_tests(),
+        visitor.visit(&engine, "big.jpg", None),
+    )
+    .await;
+    match &visit {
+        Visit::Failed(m) => assert!(m.contains("DGP_SPOOL_MAX_BYTES"), "{m}"),
+        Visit::Deferred(m) => panic!("a final refusal deferred the job: {m}"),
+        _ => panic!("another outcome"),
+    }
+    let gets: Vec<_> = fake
+        .requests()
+        .into_iter()
+        .filter(|r| r.starts_with("GET /b/big.jpg"))
+        .collect();
+    assert!(gets.is_empty(), "the body was read first: {gets:?}");
+}
+
 /// A visit that defers the job stops the page: no later object STARTS (the
 /// phase's `stops`), so a job that waits for the disk does not go on rewriting.
 #[tokio::test]
