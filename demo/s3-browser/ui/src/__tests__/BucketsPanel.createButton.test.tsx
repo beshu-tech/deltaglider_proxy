@@ -3,7 +3,7 @@
  * the bucket list. After the list, it followed an expanded card's form
  * and read as that card's save button.
  */
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import BucketsPanel from '../components/BucketsPanel';
@@ -50,6 +50,6 @@ test('Create bucket comes before every bucket card, also with the last card expa
 test('?bucket= opens that bucket card', async () => {
   renderWithQuery(<BucketsPanel search="?bucket=releases" />);
   const card = await screen.findByRole('button', { name: /^releases / });
-  expect(card).toHaveAttribute('aria-expanded', 'true');
+  await waitFor(() => expect(card).toHaveAttribute('aria-expanded', 'true'));
   expect(screen.getByRole('button', { name: /^downloads / })).toHaveAttribute('aria-expanded', 'false');
 });
