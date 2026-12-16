@@ -856,7 +856,12 @@ async fn copy_one_object(
             // must not count it toward the poison-skip ledger, or a throttling
             // backend would mass-poison healthy objects into permanent skip.
             out.throttled = e.class == crate::transfer::CopyClass::Throttled;
-            out.gated = e.class == crate::transfer::CopyClass::Refused;
+            // A refusal and a cut by a maintenance job are not about the
+            // object: it stays unsettled and the run defers.
+            out.gated = matches!(
+                e.class,
+                crate::transfer::CopyClass::Refused | crate::transfer::CopyClass::Cut
+            );
             // A dead destination (bucket gone, access refused, cap used up)
             // fails every object; the page-level zero-success gate aborts the
             // run instead of grinding through the rest (the prod B2-over-cap
@@ -2037,6 +2042,104 @@ mod request_count_tests {
             "nothing written"
         );
         assert_eq!(gate.inflight_writes("dst"), 0);
+    }
+
+    /// A maintenance job that arms the destination while a walk copy still
+    /// prepares (it waits for the key lock) cuts that copy. The cut is no
+    /// failure of the object: no ledger entry, no failure row, the run is
+    /// deferred, and the next run copies the object.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_walk_copy_cut_by_a_job_defers_and_leaves_no_failure() {
+        let (engine, _fake) = s3_engine().await;
+        engine
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "k.bin",
+                b"x",
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        let held = engine
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "k.bin",
+                crate::types::WriteOrigin::Client,
+            )
+            .await;
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
+        let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
+        let the_rule = rule(false);
+        let first = run_rule(
+            db.clone(),
+            &engine,
+            &the_rule,
+            10,
+            None,
+            0,
+            "scheduler",
+            None,
+            RunConcurrency::default(),
+            Some(gate.clone()),
+        );
+        let mut first = std::pin::pin!(first);
+        tokio::select! {
+            _ = &mut first => panic!("the run ended while its key lock was held"),
+            () = crate::test_wait::until("the copy is counted and waits", || {
+                gate.inflight_writes("dst") > 0
+            }) => {}
+        }
+        gate.set_busy("dst");
+        let (_, outcome) = tokio::time::timeout(std::time::Duration::from_secs(30), first)
+            .await
+            .expect("an armed job waited for a copy that waits for its lock")
+            .unwrap();
+        drop(held);
+        assert_eq!(outcome.status, RunStatus::Deferred);
+        assert_eq!(outcome.totals.errors, 0, "a cut is no failure");
+        let guard = db.lock().await;
+        assert!(
+            guard
+                .replication_object_failures_for_keys("r", &["k.bin"])
+                .unwrap()
+                .is_empty(),
+            "the poison ledger holds the object"
+        );
+        assert!(
+            guard
+                .jobs()
+                .rule_failures(RuleKind::Replication, "r", None, 10)
+                .unwrap()
+                .is_empty(),
+            "the failure ring holds the object"
+        );
+        drop(guard);
+        assert!(
+            engine.head("dst", "k.bin").await.is_err(),
+            "nothing written"
+        );
+        assert_eq!(gate.inflight_writes("dst"), 0);
+
+        gate.clear("dst");
+        let (_, outcome) = run_rule(
+            db.clone(),
+            &engine,
+            &the_rule,
+            10,
+            None,
+            0,
+            "scheduler",
+            None,
+            RunConcurrency::default(),
+            Some(gate),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.totals.objects_copied, 1, "the next run copies it");
+        assert!(engine.head("dst", "k.bin").await.is_ok());
     }
 
     /// A filesystem engine (backend `default`, so its encrypting

@@ -1498,6 +1498,19 @@ fn settle_key(
         Err(err) => err,
     };
     let class = failure_class(err.as_ref());
+    // A maintenance job armed the destination: the event is held, and no
+    // failure, ledger entry or activity count is made for it.
+    if class == CopyClass::Cut {
+        info!(
+            "event consumer: rule '{}' {:?} {}/{} cut by a maintenance job; held",
+            rule.name, w.action, bucket, key
+        );
+        return Ok(Settled {
+            record: Some(Some(class)),
+            note: None,
+            hold: true,
+        });
+    }
     warn!(
         "event consumer: rule '{}' {:?} {}/{} failed: {}",
         rule.name, w.action, bucket, key, err
@@ -3237,6 +3250,24 @@ storage:
         );
         assert!(f.engine.head("dst", "k.bin").await.is_err(), "no object");
         assert_eq!(gate.inflight_writes("dst"), 0, "the count is released");
+        // The cut is no failure: no ledger entry, no failure row.
+        {
+            let db = f.db.lock().await;
+            assert!(db
+                .replication_object_failures_for_keys("r", &["k.bin"])
+                .unwrap()
+                .is_empty());
+            assert!(db
+                .jobs()
+                .rule_failures(RuleKind::Replication, "r", None, 10)
+                .unwrap()
+                .is_empty());
+        }
+        // The gate opens: the held event copies.
+        gate.clear("dst");
+        f.drain_gated(None, &gate).await;
+        assert!(f.engine.head("dst", "k.bin").await.is_ok(), "copied later");
+        assert!(f.cursor().await > 0, "the cursor passed the event");
     }
 
     /// D1 S2b: a job that arms while the commit of an event copy runs does

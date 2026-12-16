@@ -912,6 +912,10 @@ impl WalkStep for AgeStep<'_, '_> {
                             .await
                             {
                                 Ok(planned) => Acted::Planned(Box::new(planned)),
+                                // A job armed the destination: no failure.
+                                Err(err) if err.is::<CutByJob>() => {
+                                    Acted::Deferred(err.to_string())
+                                }
                                 Err(err) => Acted::Failed(err.to_string()),
                             }
                         }
@@ -1888,7 +1892,14 @@ async fn plan_action(
                 },
             )
             .await
-            .map_err(|err| copy_failure_message(destination_bucket, destination_key, &err))?;
+            .map_err(|err| -> Box<dyn std::error::Error + Send + Sync> {
+                let message = copy_failure_message(destination_bucket, destination_key, &err);
+                if err.class == crate::transfer::CopyClass::Cut {
+                    Box::new(CutByJob(message))
+                } else {
+                    message.into()
+                }
+            })?;
             append_lifecycle_transition_event(
                 db,
                 rule,
@@ -1913,6 +1924,19 @@ async fn plan_action(
         }
     }
 }
+
+/// A transition copy that a maintenance job cut: the object is not failed,
+/// the run defers (the copy is `CopyClass::Cut`).
+#[derive(Debug)]
+struct CutByJob(String);
+
+impl std::fmt::Display for CutByJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CutByJob {}
 
 /// The failure of a transition copy names where it went: the source key
 /// alone does not say which destination refused it.
@@ -3131,6 +3155,66 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out.objects_moved, 2, "{out:?}");
+        assert!(engine.head("dst", "cold/x/1.bin").await.is_ok());
+    }
+
+    /// A maintenance job that arms the destination while a transition copy
+    /// waits for its key lock cuts the copy: the object is no failure, the
+    /// run defers, and the next run copies it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_transition_copy_cut_by_a_job_defers_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = fs_engine(dir.path()).await;
+        store_all(&engine, &["x/1.bin"]).await;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let rule = transition_rule("copy", false);
+        let db = jobs_db();
+        db.lock()
+            .await
+            .jobs()
+            .rule_ensure(RuleKind::Lifecycle, &rule.name, 0)
+            .unwrap();
+        let held = engine
+            .lock_object_write(
+                crate::maintenance::gate::Admitted::for_test(),
+                "dst",
+                "cold/x/1.bin",
+                crate::types::WriteOrigin::Client,
+            )
+            .await;
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::new());
+        let run = |gate: Arc<crate::maintenance::gate::WriteGate>| {
+            super::run_rule(
+                db.clone(),
+                &engine,
+                &rule,
+                10,
+                "scheduler",
+                3600,
+                None,
+                Some(gate),
+            )
+        };
+        let first = run(gate.clone());
+        let mut first = std::pin::pin!(first);
+        tokio::select! {
+            _ = &mut first => panic!("the run ended while its key lock was held"),
+            () = crate::test_wait::until("the copy is counted and waits", || {
+                gate.inflight_writes("dst") > 0
+            }) => {}
+        }
+        gate.set_busy("dst");
+        let out = tokio::time::timeout(std::time::Duration::from_secs(30), first)
+            .await
+            .expect("an armed job waited for a copy that waits for its lock")
+            .unwrap();
+        drop(held);
+        assert_eq!(out.status, "deferred", "{out:?}");
+        assert_eq!((out.objects_copied, out.errors), (0, 0), "{out:?}");
+        assert!(engine.head("dst", "cold/x/1.bin").await.is_err());
+        gate.clear("dst");
+        let out = run(gate).await.unwrap();
+        assert_eq!(out.objects_copied, 1, "{out:?}");
         assert!(engine.head("dst", "cold/x/1.bin").await.is_ok());
     }
 

@@ -362,10 +362,12 @@ pub(crate) mod admitted {
     /// Bound one copy by `timeout` (`None`: unbounded) and by its admission:
     /// a maintenance job that arms a bucket of `permit` cuts the copy at
     /// once ([`Admitted::cut`]), so a drain waits for the commit that
-    /// already runs, never for the reads and the encode before it. A copy
-    /// cut at either is a transient failure (retried later: the event is
-    /// held, the run records it), never a partial object: the commit runs
-    /// in its own task that holds the count ([`crate::transfer::detached_commit`]).
+    /// already runs, never for the reads and the encode before it. A cut
+    /// by the job is [`CopyClass::Cut`]: no failure of the object, so the
+    /// caller keeps it unsettled and defers. A copy that outlives the
+    /// timeout is transient. Neither leaves a partial object: the commit
+    /// runs in its own task that holds the count
+    /// ([`crate::transfer::detached_commit`]).
     pub(crate) async fn bounded(
         timeout: Option<std::time::Duration>,
         permit: &crate::maintenance::gate::Admitted,
@@ -384,7 +386,7 @@ pub(crate) mod admitted {
             biased;
             done = copy => done,
             () = permit.cut() => Err(CopyError::new(
-                crate::transfer::CopyClass::Transient,
+                crate::transfer::CopyClass::Cut,
                 "object copy cut: a maintenance job armed on its bucket".to_string(),
             )),
             why = timer => Err(CopyError::new(crate::transfer::CopyClass::Transient, why)),
@@ -1264,6 +1266,10 @@ pub(crate) enum CopyClass {
     /// The source changed under the copy's generation pin. Fatal for one
     /// part (the pin is fixed); the whole-copy retry re-HEADs.
     SourceChanged,
+    /// A maintenance job armed the destination while the copy still
+    /// prepared (before its final write). Not about the object and no fault
+    /// of the backend: the caller keeps the object unsettled and defers.
+    Cut,
     /// The proxy itself was busy: a peer held the reference lock, or the
     /// codec slots or the spool budget were used up. No backend request
     /// failed, so the SDK retried nothing.
@@ -1289,6 +1295,7 @@ impl CopyClass {
                 | CopyClass::Refused
                 | CopyClass::SourceChanged
                 | CopyClass::Busy
+                | CopyClass::Cut
         )
     }
 
@@ -2527,6 +2534,21 @@ mod tests {
         assert_eq!(err.class, CopyClass::Transient, "{err:?}");
         assert_eq!(started.elapsed(), timeout, "cut at the object timeout");
     }
+    /// A copy that a job's arm cuts has its own class: it is no failure of
+    /// the object, and the walk, the consumer and the lifecycle run read it.
+    #[tokio::test]
+    async fn a_copy_that_a_job_cuts_has_its_own_class() {
+        let gate = Arc::new(crate::maintenance::gate::WriteGate::default());
+        let permit = crate::maintenance::gate::admit_stores(Some(&gate), &["b"]).unwrap();
+        gate.set_busy("b");
+        let err = admitted::bounded(None, &permit, std::future::pending())
+            .await
+            .unwrap_err();
+        assert_eq!(err.class, CopyClass::Cut, "{err:?}");
+        assert!(err.class.retryable());
+        assert!(!err.class.copy_retry_helps(), "no retry at once");
+    }
+
     use crate::config::Config;
     use crate::deltaglider::DeltaGliderEngine;
     use crate::storage::DynStorageBackend;
