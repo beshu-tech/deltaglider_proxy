@@ -175,3 +175,16 @@ test('no previous-key notice when no entry needs the previous key', async () => 
   expect(await screen.findByTestId('witness-status')).toHaveTextContent('Agree');
   expect(screen.queryByTestId('witness-previous-key')).toBeNull();
 });
+
+test('a failed save of the floor file shows a notice, and none when it works', async () => {
+  http.on('GET', WITNESS, json({ status: 'agree', previous_key_entries: 0, state_error: 'could not save /data/encryption-witness.json: denied' }));
+  renderWithQuery(<EncryptionWitnessCard />);
+  expect(await screen.findByTestId('witness-state-error')).toHaveTextContent('could not save /data/encryption-witness.json');
+});
+
+test('no state notice when the floor file is saved', async () => {
+  http.on('GET', WITNESS, json({ status: 'agree', previous_key_entries: 0 }));
+  renderWithQuery(<EncryptionWitnessCard />);
+  expect(await screen.findByTestId('witness-status')).toHaveTextContent('Agree');
+  expect(screen.queryByTestId('witness-state-error')).toBeNull();
+});

@@ -191,10 +191,12 @@ With `config_sync_bucket` set, this release keeps a witness of each bucket's enc
 With `config_sync_bucket` set, every entry of the encryption witness now carries a signature that is made with a key from `DGP_CONFIG_DB_KEY`, and the entries live in a new object, `_dgp/encryption/intent-v2.json` ([How to run multiple instances](run-multiple-instances.md#the-entries-are-signed)). Nothing changes for a cluster that does not encrypt.
 
 1. Upgrade every instance. Do not change the encryption of any bucket, and do not publish with `witness publish`, until the last instance runs the new release. An instance of the old release writes only the old object `_dgp/encryption/intent.json`, and the two kinds of instance do not see each other's entries.
-2. The first new instance that starts reads the old object once and creates the new object from it, with the same key ids and numbers. It trusts the old content as much as before. After that, no instance reads the old object. Check the log for `imported … entries of _dgp/encryption/intent.json`.
-3. When every instance runs the new release, delete `_dgp/encryption/intent.json`.
+2. The new release never reads the old object, because nothing in it is signed. An instance that finds no new object, and that has no saved state, writes the encryption of its own config as the entries of the new object. After the upgrade, check the witness status of each instance: open the **Encryption witness** card on **System → System**, or request `GET /_/api/admin/encryption-witness`. The status must be `agree`. When a storage differs, run `witness publish` for it on an instance that has the encryption that you want.
+3. When every instance shows `agree`, delete `_dgp/encryption/intent.json` in the sync bucket.
 
-An instance that has seen the new object and then finds it missing refuses writes to the storages that it saw, and does not read the old object again. Run `witness publish` for them.
+An instance that has seen entries of the new object and then finds the object missing refuses writes to those storages. Run `witness publish` for them.
+
+To roll back to the old release, first delete `_dgp/encryption/intent.json`. The old release would otherwise find an old copy and judge your instances against it. After the next upgrade, run `witness publish` for each storage whose encryption changed in the meantime.
 
 ## Encryption at rest, format v2 (2.0.15)
 

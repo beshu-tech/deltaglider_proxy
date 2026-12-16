@@ -2792,40 +2792,24 @@ mod witness_lib {
         assert_eq!(gate.refusal("default", &data), None);
     }
 
-    /// Issue #129: the first node of the release imports the v1 object once;
-    /// after that the v1 object is never read: an edit of it, and a deleted
-    /// v2 object, change nothing.
+    /// Issue #129: the witness has no v1 import. A planted v1 object with a
+    /// far-future entry, and a deleted v2 object, never make a node sign the
+    /// planted content: a floored node stays refused, a node with no cache
+    /// seeds its own config.
     #[tokio::test]
-    async fn v1_is_imported_once_then_never_read_minio() {
+    async fn a_planted_v1_object_is_never_signed_minio() {
         skip_unless_minio!();
         let coord = new_bucket("enc-wmac").await;
         let data = common::unique_bucket("enc-data");
         let enc = cfg(&data, &aes(KB, "lib-b"));
-        let intent = deltaglider_proxy::coordination::encryption_witness::intent_of(
-            &enc,
-            &("default".to_string(), data.clone()),
-        )
-        .unwrap();
-        let v1 = |intent: &serde_json::Value| {
-            serde_json::json!({"version": 1, "storages": {"default": {data.as_str(): {
-                "mode": intent["mode"], "key_id": intent["key_id"], "kcv": intent["kcv"],
-                "set_by": "node-old", "set_at": 1_700_000_000_000_i64}}}})
-            .to_string()
-        };
-        let good = serde_json::to_value(&intent).unwrap();
-        put_manifest(&coord, "_dgp/encryption/intent.json", v1(&good)).await;
-        let (a, gate) = witness(&coord, "node-a", &enc, None).await;
+        let cache = tempfile::tempdir().unwrap();
+        let (a, gate_a) = witness(&coord, "node-a", &enc, Some(cache.path())).await;
         a.sync(&enc).await.unwrap();
         assert_eq!(a.status().status, "agree", "{:?}", a.status());
-        let imported = manifest_text(&coord).await;
-        assert!(
-            imported.contains("\"set_at\":1700000000000") && imported.contains("node-old"),
-            "{imported}"
-        );
-        // v1 now says something else, and v2 is gone: no second import.
-        let mut other = good.clone();
-        other["key_id"] = "lib-other".into();
-        put_manifest(&coord, "_dgp/encryption/intent.json", v1(&other)).await;
+        let planted = serde_json::json!({"version": 1, "storages": {"default": {data.as_str(): {
+            "mode": "none", "set_by": "attacker", "set_at": 4_000_000_000_000_000_i64}}}})
+        .to_string();
+        put_manifest(&coord, "_dgp/encryption/intent.json", planted).await;
         common::minio_client()
             .await
             .delete_object()
@@ -2834,10 +2818,32 @@ mod witness_lib {
             .send()
             .await
             .unwrap();
+        // The floored node: refused, nothing written.
         a.sync(&enc).await.unwrap();
-        assert_eq!(a.status().status, "mismatch", "{:?}", a.status());
-        assert!(gate.refusal("default", &data).is_some());
-        assert!(!manifest_exists(&coord).await, "v1 is not imported again");
+        let st = a.status();
+        assert!(
+            st.status == "mismatch" && serde_json::to_string(&st).unwrap().contains("rolled_back"),
+            "{st:?}"
+        );
+        assert!(gate_a.refusal("default", &data).is_some());
+        assert!(!manifest_exists(&coord).await, "no import of v1");
+        // A node with no cache: seeds its own config, never the planted one.
+        let (c, _) = witness(&coord, "node-c", &enc, None).await;
+        c.sync(&enc).await.unwrap();
+        let text = manifest_text(&coord).await;
+        assert!(
+            !text.contains("attacker") && text.contains("lib-b"),
+            "{text}"
+        );
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let set_at = v["storages"]["default"][data.as_str()]["set_at"]
+            .as_i64()
+            .unwrap();
+        assert!(
+            set_at < 10_000_000_000_000,
+            "the counter follows the clock: {set_at}"
+        );
+        assert_eq!(c.status().status, "agree", "{:?}", c.status());
     }
 
     /// Issue #129: a rotation. An entry that the old key signed is verified

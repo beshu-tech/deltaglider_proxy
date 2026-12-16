@@ -136,6 +136,16 @@ export default function EncryptionWitnessCard() {
             style={{ marginBottom: 12 }}
           />
         )}
+        {status?.state_error && (
+          <Alert
+            type="warning"
+            showIcon
+            data-testid="witness-state-error"
+            title="This instance cannot save its witness state"
+            description={`${status.state_error}. A restart forgets what this instance saw. It tries again at every check.`}
+            style={{ marginBottom: 12 }}
+          />
+        )}
         {status?.error && (
           <Alert type="warning" showIcon title="Last sync error" description={status.error} style={{ marginBottom: 12 }} />
         )}

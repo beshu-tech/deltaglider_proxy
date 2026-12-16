@@ -64,10 +64,10 @@
 //!
 //! ## Rollout and key rotation
 //!
-//! The first node of a release that finds no v2 object imports the old
-//! `_dgp/encryption/intent.json` once (its entries are trusted as they are),
-//! and every node that has seen a v2 object never reads the old object
-//! again. A node that holds `DGP_CONFIG_DB_KEY_PREVIOUS` verifies a MAC of
+//! The witness has no v1 import: the object `_dgp/encryption/intent.json`
+//! of the release before the MACs is never read, because nothing in it is
+//! signed. A node that finds no v2 object seeds its own config, as on a new
+//! cluster, and a node with a floor refuses (`rolled_back`). A node that holds `DGP_CONFIG_DB_KEY_PREVIOUS` verifies a MAC of
 //! either key, writes a MAC of every key that it holds, and re-signs the
 //! entries that verify only under the previous key.
 
@@ -85,8 +85,6 @@ use crate::storage::{WitnessGate, WitnessGateState, WITNESS_BACKEND_DEFAULT};
 
 /// The manifest object (version 2: entries with MACs).
 pub const MANIFEST_KEY: &str = "_dgp/encryption/intent-v2.json";
-/// The manifest object of the release before the MACs: read once, to import.
-pub const V1_KEY: &str = "_dgp/encryption/intent.json";
 /// Default poll interval (`DGP_ENCRYPTION_WITNESS_POLL_SECS`).
 pub const DEFAULT_POLL_SECS: u64 = 30;
 /// The wire version of the manifest.
@@ -149,8 +147,11 @@ impl std::fmt::Display for CounterFull {
         write!(
             f,
             "the entry of {}/{} is at the largest counter value ({MAX_SET_AT}), so it cannot \
-             change. Stop every instance, delete `{MANIFEST_KEY}` in the coordination bucket and \
-             the file `encryption-witness.json` next to each config DB, then start them",
+             change. Recovery, in this order: 1. stop every instance; 2. on each instance, delete \
+             the file `{MANIFEST_CACHE_FILE}` next to its config DB; 3. delete the object \
+             `{MANIFEST_KEY}` in the coordination bucket; 4. start the instances. Each one writes \
+             its own config as the new entry. An instance that still has its file refuses the \
+             storage as `rolled_back`",
             self.0 .0, self.0 .1
         )
     }
@@ -963,6 +964,10 @@ pub struct WitnessStatus {
     /// How many entries verify only with `DGP_CONFIG_DB_KEY_PREVIOUS`.
     /// While it is above 0 on any instance, the previous key must stay.
     pub previous_key_entries: usize,
+    /// The node-local floor file could not be saved (retried at each sync).
+    /// While it is set, a restart of this node forgets its floors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_error: Option<String>,
 }
 
 /// Why a witness operation failed.
@@ -997,16 +1002,14 @@ impl From<CounterFull> for WitnessError {
 
 /// What a node keeps between two starts, in the config-DB directory: the
 /// last manifest read (judged again at boot, a node that starts while the
-/// coordination bucket does not answer judges against it), the floors, and
-/// whether this node saw the v2 object. It holds no key material.
+/// coordination bucket does not answer judges against it) and the floors.
+/// It holds no key material.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct NodeState {
     /// The coordination bucket that this state belongs to; another bucket
     /// starts with an empty state.
     #[serde(default)]
     coordination_bucket: String,
-    #[serde(default)]
-    v2_seen: bool,
     #[serde(default)]
     floors: Floors,
     #[serde(default)]
@@ -1023,7 +1026,7 @@ pub struct EncryptionWitness {
     node_id: String,
     gate: Arc<WitnessGate>,
     keys: WitnessKeys,
-    /// The last manifest read, the floors and `v2_seen`.
+    /// The last manifest read and the floors.
     state: parking_lot::Mutex<NodeState>,
     /// S3 server clock minus local clock, in ms, from the last read.
     server_offset_ms: std::sync::atomic::AtomicI64,
@@ -1032,6 +1035,8 @@ pub struct EncryptionWitness {
     running: tokio::sync::Mutex<()>,
     /// Where [`NodeState`] is saved.
     cache_path: Option<std::path::PathBuf>,
+    /// Why the last save of [`NodeState`] failed (`None`: it worked).
+    save_error: parking_lot::Mutex<Option<String>>,
     /// The publishes of an apply that failed: retried at each sync while
     /// they are still this node's intent.
     pending: parking_lot::Mutex<Vec<(Storage, WriteEncryption)>>,
@@ -1091,52 +1096,6 @@ fn parse_manifest(body: &[u8]) -> Result<Manifest, String> {
     Ok(m)
 }
 
-/// The v1 manifest (`_dgp/encryption/intent.json`), read once to import.
-#[derive(Debug, Default, Deserialize)]
-struct V1Manifest {
-    #[serde(default)]
-    storages: BTreeMap<String, BTreeMap<String, V1Published>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct V1Published {
-    #[serde(flatten)]
-    intent: WriteEncryption,
-    #[serde(default)]
-    set_by: String,
-    #[serde(default)]
-    set_at: i64,
-}
-
-/// PURE: the v2 manifest of a v1 object `body`: every entry as it is (its
-/// `set_at` kept, at least 1) with MACs of this node. The v1 content is
-/// trusted once, as much as it was before the MACs.
-fn import_v1(body: &[u8], keys: &WitnessKeys) -> Result<Manifest, String> {
-    let v1: V1Manifest = serde_json::from_slice(body).map_err(|e| {
-        format!(
-            "{V1_KEY} is not a valid manifest (line {}, column {})",
-            e.line(),
-            e.column()
-        )
-    })?;
-    let mut out = Manifest::default();
-    for (backend, buckets) in v1.storages {
-        for (bucket, p) in buckets {
-            let s = (backend.clone(), bucket);
-            let mut entry = Published {
-                intent: p.intent,
-                set_by: p.set_by,
-                set_at: p.set_at.clamp(1, MAX_SET_AT),
-                removed: false,
-                macs: BTreeMap::new(),
-            };
-            entry.macs = keys.macs(&s, &entry);
-            out.insert(&s, entry);
-        }
-    }
-    Ok(out)
-}
-
 /// How many times a CAS write re-reads and merges after a lost race.
 const CAS_ATTEMPTS: usize = 8;
 
@@ -1188,6 +1147,7 @@ impl EncryptionWitness {
             gate,
             keys,
             cache_path,
+            save_error: Default::default(),
             pending: Default::default(),
             last_publish: Default::default(),
             profile: Default::default(),
@@ -1265,12 +1225,12 @@ impl EncryptionWitness {
             return;
         };
         let state = self.state.lock().clone();
-        if let Err(e) = save_state(path, &state) {
-            tracing::warn!(
-                "encryption witness: could not save the state to {}: {e}",
-                path.display()
-            );
-        }
+        let failed = save_state(path, &state).err().map(|e| {
+            let text = format!("could not save {}: {e}", path.display());
+            tracing::warn!("encryption witness: {text}");
+            text
+        });
+        *self.save_error.lock() = failed;
     }
 
     /// Judge `cfg` against the last manifest read, with no I/O: the gate
@@ -1295,6 +1255,7 @@ impl EncryptionWitness {
             mismatches: found,
             error,
             previous_key_entries: previous,
+            state_error: self.save_error.lock().clone(),
         }));
     }
 
@@ -1340,71 +1301,12 @@ impl EncryptionWitness {
         }
     }
 
-    /// The manifest and its ETag. A missing v2 object is an empty manifest,
-    /// except for a node that never saw one: it imports the v1 object once.
+    /// The manifest and its ETag. A missing v2 object is an empty manifest:
+    /// a node with a floor judges it `rolled_back`, any other node seeds it.
     async fn read_manifest(&self) -> Result<(Manifest, Option<String>), WitnessError> {
         match self.fetch_capped(MANIFEST_KEY).await? {
-            Some((body, etag)) => {
-                let manifest = parse_manifest(&body)?;
-                self.state.lock().v2_seen = true;
-                Ok((manifest, etag))
-            }
-            None if self.state.lock().v2_seen => Ok((Manifest::default(), None)),
-            None => self.import_v1_object().await,
-        }
-    }
-
-    /// The first node of this release: create the v2 object from the v1
-    /// object (create-only; a lost race reads the winner's object).
-    async fn import_v1_object(&self) -> Result<(Manifest, Option<String>), WitnessError> {
-        let Some((body, _)) = self.fetch_capped(V1_KEY).await? else {
-            return Ok((Manifest::default(), None));
-        };
-        let imported = import_v1(&body, &self.keys)?;
-        if imported.storages.is_empty() {
-            return Ok((Manifest::default(), None));
-        }
-        let client = self.client()?;
-        let profile = self.profile.proven().map_err(str::to_string)?;
-        let put = super::cas::conditional_put_etag(
-            client,
-            &self.bucket,
-            MANIFEST_KEY,
-            serde_json::to_vec(&imported)
-                .map_err(|e| e.to_string())?
-                .into(),
-            None,
-            profile.if_match,
-        )
-        .await;
-        match put {
-            Ok(Some(etag)) => {
-                self.state.lock().v2_seen = true;
-                tracing::info!(
-                    "encryption witness: imported {} entries of {V1_KEY} into {MANIFEST_KEY}; \
-                     {V1_KEY} is not read again and can be deleted once every instance runs \
-                     this release",
-                    imported.storages().count()
-                );
-                Ok((imported, Some(etag)))
-            }
-            Ok(None) => match self.fetch_capped(MANIFEST_KEY).await? {
-                Some((body, etag)) => {
-                    let manifest = parse_manifest(&body)?;
-                    self.state.lock().v2_seen = true;
-                    Ok((manifest, etag))
-                }
-                None => Err(WitnessError::Failed(format!(
-                    "{MANIFEST_KEY} vanished during the import"
-                ))),
-            },
-            Err(detail) => {
-                // The detail is an SDK Debug dump: logs only.
-                tracing::debug!("encryption witness: PUT {MANIFEST_KEY}: {detail}");
-                Err(WitnessError::Failed(format!(
-                    "the conditional PUT of {MANIFEST_KEY} failed"
-                )))
-            }
+            Some((body, etag)) => Ok((parse_manifest(&body)?, etag)),
+            None => Ok((Manifest::default(), None)),
         }
     }
 
@@ -1463,6 +1365,10 @@ impl EncryptionWitness {
         // The verdict holds from the START of the sync: a slow sync cannot
         // stretch the window in which a stale verdict lets writes through.
         let started = WitnessGate::now_ms();
+        // A failed save of the floors is tried again at every sync.
+        if self.save_error.lock().is_some() {
+            self.save();
+        }
         let result = self.sync_inner(cfg).await;
         match &result {
             Ok(()) => self.gate.synced_at(started),
@@ -2335,38 +2241,17 @@ mod tests {
     }
 
     #[test]
-    fn v1_is_imported_once_then_never_read() {
-        let keys = test_keys(&[K1], "coord");
-        let v1 = br#"{"version":1,"storages":{"local-disk":{"releases":{"mode":"aes256-gcm-proxy","key_id":"rel-a","kcv":"00","set_by":"node-old","set_at":1700000000000},"*":{"mode":"none","set_at":0}}}}"#;
-        let m = import_v1(v1, &keys).unwrap();
-        let p = m.raw(&rel()).unwrap();
-        assert_eq!(
-            (p.set_by.as_str(), p.set_at),
-            ("node-old", 1_700_000_000_000)
-        );
-        assert_eq!(
-            p.intent,
-            WriteEncryption {
-                mode: "aes256-gcm-proxy".into(),
-                key_id: Some("rel-a".into()),
-                kcv: Some("00".into())
-            }
-        );
-        assert_eq!(m.raw(&star()).unwrap().set_at, 1, "at least 1");
-        for s in [rel(), star()] {
-            assert_eq!(
-                verdict_of(&m, &keys, &s, None),
-                EntryVerdict::Valid { primary: true }
-            );
-        }
-        // A v1 object is no v2 object: it never parses as one.
-        assert!(parse_manifest(v1).is_err());
-        // The v2 object that the import wrote parses back.
-        assert_eq!(parse_manifest(&serde_json::to_vec(&m).unwrap()).unwrap(), m);
-        // The object names: v1 is read only by the import.
+    fn the_v1_object_is_never_read() {
         let src = include_str!("encryption_witness.rs");
         let prod = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
-        assert_eq!(prod.matches("fetch_capped(V1_KEY)").count(), 1);
+        let code: String = prod
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for word in ["intent.json", "import_v1", "V1_KEY"] {
+            assert!(!code.contains(word), "the witness has no v1 import: {word}");
+        }
     }
 
     #[test]
@@ -2543,7 +2428,6 @@ mod tests {
         let keys = WitnessKeys::new(&db, "coord-a");
         let mut state = NodeState {
             coordination_bucket: "coord-a".into(),
-            v2_seen: true,
             manifest: Manifest::default(),
             floors: Floors::default(),
         };
@@ -2563,16 +2447,41 @@ mod tests {
                 &db,
             );
             let judged = w.judged();
-            let seen = w.state.lock().v2_seen;
-            (format!("{:?}", judged.standing(&rel())), seen)
+            format!("{:?}", judged.standing(&rel()))
         };
-        assert_eq!(boot("coord-a"), ("Bad(RolledBack)".to_string(), true));
-        assert_eq!(
-            boot("coord-b"),
-            ("Absent".to_string(), false),
-            "another bucket: empty state"
-        );
+        assert_eq!(boot("coord-a"), "Bad(RolledBack)");
+        assert_eq!(boot("coord-b"), "Absent", "another bucket: empty state");
         let _ = keys;
+    }
+
+    #[test]
+    fn a_failed_save_of_the_floors_is_in_the_status_and_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("not-yet");
+        let db = ConfigDbKeys::primary_only(K1);
+        let cfg = with_key();
+        let w = EncryptionWitness::new(
+            None,
+            "coord".into(),
+            "node".into(),
+            std::time::Duration::from_secs(30),
+            Arc::new(WitnessGate::default()),
+            &cfg,
+            Some(&missing),
+            &db,
+        );
+        w.save();
+        w.judge(&cfg);
+        let shown = w.status().state_error.expect("the save failed");
+        assert!(shown.contains(MANIFEST_CACHE_FILE), "{shown}");
+        assert!(serde_json::to_string(&w.status())
+            .unwrap()
+            .contains("state_error"));
+        std::fs::create_dir(&missing).unwrap();
+        w.save();
+        w.judge(&cfg);
+        assert_eq!(w.status().state_error, None, "the retry worked");
+        assert!(missing.join(MANIFEST_CACHE_FILE).exists());
     }
 
     #[test]

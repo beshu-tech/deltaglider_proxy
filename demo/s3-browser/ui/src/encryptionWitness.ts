@@ -59,6 +59,8 @@ export interface WitnessStatus {
   error?: string;
   /** Entries that verify only with DGP_CONFIG_DB_KEY_PREVIOUS: the previous key must stay while it is above 0. */
   previous_key_entries?: number;
+  /** The node cannot save its floor file: a restart forgets the floors. Retried at each check. */
+  state_error?: string;
 }
 
 /** The part of the config that decides where a bucket is stored. */

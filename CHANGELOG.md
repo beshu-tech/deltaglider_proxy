@@ -16,7 +16,7 @@ Read these before you start the new binary. The details of each break are in the
 8. **Update the webhook receivers of event delivery.** The body is now `deltaglider.event.v2` and holds no delivery state; a receiver that checks the schema id, or reads `attempts`, `status` or `last_error`, must change.
 9. **Change the scripts that trace requests or follow the log stream.** `authenticated` (trace body, query and `admission trace --authenticated`) is gone and an unknown trace field answers `400`; the stream event `lagged` is now `gap`; a validate of a change that leaves the proxy without authentication answers `422`.
 10. **Let the credentials of the `config_sync_bucket` list the bucket.** Pauses and kills of rules now travel through it below `_dgp/control/`. An instance that cannot list the bucket starts no replication or lifecycle rule.
-11. **After the upgrade of every instance, delete `_dgp/encryption/intent.json` in the sync bucket.** The encryption witness entries are signed now and live in `_dgp/encryption/intent-v2.json`. The first start imports the old object once. See [How to upgrade](docs/product/how-to/upgrade.md#the-encryption-witness-is-signed-next-release).
+11. **After the upgrade of every instance, check the witness status of each one, then delete `_dgp/encryption/intent.json` in the sync bucket.** The encryption witness entries are signed now and live in `_dgp/encryption/intent-v2.json`. The new release never reads the old object: an instance with no saved state writes its own config as the entries. Before a rollback, delete the old object, and after the next upgrade run `witness publish` for each storage that changed. See [How to upgrade](docs/product/how-to/upgrade.md#the-encryption-witness-is-signed-next-release).
 
 ### Breaking changes
 
@@ -67,7 +67,7 @@ Each item names the replacement. The sections below have the details.
 - `GET /_/api/admin/logs` and `/logs/stream` with a `level` that is not a level name were accepted and ignored → `400`.
 - `GET /_/api/admin/audit` also answers `login_failed`, `replay_rejected`, `public_read` and the refusals of S3 requests (each S3 event is `traffic`, whoever signed it); a script that counts the entries must expect them. Every entry has `class` (`record` or `traffic`), and an entry can carry an `extra` object. `limit` goes up to the size of both rings (twice `DGP_AUDIT_RING_SIZE`).
 - `GET /_/api/admin/logs` answers `boot_id`, and `GET /_/api/admin/logs/stream` sends the event `hello` first on every connection; a script that reads the first event of the stream as a log line must skip it. A replay sends at most the newest 2000 matching lines.
-- `GET /_/api/admin/encryption-witness`: each mismatch has `reason` (`differs`, `unauthenticated`, `rolled_back`); `published` and `set_by` are there only for `differs` and an entry that verified (a script that reads `published` of every mismatch must check for it); the answer has `previous_key_entries`.
+- `GET /_/api/admin/encryption-witness`: each mismatch has `reason` (`differs`, `unauthenticated`, `rolled_back`); `published` and `set_by` are there only for `differs` and an entry that verified (a script that reads `published` of every mismatch must check for it); the answer has `previous_key_entries`, and `state_error` while the node cannot save its floor file (`encryption-witness.json`).
 
 **Log output**
 
