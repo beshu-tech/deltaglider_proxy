@@ -172,6 +172,52 @@ pub struct JobPlane {
     pub peers: Option<Arc<crate::coordination::PeerControl>>,
 }
 
+#[cfg(test)]
+impl AdminState {
+    /// An admin state over a filesystem engine in `dir`: no config DB, no jobs
+    /// DB, no external auth, open access. For a test that calls a handler.
+    pub(crate) async fn for_tests(dir: &std::path::Path) -> Arc<Self> {
+        let cfg = crate::config::Config::from_yaml_str(&format!(
+            "storage:\n  filesystem: {}\n",
+            dir.display()
+        ))
+        .unwrap();
+        let engine = crate::deltaglider::DynEngine::new(&cfg, None)
+            .await
+            .unwrap();
+        let (_layer, log_reload) = tracing_subscriber::reload::Layer::<
+            EnvFilter,
+            tracing_subscriber::Registry,
+        >::new(EnvFilter::new("off"));
+        let rate_limiter = RateLimiter::from_tuning(&cfg.tuning);
+        Arc::new(Self {
+            password_hash: RwLock::new(String::new()),
+            sessions: Arc::new(SessionStore::new()),
+            config_file_path: None,
+            log_reload,
+            s3_state: AppState::for_tests(engine),
+            iam_state: Arc::new(arc_swap::ArcSwap::from_pointee(
+                crate::iam::IamState::Disabled,
+            )),
+            config_db: None,
+            jobs_db: None,
+            rate_limiter,
+            config_sync: None,
+            config_db_mismatch: false,
+            external_auth: None,
+            public_prefix_snapshot: Arc::new(arc_swap::ArcSwap::from_pointee(
+                crate::bucket_policy::PublicPrefixSnapshot::from_config(&cfg.buckets),
+            )),
+            admission_chain: crate::admission::build_shared_chain_from_parts(
+                &Default::default(),
+                &[],
+            ),
+            job_plane: None,
+            config: cfg.into_shared(),
+        })
+    }
+}
+
 impl AdminState {
     /// The gate on the IAM index for the admin surface
     /// ([`crate::coordination::CoordinationStatus::credential_view`]): a

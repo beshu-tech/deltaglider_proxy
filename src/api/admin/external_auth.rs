@@ -1558,6 +1558,72 @@ mod tests {
     use axum::http::HeaderMap;
 
     #[test]
+    fn added_groups_are_the_merged_groups_the_user_did_not_hold() {
+        assert_eq!(super::added_groups(&[1, 2], &[1, 2, 3, 4]), vec![3, 4]);
+        assert_eq!(super::added_groups(&[1, 2], &[2, 1]), Vec::<i64>::new());
+        assert_eq!(super::added_groups(&[], &[7]), vec![7]);
+    }
+
+    #[test]
+    fn mapped_member_lines_name_each_user_and_group() {
+        let db = crate::config_db::ConfigDb::in_memory("test").unwrap();
+        let alice = db.create_user("alice", "AK1", "s1", true, &[]).unwrap();
+        let bob = db.create_user("bob", "AK2", "s2", true, &[]).unwrap();
+        let eng = db.create_group("Engineering", "", &[]).unwrap();
+        let ops = db.create_group("Ops", "", &[]).unwrap();
+        let lines = super::mapped_member_lines(
+            &db,
+            &[(alice.id, vec![eng.id, ops.id]), (bob.id, vec![eng.id])],
+        );
+        let line = |user: &str, uid: i64, group: &str, gid: i64| {
+            (
+                "add_member",
+                format!("user {user} (id {uid}) to group {group} (id {gid})"),
+            )
+        };
+        assert_eq!(
+            lines,
+            vec![
+                line("alice", alice.id, "Engineering", eng.id),
+                line("bob", bob.id, "Engineering", eng.id),
+                line("alice", alice.id, "Ops", ops.id),
+            ]
+        );
+        assert!(super::mapped_member_lines(&db, &[]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_callback_shows_the_error_page_of_a_provider_refusal() {
+        use axum::response::IntoResponse;
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::api::admin::AdminState::for_tests(dir.path()).await;
+        let query = super::OAuthCallbackQuery {
+            code: None,
+            state: None,
+            error: Some("access_denied".into()),
+            error_description: Some("the user said no".into()),
+        };
+        let response = super::oauth_callback(
+            axum::extract::State(state),
+            crate::api::admin::extract::PeerInfo(None),
+            crate::api::admin::extract::AdminQuery(query),
+            HeaderMap::new(),
+        )
+        .await
+        .into_response();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(status.is_success(), "{status}");
+        assert!(
+            body.contains("Authentication Failed") && body.contains("access_denied"),
+            "{body}"
+        );
+    }
+
+    #[test]
     fn an_unmatched_external_login_is_traffic_with_the_email() {
         use crate::audit::{audit_log, recent_audit, ring_limit, AuditClass};
         let h = HeaderMap::new();
