@@ -22,8 +22,9 @@ npm run dev                    # dev server on :5173, proxies /api to :9001
 # Merge gate (see `.github/workflows/ci.yml`): `cargo test --lib`, curated
 # integration batches, delta/memory, frontend lint/tsc/knip,
 # vitest unit + component tests, E2E smoke — not a single `cargo test --all`.
-scripts/gate.sh                              # the CI gate locally: same steps, same scripts/ci-checks.sh, same change scope
-GATE_SCOPE=all scripts/gate.sh               # everything, as a push to main runs it
+scripts/gate.sh --fast [--filter <mod>]      # between fix rounds: only what the changed files need (docs/scripts: shell checks; Rust: fmt + lib tests)
+scripts/gate.sh --full                       # ONCE before a push: the CI merge gate locally (ci-checks.sh, same change scope; GATE_SCOPE=all = a push to main)
+scripts/gate.sh --full --dry-run             # print the plan; --with-qa adds scripts/qa-e2e.sh; --integration <f> / --ui-filter <f> target --fast
 cargo test --lib --locked
 ./scripts/check-integration-tests-in-ci.sh   # every tests/*.rs appears in ci.yml
 cargo test --test all -- delta_test::        # one integration-test file (all live in tests/all.rs)
@@ -44,6 +45,14 @@ cargo bench --bench codec    # criterion harness for delta encode/decode hot pat
 # Docker (multi-stage: UI build → Rust build → slim runtime)
 docker build -t deltaglider-proxy .
 ```
+
+### Gate and guard discipline
+
+- Run `--fast` between rounds and `--full` once before the push. Never clear a red `--full` with a rerun: read its log.
+- Enforce an invariant with the type system first: a private constructor or field, module visibility, or a witness type (`Admitted`, `ObjectWriteGuard`). A caller then cannot skip it.
+- A text or token scan in `src/guards/` is the fallback. Keep it simple: one pattern, one allowed-files list.
+- Do not spend review rounds on adversarial spellings of the scanned code (`concat!`, `r#` names, macro tricks). If a spelling can bypass the scan, move the rule into a type.
+- Do not widen a branch under review with an old, unrelated bug. Record it in an issue or a follow-up commit.
 
 ## Documentation (Diátaxis)
 
