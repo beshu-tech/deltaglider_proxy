@@ -1924,7 +1924,7 @@ impl MultipartStore {
         total
     }
 
-    /// Remove every unfinished upload ([`removable`]): the same test as the
+    /// Remove every unfinished upload (`removable`): the same test as the
     /// count, judged under the `uploads` write lock and the `admitted` lock
     /// at the moment of removal. The caller sends no id list.
     pub fn remove_unfinished(&self) -> Unfinished {
