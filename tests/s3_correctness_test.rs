@@ -663,7 +663,13 @@ async fn test_zero_byte_managed_object_emits_content_length_zero() {
     let url = format!("{}/{}/empty.bin", server.endpoint(), server.bucket());
 
     // PUT a zero-byte object.
-    let resp = http.put(&url).body(b"".to_vec()).send().await.unwrap();
+    let resp = http
+        .put(&url)
+        .header("content-length", "0")
+        .body(b"".to_vec())
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status().as_u16(), 200);
 
     // HEAD must report Content-Length: 0.

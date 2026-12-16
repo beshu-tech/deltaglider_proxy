@@ -1134,8 +1134,8 @@ admission:
         .unwrap();
     let status = r.status();
     let body = r.text().await.unwrap();
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("<Code>InvalidArgument</Code>"), "{body}");
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
+    assert!(body.contains("<Code>NotImplemented</Code>"), "{body}");
 }
 
 // ═══════════════════════════════════════════════════
