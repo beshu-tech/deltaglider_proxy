@@ -1,4 +1,5 @@
 import { useColors, useTheme } from '../ThemeContext';
+import { DOCS_TEXT, groupStart } from '../docsView';
 import { themedShotSrc } from '../docsMarkdown';
 import type { DocsBundle, DocGroup } from '../docsBundle';
 import Lightbox from './Lightbox';
@@ -81,16 +82,14 @@ export default function DocsLanding({ bundle, onSelectDoc }: Props) {
           maxWidth: 640,
           margin: '12px auto 0',
         }}>
-          An S3-compatible proxy that transparently delta-compresses versioned
-          binaries, routes buckets across multiple storage backends, and
-          handles authentication via SigV4 or OAuth.{' '}
+          {DOCS_TEXT.hero}{' '}
           {faqDoc && (
             <a
               onClick={(e) => { e.preventDefault(); onSelectDoc(faqDoc.id); }}
               href="#"
               style={{ color: colors.ACCENT_BLUE, cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 3 }}
             >
-              What problem does this solve?
+              {DOCS_TEXT.faqLink}
             </a>
           )}
         </div>
@@ -143,7 +142,7 @@ export default function DocsLanding({ bundle, onSelectDoc }: Props) {
               {GROUP_TAGLINE[group as DocGroup]}
             </div>
             {/* The landing page is itself the README; never offer it as a start. */}
-            {(sidebarHidden ? docs : docs.filter((d) => d.id !== 'readme').slice(0, 1)).map((d) => (
+            {(sidebarHidden ? docs : [groupStart(docs)].flatMap((d) => d ?? [])).map((d) => (
               <button
                 key={d.id}
                 type="button"
@@ -174,7 +173,7 @@ export default function DocsLanding({ bundle, onSelectDoc }: Props) {
         color: colors.TEXT_FAINT,
         fontFamily: 'var(--font-mono)',
       }}>
-        Built with Rust + React. Embedded in the binary.
+        {DOCS_TEXT.footer}
       </div>
     </div>
   );

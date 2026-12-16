@@ -6,10 +6,11 @@ import type { S3Browser } from '../useS3Browser';
 import type { BrowserCapabilities } from '../browserCapabilities';
 import type { WhoamiResponse } from '../adminApi/whoami';
 import type { BrowserRow, SortColumn } from '../browserNav';
-import { buildBrowserUrl, buildViewUrl, type BrowserLocation } from '../urlState';
+import { buildBrowserUrl, type BrowserLocation } from '../urlState';
 import { parseSort, toBrowseUrl, toObjectsUrl, withObjectsSort } from '../objectsUrl';
 import { rememberInterface } from '../nextUi';
 import { SETTINGS_HOME, settingsHref, switcherViews } from './settingsNav';
+import { docHref } from './docsView';
 import { getCredentials } from '../s3client';
 import { deleteJobMessage } from '../bulkDelete';
 import { bulkProgressPercent, bulkProgressText } from '../bulkBatches';
@@ -703,7 +704,7 @@ export default function ObjectsPage({
       ...(caps.canAdmin ? [{ id: 'settings', label: 'Settings', href: SETTINGS_HOME }] : []),
       { id: 'goto', label: 'Go To…', onAction: openGoTo },
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
-      { id: 'help', label: 'Help', href: buildViewUrl('docs') },
+      { id: 'help', label: 'Help', href: docHref() },
       {
         id: 'classic',
         label: 'Use Classic Interface',

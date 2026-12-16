@@ -1,21 +1,27 @@
 import type { ComponentProps } from 'react';
-import { useColors } from '../ThemeContext';
-import { AdminGateScreen } from '../components/admin/AdminGateScreen';
 import { useAdminGate } from '../components/admin/useAdminGate';
+import { AdminAccessDenied, AdminLogin, AdminMissing, GateLoading } from '../next/GateScreens';
+import type { AdminTarget } from '../next/settingsNav';
 import SettingsPage from '../next/SettingsPage';
 
-type Props = ComponentProps<typeof SettingsPage> & { onBack: () => void };
+type Props = Omit<ComponentProps<typeof SettingsPage>, 'route'> & { target: AdminTarget; onBack: () => void };
 
-/** The new Settings screen behind the classic admin sign-in. */
-export default function GatedSettingsScreen({ onBack, ...props }: Props) {
+/** The Settings screen behind the admin sign-in, all in the new interface's kit. */
+export default function GatedSettingsScreen({ target, onBack, ...props }: Props) {
   const gate = useAdminGate('next');
-  const colors = useColors();
-  if (!gate.authed || gate.checkingSession) {
+  if (gate.checkingSession) return <GateLoading label="Checking your session" />;
+  if (gate.accessDenied) return <AdminAccessDenied onBack={onBack} />;
+  if (!gate.authed) {
     return (
-      <div style={{ display: 'flex', minHeight: '100vh', background: colors.BG_BASE }}>
-        <AdminGateScreen gate={gate} onBack={onBack} />
-      </div>
+      <AdminLogin
+        externalProviders={gate.externalProviders}
+        s3BrowserSessionOnly={gate.s3BrowserSessionOnly}
+        initialError={gate.loginError}
+        onAuthed={() => gate.setAuthed(true)}
+        onBack={onBack}
+      />
     );
   }
-  return <SettingsPage {...props} />;
+  if (target.kind === 'missing') return <AdminMissing path={target.path} nearest={target.nearest} />;
+  return <SettingsPage {...props} route={target.route} />;
 }

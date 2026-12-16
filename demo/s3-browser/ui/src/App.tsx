@@ -7,13 +7,16 @@ import { bucketWritesBlocked } from './maintenanceStatus';
 import Sidebar from './components/Sidebar';
 import InspectorPanel from './components/InspectorPanel';
 import ReloginModal from './components/ReloginModal';
+import { adminTarget, carryQuery, SETTINGS_HOME } from './next/settingsNav';
+import { docHref } from './next/docsView';
 import FilePreview from './components/FilePreview';
 import DropZone from './components/DropZone';
-import ConnectPage, { type ConnectOutcome } from './components/ConnectPage';
+import ConnectPage from './components/ConnectPage';
+import type { ConnectOutcome } from './hooks/useConnect';
 import FileBrowserSessionTip from './components/FileBrowserSessionTip';
 import AccountMenu from './components/AccountMenu';
 import ShortcutsHelp from './components/ShortcutsHelp';
-import { AdminScreen, DocsScreen, NextFrameScreen, ObjectsScreen, SettingsScreen, ShortcutsDialog } from './screens/LazyScreens';
+import { AdminScreen, DocsScreen, NextDocsScreen, NextFrameScreen, NextGateLoading, NextRelogin, NextSignIn, ObjectsScreen, SettingsScreen, ShortcutsDialog } from './screens/LazyScreens';
 import UploadScreen from './screens/UploadScreen';
 import BrowserScreen from './screens/BrowserScreen';
 import MissingBucketScreen from './screens/MissingBucketScreen';
@@ -33,7 +36,7 @@ import { canRequestPrefixUsageScan, canUse, writablePrefixesForBucket } from './
 import { useUrlRouter } from './useUrlRouter';
 import { buildViewUrl, buildBrowserUrl, type View } from './urlState';
 import { parseSort, toObjectsUrl } from './objectsUrl';
-import { arriveOnMigratedScreen, isNextSearch, settingsItemName, settingsRoute, withNextFlag } from './nextUi';
+import { arriveOnMigratedScreen, isNextSearch, settingsItemName, withNextFlag } from './nextUi';
 import { writeStorage } from './safeStorage';
 import { pageTitle } from './pageTitle';
 import { headerForPath } from './components/adminNavigation';
@@ -41,6 +44,8 @@ import { identitySummary } from './identitySummary';
 import { useNextUploads } from './next/useNextUploads';
 
 const { useBreakpoint } = Grid;
+
+const SESSION_EXPIRED_TEXT = 'Your session expired. Sign in again to continue.';
 
 /** Full-screen views hide the main sidebar and TopBar */
 const FULLSCREEN_VIEWS: Set<View> = new Set(['admin', 'docs']);
@@ -51,12 +56,15 @@ export default function App() {
   const { view, subPath, browser, navigate, search } = useUrlRouter();
   // Stable "go back to browser" callback: a fresh arrow per render would
   // propagate to every admin panel and re-render them all.
-  const navigateToBrowse = useCallback(() => navigate(buildViewUrl('browser')), [navigate]);
-  // The opt-in interface (src/next/): a migrated screen's URL plus ?ui=next.
+  // The opt-in interface (src/next/): a screen's URL plus ?ui=next.
   const nextFlag = isNextSearch(search);
-  const objectsView = view === 'browser' && nextFlag;
-  const migratedSettings = view === 'admin' ? settingsRoute(subPath) : null;
-  const onMigratedScreen = view === 'browser' || migratedSettings !== null;
+  const navigateToBrowse = useCallback(
+    () => navigate(nextFlag ? toObjectsUrl(buildViewUrl('browser')) : buildViewUrl('browser')),
+    [navigate, nextFlag],
+  );
+  // An upload address on the new interface is the Objects screen: it uploads there.
+  const objectsView = (view === 'browser' || view === 'upload') && nextFlag;
+  const target = useMemo(() => (view === 'admin' ? adminTarget(subPath) : null), [view, subPath]);
   // The browser hooks build classic URLs: on the Objects screen they keep its flag and sort.
   const browserNavigate = useCallback(
     (url: string, opts?: { replace?: boolean }) =>
@@ -65,14 +73,6 @@ export default function App() {
         : navigate(url, opts),
     [navigate],
   );
-  // The classic interface stays the default; a user who chose the new one
-  // (its URL, or its main menu) is sent there from every migrated screen.
-  useEffect(() => {
-    if (!onMigratedScreen) return;
-    if (arriveOnMigratedScreen(search)) {
-      navigate(view === 'browser' ? toObjectsUrl(buildBrowserUrl(browser)) : withNextFlag(window.location.pathname + window.location.search), { replace: true });
-    }
-  }, [onMigratedScreen, view, browser, navigate, search]);
   const [siderOpen, setSiderOpen] = useState(false);
   const [needsConnect, setNeedsConnect] = useState(true); // start true, resolved in useEffect
   const [sessionLoading, setSessionLoading] = useState(true);
@@ -100,6 +100,9 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // The new interface's uploads live here: a switch to Settings and back keeps them.
   const nextUploads = useNextUploads();
+  // Said on the new interface's screens: why the sign-in screen is back, and what a sign-in could not save.
+  const [signInNotice, setSignInNotice] = useState<string | null>(null);
+  const [toastNotice, setToastNotice] = useState<{ id: number; title: string } | null>(null);
   const showShortcuts = useCallback(() => setShortcutsOpen(true), []);
 
   /** Any valid session cookie (administrator sign-in or access-key file browser). */
@@ -112,6 +115,21 @@ export default function App() {
   // Fall back to the s3client module state during the brief window before the
   // first bucket is chosen / synced.
   const activeBucket = browser.bucket || getBucket();
+  // The classic interface stays the default; a user who chose the new one (its URL, or its
+  // main menu) is sent there from every screen. The address of an old admin page becomes its page.
+  useEffect(() => {
+    if (arriveOnMigratedScreen(search)) {
+      const here = window.location.pathname + window.location.search;
+      if (view === 'browser') navigate(toObjectsUrl(buildBrowserUrl(browser)), { replace: true });
+      else if (view === 'upload') navigate(toObjectsUrl(buildBrowserUrl({ bucket: activeBucket })), { replace: true });
+      else if (target?.kind === 'page' && target.canonical) navigate(carryQuery(target.canonical, search), { replace: true });
+      else navigate(withNextFlag(here), { replace: true });
+    } else if (nextFlag && view === 'upload') {
+      navigate(toObjectsUrl(buildBrowserUrl({ bucket: activeBucket })), { replace: true });
+    } else if (nextFlag && target?.kind === 'page' && target.canonical) {
+      navigate(carryQuery(target.canonical, search), { replace: true });
+    }
+  }, [view, browser, navigate, search, nextFlag, target, activeBucket]);
   // Maintenance (re-encryption) status for the active bucket. Polls fast
   // while a job runs; the banner self-dismisses on completion. Reads keep
   // working — only write affordances are disabled below.
@@ -157,8 +175,8 @@ export default function App() {
   // App-wide shortcuts: ⌘/Ctrl+, → Settings, ⌘/Ctrl+/ → Docs, ? → help.
   // Disabled on the connect/login screen so we don't hijack keys there.
   useGlobalShortcuts({
-    onSettings: () => navigate(buildViewUrl('admin')),
-    onDocs: () => navigate(buildViewUrl('docs')),
+    onSettings: () => navigate(nextFlag ? SETTINGS_HOME : buildViewUrl('admin')),
+    onDocs: () => navigate(nextFlag ? docHref() : buildViewUrl('docs')),
     onHelp: showShortcuts,
     enabled: !needsConnect,
   });
@@ -201,6 +219,8 @@ export default function App() {
   // checkSession round-trip. refreshSessionGate() still runs as the authoritative
   // reconcile — the optimistic set just avoids a flash of wrong capabilities.
   const onConnectComplete = useCallback((outcome: ConnectOutcome) => {
+    setSignInNotice(null);
+    if (outcome.warning) setToastNotice({ id: Date.now(), title: outcome.warning });
     setSessionCaps(
       deriveSessionCapabilities({ valid: true, admin_gui: outcome.kind === 'admin' }),
     );
@@ -301,11 +321,11 @@ export default function App() {
   // Tab title follows the view, the bucket and the admin page. Keep the
   // unsaved-edits "● " marker that useDirtyGlobalIndicators owns.
   useEffect(() => {
-    const route = view === 'admin' ? settingsRoute(subPath) : null;
+    const route = target?.kind === 'page' ? target.route : null;
     const label = view === 'admin' ? ((route && settingsItemName(route)) ?? headerForPath(subPath)?.title) : undefined;
     const marker = document.title.startsWith('● ') ? '● ' : '';
     document.title = marker + pageTitle(view, activeBucket, label);
-  }, [view, activeBucket, subPath]);
+  }, [view, activeBucket, subPath, target]);
 
   // Focus management: move focus to main content area on view change
   useEffect(() => {
@@ -364,7 +384,8 @@ export default function App() {
   // An admin request answered 401 (or "admin session required"): the session
   // is gone on the server, so go back to the sign-in screen and say why.
   const handleSessionExpired = () => {
-    message.warning('Your session expired. Sign in again to continue.');
+    if (nextFlag) setSignInNotice(SESSION_EXPIRED_TEXT);
+    else message.warning(SESSION_EXPIRED_TEXT);
     void handleLogout();
   };
   sessionExpiredRef.current = handleSessionExpired;
@@ -472,6 +493,7 @@ export default function App() {
   const navValue = useMemo(() => ({ navigate, subPath }), [navigate, subPath]);
 
   if (sessionLoading) {
+    if (nextFlag) return <NextGateLoading label="Restoring the session" />;
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
         <Spin size="large" description="Restoring session..." />
@@ -480,6 +502,7 @@ export default function App() {
   }
 
   if (needsConnect) {
+    if (nextFlag) return <NextSignIn onConnect={onConnectComplete} showError={hasCredentials()} notice={signInNotice ?? undefined} />;
     return (
       <ConnectPage
         onConnect={onConnectComplete}
@@ -488,13 +511,13 @@ export default function App() {
     );
   }
 
-  // The new interface: one frame around both of its screens, so a switch keeps its toast region.
-  const nextScreen = objectsView ? 'objects' : migratedSettings && nextFlag && canAdmin ? 'settings' : null;
+  // The new interface: one frame around its screens, so a switch keeps its toast region.
+  const nextScreen = objectsView ? 'objects' : nextFlag && target ? 'settings' : nextFlag && view === 'docs' ? 'docs' : null;
   if (nextScreen) {
     return (
       <NavigationContext.Provider value={navValue}>
-        <NextFrameScreen uploads={nextUploads} navigate={navigate} canAdmin={canAdmin} adminSession={hasAdminSession} includeOrigins={sessionCaps.canLoadBucketOrigins}>
-          {nextScreen === 'objects' || !migratedSettings ? (
+        <NextFrameScreen uploads={nextUploads} navigate={navigate} canAdmin={canAdmin} adminSession={hasAdminSession} includeOrigins={sessionCaps.canLoadBucketOrigins} notice={toastNotice ?? undefined}>
+          {nextScreen === 'objects' && (
             <ObjectsScreen
               bucket={browser.bucket}
               search={search}
@@ -514,10 +537,10 @@ export default function App() {
               onSessionExpired={handleSessionExpired}
               onSignIn={signInAgain}
             />
-          ) : (
-            // Settings on the new interface: the admin sign-in gate is the classic one.
+          )}
+          {nextScreen === 'settings' && target && (
             <SettingsScreen
-              route={migratedSettings}
+              target={target}
               search={search}
               version={identity?.version}
               navigate={navigate}
@@ -527,8 +550,17 @@ export default function App() {
               onBack={navigateToBrowse}
             />
           )}
+          {nextScreen === 'docs' && (
+            <NextDocsScreen
+              docId={subPath || undefined}
+              navigate={navigate}
+              canAdmin={canAdmin}
+              onShowShortcuts={showShortcuts}
+              onLogout={hasSessionToEnd(identity?.mode, hasAdminSession) ? handleLogout : undefined}
+            />
+          )}
         </NextFrameScreen>
-        {hasAdminSession && <ReloginModal />}
+        {hasAdminSession && <NextRelogin />}
         {shortcutsOpen && <ShortcutsDialog screen={nextScreen} onClose={() => setShortcutsOpen(false)} />}
       </NavigationContext.Provider>
     );

@@ -19,7 +19,7 @@ import type { NextUploads } from './useNextUploads';
  * What every screen of the new interface shares, mounted once around them: the toast
  * region, so a result that ends on any screen shows once, and Go To… with its keys.
  */
-export default function NextFrame({ uploads, navigate, canAdmin = false, adminSession = false, includeOrigins = false, children }: {
+export default function NextFrame({ uploads, navigate, canAdmin = false, adminSession = false, includeOrigins = false, notice, children }: {
   /** The upload queue App owns. */
   uploads?: NextUploads;
   /** The app router's navigate (full URLs). */
@@ -30,6 +30,8 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
   adminSession?: boolean;
   /** The bucket listing asks for origins (the same request as the sidebar's). */
   includeOrigins?: boolean;
+  /** A message from App (a sign-in that could not save its keys): one toast for each new `id`. */
+  notice?: { id: number; title: string };
   children: ReactNode;
 }) {
   const [goTo, setGoTo] = useState(false);
@@ -54,6 +56,7 @@ export default function NextFrame({ uploads, navigate, canAdmin = false, adminSe
   return (
     <ToastProvider>
       <BatchToasts uploads={uploads} navigate={navigate} arrived={arrived} />
+      <NoticeToast notice={notice} />
       <FrameContext.Provider value={frame}>{children}</FrameContext.Provider>
       {goTo && (
         <RouterProvider navigate={(to: string) => navigate(to)}>
@@ -87,5 +90,17 @@ function BatchToasts({ uploads, navigate, arrived }: { uploads?: NextUploads; na
       return false;
     });
   }, [queue, batches]);
+  return null;
+}
+
+/** One toast for each new notice of App. */
+function NoticeToast({ notice }: { notice?: { id: number; title: string } }) {
+  const toast = useToast();
+  const shown = useRef<number | null>(null);
+  useEffect(() => {
+    if (!notice || shown.current === notice.id) return;
+    shown.current = notice.id;
+    toast({ title: notice.title });
+  }, [notice, toast]);
   return null;
 }

@@ -1,26 +1,9 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { Input } from 'antd';
 import { SearchOutlined, CloseCircleFilled } from '@ant-design/icons';
-import MiniSearch from 'minisearch';
 import type { DocEntry } from '../docsBundle';
 import { useColors } from '../ThemeContext';
-import { docSearchSnippet, docSearchText } from '../docSearchText';
-
-interface SearchResult {
-  docId: string;
-  title: string;
-  group: string;
-  snippet: string;
-  score: number;
-}
-
-/** Extract h2/h3 headings as searchable text */
-function extractHeadingText(md: string): string {
-  return md.split('\n')
-    .filter(l => /^#{2,3}\s/.test(l))
-    .map(l => l.replace(/^#+\s+/, ''))
-    .join(' ');
-}
+import { buildDocIndex, searchDocs, type DocHit } from '../docSearchIndex';
 
 interface Props {
   docs: readonly DocEntry[];
@@ -33,43 +16,9 @@ export default function DocSearch({ docs, onSelect }: Props) {
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Build search index lazily (once)
-  const searchIndex = useMemo(() => {
-    const index = new MiniSearch<{ id: string; title: string; headings: string; body: string }>({
-      fields: ['title', 'headings', 'body'],
-      storeFields: ['title'],
-      searchOptions: {
-        boost: { title: 10, headings: 5, body: 1 },
-        fuzzy: 0.2,
-        prefix: true,
-      },
-    });
-
-    index.addAll(docs.map(d => ({
-      id: d.id,
-      title: d.title,
-      headings: extractHeadingText(d.content),
-      body: docSearchText(d.content),
-    })));
-    return index;
-  }, [docs]);
-
-  // Search results
-  const results: SearchResult[] = useMemo(() => {
-    if (!query.trim()) return [];
-    const raw = searchIndex.search(query, { combineWith: 'AND' });
-    return raw.slice(0, 8).map(r => {
-      const doc = docs.find(d => d.id === r.id)!;
-      const bodyText = docSearchText(doc.content);
-      return {
-        docId: r.id,
-        title: doc.title,
-        group: doc.group,
-        snippet: docSearchSnippet(bodyText, query),
-        score: r.score,
-      };
-    });
-  }, [query, searchIndex, docs]);
+  // Build the search index lazily (once)
+  const searchIndex = useMemo(() => buildDocIndex(docs), [docs]);
+  const results: DocHit[] = useMemo(() => searchDocs(searchIndex, docs, query), [query, searchIndex, docs]);
 
   // Cmd+K / Ctrl+K shortcut
   useEffect(() => {

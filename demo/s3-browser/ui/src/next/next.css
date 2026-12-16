@@ -482,3 +482,84 @@
     flex-basis: 100%;
   }
 }
+
+/* A screen with no frame (sign-in, Settings gates, a missing page): one column in the middle of the window. */
+.next-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100dvh;
+  padding: 24px 16px;
+  box-sizing: border-box;
+  background: var(--kit-bg);
+  color: var(--kit-text);
+  font-family: var(--kit-font);
+}
+.next-gate__card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 440px;
+  min-width: 0;
+}
+
+/* The documentation viewer: the article and its headings in one clamped row; the article styles are in docs.css. */
+.next-docs {
+  padding-block-start: 24px;
+}
+.next-docs__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 32px;
+  width: 100%;
+  max-width: 1100px;
+  margin-inline: auto;
+}
+.next-docs__body {
+  flex: 1;
+  min-width: 0;
+}
+.next-docs__toc {
+  position: sticky;
+  top: 0;
+  flex: none;
+  width: 180px;
+  max-height: calc(100dvh - 120px);
+  overflow-y: auto;
+}
+.next-docs__toc-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--kit-text-muted);
+}
+.next-docs__index {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.next-docs__shots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.next-docs__shots img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: top left;
+  border: 1px solid var(--kit-border);
+  border-radius: var(--kit-radius-lg);
+}
+.next-docs__link {
+  color: var(--kit-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 768px) {
+  .next-docs__shots {
+    grid-template-columns: 1fr;
+  }
+}

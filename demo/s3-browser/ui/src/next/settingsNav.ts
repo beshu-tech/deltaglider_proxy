@@ -1,4 +1,5 @@
 // The Settings sidebar of the new interface, built from the admin IA (ADMIN_IA is the one source).
+import { isUnknownAdminPath, nearestAdminPath, resolveAdminPath } from '../adminPathRemap';
 import { ADMIN_IA, type SidebarEntry } from '../components/adminNavigation';
 import type { SwitcherView } from '../kit/Shell';
 import type { TreeGroup } from '../kit/SidebarTree';
@@ -61,4 +62,36 @@ export function settingsGroups(ia: typeof ADMIN_IA = ADMIN_IA): TreeGroup[] {
 export function leafCaption(path: string, ia: typeof ADMIN_IA = ADMIN_IA): string | undefined {
   const entry = ia.flatMap((g) => leaves(g.entries)).find((e) => e.path === path);
   return entry?.description?.replace(/\.$/, '');
+}
+
+/** What an admin sub-path opens in the new interface: a Settings page, or the page that says there is none. */
+export type AdminTarget =
+  | { kind: 'page'; route: SettingsRoute; canonical: string | null }
+  | { kind: 'missing'; path: string; nearest: { label: string; href: string } | null };
+
+const ADMIN_LEAVES = ADMIN_IA.flatMap((g) => leaves(g.entries)).map((e) => e.path);
+
+/** The target of an admin sub-path: a page, an old address (with its canonical URL), or a missing page. Pure. */
+export function adminTarget(subPath: string): AdminTarget {
+  const raw = subPath.replace(/^\/+|\/+$/g, '');
+  const direct = settingsRoute(raw);
+  if (direct) return { kind: 'page', route: direct, canonical: null };
+  const isLeaf = (p: string) => ADMIN_LEAVES.includes(p);
+  if (!isUnknownAdminPath(raw, isLeaf)) {
+    const route = settingsRoute(resolveAdminPath(raw, isLeaf));
+    if (route) return { kind: 'page', route, canonical: settingsHref(route) };
+  }
+  const leaf = nearestAdminPath(raw, ADMIN_LEAVES);
+  const route = settingsRoute(leaf);
+  const label = leaves(ADMIN_IA.flatMap((g) => g.entries)).find((e) => e.path === leaf)?.label;
+  return { kind: 'missing', path: raw, nearest: route && label ? { label, href: settingsHref(route) } : null };
+}
+
+/** `url` with the query of `search` (its filters, `rule`, `step`) but not the interface flag, which `url` has. */
+export function carryQuery(url: string, search: string): string {
+  const carried: Record<string, string> = {};
+  new URLSearchParams(search).forEach((value, name) => {
+    if (name !== 'ui') carried[name] = value;
+  });
+  return withParams(url, carried);
 }

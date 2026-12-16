@@ -7,7 +7,10 @@ export interface ShortcutGroup {
   rows: Array<{ keys: string[]; what: string }>;
 }
 
-export function shortcutGroups(screen: 'objects' | 'settings', mod: string): ShortcutGroup[] {
+/** The screens of the new interface that have shortcuts. */
+export type NextScreenName = 'objects' | 'settings' | 'docs';
+
+export function shortcutGroups(screen: NextScreenName, mod: string): ShortcutGroup[] {
   const general: ShortcutGroup = {
     title: 'General',
     rows: [
@@ -17,6 +20,7 @@ export function shortcutGroups(screen: 'objects' | 'settings', mod: string): Sho
       { keys: ['?'], what: 'Show Keyboard Shortcuts' },
     ],
   };
+  if (screen === 'docs') return [general];
   if (screen === 'settings') return [general, { title: 'Settings', rows: [{ keys: [mod, 'Z'], what: 'Undo the Last Removal' }] }];
   return [
     general,

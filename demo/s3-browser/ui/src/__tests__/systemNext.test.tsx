@@ -144,7 +144,7 @@ test('a session that is not an admin sees no System page and sends no admin requ
   http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: { name: 'dana', access_key_id: 'AKDANA', is_admin: false, permissions: [] } }));
   http.on('GET', '/_/api/admin/session', json({ valid: true, admin_gui: false }));
   renderWithQuery(
-    <GatedSettingsScreen route={{ page: 'system' }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
+    <GatedSettingsScreen target={{ kind: 'page', route: { page: 'system' }, canonical: null }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
   );
   expect(await screen.findByText('Access Denied')).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'System' })).toBeNull();

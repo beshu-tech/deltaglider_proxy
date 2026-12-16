@@ -69,6 +69,15 @@ test('src/next builds a classic admin URL only in settingsNav.ts, and every user
   expect(unmarked).toEqual([]);
 });
 
+// A view address built beside the two builders drops the interface flag: the user lands in the classic interface.
+test('src/next builds view addresses only in settingsNav.ts and docsView.ts, and links no other page', () => {
+  const files = readdirSync(NEXT).filter((f) => /\.tsx?$/.test(f));
+  const builds = files.filter((f) => !['settingsNav.ts', 'docsView.ts'].includes(f) && /buildViewUrl\(/.test(readFileSync(join(NEXT, f), 'utf8')));
+  expect(builds).toEqual([]);
+  const literal = files.filter((f) => /(?:href|to)[=:]\s*[{]?\s*['"`]\/_\/(?!api|screenshots)/.test(readFileSync(join(NEXT, f), 'utf8')));
+  expect(literal).toEqual([]);
+});
+
 // One focus ring per field: an input (HTML or react-aria) inside a drawn field leaves its ring to that field.
 test('every text input of src/kit and src/next is a field control or marks its ring as the parent one', () => {
   const off: string[] = [];

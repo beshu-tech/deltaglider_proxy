@@ -4,7 +4,7 @@ import '../kit/kit.css';
 import './next.css';
 import { BREAKPOINT } from '../components/shared-styles';
 import { useIsNarrow } from '../useIsNarrow';
-import { buildBrowserUrl, buildViewUrl } from '../urlState';
+import { buildBrowserUrl } from '../urlState';
 import { toObjectsUrl } from '../objectsUrl';
 import { classicAdminPath, rememberInterface, settingsLeaf, settingsPath, withoutNextFlag, type SettingsRoute } from '../nextUi';
 import { useIamMode } from '../queries/config';
@@ -37,6 +37,7 @@ import { LifecycleView, ReplicationView } from './RulesPage';
 import { GroupDetail, GroupsList } from './GroupsPage';
 import { UserDetail, UsersList, UsersSelectionBar, UsersSelectionTopBar } from './UsersPage';
 import { useOpenGoTo } from './frameContext';
+import { docHref } from './docsView';
 import { classicPage, SETTINGS_HOME, settingsGroups, settingsHref, switcherViews } from './settingsNav';
 
 export interface SettingsPageProps {
@@ -106,7 +107,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
     [
       { id: 'goto', label: 'Go To…', onAction: openGoTo },
       { id: 'shortcuts', label: 'Keyboard Shortcuts', onAction: onShowShortcuts },
-      { id: 'help', label: 'Help', href: buildViewUrl('docs') },
+      { id: 'help', label: 'Help', href: docHref() },
       {
         id: 'classic',
         label: 'Use Classic Interface',

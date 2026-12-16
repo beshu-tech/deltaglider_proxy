@@ -2,10 +2,10 @@ import { Fragment } from 'react';
 import { BoxedGroup, PropertyRow } from '../kit/BoxedList';
 import { Dialog } from '../kit/Dialog';
 import { metaKeyLabel } from '../platform';
-import { shortcutGroups } from './shortcuts';
+import { shortcutGroups, type NextScreenName } from './shortcuts';
 
 /** The keys that work on this screen of the new interface, one group per scope. */
-export default function ShortcutsDialog({ screen, onClose }: { screen: 'objects' | 'settings'; onClose: () => void }) {
+export default function ShortcutsDialog({ screen, onClose }: { screen: NextScreenName; onClose: () => void }) {
   return (
     <Dialog isOpen onCancel={onClose} title="Keyboard Shortcuts">
       {shortcutGroups(screen, metaKeyLabel()).map((g) => (

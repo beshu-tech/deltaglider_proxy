@@ -10,6 +10,10 @@ const ObjectsPage = lazy(() => import('../next/ObjectsPage'));
 const GatedSettingsScreen = lazy(() => import('./GatedSettingsScreen'));
 const ShortcutsDialogPage = lazy(() => import('../next/ShortcutsDialog'));
 const NextFrame = lazy(() => import('../next/NextFrame'));
+const SignInPage = lazy(() => import('../next/SignInPage'));
+const ReloginDialogPage = lazy(() => import('../next/ReloginDialog'));
+const NextDocsPage = lazy(() => import('../next/DocsPage'));
+const GateLoadingPage = lazy(() => import('../next/GateScreens').then((m) => ({ default: m.GateLoading })));
 
 // Shared Suspense fallback for the lazy page chunks. Module-scope so it is
 // not reallocated on every render.
@@ -65,6 +69,45 @@ export function ShortcutsDialog(props: ComponentProps<typeof ShortcutsDialogPage
   return (
     <Suspense fallback={null}>
       <ShortcutsDialogPage {...props} />
+    </Suspense>
+  );
+}
+
+// The new interface's screens wait on a blank region: the kit's own loading state shows after 3 s.
+const NEXT_FALLBACK = <div style={{ flex: 1 }} role="status" aria-label="Loading" />;
+
+/** The restoring-session screen of the new interface. */
+export function NextGateLoading(props: ComponentProps<typeof GateLoadingPage>) {
+  return (
+    <Suspense fallback={NEXT_FALLBACK}>
+      <GateLoadingPage {...props} />
+    </Suspense>
+  );
+}
+
+/** The sign-in screen of the new interface. */
+export function NextSignIn(props: ComponentProps<typeof SignInPage>) {
+  return (
+    <Suspense fallback={NEXT_FALLBACK}>
+      <SignInPage {...props} />
+    </Suspense>
+  );
+}
+
+/** The "session expired" dialog of the new interface; no fallback, it opens on a 401. */
+export function NextRelogin() {
+  return (
+    <Suspense fallback={null}>
+      <ReloginDialogPage />
+    </Suspense>
+  );
+}
+
+/** The documentation viewer of the new interface. */
+export function NextDocsScreen(props: ComponentProps<typeof NextDocsPage>) {
+  return (
+    <Suspense fallback={NEXT_FALLBACK}>
+      <NextDocsPage {...props} />
     </Suspense>
   );
 }

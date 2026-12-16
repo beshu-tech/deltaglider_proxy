@@ -21,9 +21,9 @@ afterEach(() => vi.unstubAllGlobals());
 test('the new Settings screen asks for the admin password before it calls the admin API', async () => {
   const user = userEvent.setup();
   renderWithQuery(
-    <GatedSettingsScreen route={{ page: 'backends' }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
+    <GatedSettingsScreen target={{ kind: 'page', route: { page: 'backends' }, canonical: null }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
   );
-  const password = await screen.findByLabelText('Admin password');
+  const password = await screen.findByLabelText('Admin Password');
   expect(http.calls.some((c) => c.path.startsWith('/_/api/admin/backends'))).toBe(false);
 
   http.on('POST', '/_/api/admin/login', json({ ok: true }));
@@ -41,10 +41,10 @@ test.each([
   http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: { name: 'dana', access_key_id: 'AKDANA', is_admin: false, permissions: [] } }));
   http.on('GET', '/_/api/admin/session', json(session));
   renderWithQuery(
-    <GatedSettingsScreen route={{ page: 'users' }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
+    <GatedSettingsScreen target={{ kind: 'page', route: { page: 'users' }, canonical: null }} navigate={vi.fn()} onBack={vi.fn()} onLogout={vi.fn()} onShowShortcuts={vi.fn()} onSessionExpired={vi.fn()} />,
   );
   expect(await screen.findByText('Access Denied')).toBeInTheDocument();
-  expect(screen.queryByLabelText('Admin password')).toBeNull();
+  expect(screen.queryByLabelText('Admin Password')).toBeNull();
   expect(screen.queryByRole('heading', { level: 1, name: 'Users' })).toBeNull();
   expect(http.calls.filter((c) => c.path.startsWith('/_/api/admin/') && c.path !== '/_/api/admin/session')).toEqual([]);
 });
