@@ -691,6 +691,9 @@ async fn a_copy_that_never_fits_the_backend_share_is_final() {
             panic!("the copy cannot fit the share of its backend")
         };
         assert_eq!(*err.code(), s3s::S3ErrorCode::EntityTooLarge, "{err:?}");
+        let text = err.message().unwrap_or_default();
+        assert!(text.contains("DGP_BACKEND_SHARE_PERCENT"), "{text}");
+        assert!(text.contains("never fit"), "{text}");
     })
     .await
 }

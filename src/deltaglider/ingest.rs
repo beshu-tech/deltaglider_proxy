@@ -298,6 +298,7 @@ pub fn spool_admits(declared: u64, max_bytes: u64, held_mib: usize) -> bool {
 pub fn admit_declared<E>(
     plan: &IngestPlan,
     spool_max_bytes: u64,
+    backend_share: Option<u64>,
     storage_extra: u64,
 ) -> Result<(), IngestError<E>> {
     if plan.declared > plan.limit {
@@ -314,6 +315,18 @@ pub fn admit_declared<E>(
             storage_extra,
             max_bytes: spool_max_bytes,
         });
+    }
+    // An op that holds spool never waits for more, and the share of its
+    // backend bounds what it holds: past that it never fits either.
+    if let Some(share) = backend_share.filter(|_| plan.held_spool.mib() > 0) {
+        if !spool_admits(needed, share, plan.held_spool.mib()) {
+            return Err(IngestError::BackendShareTooSmall {
+                declared: plan.declared,
+                held_mib: plan.held_spool.mib(),
+                share,
+                max_bytes: spool_max_bytes,
+            });
+        }
     }
     Ok(())
 }
@@ -418,6 +431,15 @@ pub enum IngestError<E> {
         storage_extra: u64,
         max_bytes: u64,
     },
+    /// The op holds `held_mib` of spool already, and with `declared` it is
+    /// above the share of the budget that the requests to one backend may
+    /// hold (`DGP_BACKEND_SHARE_PERCENT`; EntityTooLarge).
+    BackendShareTooSmall {
+        declared: u64,
+        held_mib: usize,
+        share: u64,
+        max_bytes: u64,
+    },
     /// The body is longer than `declared`.
     TooLong { declared: u64 },
     /// The body ended before `declared` bytes (IncompleteBody).
@@ -465,6 +487,18 @@ impl<E: std::fmt::Display> std::fmt::Display for IngestError<E> {
                 declared.saturating_add(*storage_extra),
                 super::spool::shared_budget_note()
             ),
+            Self::BackendShareTooSmall {
+                declared,
+                held_mib,
+                share,
+                max_bytes,
+            } => write!(
+                f,
+                "a body of {declared} bytes, beside the {held_mib} MiB of spool that this request \
+                 holds already, does not fit the share of the spool budget that the requests to \
+                 one storage backend may hold ({share} bytes: DGP_BACKEND_SHARE_PERCENT of \
+                 DGP_SPOOL_MAX_BYTES = {max_bytes})"
+            ),
             Self::TooLong { declared } => {
                 write!(f, "the body is longer than its declared {declared} bytes")
             }
@@ -503,13 +537,12 @@ where
     let storage_extra = engine
         .storage_spool_extra(bucket, plan.destination, plan.declared)
         .await;
-    // An op that holds spool never waits for more, and the share of its backend
-    // bounds what it holds: past that it never fits.
-    let room = match engine.spool_backend_share_bytes() {
-        Some(share) if plan.held_spool.mib() > 0 => share.min(engine.spool_max_bytes()),
-        _ => engine.spool_max_bytes(),
-    };
-    admit_declared(&plan, room, storage_extra)?;
+    admit_declared(
+        &plan,
+        engine.spool_max_bytes(),
+        engine.spool_backend_share_bytes(),
+        storage_extra,
+    )?;
     let threshold = engine.spool_threshold();
     let object = plan.destination == Destination::Object;
     let permit = (object && plan.declared <= threshold)
@@ -910,6 +943,32 @@ mod tests {
         assert_eq!(computed.md5(), md5);
     }
 
+    /// A holder is bound by the share of its backend; a body that holds
+    /// nothing is not (it waits for the share instead).
+    #[test]
+    fn admit_declared_judges_a_holder_by_the_backend_share() {
+        let plan = |held: u64| IngestPlan {
+            declared: 3 * MIB,
+            limit: 64 * MIB,
+            setting: crate::config::limits::SizeLimit::MaxObjectSize,
+            sha256: Sha256Need::Compute,
+            held_spool: HeldSpool::of_stream_bytes(held * MIB),
+            strict_length: true,
+            destination: Destination::Object,
+        };
+        let share = Some(4 * MIB);
+        let verdict = |held| match admit_declared::<String>(&plan(held), 16 * MIB, share, 0) {
+            Ok(()) => "ok".to_string(),
+            Err(e @ IngestError::BackendShareTooSmall { .. }) => e.to_string(),
+            Err(other) => panic!("{other:?}"),
+        };
+        assert_eq!(verdict(0), "ok");
+        assert_eq!(verdict(1), "ok");
+        let text = verdict(3);
+        assert!(text.contains("DGP_BACKEND_SHARE_PERCENT"), "{text}");
+        assert!(text.contains("DGP_SPOOL_MAX_BYTES"), "{text}");
+    }
+
     #[test]
     fn admit_declared_truth_table() {
         let plan = |declared, limit, held| IngestPlan {
@@ -921,7 +980,7 @@ mod tests {
             strict_length: true,
             destination: Destination::Object,
         };
-        let verdict = |p: IngestPlan, max, extra| match admit_declared::<()>(&p, max, extra) {
+        let verdict = |p: IngestPlan, max, extra| match admit_declared::<()>(&p, max, None, extra) {
             Ok(()) => "ok",
             Err(IngestError::TooLarge { .. }) => "too-large",
             Err(IngestError::SpoolTooSmall { .. }) => "spool",

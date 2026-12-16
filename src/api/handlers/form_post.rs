@@ -324,8 +324,15 @@ fn is_file_part(lc_name: &str, file_name: Option<&str>) -> bool {
 /// The S3 answer to a failed read of the form.
 fn form_error(e: multer::Error) -> S3Error {
     match e {
-        multer::Error::StreamSizeExceeded { .. } | multer::Error::FieldSizeExceeded { .. } => {
-            S3Error::never_fits(e)
+        // The parser's limit is the largest object plus FORM_OVERHEAD (set in the handler).
+        multer::Error::StreamSizeExceeded { limit }
+        | multer::Error::FieldSizeExceeded { limit, .. } => {
+            let max = limit.saturating_sub(FORM_OVERHEAD);
+            S3Error::EntityTooLarge {
+                size: limit.saturating_add(1),
+                max,
+                limit: crate::config::limits::SizeLimit::MaxObjectSize,
+            }
         }
         multer::Error::StreamReadFailed(e) if e.is::<FormSideTooLarge>() => {
             S3Error::InvalidArgument(e.to_string())

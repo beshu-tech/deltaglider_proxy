@@ -223,7 +223,9 @@ where
             max: limit,
             limit: setting,
         },
-        e @ IngestError::SpoolTooSmall { .. } => S3Error::never_fits(e),
+        e @ (IngestError::SpoolTooSmall { .. } | IngestError::BackendShareTooSmall { .. }) => {
+            S3Error::never_fits(e)
+        }
         e @ IngestError::TooLong { .. } => S3Error::InvalidArgument(e.to_string()),
         e @ IngestError::Incomplete { .. } => S3Error::IncompleteBody(e.to_string()),
         e @ IngestError::Stalled { .. } => S3Error::RequestTimeout(e.to_string()),
@@ -402,6 +404,7 @@ impl<'a> ClientBody<'a> {
         ingest::admit_declared::<S3Error>(
             &this.plan(HeldSpool::NOTHING, Destination::Object),
             engine.spool_max_bytes(),
+            None,
             0,
         )
         .map_err(ingest_failure)?;

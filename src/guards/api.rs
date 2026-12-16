@@ -814,6 +814,29 @@ fn the_audit_class_is_never_decided_by_a_user_name() {
     assert_eq!(names(&probe).len(), 1);
 }
 
+/// The tokens of Rust source, in order: identifiers and punctuation, with
+/// strings and comments left out and groups opened by `(` (`None`: the text
+/// does not lex).
+fn idents(text: &str) -> Option<Vec<String>> {
+    fn walk(ts: proc_macro2::TokenStream, out: &mut Vec<String>) {
+        for t in ts {
+            match t {
+                proc_macro2::TokenTree::Ident(i) => out.push(i.to_string()),
+                proc_macro2::TokenTree::Group(g) => {
+                    out.push("(".to_string());
+                    walk(g.stream(), out);
+                }
+                proc_macro2::TokenTree::Punct(p) => out.push(p.as_char().to_string()),
+                proc_macro2::TokenTree::Literal(_) => {}
+            }
+        }
+    }
+    let ts: proc_macro2::TokenStream = text.parse().ok()?;
+    let mut out = Vec::new();
+    walk(ts, &mut out);
+    Some(out)
+}
+
 /// CLASS GUARD: a size limit answers final or retryable through ONE
 /// function, `S3Error::over_budget` (the request's least need against what
 /// the idle budget admits), never with a hand-made `SlowDown`. The multipart
@@ -845,9 +868,9 @@ fn a_size_limit_refuses_through_one_function() {
          one goes through \
          S3Error::over_budget and is counted here)"
     );
-    // Files that may name EntityTooLarge in code: the one answer type, the
-    // places that decide a size limit, and the s3s chunked-body code match.
-    let allowed = [
+    // Files that may make a size refusal: the one answer type, the places
+    // that decide a size limit, and the s3s chunked-body code match.
+    let size_files = [
         "src/api/errors.rs",
         "src/api/body_ingest.rs",
         "src/api/handlers/form_post.rs",
@@ -855,58 +878,115 @@ fn a_size_limit_refuses_through_one_function() {
         "src/multipart.rs",
         "src/s3_adapter_s3s/copy.rs",
     ];
-    // Files that build a 503 SlowDown that is no size refusal (a gate, a
-    // backend condition, a rate): a size refusal answers through over_budget.
-    let slow_down_not_size = [
-        "src/api/errors.rs",
-        "src/api/handlers/status.rs",
-        "src/api/auth.rs",
-        "src/api/s3_router.rs",
-        "src/coordination/atomicity.rs",
-        "src/deltaglider/engine/mod.rs",
-        "src/maintenance/gate.rs",
-        "src/s3_adapter_s3s/object.rs",
+    // The storage layer names its own `EntityTooLarge` variant and knows no S3Error.
+    let storage_files = ["src/storage/s3/errors.rs", "src/storage/traits.rs"];
+    // Where each `SlowDown` token is: a 503 that is no size refusal (a gate, a
+    // backend condition, a rate), or the one place that builds the retry of a size
+    // refusal. A new site goes through `over_budget` and is counted here.
+    let slow_down: [(&str, usize); 8] = [
+        ("src/api/auth.rs", 1),
+        ("src/api/errors.rs", 12),
+        ("src/api/s3_router.rs", 1),
+        ("src/coordination/atomicity.rs", 1),
+        ("src/deltaglider/engine/mod.rs", 1),
+        ("src/maintenance/gate.rs", 3),
+        ("src/multipart.rs", 1),
+        ("src/s3_adapter_s3s/object.rs", 1),
     ];
-    let code_lines = |text: &str| -> Vec<String> {
-        text.lines()
-            .map(str::trim)
-            .filter(|l| !l.starts_with("//"))
-            .map(str::to_string)
-            .collect()
-    };
+    // Files that name an engine, storage or ingest size error or `Overloaded`.
+    let too_large: [&str; 11] = [
+        "src/api/admin/objects.rs",
+        "src/api/body_ingest.rs",
+        "src/api/errors.rs",
+        "src/deltaglider/codec.rs",
+        "src/deltaglider/engine/mod.rs",
+        "src/deltaglider/engine/retrieve.rs",
+        "src/deltaglider/engine/store.rs",
+        "src/deltaglider/ingest.rs",
+        "src/storage/s3/mpu_put.rs",
+        "src/storage/traits.rs",
+        "src/transfer.rs",
+    ];
+    let overloaded: [&str; 8] = [
+        "src/api/admin/objects.rs",
+        "src/deltaglider/engine/mod.rs",
+        "src/deltaglider/engine/resources.rs",
+        "src/deltaglider/engine/store.rs",
+        "src/deltaglider/ingest.rs",
+        "src/maintenance/backfill.rs",
+        "src/maintenance/worker.rs",
+        "src/transfer.rs",
+    ];
     let mut offenders = Vec::new();
     for (rel, text) in &sources {
-        let lines = code_lines(text);
-        let says = |needle: &str| lines.iter().any(|l| l.contains(needle));
-        // Any spelling of the code: the type, the s3s code, the macro, a bare name.
-        let spells = regex_lite::Regex::new(
-            r"(?:S3Error|S3ErrorCode|Code)::EntityTooLarge\b|s3_error!\(\s*EntityTooLarge|\bEntityTooLarge\s*(?:=>|,)",
-        )
-        .unwrap();
-        if lines.iter().any(|l| spells.is_match(l)) && !allowed.contains(&rel.as_str()) {
-            offenders.push(format!("{rel}: makes an EntityTooLarge"));
+        let rel = rel.as_str();
+        // Tokens, not text: a string, a comment, a `use` list, a path split over
+        // lines or an alias (`use S3Error as E`) cannot hide or fake a name.
+        let tokens = match idents(text) {
+            Some(t) => t,
+            None => {
+                // A file that does not lex is judged by its words, comments out.
+                let code: String = text
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                regex_lite::Regex::new(r"\b(EntityTooLarge|SlowDown|Overloaded|TooLarge)\b")
+                    .unwrap()
+                    .find_iter(&code)
+                    .map(|m| m.as_str().to_string())
+                    .collect()
+            }
+        };
+        let count = |name: &str| tokens.iter().filter(|t| t.as_str() == name).count();
+        if count("EntityTooLarge") > 0
+            && !size_files.contains(&rel)
+            && !storage_files.contains(&rel)
+        {
+            offenders.push(format!("{rel}: names EntityTooLarge"));
         }
-        if says("over_budget(") && !allowed.contains(&rel.as_str()) {
-            offenders.push(format!("{rel}: calls over_budget"));
+        if storage_files.contains(&rel) && count("S3Error") > 0 {
+            offenders.push(format!("{rel}: the storage layer builds an S3Error"));
         }
-        let slow_down = says("SlowDown(") || says("SlowDown,") || says("Code::SlowDown");
-        // `s3_error!(` and its code on the next line are one site.
-        if slow_down && !slow_down_not_size.contains(&rel.as_str()) && rel != "src/multipart.rs" {
-            offenders.push(format!("{rel}: builds a SlowDown"));
+        if count("TooLarge") > 0 && !too_large.contains(&rel) {
+            offenders.push(format!("{rel}: names a TooLarge error"));
+        }
+        if count("Overloaded") > 0 && !overloaded.contains(&rel) {
+            offenders.push(format!("{rel}: names Overloaded"));
+        }
+        match slow_down.iter().find(|(f, _)| *f == rel) {
+            Some((_, n)) if count("SlowDown") != *n => offenders.push(format!(
+                "{rel}: {} SlowDown tokens, the guard counts {n}",
+                count("SlowDown")
+            )),
+            None if count("SlowDown") > 0 => {
+                offenders.push(format!("{rel}: builds a SlowDown"));
+            }
+            _ => {}
         }
         // The final answer of a size limit is `never_fits` or `over_budget`; a raw reason lacks its suffix.
-        if rel != "src/api/errors.rs" && rel != "src/api/body_ingest.rs" {
-            assert!(
-                !says("EntityTooLargeReason("),
+        if rel != "src/api/errors.rs"
+            && rel != "src/api/body_ingest.rs"
+            && count("EntityTooLargeReason") > 0
+        {
+            offenders.push(format!(
                 "{rel}: a final size refusal goes through S3Error::never_fits or over_budget"
-            );
+            ));
         }
         // Only the bridge to s3s (errors.rs) makes the wire error.
-        if rel != "src/api/errors.rs" {
-            assert!(
-                !says("s3_error!(EntityTooLarge") && !says("S3ErrorCode::EntityTooLarge"),
-                "{rel}: an EntityTooLarge is made by S3Error only (its text names the limit)"
-            );
+        let seq = |pre: &[&str]| {
+            tokens.windows(pre.len() + 1).any(|w| {
+                w[..pre.len()]
+                    .iter()
+                    .map(String::as_str)
+                    .eq(pre.iter().copied())
+                    && w[pre.len()] == "EntityTooLarge"
+            })
+        };
+        if rel != "src/api/errors.rs"
+            && (seq(&["s3_error", "!", "("]) || seq(&["S3ErrorCode", ":", ":"]))
+        {
+            offenders.push(format!("{rel}: an EntityTooLarge is made by S3Error only"));
         }
     }
     assert!(

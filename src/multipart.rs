@@ -1223,9 +1223,11 @@ impl MultipartStore {
             }
         }
         // The parts hold the share of their backend too (DGP_BACKEND_SHARE_PERCENT):
-        // a part that the parts alone would push past it never fits, idle or not.
+        // other parts that the upload holds, with this one, past it never fit, idle or not.
+        // A lone first part is no such case (one reservation clamps), and a part that
+        // does not grow the upload is never refused for it.
         if let Some(share) = self.spool.backend_share_bytes() {
-            if landed_after > share {
+            if delta > 0 && landed_after > charge && landed_after > share {
                 retry = Some(S3Error::over_budget(
                     landed_after,
                     share,

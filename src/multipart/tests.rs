@@ -2630,7 +2630,7 @@ fn model_op() -> impl proptest::strategy::Strategy<Value = ModelOp> {
 }
 
 proptest::proptest! {
-    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(400))]
     /// The answer to every create and part is the one that the raw numbers
     /// give: final when no idle store admits it, a retry when only what the
     /// others hold now stands in the way, else admitted. Parts that stream
@@ -2640,7 +2640,7 @@ proptest::proptest! {
         percent in proptest::sample::select(vec![10u64, 25, 50, 100]),
         relay in proptest::sample::select(vec![None, Some(0u64), Some(3 * MIB), Some(5 * MIB)]),
         max_uploads in proptest::sample::select(vec![0usize, 2, 4, 8]),
-        ops in proptest::collection::vec(model_op(), 1..40),
+        ops in proptest::collection::vec(model_op(), 1..30),
     ) {
         let cfg = ModelConfig { percent, relay, max_uploads };
         let dir = tempfile::tempdir().unwrap();
@@ -2793,6 +2793,44 @@ async fn parts_past_the_share_of_their_backend_are_final_not_a_503() {
         }
         let err = put_by("test-owner", &store, &id, "b", "k", 5, mib_part()).unwrap_err();
         assert!(err.is_never(), "a 503 that no retry ends: {err:?}");
+    })
+    .await;
+}
+
+/// The share of the backend refuses the parts that an upload adds up, not a
+/// lone first part (one reservation clamps to the budget), and never a part
+/// that does not grow the upload.
+#[tokio::test]
+async fn the_backend_share_refuses_added_parts_not_a_lone_part_or_a_shrink() {
+    let dir = tempfile::tempdir().unwrap();
+    // 8 MiB spool, a share of 4 MiB, no per-upload cap, a total of 8 MiB.
+    let store = MultipartStore::new_for_test(1 << 30, 8 * MIB, Duration::hours(24))
+        .with_spool(small_spool(&dir, 8).with_backend_share(50))
+        .with_principal_share(100)
+        .with_relay_upload_max(Some(0));
+    let lone = store.create("b", "lone", None, HashMap::new()).unwrap();
+    crate::deltaglider::spool::scoped("backend-a", async {
+        // One 5 MiB part is above the share of 4 MiB, and admitted as a PUT of 5 MiB is.
+        store
+            .admit_part("test-owner", &lone, "b", "lone", 1, 5 * MIB)
+            .expect("a lone part is not refused for the share");
+    })
+    .await;
+    // Parts that arrived outside the scope (6 MiB): a smaller or equal part
+    // in its place grows nothing and is admitted inside the scope.
+    let id = store.create("b", "k", None, HashMap::new()).unwrap();
+    for n in 1..=6 {
+        put_by("test-owner", &store, &id, "b", "k", n, mib_part()).unwrap();
+    }
+    crate::deltaglider::spool::scoped("backend-a", async {
+        store
+            .admit_part("test-owner", &id, "b", "k", 1, 1)
+            .expect("a part that grows nothing is not refused");
+        let err = store
+            .admit_part("test-owner", &id, "b", "k", 7, MIB)
+            .err()
+            .expect("a part that adds to 6 MiB is");
+        assert!(err.is_never(), "{err:?}");
     })
     .await;
 }

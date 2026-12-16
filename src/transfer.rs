@@ -2480,7 +2480,7 @@ async fn spooled_copy(
                 limit: setting,
             }
             .into(),
-            e @ IngestError::SpoolTooSmall { .. } => {
+            e @ (IngestError::SpoolTooSmall { .. } | IngestError::BackendShareTooSmall { .. }) => {
                 crate::deltaglider::EngineError::SpoolTooSmall(e.to_string()).into()
             }
             e @ IngestError::Stalled { .. } => CopyError::storage(

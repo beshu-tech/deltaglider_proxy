@@ -1520,23 +1520,31 @@ mod multipart_cost_tests {
     }
 
     /// The commit task of a Complete pauses the clock of its request: a
-    /// slow backend write never ends the request with `504`.
+    /// backend write that outlasts the whole budget never ends the request
+    /// with `504`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_commit_task_of_a_complete_pauses_the_clock_of_its_request() {
+        // The object locks are process-wide: no other test may hold this key.
         let (state, fake) = state_with_events().await;
         let svc = service(state.clone());
-        let (id, etag) = one_part(&state, &svc, "a/photo.jpg", vec![1u8; 1024]).await;
-        fake.set_delay_ms("PUT", 1_200);
-        let input = complete_input(&id, &etag, false);
-        let status = crate::request_deadline::status_under_budget(
-            std::time::Duration::from_millis(300),
+        let (id, etag) = one_part(&state, &svc, "clock-complete/photo.jpg", vec![1u8; 1024]).await;
+        let input = complete_of("clock-complete/photo.jpg", &id, &etag, false);
+        let status = super::super::commit_clock_tests::status_with_write_held(
+            &fake,
+            "PUT",
+            "clock-complete/photo.jpg",
             async move {
                 let _ = complete_multipart_upload(&svc, request(input)).await;
             },
         )
         .await;
         assert_eq!(status, 200, "the write of a slow backend ended the request");
-        assert!(state.engine.load().head("b", "a/photo.jpg").await.is_ok());
+        assert!(state
+            .engine
+            .load()
+            .head("b", "clock-complete/photo.jpg")
+            .await
+            .is_ok());
     }
 
     /// A `504` before the first backend write cuts the store: the count and

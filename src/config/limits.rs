@@ -464,9 +464,6 @@ pub enum ObjectSizeBound {
     S3ObjectMaxEncrypted,
     /// The spool budget itself: nothing larger can be held.
     SpoolBudget,
-    /// A proxy-encrypted bucket: the body and its ciphertext file are in the
-    /// spool together, so the largest body is a little under half of it.
-    SpoolBudgetEncrypted,
 }
 
 impl ObjectSizeBound {
@@ -482,9 +479,6 @@ impl ObjectSizeBound {
                 "auto: the largest object whose encrypted form fits the 5 TiB of one S3 object"
             }
             Self::SpoolBudget => "auto: the spool budget",
-            Self::SpoolBudgetEncrypted => {
-                "auto: what the spool holds of a body and its ciphertext together (a bucket that the proxy encrypts)"
-            }
         }
     }
 }
@@ -674,19 +668,11 @@ pub fn derive_limits(
             BytesOrAuto::Auto => {
                 let (mut v, mut bound) = multipart_bound
                     .unwrap_or((default_per_upload(spool_budget), ObjectSizeBound::PerUpload));
-                // Nothing larger than the budget can ever be held; with a
-                // bucket that the proxy encrypts, the body and its ciphertext
-                // file are held together.
+                // Nothing larger than the budget can ever be held. A bucket that
+                // the proxy encrypts is checked per request (`storage_spool_extra`).
                 if v > spool_budget {
                     v = spool_budget;
                     bound = ObjectSizeBound::SpoolBudget;
-                }
-                if explicit.proxy_encrypted {
-                    let beside = largest_plaintext_beside_ciphertext(spool_budget);
-                    if beside < v {
-                        v = beside;
-                        bound = ObjectSizeBound::SpoolBudgetEncrypted;
-                    }
                 }
                 if explicit.s3_backend {
                     let (cap, cap_bound) = if explicit.s3_proxy_encrypted {
@@ -1890,37 +1876,31 @@ mod tests {
     }
 
     /// A proxy-encrypted bucket holds the body AND its ciphertext file in the
-    /// spool: an auto `max_object_size` leaves room for both, and an explicit
-    /// one above that warns.
+    /// spool. An auto `max_object_size` stays as for every bucket (the
+    /// per-bucket check refuses the PUT); an explicit one above it warns.
     #[test]
-    fn auto_object_size_leaves_room_for_the_ciphertext_in_the_spool() {
+    fn an_encrypted_bucket_warns_for_an_explicit_object_size_only() {
         use crate::storage::encrypting::v2::stored_len;
         let budget = 30 * GIB;
         let n = largest_plaintext_beside_ciphertext(budget);
         assert!(n + stored_len(n).unwrap() <= budget);
         assert!(n + 1 + stored_len(n + 1).unwrap() > budget);
-        // No per-upload cap and a total at the budget: the multipart reach
-        // (75 %) is above half of the spool.
         let ex = ExplicitLimits {
             spool: SpoolSetting::Bytes(budget),
             per_upload: Some(0),
             total_multipart: Some(budget),
             ..auto()
         };
-        let (l, _) = derive_limits(facts(500 * GIB), ex);
-        assert_eq!(l.max_object_size, reach(budget));
+        let (plain, _) = derive_limits(facts(500 * GIB), ex);
+        assert_eq!(plain.max_object_size, reach(budget));
         let encrypted = ExplicitLimits {
             proxy_encrypted: true,
             ..ex
         };
         let (l, w) = derive_limits(facts(500 * GIB), encrypted);
-        assert_eq!(l.max_object_size, n);
-        assert_eq!(
-            l.max_object_size_bound,
-            ObjectSizeBound::SpoolBudgetEncrypted
-        );
+        assert_eq!(l.max_object_size, plain.max_object_size);
+        assert_eq!(l.max_object_size_bound, plain.max_object_size_bound);
         assert!(w.is_empty(), "{w:?}");
-        // An explicit value above it warns and names the variable to raise.
         let explicit = ExplicitLimits {
             max_object_size: BytesOrAuto::Bytes(20 * GIB),
             ..encrypted
@@ -1938,7 +1918,6 @@ mod tests {
         assert!(w
             .iter()
             .any(|w| w.message(Path::new("/s")).contains("DGP_SPOOL_MAX_BYTES")));
-        // Without an encrypted bucket there is no such warning.
         let plain = ExplicitLimits {
             max_object_size: BytesOrAuto::Bytes(20 * GIB),
             ..ex
@@ -1952,9 +1931,7 @@ mod tests {
     proptest::proptest! {
         /// An auto `max_object_size` never promises more than one principal
         /// can hold: not above the per-upload limit, what one principal
-        /// reaches of the multipart total, the budget, or (with a bucket that
-        /// the proxy encrypts) the body that fits the spool beside its
-        /// ciphertext.
+        /// reaches of the multipart total, or the budget.
         #[test]
         fn auto_object_size_never_exceeds_what_one_principal_can_hold(
             budget_mib in 1u64..(1u64 << 24),
@@ -1979,9 +1956,6 @@ mod tests {
             }
             if l.total_multipart != 0 {
                 proptest::prop_assert!(m <= l.multipart_reach);
-            }
-            if encrypted {
-                proptest::prop_assert!(m <= largest_plaintext_beside_ciphertext(l.spool_budget));
             }
         }
     }

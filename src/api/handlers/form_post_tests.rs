@@ -966,6 +966,26 @@ async fn the_form_length_is_judged_before_a_byte_is_read() {
     }
 }
 
+/// A form that outgrows its stream limit mid-read names `DGP_MAX_OBJECT_SIZE`
+/// and the largest object, not the parser's byte count.
+#[test]
+fn a_form_longer_than_it_declared_names_the_object_limit() {
+    let limit = MAX_OBJECT as u64 + FORM_OVERHEAD;
+    for e in [
+        multer::Error::StreamSizeExceeded { limit },
+        multer::Error::FieldSizeExceeded {
+            limit,
+            field_name: None,
+        },
+    ] {
+        let err = super::form_error(e);
+        assert_eq!(err.code(), "EntityTooLarge", "{err:?}");
+        let text = err.to_string();
+        assert!(text.contains("DGP_MAX_OBJECT_SIZE"), "{text}");
+        assert!(text.contains(&MAX_OBJECT.to_string()), "{text}");
+    }
+}
+
 // ── Source guards ───────────────────────────────────────────────────────
 
 /// No request body under `src/api/` is collected whole with
