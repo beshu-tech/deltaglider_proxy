@@ -156,7 +156,7 @@ describe('what the result offers', () => {
     expect(within(group).getAllByText('Missing on dest')).toHaveLength(2);
     expect(within(group).getAllByText(/Re-run fixes this · Never copied/)).toHaveLength(2);
     expect(group).toHaveTextContent('A run of the rule fixes 2 of the 2 shown. After a fix, audit again to confirm');
-    expect(screen.getByText('Re-run will fix 2 (in the sampled findings, not the exact totals)')).toBeInTheDocument();
+    expect(screen.getByText(/Re-run will fix 2 \(in the sampled findings, not the exact totals\)$/)).toBeInTheDocument();
     await userEvent.setup().click(within(group).getByRole('button', { name: 'Run the Rule Now' }));
     await waitFor(() => expect(http.callsTo('POST', `/_/api/admin/jobs/replication%3A${RULE}/run-now`)).toHaveLength(1));
     expect(await screen.findByText('Run started: the audit starts again when the run ends')).toBeInTheDocument();

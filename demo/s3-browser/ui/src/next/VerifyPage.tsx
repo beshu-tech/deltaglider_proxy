@@ -205,13 +205,12 @@ export function VerifyPage({ rule, onSessionExpired }: Props) {
         )}
         {attempt && <Banner>{attempt}</Banner>}
         <div aria-busy={running || undefined} className={running ? 'next-dimmed' : undefined}>
-          <BoxedGroup level={2} title="Result" caption={`${ruleContextText(outcome)}. ${provenanceLines(outcome, now).join('. ')}`}>
+          <BoxedGroup level={2} title="Result" caption={[ruleContextText(outcome), ...provenanceLines(outcome, now), ...(tally ? [tally] : [])].join('. ')}>
             <PropertyRow label="Verdict" value={<StatusText tone={v.tone}>{v.headline}</StatusText>} below={v.body} />
             <PropertyRow label="Matched" value={`${outcome.matched.toLocaleString()} of ${outcome.source_objects.toLocaleString()}`} />
             {diffs.map((d) => <PropertyRow key={d.label} label={d.label} value={<StatusText tone={d.tone}>{d.value}</StatusText>} />)}
             {!running && <ActionRow label={outcome.in_sync ? 'Re-Audit' : 'Audit Again'} onPress={run} isDisabled={blocked !== null || start.isPending} describedBy={blocked ? blockedId : undefined} />}
           </BoxedGroup>
-          {tally && <p className="next-caption">{tally}</p>}
           {green && <p className="next-caption">This audit compares recorded metadata and does not read the bytes of the destination. A byte-level check, which restores a sample of objects and hashes them again, is not available yet</p>}
           <UnreadGroup outcome={outcome} blocked={blocked} onRecheck={recheck} />
           {size && <BoxedGroup level={2} title={size.title} caption={size.text}>{null}</BoxedGroup>}
