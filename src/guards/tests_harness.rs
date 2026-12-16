@@ -467,6 +467,35 @@ fn test_sdk_clients_do_not_retry() {
     );
 }
 
+/// A backend-wide proxy key on the shared MinIO makes every bucket of the account encrypt,
+/// including `deltaglider-test` and `integration-test` that other tests read in plaintext. The
+/// harness refuses such a server (`minio_encryption_refusal`: YAML, env or a later file edit) unless
+/// it has a `unique_bucket` and no boot check. The check runs in `spawn_proxy`, so every proxy
+/// child of the harness must start there, and a respawn reads the config file again.
+#[test]
+fn a_backend_wide_key_on_the_shared_minio_has_one_gate() {
+    let server = std::fs::read_to_string(root().join("tests/common/server.rs")).unwrap();
+    let spawn = ["cmd", ".spawn()"].concat();
+    let at = server.find("fn spawn_proxy(").expect("spawn_proxy exists");
+    let spawns: Vec<usize> = server
+        .match_indices(spawn.as_str())
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(
+        spawns.len(),
+        1,
+        "a proxy child starts only in spawn_proxy: {spawns:?}"
+    );
+    assert!(spawns[0] > at, "the one spawn is inside spawn_proxy");
+    let refusal = server
+        .find("minio_encryption_refusal(")
+        .expect("the gate is called");
+    assert!(
+        refusal < spawns[0],
+        "spawn_proxy judges the config before it spawns"
+    );
+}
+
 /// CI exports `MINIO_ENDPOINT` only after it starts MinIO, and sets
 /// `DGP_TEST_REQUIRE_MINIO=1` on the next line: without it a dead MinIO
 /// turns every S3 test into a skipped pass.

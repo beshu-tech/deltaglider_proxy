@@ -22,7 +22,27 @@ pub fn unique_bucket(prefix: &str) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
+    unique_tokens().lock().unwrap().insert(format!("{ts}-{n}"));
     format!("{prefix}-{ts}-{n}")
+}
+
+fn unique_tokens() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static TOKENS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    TOKENS.get_or_init(Default::default)
+}
+
+/// Is `name` made from the `<ts>-<n>` token of a [`unique_bucket`] of this process
+/// (`<prefix>-<ts>-<n>`, any prefix)?
+pub fn is_unique_bucket(name: &str) -> bool {
+    let mut parts = name.rsplitn(3, '-');
+    let (Some(n), Some(ts)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    unique_tokens()
+        .lock()
+        .unwrap()
+        .contains(&format!("{ts}-{n}"))
 }
 
 /// MinIO endpoint — reads MINIO_ENDPOINT env var, falls back to localhost:9000

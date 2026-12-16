@@ -251,6 +251,106 @@ fn proxy_command(
     cmd
 }
 
+/// The one place that starts a proxy child: [`minio_encryption_refusal`] judges the config file
+/// as it is NOW (a respawn after a file edit too) and the final environment of `cmd`.
+fn spawn_proxy(
+    cmd: &mut Command,
+    config_path: &std::path::Path,
+    server_bucket: &str,
+) -> std::io::Result<Child> {
+    let env = |name: &str| {
+        cmd.get_envs()
+            .find(|(k, _)| *k == std::ffi::OsStr::new(name))
+            .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    };
+    let config = std::fs::read_to_string(config_path).unwrap_or_default();
+    let refusal = minio_encryption_refusal(
+        &config,
+        &minio_endpoint_url(),
+        env("DGP_ENCRYPTION_KEY").is_some(),
+        env("DGP_BOOT_PLAINTEXT_CHECK").as_deref(),
+        is_unique_bucket(&real_bucket_of(&config, server_bucket)),
+    );
+    if let Some(why) = refusal {
+        panic!("{why}");
+    }
+    cmd.spawn()
+}
+
+/// The real name of the server's bucket in `config`: its `alias`, else the name.
+fn real_bucket_of(config: &str, bucket: &str) -> String {
+    serde_yaml::from_str::<serde_yaml::Value>(config)
+        .ok()
+        .and_then(|d| {
+            d.get("storage")?
+                .get("buckets")?
+                .get(bucket)?
+                .get("alias")?
+                .as_str()
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| bucket.to_string())
+}
+
+/// Why a proxy may not start on this config. A backend-wide proxy key on the shared MinIO account
+/// makes EVERY bucket of the account (`deltaglider-test`, `integration-test`) a bucket that
+/// encrypts: a write, a boot check or an apply then seals or converts the plaintext that other
+/// tests read. A per-bucket key is fine. A server with a backend-wide key there must use a
+/// `unique_bucket` as its own bucket, and the boot plaintext check (it lists every bucket of the
+/// account) must stay off. The rule judges YAML, `DGP_ENCRYPTION_KEY` and a later config-file
+/// edit alike. Pure.
+fn minio_encryption_refusal(
+    config: &str,
+    minio_endpoint: &str,
+    env_key: bool,
+    boot_check: Option<&str>,
+    server_bucket_is_unique: bool,
+) -> Option<String> {
+    let doc: serde_yaml::Value = serde_yaml::from_str(config).ok()?;
+    let backends = doc.get("storage")?.get("backends")?.as_sequence()?;
+    let endpoint = |b: &serde_yaml::Value| {
+        b.get("endpoint")
+            .and_then(|e| e.as_str())
+            .map(|e| e.trim_end_matches('/').to_string())
+    };
+    let on_minio = |b: &&serde_yaml::Value| {
+        b.get("type").and_then(|t| t.as_str()) == Some("s3")
+            && endpoint(b).as_deref() == Some(minio_endpoint.trim_end_matches('/'))
+    };
+    let wide_key = |b: &serde_yaml::Value| {
+        env_key
+            || b.get("encryption")
+                .and_then(|e| e.get("mode"))
+                .and_then(|m| m.as_str())
+                == Some("aes256-gcm-proxy")
+    };
+    let names: Vec<&str> = backends
+        .iter()
+        .filter(on_minio)
+        .filter(|b| wide_key(b))
+        .filter_map(|b| b.get("name").and_then(|n| n.as_str()))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    if !server_bucket_is_unique {
+        return Some(format!(
+            "backend(s) {names:?} sit on the shared MinIO and hold a backend-wide proxy key, so \
+             every bucket of the account would encrypt, including the shared test buckets. Give \
+             the server a `common::unique_bucket`, or put the key on a bucket of its own \
+             (`buckets.<unique>.encryption`)"
+        ));
+    }
+    if boot_check.is_some_and(|v| env_flag_on(Some(v))) {
+        return Some(format!(
+            "backend(s) {names:?} sit on the shared MinIO and hold a backend-wide proxy key: \
+             DGP_BOOT_PLAINTEXT_CHECK must stay off, because the check lists every bucket of the \
+             account"
+        ));
+    }
+    None
+}
+
 impl TestServer {
     // ── Builder ──
 
@@ -340,7 +440,7 @@ impl TestServer {
         for (key, value) in &extra_env {
             cmd.env(key, value);
         }
-        let process = cmd.spawn().expect("Failed to start server");
+        let process = spawn_proxy(&mut cmd, &config_path, bucket).expect("Failed to start server");
 
         let mut server = Self {
             process,
@@ -1195,7 +1295,8 @@ impl TestServer {
         let (out, err) = (dir.path().join("out"), dir.path().join("err"));
         cmd.stdout(std::fs::File::create(&out).expect("stdout file"))
             .stderr(std::fs::File::create(&err).expect("stderr file"));
-        let mut child = cmd.spawn().expect("spawn proxy");
+        let mut child =
+            spawn_proxy(&mut cmd, &self.config_path, &self.bucket).expect("spawn proxy");
         let deadline = std::time::Instant::now() + Duration::from_secs(secs);
         let status = loop {
             if let Some(status) = child.try_wait().expect("try_wait") {
@@ -1235,7 +1336,8 @@ impl TestServer {
         let (out, err) = (dir.path().join("out"), dir.path().join("err"));
         cmd.stdout(std::fs::File::create(&out).expect("stdout file"))
             .stderr(std::fs::File::create(&err).expect("stderr file"));
-        let child = cmd.spawn().expect("spawn sibling proxy");
+        let child =
+            spawn_proxy(&mut cmd, &self.config_path, &self.bucket).expect("spawn sibling proxy");
         SiblingProcess {
             child,
             out,
@@ -1284,7 +1386,8 @@ impl TestServer {
         for (key, value) in extra {
             cmd.env(key, value);
         }
-        self.process = cmd.spawn().expect("Failed to respawn server");
+        self.process = spawn_proxy(&mut cmd, &self.config_path, &self.bucket)
+            .expect("Failed to respawn server");
         self.wait_ready().await;
     }
 }
@@ -1367,6 +1470,54 @@ mod flag_tests {
         assert_eq!(super::count_5xx(""), 0);
         // A test that declared only throttling still fails on a 500.
         assert_eq!(super::count_5xx_except_503(text), 1);
+    }
+
+    const MINIO: &str = "http://localhost:29300";
+
+    fn doc(endpoint: &str, backend_enc: &str, bucket_enc: &str) -> String {
+        format!(
+            "storage:\n  backends:\n  - name: local-disk\n    type: s3\n    endpoint: \"{endpoint}\"\n{backend_enc}  - name: dr\n    type: filesystem\n    path: /tmp/x\n  buckets:\n    mine:\n      backend: local-disk\n{bucket_enc}"
+        )
+    }
+
+    const WIDE: &str = "    encryption:\n      mode: aes256-gcm-proxy\n      key: abc\n";
+    const OVERRIDE: &str = "      encryption: { mode: aes256-gcm-proxy, key: abc, key_id: k }\n";
+
+    /// A backend-wide key on the shared MinIO encrypts the shared buckets: a server with one needs
+    /// a unique bucket of its own and no boot check.
+    #[test]
+    fn a_backend_wide_key_on_the_shared_minio_is_refused() {
+        let refusal = |config: &str, env_key, check, unique| {
+            super::minio_encryption_refusal(config, MINIO, env_key, check, unique)
+        };
+        let wide = doc(MINIO, WIDE, "");
+        assert!(refusal(&wide, false, None, false).is_some());
+        assert!(refusal(&wide, false, None, true).is_none());
+        assert!(refusal(&wide, false, Some("false"), true).is_none());
+        assert!(refusal(&wide, false, Some("true"), true).is_some());
+        // The env key reaches the same backend.
+        assert!(refusal(&doc(MINIO, "", ""), true, None, false).is_some());
+        // A key on a bucket, a filesystem backend or another endpoint is fine.
+        assert!(refusal(&doc(MINIO, "", OVERRIDE), false, None, false).is_none());
+        assert!(refusal(&doc("http://other:9000", WIDE, ""), false, None, false).is_none());
+        assert!(refusal(&doc(MINIO, "", ""), false, None, false).is_none());
+    }
+
+    /// The server bucket counts by its real name, and a name that carries the token of a
+    /// `unique_bucket` is unique (a prod-shape alias `releases-<token>`).
+    #[test]
+    fn the_server_bucket_is_judged_by_its_real_unique_name() {
+        let unique = crate::common::unique_bucket("be-x");
+        let token = unique.trim_start_matches("be-x-").to_string();
+        assert!(crate::common::is_unique_bucket(&unique));
+        assert!(crate::common::is_unique_bucket(&format!(
+            "releases-{token}"
+        )));
+        assert!(!crate::common::is_unique_bucket("deltaglider-test"));
+        assert!(!crate::common::is_unique_bucket("integration-test"));
+        let aliased = "storage:\n  buckets:\n    releases:\n      alias: releases-7-1\n";
+        assert_eq!(super::real_bucket_of(aliased, "releases"), "releases-7-1");
+        assert_eq!(super::real_bucket_of(aliased, "other"), "other");
     }
 
     #[test]
