@@ -2252,6 +2252,53 @@ mod request_count_tests {
         assert_eq!(outcome.totals.objects_copied, 0, "{outcome:?}");
     }
 
+    /// A name that a bucket lists in `previous_locations` never takes a write, so a rule
+    /// that replicates into it FAILS with the fixed text (like any lasting refusal). It
+    /// does not defer at every tick: the production probe reports nothing for it.
+    #[tokio::test]
+    async fn a_reserved_destination_fails_the_run_and_never_defers_it() {
+        const K: &str = "5555555555555555555555555555555555555555555555555555555555555555";
+        let dir = tempfile::tempdir().unwrap();
+        // First engine: the buckets exist. Second engine: `new` lists `dst`.
+        let make = |listing: &str| {
+            crate::config::Config::from_yaml_str(&format!(
+                "storage:\n  filesystem: {}\n  buckets:\n    new:\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{K}\", key_id: new-k{listing} }}\n",
+                dir.path().display()
+            ))
+            .unwrap()
+        };
+        let first = DynEngine::new(&make(""), None).await.unwrap();
+        for b in ["src", "dst"] {
+            first.create_bucket(b).await.unwrap();
+        }
+        first
+            .store(
+                crate::maintenance::gate::Admitted::for_test(),
+                "src",
+                "k.txt",
+                b"x",
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        drop(first);
+        let engine = Arc::new(
+            DynEngine::new(&make(", previous_locations: [dst]"), None)
+                .await
+                .unwrap(),
+        );
+        let mgate = Arc::new(crate::maintenance::gate::WriteGate::new());
+        let probe_engine = engine.clone();
+        mgate.set_write_refusal_probe(Arc::new(move |b: &str| probe_engine.write_refusal(b)));
+        let db = Arc::new(Mutex::new(JobsDb::in_memory("t").unwrap()));
+        let outcome = run_with_gate(&db, &engine, &rule(false), &mgate).await;
+        assert_ne!(outcome.status, DEFERRED_STOP_STATUS, "{outcome:?}");
+        assert!(outcome.totals.errors >= 1, "{outcome:?}");
+        assert_eq!(outcome.totals.objects_copied, 0, "{outcome:?}");
+        assert!(engine.head("dst", "k.txt").await.is_err(), "nothing landed");
+    }
+
     /// A gate whose disk probe says that the disk of `dst` is full (level
     /// critical): what the monitor installs at level critical.
     fn full_dst_gate() -> Arc<crate::maintenance::gate::WriteGate> {

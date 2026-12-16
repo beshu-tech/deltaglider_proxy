@@ -799,3 +799,13 @@ async fn a_caller_cannot_plant_the_location_marker() {
     assert!(!raw.user_metadata.contains_key(SEAL_LOCATION_KEY));
     assert!(!at_previous(&r.shown("db-archive", "x").await));
 }
+
+/// A listed name never takes a write, so it is no TEMPORARY refusal: the job gates and rule runs
+/// get no deferral from the probe. The write itself fails with the fixed error.
+#[tokio::test]
+async fn a_reserved_name_is_no_background_deferral() {
+    let r = rig(restore_config(&[])).await;
+    r.cfg.store(Arc::new(reserved_config(&["releases"])));
+    assert_eq!(r.wrapper.write_refusal("releases"), None);
+    assert!(is_reserved_refusal(&r.put("releases", "y", b"new").await));
+}

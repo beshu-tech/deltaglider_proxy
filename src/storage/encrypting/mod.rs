@@ -206,10 +206,10 @@ pub struct EncryptionConfig {
     pub keyring: std::collections::HashMap<String, EncryptionKey>,
     /// The backend's own `opaque_etag` (a bucket in `buckets` uses its own).
     pub opaque_etag: bool,
-    /// Real bucket names that a bucket lists in `previous_locations` and
-    /// whose listing bucket's key is in this backend's keyring, each with
-    /// the listing bucket. No write creates or fills such a bucket; reads
-    /// and deletes are not touched. Built from the config, no I/O.
+    /// Real bucket names that a bucket on any backend lists in
+    /// `previous_locations`, each with the listing bucket; empty when this
+    /// backend holds no proxy key. No write creates or fills such a bucket;
+    /// reads and deletes are not touched. Built from the config, no I/O.
     pub reserved: std::collections::HashMap<String, String>,
     /// Every key above, by fingerprint (built on first use).
     pub(crate) ring: std::sync::OnceLock<seal::Keyring>,
@@ -3264,8 +3264,8 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
     async fn total_size(&self, b: Option<&str>) -> Result<u64, StorageError> {
         self.inner.total_size(b).await
     }
-    /// The witness, the reserved names, then the sentinel's cached verdict (no I/O): the
-    /// background writers defer instead of failing object after object.
+    /// The witness, then the sentinel's cached verdict (no I/O): the background writers defer
+    /// instead of failing object after object. A reserved name is no deferral: the write fails.
     async fn reserved_name(&self, bucket: &str) -> Option<String> {
         self.config
             .load()
@@ -3275,9 +3275,6 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
     fn write_refusal(&self, bucket: &str) -> Option<String> {
         if let Err(StorageError::WritesRefused(m)) = self.check_witness(bucket) {
             return Some(m);
-        }
-        if self.config.load().reserved_by(bucket).is_some() {
-            return Some(RESERVED_CLIENT_REFUSAL.to_string());
         }
         let sentinel = self.sentinel.as_ref()?;
         let cfg = self.config.load();
