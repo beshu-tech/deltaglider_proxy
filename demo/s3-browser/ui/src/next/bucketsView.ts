@@ -241,3 +241,18 @@ export function deleteBucketText(name: string, check: ContentCheck, hasSettings:
 export function hasStoredSettings(policies: AdminConfig['bucket_policies'] | undefined, name: string): boolean {
   return Boolean(policies && policies[name]);
 }
+
+/** What the Storage group says of an object's ETag in an `opaque_etag` bucket. */
+export const OPAQUE_ETAG_WORDS = 'The stored ETag, not the MD5 of the content';
+
+/**
+ * The rows that the Encryption row of the Storage group adds, from the
+ * server's `effective_encryption`: the old bucket names whose sealed objects
+ * the bucket also opens, and the ETag form. None when neither applies.
+ */
+export function encryptionExtraRows(eff: EffectiveEncryption | null): Array<{ label: string; value: string }> {
+  const rows: Array<{ label: string; value: string }> = [];
+  if (eff?.previous_locations?.length) rows.push({ label: 'Also opens objects sealed for', value: eff.previous_locations.join(', ') });
+  if (eff?.opaque_etag) rows.push({ label: 'ETags', value: OPAQUE_ETAG_WORDS });
+  return rows;
+}

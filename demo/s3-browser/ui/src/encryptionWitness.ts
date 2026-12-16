@@ -25,6 +25,8 @@ export interface WitnessIntent {
   key_id?: string;
   /** Key check value of a proxy key: two keys with one id differ here. */
   kcv?: string;
+  /** Objects show the backend's stored ETag, not the MD5. */
+  opaque_etag?: boolean;
 }
 
 /**
@@ -86,7 +88,7 @@ export function isPlaintext(intent: WitnessIntent): boolean {
   return intent.mode === 'none';
 }
 
-/** One line for an intent: "aes256-gcm-proxy · key k1 (check a1b2c3d4…)". */
+/** One line for an intent: "aes256-gcm-proxy · key k1 (check a1b2c3d4…) · opaque ETag". */
 export function describeIntent(intent: WitnessIntent): string {
   if (isPlaintext(intent)) return 'none (plaintext)';
   const key = intent.key_id
@@ -94,7 +96,7 @@ export function describeIntent(intent: WitnessIntent): string {
     : intent.mode === 'aes256-gcm-proxy'
       ? ' · no usable key'
       : '';
-  return `${intent.mode}${key}`;
+  return `${intent.mode}${key}${intent.opaque_etag ? ' · opaque ETag' : ''}`;
 }
 
 /** The reason of a mismatch; a server without the field means `differs`. */

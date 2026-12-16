@@ -10,7 +10,7 @@ import { renderWithQuery } from '../test/render';
 
 const NONE = { mode: 'none', has_key: false, shim_active: false };
 const AES = { mode: 'aes256-gcm-proxy', has_key: true, key_id: 'k1', shim_active: false };
-const s3 = (name: string, encryption = NONE) => ({
+const s3 = (name: string, encryption: { mode: string; has_key: boolean; shim_active: boolean; key_id?: string; opaque_etag?: boolean } = NONE) => ({
   name, backend_type: 's3', path: null, endpoint: 'https://s3.example.com', region: 'eu-west-1',
   force_path_style: true, has_credentials: true, access_key_id: `${name}-key`, encryption,
 });
@@ -256,4 +256,19 @@ test('a page state that stands for the whole page has the one h1: not found, and
   http.on('GET', '/_/api/admin/backends', json({ error: 'boom' }, 500));
   screenOf(<BackendDetail name="main" navigate={navigate} onSessionExpired={vi.fn()} />);
   expect(await screen.findByRole('heading', { level: 1, name: 'Backends Cannot Be Loaded' }, { timeout: 5000 })).toBeInTheDocument();
+});
+
+test('the Encryption group says that ETags are the stored ones when the key block asks for it', async () => {
+  http.on('GET', '/_/api/admin/backends', json({
+    backends: [{ ...s3('main', { ...AES, opaque_etag: true }), health: { status: 'healthy', detail: null, probed_at: 1_700_000_000 } }],
+    default_backend: 'main',
+  }));
+  screenOf(<BackendDetail name="main" navigate={navigate} onSessionExpired={vi.fn()} />);
+  expect(await screen.findByText('The stored ETag, not the MD5 of the content')).toBeInTheDocument();
+});
+
+test('the Encryption group shows no ETag row for a key block without opaque_etag', async () => {
+  screenOf(<BackendDetail name="main" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await screen.findByText('Key ID');
+  expect(screen.queryByText('ETags')).toBeNull();
 });

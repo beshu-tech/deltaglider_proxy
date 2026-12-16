@@ -5,7 +5,7 @@ import { RouterProvider } from 'react-aria-components';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
 import { BucketDetail, BucketsList } from '../next/BucketsPage';
-import { eff } from '../test/encryption';
+import { bucketKeyEff, eff } from '../test/encryption';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
@@ -225,4 +225,57 @@ test('a name with stored settings and no bucket: the page says so and offers no 
 test('an unknown name: the page says it does not exist', async () => {
   screenOf(detail('nope'));
   expect(await screen.findByRole('heading', { name: 'No Bucket Named “nope”' })).toBeInTheDocument();
+});
+
+const mismatch = (reason?: 'differs' | 'unauthenticated' | 'rolled_back') => ({
+  status: 'mismatch',
+  mismatches: [{ backend: 'default', bucket: 'releases', local: { mode: 'none' }, set_by: '', ...(reason ? { reason } : {}) }],
+});
+const withBucketEff = (over: Parameters<typeof eff>[0]) =>
+  http.on('GET', '/_/api/admin/buckets', json({ buckets: [{ name: 'releases', backend_name: 'hetzner', effective_encryption: bucketKeyEff({ backend: 'hetzner', ...over }) }] }));
+
+test('the Storage group shows the old buckets that the key also opens and the opaque ETag form', async () => {
+  withBucketEff({ previous_locations: ['old-releases', 'archive-2024'], opaque_etag: true });
+  screenOf(detail());
+  expect(await screen.findByText('Also opens objects sealed for')).toBeInTheDocument();
+  expect(screen.getByText('old-releases, archive-2024')).toBeInTheDocument();
+  expect(screen.getByText('ETags')).toBeInTheDocument();
+  expect(screen.getByText('The stored ETag, not the MD5 of the content')).toBeInTheDocument();
+});
+
+test('the Storage group shows neither row for a plain bucket', async () => {
+  screenOf(detail());
+  await screen.findByText('Encryption');
+  expect(screen.queryByText('Also opens objects sealed for')).toBeNull();
+  expect(screen.queryByText('ETags')).toBeNull();
+});
+
+test.each([
+  ['differs', /encrypts new writes differently/],
+  ['unauthenticated', /does not verify with this instance/],
+  ['rolled_back', /older than one that this instance saw/],
+] as const)('the witness banner gives the server’s reason: %s', async (reason, text) => {
+  http.on('GET', '/_/api/admin/encryption-witness', json(mismatch(reason)));
+  screenOf(detail());
+  const banner = await screen.findByText(/Writes are refused on this instance\./);
+  expect(banner).toHaveTextContent(text);
+  if (reason !== 'differs') expect(banner).not.toHaveTextContent(/differs/);
+});
+
+test('an answer with no reason reads as differs', async () => {
+  http.on('GET', '/_/api/admin/encryption-witness', json(mismatch()));
+  screenOf(detail());
+  expect(await screen.findByText(/encrypts new writes differently/)).toBeInTheDocument();
+});
+
+test('a change on a bucket with its own encryption sends no encryption field, so the server keeps previous_locations and opaque_etag', async () => {
+  const user = userEvent.setup();
+  stored.releases = { ...RELEASES, encryption: { mode: 'aes256-gcm-proxy', key_id: 'k1', previous_locations: ['old'], opaque_etag: true } };
+  withBucketEff({ previous_locations: ['old'], opaque_etag: true });
+  screenOf(detail());
+  await user.click(await screen.findByRole('button', { name: 'Add Prefix…' }));
+  await user.type(within(screen.getByRole('dialog', { name: 'Add Public Prefix to releases' })).getByRole('textbox', { name: 'Prefix' }), 'docs/{Enter}');
+  await screen.findByText('docs/ is public');
+  expect(JSON.stringify(puts()[0].body)).not.toContain('encryption');
+  expect(stored.releases).toMatchObject({ encryption: { previous_locations: ['old'], opaque_etag: true } });
 });

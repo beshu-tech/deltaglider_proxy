@@ -47,6 +47,7 @@ import {
   removeBlockedReason,
 } from './backendsView';
 import { withParams } from '../nextUi';
+import { OPAQUE_ETAG_WORDS } from './bucketsView';
 import { leafCaption, settingsHref } from './settingsNav';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
@@ -407,6 +408,7 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
       <BoxedGroup level={2} title="Encryption" captionId={encReasonId} caption={encReason ?? undefined}>
         <PropertyRow label="New Writes" below={backendBucketCountText(encryptionCounts) ?? undefined} value={encryptionWords(enc)} />
         {enc.mode === 'aes256-gcm-proxy' && enc.key_id && <PropertyRow label="Key ID" mono value={enc.key_id} />}
+        {enc.mode === 'aes256-gcm-proxy' && enc.opaque_etag && <PropertyRow label="ETags" value={OPAQUE_ETAG_WORDS} />}
         {enc.mode === 'sse-kms' && enc.kms_key_id && <PropertyRow label="KMS Key" mono below={enc.kms_key_id} />}
         {!encEnv && <ActionRow label="Change Encryption…" onPress={() => setEncrypting('change')} isDisabled={slotBlocked} describedBy={slotBlocked ? encReasonId : undefined} />}
         {!encEnv && enc.mode === 'aes256-gcm-proxy' && (

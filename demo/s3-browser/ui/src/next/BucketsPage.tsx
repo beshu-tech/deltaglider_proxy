@@ -7,7 +7,7 @@ import { atomicWrites, needsAtomicWrites } from '../atomicWrites';
 import { bucketEncryptionBody, bucketsWhoseEncryptionChanged, choiceBlocked, confirmFor, describeBucketEncryption, dominantTransition, type ReencryptTransition } from '../bucketEncryption';
 import { policyToRow } from '../components/bucketPolicyPayload';
 import { BREAKPOINT } from '../components/shared-styles';
-import { bucketMismatch } from '../encryptionWitness';
+import { bucketMismatch, mismatchReason, reasonText } from '../encryptionWitness';
 import { isSessionExpired } from '../errorHandling';
 import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
@@ -46,6 +46,7 @@ import {
   bucketSortValue,
   compressionChoice,
   compressionValue,
+  encryptionExtraRows,
   hasStoredSettings,
   parseBucketsQuery,
   publicPrefixes,
@@ -531,7 +532,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
       return null;
     }
   };
-  const witnessRefused = Boolean(config.data && bucketMismatch(witness.data?.mismatches ?? [], config.data, name, row.effective?.backend ?? row.backend));
+  const witnessMismatch = config.data ? bucketMismatch(witness.data?.mismatches ?? [], config.data, name, row.effective?.backend ?? row.backend) : null;
   const globalRatio = config.data?.max_delta_ratio ?? 0.75;
   const globalOn = globalRatio > 0;
   const savings = savingsOf(row);
@@ -551,7 +552,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
         </Banner>
       )}
       {row.unavailable && <Banner>{`The backend of this bucket does not answer: ${fieldSentence(row.unavailable)}`}</Banner>}
-      {witnessRefused && <Banner>Writes are refused on this instance: its encryption of this bucket differs from the setting the cluster published</Banner>}
+      {witnessMismatch && <Banner>{`Writes are refused on this instance. ${reasonText(mismatchReason(witnessMismatch))}`}</Banner>}
       <header className="next-pagehead">
         <PathBar crumbs={[{ label: 'Buckets', href: LIST_HREF }, { label: name, href: bucketHref(name) }]} />
         <div className="next-viewhead">
@@ -585,6 +586,9 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
 
       <BoxedGroup level={2} title="Encryption" captionId={notes.enc} caption={encReason ?? (eff ? undefined : enc.tooltip)}>
         <PropertyRow label="New Writes" value={enc.label} />
+        {encryptionExtraRows(row.effective).map((r) => (
+          <PropertyRow key={r.label} label={r.label} value={r.value} mono={r.label !== 'ETags'} />
+        ))}
         {eff?.conversion?.run && <ConversionRow bucket={name} view={eff.conversion} backend={eff.backend} capability={capability} onSessionExpired={onSessionExpired} />}
         {eff && !eff.key_env && <ActionRow label="Change Encryption…" onPress={() => setEncrypting('change')} />}
         {eff && ownKey && !eff.key_env && (

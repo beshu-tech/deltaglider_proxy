@@ -90,6 +90,7 @@ test('the view names an intent and the "*" storage in words', () => {
   expect(describeIntent(AES)).toBe('aes256-gcm-proxy · key k1 (check 0011223344556677)');
   expect(describeIntent({ mode: 'aes256-gcm-proxy' })).toBe('aes256-gcm-proxy · no usable key');
   expect(describeIntent({ mode: 'sse-kms', key_id: 'arn:aws:kms:k' })).toBe('sse-kms · key arn:aws:kms:k');
+  expect(describeIntent({ ...AES, opaque_etag: true })).toBe('aes256-gcm-proxy · key k1 (check 0011223344556677) · opaque ETag');
   expect(storageLabel(m('aws-dr', '*'))).toBe('All buckets without their own setting');
   expect(storageLabel(m('aws-dr', 'releases'))).toBe('releases');
 });
