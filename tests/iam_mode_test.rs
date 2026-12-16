@@ -485,7 +485,10 @@ async fn mapping_preview_works_in_declarative_mode_and_sync_does_not() {
 /// `stale_version`) and deletes nothing.
 #[tokio::test]
 async fn test_full_iam_import_refuses_a_set_that_changed_after_its_check() {
-    let server = TestServer::builder().auth("IAMMK10", "IAMMS10").build().await;
+    let server = TestServer::builder()
+        .auth("IAMMK10", "IAMMS10")
+        .build()
+        .await;
     let admin = admin_http_client(&server.endpoint()).await;
     let base = format!("{}/_/api/admin/config", server.endpoint());
     let yaml = "access:\n  iam_users:\n    - name: dana\n      access_key_id: AKDANAIMPORT\n      \
@@ -505,7 +508,10 @@ async fn test_full_iam_import_refuses_a_set_that_changed_after_its_check() {
                 .json()
                 .await
                 .unwrap();
-            body["version"].as_str().expect("the dry run names the version").to_string()
+            body["version"]
+                .as_str()
+                .expect("the dry run names the version")
+                .to_string()
         }
     };
     let apply = |yaml: &str, version: Option<String>| {
@@ -524,8 +530,12 @@ async fn test_full_iam_import_refuses_a_set_that_changed_after_its_check() {
         let admin = admin.clone();
         let url = format!("{}/_/api/admin/users", server.endpoint());
         async move {
-            let users: Vec<serde_json::Value> = admin.get(url).send().await.unwrap().json().await.unwrap();
-            let mut names: Vec<String> = users.iter().map(|u| u["name"].as_str().unwrap().to_string()).collect();
+            let users: Vec<serde_json::Value> =
+                admin.get(url).send().await.unwrap().json().await.unwrap();
+            let mut names: Vec<String> = users
+                .iter()
+                .map(|u| u["name"].as_str().unwrap().to_string())
+                .collect();
             names.sort();
             names
         }
@@ -539,16 +549,31 @@ async fn test_full_iam_import_refuses_a_set_that_changed_after_its_check() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
+    let with_late = names().await;
+    assert!(with_late.contains(&"late-user".to_string()));
 
     let resp = apply(yaml, Some(checked)).await;
     assert_eq!(resp.status(), StatusCode::CONFLICT);
     let body = resp.text().await.unwrap();
     assert!(body.contains("stale_version"), "{body}");
-    assert_eq!(names().await, vec!["late-user"], "the refused import changes nothing");
+    assert_eq!(
+        names().await,
+        with_late,
+        "the refused import changes nothing"
+    );
 
     // The new check names the new version, and its apply goes through.
     let again = check(yaml).await;
     let resp = apply(yaml, Some(again)).await;
-    assert_eq!(resp.status(), StatusCode::OK, "{}", resp.text().await.unwrap());
-    assert_eq!(names().await, vec!["dana"]);
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "{}",
+        resp.text().await.unwrap()
+    );
+    assert_eq!(
+        names().await,
+        vec!["dana"],
+        "the import of the new check replaces the set"
+    );
 }
