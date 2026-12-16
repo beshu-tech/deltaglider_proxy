@@ -604,6 +604,11 @@ impl StoredReceipt {
         st.armed.then(|| st.etag.clone()).flatten()
     }
 
+    /// This object's bucket shows the stored ETag (the receipt is armed).
+    pub fn is_armed(&self) -> bool {
+        self.0.lock().armed
+    }
+
     /// Armed, and the write named no ETag yet: the response must not be
     /// built from this metadata.
     pub fn pending(&self) -> bool {
@@ -1017,9 +1022,11 @@ impl FileMetadata {
     /// The ETag that the response of a write names. A bucket that shows the
     /// stored ETag needs the receipt that its backend filled (a folder marker
     /// has none: its stored ETag is the MD5 of nothing). `None`: the write
-    /// left no receipt, and no response may name an ETag.
+    /// left no receipt, and no response may name an ETag. An armed receipt
+    /// counts as a stored-ETag bucket, whatever the lookup of the caller said.
     pub fn written_etag(&self, presents_stored: bool) -> Option<String> {
-        if !presents_stored || self.original_name.ends_with('/') {
+        let stored = presents_stored || self.stored_receipt.is_armed();
+        if !stored || self.original_name.ends_with('/') {
             return Some(self.etag());
         }
         self.stored_receipt.etag()
@@ -1212,6 +1219,32 @@ pub fn dedup_keep_latest(items: Vec<(String, FileMetadata)>) -> Vec<(String, Fil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #130: a write whose receipt is armed but not filled never
+    /// names the content ETag, whatever the bucket lookup answered.
+    #[test]
+    fn a_pending_receipt_has_no_written_etag() {
+        let meta = FileMetadata::new_passthrough("a".into(), "s".into(), "m".into(), 1, None);
+        meta.stored_receipt.arm();
+        for presents_stored in [true, false] {
+            assert_eq!(
+                meta.written_etag(presents_stored),
+                None,
+                "{presents_stored}"
+            );
+        }
+        meta.stored_receipt.record("\"stored\"");
+        for presents_stored in [true, false] {
+            assert_eq!(
+                meta.written_etag(presents_stored).as_deref(),
+                Some("\"stored\"")
+            );
+        }
+        // No receipt, no stored-ETag bucket: the content ETag.
+        let plain = FileMetadata::new_passthrough("a".into(), "s".into(), "m".into(), 1, None);
+        assert_eq!(plain.written_etag(false), Some("\"m\"".to_string()));
+        assert_eq!(plain.written_etag(true), None);
+    }
 
     #[tokio::test]
     async fn with_created_at_pins_object_metadata_only() {

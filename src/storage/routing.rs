@@ -788,6 +788,20 @@ impl RoutingBackend {
         bucket: &str,
         hint: impl Fn(&DynStorageBackend<'static>, &str) -> T,
     ) -> Option<T> {
+        let (resolved, answers) = self.hint_answers(bucket, hint);
+        let mut answers = answers.into_iter();
+        let first = answers.next()?;
+        (resolved || answers.all(|a| a == first)).then_some(first)
+    }
+
+    /// The answers of the backends that may serve `bucket`: the one backend
+    /// that a route or a known home names (`true`), else every backend
+    /// (`false`).
+    fn hint_answers<T>(
+        &self,
+        bucket: &str,
+        hint: impl Fn(&DynStorageBackend<'static>, &str) -> T,
+    ) -> (bool, Vec<T>) {
         let (known, real) = match self.routes.get(bucket) {
             Some(route) => (
                 Some(route.backend_name.clone()),
@@ -795,17 +809,15 @@ impl RoutingBackend {
             ),
             None => (self.resolver.last_known_resolution(bucket), bucket),
         };
-        if let Some(name) = known {
-            if let Some(backend) = self.backends.get(&name) {
-                return Some(hint(backend.as_ref().as_ref(), real));
-            }
+        if let Some(backend) = known.and_then(|name| self.backends.get(&name)) {
+            return (true, vec![hint(backend.as_ref().as_ref(), real)]);
         }
-        let mut answers = self
+        let all = self
             .backends
             .values()
-            .map(|b| hint(b.as_ref().as_ref(), real));
-        let first = answers.next()?;
-        answers.all(|a| a == first).then_some(first)
+            .map(|b| hint(b.as_ref().as_ref(), real))
+            .collect();
+        (false, all)
     }
 
     /// Resolve a virtual bucket to `(backend_name, backend, real_bucket)`.
@@ -1565,9 +1577,13 @@ impl StorageBackend for RoutingBackend {
             .unwrap_or(false)
     }
 
+    /// Fails closed: a bucket whose home is not known shows the stored ETag
+    /// when any backend that may hold it does (the other answer is the MD5).
     fn presents_stored_etag(&self, bucket: &str) -> bool {
-        self.backend_hint(bucket, |b, real| b.presents_stored_etag(real))
-            .unwrap_or(false)
+        self.hint_answers(bucket, |b, real| b.presents_stored_etag(real))
+            .1
+            .into_iter()
+            .any(|presents| presents)
     }
 
     fn new_key_refusal(&self, bucket: &str, prefix: &str, filename: &str) -> Option<String> {
@@ -1807,6 +1823,8 @@ mod tests {
         /// lets a test hold a probe "in flight" while it mutates state, to
         /// reproduce the invalidate-during-probe race deterministically.
         list_gate: Arc<StdMutex<Option<Arc<tokio::sync::Notify>>>>,
+        /// What `presents_stored_etag` answers (`opaque_etag` on).
+        presents_stored: bool,
     }
 
     impl TestBackend {
@@ -1821,7 +1839,14 @@ mod tests {
                 list_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 head_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 list_gate: Arc::new(StdMutex::new(None)),
+                presents_stored: false,
             }
+        }
+
+        /// This backend shows the stored ETag (`opaque_etag`).
+        fn presenting(mut self) -> Self {
+            self.presents_stored = true;
+            self
         }
 
         fn failing() -> Self {
@@ -1844,7 +1869,7 @@ mod tests {
 
     impl StorageBackend for TestBackend {
         fn presents_stored_etag(&self, _bucket: &str) -> bool {
-            false
+            self.presents_stored
         }
 
         async fn needs_legacy_ref_key_conversion(
@@ -2210,6 +2235,31 @@ mod tests {
         // of the alias `downloads`.
         assert!(alias_owns_real_bucket(&routes, "hetzner-fsn1", "releases"));
         assert!(!alias_owns_real_bucket(&routes, "archive", "plain-routed"));
+    }
+
+    /// Issue #130: a bucket whose backend is not known yet and whose
+    /// candidate backends disagree must show the stored ETag when ANY of
+    /// them does (a response that names the MD5 instead would leak it).
+    /// A route, or a known home, decides alone.
+    #[test]
+    fn an_unresolved_bucket_presents_the_stored_etag_if_any_backend_does() {
+        let plain = Arc::new(DynStorageBackend::new_box(TestBackend::default()));
+        let opaque = Arc::new(DynStorageBackend::new_box(
+            TestBackend::default().presenting(),
+        ));
+        let mut backends = HashMap::new();
+        backends.insert("plain".to_string(), plain);
+        backends.insert("opaque".to_string(), opaque);
+        let mut routes = HashMap::new();
+        routes.insert("on-plain".to_string(), ("plain".to_string(), None));
+        routes.insert("on-opaque".to_string(), ("opaque".to_string(), None));
+        let routing = RoutingBackend::new(backends, routes, "plain".to_string()).unwrap();
+        assert!(!routing.presents_stored_etag("on-plain"));
+        assert!(routing.presents_stored_etag("on-opaque"));
+        assert!(
+            routing.presents_stored_etag("unrouted"),
+            "an unresolved bucket fails closed"
+        );
     }
 
     #[tokio::test]
