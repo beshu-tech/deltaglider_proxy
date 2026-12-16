@@ -145,6 +145,19 @@ describe('encryption of a new bucket', () => {
     expect(http.calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
   });
 
+  test('a bucket key on a backend with opaque_etag keeps the flag in the create', async () => {
+    http.on('GET', /\/encryption-preview/, json(preview({ mode: 'aes256-gcm-proxy', encrypts: true, has_key: true, key_id: 'k1', opaque_etag: true })));
+    const user = userEvent.setup();
+    renderWithQuery(<CreateBucketModal open canAdmin onClose={() => {}} onCreated={() => {}} />);
+    await user.type(await screen.findByLabelText('Bucket name'), 'db-archive');
+    await user.click(await screen.findByText('Encrypt with a bucket key'));
+    const key = (screen.getByLabelText('Generated key') as HTMLTextAreaElement).value;
+    await user.type(screen.getByLabelText('Last 6 characters of the key'), key.slice(-6));
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(createBucket).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(createBucket).mock.calls[0][2]?.encryption).toMatchObject({ mode: 'aes256-gcm-proxy', opaque_etag: true });
+  });
+
   test('off on an encrypting backend is confirmed first, and only then sends the downgrade header', async () => {
     const user = userEvent.setup();
     renderWithQuery(<CreateBucketModal open canAdmin presetBackend="local-disk" onClose={() => {}} onCreated={() => {}} />);

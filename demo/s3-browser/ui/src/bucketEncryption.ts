@@ -249,7 +249,8 @@ export function bucketEncryptionBody(
     case 'bucket-key':
       // A bucket that starts to encrypt with objects in it: the server
       // opens a conversion window and starts the re-encrypt job.
-      encryption = { mode: 'aes256-gcm-proxy', key: change.key, key_id: change.keyId };
+      // The own block does not inherit `opaque_etag`: name the flag the bucket shows now.
+      encryption = { mode: 'aes256-gcm-proxy', key: change.key, key_id: change.keyId, ...(eff.opaque_etag ? { opaque_etag: true } : {}) };
       break;
     case 'sse-kms':
       encryption = {
@@ -426,9 +427,11 @@ export type NewBucketEncryption =
  * create (POST /api/admin/buckets, one server write), so the first object
  * is already written with it. `undefined` for "Same as backend".
  */
-export function newBucketEncryptionBlock(enc: NewBucketEncryption): Record<string, unknown> | undefined {
+export function newBucketEncryptionBlock(enc: NewBucketEncryption, backendOpaqueEtag = false): Record<string, unknown> | undefined {
   if (enc.kind === 'same') return undefined;
-  return enc.kind === 'off' ? { mode: 'none' } : { mode: 'aes256-gcm-proxy', key: enc.key, key_id: enc.keyId };
+  if (enc.kind === 'off') return { mode: 'none' };
+  // The own block does not inherit `opaque_etag` from the backend.
+  return { mode: 'aes256-gcm-proxy', key: enc.key, key_id: enc.keyId, ...(backendOpaqueEtag ? { opaque_etag: true } : {}) };
 }
 
 /** Hover text of the browser's padlock: how new writes of the bucket are

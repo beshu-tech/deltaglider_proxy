@@ -14,6 +14,7 @@ import {
   confirmFor,
   currentChoice,
   describeBucketEncryption,
+  newBucketEncryptionBlock,
   encryptsAfterMigrate,
   inheritLabel,
   isAesKeyHex,
@@ -234,6 +235,23 @@ describe('previous locations (a restore under another name)', () => {
     expect(bucketEncryptionBody('db-archive', bucketKey, { kind: 'previous-locations', locations: [] })).toEqual({
       buckets: { 'db-archive': { encryption: { previous_locations: null } } },
     });
+  });
+  test('a bucket key keeps an inherited opaque_etag: the bucket block starts without the flag', () => {
+    const inherited = eff({ opaque_etag: true, source: 'backend' });
+    const body = bucketEncryptionBody('db-archive', inherited, { kind: 'bucket-key', key: KEY, keyId: 'db-archive-2026-10' });
+    expect(body.buckets['db-archive'].encryption).toMatchObject({ mode: 'aes256-gcm-proxy', opaque_etag: true });
+    // A bucket without the flag sends none (the field stays off).
+    const plain = bucketEncryptionBody('db-archive', eff(), { kind: 'bucket-key', key: KEY, keyId: 'db-archive-2026-10' });
+    expect(plain.buckets['db-archive'].encryption).not.toHaveProperty('opaque_etag');
+    // A rotation of a bucket that has the flag names it again: no gap.
+    const rotated = bucketEncryptionBody('db-archive', { ...bucketKey, opaque_etag: true }, { kind: 'bucket-key', key: KEY, keyId: 'db-archive-2027' });
+    expect(rotated.buckets['db-archive'].encryption).toMatchObject({ opaque_etag: true });
+  });
+  test('the create-bucket block of a bucket key keeps the opaque_etag of the backend', () => {
+    const enc = { kind: 'bucket-key' as const, key: KEY, keyId: 'db-archive-2026-10' };
+    expect(newBucketEncryptionBlock(enc, true)).toMatchObject({ opaque_etag: true });
+    expect(newBucketEncryptionBlock(enc)).not.toHaveProperty('opaque_etag');
+    expect(newBucketEncryptionBlock({ kind: 'off' }, true)).toEqual({ mode: 'none' });
   });
   test('a key rotation keeps the list: the patch does not name the field', () => {
     const body = bucketEncryptionBody('db-archive', bucketKey, { kind: 'bucket-key', key: KEY, keyId: 'db-archive-2027' });
