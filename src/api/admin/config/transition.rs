@@ -1346,6 +1346,28 @@ mod keyless_proxy_gate_tests {
         assert!(cfg.previous_locations_in_use(&[]).is_empty());
     }
 
+    #[test]
+    fn a_listed_old_name_on_another_keyed_backend_warns_and_names_that_backend() {
+        let key = "ab".repeat(32);
+        let cfg = Config::from_yaml_str(&format!(
+            "storage:\n  backends:\n    - name: local-disk\n      type: filesystem\n      path: /tmp/dgp-gate-a\n    - name: keyed-disk\n      type: filesystem\n      path: /tmp/dgp-gate-b\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{key}\" }}\n    - name: plain-disk\n      type: filesystem\n      path: /tmp/dgp-gate-c\n  buckets:\n    db-archive:\n      backend: local-disk\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{key}\", key_id: db-2026, previous_locations: [old-aaa] }}\n"
+        ))
+        .unwrap();
+        let at = |backend: &str| {
+            cfg.previous_locations_in_use(&[(Some(backend.to_string()), "old-aaa".to_string())])
+        };
+        let warned = at("keyed-disk");
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].contains("exists on backend 'keyed-disk'")
+                && warned[0].contains("db-archive"),
+            "{warned:?}"
+        );
+        // The holder's own backend still warns, and a backend with no proxy key does not.
+        assert!(at("local-disk")[0].contains("exists on backend 'local-disk'"));
+        assert!(at("plain-disk").is_empty());
+    }
+
     fn proxy(key: Option<&str>) -> BackendEncryptionConfig {
         BackendEncryptionConfig::Aes256GcmProxy {
             previous_locations: Vec::new(),

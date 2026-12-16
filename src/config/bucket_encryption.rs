@@ -384,6 +384,45 @@ impl Config {
         out
     }
 
+    /// A fatal error for each replication rule and lifecycle transition whose destination is a
+    /// listed old name (or the real bucket behind a destination): the name takes no write.
+    pub(super) fn reserved_destination_errors(&self) -> Vec<String> {
+        let reserved = |bucket: &str| -> Option<String> {
+            let real = self.bucket_storage(bucket).map(|(_, real)| real);
+            [Some(bucket.to_ascii_lowercase()), real]
+                .into_iter()
+                .flatten()
+                .find(|n| self.previous_location_holder(n).is_some())
+        };
+        let mut errors = Vec::new();
+        let mut refuse = |what: String, destination: &str| {
+            if let Some(name) = reserved(destination) {
+                let holder = self.previous_location_holder(&name).unwrap_or_default();
+                errors.push(format!(
+                    "{what} writes into '{destination}', but the name '{name}' is listed in \
+                     encryption.previous_locations of bucket '{holder}', so the proxy refuses \
+                     every write to it. Point the destination at another bucket, or remove the \
+                     entry from previous_locations"
+                ));
+            }
+        };
+        for rule in &self.replication.rules {
+            refuse(
+                format!("replication rule '{}'", rule.name),
+                &rule.destination.bucket,
+            );
+        }
+        for rule in &self.lifecycle.rules {
+            if let crate::config_sections::LifecycleAction::Transition(t) = &rule.action {
+                refuse(
+                    format!("lifecycle rule '{}'", rule.name),
+                    &t.destination.bucket,
+                );
+            }
+        }
+        errors
+    }
+
     /// The bucket whose `previous_locations` lists `name`, if any. A listed
     /// name is never a client bucket (see `previous_location_errors`).
     pub fn previous_location_holder(&self, name: &str) -> Option<String> {
@@ -394,26 +433,49 @@ impl Config {
             .map(|(holder, _, _)| holder)
     }
 
-    /// A warning for each listed old name that exists as a bucket: `listed` =
-    /// `(backend, bucket)` pairs of the live storage (`None` backend = any).
+    /// The backends that hold a proxy key, from the backend itself or from any bucket stored on
+    /// it. The proxy reserves a listed old name on each of them.
+    fn keyed_backends(&self) -> std::collections::BTreeSet<String> {
+        let has_key = |e: &BackendEncryptionConfig| e.primary_key().or(e.legacy_key()).is_some();
+        let mut out: std::collections::BTreeSet<String> = self
+            .backends
+            .iter()
+            .filter(|b| has_key(&b.encryption))
+            .map(|b| b.name.clone())
+            .collect();
+        for o in self.bucket_encryption_overrides() {
+            if has_key(o.config) {
+                out.insert(o.backend);
+            }
+        }
+        out
+    }
+
+    /// A warning for each listed old name that exists as a bucket on a backend with a proxy key:
+    /// `listed` = `(backend, bucket)` pairs of the live storage (`None` backend = the holder's).
     /// The bucket stays readable; the encrypting wrapper refuses its writes.
     pub fn previous_locations_in_use(&self, listed: &[(Option<String>, String)]) -> Vec<String> {
-        self.previous_location_entries()
-            .into_iter()
-            .filter(|(_, backend, old)| {
-                listed
-                    .iter()
-                    .any(|(b, name)| name == old && b.as_ref().is_none_or(|b| b == backend))
-            })
-            .map(|(holder, backend, old)| {
-                format!(
+        let keyed = self.keyed_backends();
+        let mut out = Vec::new();
+        for (holder, holder_backend, old) in self.previous_location_entries() {
+            let mut on: Vec<&str> = listed
+                .iter()
+                .filter(|(_, name)| *name == old)
+                .map(|(b, _)| b.as_deref().unwrap_or(&holder_backend))
+                .filter(|b| *b == holder_backend || keyed.contains(*b))
+                .collect();
+            on.sort_unstable();
+            on.dedup();
+            for backend in on {
+                out.push(format!(
                     "bucket '{holder}': encryption.previous_locations entry '{old}' is a bucket \
                      that exists on backend '{backend}'. The proxy still reads its objects. It \
                      refuses every write to '{old}' while the entry stays. Remove the entry when \
                      the re-encrypt job has ended and the copy is verified"
-                )
-            })
-            .collect()
+                ));
+            }
+        }
+        out
     }
 
     /// The fatal rule of `opaque_etag`: the stored ETag exists on an S3
