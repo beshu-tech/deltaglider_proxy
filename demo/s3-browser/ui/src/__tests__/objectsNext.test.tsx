@@ -39,6 +39,7 @@ function fakeS3(over: Partial<S3Browser> = {}): S3Browser {
       { key: 'b.txt', size: 3, lastModified: '2026-12-01T10:00:00.000Z', etag: '"e-b"' },
     ],
     folders: [],
+    allFolders: [],
     prefix: '',
     loading: false,
     isTruncated: false,

@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Button } from 'antd';
 import { CloseOutlined, FileZipOutlined } from '@ant-design/icons';
-import { COMPRESSED_NOTICE_MIN_FILES, FILE_FORMATS_DOC_URL, type ListedObject, summarizeCompressed } from '../fileFormats';
-import { registerIdentityCache } from '../identityCaches';
-import { docsUrlToInAppHref } from '../linkifyDocUrl';
+import type { ListedObject } from '../fileFormats';
+import { compressedNotice, compressedNoticeDismissed, dismissCompressedNotice } from '../listingNotes';
 import { useNavigation } from '../NavigationContext';
 import { cssVar, noticeBand } from '../themeVars';
 import { SPACE, TYPE } from './shared-styles';
@@ -15,10 +14,6 @@ interface Props {
   location: string;
 }
 
-// Folders whose notice the user closed in this page load; another user of the tab starts empty.
-const dismissedFolders = new Set<string>();
-registerIdentityCache(() => dismissedFolders.clear());
-
 /**
  * A quiet band over a folder whose compressed archives or packages the proxy
  * stored whole: plain gzip, xz, zstd and the like, whose deltas are too large.
@@ -26,10 +21,9 @@ registerIdentityCache(() => dismissedFolders.clear());
 export default function CompressedFilesNotice({ objects, location }: Props) {
   const { navigate } = useNavigation();
   const [, setClosed] = useState(0);
-  const { count, extensions } = useMemo(() => summarizeCompressed(objects), [objects]);
-  if (count < COMPRESSED_NOTICE_MIN_FILES || dismissedFolders.has(location)) return null;
-  const href = docsUrlToInAppHref(FILE_FORMATS_DOC_URL) ?? FILE_FORMATS_DOC_URL;
-  const shown = extensions.slice(0, 3).map((e) => `.${e}`).join(', ') + (extensions.length > 3 ? ', …' : '');
+  const note = useMemo(() => compressedNotice(objects), [objects]);
+  if (!note || compressedNoticeDismissed(location)) return null;
+  const href = note.href;
   return (
     <div
       role="note"
@@ -47,10 +41,9 @@ export default function CompressedFilesNotice({ objects, location }: Props) {
       <FileZipOutlined aria-hidden style={{ color: cssVar('ACCENT_AMBER') }} />
       <span style={{ flex: 1, minWidth: 0 }}>
         <strong>
-          {count} compressed files here are stored whole ({shown}).
+          {note.headline}
         </strong>{' '}
-        A small change inside a plain gzip, xz or zstd file changes every byte after it, so its delta is as large as
-        the file. Compress with <code>gzip --rsyncable</code> or use ZIP to store only what changes.{' '}
+        {note.advice}{' '}
         <a
           href={href}
           onClick={(e) => {
@@ -60,7 +53,7 @@ export default function CompressedFilesNotice({ objects, location }: Props) {
             }
           }}
         >
-          Which formats work well
+          {note.linkLabel}
         </a>
       </span>
       <Button
@@ -69,7 +62,7 @@ export default function CompressedFilesNotice({ objects, location }: Props) {
         icon={<CloseOutlined />}
         aria-label="Dismiss the compressed files notice"
         onClick={() => {
-          dismissedFolders.add(location);
+          dismissCompressedNotice(location);
           setClosed((n) => n + 1);
         }}
       />

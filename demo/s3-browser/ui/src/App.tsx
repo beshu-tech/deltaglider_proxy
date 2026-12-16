@@ -526,6 +526,7 @@ export default function App() {
               identity={identity}
               includeBucketOrigins={sessionCaps.canLoadBucketOrigins}
               adminSession={hasAdminSession}
+              filesOnlyKey={sessionCaps.signedInForFilesOnly ? (currentAccessKey ?? who.name) : undefined}
               writesBlocked={bucketBusy}
               runningJobs={runningBulk.length}
               bulkJobs={runningBulk}

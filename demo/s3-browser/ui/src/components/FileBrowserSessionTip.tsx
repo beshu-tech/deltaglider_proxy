@@ -3,12 +3,10 @@ import { Alert, Button, Space } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
 import { useColors } from '../ThemeContext';
 import { useNavigation } from '../NavigationContext';
-import { readStorage, writeStorage } from '../safeStorage';
+import { FILES_ONLY_TIP, dismissFilesOnlyTip, filesOnlyTipDismissed } from '../listingNotes';
 import { useIsNarrow } from '../useIsNarrow';
 import { BREAKPOINT } from './shared-styles';
 import { tint } from '../themeVars';
-
-const STORAGE_KEY = 'dg-file-browser-session-tip-dismissed';
 
 interface Props {
   visible: boolean;
@@ -21,12 +19,11 @@ export default function FileBrowserSessionTip({ visible, userKey = '' }: Props) 
   const colors = useColors();
   const { navigate } = useNavigation();
   const narrow = useIsNarrow(BREAKPOINT.phone);
-  const key = `${STORAGE_KEY}:${userKey}`;
-  const [dismissed, setDismissed] = useState(() => readStorage(key) === '1');
+  const [dismissed, setDismissed] = useState(() => filesOnlyTipDismissed(userKey));
 
   useEffect(() => {
-    setDismissed(readStorage(key) === '1');
-  }, [visible, key]);
+    setDismissed(filesOnlyTipDismissed(userKey));
+  }, [visible, userKey]);
 
   if (!visible || dismissed) return null;
 
@@ -37,7 +34,7 @@ export default function FileBrowserSessionTip({ visible, userKey = '' }: Props) 
       icon={<CloseOutlined />}
       aria-label="Dismiss this tip"
       onClick={() => {
-        writeStorage(key, '1');
+        dismissFilesOnlyTip(userKey);
         setDismissed(true);
       }}
     />
@@ -48,16 +45,11 @@ export default function FileBrowserSessionTip({ visible, userKey = '' }: Props) 
       type="info"
       showIcon={!narrow}
       action={dismiss}
-      title="Signed in for files only"
+      title={FILES_ONLY_TIP.title}
       description={
         narrow ? undefined : (
           <Space orientation="vertical" size="small" style={{ width: '100%' }}>
-            <span>
-              You connected with an access key, so you can browse buckets and objects, and copy, move, download or
-              delete the ones your permissions allow. For folder sizes, metrics, and full bucket details in the
-              inspector, open Settings and sign in as an administrator (bootstrap password or an admin IAM account,
-              depending on your setup).
-            </span>
+            <span>{FILES_ONLY_TIP.text}</span>
             <div>
               <Button type="primary" size="small" onClick={() => navigate('admin')}>
                 Open Settings

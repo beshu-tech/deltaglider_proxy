@@ -20,6 +20,8 @@ import { storageChip } from '../deltaSummary';
 import { isSessionExpired } from '../errorHandling';
 import { needsSignIn } from '../plainError';
 import { failureText } from './errorText';
+import { CompressedNote, FilesOnlyTip } from './ListingNotes';
+import { MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, ONLY_HIDDEN_HINT, nothingStoredHint } from '../listingNotes';
 import { formatBytes, prefixSegments, relativeTime } from '../utils';
 import { isCommandCombo } from '../keyboard';
 import { useBrowserKeyboardNav } from '../useBrowserKeyboardNav';
@@ -88,6 +90,8 @@ export interface ObjectsPageProps {
   includeBucketOrigins: boolean;
   /** An administrator sign-in: only then the admin-only savings and backend health are read. */
   adminSession: boolean;
+  /** Set for an access-key session (files only until an administrator signs in): the user the tip is closed for. */
+  filesOnlyKey?: string;
   writesBlocked: boolean;
   runningJobs: number;
   /** The delete, copy and move jobs of the bucket that this session may see (the bucket status poll); `own` marks its own. */
@@ -120,7 +124,7 @@ type Ask = {
 
 /** The Objects screen: buckets, the folder listing, selection mode and the details pane. NextFrame is around it. */
 export default function ObjectsPage({
-  s3, caps, identity, bucket, search, includeBucketOrigins, adminSession, writesBlocked, runningJobs, bulkJobs,
+  s3, caps, identity, bucket, search, includeBucketOrigins, adminSession, filesOnlyKey, writesBlocked, runningJobs, bulkJobs,
   navigate, uploads, checkUploadLimits = false, onLogout, onShowShortcuts, onSessionExpired, onSignIn,
 }: ObjectsPageProps) {
   const toast = useToast();
@@ -585,6 +589,19 @@ export default function ObjectsPage({
     navigate(withObjectsSort(window.location.pathname + window.location.search, { column: next.column, order: next.order }), { replace: true });
   };
 
+  const listFailure = s3.error
+    ? [failureText(s3.error, 'The listing failed.'), MISSING_ON_BACKEND_RE.test(String((s3.error as { message?: unknown }).message ?? s3.error)) ? MISSING_ON_BACKEND_HINT : '']
+        .filter(Boolean)
+        .join(' ')
+    : '';
+  // A folder made with New Folder… holds its marker: it exists, so it is an Empty Folder, not a typo.
+  const emptyFolder =
+    !q && !s3.showHidden && s3.allFolders.length > 0
+      ? { title: 'Only System Files', description: ONLY_HIDDEN_HINT }
+      : prefix && !s3.objects.some((o) => o.key === prefix)
+        ? { title: 'Nothing Is Stored Here', description: nothingStoredHint(bucket, prefix, uploadHere) }
+        : { title: 'Empty Folder', description: uploadHere ? 'Upload files to add them here' : undefined };
+
   // ── Content of the main view ──
   let content;
   if (signInNeeded)
@@ -638,7 +655,7 @@ export default function ObjectsPage({
       <Placeholder
         icon="warning"
         title="Objects Cannot Be Listed"
-        description={failureText(s3.error, 'The listing failed.')}
+        description={listFailure}
         action={<Button variant="pill" onPress={() => s3.mutate()}>Retry</Button>}
       />
     );
@@ -656,8 +673,8 @@ export default function ObjectsPage({
     content = (
       <Placeholder
         icon="folder"
-        title="Empty Folder"
-        description={uploadHere ? 'Upload files to add them here' : undefined}
+        title={emptyFolder.title}
+        description={emptyFolder.description}
         action={
           uploadHere ? (
             <>
@@ -865,6 +882,8 @@ export default function ObjectsPage({
                 />
               </div>
             )}
+            {filesOnlyKey !== undefined && <FilesOnlyTip userKey={filesOnlyKey} />}
+            {rows.length > 0 && !s3.error && <CompressedNote objects={s3.objects} location={`${bucket}/${prefix}`} />}
             {crumbs.length > 0 && !bucketMissing && (
               <PathBar
                 crumbs={titleIsBucket && !prefix ? [] : crumbs}

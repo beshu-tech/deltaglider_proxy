@@ -8,6 +8,7 @@ import { parentPrefix } from '../utils';
 import { plainError } from '../plainError';
 import { SPACE } from '../components/shared-styles';
 import { useColors } from '../ThemeContext';
+import { MISSING_ON_BACKEND_HINT, MISSING_ON_BACKEND_RE, ONLY_HIDDEN_HINT, nothingStoredHint } from '../listingNotes';
 
 interface Props {
   bucket: string;
@@ -69,14 +70,13 @@ export default function ListingPlaceholder({
   if (error) {
     const plain = plainError(error, 'The proxy could not list the objects.');
     const raw = `${plain.details ?? ''} ${plain.text}`;
-    const missingOnBackend = /NoSuchBucket|bucket does not exist/i.test(raw);
+    const missingOnBackend = MISSING_ON_BACKEND_RE.test(raw);
     return (
       <div style={{ maxWidth: 560, margin: '0 auto', padding: `${SPACE.xl}px ${SPACE.md}px` }}>
         <ErrorState error={error} what={`the objects of ${bucket}`} onRetry={onReload} />
         {missingOnBackend && (
           <p style={{ margin: 0, textAlign: 'center', fontSize: 13, lineHeight: 1.45, fontFamily: 'var(--font-ui)', color: TEXT_MUTED }}>
-            The bucket is in this proxy&apos;s configuration, but not on the backend it routes to. Check the
-            bucket&apos;s backend under Settings, Storage, Buckets, or create the bucket on that backend.
+            {MISSING_ON_BACKEND_HINT}
           </p>
         )}
       </div>
@@ -125,7 +125,7 @@ export default function ListingPlaceholder({
       <EmptyState
         icon={<FolderOpenOutlined />}
         title="Only system files"
-        hint='This folder holds only hidden system files. Turn on "Show system files" in the account menu to see them.'
+        hint={ONLY_HIDDEN_HINT}
       />
     );
   }
@@ -142,7 +142,7 @@ export default function ListingPlaceholder({
       <EmptyState
         icon={<FolderOpenOutlined />}
         title="Nothing is stored here"
-        hint={`Nothing is stored under ${bucket}/${prefix}. A folder exists only while it holds files, so check the path for a typo${canUpload ? ', or upload files to create it' : ''}.`}
+        hint={nothingStoredHint(bucket, prefix, canUpload)}
         action={uploadHere}
         secondaryAction={goUp}
       />
