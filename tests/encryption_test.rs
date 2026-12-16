@@ -1181,10 +1181,11 @@ async fn test_invalid_per_backend_encryption_key_rejected() {
         .send()
         .await
         .expect("section PUT (good key)");
+    let status = resp.status();
     assert!(
-        resp.status().is_success(),
-        "well-formed key should be accepted, got {}",
-        resp.status()
+        status.is_success(),
+        "well-formed key should be accepted, got {status}: {}",
+        resp.text().await.unwrap_or_default()
     );
 }
 

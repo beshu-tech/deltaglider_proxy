@@ -562,17 +562,22 @@ struct LostKey {
     key_changed: bool,
 }
 
-/// THE judge of both key gates: every id that `before` holds (primary and
-/// legacy) must be held again in `readable` (id, fingerprint) with the same key.
+/// THE judge of both key gates: every key that `before` holds (primary and
+/// legacy) must be held again in `readable` (id, fingerprint). A read finds its
+/// key by fingerprint, so a new id for the same key loses nothing; an old id
+/// that now names another key is lost.
 fn lost_keys(before: &SiteKeys, readable: &[(String, String)]) -> Vec<LostKey> {
     before
         .held()
         .into_iter()
-        .filter(|(id, print, _)| !readable.iter().any(|(i, p)| i == id && p == print))
-        .map(|(id, _, primary)| LostKey {
-            key_changed: readable.iter().any(|(i, _)| *i == id),
-            id,
-            primary,
+        .filter_map(|(id, print, primary)| {
+            let key_changed = readable.iter().any(|(i, p)| *i == id && *p != print);
+            let held = readable.iter().any(|(_, p)| *p == print);
+            (key_changed || !held).then_some(LostKey {
+                key_changed,
+                id,
+                primary,
+            })
         })
         .collect()
 }

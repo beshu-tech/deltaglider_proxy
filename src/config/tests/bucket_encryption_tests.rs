@@ -794,6 +794,32 @@ fn a_default_backend_rotation_passes_and_a_replaced_legacy_key_does_not() {
     );
 }
 
+/// A read finds its key by fingerprint: a new id for the same key keeps every
+/// object readable, for the primary and for the legacy slot.
+#[test]
+fn a_new_id_for_the_same_key_is_not_a_removal() {
+    let old = backend_with_legacy();
+    let renamed = backend_changed(
+        &old,
+        &format!(
+            "{{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: local-2030, legacy_key: \"{KB}\", legacy_key_id: local-2031 }}"
+        ),
+    );
+    assert!(renamed.dropped_backend_keys(&old, &[]).is_empty());
+    // A key with no id (`fp-<hex>`) that gets one.
+    let unnamed = backend_changed(
+        &old,
+        &format!("{{ mode: aes256-gcm-proxy, key: \"{KA}\", legacy_key: \"{KB}\" }}"),
+    );
+    let named = backend_changed(
+        &old,
+        &format!(
+            "{{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: local-2030, legacy_key: \"{KB}\" }}"
+        ),
+    );
+    assert!(named.dropped_backend_keys(&unnamed, &[]).is_empty());
+}
+
 #[test]
 fn another_key_under_the_same_id_is_never_confirmable() {
     let old = backend_with_primary();

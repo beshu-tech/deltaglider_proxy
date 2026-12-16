@@ -25,22 +25,36 @@ async fn put_storage_encryption(
     endpoint: &str,
     body: serde_json::Value,
 ) -> serde_json::Value {
-    let resp = admin
-        .put(format!("{endpoint}/_/api/admin/config/section/storage"))
-        // A disable is a downgrade: confirmed (issue #116 P3). The header
-        // changes nothing for a change that is not one.
-        .header("X-DGP-Confirm-Encryption-Downgrade", "backend:default")
-        .json(&common::default_encryption_patch(admin, endpoint, body).await)
-        .send()
-        .await
-        .expect("section PUT failed");
-    let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let (status, text) = send_storage_encryption(admin, endpoint, body, None).await;
     assert!(
         status.is_success(),
         "storage section PUT failed: {status} {text}"
     );
     serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// The storage section PUT; `remove` confirms the removal of that key id.
+async fn send_storage_encryption(
+    admin: &reqwest::Client,
+    endpoint: &str,
+    body: serde_json::Value,
+    remove: Option<&str>,
+) -> (reqwest::StatusCode, String) {
+    let mut req = admin
+        .put(format!("{endpoint}/_/api/admin/config/section/storage"))
+        // A disable is a downgrade: confirmed (issue #116 P3). The header
+        // changes nothing for a change that is not one.
+        .header("X-DGP-Confirm-Encryption-Downgrade", "backend:default");
+    if let Some(id) = remove {
+        req = req.header("X-DGP-Confirm-Key-Removal", id);
+    }
+    let resp = req
+        .json(&common::default_encryption_patch(admin, endpoint, body).await)
+        .send()
+        .await
+        .expect("section PUT failed");
+    let status = resp.status();
+    (status, resp.text().await.unwrap_or_default())
 }
 
 /// Turn on proxy AES for the default backend (issue #120). A bucket with
@@ -815,14 +829,18 @@ async fn test_read_after_rotation_without_shim_hard_fails() {
 
     // Rotate to B and DISCARD A (explicit `legacy_key: null`; without it the
     // server keeps A as the shim), and DON'T re-encrypt — a.json stays A.
-    put_storage_encryption(
-        &admin,
-        &endpoint,
-        serde_json::json!({
-            "mode": "aes256-gcm-proxy", "key": KEY_B, "key_id": KEY_B_ID, "legacy_key": null,
-        }),
-    )
-    .await;
+    let discard = serde_json::json!({
+        "mode": "aes256-gcm-proxy", "key": KEY_B, "key_id": KEY_B_ID, "legacy_key": null,
+    });
+    // Without the confirmation of A's id the change is refused.
+    let (status, text) = send_storage_encryption(&admin, &endpoint, discard.clone(), None).await;
+    assert_eq!(status, reqwest::StatusCode::UNPROCESSABLE_ENTITY, "{text}");
+    assert!(
+        text.contains(&format!("X-DGP-Confirm-Key-Removal: {KEY_ID}")),
+        "{text}"
+    );
+    let (status, text) = send_storage_encryption(&admin, &endpoint, discard, Some(KEY_ID)).await;
+    assert!(status.is_success(), "{status} {text}");
 
     // GET must fail (wrong/absent key), never return ciphertext.
     let resp = http
@@ -1381,12 +1399,14 @@ async fn test_legacy_key_usage_counts_until_reencrypted() {
 
     // The UI's clear: a merge-patch that nulls only the legacy fields keeps
     // the mode and the current key, and the shim is gone.
-    put_storage_encryption(
+    let (status, text) = send_storage_encryption(
         &admin,
         &endpoint,
         serde_json::json!({ "legacy_key": null, "legacy_key_id": null }),
+        Some(KEY_ID),
     )
     .await;
+    assert!(status.is_success(), "{status} {text}");
     let cleared = legacy_key_usage(&admin, &endpoint, "").await;
     assert!(cleared["legacy_key_id"].is_null(), "{cleared}");
     assert_eq!(
