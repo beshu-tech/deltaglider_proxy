@@ -99,7 +99,6 @@ fn the_witness_detail_reaches_no_client() {
     let mut offenders = Vec::new();
     let mut detail_reads = 0;
     let mut fixed_constructors = 0;
-    let mut reserved_constructors = 0;
     for (rel, text) in crate::source_scan::prod_sources("src") {
         let prod = crate::source_scan::prod_text(&text);
         if rel != "src/storage/encrypting/witness.rs" && prod.contains("gate.refusal(name, bucket)")
@@ -127,11 +126,6 @@ fn the_witness_detail_reaches_no_client() {
                 if rel != "src/storage/encrypting/mod.rs" {
                     offenders.push(format!("{rel}: builds a witness refusal"));
                 }
-            } else if arg.starts_with("RESERVED_CLIENT_REFUSAL") {
-                reserved_constructors += 1;
-                if rel != "src/storage/encrypting/mod.rs" {
-                    offenders.push(format!("{rel}: builds a reserved-name refusal"));
-                }
             } else if !binding {
                 offenders.push(format!(
                     "{rel}: `WritesRefused({}` carries a text of its own",
@@ -143,10 +137,6 @@ fn the_witness_detail_reaches_no_client() {
     assert!(offenders.is_empty(), "{offenders:?}");
     assert_eq!(detail_reads, 1, "one reader of the gate detail");
     assert_eq!(fixed_constructors, 1, "one constructor of the refusal");
-    assert_eq!(
-        reserved_constructors, 1,
-        "one constructor of the reserved refusal"
-    );
 }
 
 /// `write_refusal` is read by the job gates, the rule runs and the admin

@@ -792,6 +792,12 @@ pub enum StorageError {
     #[error("Writes refused: {0}")]
     WritesRefused(String),
 
+    /// The bucket name is listed in another bucket's `previous_locations`:
+    /// writes to it are refused for good (until the entry goes). Maps to 409
+    /// InvalidBucketState, a final answer that no retry changes.
+    #[error("Bucket name reserved: {0}")]
+    BucketReserved(String),
+
     /// The key cannot be stored or read on this backend as written (for
     /// example a `.` segment on the filesystem). Maps to 400 InvalidArgument.
     #[error("Invalid key: {0}")]
@@ -903,6 +909,7 @@ impl StorageError {
             E::BucketNotEmpty(s) => E::BucketNotEmpty(s.clone()),
             E::Throttled(s) => E::Throttled(s.clone()),
             E::WritesRefused(s) => E::WritesRefused(s.clone()),
+            E::BucketReserved(s) => E::BucketReserved(s.clone()),
             E::InvalidKey(s) => E::InvalidKey(s.clone()),
             E::KeyTooLong(s) => E::KeyTooLong(s.clone()),
             E::MetadataTooLarge(s) => E::MetadataTooLarge(s.clone()),
@@ -1624,6 +1631,15 @@ pub trait StorageBackend: Send + Sync {
     /// asks the backend that stores the bucket.
     fn write_refusal(&self, _bucket: &str) -> Option<String> {
         None
+    }
+
+    /// The client text when the name of `bucket` is listed in another
+    /// bucket's `previous_locations` on the backend that stores it, or
+    /// `None`. Only the encrypting wrapper knows (from config); the router
+    /// resolves the backend that stores the bucket first, so it may send one
+    /// HeadBucket round that the write after it shares.
+    fn reserved_name(&self, _bucket: &str) -> impl Future<Output = Option<String>> + Send {
+        async { None }
     }
 
     /// The key claim of `bucket` (`storage/encrypting/sentinel.rs`), or

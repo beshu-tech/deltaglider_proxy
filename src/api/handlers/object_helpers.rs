@@ -399,10 +399,34 @@ async fn admit_client(
     bucket: &str,
     kind: crate::maintenance::gate::WriteKind,
 ) -> Result<crate::maintenance::gate::Admitted, S3Error> {
+    if kind == crate::maintenance::gate::WriteKind::Store {
+        reserved_name_refusal(state, bucket).await?;
+    }
     state
         .admit(crate::maintenance::gate::Writer::Client, &[(bucket, kind)])
         .await
         .map_err(|refusal| refusal.to_s3_error())
+}
+
+/// A write that stores bytes under a name that another bucket lists in
+/// `previous_locations`: refused with a final 409, before any body or part
+/// is sent. The wrapper refuses the same write again (second layer). The
+/// router resolves the bucket's backend first, so the judged backend is the
+/// one that stores it.
+pub(crate) async fn reserved_name_refusal(
+    state: &Arc<AppState>,
+    bucket: &str,
+) -> Result<(), S3Error> {
+    use crate::storage::StorageBackend;
+    let engine = state.engine.load_full();
+    let storage = engine.storage();
+    match storage.reserved_name(bucket).await {
+        Some(why) => Err(S3Error::Gated {
+            reason: "reserved-name",
+            error: Box::new(S3Error::InvalidBucketState(why)),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// The key rule of a client write (`WriteOrigin::Client`), asked before the

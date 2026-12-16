@@ -126,6 +126,11 @@ pub enum S3Error {
     #[error("BucketAlreadyExists: The requested bucket name is not available.")]
     BucketAlreadyExists(String),
 
+    /// The request is not valid in the current state of the bucket: a final
+    /// answer (409), never retried.
+    #[error("InvalidBucketState: {0}")]
+    InvalidBucketState(String),
+
     #[error("EntityTooLarge: {}", too_large_text(.size, .max, .limit))]
     EntityTooLarge {
         size: u64,
@@ -253,6 +258,7 @@ impl S3Error {
             S3Error::NoSuchBucket(_) => "NoSuchBucket",
             S3Error::BucketNotEmpty(_) => "BucketNotEmpty",
             S3Error::BucketAlreadyExists(_) => "BucketAlreadyExists",
+            S3Error::InvalidBucketState(_) => "InvalidBucketState",
             S3Error::EntityTooLarge { .. } | S3Error::EntityTooLargeReason(_) => "EntityTooLarge",
             S3Error::InternalError(_) => "InternalError",
             S3Error::InvalidArgument(_) => "InvalidArgument",
@@ -291,6 +297,7 @@ impl S3Error {
             S3Error::NoSuchBucket(_) => StatusCode::NOT_FOUND,
             S3Error::BucketNotEmpty(_) => StatusCode::CONFLICT,
             S3Error::BucketAlreadyExists(_) => StatusCode::CONFLICT,
+            S3Error::InvalidBucketState(_) => StatusCode::CONFLICT,
             // AWS answers EntityTooLarge with 400, also for a POST above the
             // policy's content-length range. Every path of the proxy agrees.
             S3Error::EntityTooLarge { .. } | S3Error::EntityTooLargeReason(_) => {
@@ -419,6 +426,7 @@ impl From<S3Error> for s3s::S3Error {
             S3Error::NoSuchBucket(_) => s3s::s3_error!(NoSuchBucket),
             S3Error::BucketAlreadyExists(_) => s3s::s3_error!(BucketAlreadyExists),
             S3Error::BucketNotEmpty(_) => s3s::s3_error!(BucketNotEmpty),
+            S3Error::InvalidBucketState(msg) => s3s::s3_error!(InvalidBucketState, "{}", msg),
             S3Error::EntityTooLarge { size, max, limit } => {
                 s3s::s3_error!(EntityTooLarge, "{}", too_large_text(&size, &max, &limit))
             }
@@ -607,6 +615,8 @@ impl From<crate::storage::StorageError> for S3Error {
             // The encryption witness refused the write: the message names
             // the mismatch, and a retry succeeds once the configs agree.
             crate::storage::StorageError::WritesRefused(msg) => S3Error::SlowDown(msg),
+            // Final: no retry changes a reserved name.
+            crate::storage::StorageError::BucketReserved(msg) => S3Error::InvalidBucketState(msg),
             crate::storage::StorageError::Throttled(_) => S3Error::SlowDown(
                 "Backend signalled transient pressure; please retry with backoff.".to_string(),
             ),
@@ -992,6 +1002,12 @@ mod tests {
                 "SlowDown",
             ),
             (
+                "StorageError::BucketReserved",
+                s(StorageError::BucketReserved("x".into())),
+                409,
+                "InvalidBucketState",
+            ),
+            (
                 "StorageError::WritesRefused",
                 s(StorageError::WritesRefused("x".into())),
                 503,
@@ -1313,6 +1329,7 @@ mod tests {
             S3Error::NoSuchBucket("b".into()),
             S3Error::BucketNotEmpty("b".into()),
             S3Error::BucketAlreadyExists("b".into()),
+            S3Error::InvalidBucketState("b".into()),
             S3Error::EntityTooLarge {
                 size: 2,
                 max: 1,

@@ -1648,6 +1648,18 @@ impl StorageBackend for RoutingBackend {
             .flatten()
     }
 
+    async fn reserved_name(&self, bucket: &str) -> Option<String> {
+        let crate::storage::BucketHome::Backend(name) = self.bucket_home(bucket).await else {
+            // Undetermined: the wrapper that stores the write refuses it.
+            return None;
+        };
+        let real = match self.routes.get(bucket) {
+            Some(route) => route.real_bucket.as_deref().unwrap_or(bucket),
+            None => bucket,
+        };
+        self.backends.get(&name)?.reserved_name(real).await
+    }
+
     fn lite_list_carries_logical_facts(&self, bucket: &str) -> bool {
         // Unknown: no. Parity then HEADs the keys it compares (slower);
         // trusting an S3 or encrypted lite list gives wrong facts.

@@ -54,8 +54,9 @@ pub use witness::{WitnessGate, WitnessGateState, WITNESS_BACKEND_DEFAULT, WITNES
 /// What a client sees when a write names a bucket that another bucket lists in
 /// `previous_locations`. One fixed text: no bucket name, no key id.
 pub const RESERVED_CLIENT_REFUSAL: &str =
-    "this bucket name is reserved by the encryption setting of another bucket, so writes to it are \
-     refused. Reads and deletes keep working";
+    "this bucket name is listed in the encryption.previous_locations setting of another bucket, so \
+     writes to it are refused. Reads and deletes keep working. Remove the name from \
+     previous_locations to write to this bucket";
 
 /// Reads of a sealed object that opened at a `previous_locations` bucket,
 /// by the bucket that read it. It falls to zero when the restore is done.
@@ -663,7 +664,7 @@ impl<B: StorageBackend> EncryptingBackend<B> {
                     "encryption: a write to '{bucket}' is refused: bucket '{holder}' lists it \
                      in encryption.previous_locations"
                 );
-                Err(StorageError::WritesRefused(
+                Err(StorageError::BucketReserved(
                     RESERVED_CLIENT_REFUSAL.to_string(),
                 ))
             }
@@ -3265,6 +3266,12 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
     }
     /// The witness, the reserved names, then the sentinel's cached verdict (no I/O): the
     /// background writers defer instead of failing object after object.
+    async fn reserved_name(&self, bucket: &str) -> Option<String> {
+        self.config
+            .load()
+            .reserved_by(bucket)
+            .map(|_| RESERVED_CLIENT_REFUSAL.to_string())
+    }
     fn write_refusal(&self, bucket: &str) -> Option<String> {
         if let Err(StorageError::WritesRefused(m)) = self.check_witness(bucket) {
             return Some(m);

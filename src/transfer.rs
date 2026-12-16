@@ -1364,6 +1364,7 @@ impl CopyClass {
         match e {
             S::Throttled(_) => CopyClass::Throttled,
             S::WritesRefused(_) => CopyClass::Refused,
+            S::BucketReserved(_) => CopyClass::DestinationFatal,
             S::Unavailable(_) | S::Transient(_) => CopyClass::Transient,
             S::Contended(_) => CopyClass::Busy,
             S::PreconditionFailed(_) => CopyClass::SourceChanged,

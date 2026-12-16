@@ -683,7 +683,6 @@ async fn drop_raw_bucket(name: &str) {
 impl Env {
     /// Every write to the listed name `old` is refused with the reserved-name text, while a read works.
     async fn assert_old_is_read_only(&self, old: &str, from: (&str, &str)) {
-        common::expect_server_errors("a write to a listed old name is refused with 503");
         // The bucket roster is cached for a few seconds: wait until the old bucket reads.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
@@ -703,14 +702,17 @@ impl Env {
             assert!(std::time::Instant::now() < deadline, "GET {old}/x: {got:?}");
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
+        // Final answer: 409 InvalidBucketState, never a 503 that a client retries.
         let (code, body) = self.raw_put(old, "y", b"new").await;
         assert!(
-            code == 503 && body.contains("reserved by the encryption setting"),
+            code == 409
+                && body.contains("InvalidBucketState")
+                && body.contains("previous_locations"),
             "{code} {body}"
         );
         let client = self.server.s3_client().await;
-        let slow_down = |e: &dyn std::fmt::Debug, code: Option<&str>| {
-            assert_eq!(code, Some("SlowDown"), "{e:?}");
+        let final_refusal = |e: &dyn std::fmt::Debug, code: Option<&str>| {
+            assert_eq!(code, Some("InvalidBucketState"), "{e:?}");
         };
         let err = client
             .copy_object()
@@ -720,37 +722,50 @@ impl Env {
             .send()
             .await
             .expect_err("a copy into the old name is refused");
-        slow_down(&err, err.as_service_error().and_then(|e| e.meta().code()));
-        // A multipart upload stores nothing until its Complete: that store is refused.
-        let upload = client
+        final_refusal(&err, err.as_service_error().and_then(|e| e.meta().code()));
+        // A multipart upload is refused at its start: no client sends parts first.
+        let err = client
             .create_multipart_upload()
             .bucket(old)
             .key("m")
             .send()
             .await
-            .unwrap();
-        let id = upload.upload_id().unwrap().to_string();
-        let part = client
+            .expect_err("a multipart upload into the old name is refused at once");
+        final_refusal(&err, err.as_service_error().and_then(|e| e.meta().code()));
+        // A part, a part copy and a Complete of an upload that began elsewhere are refused too.
+        let err = client
             .upload_part()
             .bucket(old)
             .key("m")
-            .upload_id(&id)
+            .upload_id("stray")
             .part_number(1)
             .body(ByteStream::from_static(b"part"))
             .send()
             .await
-            .unwrap();
+            .expect_err("a part into the old name is refused");
+        final_refusal(&err, err.as_service_error().and_then(|e| e.meta().code()));
+        let err = client
+            .upload_part_copy()
+            .bucket(old)
+            .key("m")
+            .upload_id("stray")
+            .part_number(1)
+            .copy_source(format!("{}/{}", from.0, from.1))
+            .send()
+            .await
+            .expect_err("a part copy into the old name is refused");
+        final_refusal(&err, err.as_service_error().and_then(|e| e.meta().code()));
         let err = client
             .complete_multipart_upload()
             .bucket(old)
             .key("m")
-            .upload_id(&id)
+            .upload_id("stray")
             .multipart_upload(
                 aws_sdk_s3::types::CompletedMultipartUpload::builder()
                     .parts(
                         aws_sdk_s3::types::CompletedPart::builder()
                             .part_number(1)
-                            .e_tag(part.e_tag().unwrap())
+                            .e_tag("\"x\"")
                             .build(),
                     )
                     .build(),
@@ -758,7 +773,7 @@ impl Env {
             .send()
             .await
             .expect_err("completing an upload into the old name is refused");
-        slow_down(&err, err.as_service_error().and_then(|e| e.meta().code()));
+        final_refusal(&err, err.as_service_error().and_then(|e| e.meta().code()));
         let missing = client.head_object().bucket(old).key("m").send().await;
         assert!(missing.is_err());
         // The object is unchanged, and nothing new exists.

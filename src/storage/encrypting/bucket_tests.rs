@@ -662,7 +662,7 @@ fn reserved_config(previous: &[&str]) -> EncryptionConfig {
 }
 
 fn is_reserved_refusal<T>(r: &Result<T, StorageError>) -> bool {
-    matches!(r, Err(StorageError::WritesRefused(m)) if m == RESERVED_CLIENT_REFUSAL)
+    matches!(r, Err(StorageError::BucketReserved(m)) if m == RESERVED_CLIENT_REFUSAL)
 }
 
 /// The old bucket still exists and reads; no write reaches it, so nothing is sealed for its name.
