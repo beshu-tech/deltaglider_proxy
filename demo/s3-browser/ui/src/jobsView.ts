@@ -1201,8 +1201,8 @@ export function deriveMeter(p: OutcomeMeterInput): MeterView {
   if (errors > 0 && copied + deleted > 0) {
     return { state: 'mixed', greenPct, redPct, label, aria };
   }
-  if (errors > 0) {
-    return { state: 'errors', greenPct, redPct, label, aria };
+  if (errors > 0 || status === 'failed') {
+    return { state: 'errors', greenPct: 0, redPct: 100, label, aria };
   }
   return { state: 'copied', greenPct, redPct, label, aria };
 }

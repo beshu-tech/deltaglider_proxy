@@ -162,6 +162,10 @@ test('a verify that has not completed says read, never matched (its counters are
   assert.match(running.aria, /40 read/);
   assert.doesNotMatch(running.aria, /matched/);
   const failed = m({ kind: 'verify', status: 'failed', scanned: 40, copied: 40 });
+  assert.equal(failed.state, 'errors');
+  assert.equal(failed.greenPct, 0);
+  assert.equal(failed.redPct, 100);
+  assert.equal(failed.label, '40 read');
   assert.doesNotMatch(failed.aria, /matched/);
   assert.match(m({ kind: 'verify', status: 'completed', scanned: 40, copied: 40 }).aria, /40 matched/);
 });
