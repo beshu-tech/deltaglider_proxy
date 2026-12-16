@@ -377,14 +377,15 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
     mac.finalize().into_bytes().to_vec()
 }
 
-/// A browser form POST (PostObject) of the key `post/x.txt`, signed with
-/// `(access key, secret)`. The policy is valid, so a refusal comes from a
-/// gate of the handler and never from the policy.
-pub fn signed_form_post(
-    endpoint: &str,
+/// The signed fields of a browser form POST (PostObject) of the key
+/// `post/x.txt`, in the order a browser sends them before the file. The
+/// policy is valid and allows a file of `1..=max_len` bytes, so a refusal
+/// comes from a gate of the handler and never from the policy.
+pub fn signed_form_fields(
     bucket: &str,
     (access_key, secret): (&str, &str),
-) -> reqwest::RequestBuilder {
+    max_len: u64,
+) -> Vec<(&'static str, String)> {
     use base64::Engine;
     let (date, amz_date) = ("20260507", "20260507T120000Z");
     let credential = format!("{access_key}/{date}/us-east-1/s3/aws4_request");
@@ -396,7 +397,7 @@ pub fn signed_form_post(
             { "x-amz-algorithm": "AWS4-HMAC-SHA256" },
             { "x-amz-credential": credential },
             { "x-amz-date": amz_date },
-            ["content-length-range", 1, 1048576]
+            ["content-length-range", 1, max_len]
         ]
     });
     let policy_b64 = base64::engine::general_purpose::STANDARD.encode(policy.to_string());
@@ -406,20 +407,34 @@ pub fn signed_form_post(
         b"aws4_request",
     );
     let signature = hex::encode(hmac_sha256(&k, policy_b64.as_bytes()));
-    let form = reqwest::multipart::Form::new()
-        .text("key", "post/x.txt")
-        .text("policy", policy_b64)
-        .text("x-amz-algorithm", "AWS4-HMAC-SHA256")
-        .text("x-amz-credential", credential)
-        .text("x-amz-date", amz_date)
-        .text("x-amz-signature", signature)
-        .part(
-            "file",
-            reqwest::multipart::Part::bytes(b"hi".to_vec())
-                .file_name("x.txt")
-                .mime_str("text/plain")
-                .unwrap(),
-        );
+    vec![
+        ("key", "post/x.txt".to_string()),
+        ("policy", policy_b64),
+        ("x-amz-algorithm", "AWS4-HMAC-SHA256".to_string()),
+        ("x-amz-credential", credential),
+        ("x-amz-date", amz_date.to_string()),
+        ("x-amz-signature", signature),
+    ]
+}
+
+/// A browser form POST (PostObject) of the key `post/x.txt`, signed with
+/// `(access key, secret)` ([`signed_form_fields`], a file of up to 1 MiB).
+pub fn signed_form_post(
+    endpoint: &str,
+    bucket: &str,
+    creds: (&str, &str),
+) -> reqwest::RequestBuilder {
+    let mut form = reqwest::multipart::Form::new();
+    for (name, value) in signed_form_fields(bucket, creds, 1048576) {
+        form = form.text(name, value);
+    }
+    let form = form.part(
+        "file",
+        reqwest::multipart::Part::bytes(b"hi".to_vec())
+            .file_name("x.txt")
+            .mime_str("text/plain")
+            .unwrap(),
+    );
     reqwest::Client::new()
         .post(format!("{endpoint}/{bucket}"))
         .multipart(form)

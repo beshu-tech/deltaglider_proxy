@@ -22,38 +22,42 @@ async fn server() -> TestServer {
         .await
 }
 
-/// A PUT of `declared` bytes that sends `pieces` (each a size, then a pause
-/// before the next one) and reads the answer. `None`: the connection broke.
-async fn put_slowly(
+/// A request that sends `first`, then `pieces` (each a size, then a pause
+/// before the next one), then `last`, and reads the answer. `declared` is
+/// the Content-Length. `None`: the connection broke. The time is when the
+/// server answered, not when the sender ended.
+async fn send_slowly(
     server: &TestServer,
-    key: &str,
+    request_line: &str,
+    content_type: &str,
     declared: usize,
-    pieces: &[(usize, Duration)],
+    (first, pieces, last): (Vec<u8>, &[(usize, Duration)], Vec<u8>),
 ) -> (Option<String>, Duration) {
     let started = Instant::now();
-    let mut sock = TcpStream::connect(server.endpoint().trim_start_matches("http://").to_string())
+    let sock = TcpStream::connect(server.endpoint().trim_start_matches("http://").to_string())
         .await
         .unwrap();
     let head = format!(
-        "PUT /{}/{key} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {declared}\r\n\
-         Content-Type: application/octet-stream\r\nConnection: close\r\n\r\n",
-        server.bucket()
+        "{request_line} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {declared}\r\n\
+         Content-Type: {content_type}\r\nConnection: close\r\n\r\n"
     );
     let (mut rd, mut wr) = sock.into_split();
     wr.write_all(head.as_bytes()).await.unwrap();
-    // The answer is timed when the server closes, not when the sender ends.
     let reader = tokio::spawn(async move {
         let mut answer = Vec::new();
         let _ = tokio::time::timeout(Duration::from_secs(15), rd.read_to_end(&mut answer)).await;
         (answer, Instant::now())
     });
     let sender = async {
-        for (len, pause) in pieces {
-            // The server may answer and close before the body ends.
-            if wr.write_all(&vec![7u8; *len]).await.is_err() {
-                break;
+        // The server may answer and close before the body ends.
+        if wr.write_all(&first).await.is_ok() {
+            for (len, pause) in pieces {
+                if wr.write_all(&vec![7u8; *len]).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(*pause).await;
             }
-            tokio::time::sleep(*pause).await;
+            let _ = wr.write_all(&last).await;
         }
         std::future::pending::<()>().await
     };
@@ -63,6 +67,24 @@ async fn put_slowly(
     };
     let text = String::from_utf8_lossy(&answer).to_string();
     ((!text.is_empty()).then_some(text), ended - started)
+}
+
+/// A PUT of `declared` bytes that sends `pieces`.
+async fn put_slowly(
+    server: &TestServer,
+    key: &str,
+    declared: usize,
+    pieces: &[(usize, Duration)],
+) -> (Option<String>, Duration) {
+    let line = format!("PUT /{}/{key}", server.bucket());
+    send_slowly(
+        server,
+        &line,
+        "application/octet-stream",
+        declared,
+        (Vec::new(), pieces, Vec::new()),
+    )
+    .await
 }
 
 /// A body that arrives steadily takes more than twice the total and ends 200.
@@ -124,4 +146,111 @@ async fn a_cut_body_leaves_the_server_usable() {
     assert!(answer.expect("an answer").starts_with("HTTP/1.1 400"));
     let (answer, _) = put_slowly(&server, "after.bin", 1000, &[(1000, Duration::ZERO)]).await;
     assert!(answer.expect("an answer").starts_with("HTTP/1.1 200"));
+}
+
+/// A server where a body of 2 MiB must move at 512 KiB per 1 s window.
+async fn strict_server() -> TestServer {
+    TestServer::builder()
+        .open_access()
+        .env("DGP_REQUEST_TIMEOUT_SECS", "2")
+        .env("DGP_RESPONSE_STALL_SECS", "1")
+        .env("DGP_RESPONSE_MAX_HOLD_SECS", "4")
+        .env("DGP_SPOOL_THRESHOLD_BYTES", "65536")
+        .build()
+        .await
+}
+
+const OPEN_CREDS: (&str, &str) = ("openkey", "openkey");
+const BOUNDARY: &str = "dgp-boundary";
+
+/// A form POST of a file of `file_len` bytes, sent in `pieces`. The form
+/// holds the signed fields, then the file.
+async fn form_slowly(
+    server: &TestServer,
+    file_len: usize,
+    pieces: &[(usize, Duration)],
+) -> (Option<String>, Duration) {
+    let mut first = String::new();
+    for (name, value) in crate::common::signed_form_fields(server.bucket(), OPEN_CREDS, 4 << 20) {
+        first.push_str(&format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        ));
+    }
+    first.push_str(&format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x.bin\"\r\n\
+         Content-Type: application/octet-stream\r\n\r\n"
+    ));
+    let last = format!("\r\n--{BOUNDARY}--\r\n");
+    let declared = first.len() + file_len + last.len();
+    let line = format!("POST /{}", server.bucket());
+    send_slowly(
+        server,
+        &line,
+        &format!("multipart/form-data; boundary={BOUNDARY}"),
+        declared,
+        (first.into_bytes(), pieces, last.into_bytes()),
+    )
+    .await
+}
+
+/// A form file follows the rate rule of its size, as a PUT does: 2 MiB at
+/// 80 KiB/s is cut after one window although it sends more than 64 KiB.
+#[tokio::test]
+async fn a_slow_form_file_is_cut_by_the_rate_of_its_size() {
+    let server = strict_server().await;
+    let pieces = vec![(80 * KIB, Duration::from_secs(1)); 26];
+    let (answer, took) = form_slowly(&server, 2080 * KIB, &pieces).await;
+    let answer = answer.expect("an answer");
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+    assert!(answer.contains("RequestTimeout"), "{answer}");
+    assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
+/// The same form at a rate above the minimum is stored.
+#[tokio::test]
+async fn a_form_file_above_the_rate_is_stored() {
+    let server = strict_server().await;
+    // 2 MiB in 4 pieces of 512 KiB, 0.4 s apart: above 512 KiB per second.
+    let pieces = vec![(512 * KIB, Duration::from_millis(400)); 4];
+    let (answer, _) = form_slowly(&server, 2048 * KIB, &pieces).await;
+    let answer = answer.expect("an answer");
+    assert!(answer.starts_with("HTTP/1.1 2"), "{answer}");
+}
+
+/// An UploadPart body follows the same rule.
+#[tokio::test]
+async fn a_slow_upload_part_is_cut_by_the_rate_of_its_size() {
+    let server = strict_server().await;
+    let base = server.endpoint();
+    let created = reqwest::Client::new()
+        .post(format!("{base}/{}/mpu.bin?uploads", server.bucket()))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let id = created
+        .split("<UploadId>")
+        .nth(1)
+        .and_then(|t| t.split("</UploadId>").next())
+        .unwrap_or_else(|| panic!("no upload id in {created}"))
+        .to_string();
+    let line = format!(
+        "PUT /{}/mpu.bin?partNumber=1&uploadId={id}",
+        server.bucket()
+    );
+    let pieces = vec![(80 * KIB, Duration::from_secs(1)); 26];
+    let (answer, took) = send_slowly(
+        &server,
+        &line,
+        "application/octet-stream",
+        2080 * KIB,
+        (Vec::new(), &pieces, Vec::new()),
+    )
+    .await;
+    let answer = answer.expect("an answer");
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+    assert!(answer.contains("RequestTimeout"), "{answer}");
+    assert!(took < Duration::from_secs(5), "{took:?}");
 }

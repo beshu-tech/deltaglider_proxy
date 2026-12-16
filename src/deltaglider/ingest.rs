@@ -593,15 +593,7 @@ where
     // A body above the spool threshold holds a reservation: it is cut only
     // when it sends less than the rate rule asks, and the request's total
     // clock waits while it is read. A smaller body keeps the total.
-    let tuning = engine.tuning();
-    // A body with no exact length (a form file: `declared` is a cap) asks the floor only.
-    let policy = (plan.declared > engine.spool_threshold()).then(|| {
-        StallPolicy::for_request_body(
-            if plan.strict_length { plan.declared } else { 0 },
-            tuning.response_stall_secs,
-            tuning.response_max_hold_secs,
-        )
-    });
+    let policy = body_policy(plan.declared, engine.spool_threshold(), engine.tuning());
     let _total_clock = policy.map(|_| crate::request_deadline::pause());
     let mut stream = PacedBody::new(stream, policy);
     // Capped at the declared length, which the reservation covers.
@@ -628,6 +620,23 @@ where
         size: fill.written,
         hashes: fill.hashes,
         storage,
+    })
+}
+
+/// Pure: the rate rule of a request body. The only size it reads is the
+/// declared length (for a form file, its cap), so every body that holds a
+/// reservation above the spool threshold has a rule of the same size.
+fn body_policy(
+    declared: u64,
+    spool_threshold: u64,
+    tuning: &crate::config::RuntimeTuning,
+) -> Option<StallPolicy> {
+    (declared > spool_threshold).then(|| {
+        StallPolicy::for_request_body(
+            declared,
+            tuning.response_stall_secs,
+            tuning.response_max_hold_secs,
+        )
     })
 }
 
@@ -807,6 +816,22 @@ mod tests {
             }
         }
         Ok(total)
+    }
+
+    /// A form file (`strict_length: false`) and a PutObject body of the same
+    /// declared size get the same rule: only the size reaches it.
+    #[test]
+    fn the_rule_reads_only_the_declared_size() {
+        let tuning = crate::config::RuntimeTuning::default();
+        let gib = 1024 * 1024 * 1024;
+        assert_eq!(body_policy(gib, 16 << 20, &tuning).unwrap().min_bytes, {
+            gib * tuning.response_stall_secs / tuning.response_max_hold_secs
+        });
+        assert!(body_policy(16 << 20, 16 << 20, &tuning).is_none());
+        assert!(
+            body_policy(5 * gib, 16 << 20, &tuning).unwrap().min_bytes
+                > body_policy(gib, 16 << 20, &tuning).unwrap().min_bytes
+        );
     }
 
     #[tokio::test(start_paused = true)]
