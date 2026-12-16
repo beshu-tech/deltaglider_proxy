@@ -244,8 +244,12 @@ export function syncEffect(text: string): string {
 
 // ───────────────────────────── Request limits ─────────────────────────────
 
+/** The request timeout, in both interfaces. */
+export const REQUEST_TIMEOUT_HELP =
+  'A request that takes longer ends with HTTP 504. A large upload body, an encode or decode, and a transfer to or from the backend do not count: they end when they stall';
+
 export const REQUEST_LIMITS = [
-  { id: 'request_timeout_secs', label: 'Request Timeout', env: 'DGP_REQUEST_TIMEOUT_SECS', unit: 'seconds', help: 'A request that takes longer ends with HTTP 504' },
+  { id: 'request_timeout_secs', label: 'Request Timeout', env: 'DGP_REQUEST_TIMEOUT_SECS', unit: 'seconds', help: REQUEST_TIMEOUT_HELP },
   { id: 'max_concurrent_requests', label: 'Concurrent Requests', env: 'DGP_MAX_CONCURRENT_REQUESTS', unit: '', help: 'More requests wait until a slot is free' },
   { id: 'max_multipart_uploads', label: 'Multipart Uploads', env: 'DGP_MAX_MULTIPART_UPLOADS', unit: '', help: 'The most multipart uploads at once' },
 ] as const;

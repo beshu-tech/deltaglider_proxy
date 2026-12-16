@@ -37,7 +37,8 @@ const FACTS = {
   tlsPair: fact('a certificate path without a key path (or the reverse) stops the start', ['tls.rs', 'tls.cert_path.is_some() != tls.key_path.is_some()']),
   tlsSelfSigned: fact('no path at all means a self-signed certificate', ['tls.rs', 'cert_params.self_signed(&key_pair)']),
   restartList: fact('only the listener, TLS, blocking threads and the sync bucket need a restart', ['api/admin/config/transition.rs', 'blocking_threads changed — restart required'], ['api/admin/config/transition.rs', 'tls config changed — restart required'], ['api/admin/config/transition.rs', 'config_sync_bucket changed — restart required']),
-  timeout504: fact('a request that runs too long ends with 504', ['api/s3_router.rs', 'axum::http::StatusCode::GATEWAY_TIMEOUT']),
+  timeout504: fact('a request that runs too long ends with 504', ['request_deadline.rs', 'Verdict::Expired => return StatusCode::GATEWAY_TIMEOUT.into_response()']),
+  timeoutPauses: fact('large bodies and backend transfers pause the clock and end when they stall', ['request_deadline.rs', 'pub fn pause() -> Pause'], ['deltaglider/stall_guard.rs', 'pub(crate) struct PacedBody']),
   requestsWait: fact('a request above the limit waits for a free slot', ['api/s3_router.rs', 'slots.global.clone().acquire_owned().await']),
   limitSources: fact('a limit has the source auto, explicit or env', ['config/limits.rs', 'Source::Explicit if self.env_set.contains(&var) => "env"']),
 };

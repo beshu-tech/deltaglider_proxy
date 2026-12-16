@@ -49,6 +49,7 @@ import { sizeWords } from '../storageStatusView';
 import { limitSizeError } from '../limitSize';
 import { derivedLimitRows } from '../derivedLimits';
 import { envOverrideHelp, envOverrideSource } from '../envOverrides';
+import { REQUEST_TIMEOUT_HELP } from '../next/systemView';
 
 
 // ───────────────────────────────────────────────────────────
@@ -655,7 +656,7 @@ export function LimitsPanel({ onSessionExpired }: PanelProps) {
         {readOnlyField(
           'Request timeout (seconds)',
           config.request_timeout_secs,
-          'Maximum time for any single request. Returns HTTP 504 Gateway Timeout when exceeded.',
+          REQUEST_TIMEOUT_HELP,
           'DGP_REQUEST_TIMEOUT_SECS'
         )}
         {readOnlyField(
