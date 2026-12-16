@@ -218,7 +218,7 @@ where
             size: declared,
             max: limit,
         },
-        e @ IngestError::SpoolTooSmall { .. } => S3Error::EntityTooLargeReason(e.to_string()),
+        e @ IngestError::SpoolTooSmall { .. } => S3Error::never_fits(e),
         e @ IngestError::TooLong { .. } => S3Error::InvalidArgument(e.to_string()),
         e @ IngestError::Incomplete { .. } => S3Error::IncompleteBody(e.to_string()),
         e @ IngestError::Stalled { .. } => S3Error::RequestTimeout(e.to_string()),

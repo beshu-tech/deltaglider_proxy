@@ -1559,7 +1559,8 @@ fn parallel_parts_cannot_pass_the_caps_together() {
         .admit_part("test-owner", &id, "b", "k", 3, 1)
         .err()
         .expect("refused");
-    assert_eq!(err.code(), "EntityTooLarge", "{err:?}");
+    // The two parts still stream: they may end, so this is a retry.
+    assert_eq!(err.code(), "SlowDown", "{err:?}");
     // A dropped admission (a failed ingest, a dropped request) gives its
     // share back.
     drop(b);
@@ -2456,6 +2457,147 @@ fn a_total_cap_that_other_uploads_fill_is_still_retried() {
         matches!(&err, S3Error::SlowDown(m) if m.contains("over the cap")),
         "{err:?}"
     );
+}
+
+/// A part that is sent again while its first try still streams holds the
+/// budget twice for a moment: the refusal that follows is a retry, not final.
+#[test]
+fn a_part_sent_again_while_its_first_try_streams_is_retried_not_final() {
+    let store = MultipartStore::new_for_test(1 << 30, 1 << 30, Duration::hours(24))
+        .with_relay_upload_max(Some(4 * MIB));
+    let id = store.create("b", "k", None, HashMap::new()).unwrap();
+    let first = store
+        .admit_part("test-owner", &id, "b", "k", 1, 2 * MIB)
+        .unwrap();
+    let again = store
+        .admit_part("test-owner", &id, "b", "k", 1, 2 * MIB)
+        .unwrap();
+    let err = store
+        .admit_part("test-owner", &id, "b", "k", 2, MIB)
+        .err()
+        .expect("refused while both tries stream");
+    assert!(matches!(&err, S3Error::SlowDown(_)), "{err:?}");
+    drop(again);
+    store
+        .admit_part("test-owner", &id, "b", "k", 2, MIB)
+        .expect("fits once one try ends");
+    drop(first);
+}
+
+const ODD_SIZES: [u64; 6] = [1, MIB, MIB + MIB / 2, 2 * MIB - 1, 2 * MIB, 3 * MIB];
+
+/// A refusal is final exactly when the same upload, alone on an idle store,
+/// is refused too (the rounding is the one of admission), and a retry is
+/// the answer exactly when the idle store admits the part.
+fn twin_store(dir: &tempfile::TempDir) -> MultipartStore {
+    shared_store(dir)
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
+    #[test]
+    fn a_refusal_is_final_exactly_when_an_idle_store_refuses_too(
+        ops in proptest::collection::vec((0usize..3, 0usize..3, 1u32..=4, 0usize..ODD_SIZES.len()), 1..30)
+    ) {
+        let dirs: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
+        let real = twin_store(&dirs[0]);
+        let owners = ["p0", "p1", "p2"];
+        let ids: Vec<String> = owners.iter().map(|o| create_as(&real, o).unwrap()).collect();
+        let twins: Vec<MultipartStore> = (0..3).map(|i| twin_store(&dirs[i + 1])).collect();
+        let twin_ids: Vec<String> = owners.iter().zip(&twins).map(|(o, t)| create_as(t, o).unwrap()).collect();
+        for (payer, up, part, size) in ops {
+            let (payer, size) = (owners[payer], ODD_SIZES[size]);
+            let data = vec![0u8; size as usize];
+            match put_by(payer, &real, &ids[up], "b", "k", part, &data) {
+                Ok(_) => {
+                    put_by(payer, &twins[up], &twin_ids[up], "b", "k", part, &data)
+                        .expect("an idle store admits what a busy one admitted");
+                }
+                Err(err) => {
+                    let idle = twins[up].admit_part(payer, &twin_ids[up], "b", "k", part, size);
+                    if err.is_never() {
+                        proptest::prop_assert!(idle.is_err(), "final, but idle admits: {err:?}");
+                    } else {
+                        proptest::prop_assert!(idle.is_ok(), "retried, but idle refuses: {err:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Parts that are not whole MiB hold whole MiB of the spool: two parts of
+/// one byte short of 3 MiB fill a reach of 6 MiB, four parts of 1.5 MiB (the
+/// same bytes) hold 8 MiB and no idle store admits the fourth.
+#[test]
+fn odd_sized_parts_are_judged_by_what_they_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = shared_store(&dir);
+    let id = create_as(&store, "a").unwrap();
+    for n in 1..=2 {
+        put_by(
+            "a",
+            &store,
+            &id,
+            "b",
+            "k",
+            n,
+            vec![0u8; (3 * MIB - 1) as usize],
+        )
+        .unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let store = shared_store(&dir);
+    let id = create_as(&store, "a").unwrap();
+    let half = vec![0u8; (MIB + MIB / 2) as usize];
+    for n in 1..=3 {
+        put_by("a", &store, &id, "b", "k", n, &half).unwrap();
+    }
+    let err = put_by("a", &store, &id, "b", "k", 4, &half).unwrap_err();
+    assert!(final_text(&err).contains("whole MiB"), "{err:?}");
+}
+
+/// What another principal holds in the SAME upload stays held while the
+/// upload lives, so it narrows the reach of this payer: a refusal that no
+/// idle budget changes is final, not a 503 that never ends.
+#[test]
+fn a_part_that_the_parts_of_the_same_upload_leave_no_room_for_is_final() {
+    let dir = tempfile::tempdir().unwrap();
+    // 8 MiB total at 25 %: 2 MiB on its own, up to 6 MiB in all.
+    let store = shared_store(&dir);
+    let id = create_as(&store, "p1").unwrap();
+    put_by(
+        "p1",
+        &store,
+        &id,
+        "b",
+        "k",
+        1,
+        vec![0u8; (3 * MIB) as usize],
+    )
+    .unwrap();
+    put_by(
+        "p0",
+        &store,
+        &id,
+        "b",
+        "k",
+        3,
+        vec![0u8; (MIB + 1) as usize],
+    )
+    .unwrap();
+    // p0 holds 2 MiB, p1 holds 3: 2 + 2 is over its share and 5 + 2 over the rest.
+    let err = put_by(
+        "p0",
+        &store,
+        &id,
+        "b",
+        "k",
+        2,
+        vec![0u8; (MIB + 1) as usize],
+    )
+    .unwrap_err();
+    assert!(final_text(&err).contains(PRINCIPAL_SHARE_ENV), "{err:?}");
 }
 
 #[test]

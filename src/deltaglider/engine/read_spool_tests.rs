@@ -624,6 +624,50 @@ async fn a_copy_that_holds_its_source_spool_never_waits_for_more() {
     .await
 }
 
+/// The S3 answer to a CopyObject whose source streams from the spool: a
+/// copy whose source and destination can never fit the spool together is a
+/// final EntityTooLarge that names the setting; one that only finds the
+/// budget taken by another holder is a retryable SlowDown, and the same
+/// copy then passes.
+#[tokio::test]
+async fn a_copy_of_a_spooled_source_is_final_when_it_never_fits_and_retried_when_busy() {
+    use crate::s3_adapter_s3s::copy::read_copy_source;
+    crate::deltaglider::spool::as_background(async {
+        let body = noise(14, 2 * MIB as usize);
+        // 2 MiB source + 2 MiB destination in a 3 MiB spool: never.
+        let (_dir, engine, _) = engine_with_never_timing_out(3).await;
+        legacy_reference(&engine, "a.zip", &body, &body).await;
+        let err = read_copy_source(&engine, "b", "rel/a.zip", "dst", body.len() as u64)
+            .await
+            .err()
+            .expect("the copy cannot fit the spool");
+        assert_eq!(*err.code(), s3s::S3ErrorCode::EntityTooLarge, "{err:?}");
+        let text = err.message().unwrap_or_default();
+        assert!(text.contains("DGP_SPOOL_MAX_BYTES"), "{text}");
+        assert!(text.contains("never fit"), "{text}");
+
+        // 4 MiB spool: another stream holds 2 MiB, the copy needs 2 + 2.
+        let (_dir, engine, _) = engine_with_never_timing_out(4).await;
+        legacy_reference(&engine, "a.zip", &body, &body).await;
+        legacy_reference_in(&engine, "oth", "o.zip", &body, &body).await;
+        let RetrieveResponse::Streamed { stream: held, .. } =
+            engine.retrieve_stream("b", "oth/o.zip").await.unwrap()
+        else {
+            panic!("a large reference object streams")
+        };
+        let err = read_copy_source(&engine, "b", "rel/a.zip", "dst", body.len() as u64)
+            .await
+            .err()
+            .expect("no budget while the other stream lives");
+        assert_eq!(*err.code(), s3s::S3ErrorCode::SlowDown, "{err:?}");
+        drop(held);
+        read_copy_source(&engine, "b", "rel/a.zip", "dst", body.len() as u64)
+            .await
+            .expect("fits once the other stream ends");
+    })
+    .await
+}
+
 // ---- read shares count live response streams only ----
 
 /// Four reference objects in four folders (4 different spool files of 1 MiB

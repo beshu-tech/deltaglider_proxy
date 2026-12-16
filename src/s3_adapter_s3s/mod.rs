@@ -28,7 +28,7 @@ use std::task::{Context, Poll};
 use std::time::SystemTime;
 
 mod bucket;
-mod copy;
+pub(crate) mod copy;
 mod http_date;
 mod list;
 mod list_token;

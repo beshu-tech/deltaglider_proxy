@@ -323,7 +323,7 @@ fn is_file_part(lc_name: &str, file_name: Option<&str>) -> bool {
 fn form_error(e: multer::Error) -> S3Error {
     match e {
         multer::Error::StreamSizeExceeded { .. } | multer::Error::FieldSizeExceeded { .. } => {
-            S3Error::EntityTooLargeReason(e.to_string())
+            S3Error::never_fits(e)
         }
         multer::Error::StreamReadFailed(e) if e.is::<FormSideTooLarge>() => {
             S3Error::InvalidArgument(e.to_string())

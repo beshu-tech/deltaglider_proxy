@@ -293,7 +293,7 @@ pub(super) fn copy_size_limit(engine: &crate::deltaglider::DynEngine) -> u64 {
 /// the ingest. A source that changed since answers 503 SlowDown (the client
 /// retries and the retry judges the new object). `dest_bucket`: where the
 /// copy is stored (its storage writes are reserved with the body).
-pub(super) async fn read_copy_source(
+pub(crate) async fn read_copy_source(
     engine: &crate::deltaglider::DynEngine,
     bucket: &str,
     key: &str,

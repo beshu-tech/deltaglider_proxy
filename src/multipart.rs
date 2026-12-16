@@ -1093,6 +1093,19 @@ impl MultipartStore {
             .sum::<u64>()
             .saturating_sub(if same_payer { old_charge } else { 0 })
             .saturating_add(charge);
+        // What other principals hold in this very upload: it stays held as
+        // long as the upload lives, so it narrows the reach of this payer.
+        let others_in_upload = upload
+            .parts
+            .values()
+            .filter(|p| p.payer != payer)
+            .map(|p| part_charge(p.size))
+            .sum::<u64>()
+            .saturating_sub(if old_part.is_some() && !same_payer {
+                old_charge
+            } else {
+                0
+            });
         // A refusal that no retry changes beats one that a retry may change.
         let mut retry = None;
         // A part that only shrinks the payer's own holding is never refused for it.
@@ -1114,19 +1127,20 @@ impl MultipartStore {
                 .saturating_add(admitted.total)
                 .saturating_sub(old_charge);
             if !shares.admits(own_held, total_held, charge, false) {
+                let reach = shares.reach_beside(others_in_upload);
                 let err = S3Error::over_budget(
                     payer_in_upload_after,
-                    shares.lone_reach(),
+                    reach,
                     format!(
                         "this multipart upload would hold {payer_in_upload_after} bytes of the \
                          spool budget for one principal, and one principal can hold at most \
-                         {} bytes of it: the larger of its share and the rest \
+                         {} bytes of it here: the larger of its share and the rest, less what \
+                         other principals hold in this upload \
                          ({PRINCIPAL_SHARE_ENV} is {} percent of {MAX_TOTAL_MULTIPART_ENV}, \
                          which is {cap} bytes; each part holds whole MiB, at least one). Raise \
                          {MAX_TOTAL_MULTIPART_ENV} or {PRINCIPAL_SHARE_ENV}, or send a smaller \
                          object",
-                        shares.lone_reach(),
-                        self.principal_share_percent,
+                        reach, self.principal_share_percent,
                     ),
                     format!(
                         "This is your own limit, not the proxy's: your multipart parts would \
@@ -1174,7 +1188,8 @@ impl MultipartStore {
             }
         }
         if let Some(cap) = relay_upload_cap(self.spool.max_bytes(), self.relay_upload_max) {
-            // The upload's own bytes only: no other upload changes this answer.
+            // Parts that still stream count for a refusal, but only the landed
+            // parts make it final: a part that is sent again may stream twice.
             let upload_after = landed_after.saturating_add(admitted.of(&upload.upload_id));
             if upload_after > cap {
                 let origin = if self.relay_upload_max.is_some() {
@@ -1186,16 +1201,20 @@ impl MultipartStore {
                     )
                 };
                 return Err(S3Error::over_budget(
-                    upload_after,
+                    landed_after,
                     cap,
                     format!(
-                        "this multipart upload would hold {upload_after} bytes of spool budget \
+                        "this multipart upload would hold {landed_after} bytes of spool budget \
                          for its relay parts (each part holds whole MiB, at least one); one \
                          upload may hold at most {cap} bytes ({RELAY_UPLOAD_MAX_ENV}, {origin}; \
                          0 = no per-upload cap). Set {RELAY_UPLOAD_MAX_ENV} or \
                          DGP_SPOOL_MAX_BYTES to change it"
                     ),
-                    String::new(),
+                    format!(
+                        "this multipart upload holds {upload_after} bytes of spool budget for \
+                         its relay parts, with the parts that are still arriving, over the cap \
+                         of {cap} bytes ({RELAY_UPLOAD_MAX_ENV}); retry when they end"
+                    ),
                 ));
             }
         }

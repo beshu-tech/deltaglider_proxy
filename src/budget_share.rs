@@ -54,7 +54,13 @@ impl Shares {
     /// The most that one principal reaches alone, with no clause (C):
     /// the larger of (A) and (B).
     pub fn lone_reach(&self) -> u64 {
-        self.own_cap.max(self.shared_cap)
+        self.reach_beside(0)
+    }
+
+    /// The most that one principal reaches when `others` bytes of other
+    /// principals stay held and nothing else is: (A), or (B) less `others`.
+    pub fn reach_beside(&self, others: u64) -> u64 {
+        self.own_cap.max(self.shared_cap.saturating_sub(others))
     }
 
     /// Pure: is a request of `n` admitted for a principal that uses `own`
@@ -97,6 +103,15 @@ mod tests {
         assert!(s.admits(0, 0, 90, true));
         assert!(!s.admits(0, 1, 90, true), "someone else holds space");
         assert!(!s.admits(5, 5, 90, true), "P holds space itself");
+    }
+
+    #[test]
+    fn what_others_hold_narrows_the_reach_to_the_share() {
+        let s = Shares::new(100, 25, 1);
+        assert_eq!(s.lone_reach(), 75);
+        assert_eq!(s.reach_beside(30), 45);
+        assert_eq!(s.reach_beside(75), 25);
+        assert_eq!(s.reach_beside(100), 25);
     }
 
     #[test]

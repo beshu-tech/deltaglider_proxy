@@ -859,6 +859,13 @@ fn a_size_limit_refuses_through_one_function() {
         if makes && !allowed.contains(&rel.as_str()) {
             offenders.push(rel.clone());
         }
+        // The final answer of a size limit is `never_fits`; a raw reason text lacks its suffix.
+        if rel != "src/api/errors.rs" && rel != "src/api/body_ingest.rs" {
+            assert!(
+                !text.contains("EntityTooLargeReason("),
+                "{rel}: a final size refusal goes through S3Error::never_fits or over_budget"
+            );
+        }
         assert!(
             !text.contains("s3_error!(EntityTooLarge)"),
             "{rel}: an EntityTooLarge must name its limit (S3Error::EntityTooLarge or over_budget)"

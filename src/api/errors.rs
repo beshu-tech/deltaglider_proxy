@@ -740,12 +740,18 @@ impl S3Error {
     /// (guard `a_size_limit_refuses_through_one_function`).
     pub fn over_budget(needed: u64, reach: u64, final_text: String, retry_text: String) -> Self {
         if needed > reach {
-            S3Error::EntityTooLargeReason(format!(
-                "{final_text}. This request can never fit, so a retry does not help"
-            ))
+            S3Error::never_fits(final_text)
         } else {
             S3Error::SlowDown(retry_text)
         }
+    }
+
+    /// THE final answer of a size limit: 400 `EntityTooLarge`, `text` names
+    /// the limit, and the client learns that a retry does not help.
+    pub fn never_fits(text: impl std::fmt::Display) -> Self {
+        S3Error::EntityTooLargeReason(format!(
+            "{text}. This request can never fit, so a retry does not help"
+        ))
     }
 
     /// Is this the final answer of [`Self::over_budget`] (or any other
