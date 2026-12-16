@@ -40,6 +40,7 @@ import {
   ruleFilterText,
   runActions,
   runCountsText,
+  runObjectsText,
   runHeading,
   runNote,
   runProgressText,
@@ -353,7 +354,6 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
   const stopped = stoppedRunNote(record);
   const actions = runActions(record);
   const wait = waitText(notBefore, now, clock);
-  const progress = runProgressText(record);
   const ask = asking === 'stop' ? stopAsk(record, { notBefore, nowMs: Date.now(), time: clock }) : asking === 'remove' ? removeAsk(record) : null;
   const failureList = failures.data?.failures ?? [];
   const failureTotal = failures.data?.total ?? failureList.length;
@@ -365,7 +365,7 @@ function JobDetail({ id, listed, listReady, listUpdatedAt, backHref, onRefreshLi
         <BoxedGroup level={2} title="Run">
           <PropertyRow label="Status" value={<StatusText tone={status.tone}>{status.text}</StatusText>} below={wait ?? stopped ?? undefined} />
           {note && <PropertyRow label="Note" below={<StatusText tone={note.tone}>{note.text}</StatusText>} />}
-          <PropertyRow label="Objects" below={progress ? `${progress}: ${runCountsText(record)}` : runCountsText(record)} />
+          <PropertyRow label="Objects" below={runObjectsText(record)} />
           <PropertyRow label="Data" value={dataText(record)} />
           <PropertyRow label="Scope" value={<code className="kit-mono">{scopeLine(record)}</code>} />
           <PropertyRow label="Started By" value={startedByText(record)} />

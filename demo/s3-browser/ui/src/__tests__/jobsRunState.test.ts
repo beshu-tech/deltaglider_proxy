@@ -208,6 +208,11 @@ test('oneOffDefinition: a verify names its rule, what it reads and its phase', (
   assert.equal(d['Reads'], 'only the objects the last verify could not read');
   assert.equal(d['Phase'], 'listing the destination');
   assert.equal(kindLabel('verify'), 'Verify');
+  // A running verify has read objects so far; "matched" is a result of a completed run.
+  assert.match(d['Objects'], /read/);
+  assert.doesNotMatch(d['Objects'], /matched/);
+  const done = Object.fromEntries(oneOffDefinition({ ...v, status: 'completed' }, 200));
+  assert.match(done['Objects'], /matched/);
 });
 
 test('oneOffDefinition: a bucket scan says what it counts and its phase', () => {

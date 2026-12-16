@@ -14,6 +14,7 @@ import {
   RETENTION_NOTE,
   runActions,
   runCountsText,
+  runObjectsText,
   runNote,
   runProgressText,
   runStatusWord,
@@ -114,9 +115,19 @@ describe('counts use the words of the kind', () => {
 
   test(`verify: what it compared, what matches, what differs and what it could not read (${FACTS.verifyCounts.says})`, () => {
     const progress = { processed: 7, total: 10, bytes: 0, failed: 0, skipped: 1 };
-    expect(runCountsText(run({ kind: 'verify', progress }))).toBe('10 compared, 7 match, 2 differ, 1 could not be read');
+    expect(runCountsText(run({ kind: 'verify', status: 'completed', progress }))).toBe('10 compared, 7 match, 2 differ, 1 could not be read');
     // A run that found every object different is no empty run.
-    expect(runCountsText(run({ kind: 'verify', progress: { processed: 0, total: 4, bytes: 0, failed: 0, skipped: 0 } }))).toBe('4 compared, 4 differ');
+    expect(runCountsText(run({ kind: 'verify', status: 'completed', progress: { processed: 0, total: 4, bytes: 0, failed: 0, skipped: 0 } }))).toBe('4 compared, 4 differ');
+  });
+
+  test('verify: before it completes the counters are the scan, so no run says compared, match or differ', () => {
+    const progress = { processed: 7, total: 10, bytes: 0, failed: 0, skipped: 1 };
+    for (const status of ['running', 'failed', 'cancelled', 'paused'] as const) {
+      const text = runCountsText(run({ kind: 'verify', status, progress }));
+      expect(text).toBe('7 read, 1 could not be read');
+      expect(text).not.toMatch(/compared|match|differ/);
+    }
+    expect(runObjectsText(run({ kind: 'verify', status: 'running', progress, total: 10 }))).toBe('8 of 10 objects so far: 7 read, 1 could not be read');
   });
 
   test('a run that counted nothing says so', () => {

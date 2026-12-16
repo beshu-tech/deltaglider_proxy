@@ -111,7 +111,7 @@ function inPlace(run: Pick<RunEntry, 'detail'>): number {
 }
 
 /** The counts of a run with the words of its kind; only counts that the server stored. */
-export function runCountsText(run: Pick<RunEntry, 'kind' | 'progress' | 'detail'>): string {
+export function runCountsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail'>): string {
   const p = run.progress;
   const parts: string[] = [];
   const add = (v: number | null | undefined, words: string) => {
@@ -148,7 +148,13 @@ export function runCountsText(run: Pick<RunEntry, 'kind' | 'progress' | 'detail'
       add(inPlace(run), 'already in place');
       break;
     case 'verify': {
-      // verify.rs result_counters: total = source objects compared, processed = matches, skipped = objects it could not read.
+      // The counters are results only after completion (verify.rs result_counters); before that they are the scan.
+      if (run.status !== 'completed') {
+        add(p.processed, 'read');
+        add(p.skipped, 'could not be read');
+        break;
+      }
+      // total = source objects compared, processed = matches, skipped = objects it could not read.
       const total = p.total ?? 0;
       add(total, 'compared');
       add(p.processed, 'match');
@@ -162,6 +168,12 @@ export function runCountsText(run: Pick<RunEntry, 'kind' | 'progress' | 'detail'
   }
   add(p.failed, 'failed');
   return parts.length > 0 ? parts.join(', ') : 'No object counted';
+}
+
+/** The Objects line of a run: the progress of an active run, then the counts that mean something at this status. */
+export function runObjectsText(run: Pick<RunEntry, 'kind' | 'status' | 'progress' | 'detail' | 'total'>): string {
+  const progress = runProgressText(run);
+  return progress ? `${progress}: ${runCountsText(run)}` : runCountsText(run);
 }
 
 /** How far an active run is: done of total when the server knows the total. */

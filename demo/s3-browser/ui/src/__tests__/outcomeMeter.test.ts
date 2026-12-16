@@ -156,3 +156,12 @@ test('running: skipped objects show, phase words for migrate', () => {
   assert.equal(m({ kind: 'migrate', status: 'running', phase: 'copy', copied: 5, scanned: 5 }).label, 'copying · 5 copied…');
   assert.equal(m({ kind: 'reencrypt', status: 'running', phase: 'counting' }).label, 'counting objects · 0 re-encrypted…');
 });
+
+test('a verify that has not completed says read, never matched (its counters are the scan)', () => {
+  const running = m({ kind: 'verify', status: 'running', scanned: 40, copied: 40, percent: 40 });
+  assert.match(running.aria, /40 read/);
+  assert.doesNotMatch(running.aria, /matched/);
+  const failed = m({ kind: 'verify', status: 'failed', scanned: 40, copied: 40 });
+  assert.doesNotMatch(failed.aria, /matched/);
+  assert.match(m({ kind: 'verify', status: 'completed', scanned: 40, copied: 40 }).aria, /40 matched/);
+});

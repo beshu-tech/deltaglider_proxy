@@ -993,7 +993,7 @@ interface KindWords {
  * migrate copies to the target backend. "In sync" is only true for
  * replication.
  */
-function kindWords(kind: JobKind, verb?: LifecycleVerb): KindWords {
+function kindWords(kind: JobKind, verb?: LifecycleVerb, status?: string): KindWords {
   switch (kind) {
     case 'replication':
       return { done: 'copied', skipped: 'already in sync', nothing: 'in sync' };
@@ -1016,7 +1016,8 @@ function kindWords(kind: JobKind, verb?: LifecycleVerb): KindWords {
     case 'move':
       return { done: 'copied', skipped: 'kept an existing object', nothing: 'nothing to move' };
     case 'verify':
-      return { done: 'matched', skipped: 'not read', nothing: 'nothing to compare' };
+      // The counters are results only after completion (verify.rs result_counters); before that they are the scan.
+      return { done: status === undefined || status === 'completed' ? 'matched' : 'read', skipped: 'not read', nothing: 'nothing to compare' };
     case 'scan':
       return { done: 'counted', skipped: 'skipped', nothing: 'the bucket is empty' };
     default:
@@ -1109,7 +1110,7 @@ const n = (x: number) => x.toLocaleString();
 export function deriveMeter(p: OutcomeMeterInput): MeterView {
   const { scanned, copied, errors, skipped, status, percent } = p;
   const kind = p.kind ?? 'replication';
-  const w = kindWords(kind, p.verb);
+  const w = kindWords(kind, p.verb, status);
   // Lifecycle `processed` already counts the deletes of a delete rule.
   const deleted = kind === 'lifecycle' ? 0 : Math.max(0, p.deleted ?? 0);
   const acted = copied + deleted + errors;
@@ -1374,7 +1375,7 @@ export function liveCopySummary(row: Pick<JobRow, 'kind' | 'detail'>): { at: num
  */
 export function oneOffDefinition(row: JobRow, nowSec: number): Array<[string, string]> {
   const d = row.detail ?? {};
-  const w = kindWords(row.kind);
+  const w = kindWords(row.kind, undefined, row.status);
   const out: Array<[string, string]> = [['Bucket', row.scope.bucket]];
   if (row.kind === 'migrate') {
     if (typeof d.from_backend === 'string') out.push(['From backend', d.from_backend]);
