@@ -6,6 +6,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import StorageCard from '../components/StorageCard';
+import { darkColors } from '../ThemeContext';
 import StorageBanner from '../components/StorageBanner';
 import { useUploadLimits } from '../queries/uploadLimits';
 import { queryClient } from '../queries/client';
@@ -17,6 +18,10 @@ import { json, mockFetch } from '../test/fetchMock';
 import { renderHookWithQuery, renderWithQuery } from '../test/render';
 
 const GB = 1024 ** 3;
+const hexToRgb = (hex: string) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`;
+};
 const STATUS = '/_/api/admin/storage/status';
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -72,6 +77,20 @@ describe('the Storage card', () => {
     for (const text of copy) expect(card).toHaveTextContent(text);
     const expected = copy.join('');
     expect((card.textContent ?? '').replace(/\s+/g, '')).toBe(expected.replace(/\s+/g, ''));
+  });
+
+  // #204 (3): the icon chip names the state with its colour, as the System page of the new interface does with its status text.
+  test.each([
+    ['healthy', 'ACCENT_GREEN'],
+    ['checking', 'ACCENT_BLUE'],
+    ['filling_up', 'ACCENT_AMBER'],
+    ['large_paused', 'ACCENT_RED'],
+  ] as const)('the icon of the %s card has the colour %s', async (state, tone) => {
+    mockFetch().on('GET', STATUS, json({ state, largest_file: 37 * GB, disk, measured_secs_ago: 3 }));
+    renderWithQuery(<StorageCard />);
+    const card = await screen.findByTestId('storage-card');
+    const chip = card.querySelector('.anticon')?.parentElement as HTMLElement;
+    expect(chip.style.color).toBe(hexToRgb(darkColors[tone]));
   });
 
   test('the browser view renders no card', async () => {

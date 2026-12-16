@@ -150,3 +150,18 @@ test('a session that is not an admin sees no System page and sends no admin requ
   expect(screen.queryByRole('heading', { name: 'System' })).toBeNull();
   expect(http.calls.filter((c) => c.path.startsWith('/_/api/admin/') && c.path !== '/_/api/admin/session')).toEqual([]);
 });
+
+// #204 (3): the icon and the colour of the Storage status follow its state; the classic card has the same test.
+test.each([
+  ['healthy', 'ok'],
+  ['checking', 'neutral'],
+  ['filling_up', 'warn'],
+  ['large_paused', 'bad'],
+] as const)('the Storage status of the %s state has the tone %s', async (state, tone) => {
+  http.on('GET', '/_/api/admin/storage/status', json({ state, largest_file: 1024 ** 3, disk: { path: '/d', free_bytes: 1024 ** 3, total_bytes: 1024 ** 4 }, measured_secs_ago: 1 }));
+  view();
+  const row = (await screen.findByText('Status')).closest('.kit-row') as HTMLElement;
+  const status = row.querySelector('.kit-status') as HTMLElement;
+  expect(status.dataset.tone).toBe(tone);
+  expect(status.querySelector('svg') !== null).toBe(tone === 'ok' || tone === 'warn' || tone === 'bad');
+});
