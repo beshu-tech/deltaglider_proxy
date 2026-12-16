@@ -230,6 +230,14 @@ export type BucketEncryptionChange =
   | { kind: 'previous-locations'; locations: string[] }
   | { kind: 'opaque-etag'; enabled: boolean };
 
+/** The merge-patch nulls of the proxy-only fields that the bucket shows now (a mode that is not proxy AES has none). */
+function proxyOnlyCleared(eff: EffectiveEncryption): Record<string, null> {
+  return {
+    ...(eff.previous_locations?.length ? { previous_locations: null } : {}),
+    ...(eff.opaque_etag ? { opaque_etag: null } : {}),
+  };
+}
+
 /** One bucket's merge-patch for a change. */
 export function bucketEncryptionBody(
   bucket: string,
@@ -244,7 +252,7 @@ export function bucketEncryptionBody(
     case 'off':
       // A mode that is not proxy AES has no `previous_locations` or `opaque_etag`:
       // the merge patch would keep the old fields and the server refuses them.
-      encryption = { mode: 'none', previous_locations: null, opaque_etag: null };
+      encryption = { mode: 'none', ...proxyOnlyCleared(eff) };
       break;
     case 'bucket-key':
       // A bucket that starts to encrypt with objects in it: the server
@@ -257,12 +265,11 @@ export function bucketEncryptionBody(
         mode: 'sse-kms',
         kms_key_id: change.kmsKeyId,
         bucket_key_enabled: change.bucketKeyEnabled,
-        previous_locations: null,
-        opaque_etag: null,
+        ...proxyOnlyCleared(eff),
       };
       break;
     case 'sse-s3':
-      encryption = { mode: 'sse-s3', previous_locations: null, opaque_etag: null };
+      encryption = { mode: 'sse-s3', ...proxyOnlyCleared(eff) };
       break;
     case 'clear-legacy':
       encryption = { legacy_key: null, legacy_key_id: null };

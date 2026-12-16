@@ -110,6 +110,10 @@ describe('the wire body is one bucket merge-patch', () => {
   });
   test('a pinned bucket keeps its route untouched', () => {
     expect(bucketEncryptionBody('db-archive', bucketKey, { kind: 'off' })).toEqual({
+      buckets: { 'db-archive': { encryption: { mode: 'none' } } },
+    });
+    const shown = { ...bucketKey, previous_locations: ['a-old'], opaque_etag: true };
+    expect(bucketEncryptionBody('db-archive', shown, { kind: 'off' })).toEqual({
       buckets: { 'db-archive': { encryption: { mode: 'none', previous_locations: null, opaque_etag: null } } },
     });
   });
@@ -257,13 +261,14 @@ describe('previous locations (a restore under another name)', () => {
     const body = bucketEncryptionBody('db-archive', bucketKey, { kind: 'bucket-key', key: KEY, keyId: 'db-archive-2027' });
     expect(body.buckets['db-archive'].encryption).not.toHaveProperty('previous_locations');
   });
-  test('a change to a mode that is not proxy AES drops proxy-only fields', () => {
+  test('a change to a mode that is not proxy AES drops the proxy-only fields the bucket shows', () => {
+    const shown = { ...bucketKey, previous_locations: ['a-old'], opaque_etag: true };
     for (const change of [
       { kind: 'off' as const },
       { kind: 'sse-s3' as const },
       { kind: 'sse-kms' as const, kmsKeyId: 'arn:aws:kms:eu-central-1:1:key/a', bucketKeyEnabled: true },
     ]) {
-      const enc = bucketEncryptionBody('db-archive', bucketKey, change).buckets['db-archive'].encryption as Record<string, unknown>;
+      const enc = bucketEncryptionBody('db-archive', shown, change).buckets['db-archive'].encryption as Record<string, unknown>;
       expect(enc.previous_locations, change.kind).toBeNull();
       expect(enc.opaque_etag, change.kind).toBeNull();
     }

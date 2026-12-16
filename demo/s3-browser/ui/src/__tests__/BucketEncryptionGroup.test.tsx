@@ -87,7 +87,7 @@ test('enabling a bucket key: the last 6 characters gate the apply; the body pins
 
 test('off on an encrypted bucket is confirmed and carries the downgrade header', async () => {
   const user = userEvent.setup();
-  renderGroup(bucketKeyEff());
+  renderGroup(bucketKeyEff({ previous_locations: ['old-aaa'], opaque_etag: true }));
   await user.click(screen.getByText('Off for this bucket'));
   expect(screen.getByText('New writes to this bucket will be plaintext')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Review & apply' }));
