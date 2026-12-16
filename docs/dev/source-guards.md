@@ -51,7 +51,6 @@ A new guard that bans or counts a name starts with `require_defined`. Its failur
 | `api/admin/config/write.rs` `persist_refusals_come_before_the_transition` | `check_persistable` runs before the transition | Partly (a proof token) | Yes | N |
 | `api/admin/error.rs` `a_missing_config_db_is_always_no_config_db` | No hand-written "config db unavailable" message | No | Yes (the message text is the subject) | N |
 | `api/admin/extract.rs` `admin_handlers_use_admin_extractors` | Handlers take `AdminJson`/`AdminQuery` | No (axum signature) | Yes | N |
-| `api/admin/objects.rs` `the_admin_entry_checks_name_the_kind_of_their_write` | Entry checks pass a `WriteKind` | Done: `WriteKind` argument | Yes | S |
 | `api/admin/path_guard.rs` `admin_inputs_use_validated_types` | Request structs use validated types | Done in part (the types) | Lists structs by name: fails when one vanishes | N |
 | `api/errors.rs` `every_engine_storage_and_codec_error_has_its_wire_answer` | Every error variant has a wire row | No | No (scans the enums) | N |
 | `api/errors.rs` `every_variant_is_constructed_somewhere` | Every `S3Error` variant has a producer | No | No (scans the enum) | N |
@@ -89,7 +88,7 @@ A new guard that bans or counts a name starts with `require_defined`. Its failur
 | `coordination/lease.rs` `one_shot_lease_owners_use_the_releasing_acquire` | One-shot owners use the releasing acquire | No | Yes | S |
 | `deltaglider/engine/disk_gate_tests.rs` `every_reference_write_forgets_the_kept_file` | Reference writes drop the kept file | No | Yes | S |
 | `deltaglider/engine/disk_gate_tests.rs` `every_spool_acquisition_is_classified` | Each spool acquisition is in `SPOOL_SITES` | No | No (both directions) | N |
-| `deltaglider/engine/disk_gate_tests.rs` `every_storing_verb_asks_the_store_gate_and_no_delete_does` | Storing verbs ask the store gate | No | Yes | S |
+| `deltaglider/engine/disk_gate_tests.rs` `every_storing_verb_asks_the_store_gate_and_no_delete_does` | Storing verbs ask the store gate | No | Yes | N |
 | `deltaglider/engine/disk_gate_tests.rs` `spool_response_streams_are_made_in_one_charging_function` | One charging function | No | Yes | S |
 | `deltaglider/engine/disk_gate_tests.rs` `the_gated_acquire_wrappers_take_the_admission` | Gated wrappers take the verdict by value | Done: signature is the rule | Yes | S |
 | `deltaglider/engine/list.rs` `inline_heads_have_few_callers` | Few callers of the inline HEAD | No | Yes | S |
