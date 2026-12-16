@@ -151,6 +151,25 @@ fn a_job_that_waits_for_disk_lets_only_deletes_pass() {
     }
 }
 
+/// A listed old name refuses every store, of every writer, and no read or delete.
+#[test]
+fn a_listed_old_name_refuses_stores_only() {
+    let facts = GateFacts {
+        reserved_name: Some("why".into()),
+        ..GateFacts::default()
+    };
+    for writer in WRITERS {
+        let store = verdict("b", &facts, writer, Access::Write(WriteKind::Store));
+        assert!(
+            store.is_err_and(|r| r.reason_kind() == RefusalReason::ReservedBucket),
+            "{writer:?}"
+        );
+        for access in [Access::Read, Access::Write(WriteKind::FreesSpace)] {
+            assert_eq!(verdict("b", &facts, writer, access), Ok(()), "{writer:?}");
+        }
+    }
+}
+
 fn arb_facts() -> impl Strategy<Value = GateFacts> {
     let s = || proptest::option::of(Just("why".to_string()));
     (
@@ -174,6 +193,7 @@ fn arb_facts() -> impl Strategy<Value = GateFacts> {
                 atomic: atomic.map(|ro| if ro { read_only() } else { pending() }),
                 target_only,
                 disk,
+                ..GateFacts::default()
             },
         )
 }

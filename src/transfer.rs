@@ -631,6 +631,10 @@ async fn copy_attempt(
             .await
             .map_err(|e| CopyError::engine("source head failed", e))?,
     };
+    // A listed old name takes no write: refuse before the lock, or an identical copy reads as done.
+    if let Some(why) = engine.reserved_name(request.destination_bucket).await {
+        return Err(CopyError::new(CopyClass::DestinationFatal, why));
+    }
     // The destination's write lock, as every write of an object takes it:
     // no other write of this key on this process interleaves its stored
     // forms with the copy's. Per attempt, so a retry's back-off holds none.

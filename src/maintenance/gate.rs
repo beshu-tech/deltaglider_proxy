@@ -977,6 +977,9 @@ pub struct GateFacts {
     pub maintenance: Option<BusyJob>,
     /// The coordination bucket: the reason.
     pub reserved: Option<String>,
+    /// A name that a bucket lists in `previous_locations`: the reason. It
+    /// refuses a store only; reads and deletes keep working.
+    pub reserved_name: Option<String>,
     /// The bucket's backend is unhealthy: the message.
     pub unhealthy: Option<String>,
     /// The encryption witness or the key sentinel refuses this node's
@@ -1036,7 +1039,7 @@ impl RefusalReason {
 }
 
 /// THE decision of every write gate, in ONE fixed order: maintenance,
-/// reserved bucket, backend health, encryption (witness, then the
+/// reserved bucket (a listed old name, for a store), backend health, encryption (witness, then the
 /// atomic-write block), `replication_target_only`, disk. The first gate
 /// that refuses answers. A read asks only the reserved bucket and backend
 /// health; a write that frees space never asks the disk, and passes a job
@@ -1061,6 +1064,9 @@ pub fn verdict(
                 job: job.kind.clone(),
             });
         }
+    }
+    if let (Some(WriteKind::Store), Some(reason)) = (write, &facts.reserved_name) {
+        return Err(WriteRefusal::Reserved(reason.clone()));
     }
     if request {
         if let Some(reason) = &facts.reserved {
@@ -1138,6 +1144,10 @@ impl crate::api::handlers::AppState {
         GateFacts {
             maintenance: gate.busy_job(bucket),
             reserved: registry.reserved_bucket_reason(bucket),
+            reserved_name: match kind {
+                WriteKind::Store => engine.reserved_name(bucket).await,
+                WriteKind::FreesSpace => None,
+            },
             unhealthy: gate
                 .health_refusal
                 .get()

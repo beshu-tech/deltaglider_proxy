@@ -1249,6 +1249,109 @@ mod tests {
             );
             assert_eq!(again.deleted, 1, "the source still there goes");
         }
+
+        /// A resumed `no_overwrite` move into a listed old name that holds identical copies
+        /// (a restore) must keep every source: the name takes no write, so no copy "landed".
+        #[tokio::test]
+        async fn a_resumed_move_into_a_reserved_name_keeps_every_source() {
+            const K: &str = "5555555555555555555555555555555555555555555555555555555555555555";
+            let dir = tempfile::tempdir().unwrap();
+            let make = |listing: &str| {
+                crate::config::Config::from_yaml_str(&format!(
+                    "storage:\n  filesystem: {}\n  buckets:\n    new:\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{K}\", key_id: new-k{listing} }}\n",
+                    dir.path().display()
+                ))
+                .unwrap()
+            };
+            let keys = ["x/1.bin".to_string(), "x/2.bin".to_string()];
+            let params = |no_overwrite| TransferParams {
+                source_bucket: "b".into(),
+                dest_bucket: "dst".into(),
+                dest_prefix: String::new(),
+                items: keys.iter().map(|k| item(k, k)).collect(),
+                no_overwrite,
+                principal: Principal::bootstrap_admin(),
+            };
+            // First engine: `dst` holds identical copies (a restore).
+            let first = crate::deltaglider::DynEngine::new(&make(""), None)
+                .await
+                .unwrap();
+            for b in ["b", "dst"] {
+                first.create_bucket(b).await.unwrap();
+            }
+            for k in &keys {
+                first
+                    .store(
+                        crate::maintenance::gate::Admitted::for_test(),
+                        "b",
+                        k,
+                        b"same bytes",
+                        None,
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let copied = page(&AppState::for_tests(first), &params(false), false).await;
+            assert!(copied
+                .outcomes
+                .iter()
+                .all(|o| matches!(o, ItemOutcome::Copied(_))));
+            // Second engine: `new` lists `dst`. The resumed move must delete nothing.
+            let state = AppState::for_tests(
+                crate::deltaglider::DynEngine::new(&make(", previous_locations: [dst]"), None)
+                    .await
+                    .unwrap(),
+            );
+            let engine = state.engine.load_full();
+            // The admission of every store refuses the name up front; a delete passes.
+            for writer in [
+                crate::maintenance::gate::Writer::Client,
+                crate::maintenance::gate::Writer::Admin,
+            ] {
+                let store = state
+                    .admit(
+                        writer,
+                        &[("dst", crate::maintenance::gate::WriteKind::Store)],
+                    )
+                    .await;
+                assert!(
+                    store.is_err_and(|r| r.reason_kind()
+                        == crate::maintenance::gate::RefusalReason::ReservedBucket),
+                    "{writer:?}"
+                );
+                state
+                    .admit(
+                        writer,
+                        &[("dst", crate::maintenance::gate::WriteKind::FreesSpace)],
+                    )
+                    .await
+                    .unwrap();
+            }
+            let p = params(true);
+            let again = run_page(
+                &state,
+                Admitted::for_test(),
+                &p,
+                0..2,
+                &BulkActor::Unrestricted,
+                true,
+                true,
+            )
+            .await;
+            assert_eq!(again.deleted, 0, "{:?}", again.outcomes);
+            assert!(
+                again
+                    .outcomes
+                    .iter()
+                    .all(|o| matches!(o, ItemOutcome::Failed(_))),
+                "{:?}",
+                again.outcomes
+            );
+            for k in &keys {
+                assert!(engine.head("b", k).await.is_ok(), "{k} was deleted");
+            }
+        }
     }
 
     /// The quota gate: a copy over an object nets the size of the object it
