@@ -1320,13 +1320,13 @@ mod tests {
                         == crate::maintenance::gate::RefusalReason::ReservedBucket),
                     "{writer:?}"
                 );
-                state
+                let delete = state
                     .admit(
                         writer,
                         &[("dst", crate::maintenance::gate::WriteKind::FreesSpace)],
                     )
-                    .await
-                    .unwrap();
+                    .await;
+                assert!(delete.is_ok(), "{writer:?}");
             }
             let p = params(true);
             let again = run_page(
