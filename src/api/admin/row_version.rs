@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use super::config::version::{content_hash, if_match_conflicts};
 use super::AdminError;
-use crate::config_db::auth_providers::{AuthProviderConfig, GroupMappingRule};
+use crate::config_db::auth_providers::{AuthProviderConfig, ExternalIdentity, GroupMappingRule};
 use crate::iam::{Group, IamUser};
 
 /// The code of the 409 of a stale `If-Match`.
@@ -51,6 +51,11 @@ impl VersionedRow for AuthProviderConfig {
 impl VersionedRow for GroupMappingRule {
     const KIND: &'static str = "mapping rule";
     const NOT_VERSIONED: &'static [&'static str] = &[];
+}
+
+impl VersionedRow for ExternalIdentity {
+    const KIND: &'static str = "external identity";
+    const NOT_VERSIONED: &'static [&'static str] = &["last_login"];
 }
 
 /// A row in an answer, with its version next to its fields.
@@ -90,20 +95,29 @@ fn row_version<T: VersionedRow>(row: &T) -> String {
     content_hash(T::KIND, &value)
 }
 
-/// The version of the whole IAM set (users, groups, providers, mapping rules):
-/// a hash of the sorted row versions, so a row that is added, removed or
-/// edited moves it. The full-IAM import sends it from its check to its write.
+/// The version of the whole IAM set (users, groups, memberships, providers,
+/// mapping rules and external identities). The full-IAM import sends it from
+/// its check to its write.
 pub(super) fn iam_set_version(db: &crate::config_db::ConfigDb) -> Result<String, AdminError> {
     fn sorted<T: VersionedRow>(rows: &[T]) -> Vec<String> {
         let mut v: Vec<String> = rows.iter().map(row_version).collect();
         v.sort();
         v
     }
+    let users = db.load_users()?;
+    let mut memberships: Vec<(i64, i64)> = users
+        .iter()
+        .flat_map(|u| u.group_ids.iter().map(move |&gid| (u.id, gid)))
+        .collect();
+    memberships.sort_unstable();
+    memberships.dedup();
     let value = serde_json::json!({
-        "users": sorted(&db.load_users()?),
+        "users": sorted(&users),
         "groups": sorted(&db.load_groups()?),
+        "memberships": memberships,
         "providers": sorted(&db.load_auth_providers()?),
         "mapping_rules": sorted(&db.load_group_mapping_rules()?),
+        "external_identities": sorted(&db.list_external_identities()?),
     });
     Ok(content_hash("iam-set", &value))
 }
@@ -220,5 +234,75 @@ mod tests {
         assert_eq!(answer["version"], row_version(&stored));
         assert_eq!(answer["name"], "dana");
         assert!(answer.get("secret_access_key").is_none());
+    }
+
+    #[test]
+    fn iam_set_version_tracks_memberships_and_external_identities() {
+        use crate::config_db::auth_providers::CreateAuthProviderRequest;
+        use crate::config_db::ConfigDb;
+
+        let db = ConfigDb::in_memory("test-pass").unwrap();
+        let dana = db.create_user("dana", "AK1", "S1", true, &[]).unwrap();
+        let eng = db.create_group("Engineering", "", &[]).unwrap();
+        let provider = db
+            .create_auth_provider(&CreateAuthProviderRequest {
+                name: "corp".into(),
+                provider_type: "oidc".into(),
+                enabled: true,
+                priority: 0,
+                display_name: None,
+                client_id: Some("cid".into()),
+                client_secret: Some("cs".into()),
+                issuer_url: Some("https://idp.example.com".into()),
+                scopes: "openid email profile".into(),
+                extra_config: None,
+            })
+            .unwrap();
+
+        let v0 = iam_set_version(&db).unwrap();
+        assert_eq!(v0, iam_set_version(&db).unwrap());
+
+        let dana_before = db.load_users().unwrap().remove(0);
+        let eng_before = db.load_groups().unwrap().remove(0);
+
+        // Adding a group membership moves the set version, not the single-row versions.
+        db.add_user_to_group(eng.id, dana.id).unwrap();
+        let dana_after = db.load_users().unwrap().remove(0);
+        let eng_after = db.load_groups().unwrap().remove(0);
+        assert_eq!(row_version(&dana_before), row_version(&dana_after));
+        assert_eq!(row_version(&eng_before), row_version(&eng_after));
+        let v1 = iam_set_version(&db).unwrap();
+        assert_ne!(v1, v0, "membership add moves iam_set_version");
+
+        // Adding or changing an external identity moves the set version.
+        let ident = db
+            .create_external_identity(
+                dana.id,
+                provider.id,
+                "sub-dana",
+                Some("dana@example.com"),
+                Some("Dana"),
+                None,
+                true,
+            )
+            .unwrap();
+        let v2 = iam_set_version(&db).unwrap();
+        assert_ne!(v2, v1, "external identity add moves iam_set_version");
+
+        db.update_external_identity(
+            ident.id,
+            Some("dana2@example.com"),
+            Some("Dana"),
+            None,
+            true,
+        )
+        .unwrap();
+        let v3 = iam_set_version(&db).unwrap();
+        assert_ne!(v3, v2, "external identity edit moves iam_set_version");
+
+        // Removing the membership moves the set version again.
+        db.remove_user_from_group(eng.id, dana.id).unwrap();
+        let v4 = iam_set_version(&db).unwrap();
+        assert_ne!(v4, v3, "membership remove moves iam_set_version");
     }
 }

@@ -577,3 +577,200 @@ async fn test_full_iam_import_refuses_a_set_that_changed_after_its_check() {
         "the import of the new check replaces the set"
     );
 }
+
+/// Group memberships and external identities are part of the IAM set version:
+/// a membership or binding change after the check refuses the import (409
+/// `stale_version`) and leaves the change intact.
+#[tokio::test]
+async fn test_full_iam_import_refuses_membership_and_identity_changes_after_check() {
+    let server = TestServer::builder()
+        .auth("IAMMK11", "IAMMS11")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let base = format!("{}/_/api/admin/config", server.endpoint());
+
+    let check = |yaml: &str| {
+        let admin = admin.clone();
+        let url = format!("{base}/declarative-iam-validate");
+        let yaml = yaml.to_string();
+        async move {
+            let resp = admin
+                .post(url)
+                .json(&json!({ "yaml": yaml }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body: serde_json::Value = resp.json().await.unwrap();
+            body["version"]
+                .as_str()
+                .expect("the dry run names the version")
+                .to_string()
+        }
+    };
+    let apply = |yaml: &str, version: Option<String>| {
+        let admin = admin.clone();
+        let url = format!("{base}/declarative-iam-apply");
+        let yaml = yaml.to_string();
+        async move {
+            let mut req = admin.post(url).json(&json!({ "yaml": yaml }));
+            if let Some(v) = version {
+                req = req.header("If-Match", format!("\"{v}\""));
+            }
+            req.send().await.unwrap()
+        }
+    };
+
+    // Seed a user, a group, and an OIDC provider.
+    let seed = "\
+access:
+  iam_groups:
+    - name: Engineering
+      permissions:
+        - actions: [read]
+          resources: [\"releases/*\"]
+  auth_providers:
+    - name: corp
+      provider_type: oidc
+      issuer_url: \"https://idp.example.com\"
+      client_id: cid
+      client_secret: cs
+  iam_users:
+    - name: dana
+      access_key_id: AKDANAMEM1
+      secret_access_key: SECRETDANAMEM1
+      permissions:
+        - actions: [read]
+          resources: [\"releases/*\"]
+";
+    let resp = apply(seed, None).await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "{}",
+        resp.text().await.unwrap()
+    );
+
+    // Look up dana and Engineering ids.
+    let users: Vec<serde_json::Value> = admin
+        .get(format!("{}/_/api/admin/users", server.endpoint()))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let dana_id = users.iter().find(|u| u["name"] == "dana").unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let groups: Vec<serde_json::Value> = admin
+        .get(format!("{}/_/api/admin/groups", server.endpoint()))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let eng_id = groups.iter().find(|g| g["name"] == "Engineering").unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    // 1. Validate while dana is not a member, then add dana to Engineering.
+    let v_before_member = check(seed).await;
+    let resp = admin
+        .post(format!(
+            "{}/_/api/admin/groups/{eng_id}/members",
+            server.endpoint()
+        ))
+        .json(&json!({ "user_id": dana_id }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // The stale apply must be refused and must NOT revert the membership.
+    let resp = apply(seed, Some(v_before_member)).await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body = resp.text().await.unwrap();
+    assert!(body.contains("stale_version"), "{body}");
+    let groups_after: Vec<serde_json::Value> = admin
+        .get(format!("{}/_/api/admin/groups", server.endpoint()))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let eng = groups_after
+        .iter()
+        .find(|g| g["name"] == "Engineering")
+        .unwrap();
+    let member_ids: Vec<i64> = eng["member_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        member_ids,
+        vec![dana_id],
+        "the refused import must not revert the membership"
+    );
+
+    // 2. Validate, then mutate only an external identity via a concurrent import.
+    let seed_with_member = "\
+access:
+  iam_groups:
+    - name: Engineering
+      permissions:
+        - actions: [read]
+          resources: [\"releases/*\"]
+  auth_providers:
+    - name: corp
+      provider_type: oidc
+      issuer_url: \"https://idp.example.com\"
+      client_id: cid
+      client_secret: cs
+  iam_users:
+    - name: dana
+      access_key_id: AKDANAMEM1
+      secret_access_key: SECRETDANAMEM1
+      groups: [Engineering]
+      permissions:
+        - actions: [read]
+          resources: [\"releases/*\"]
+";
+    let with_old_ident = format!(
+        "{seed_with_member}  external_identities:\n    - user: dana\n      provider: corp\n      subject: sub-dana\n      email: old@example.com\n"
+    );
+    let with_new_ident = format!(
+        "{seed_with_member}  external_identities:\n    - user: dana\n      provider: corp\n      subject: sub-dana\n      email: fresh@example.com\n"
+    );
+    let v_before_ident = check(&with_old_ident).await;
+    let resp = apply(&with_new_ident, None).await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "{}",
+        resp.text().await.unwrap()
+    );
+
+    // The stale apply must be refused and leave the external identity untouched.
+    let resp = apply(&with_old_ident, Some(v_before_ident)).await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body = resp.text().await.unwrap();
+    assert!(body.contains("stale_version"), "{body}");
+    let exported = admin
+        .get(format!(
+            "{base}/declarative-iam-export?include_secrets=true"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(exported.contains("fresh@example.com"), "{exported}");
+    assert!(!exported.contains("old@example.com"), "{exported}");
+}
