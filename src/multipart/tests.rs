@@ -2593,7 +2593,7 @@ fn create_verdict(cfg: ModelConfig, uploads: &[usize], owner: usize) -> Verdict 
     let (own_cap, shared_cap) = raw_caps(cfg.max_uploads as u64, cfg.percent, 1);
     let own = uploads.iter().filter(|o| **o == owner).count() as u64;
     let total = uploads.len() as u64;
-    if !(own + 1 <= own_cap || total + 1 <= shared_cap) || uploads.len() >= cfg.max_uploads {
+    if !(own < own_cap || total < shared_cap) || uploads.len() >= cfg.max_uploads {
         Verdict::Retry
     } else {
         Verdict::Ok

@@ -283,12 +283,7 @@ fn copy_destination_fields(
 /// so its size costs disk, not memory. A source above `max_object_size` is
 /// stored whole (`StorePlan::decline_reason`), so the delta limit never refuses
 /// a copy; with it, rclone and mc copies of larger objects failed with
-/// EntityTooLarge.
-pub(super) fn copy_size_limit(engine: &crate::deltaglider::DynEngine) -> u64 {
-    copy_limit(engine).0
-}
-
-/// [`copy_size_limit`] and the setting that it is.
+/// EntityTooLarge. Returns the setting that the limit is too.
 fn copy_limit(engine: &crate::deltaglider::DynEngine) -> (u64, crate::config::limits::SizeLimit) {
     use crate::config::limits::SizeLimit;
     let passthrough = engine.max_passthrough_object_size();
