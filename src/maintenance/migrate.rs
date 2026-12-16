@@ -977,7 +977,8 @@ pub(crate) async fn execute_migrate_phases(
     job: &JobRun,
 ) -> Result<(), Stop> {
     let params = parse_params(job.params.as_deref().ok_or("migrate job has no params")?)?;
-    let result = run_phases(mutator, db, state, holder, job, &params).await;
+    // Boxed here and per phase: a debug build kept every phase future on the worker's stack.
+    let result = Box::pin(run_phases(mutator, db, state, holder, job, &params)).await;
 
     // Only an outcome the worker SETTLES unwinds. Lease loss is NOT an
     // unwind: the job continues under the next claimer, which needs the
@@ -1066,23 +1067,23 @@ async fn run_phases(
     // run after a save that failed. A resumed row is the stored state.
     let mut saved = Durable::of_stored_row(job);
     if phase == "stage" {
-        saved = m.stage(&c).await?;
+        saved = Box::pin(m.stage(&c)).await?;
         phase = "copy";
     }
     if phase == "copy" {
-        saved = m.copy(&mut c).await?;
+        saved = Box::pin(m.copy(&mut c)).await?;
         phase = "verify";
     }
     if phase == "verify" {
-        saved = m.verify(&c).await?;
+        saved = Box::pin(m.verify(&c)).await?;
         phase = "flip";
     }
     if phase == "flip" {
-        saved = m.flip(&c, saved).await?;
+        saved = Box::pin(m.flip(&c, saved)).await?;
         phase = "cleanup";
     }
     if phase == "cleanup" && params.delete_source {
-        m.cleanup(&saved).await?;
+        Box::pin(m.cleanup(&saved)).await?;
     }
     Ok(())
 }
