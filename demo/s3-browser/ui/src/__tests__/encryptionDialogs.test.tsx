@@ -5,6 +5,7 @@ import { RouterProvider } from 'react-aria-components';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { BackendInfo } from '../adminApi';
 import { ToastProvider } from '../kit/Toast';
+import { describeBucketEncryption } from '../bucketEncryption';
 import { BackendEncryptionDialog, BucketEncryptionDialog } from '../next/EncryptionDialogs';
 import { bucketKeyEff, eff, inheritedAesEff } from '../test/encryption';
 import { json, mockFetch } from '../test/fetchMock';
@@ -203,7 +204,7 @@ describe('Backend: refusals stay in the dialog', () => {
     expect(puts()).toHaveLength(0);
   });
 
-  test('a stale section (409) says nothing was applied and that a retry is safe', async () => {
+  test('a stale section (409) returns to the choice with the reason; Review checks the new version', async () => {
     http.on('POST', `${SECTION}/validate`, () => plan());
     http.on('PUT', SECTION, json({ error: 'stale' }, 409));
     const user = userEvent.setup();
@@ -212,10 +213,13 @@ describe('Backend: refusals stay in the dialog', () => {
     await user.click(screen.getByRole('button', { name: 'Review' }));
     await user.click(await screen.findByRole('button', { name: 'Apply Encryption' }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/This section changed in another tab or by another admin/);
+    expect(alert).toHaveTextContent(/The storage settings changed in another tab or by another admin/);
     expect(alert).toHaveTextContent(/Nothing is applied/);
     expect(applied).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Apply Encryption' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Apply Encryption' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    expect(await screen.findByRole('button', { name: 'Apply Encryption' })).toBeEnabled();
+    expect(validates()).toHaveLength(2);
   });
 
   test('a refusal for missing atomic writes keeps its doc link', async () => {
@@ -412,5 +416,115 @@ describe('Bucket', () => {
   test('an inherited proxy key is refused without atomic writes, as the bucket key is', async () => {
     bucketDialog(inheritedAesEff('hetzner-fsn1', 'k1', { source: 'bucket', mode: 'none', encrypts: false, bucket_modes: ['none', 'aes256-gcm-proxy'] }), 'change', { verdict: 'unknown', reason: 'timeout' });
     expect(screen.getByRole('radio', { name: /^Inherit/ })).toBeDisabled();
+  });
+});
+
+describe('The review is the copy that is applied', () => {
+  /** A validate that answers when the test says so. */
+  const deferredValidate = () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    http.on('POST', `${SECTION}/validate`, async () => {
+      await gate;
+      return plan();
+    });
+    return release;
+  };
+  const key = () => document.body.textContent!.match(/[0-9a-f]{64}/)?.[0];
+
+  test('a key generated while the check runs is not applied, and the stored box does not matter', async () => {
+    const release = deferredValidate();
+    http.on('PUT', SECTION, json({ ok: true }));
+    const user = userEvent.setup();
+    backendDialog();
+    await user.click(screen.getByRole('radio', { name: /Proxy Encryption/ }));
+    const reviewed = key();
+    await user.click(screen.getByRole('checkbox', { name: /I stored this key safely/ }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    // A press that gets through while the request runs changes nothing that is applied.
+    await user.click(screen.getByRole('button', { name: 'Generate Another Key' }));
+    release();
+    await user.click(await screen.findByRole('button', { name: 'Apply Encryption' }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    const sent = puts()[0].body as { backends: Array<{ name: string; encryption?: { key?: string } }> };
+    expect(sent.backends.find((b) => b.name === 'hetzner-fsn1')?.encryption?.key).toBe(reviewed);
+    expect(JSON.stringify(puts()[0].body)).not.toContain(key() ?? 'no key');
+  });
+
+  test('the form is read-only while the check runs, and the write waits for the review', async () => {
+    const release = deferredValidate();
+    const user = userEvent.setup();
+    backendDialog();
+    await user.click(screen.getByRole('radio', { name: /S3-Managed/ }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    expect(document.querySelector('.kit-adialog__fields')).toHaveAttribute('inert');
+    expect(screen.getByRole('status')).toHaveTextContent('Checking the change…');
+    release();
+    await screen.findByRole('button', { name: 'Apply Encryption' });
+    expect(puts()).toHaveLength(0);
+  });
+
+  test('the write sends the version and the body of the review, without a second read of the section', async () => {
+    let reads = 0;
+    http.on('GET', SECTION, () => {
+      reads += 1;
+      return new Response(JSON.stringify({ backends: [{ name: 'hetzner-fsn1', type: 's3' }] }), { status: 200, headers: { 'content-type': 'application/json', etag: `"v${reads}"` } });
+    });
+    http.on('POST', `${SECTION}/validate`, () => plan());
+    http.on('PUT', SECTION, json({ ok: true }));
+    const user = userEvent.setup();
+    backendDialog();
+    await user.click(screen.getByRole('radio', { name: /S3-Managed/ }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply Encryption' }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(reads).toBe(1);
+    expect(puts()[0].headers['if-match']).toBe('"v1"');
+    expect(puts()[0].body).toEqual(validates()[0].body);
+  });
+
+  test('a downgrade confirmation of the review travels with the write', async () => {
+    http.on('POST', `${SECTION}/validate`, () => plan());
+    http.on('PUT', SECTION, json({ ok: true }));
+    const user = userEvent.setup();
+    backendDialog(backend({ encryption: { mode: 'aes256-gcm-proxy', has_key: true, key_id: 'k1', shim_active: false } }));
+    await user.click(screen.getByRole('radio', { name: /No Encryption/ }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply Encryption' }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(validates()[0].headers['x-dgp-confirm-encryption-downgrade']).toBe('backend:hetzner-fsn1');
+    expect(puts()[0].headers['x-dgp-confirm-encryption-downgrade']).toBe('backend:hetzner-fsn1');
+  });
+
+  test('a bucket review keeps the setting it started from when the bucket changes under it', async () => {
+    http.on('POST', `${SECTION}/validate`, () => plan());
+    const user = userEvent.setup();
+    const before = eff({ bucket_modes: ['none', 'aes256-gcm-proxy', 'sse-s3'] });
+    const dialog = (e: ReturnType<typeof eff>) => (
+      <RouterProvider navigate={vi.fn()}><ToastProvider><BucketEncryptionDialog bucket="releases" eff={e} capability={{ verdict: 'cas-verified', via: 'probe' }} intent="change" onClose={onClose} onApplied={applied} onSessionExpired={expired} /></ToastProvider></RouterProvider>
+    );
+    const { rerender } = renderWithQuery(dialog(before));
+    await user.click(screen.getByRole('radio', { name: /Off for This Bucket/ }));
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    await screen.findByRole('button', { name: 'Apply Encryption' });
+    const from = () => screen.getByText('From').closest('[class~="kit-row"]')!;
+    expect(from()).toHaveTextContent(describeBucketEncryption(before).label);
+    rerender(dialog(eff({ source: 'bucket', mode: 'aes256-gcm-proxy', has_key: true, key_id: 'k9', encrypts: true })));
+    expect(from()).toHaveTextContent(describeBucketEncryption(before).label);
+  });
+});
+
+describe('The warning about a lost key', () => {
+  test('the backend and the bucket dialog show it in the same form: a callout', async () => {
+    const user = userEvent.setup();
+    const { unmount } = backendDialog();
+    await user.click(screen.getByRole('radio', { name: /Proxy Encryption/ }));
+    expect(screen.getByText(/If you lose this key, the encrypted objects are unrecoverable/).closest('.next-callout')).not.toBeNull();
+    unmount();
+    mount(<BucketEncryptionDialog bucket="releases" eff={eff()} capability={{ verdict: 'cas-verified', via: 'probe' }} intent="change" onClose={onClose} onApplied={applied} onSessionExpired={expired} />);
+    await user.click(screen.getByRole('radio', { name: /Encrypt With a Bucket Key/ }));
+    expect(screen.getByText(/If you lose this key, the encrypted objects are unrecoverable/).closest('.next-callout')).not.toBeNull();
   });
 });

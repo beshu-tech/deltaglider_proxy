@@ -66,6 +66,30 @@ test('Change IAM Mode: Continue runs the dry run, the review says the effect and
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+test('Change IAM Mode: a press while the check runs changes neither the verb nor the patch that is applied', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  http.on('POST', `${SECTION}/validate`, async () => {
+    await gate;
+    return json({ ok: true, warnings: [], requires_restart: false });
+  });
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Change IAM Mode…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Change IAM Mode' });
+  await user.click(within(dialog).getByRole('radio', { name: /^Declarative/ }));
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  expect(dialog.querySelector('.kit-adialog__fields')).toHaveAttribute('inert');
+  await user.click(within(dialog).getByRole('radio', { name: /^GUI/ }));
+  release();
+  await user.click(await within(dialog).findByRole('button', { name: 'Switch to Declarative' }));
+  await waitFor(() => expect(http.callsTo('PUT', SECTION)).toHaveLength(1));
+  expect(http.callsTo('PUT', SECTION)[0].body).toEqual({ iam_mode: 'declarative' });
+  expect(await screen.findByText('Declarative IAM mode on')).toBeInTheDocument();
+});
+
 test('Change IAM Mode for a user session names that user among the ones the switch can delete', async () => {
   http.on('GET', '/_/api/whoami', json({ mode: 'iam', user: { name: 'dana', access_key_id: 'AKDANA', is_admin: true }, auth_method: 'iam' }));
   const user = userEvent.setup();

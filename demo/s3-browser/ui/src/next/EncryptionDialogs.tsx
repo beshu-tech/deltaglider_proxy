@@ -1,11 +1,10 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import type { BackendCapabilityVerdict, BackendEncryptionMode, BackendInfo, EffectiveEncryption, SectionApplyResponse } from '../adminApi';
 import { generateAesKeyHex } from '../aesKeyGen';
 import { expandDiff, formatDiffValue } from '../applyDiff';
 import { atomicWrites, encryptionUnavailableReason, UNCHECKED_NOTE } from '../atomicWrites';
 import { isDowngrade } from '../bucketEncryption';
-import { buildEncryptionSectionBody, encryptionKeyEnvVar } from '../backendEncryptionPayload';
+import { buildEncryptionSectionBody, encryptionKeyEnvVar, type StorageSectionBackends } from '../backendEncryptionPayload';
 import {
   bucketEncryptionBody,
   bucketKeyYaml,
@@ -19,7 +18,6 @@ import {
   type BucketEncryptionChange,
   type BucketEncryptionChoice,
 } from '../bucketEncryption';
-import { isSessionExpired } from '../errorHandling';
 import { downloadText } from '../useCopyToClipboard';
 import { ActionDialog } from '../kit/ActionDialog';
 import { ActionRow, BoxedGroup, Breakable, CheckRow, EntryRow, ExpanderRow, PropertyRow, RadioRows } from '../kit/BoxedList';
@@ -50,10 +48,12 @@ import {
   ONLY_NEW_WRITES,
   refusalText,
   reviewFacts,
+  type BackendChange,
   type BucketKeyInput,
   type ReviewFacts,
 } from './encryptionView';
-import { applyChange, reviewChange, writeFailure, type MakeBody } from './encryptionWrite';
+import { writeFailure } from './encryptionWrite';
+import { useReviewedWrite } from './reviewedWrite';
 import { useCopy } from './useObjectActions';
 import { PURGE_EXPLANATION, PURGE_LABEL } from '../conversionView';
 
@@ -68,59 +68,23 @@ export interface Applied {
 
 const COPIED = 'Key copied';
 
-/** The state and the two requests that every encryption dialog shares: review, then apply. One request runs at a time. */
-function useChangeFlow(onSessionExpired: () => void) {
-  const qc = useQueryClient();
-  const [step, setStep] = useState<'choose' | 'review'>('choose');
-  const [plan, setPlan] = useState<SectionApplyResponse | null>(null);
-  const [purge, setPurge] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const sending = useRef(false);
+const WORDS = {
+  refusal: refusalText,
+  failure: writeFailure,
+  conflict: 'The storage settings changed in another tab or by another admin. Nothing is applied. Review the change again',
+};
 
-  const guard = async (work: () => Promise<void>, fallback: string) => {
-    if (sending.current) return;
-    sending.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      await work();
-    } catch (e) {
-      if (isSessionExpired(e)) onSessionExpired();
-      else setError(writeFailure(e, fallback));
-    } finally {
-      sending.current = false;
-      setBusy(false);
-    }
-  };
-  const review = (make: MakeBody, confirm: Parameters<typeof reviewChange>[1]) =>
-    guard(async () => {
-      const p = await reviewChange(make, confirm);
-      if (!p.ok) {
-        setError(refusalText(p.error));
-        return;
-      }
-      setPlan(p);
-      setPurge(false);
-      setStep('review');
-    }, 'The proxy did not check the change');
-  const apply = (make: MakeBody, confirm: Parameters<typeof reviewChange>[1], done: (a: Applied) => void) =>
-    guard(async () => {
-      const facts = plan ? reviewFacts(plan) : null;
-      const withPurge = purge && facts?.offersPurge ? { ...confirm, purgePlaintextVersions: true } : confirm;
-      const res = await applyChange(qc, make, withPurge);
-      if (!res.ok) {
-        setError(refusalText(res.error));
-        return;
-      }
-      done({ started: res.conversions ?? [], answer: res });
-    }, 'The proxy did not apply the change');
-  const back = () => {
-    if (busy) return;
-    setStep('choose');
-    setError(null);
-  };
-  return { step, plan, purge, setPurge, busy, error, setError, review, apply, back };
+/** What the backend review shows: the change and the setting it starts from, as they were when the review began. */
+interface BackendShown {
+  change: BackendChange;
+  current: BackendInfo['encryption'];
+}
+
+/** What the bucket review shows, as it was when the review began. */
+interface BucketShown {
+  change: BucketEncryptionChange;
+  eff: EffectiveEncryption;
+  rotating: boolean;
 }
 
 /** The atomic-writes state of the backend: a warning with the server's words and Check Again, or the note before the first check. */
@@ -215,7 +179,7 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
 }) {
   const current = backend.encryption;
   const rotating = intent === 'rotate';
-  const flow = useChangeFlow(onSessionExpired);
+  const flow = useReviewedWrite<BackendShown>('storage', onSessionExpired, WORDS);
   const [choice, setChoice] = useState<BackendEncryptionMode | null>(rotating ? 'aes256-gcm-proxy' : null);
   const [key, setKey] = useState(() => (rotating ? generateAesKeyHex() : ''));
   const [stored, setStored] = useState(false);
@@ -227,10 +191,12 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
   const change = backendChange(choice, key, kmsId, bucketKey);
   const problem = backendInputProblem(change, choice, stored);
   const slot = keyChangeBlocked(current);
-  const make: MakeBody = (storage) => buildEncryptionSectionBody(backend.name, backendPatch(change!, current), storage);
-  const confirm = change ? backendConfirm(backend.name, current, change) : undefined;
-  const downgrade = change?.kind === 'none' && current.mode !== 'none';
-  const facts = flow.plan ? reviewFacts(flow.plan) : null;
+  /** Review: the body, the version and the confirmations of this moment are frozen with the plan. */
+  const review = () => {
+    if (!change || problem !== null || slot || flow.busy) return;
+    const patch = backendPatch(change, current);
+    void flow.review<StorageSectionBackends>((storage) => buildEncryptionSectionBody(backend.name, patch, storage), backendConfirm(backend.name, current, change), { change, current });
+  };
 
   const pick = (mode: BackendEncryptionMode) => {
     setChoice(mode);
@@ -239,7 +205,10 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
     if (mode === 'aes256-gcm-proxy' && !key) setKey(generateAesKeyHex());
   };
 
-  if (flow.step === 'review' && change && flow.plan && facts) {
+  if (flow.reviewed) {
+    const { plan, shown } = flow.reviewed;
+    const facts = reviewFacts(plan);
+    const downgrade = shown.change.kind === 'none' && shown.current.mode !== 'none';
     return (
       <ActionDialog
         title={rotating ? `Review the New Key of ${backend.name}` : `Review the Encryption of ${backend.name}`}
@@ -248,29 +217,29 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
         action={{
           label: 'Apply Encryption',
           variant: downgrade ? 'destructive' : 'suggested',
-          isDisabled: noChanges(flow.plan),
+          isDisabled: noChanges(plan),
           isPending: flow.busy,
-          onPress: () => void flow.apply(make, confirm, onApplied),
+          onPress: () => void flow.apply((answer) => onApplied({ started: answer.conversions ?? [], answer })),
         }}
+        status={<DialogStatus busy={flow.busy} busyText="Applying the change…" error={flow.error} />}
       >
         <PlanRows
           facts={facts}
-          plan={flow.plan}
+          plan={plan}
           purge={flow.purge}
           onPurge={flow.setPurge}
           lead={
             <>
               <BoxedGroup title="What Changes">
                 <PropertyRow label="Backend" mono value={backend.name} />
-                <PropertyRow label="From" value={MODE_WORD[current.mode]} />
-                <PropertyRow label="To" value={MODE_WORD[modeOf(change)]} />
+                <PropertyRow label="From" value={MODE_WORD[shown.current.mode]} />
+                <PropertyRow label="To" value={MODE_WORD[modeOf(shown.change)]} />
               </BoxedGroup>
-              <p className="next-dialog-note">{backendReviewText(backend.name, change, current, facts.conversion !== null)}</p>
+              <p className="next-dialog-note">{backendReviewText(backend.name, shown.change, shown.current, facts.conversion !== null)}</p>
               {downgrade && <Callout>{`New writes to buckets that follow ${backend.name} are stored as plaintext`}</Callout>}
             </>
           }
         />
-        <DialogStatus busy={flow.busy} busyText="Applying the change…" error={flow.error} />
       </ActionDialog>
     );
   }
@@ -280,7 +249,9 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
       title={rotating ? `Rotate the Key of ${backend.name}` : `Change Encryption of ${backend.name}`}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: 'Review', isDisabled: problem !== null || slot, isPending: flow.busy, onPress: () => void flow.review(make, confirm) }}
+      action={{ label: 'Review', isDisabled: problem !== null || slot, isPending: flow.busy, onPress: review }}
+      isBusy={flow.busy}
+      status={<DialogStatus busy={flow.busy} busyText="Checking the change…" error={flow.error} />}
     >
       {rotating ? (
         <p className="next-dialog-note">A new key encrypts new writes. The current key stays as a decrypt-only legacy key, so the old objects stay readable. A re-encrypt job moves them to the new key</p>
@@ -298,8 +269,9 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
       {choice === 'none' && current.mode !== 'none' && (
         <Callout>{`New writes to backend ${backend.name} will be stored as plaintext. Objects that are already encrypted stay readable while a key is configured`}</Callout>
       )}
+      {choice === 'aes256-gcm-proxy' && key && <Callout>{`${KEY_LOSS_TITLE}. ${KEY_LOSS_NOTE}`}</Callout>}
       {choice === 'aes256-gcm-proxy' && key && (
-        <BoxedGroup title="New Key" caption={`${KEY_LOSS_TITLE}. ${KEY_LOSS_NOTE}`}>
+        <BoxedGroup title="New Key">
           <KeyRow label="Generated Key (64 Hex Characters, Shown Once)" text={key} onGenerate={() => {
             setKey(generateAesKeyHex());
             setStored(false);
@@ -316,7 +288,6 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
       )}
       {choice && appliesToNewWrites(backend.name, choice) && <p className="next-dialog-note">{appliesToNewWrites(backend.name, choice)}</p>}
       {problem && choice !== null && <p className="next-dialog-note">{problem}</p>}
-      <DialogStatus busy={flow.busy} busyText="Checking the change…" error={flow.error} />
     </ActionDialog>
   );
 }
@@ -412,7 +383,7 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
 }) {
   const rotating = intent === 'rotate';
   const current = currentChoice(eff);
-  const flow = useChangeFlow(onSessionExpired);
+  const flow = useReviewedWrite<BucketShown>('storage', onSessionExpired, WORDS);
   const [choice, setChoice] = useState<BucketEncryptionChoice | null>(null);
   const [keyInput, setKeyInput] = useState<BucketKeyInput>(() => ({ source: 'generate', key: generateAesKeyHex(), keyId: suggestKeyId(bucket), tail: '' }));
   const [tailFor, setTailFor] = useState(() => keyBinding(bucket, keyInput));
@@ -427,10 +398,6 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
   const binding = keyBinding(bucket, keyInput);
   const input = tailFor === binding ? keyInput : { ...keyInput, tail: '' };
   const change: BucketEncryptionChange | null = editing ? bucketChange(selected, rotating, input, used, kms) : null;
-  const make: MakeBody = () => bucketEncryptionBody(bucket, eff, change!);
-  const confirm = change ? confirmFor(bucket, eff, change) : undefined;
-  const facts = flow.plan ? reviewFacts(flow.plan) : null;
-  const downgrade = change ? isDowngrade(eff, change) : false;
   const proxyKey = rotating || selected === 'bucket-key';
 
   const setKey = (next: BucketKeyInput) => {
@@ -439,47 +406,60 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
     if (next.tail !== input.tail) setTailFor(keyBinding(bucket, next));
     flow.setError(null);
   };
-  const done = (a: Applied) => onApplied({ ...a, converting: a.started.some((c) => c.bucket === bucket) });
+  const done = (answer: SectionApplyResponse) => {
+    const started = answer.conversions ?? [];
+    onApplied({ started, answer, converting: started.some((c) => c.bucket === bucket) });
+  };
+  const problem = !change ? (selected === 'sse-kms' && !rotating ? 'Enter the KMS key ARN or alias' : proxyKey ? Object.values(bucketKeyProblems(input, used))[0] ?? null : 'Choose another setting') : null;
+  /** Review: the body, the version and the confirmations of this moment are frozen with the plan. */
+  const review = () => {
+    if (!change || problem !== null || flow.busy) return;
+    void flow.review(() => bucketEncryptionBody(bucket, eff, change), confirmFor(bucket, eff, change), { change, eff, rotating });
+  };
 
-  if (flow.step === 'review' && change && flow.plan && facts) {
-    const text = bucketReviewText(bucket, eff, change, rotating);
-    const enabling = enablesEncryption(eff, change);
+  if (flow.reviewed) {
+    const { plan, shown } = flow.reviewed;
+    const facts = reviewFacts(plan);
+    const text = bucketReviewText(bucket, shown.eff, shown.change, shown.rotating);
+    const enabling = enablesEncryption(shown.eff, shown.change);
+    const downgrade = isDowngrade(shown.eff, shown.change);
     return (
       <ActionDialog
         title={`Review the Encryption of ${bucket}`}
         onEscape={flow.back}
         cancel={{ label: 'Back', onPress: flow.back }}
-        action={{ label: 'Apply Encryption', variant: downgrade ? 'destructive' : 'suggested', isDisabled: noChanges(flow.plan), isPending: flow.busy, onPress: () => void flow.apply(make, confirm, done) }}
+        action={{ label: 'Apply Encryption', variant: downgrade ? 'destructive' : 'suggested', isDisabled: noChanges(plan), isPending: flow.busy, onPress: () => void flow.apply(done) }}
+        status={<DialogStatus busy={flow.busy} busyText="Applying the change…" error={flow.error} />}
       >
         <PlanRows
           facts={facts}
-          plan={flow.plan}
+          plan={plan}
           purge={flow.purge}
           onPurge={flow.setPurge}
           lead={
             <>
               <BoxedGroup title="What Changes">
                 <PropertyRow label="Bucket" mono value={bucket} />
-                <PropertyRow label="From" value={describeBucketEncryption(eff).label} />
+                <PropertyRow label="From" value={describeBucketEncryption(shown.eff).label} />
               </BoxedGroup>
               {text && <p className="next-dialog-note">{text}</p>}
-              {!facts.conversion && (enabling || change.kind === 'bucket-key') && <p className="next-dialog-note">{ONLY_NEW_WRITES}</p>}
+              {!facts.conversion && (enabling || shown.change.kind === 'bucket-key') && <p className="next-dialog-note">{ONLY_NEW_WRITES}</p>}
               {downgrade && <Callout>{`New writes to ${bucket} are stored as plaintext`}</Callout>}
             </>
           }
         />
-        <DialogStatus busy={flow.busy} busyText="Applying the change…" error={flow.error} />
       </ActionDialog>
     );
   }
 
-  const problem = !change ? (selected === 'sse-kms' && !rotating ? 'Enter the KMS key ARN or alias' : proxyKey ? Object.values(bucketKeyProblems(input, used))[0] ?? null : 'Choose another setting') : null;
   return (
     <ActionDialog
       title={rotating ? `Rotate the Key of ${bucket}` : `Change Encryption of ${bucket}`}
       onEscape={onClose}
       cancel={{ label: 'Cancel', onPress: onClose }}
-      action={{ label: 'Review', isDisabled: change === null, isPending: flow.busy, onPress: () => void flow.review(make, confirm) }}
+      action={{ label: 'Review', isDisabled: change === null, isPending: flow.busy, onPress: review }}
+      isBusy={flow.busy}
+      status={<DialogStatus busy={flow.busy} busyText="Checking the change…" error={flow.error} />}
     >
       {rotating ? (
         <p className="next-dialog-note">A new key encrypts new writes. The current key stays as a decrypt-only legacy key, so the old objects stay readable. A re-encrypt job moves them to the new key</p>
@@ -510,7 +490,6 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
         <Callout>New writes to this bucket will be stored as plaintext. Objects that are already encrypted stay readable. Run the re-encrypt job afterwards to decrypt them</Callout>
       )}
       {problem && editing && <p className="next-dialog-note">{problem}</p>}
-      <DialogStatus busy={flow.busy} busyText="Checking the change…" error={flow.error} />
     </ActionDialog>
   );
 }

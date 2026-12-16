@@ -22,6 +22,10 @@ export interface ActionDialogProps {
   action?: HeaderButton & { variant?: 'suggested' | 'normal' | 'destructive' };
   /** The id of a text that describes the dialog (a warning). */
   describedBy?: string;
+  /** A request runs: the fields are read-only (inert), so nothing typed meanwhile is lost or half-used. */
+  isBusy?: boolean;
+  /** The busy line or the error: outside the inert fields, so it stays announced. */
+  status?: ReactNode;
   children: ReactNode;
 }
 
@@ -30,7 +34,7 @@ export interface ActionDialogProps {
  * affirmative verb at the end. A press outside never closes it (it holds
  * input); on a phone it is a bottom sheet. Focus returns to the trigger.
  */
-export function ActionDialog({ title, onEscape, cancel, action, describedBy, children }: ActionDialogProps) {
+export function ActionDialog({ title, onEscape, cancel, action, describedBy, isBusy, status, children }: ActionDialogProps) {
   const variant = action?.variant ?? 'suggested';
   return (
     <ModalOverlay
@@ -59,7 +63,7 @@ export function ActionDialog({ title, onEscape, cancel, action, describedBy, chi
                   </Button>
                 )}
               </span>
-              <Heading slot="title" className="kit-adialog__title kit-truncate" data-truncate="" title={title}>
+              <Heading slot="title" className="kit-adialog__title">
                 {title}
               </Heading>
               <span className="kit-adialog__end">
@@ -76,7 +80,12 @@ export function ActionDialog({ title, onEscape, cancel, action, describedBy, chi
                 )}
               </span>
             </div>
-            <div className="kit-adialog__content">{children}</div>
+            <div className="kit-adialog__content">
+              <div className="kit-adialog__fields" aria-busy={isBusy || undefined} inert={isBusy || undefined}>
+                {children}
+              </div>
+              {status}
+            </div>
           </form>
         </RacDialog>
       </Modal>

@@ -667,6 +667,12 @@
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+.kit-dialog__target {
+  margin: 0;
+  color: var(--kit-text);
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
 .kit-dialog__content {
   display: flex;
   flex-direction: column;
@@ -1218,9 +1224,11 @@
 }
 .kit-adialog__title {
   margin: 0;
+  min-width: 0;
   font-size: 16px;
   font-weight: 700;
   text-align: center;
+  overflow-wrap: anywhere;
 }
 .kit-adialog__content {
   display: flex;
@@ -1231,7 +1239,33 @@
   color: var(--kit-text);
   font-size: 14px;
 }
+.kit-adialog__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+.kit-adialog__fields[inert] {
+  opacity: 0.6;
+}
 @media (max-width: 599px) {
+  /* The title takes a row of its own, so a long name wraps and is read in full. */
+  .kit-adialog__head {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      'start end'
+      'title title';
+    row-gap: 4px;
+  }
+  .kit-adialog__start {
+    grid-area: start;
+  }
+  .kit-adialog__end {
+    grid-area: end;
+  }
+  .kit-adialog__title {
+    grid-area: title;
+  }
   .kit-scrim--sheet {
     place-items: end stretch;
     padding: 32px 0 0;
