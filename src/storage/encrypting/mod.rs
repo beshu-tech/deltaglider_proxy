@@ -51,6 +51,12 @@ pub use format::*;
 pub use sentinel::KeySentinel;
 pub use witness::{WitnessGate, WitnessGateState, WITNESS_BACKEND_DEFAULT, WITNESS_CLIENT_REFUSAL};
 
+/// What a client sees when a write names a bucket that another bucket lists in
+/// `previous_locations`. One fixed text: no bucket name, no key id.
+pub const RESERVED_CLIENT_REFUSAL: &str =
+    "this bucket name is reserved by the encryption setting of another bucket, so writes to it are \
+     refused. Reads and deletes keep working";
+
 /// Reads of a sealed object that opened at a `previous_locations` bucket,
 /// by the bucket that read it. It falls to zero when the restore is done.
 pub static PREVIOUS_LOCATION_READS: std::sync::LazyLock<prometheus::IntCounterVec> =
@@ -199,6 +205,11 @@ pub struct EncryptionConfig {
     pub keyring: std::collections::HashMap<String, EncryptionKey>,
     /// The backend's own `opaque_etag` (a bucket in `buckets` uses its own).
     pub opaque_etag: bool,
+    /// Real bucket names that a bucket lists in `previous_locations` and
+    /// whose listing bucket's key is in this backend's keyring, each with
+    /// the listing bucket. No write creates or fills such a bucket; reads
+    /// and deletes are not touched. Built from the config, no I/O.
+    pub reserved: std::collections::HashMap<String, String>,
     /// Every key above, by fingerprint (built on first use).
     pub(crate) ring: std::sync::OnceLock<seal::Keyring>,
 }
@@ -369,12 +380,9 @@ impl EncryptionConfig {
             .map_or(self.opaque_etag, |b| b.opaque_etag)
     }
 
-    /// The real bucket whose `previous_locations` lists `name`, if any.
-    pub(crate) fn previous_location_holder(&self, name: &str) -> Option<&str> {
-        self.buckets
-            .iter()
-            .find(|(_, b)| b.previous_locations.iter().any(|p| p == name))
-            .map(|(holder, _)| holder.as_str())
+    /// The bucket that reserves the real bucket `name` (see [`Self::reserved`]).
+    pub(crate) fn reserved_by(&self, name: &str) -> Option<&str> {
+        self.reserved.get(name).map(String::as_str)
     }
 
     /// The previous locations of `bucket` (real name), or none.
@@ -644,7 +652,26 @@ impl<B: StorageBackend> EncryptingBackend<B> {
         }
     }
 
-    /// THE write check: the witness, then the foreign-key sentinel. Every
+    /// A bucket that another bucket lists in `previous_locations` takes no
+    /// write: its objects stay readable, and nothing new can be sealed for
+    /// its name. Config-derived, so a boot, a new backend and a backend
+    /// that is down all see it.
+    fn check_reserved(&self, bucket: &str) -> Result<(), StorageError> {
+        match self.config.load().reserved_by(bucket) {
+            Some(holder) => {
+                tracing::warn!(
+                    "encryption: a write to '{bucket}' is refused: bucket '{holder}' lists it \
+                     in encryption.previous_locations"
+                );
+                Err(StorageError::WritesRefused(
+                    RESERVED_CLIENT_REFUSAL.to_string(),
+                ))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// THE write check: the witness, the reserved names, then the foreign-key sentinel. Every
     /// mutating method calls it first (source guard
     /// `every_write_method_checks_the_witness`).
     async fn check_write(&self, bucket: &str) -> Result<(), StorageError> {
@@ -656,6 +683,9 @@ impl<B: StorageBackend> EncryptingBackend<B> {
     /// it wrote by mistake).
     async fn check_write_unless(&self, bucket: &str, delete: bool) -> Result<(), StorageError> {
         self.check_witness(bucket)?;
+        if !delete {
+            self.check_reserved(bucket)?;
+        }
         let Some(sentinel) = self.sentinel.as_ref().filter(|_| !delete) else {
             return Ok(());
         };
@@ -3139,7 +3169,7 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
 
     async fn create_bucket(&self, b: &str) -> Result<(), StorageError> {
         // A listed old name stays free: a client bucket of that name could be sealed for it.
-        if let Some(holder) = self.config.load().previous_location_holder(b) {
+        if let Some(holder) = self.config.load().reserved_by(b) {
             tracing::warn!(
                 "encryption: CreateBucket '{b}' refused: bucket '{holder}' lists it in \
                  encryption.previous_locations"
@@ -3233,11 +3263,14 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
     async fn total_size(&self, b: Option<&str>) -> Result<u64, StorageError> {
         self.inner.total_size(b).await
     }
-    /// The witness, then the sentinel's cached verdict (no I/O): the
+    /// The witness, the reserved names, then the sentinel's cached verdict (no I/O): the
     /// background writers defer instead of failing object after object.
     fn write_refusal(&self, bucket: &str) -> Option<String> {
         if let Err(StorageError::WritesRefused(m)) = self.check_witness(bucket) {
             return Some(m);
+        }
+        if self.config.load().reserved_by(bucket).is_some() {
+            return Some(RESERVED_CLIENT_REFUSAL.to_string());
         }
         let sentinel = self.sentinel.as_ref()?;
         let cfg = self.config.load();

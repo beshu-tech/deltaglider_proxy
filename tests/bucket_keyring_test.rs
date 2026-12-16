@@ -661,15 +661,121 @@ async fn a_restored_bucket_reads_through_previous_locations_minio() {
     restore_under_another_name(env, &old, &new).await;
 }
 
-/// An old name that a bucket lists cannot become a bucket (S3, admin API), and an
-/// apply refuses a listed name that exists on the backend.
+/// A raw object in a bucket that the proxy never made: the old bucket of a restore.
+async fn raw_old_bucket(name: &str) {
+    let raw = common::minio_client().await;
+    raw.create_bucket().bucket(name).send().await.unwrap();
+    raw.put_object()
+        .bucket(name)
+        .key("x")
+        .body(ByteStream::from_static(b"history"))
+        .send()
+        .await
+        .unwrap();
+}
+
+async fn drop_raw_bucket(name: &str) {
+    let raw = common::minio_client().await;
+    let _ = raw.delete_object().bucket(name).key("x").send().await;
+    let _ = raw.delete_bucket().bucket(name).send().await;
+}
+
+impl Env {
+    /// Every write to the listed name `old` is refused with the reserved-name text, while a read works.
+    async fn assert_old_is_read_only(&self, old: &str, from: (&str, &str)) {
+        common::expect_server_errors("a write to a listed old name is refused with 503");
+        // The bucket roster is cached for a few seconds: wait until the old bucket reads.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let got = self
+                .server
+                .s3_client()
+                .await
+                .get_object()
+                .bucket(old)
+                .key("x")
+                .send()
+                .await;
+            if let Ok(o) = got {
+                assert_eq!(o.body.collect().await.unwrap().to_vec(), b"history");
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "GET {old}/x: {got:?}");
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        let (code, body) = self.raw_put(old, "y", b"new").await;
+        assert!(
+            code == 503 && body.contains("reserved by the encryption setting"),
+            "{code} {body}"
+        );
+        let client = self.server.s3_client().await;
+        let slow_down = |e: &dyn std::fmt::Debug, code: Option<&str>| {
+            assert_eq!(code, Some("SlowDown"), "{e:?}");
+        };
+        let err = client
+            .copy_object()
+            .copy_source(format!("{}/{}", from.0, from.1))
+            .bucket(old)
+            .key("z")
+            .send()
+            .await
+            .expect_err("a copy into the old name is refused");
+        slow_down(&err, err.as_service_error().and_then(|e| e.meta().code()));
+        // A multipart upload stores nothing until its Complete: that store is refused.
+        let upload = client
+            .create_multipart_upload()
+            .bucket(old)
+            .key("m")
+            .send()
+            .await
+            .unwrap();
+        let id = upload.upload_id().unwrap().to_string();
+        let part = client
+            .upload_part()
+            .bucket(old)
+            .key("m")
+            .upload_id(&id)
+            .part_number(1)
+            .body(ByteStream::from_static(b"part"))
+            .send()
+            .await
+            .unwrap();
+        let err = client
+            .complete_multipart_upload()
+            .bucket(old)
+            .key("m")
+            .upload_id(&id)
+            .multipart_upload(
+                aws_sdk_s3::types::CompletedMultipartUpload::builder()
+                    .parts(
+                        aws_sdk_s3::types::CompletedPart::builder()
+                            .part_number(1)
+                            .e_tag(part.e_tag().unwrap())
+                            .build(),
+                    )
+                    .build(),
+            )
+            .send()
+            .await
+            .expect_err("completing an upload into the old name is refused");
+        slow_down(&err, err.as_service_error().and_then(|e| e.meta().code()));
+        let missing = client.head_object().bucket(old).key("m").send().await;
+        assert!(missing.is_err());
+        // The object is unchanged, and nothing new exists.
+        assert_eq!(self.get(old, "x").await, b"history");
+        let missing = client.head_object().bucket(old).key("y").send().await;
+        assert!(missing.is_err());
+    }
+}
+
+/// An old name that a bucket lists cannot become a bucket (S3, admin API). While
+/// the old bucket exists, it stays readable, takes no write, and no apply is refused.
 #[tokio::test]
 async fn a_listed_old_name_is_never_a_live_bucket_minio() {
     skip_unless_minio!();
-    let (old, new, taken) = (
+    let (old, new) = (
         common::unique_bucket("be-old"),
         common::unique_bucket("be-new"),
-        common::unique_bucket("be-taken"),
     );
     let env = spawn(
         Shape::NamedMinio,
@@ -720,29 +826,58 @@ async fn a_listed_old_name_is_never_a_live_bucket_minio() {
     );
     assert!(!exists(old.clone()).await);
 
-    // An apply that lists a name that exists is refused; the bucket gone, it applies.
-    raw.create_bucket().bucket(&taken).send().await.unwrap();
-    let list = |names: &[&str]| {
-        let mut patch = json!({ "buckets": {} });
-        patch["buckets"][&new] = json!({ "encryption": { "previous_locations": names } });
-        patch
-    };
-    let (code, v) = env.storage_patch(list(&[&old, &taken])).await;
-    assert!(
-        code >= 400 && v.to_string().contains("exists on backend"),
-        "{code} {v}"
-    );
-    raw.delete_bucket().bucket(&taken).send().await.unwrap();
-    // The bucket roster is cached for a few seconds.
+    // The old bucket exists on the backend, made behind the proxy.
+    raw_old_bucket(&old).await;
+    env.put(&new, "a", b"current").await;
+    env.assert_old_is_read_only(&old, (&new, "a")).await;
+
+    // Applies pass while it exists: the one that lists it, and an unrelated one.
+    let list =
+        json!({ "buckets": { new.as_str(): { "encryption": { "previous_locations": [&old] } } } });
+    let applied = env.storage_patch_ok(list).await;
+    env.storage_patch_ok(json!({ "buckets": {} })).await;
+    // The listing apply only warns; the roster is cached, so the warning may need a retry.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        let (code, v) = env.storage_patch(list(&[&old, &taken])).await;
-        if code == 200 && v["ok"] == true {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "{code} {v}");
+    let mut warned = applied.to_string();
+    while !warned.contains("exists on backend") {
+        assert!(std::time::Instant::now() < deadline, "no warning: {warned}");
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        warned = env
+            .storage_patch_ok(json!({ "buckets": { new.as_str(): { "encryption": { "previous_locations": [&old] } } } }))
+            .await
+            .to_string();
     }
+    assert!(warned.contains("refuses every write"), "{warned}");
+    assert!(
+        !warned.to_lowercase().contains("delete the bucket"),
+        "{warned}"
+    );
+    drop_raw_bucket(&old).await;
+}
+
+/// The refusal follows the config, not an apply: a config file that lists an
+/// existing bucket is enforced from the first start.
+#[tokio::test]
+async fn a_listed_old_name_is_read_only_after_a_boot_minio() {
+    skip_unless_minio!();
+    let (old, new) = (
+        common::unique_bucket("be-old"),
+        common::unique_bucket("be-new"),
+    );
+    raw_old_bucket(&old).await;
+    let env = spawn(
+        Shape::NamedMinio,
+        None,
+        &format!(
+            "    {new}: {{ backend: local-disk, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: releases-b, previous_locations: [{old}] }} }}\n"
+        ),
+        "",
+        &new,
+    )
+    .await;
+    env.put(&new, "a", b"current").await;
+    env.assert_old_is_read_only(&old, (&new, "a")).await;
+    drop_raw_bucket(&old).await;
 }
 
 // ── Scenario: rotation A → B ────────────────────────────────────────────

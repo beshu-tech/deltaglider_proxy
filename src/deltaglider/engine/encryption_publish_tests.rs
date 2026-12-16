@@ -7,6 +7,7 @@
 use crate::api::handlers::AppState;
 use crate::config::Config;
 use crate::deltaglider::DynEngine;
+use crate::storage::StorageBackend as _;
 use crate::storage::StorageBackendExt;
 use std::collections::HashMap;
 
@@ -185,4 +186,57 @@ async fn an_apply_that_changes_the_encryption_drops_the_kept_references() {
     let current = app.engine.load_full();
     current.retrieve("releases", "v/build-2.zip").await.unwrap();
     assert_eq!(kept(), 1);
+}
+
+const KC: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+
+/// `new` on backend `a` lists `old-aaa` (its key is `KB`); the default backend decides where `old-aaa` is stored.
+fn listing_config(dir: &std::path::Path, default_backend_key: &str) -> Config {
+    let d = dir.display();
+    Config::from_yaml_str(&format!(
+        "storage:\n  default_backend: other\n  backends:\n    - {{ name: a, type: filesystem, path: {d}/a }}\n    \
+         - {{ name: other, type: filesystem, path: {d}/other, encryption: {{ mode: aes256-gcm-proxy, key: \"{default_backend_key}\" }} }}\n  \
+         buckets:\n    new:\n      backend: a\n      encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: new-b, previous_locations: [old-aaa] }}\n"
+    ))
+    .unwrap()
+}
+
+async fn write_to_old(engine: &DynEngine) -> Result<(), crate::storage::StorageError> {
+    let meta = crate::types::FileMetadata::new_passthrough(
+        "x".into(),
+        "ab".repeat(32),
+        "cd".repeat(16),
+        1,
+        None,
+    );
+    engine
+        .storage()
+        .put_passthrough("old-aaa", "", "x", bytes::Bytes::from_static(b"p"), &meta)
+        .await
+}
+
+/// A seal binds the bucket name, not the backend: a backend that holds the
+/// key of the listing bucket refuses writes to the listed name, whichever
+/// backend the listing bucket is on. A backend with another key does not.
+#[tokio::test]
+async fn a_listed_name_is_reserved_on_every_backend_that_holds_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    // `other` holds the key of `new`: the name is reserved there.
+    let shared = DynEngine::new(&listing_config(dir.path(), KB), None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        write_to_old(&shared).await,
+        Err(crate::storage::StorageError::WritesRefused(_))
+    ));
+    assert!(matches!(
+        shared.storage().create_bucket("old-aaa").await,
+        Err(crate::storage::StorageError::AlreadyExists(_))
+    ));
+    // `other` holds a different key: the name is free there.
+    let apart = DynEngine::new(&listing_config(dir.path(), KC), None)
+        .await
+        .unwrap();
+    apart.storage().create_bucket("old-aaa").await.unwrap();
+    write_to_old(&apart).await.unwrap();
 }

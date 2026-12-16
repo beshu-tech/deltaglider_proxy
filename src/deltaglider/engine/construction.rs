@@ -73,12 +73,13 @@ impl DynEngine {
             let mut backends = std::collections::HashMap::new();
             let mut kid_collisions = KeyIdCollisionCheck::new();
             for named in &config.backends {
-                let cfg = resolve_encryption_config(
+                let mut cfg = resolve_encryption_config(
                     &named.name,
                     &named.encryption,
                     &on(&named.name),
                     &mut kid_collisions,
                 )?;
+                cfg.reserved = reserved_names(&cfg, &overrides);
                 refuse_native_overrides_off_s3(&named.name, &named.backend, &on(&named.name))?;
                 let slot_key = policy_slot_key(&named.name, &named.backend, &named.encryption);
                 let slot = policies.slot(&slot_key, cfg, &mut published);
@@ -494,6 +495,40 @@ pub(super) fn resolve_encryption_config(
         opaque_etag: enc.opaque_etag(),
         ..Default::default()
     })
+}
+
+/// The real bucket names that a bucket on ANY backend lists in
+/// `previous_locations` and whose listing bucket's key (primary or legacy)
+/// is in this backend's keyring, each with the listing bucket. A seal binds
+/// the bucket name, not the backend, so one shared key makes the name
+/// unsafe on every backend that holds it. Pure: it reads only the config.
+pub(super) fn reserved_names(
+    cfg: &crate::storage::EncryptionConfig,
+    all: &[crate::config::BucketOverride<'_>],
+) -> std::collections::HashMap<String, String> {
+    let ring = cfg.ring();
+    let mut out = std::collections::HashMap::new();
+    for o in all
+        .iter()
+        .filter(|o| !o.config.previous_locations().is_empty())
+    {
+        let site =
+            crate::config::resolve_site_keys(crate::config::KeyScope::Bucket(o.bucket), o.config);
+        let held = [site.primary, site.legacy]
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .any(|k| {
+                ring.get(&crate::storage::encrypting::v2::SiteKey::new(&k.key).fingerprint())
+                    .is_some()
+            });
+        if held {
+            for name in o.config.previous_locations() {
+                out.insert(name.clone(), o.bucket.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// One key has one id within a raw backend (issue #120): a v2 object

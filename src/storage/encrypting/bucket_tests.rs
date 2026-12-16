@@ -640,7 +640,7 @@ async fn a_restored_bucket_reads_only_through_its_previous_locations() {
 
 #[tokio::test]
 async fn a_listed_previous_location_is_never_created_as_a_bucket() {
-    let r = rig(restore_config(&["old-aaa"])).await;
+    let r = rig(reserved_config(&["old-aaa"])).await;
     let err = r.wrapper.create_bucket("old-aaa").await.unwrap_err();
     assert!(matches!(err, StorageError::AlreadyExists(_)), "{err:?}");
     assert!(!r.wrapper.head_bucket("old-aaa").await.unwrap());
@@ -648,6 +648,99 @@ async fn a_listed_previous_location_is_never_created_as_a_bucket() {
     // The entry is gone: the name is free.
     r.cfg.store(Arc::new(restore_config(&[])));
     r.wrapper.create_bucket("old-aaa").await.unwrap();
+}
+
+/// [`restore_config`] as the engine builds it: each listed name is reserved by `db-archive`.
+fn reserved_config(previous: &[&str]) -> EncryptionConfig {
+    EncryptionConfig {
+        reserved: previous
+            .iter()
+            .map(|p| (p.to_string(), "db-archive".to_string()))
+            .collect(),
+        ..restore_config(previous)
+    }
+}
+
+fn is_reserved_refusal<T>(r: &Result<T, StorageError>) -> bool {
+    matches!(r, Err(StorageError::WritesRefused(m)) if m == RESERVED_CLIENT_REFUSAL)
+}
+
+/// The old bucket still exists and reads; no write reaches it, so nothing is sealed for its name.
+#[tokio::test]
+async fn a_reserved_bucket_stays_readable_and_takes_no_write() {
+    let r = rig(restore_config(&[])).await;
+    r.put("releases", "x", b"history").await.unwrap();
+    r.copy_raw("releases", "db-archive", "x").await;
+    r.cfg.store(Arc::new(reserved_config(&["releases"])));
+    let shown = r.shown("releases", "x").await;
+    let up = MultipartUpload {
+        bucket: "releases".into(),
+        upload_id: "u".into(),
+        native: false,
+        backend: None,
+    };
+    assert!(is_reserved_refusal(&r.put("releases", "y", b"new").await));
+    assert!(is_reserved_refusal(
+        &r.wrapper
+            .copy_within(
+                ObjectVariant::Passthrough,
+                ObjectAt {
+                    bucket: "db-archive",
+                    prefix: "",
+                    filename: "x"
+                },
+                ObjectAt {
+                    bucket: "releases",
+                    prefix: "",
+                    filename: "z"
+                },
+                &shown,
+                &meta("z", 7),
+            )
+            .await
+    ));
+    assert!(is_reserved_refusal(
+        &r.wrapper
+            .create_multipart_upload("releases", "", "big", &meta("big", 6))
+            .await
+    ));
+    assert!(is_reserved_refusal(
+        &r.wrapper
+            .upload_part(&up, "", "big", 1, bytes::Bytes::from_static(b"abc"))
+            .await
+    ));
+    assert!(is_reserved_refusal(
+        &r.wrapper
+            .complete_multipart_upload(&up, "", "big", &[], &[], &meta("big", 0))
+            .await
+    ));
+    assert!(is_reserved_refusal(
+        &r.wrapper
+            .put_passthrough_metadata("releases", "", "x", &shown, &RewriteBasis::none())
+            .await
+    ));
+    assert!(matches!(
+        r.wrapper.create_bucket("releases").await,
+        Err(StorageError::AlreadyExists(_))
+    ));
+    // Reads of both names work; a bucket that does not list the name still writes.
+    assert_eq!(r.get("releases", "x").await, b"history");
+    assert_eq!(r.get("db-archive", "x").await, b"history");
+    r.put("db-archive", "new", b"here").await.unwrap();
+    // The refusal is for writes only.
+    r.wrapper
+        .delete_passthrough("releases", "", "x")
+        .await
+        .unwrap();
+}
+
+/// An entry that is removed frees the name again.
+#[tokio::test]
+async fn a_name_nobody_lists_is_written_as_before() {
+    let r = rig(reserved_config(&["releases"])).await;
+    assert!(is_reserved_refusal(&r.put("releases", "y", b"new").await));
+    r.cfg.store(Arc::new(restore_config(&[])));
+    r.put("releases", "y", b"new").await.unwrap();
 }
 
 #[tokio::test]

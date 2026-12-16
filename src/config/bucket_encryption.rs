@@ -394,9 +394,9 @@ impl Config {
             .map(|(holder, _, _)| holder)
     }
 
-    /// The listed old names that exist as buckets: `listed` = `(backend,
-    /// bucket)` pairs of the live storage (`None` backend = any). A name that
-    /// exists can be written by a client, so its seals could be forged.
+    /// A warning for each listed old name that exists as a bucket: `listed` =
+    /// `(backend, bucket)` pairs of the live storage (`None` backend = any).
+    /// The bucket stays readable; the encrypting wrapper refuses its writes.
     pub fn previous_locations_in_use(&self, listed: &[(Option<String>, String)]) -> Vec<String> {
         self.previous_location_entries()
             .into_iter()
@@ -408,10 +408,9 @@ impl Config {
             .map(|(holder, backend, old)| {
                 format!(
                     "bucket '{holder}': encryption.previous_locations entry '{old}' is a bucket \
-                     that exists on backend '{backend}'. A client can write to an existing \
-                     bucket, and the objects would then open in '{holder}'. Empty and delete \
-                     the bucket '{old}' (the bucket list is cached for a few seconds), or remove the \
-                     entry"
+                     that exists on backend '{backend}'. The proxy still reads its objects. It \
+                     refuses every write to '{old}' while the entry stays. Remove the entry when \
+                     the re-encrypt job has ended and the copy is verified"
                 )
             })
             .collect()

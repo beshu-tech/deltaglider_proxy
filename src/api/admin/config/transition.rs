@@ -367,6 +367,9 @@ pub(crate) async fn apply_config_transition(
     // bucket whose conversion this apply started: its job is queued.
     let converting: Vec<&str> = conversions.iter().map(|c| c.bucket.as_str()).collect();
     warnings.extend(new_cfg.bucket_encryption_notes(old_cfg, &converting));
+    // A listed old name that exists is read as before; the wrapper refuses every write to it.
+    let listed = listed_buckets(ctx.app(), &new_cfg).await;
+    warnings.extend(new_cfg.previous_locations_in_use(&listed));
     // One audit entry per subject whose write encryption changes (issue
     // #116 P3): here, so every write path (document, section, field,
     // backends, backup, migrate flip) emits it once. Key ids only.
@@ -513,9 +516,6 @@ pub(super) struct GateInputs {
     pub absent: Vec<String>,
     /// The writer is the migrate job's own: it owns the `__dgmigrate_*` routes.
     pub server_writer: bool,
-    /// `(backend, real bucket)` of the buckets that the storage lists, read
-    /// only when the new config has a `previous_locations` entry.
-    pub listed: Vec<(Option<String>, String)>,
 }
 
 impl GateInputs {
@@ -540,7 +540,6 @@ impl GateInputs {
             downgrades: judged(CONFIRM_ENCRYPTION_DOWNGRADE_HEADER),
             absent,
             server_writer,
-            listed: listed_buckets(app, new_cfg).await,
         }
     }
 }
@@ -570,8 +569,6 @@ pub(super) fn static_transition_gates(
     // A bucket that would store plaintext where it encrypted needs an
     // explicit confirmation (issue #116 P3).
     fatal.extend(new_cfg.unconfirmed_encryption_downgrades(old_cfg, inputs.downgrades.as_deref()));
-    // A listed old bucket name must not exist: a client could write to it.
-    fatal.extend(new_cfg.previous_locations_in_use(&inputs.listed));
     // A webhook URL that every delivery would refuse: refuse the apply that
     // adds it, instead of failing (and retrying) every event later.
     fatal.extend(
@@ -599,7 +596,7 @@ pub(super) fn static_transition_gates(
 
 /// The `(backend, real bucket)` pairs that the storage lists, when `cfg` has
 /// a `previous_locations` entry to judge; none otherwise. A failed listing
-/// gives none: the create of such a name is refused by the storage anyway.
+/// gives none: it only drops a warning.
 async fn listed_buckets(
     app: &AppState,
     cfg: &crate::config::Config,
@@ -1312,7 +1309,6 @@ mod keyless_proxy_gate_tests {
             downgrades: Some(Vec::new()),
             absent: absent.iter().map(|s| s.to_string()).collect(),
             server_writer: false,
-            listed: Vec::new(),
         }
     }
 
@@ -1326,24 +1322,28 @@ mod keyless_proxy_gate_tests {
     }
 
     #[test]
-    fn a_listed_old_name_that_exists_as_a_bucket_is_refused() {
+    fn a_listed_old_name_that_exists_as_a_bucket_warns_and_never_refuses() {
         let cfg = restored();
-        let at = |backend: Option<&str>, name: &str| GateInputs {
-            listed: vec![(backend.map(str::to_string), name.to_string())],
-            ..inputs(&[])
+        // The gates do not read the storage: the old bucket may exist, and every other apply passes.
+        static_transition_gates(&cfg, &cfg, &inputs(&[])).unwrap();
+        let at = |backend: Option<&str>, name: &str| {
+            cfg.previous_locations_in_use(&[(backend.map(str::to_string), name.to_string())])
         };
-        let err = static_transition_gates(&cfg, &cfg, &at(Some("local-disk"), "old-aaa"))
-            .expect_err("the old bucket exists on the backend");
+        let warned = at(Some("local-disk"), "old-aaa");
+        assert_eq!(warned.len(), 1, "{warned:?}");
         assert!(
-            err.contains("old-aaa") && err.contains("exists on backend 'local-disk'"),
-            "{err}"
+            warned[0].contains("old-aaa")
+                && warned[0].contains("exists on backend 'local-disk'")
+                && warned[0].contains("refuses every write")
+                && !warned[0].to_lowercase().contains("delete"),
+            "{warned:?}"
         );
         // A listing with no backend name judges by the name.
-        assert!(static_transition_gates(&cfg, &cfg, &at(None, "old-aaa")).is_err());
-        // Another bucket, or the same name on another backend, is no conflict.
-        static_transition_gates(&cfg, &cfg, &at(Some("local-disk"), "other")).unwrap();
-        static_transition_gates(&cfg, &cfg, &at(Some("aws-dr"), "old-aaa")).unwrap();
-        static_transition_gates(&cfg, &cfg, &inputs(&[])).unwrap();
+        assert_eq!(at(None, "old-aaa").len(), 1);
+        // Another bucket, or the same name on another backend, is no warning.
+        assert!(at(Some("local-disk"), "other").is_empty());
+        assert!(at(Some("aws-dr"), "old-aaa").is_empty());
+        assert!(cfg.previous_locations_in_use(&[]).is_empty());
     }
 
     fn proxy(key: Option<&str>) -> BackendEncryptionConfig {

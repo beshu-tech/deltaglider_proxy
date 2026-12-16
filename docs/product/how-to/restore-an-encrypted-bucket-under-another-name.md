@@ -54,6 +54,8 @@ The proxy refuses the entry in these cases, and the apply answers with the reaso
 - A name is the bucket itself, a name twice, an invalid bucket name, or more than 4 names.
 - Another bucket lists the same name.
 
+The old bucket can still exist on the backend while the entry exists. The apply only warns about it, and the proxy reads its objects as before. The proxy refuses every write to a bucket whose name an entry lists: `PutObject`, `CopyObject`, each step of a multipart upload, a browser form upload and `CreateBucket`. It refuses them on every backend whose keyring holds the key of the bucket that lists the name, and the refusal also holds after a restart. Reads and deletes still work, so keep the old bucket until you have verified the copy.
+
 ## 3. Seal the objects for the new name
 
 Reads, HEAD requests, range requests and listings work now. The proxy opens each object at the new name first. When that fails, it opens the object at each listed name, with the same folder and object name. It never writes at an old name: a new object, a copy and a rewrite are all sealed for `releases`.
