@@ -445,7 +445,7 @@ With `config_sync_bucket` set, the object `_dgp/encryption/intent-v2.json` in th
 | `removed` | `true` for a signed marker that replaces a removed entry. The storage then has no entry, and an older copy of the entry does not come back. |
 | `macs` | A map of key id to the hex HMAC-SHA256 of the entry, one for each key of the writer (`DGP_CONFIG_DB_KEY` and `DGP_CONFIG_DB_KEY_PREVIOUS`). The key id of a MAC key is the first 8 hex characters of an HMAC of the label `dgp-witness-kid`. |
 
-The MAC key is `HKDF-SHA256(DGP_CONFIG_DB_KEY, info = "dgp-witness-mac-v1")`: a key of its own for this purpose, other than the key of the list tokens. The MAC covers the label `dgp-witness-entry-v2`, the name of the sync bucket, the backend, the real bucket, `mode`, `key_id`, `kcv`, `set_at`, `set_by` and `removed`. Each text is prefixed with its length. A new field in the MAC needs a new label. An instance accepts an entry when a MAC under any key that it holds verifies.
+The MAC key is `HKDF-SHA256(DGP_CONFIG_DB_KEY, info = "dgp-witness-mac-v1")`: a key of its own for this purpose, other than the key of the list tokens. The MAC covers the label `dgp-witness-entry-v3`, the name of the sync bucket, the backend, the real bucket, `mode`, `key_id`, `kcv`, `opaque_etag`, `set_at`, `set_by` and `removed`. Each text is prefixed with its length. A new field in the MAC needs a new label. An instance accepts an entry when a MAC under any key that it holds verifies.
 
 A storage is refused (`503 SlowDown`) when its entry differs from this instance's encryption (`differs`), when no MAC verifies (`unauthenticated`), or when the entry is older than the highest number that this instance saw, or is gone (`rolled_back`).
 

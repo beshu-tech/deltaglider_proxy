@@ -98,7 +98,7 @@ const MAX_MANIFEST_BYTES: i64 = 8 * 1024 * 1024;
 
 /// The domain label of an entry MAC. A new field in the MAC input needs a
 /// new label (the label names the field order).
-const MAC_LABEL: &[u8] = b"dgp-witness-entry-v2";
+const MAC_LABEL: &[u8] = b"dgp-witness-entry-v3";
 /// The label of the key id of a MAC key.
 const KID_LABEL: &[u8] = b"dgp-witness-kid";
 
