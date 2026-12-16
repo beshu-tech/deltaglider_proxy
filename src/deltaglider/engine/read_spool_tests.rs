@@ -637,10 +637,10 @@ async fn a_copy_of_a_spooled_source_is_final_when_it_never_fits_and_retried_when
         // 2 MiB source + 2 MiB destination in a 3 MiB spool: never.
         let (_dir, engine, _) = engine_with_never_timing_out(3).await;
         legacy_reference(&engine, "a.zip", &body, &body).await;
-        let err = read_copy_source(&engine, "b", "rel/a.zip", "dst", body.len() as u64)
-            .await
-            .err()
-            .expect("the copy cannot fit the spool");
+        let Err(err) = read_copy_source(&engine, "b", "rel/a.zip", "dst", body.len() as u64).await
+        else {
+            panic!("the copy cannot fit the spool")
+        };
         assert_eq!(*err.code(), s3s::S3ErrorCode::EntityTooLarge, "{err:?}");
         let text = err.message().unwrap_or_default();
         assert!(text.contains("DGP_SPOOL_MAX_BYTES"), "{text}");
@@ -655,10 +655,10 @@ async fn a_copy_of_a_spooled_source_is_final_when_it_never_fits_and_retried_when
         else {
             panic!("a large reference object streams")
         };
-        let err = read_copy_source(&engine, "b", "rel/a.zip", "dst", body.len() as u64)
-            .await
-            .err()
-            .expect("no budget while the other stream lives");
+        let Err(err) = read_copy_source(&engine, "b", "rel/a.zip", "dst", body.len() as u64).await
+        else {
+            panic!("no budget while the other stream lives")
+        };
         assert_eq!(*err.code(), s3s::S3ErrorCode::SlowDown, "{err:?}");
         drop(held);
         read_copy_source(&engine, "b", "rel/a.zip", "dst", body.len() as u64)

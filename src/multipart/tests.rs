@@ -2478,10 +2478,10 @@ fn a_part_sent_again_while_its_first_try_streams_is_retried_not_final() {
         .expect("refused while both tries stream");
     assert!(matches!(&err, S3Error::SlowDown(_)), "{err:?}");
     drop(again);
-    store
+    let next = store
         .admit_part("test-owner", &id, "b", "k", 2, MIB)
         .expect("fits once one try ends");
-    drop(first);
+    drop((first, next));
 }
 
 const ODD_SIZES: [u64; 6] = [1, MIB, MIB + MIB / 2, 2 * MIB - 1, 2 * MIB, 3 * MIB];
