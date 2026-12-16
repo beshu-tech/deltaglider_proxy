@@ -780,6 +780,22 @@ mod tests {
         assert!(body.next().await.is_none());
     }
 
+    /// A reader that opens the body and then waits (for spool space) has used
+    /// its own time; from the first read on, a silent body is cut.
+    #[tokio::test(start_paused = true)]
+    async fn the_time_before_the_first_read_is_not_the_senders() {
+        let wait = std::time::Duration::from_secs(600);
+        let body = PacedBody::new(timed(vec![(10, 1)]), rule(60));
+        tokio::time::sleep(wait).await;
+        assert_eq!(drain(body).await.unwrap(), 10);
+
+        let body = PacedBody::new(timed(vec![(10, 3600)]), rule(60));
+        tokio::time::sleep(wait).await;
+        let started = tokio::time::Instant::now();
+        drain(body).await.unwrap_err();
+        assert_eq!(started.elapsed().as_secs(), 60);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn with_no_rule_the_stream_passes_through() {
         let sent = drain(PacedBody::new(timed(vec![(10, 7200), (10, 7200)]), None))

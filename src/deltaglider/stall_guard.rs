@@ -333,10 +333,15 @@ impl<S> PacedBody<S> {
     pub(crate) fn new(inner: S, policy: Option<StallPolicy>) -> Self {
         Self {
             inner,
-            rule: policy.map(|p| (StallClock::new(0, p), p)),
+            // The time before the first read is the consumer's own (a wait for spool space).
+            rule: policy.map(|p| {
+                let mut clock = StallClock::new(0, p);
+                clock.wait_begins(0);
+                (clock, p)
+            }),
             base: tokio::time::Instant::now(),
             wake: Box::pin(tokio::time::sleep(std::time::Duration::ZERO)),
-            handed_out: false,
+            handed_out: true,
         }
     }
 
