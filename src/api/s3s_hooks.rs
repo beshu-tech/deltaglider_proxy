@@ -274,6 +274,9 @@ pub(crate) fn check_grant_xml_body_size(
     }
 }
 
+/// s3s holds a whole signed aws-chunked chunk in memory to check it; SDKs sign 64 to 128 KiB.
+const S3S_SIGNED_CHUNK_MAX_SIZE: usize = 16 * 1024 * 1024;
+
 /// The s3s configuration the S3 router runs with.
 /// `clock_skew_secs`: `DGP_CLOCK_SKEW_SECONDS` ([`crate::config::RuntimeTuning`]).
 pub fn s3s_config(clock_skew_secs: u32) -> std::sync::Arc<s3s::config::StaticConfigProvider> {
@@ -286,6 +289,7 @@ pub fn s3s_config(clock_skew_secs: u32) -> std::sync::Arc<s3s::config::StaticCon
     config.put_object_max_size = None;
     // AWS has no `x-s3s-payload-length` header: a client must not set the body length with it.
     config.payload_length_extension = false;
+    config.aws_chunked_stream_max_chunk_size = S3S_SIGNED_CHUNK_MAX_SIZE;
     // ONE list of headers that may stay unsigned: ours.
     config.unsigned_amz_header_allowlist = crate::api::auth::UNSIGNED_AMZ_EXEMPT
         .iter()
@@ -463,6 +467,12 @@ mod tests {
     #[test]
     fn the_non_aws_payload_length_header_is_off() {
         assert!(!s3s_config(900).snapshot().payload_length_extension);
+    }
+
+    #[test]
+    fn a_signed_chunk_holds_at_most_16_mib() {
+        let max = s3s_config(900).snapshot().aws_chunked_stream_max_chunk_size;
+        assert_eq!(max, 16 * 1024 * 1024);
     }
 
     /// The largest legitimate XML body fits under the cap and parses.
